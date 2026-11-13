@@ -120,7 +120,11 @@ async function sessionToken(force = false) {
   if (!ch.challenge) throw new Error("host gave no auth challenge");
   const sig = crypto.sign(null, Buffer.from(ch.challenge, "hex"), priv).toString("hex");
   const au = await raw("/auth/authenticate", { public_key: pub, signature: sig });
-  if (!au.session_token) throw new Error("authentication refused by the host");
+  if (!au.session_token) {
+    const why = String(au.error || "");
+    if (why.startsWith("PENDING_APPROVAL")) throw new Error(`authentication pending: this key (${pub.slice(0, 16)}…) is not approved on the host yet — the operator approves it (UI: Pairing → Device keys, or \`ozone devices approve ${pub.slice(0, 16)}\`). ${why}`);
+    throw new Error("authentication refused by the host" + (why ? `: ${why}` : ""));
+  }
   return (session = au.session_token);
 }
 

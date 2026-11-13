@@ -721,6 +721,9 @@ async fn session_gate(
         "/jurisdiction/",
         // The native history store: /history/restore overwrites a file or container with an older version — an operator action.
         "/history/",
+        // The engine view's run feed: which runs exist and what each did (stage summaries, call sites) — read-only but run content, so session-gated.
+        "/callgraph/runs",
+        "/callgraph/events",
         // Credentials pass (2026-11-12): unregistering a remote pipeline, feeding node events into the graph ripple, running a consciousness
         // review pass and cancelling a pipeline were open to any local process. Callers: UI (Electron attaches the device session as a
         // header), tools (internal token via tools/shared/guard.mjs), spawned modality pipelines (OZONE_INTERNAL_TOKEN env, `x-oz-internal`).
@@ -728,6 +731,12 @@ async fn session_gate(
         "/orchestration/",
         "/consciousness/review_pass",
         "/pipeline/cancel",
+        // Device-key approval: pending keys and the approve/revoke decision (operator-only inside the handler as well).
+        "/devices/keys",
+        // The two routes that ran any pipeline / any store query on a body token alone: now a HEADER credential — a device session or the
+        // internal token (spawned pipelines send it from OZONE_INTERNAL_TOKEN, tools via tools/shared/guard.mjs, the UI its device session).
+        "/pipeline/execute",
+        "/zsei/query",
     ];
     // Mutating-only: the activity feed is READ openly (UI indicators poll it) but WRITING it injects events into the monitor.
     const PROTECTED_MUTATING: &[&str] = &["/monitor/activity"];

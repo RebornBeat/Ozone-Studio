@@ -93,7 +93,15 @@ async function sessionToken(force = false) {
   if (!ch?.challenge) throw new Error("host gave no auth challenge (is this device paired?)");
   const sig = crypto.sign(null, Buffer.from(ch.challenge, "hex"), priv).toString("hex");
   const au = (await rawHttp("POST", "/auth/authenticate", { public_key: pub, signature: sig })).json;
-  if (!au?.session_token) throw new Error("authentication refused by the host");
+  if (!au?.session_token) {
+    const why = String(au?.error ?? "");
+    if (why.startsWith("PENDING_APPROVAL")) {
+      // strict host: an unknown key is recorded pending; the operator approves it (UI Pairing → Device keys, or `ozone devices approve <prefix>`)
+      throw new Error(`authentication pending: this agent's device key (${pub.slice(0, 16)}…) is not approved on the host yet. Ask the operator to approve it (UI: Pairing → Device keys, or \`ozone devices approve ${pub.slice(0, 16)}\`). ${why}`);
+    }
+    if (why.startsWith("KEY_REVOKED")) throw new Error(`authentication refused: the operator revoked this agent's device key (${pub.slice(0, 16)}…)`);
+    throw new Error("authentication refused by the host" + (why ? `: ${why}` : ""));
+  }
   return (session = au.session_token);
 }
 function scrub(s) {
@@ -301,6 +309,8 @@ const TOOLS = [
   { name: "ozone_run_status", description: "READ. Status of a walk started with ozone_orchestrate (GET /orchestrate/status). state is reported as the host gives it (running, completed, awaiting, failed ...).", inputSchema: obj({ run_token: { type: "string" } }, ["run_token"]) },
   { name: "ozone_callgraph_system", description: "READ. The host's own call graphs: walk stages, loops, call routes (GET /callgraph/system).", inputSchema: obj() },
   { name: "ozone_callgraph_live", description: "READ. What actually ran in one walk, joined by trace id (GET /callgraph/live). Give task_id, trace_id or latest=true.", inputSchema: obj({ task_id: { type: "number" }, trace_id: { type: "string" }, latest: { type: "boolean" } }) },
+  { name: "ozone_callgraph_runs", description: "READ. Every recorded run (walk trace), newest first, with its task id/status and the newest stage seen; since_ms narrows to runs active since that unix-ms time (GET /callgraph/runs). Pick a trace_id, then follow it with ozone_callgraph_events.", inputSchema: obj({ since_ms: { type: "number" } }) },
+  { name: "ozone_callgraph_events", description: "READ. One run's stage events and finished model calls after a cursor, oldest first, plus `next` (GET /callgraph/events). Give task_id or trace_id; pass the returned `next` (minus 1, then de-duplicate) as after_ms to follow a live run.", inputSchema: obj({ task_id: { type: "number" }, trace_id: { type: "string" }, after_ms: { type: "number" } }) },
   { name: "ozone_callgraph_files", description: "READ. Graphs the host created by itself for linked files (graph_on_link ledger: status, content hash, graph id, per-modality entry meaning) (GET /callgraph/files).", inputSchema: obj({ project_id: { type: "number" } }) },
   { name: "ozone_gaps", description: "READ. Capability gaps and their provenance (GET /capability/gaps).", inputSchema: obj() },
   { name: "ozone_refinement", description: "READ. Methodology refinement report (GET /methodology/refinement).", inputSchema: obj() },
@@ -359,6 +369,13 @@ async function callTool(name, a) {
       if (q.task_id === undefined && !q.trace_id && !q.latest) throw new Error("give task_id, trace_id or latest=true");
       if (q.trace_id && !/^[A-Za-z0-9._:-]{1,128}$/.test(q.trace_id)) throw new Error("trace_id has an invalid form");
       return get("/callgraph/live" + qs(q));
+    }
+    case "ozone_callgraph_runs": return get("/callgraph/runs" + qs({ since_ms: uint(a.since_ms, "since_ms") }));
+    case "ozone_callgraph_events": {
+      const q = { task_id: uint(a.task_id, "task_id"), trace_id: a.trace_id, after_ms: uint(a.after_ms, "after_ms") };
+      if (q.task_id === undefined && !q.trace_id) throw new Error("give task_id or trace_id");
+      if (q.trace_id && !/^[A-Za-z0-9._:-]{1,128}$/.test(q.trace_id)) throw new Error("trace_id has an invalid form");
+      return get("/callgraph/events" + qs(q));
     }
     case "ozone_callgraph_files": return get("/callgraph/files" + qs({ project_id: uint(a.project_id, "project_id") }));
     case "ozone_gaps": return get("/capability/gaps");

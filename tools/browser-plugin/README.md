@@ -37,3 +37,11 @@ heartbeat re-announces every 30 s so the registry stays current.
 Only URL, title, and tab metadata are pushed — **no page content**. Capture
 semantics (content, selections) come later via the capture-envelope grant,
 explicitly opt-in.
+
+## Credentials on a strict host (2026-11-12)
+`/pipelines/register` and `POST /monitor/activity` need a session when the host runs with `OZONE_REQUIRE_SESSION` (the default). The plugin has no
+device key, so it uses the host's **pairing flow**: it starts a pairing (`POST /pairing/start`), the operator approves it out of band (the code is shown on the
+HOST console / `pairing_pending/` file and typed on the host's `/pair/<id>` page — the plugin never sees it), and `GET /pairing/status` then releases the
+session to the plugin, which keeps it in `chrome.storage.local` and sends it as `Authorization: Bearer`. The popup shows the state and has **Pair this browser**.
+A 401 clears the session and opens a new pairing. Nothing is auto-approved.
+

@@ -50,7 +50,10 @@ export async function sessionToken() {
   const ch = (await http("POST", "/auth/challenge", { public_key: pub })).json;
   const sig = crypto.sign(null, Buffer.from(ch.challenge, "hex"), priv).toString("hex");
   const au = (await http("POST", "/auth/authenticate", { public_key: pub, signature: sig })).json;
-  if (!au?.session_token) throw new Error("auth failed: " + JSON.stringify(au));
+  if (!au?.session_token) {
+    // strict hosts do not enrol an unknown key: `PENDING_APPROVAL` = approve this key (UI Pairing → Device keys / `ozone devices approve ${pub.slice(0,16)}`) and re-run
+    throw new Error("auth failed: " + JSON.stringify(au) + (String(au?.error ?? "").startsWith("PENDING_APPROVAL") ? ` — approve key ${pub.slice(0, 16)}… on the host, then re-run` : ""));
+  }
   return (session = au.session_token);
 }
 

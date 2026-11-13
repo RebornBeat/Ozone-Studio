@@ -237,7 +237,7 @@ pub struct PromptOutput {
 /// Model configuration (read from OzoneConfig)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelConfig {
-    pub model_type: String,  // "api", "gguf", "onnx", "bitnet", "cli"
+    pub model_type: String,  // "api", "gguf", "onnx", "bitnet", "cli", "mcp"
     pub api_endpoint: Option<String>,
     pub api_key_env: Option<String>,
     /// Raw key value — only ever populated by a per-call model_override_config
@@ -382,6 +382,8 @@ pub async fn execute(input: PromptInput, config: &ModelConfig) -> Result<PromptO
     // request: same gate (agreements, destination region, personal-data shapes, operator approvals). A held or unjudgeable call is NOT sent.
     // A `cli` model (a host-managed CLI agent: codex / claude / zcode) sends the same content to its vendor, so it is judged by the same gate;
     // its destination is `api_endpoint = cli:<name>` (a policy `providers` row, else the unlisted-endpoint region).
+    // An `mcp` model is NOT cleared here: it is a tool call through the host's `/mcp/call`, and THAT hop judges the tool's real destination
+    // (its sidecar endpoint / `tool_egress` row, or the agent's own-terms region) with the same gate, decision log and ledger.
     if model_type == "api" || model_type == "cli" {
         if let Err(held) = jurisdiction_clearance(&input, effective).await {
             return Err(held);
@@ -394,6 +396,7 @@ pub async fn execute(input: PromptInput, config: &ModelConfig) -> Result<PromptO
         "onnx" => execute_onnx(input, effective).await,
         "bitnet" => execute_bitnet(input, effective).await,
         "cli" => execute_cli(input, effective).await,
+        "mcp" => execute_mcp(input, effective).await,
         _ => Err(format!("Unsupported model type: {}", model_type)),
     };
 
@@ -1733,6 +1736,116 @@ async fn execute_cli(input: PromptInput, config: &ModelConfig) -> Result<PromptO
     Ok(PromptOutput {
         response: stdout,
         model_used: format!("cli:{name}"),
+        finish_reason: Some("stop".to_string()),
+        total_time_ms: Some(started.elapsed().as_millis() as f32),
+        ..Default::default()
+    })
+}
+
+// ============================================================================
+// MCP AS A MODEL (operator 2026-11-12): an MCP tool — or a participating agent — is a selectable MODEL. `model_type = "mcp"`,
+// `api_endpoint = "mcp:<tool>"` (a registered tool row) or `"mcp:agent:<name>"` (shorthand for the tool row an agent registered with
+// `ozone_agent_offer`, named `agent_<name>`). Context + instruction go to the tool through the host's own `/mcp/call` (internal token, never a
+// session); the reply is parsed like any model answer. Two kinds of provider behind the same contract:
+//   * host-callable MCP servers (http/sse tool rows): answered synchronously by the tool;
+//   * agents (transport `agent`): the host files a durable request and AWAITS the agent's report (no timeout, no fail-open: it waits like a gate).
+// JURISDICTION: judged at the `/mcp/call` hop (sidecar endpoint / `tool_egress` row / agent own-terms region), not here — one gate, one decision
+// log. A held call comes back as an `AWAITING_OPERATOR…` error, which the orchestrator pauses and retries like any held model call.
+// An empty reply or a tool error is an ERROR (never a silent `{}`); a JSON object reply is returned as its JSON text (the caller parses it
+// like any model's JSON answer). Cost is unknown: the host only lets such an entry be selected with allow_paid_models and never auto-adds it
+// to a fallback chain.
+
+fn mcp_reply_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() { None } else { Some(t.to_string()) }
+        }
+        serde_json::Value::Array(a) => {
+            let parts: Vec<String> = a.iter().filter_map(mcp_reply_text).collect();
+            if parts.is_empty() { None } else { Some(parts.join("\n")) }
+        }
+        serde_json::Value::Object(o) => {
+            for k in ["response", "text", "content", "answer", "result", "message", "output"] {
+                if let Some(x) = o.get(k) {
+                    if let Some(t) = mcp_reply_text(x) {
+                        return Some(t);
+                    }
+                }
+            }
+            // No conventional text field: the object itself is the (JSON) answer, minus transport bookkeeping.
+            let mut rest = o.clone();
+            for k in ["success", "error", "usage", "ok"] {
+                rest.remove(k);
+            }
+            if rest.is_empty() { None } else { serde_json::to_string(&serde_json::Value::Object(rest)).ok() }
+        }
+        other => Some(other.to_string()),
+    }
+}
+
+async fn execute_mcp(input: PromptInput, config: &ModelConfig) -> Result<PromptOutput, String> {
+    let endpoint = config.api_endpoint.clone().unwrap_or_default();
+    let target = endpoint.strip_prefix("mcp:").unwrap_or("").trim().to_string();
+    if target.is_empty() {
+        return Err("mcp model needs api_endpoint = mcp:<tool> or mcp:agent:<name>".to_string());
+    }
+    // `mcp:agent:<name>` -> the tool row an agent registered (ozone_agent_offer: default name `agent_<name>`)
+    let tool = match target.strip_prefix("agent:") {
+        Some(name) if !name.trim().is_empty() => format!("agent_{}", name.trim()),
+        _ => target.clone(),
+    };
+    let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let token = env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default();
+    let started = std::time::Instant::now();
+    let body = serde_json::json!({
+        "tool": tool,
+        "agent": "orchestrator",
+        "input": {
+            "kind": "model_call",
+            "instruction": input.prompt,
+            "system": input.system_prompt,
+            "context": input.aggregated_context,
+            "context_ids": input.context,
+            "temperature": input.temperature,
+            "max_tokens": input.max_tokens,
+            "model": config.api_model,
+        },
+        "context": { "source": "mcp-model", "internal": true },
+    });
+    // No client timeout: an agent-backed model AWAITS its report by design (the same as an agent provider step); a host-callable tool answers on its own.
+    let mut req = reqwest::Client::new().post(format!("{host}/mcp/call")).json(&body);
+    if !token.is_empty() {
+        req = req.header("x-oz-internal", token);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("mcp model '{tool}': the host's /mcp/call is unreachable ({e})"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("mcp model '{tool}': unreadable /mcp/call reply (HTTP {status}): {e}"))?;
+    let failed = v.get("success").and_then(|b| b.as_bool()) == Some(false) || !status.is_success();
+    if failed {
+        let why = v
+            .get("error")
+            .and_then(|e| e.as_str())
+            .map(str::to_string)
+            .or_else(|| v.get("output").and_then(mcp_reply_text))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        // A jurisdiction hold arrives as `AWAITING_OPERATOR: …` — passed through untouched so the caller pauses and retries it.
+        return Err(format!("mcp model '{tool}' failed: {why}"));
+    }
+    let text = v
+        .get("output")
+        .and_then(mcp_reply_text)
+        .ok_or_else(|| format!("mcp model '{tool}' returned an empty answer"))?;
+    Ok(PromptOutput {
+        response: text,
+        model_used: format!("mcp:{target}"),
         finish_reason: Some("stop".to_string()),
         total_time_ms: Some(started.elapsed().as_millis() as f32),
         ..Default::default()

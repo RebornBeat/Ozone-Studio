@@ -102,7 +102,9 @@ async function bridgeOrHttp<T>(bridgeFn: string, httpPath: string): Promise<T> {
   if (oz?.http?.get) {
     return (await oz.http.get(httpPath)) as T;
   }
-  const res = await fetch(`${OZONE_HOST}${httpPath}`, {});
+  // Protected GET routes (strict hosts) need the device session as a header, exactly like postHttp.
+  const token = deviceToken();
+  const res = await fetch(`${OZONE_HOST}${httpPath}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
   if (!res.ok) {
     throw new Error(`ozone host ${httpPath} → HTTP ${res.status}`);
   }
@@ -183,6 +185,18 @@ export function pairingStatus(pairingId: string): Promise<{
 
 export function listDevices(): Promise<{ devices: DeviceInfo[] }> {
   return bridgeOrHttp("devices", "/devices");
+}
+
+// ── Device keys (strict hosts: an unknown key is PENDING until the operator approves it) ──────────────────────────────────────────────
+export interface DeviceKey {
+  public_key_hex: string; status: "approved" | "pending" | "revoked" | string; name: string; operator: boolean;
+  first_seen: number; decided_at: number; decided_by: string; origin: string;
+}
+export function listDeviceKeys() {
+  return hostGet<{ success: boolean; error?: string; keys?: DeviceKey[] }>("/devices/keys");
+}
+export function decideDeviceKey(key: string, approve: boolean, opts: { name?: string; operator?: boolean; by?: string } = {}) {
+  return hostPost<{ success: boolean; error?: string; key?: DeviceKey }>("/devices/keys/decide", { key, approve, name: opts.name, operator: !!opts.operator, by: opts.by ?? "operator" });
 }
 
 // ── MCP tools ─────────────────────────────────────────────────────────────

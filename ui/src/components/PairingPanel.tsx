@@ -6,6 +6,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   DeviceInfo,
+  DeviceKey,
+  decideDeviceKey,
+  listDeviceKeys,
   listDevices,
   pairingStatus,
   startPairing,
@@ -21,6 +24,8 @@ export const PairingPanel: React.FC = () => {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [keys, setKeys] = useState<DeviceKey[]>([]);
+  const [keyNote, setKeyNote] = useState("");
   const pairingIdRef = useRef<string>("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -33,7 +38,34 @@ export const PairingPanel: React.FC = () => {
     }
   }, []);
 
+  const refreshKeys = useCallback(async () => {
+    try {
+      const out = await listDeviceKeys();
+      if (out?.success === false) {
+        setKeyNote(out.error ?? "Device keys are visible to the operator key only.");
+        setKeys([]);
+      } else {
+        setKeyNote("");
+        setKeys(out.keys ?? []);
+      }
+    } catch (e: any) {
+      setKeyNote(e?.message ?? "Could not load device keys");
+    }
+  }, []);
+
+  const decideKey = async (k: DeviceKey, approve: boolean, operator = false) => {
+    setKeyNote("");
+    try {
+      const out = await decideDeviceKey(k.public_key_hex, approve, { operator });
+      if (out?.success === false) throw new Error(out.error ?? "Could not record the decision");
+      await refreshKeys();
+    } catch (e: any) {
+      setKeyNote(e?.message ?? "Could not record the decision");
+    }
+  };
+
   useEffect(() => {
+    refreshKeys();
     refreshDevices();
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
@@ -233,6 +265,41 @@ export const PairingPanel: React.FC = () => {
                 </td>
                 <td style={{ opacity: 0.75 }}>
                   {new Date(d.last_seen * 1000).toLocaleString()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h4 style={{ margin: "18px 0 6px" }}>Device keys ({keys.length})</h4>
+      <p style={{ opacity: 0.75, fontSize: 12.5, margin: "0 0 8px" }}>
+        On a strict host an unknown device key does not get in on its own: it is listed here as pending, and no session is issued until you approve it.
+        The first key a strict host ever sees becomes the operator key — check that it is yours.
+      </p>
+      {keyNote && <div className="oempty">{keyNote}</div>}
+      {keys.length === 0 && !keyNote ? (
+        <div className="oempty">No device keys recorded yet.</div>
+      ) : (
+        <table className="otable">
+          <thead>
+            <tr><th>Key</th><th>Status</th><th>Name</th><th>First seen</th><th></th></tr>
+          </thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k.public_key_hex}>
+                <td className="omono">{k.public_key_hex.slice(0, 16)}…</td>
+                <td>
+                  <span className="ochip cat">{k.status}{k.operator ? " · operator" : ""}</span>
+                </td>
+                <td>{k.name || ""}</td>
+                <td style={{ opacity: 0.75 }}>{k.first_seen ? new Date(k.first_seen * 1000).toLocaleString() : ""}</td>
+                <td>
+                  {k.status !== "approved" && (
+                    <button className="obtn" onClick={() => decideKey(k, true)}>Approve</button>
+                  )}{" "}
+                  {k.status !== "revoked" && (
+                    <button className="obtn" onClick={() => decideKey(k, false)}>Revoke</button>
+                  )}
                 </td>
               </tr>
             ))}

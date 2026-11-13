@@ -11,11 +11,11 @@ A request is accepted with EITHER credential:
 ## Protected prefixes (grpc/mod.rs `session_gate`)
 `/config/set` `/mcp/tools` `/mcp/call` `/chat/` `/context/` `/ripple/` `/marketplace/` `/network/` `/task/` `/consciousness/reviews/resolve`
 `/capture/ingest_image` `/capture/ingest_uidocument` `/pipelines/register` `/walk/` `/agent/` `/jurisdiction/` `/history/` and, added in the credentials
-pass: `/pipelines/unregister` `/orchestration/` `/consciousness/review_pass` `/pipeline/cancel`; mutating-only (non-GET): `/monitor/activity`.
+pass: `/pipelines/unregister` `/orchestration/` `/consciousness/review_pass` `/pipeline/cancel`; and, added in the security-final pass (2026-11-12): `/devices/keys` `/pipeline/execute` `/zsei/query`; mutating-only (non-GET): `/monitor/activity`.
 Exempt: `/jurisdiction/outbound/check` (spawned prompt binary has no session; read-only check).
 Handler-level: `/orchestrate` now REQUIRES a credential on a strict host — a valid body `session_token`, OR a valid Bearer/`x-oz-session` header, OR
-`x-oz-internal` (a missing credential is refused; an invalid body token is still refused). `/pipeline/execute` and `/zsei/query` still validate their body
-token themselves (unchanged).
+`x-oz-internal` (a missing credential is refused; an invalid body token is still refused). `/pipeline/execute` and `/zsei/query` now need a HEADER credential at
+the gate (device session or internal token) and still validate a body token when one is sent.
 
 ## Who uses what
 | Caller | Credential | Notes |
@@ -30,11 +30,26 @@ token themselves (unchanged).
 | Tool servers (git-mcp restore, others) → host | `x-oz-internal` via `tools/shared/guard.mjs::internalHeaders()` | token lookup: `OZONE_INTERNAL_TOKEN`, `OZONE_INTERNAL_TOKEN_FILE`, `$OZONE_DATA_DIR/.internal_token`, repo `target/release/zsei_data/.internal_token`, `zsei_data/.internal_token` |
 | `tools/zcode-connector` (register/unregister/activity) | device-key session (rewritten by the ZCode/CC integration review, commit b8b3b22) | was sending nothing: failed on strict hosts; my interim internal-token hunk was superseded by that rewrite |
 | `tools/ozone-shared-context` | `x-oz-internal` (own reader) | unchanged |
-| Browser plugin (`tools/browser-plugin`) | NONE yet | a browser extension cannot read the token file; needs the pairing flow — OPEN |
+| Browser plugin (`tools/browser-plugin`) | paired device session (`POST /pairing/start` → operator approves out of band → `GET /pairing/status` releases the token; kept in `chrome.storage.local`; popup "Pair this browser") | never auto-approved; a 401 opens a new pairing |
+| Spawned modality / general pipelines → `/zsei/query`, `/pipeline/execute` | `x-oz-internal` from `OZONE_INTERNAL_TOKEN` | added at 35 header sites + the depth raw-HTTP request + file_link |
 | Host-internal loops | in-process (no HTTP) | not affected |
 
+## Device-key approval (security-final, 2026-11-12)
+`POST /auth/authenticate` used to create a user and device for ANY unknown ed25519 key on first use, so a strict-session session only proved "a key signed".
+Now (`src/auth/mod.rs`, durable `<keystore>/key_registry.json`; the in-memory user table is rebuilt every boot, so approval lives on disk):
+- **Strict host with setup complete** (`OZONE_REQUIRE_SESSION` on and both setup flags set): an unknown key is recorded `pending` and refused with
+  `PENDING_APPROVAL: …` (no session) until an operator approves it. Already-approved keys keep working across restarts. A revoked key gets `KEY_REVOKED` and its live sessions end.
+- **First run / non-strict host:** an unknown key is enrolled `approved` (the first key ever seen is an operator key).
+- **Upgrade from the auto-enrol build:** a strict host whose registry has NO approved key lets the FIRST key in as the operator (trust-on-first-use, logged as a warning) so the
+  operator is never locked out; every later unknown key is pending. Pre-seed operator keys with `OZONE_APPROVED_KEYS=<pubhex>,<pubhex>` (no UI needed).
+- **Who approves:** `GET /devices/keys`, `POST /devices/keys/decide {key, approve, name?, operator?}` accept the host's internal token or a session of an approved
+  `operator` key only (an approved agent key is not an operator; pairing sessions are not operators). UI: Pairing → Device keys. CLI: `ozone devices [keys] | approve <prefix> [--operator] | revoke <prefix>`.
+- Unreadable registry = the host refuses to start (never "no keys known"); a registry write failure refuses the authentication.
+- Clients explain themselves: ozone-cli, ozone-mcp, zcode-connector and e2e/third-party scripts print the pending-approval message with the key prefix.
+- Per-agent keys (ozone-mcp `--init-key`) are separate host users and therefore start pending; the operator approves them once. The shared operator key stays enrolled.
+
 ## Open
-- `/pipeline/execute`, `/zsei/query`, `/orchestrate/status`, `/order/*`, `/callgraph/*`, `/capability/gaps`, `/methodology/refinement`, `/config/get`,
-  `/quota`, `/model-ledger-summary` are outside the protected list (read paths or body-token validated). The EU host binds 127.0.0.1 and CORS is a
-  predicate, so exposure = same-machine processes. Extend the list only with the same caller trace done here.
-- Browser plugin pairing; `tools/walk-scorecard` makes no HTTP calls (reads files).
+- `/orchestrate/status`, `/order/*`, `/callgraph/*`, `/capability/gaps`, `/methodology/refinement`, `/config/get`, `/quota`, `/model-ledger-summary` stay outside the
+  protected list (read paths). The EU host binds 127.0.0.1 and CORS is a predicate, so exposure = same-machine processes. Extend only with a caller trace.
+- Key approval never ran; the Electron main process shows its own generic auth error for `PENDING_APPROVAL` (the first operator key is TOFU on an empty registry).
+- `tools/walk-scorecard` makes no HTTP calls (reads files).

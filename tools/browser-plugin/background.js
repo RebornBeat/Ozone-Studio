@@ -32,14 +32,79 @@ function agentId() {
   return chrome.runtime.id;
 }
 
-async function apiPost(path, body) {
+// ── credential: a PAIRED device session (strict hosts, 2026-11-12) ────────────────────────────────────
+// /pipelines/register and POST /monitor/activity are session-protected on a strict host. The plugin has no device key, so it uses the host's own
+// pairing flow: POST /pairing/start returns a pairing id; the operator approves it OUT OF BAND (the code is shown on the HOST console / file and
+// typed on the host's /pair/<id> page — the plugin never sees the code); /pairing/status then releases the session token to this plugin, which keeps
+// it in chrome.storage.local (never sync) and sends it as `Authorization: Bearer`. A 401 clears it and starts a new pairing.
+const SESSION_KEY = "ozoneSession";
+const PAIRING_KEY = "ozonePairing";
+
+async function storedSession() {
+  const o = await chrome.storage.local.get(SESSION_KEY);
+  const s = o[SESSION_KEY];
+  if (s && s.token && (!s.expires_at || s.expires_at * 1000 > Date.now())) return s.token;
+  return null;
+}
+
+async function startPairing() {
   const cfg = await getConfig();
-  const resp = await fetch(`${cfg.ozoneUrl}${path}`, {
+  const resp = await fetch(`${cfg.ozoneUrl}/pairing/start`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ device_hint: `Browser plugin (${cfg.agentName})` }),
+  });
+  if (!resp.ok) throw new Error(`/pairing/start -> HTTP ${resp.status}`);
+  const j = await resp.json();
+  await chrome.storage.local.set({ [PAIRING_KEY]: { pairing_id: j.pairing_id, approve_url: j.approve_url, expires_at: j.expires_at, started: Date.now() } });
+  return j;
+}
+
+/** Poll an existing pairing once; returns the session token when the operator approved it. */
+async function pollPairing() {
+  const cfg = await getConfig();
+  const o = await chrome.storage.local.get(PAIRING_KEY);
+  const p = o[PAIRING_KEY];
+  if (!p) return null;
+  const resp = await fetch(`${cfg.ozoneUrl}/pairing/status?pairing_id=${encodeURIComponent(p.pairing_id)}`);
+  if (!resp.ok) return null;
+  const j = await resp.json();
+  if (j.status === "approved" && j.session_token) {
+    await chrome.storage.local.set({ [SESSION_KEY]: { token: j.session_token, expires_at: j.expires_at ?? null } });
+    await chrome.storage.local.remove(PAIRING_KEY);
+    return j.session_token;
+  }
+  if (j.status === "expired" || j.status === "unknown") await chrome.storage.local.remove(PAIRING_KEY);
+  return null;
+}
+
+/** A session if there is one; otherwise make sure a pairing is open (never auto-approved) and return null. */
+async function ensureSession() {
+  const have = await storedSession();
+  if (have) return have;
+  const polled = await pollPairing();
+  if (polled) return polled;
+  const o = await chrome.storage.local.get(PAIRING_KEY);
+  if (!o[PAIRING_KEY]) await startPairing();
+  return null;
+}
+
+async function apiPost(path, body) {
+  const cfg = await getConfig();
+  const call = async (token) => fetch(`${cfg.ozoneUrl}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
   });
-  if (!resp.ok) throw new Error(`${path} -> HTTP ${resp.status}`);
+  let token = await ensureSession();
+  let resp = await call(token);
+  if (resp.status === 401) {
+    // expired / revoked session: forget it and open a new pairing (the operator approves it again)
+    await chrome.storage.local.remove(SESSION_KEY);
+    token = await ensureSession();
+    resp = await call(token);
+  }
+  if (!resp.ok) throw new Error(`${path} -> HTTP ${resp.status}${resp.status === 401 ? " (waiting for the operator to approve this browser: see the plugin popup)" : ""}`);
   return resp.json();
 }
 
@@ -114,6 +179,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     } else if (msg.type === "pushTest") {
       await pushActivity("external", "Test activity from browser plugin");
       sendResponse({ ok: true });
+    } else if (msg.type === "getPairing") {
+      const session = await storedSession();
+      const o = await chrome.storage.local.get(PAIRING_KEY);
+      sendResponse({ paired: !!session, pairing: o[PAIRING_KEY] ?? null });
+    } else if (msg.type === "startPairing") {
+      await chrome.storage.local.remove(SESSION_KEY);
+      await chrome.storage.local.remove(PAIRING_KEY);
+      const j = await startPairing();
+      sendResponse({ ok: true, approve_url: j.approve_url, pairing_id: j.pairing_id });
     } else if (msg.type === "reregister") {
       await register();
       sendResponse({ ok: true });

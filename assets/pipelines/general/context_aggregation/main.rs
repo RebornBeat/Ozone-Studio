@@ -168,7 +168,7 @@ const HOST_CALL_CONCURRENCY: usize = 16;
 async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, String> {
     let client = http_client();
     let resp = client
-        .post(format!("{}/zsei/query", ozone_host())).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default())
+        .post(format!("{}/zsei/query", ozone_host())).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default()).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
         .json(&serde_json::json!({"query": query, "session_token": ""}))
         .send()
         .await

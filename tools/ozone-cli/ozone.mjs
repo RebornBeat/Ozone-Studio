@@ -80,7 +80,15 @@ async function ensureSessionToken() {
   if (!ch?.challenge) throw new Error("no challenge from host — is it running?");
   const signature = crypto.sign(null, Buffer.from(ch.challenge, "hex"), privateKey).toString("hex");
   const auth = await req("POST", "/auth/authenticate", { public_key: rawPub, signature });
-  if (!auth?.success || !auth?.session_token) throw new Error(`host auth failed: ${auth?.error ?? "unknown"}`);
+  if (!auth?.success || !auth?.session_token) {
+    const why = String(auth?.error ?? "unknown");
+    if (why.startsWith("PENDING_APPROVAL")) {
+      // A strict host does not enrol an unknown key by itself: this device key is recorded as pending until the operator approves it.
+      throw new Error(`${why}\n  This machine's key (${rawPub.slice(0, 16)}…) is waiting for the operator. On the host: ozone devices approve ${rawPub.slice(0, 16)} (from an approved operator key), or approve it in the UI under Pairing → Device keys.`);
+    }
+    if (why.startsWith("KEY_REVOKED")) throw new Error(`${why}\n  The operator revoked this device key; ask them to approve it again.`);
+    throw new Error(`host auth failed: ${why}`);
+  }
   cachedToken = auth.session_token;
   return cachedToken;
 }
@@ -179,6 +187,30 @@ async function cmdMcpCall(args) {
   console.log(JSON.stringify(result, null, 2));
 }
 
+async function cmdDevices(args) {
+  const [sub, keyRef, ...flags] = args;
+  if (!sub || sub === "keys") {
+    const out = await areq("GET", "/devices/keys");
+    if (!out?.success) { console.error(out?.error ?? "could not list device keys (operator key or the host's internal token required)"); process.exit(1); }
+    printTable(out.keys ?? [], [
+      { label: "key", get: (k) => String(k.public_key_hex).slice(0, 16) + "…" },
+      { label: "status", get: (k) => k.status + (k.operator ? " (operator)" : "") },
+      { label: "name", get: (k) => k.name || "-" },
+      { label: "first seen", get: (k) => fmtDate(k.first_seen) },
+    ]);
+    return;
+  }
+  if ((sub === "approve" || sub === "revoke") && keyRef) {
+    const operator = flags.includes("--operator");
+    const out = await areq("POST", "/devices/keys/decide", { key: keyRef, approve: sub === "approve", operator, by: "ozone-cli" });
+    if (!out?.success) { console.error(out?.error ?? "refused"); process.exit(1); }
+    console.log(`${sub === "approve" ? "approved" : "revoked"} ${String(out.key?.public_key_hex ?? keyRef).slice(0, 16)}…`);
+    return;
+  }
+  console.error("usage: ozone devices [keys] | ozone devices approve <key-prefix> [--operator] | ozone devices revoke <key-prefix>");
+  process.exit(1);
+}
+
 async function main() {
   const [, , cmd, ...rest] = process.argv;
   try {
@@ -187,6 +219,7 @@ async function main() {
       case "order": await cmdOrder(rest); break;
       case "capture": await cmdCapture(rest); break;
       case "chat": await cmdChat(rest); break;
+      case "devices": await cmdDevices(rest); break;
       case "mcp":
         if (rest[0] === "list") await cmdMcpList();
         else if (rest[0] === "call") await cmdMcpCall(rest.slice(1));
@@ -199,6 +232,7 @@ async function main() {
           "  ozone order [--due today|overdue|week|upcoming]\n" +
           '  ozone capture "<text>" [--kind todo|note|meeting] [--due <ISO date>]\n' +
           '  ozone chat "<prompt>"\n' +
+          "  ozone devices [keys] | approve <key-prefix> [--operator] | revoke <key-prefix>   (strict hosts: operator key only)\n" +
           "  ozone mcp list\n" +
           "  ozone mcp call <tool> '<json input>'\n",
         );

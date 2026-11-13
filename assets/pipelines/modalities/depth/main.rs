@@ -1198,8 +1198,10 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
     // trace + origin correlation headers (so this pipeline's store calls join the walk's hit log); header values are single-line by construction
     let trace = std::env::var("OZONE_TRACE_ID").unwrap_or_default().replace(['\r', '\n'], "");
     let origin = std::env::var("OZONE_ORIGIN").unwrap_or_default().replace(['\r', '\n'], "");
+    // the host's internal token (strict hosts require a credential on /zsei/query); single-line by construction (hex)
+    let internal = std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default().replace(['\r', '\n'], "");
     let request = format!(
-        "POST /zsei/query HTTP/1.1\r\nHost: {bare}\r\nContent-Type: application/json\r\nx-ozone-trace: {trace}\r\nx-ozone-origin: {origin}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /zsei/query HTTP/1.1\r\nHost: {bare}\r\nContent-Type: application/json\r\nx-ozone-trace: {trace}\r\nx-ozone-origin: {origin}\r\nx-oz-internal: {internal}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(), body
     );
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {

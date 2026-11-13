@@ -1399,7 +1399,7 @@ impl PipelineExecutor {
             }
         });
         let client = reqwest::Client::new();
-        let resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default())
+        let resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default()).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
             .json(&serde_json::json!({"query": {"CreateContainer": {"parent_id": project_id, "container": container}}, "session_token": ""}))
             .timeout(std::time::Duration::from_secs(30))
             .send().await.map_err(|e| e.to_string())?;
@@ -1431,7 +1431,7 @@ impl PipelineExecutor {
     async fn add_cross_modal_relationship(&self, container_id: u64, target_id: u64) -> Result<(), String> {
         let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
         let client = reqwest::Client::new();
-        let resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default())
+        let resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default()).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
             .json(&serde_json::json!({"query": {"GetContainer": {"container_id": container_id}}, "session_token": ""}))
             .timeout(std::time::Duration::from_secs(30))
             .send().await.map_err(|e| e.to_string())?;
@@ -1470,7 +1470,7 @@ impl PipelineExecutor {
             "discovered_via": "Manual"
         }));
 
-        let update_resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default())
+        let update_resp = client.post(format!("{host}/zsei/query")).header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default()).header("x-ozone-origin", std::env::var("OZONE_ORIGIN").unwrap_or_default()).header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
             .json(&serde_json::json!({"query": {"UpdateContainer": {"container_id": container_id, "updates": {"context": context}}}, "session_token": ""}))
             .timeout(std::time::Duration::from_secs(30))
             .send().await.map_err(|e| e.to_string())?;

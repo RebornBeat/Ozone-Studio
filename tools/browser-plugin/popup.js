@@ -31,4 +31,24 @@ $("pushTest").addEventListener("click", () => {
   });
 });
 
+function showPairing() {
+  chrome.runtime.sendMessage({ type: "getPairing" }, (resp) => {
+    const el = $("pairing");
+    if (!resp) { el.textContent = ""; return; }
+    if (resp.paired) { el.textContent = "Paired: this browser holds an approved session."; return; }
+    if (resp.pairing) {
+      el.textContent = "Waiting for the operator: open " + resp.pairing.approve_url + " and type the code shown on the host console. The plugin never sees the code.";
+      return;
+    }
+    el.textContent = "Not paired yet. Strict hosts need this browser approved before it can register.";
+  });
+}
+$("pair").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "startPairing" }, (resp) => {
+    $("status").textContent = resp?.ok ? "Pairing started — approve it on the host." : "Could not start pairing — is Ozone-Studio running?";
+    showPairing();
+  });
+});
+setInterval(showPairing, 4000);
+showPairing();
 loadConfig();

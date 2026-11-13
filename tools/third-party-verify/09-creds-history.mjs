@@ -21,6 +21,10 @@ const anonymous = [
   ["C6", "POST", "/pipeline/cancel", { pipeline_id: 0, session_token: "" }],
   ["C7", "GET", "/jurisdiction/held"],
   ["C8", "GET", "/agent/open"],
+  ["C10", "POST", "/pipeline/execute", { pipeline_id: 0, input: {}, session_token: "" }],
+  ["C11", "POST", "/zsei/query", { query: { GetProjects: { workspace_id: 1 } }, session_token: "" }],
+  ["C12", "GET", "/devices/keys"],
+  ["C13", "POST", "/devices/keys/decide", { key: "00000000", approve: true }],
 ];
 for (const [id, method, p, body] of anonymous) {
   if (!strict) { s.skip(id, `${method} ${p} refuses an anonymous caller`, "host is not in strict-session mode"); continue; }
