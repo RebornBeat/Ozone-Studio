@@ -136,7 +136,9 @@ function recordMutation(agent, tool, detail) {
     fs.appendFileSync(path.join(STATE_DIR, "notes.jsonl"), JSON.stringify(note) + "\n");
     return note.id;
   } catch (e) {
-    return null; // coordination note failure never hides the real result; the result reports note_id:null
+    // A failed note never hides the real result (the result reports note_id:null) but it is NOT silent (no-skip sweep 3).
+    console.error(`[ozone-mcp] coordination note not written: ${e instanceof Error ? e.message : e}`);
+    return null;
   }
 }
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 16);
@@ -218,7 +220,7 @@ function appendWalkRows(tok, rows) {
   fs.appendFileSync(walkFile(tok), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 function indexWalk(entry) {
-  try { fs.mkdirSync(WALK_DIR, { recursive: true }); fs.appendFileSync(path.join(WALK_DIR, "index.jsonl"), JSON.stringify(entry) + "\n"); } catch { /* the host record is the truth */ }
+  try { fs.mkdirSync(WALK_DIR, { recursive: true }); fs.appendFileSync(path.join(WALK_DIR, "index.jsonl"), JSON.stringify(entry) + "\n"); } catch (e) { console.error(`[ozone-mcp] walk index not written (the host record is the truth; the mirror is derived): ${e instanceof Error ? e.message : e}`); }
 }
 /** Flatten a work-order tree into [{key,title,status}] — shape read defensively, nothing invented. */
 function flattenItems(node, out = []) {
@@ -256,7 +258,7 @@ async function advanceWalk(agent, tok) {
   appendWalkRows(tok, added);
   const finalSeen = status?.found && status.state && status.state !== "running";
   if (finalSeen && !fs.existsSync(path.join(WALK_DIR, `${tok}.done`))) {
-    try { fs.writeFileSync(path.join(WALK_DIR, `${tok}.done`), String(Date.now())); } catch { /* marker only */ }
+    try { fs.writeFileSync(path.join(WALK_DIR, `${tok}.done`), String(Date.now())); } catch (e) { console.error(`[ozone-mcp] walk done-marker not written (derived marker; it is rewritten on the next feed read): ${e instanceof Error ? e.message : e}`); }
     recordMutation(agent, "ozone_walk_state", { run_token: tok, state: status.state, task_id: status.task_id ?? null, awaiting: !!status.awaiting });
   }
   return { added: added.length, state: status?.state ?? null, final: !!finalSeen, task_id: taskId ?? null };

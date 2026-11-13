@@ -49,11 +49,12 @@
  * agent provider with ozone_agent_offer). This connector remains the registry/heartbeat/activity reference and, in `watch`, tells the
  * monitor feed when agent-provider requests await ZCode. See docs/AGENT_INTEGRATION_ZCODE_CC.md.
  *
- * >>> THE ONE THING YOU MUST FILL IN (only for the pipeline-9 model role): handleModelCall() below. <<<
- * This file has no way to know how your ZCode installation actually runs
- * (a CLI subprocess? a local API server? something else) — that call is
- * yours to wire. Left unfilled, it responds honestly with an error instead
- * of fabricating a fake completion.
+ * DECISION (operator-delegated, 2026-11-13): handleModelCall() STAYS UNSUPPORTED. ZCode is a desktop app with no headless CLI (last verified
+ * 2026-09-06), so there is nothing honest to spawn, and a fake completion would corrupt every token count and model_used comparison.
+ * `node connect.js whoami` reports this plainly (`model_role: "unsupported"`). WHEN A HEADLESS ZCODE APPEARS: do NOT edit this function —
+ * register it in the HOST as a `cli` model (the vendored transport added 2026-11-12: `model_type "cli"`, endpoint `cli:zcode`, command from
+ * `OZONE_CLI_ZCODE_COMMAND`, prompt on stdin, answer on stdout; paid-refusal and the jurisdiction check apply like any model). Until then ZCode
+ * takes part as an MCP client (see above). This function responds with an honest error instead of fabricating a completion.
  *
  * Usage:
  *   node connect.js watch                resilient register + heartbeat + serve loop (Ctrl-C leaves cleanly)
@@ -171,11 +172,35 @@ function internalToken() {
   return "";
 }
 
+// Per-pipeline SCOPED credential (src/pipeline_creds.rs): the host returns it ONCE at first registration; kept 0600 next to the agent's key and
+// presented as `x-oz-pipeline` on later registrations (heartbeats). Never printed.
+function credPath() {
+  const os = require("os");
+  const path = require("path");
+  const safe = String(agentName).replace(/[^A-Za-z0-9._-]/g, "_");
+  return path.join(os.homedir(), ".ozone-cli", "agents", safe, `pipeline-${agentId}.cred`);
+}
+function loadPipelineCred() {
+  try {
+    return require("fs").readFileSync(credPath(), "utf8").trim();
+  } catch (_) {
+    return "";
+  }
+}
+function savePipelineCred(token) {
+  const fs = require("fs");
+  const path = require("path");
+  fs.mkdirSync(path.dirname(credPath()), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(credPath(), token + "\n", { mode: 0o600 });
+}
+
 async function call(method, p, body) {
   const once = async (force) => {
     const tok = await sessionToken(force);
     const headers = { "Content-Type": "application/json" };
     if (tok) headers.Authorization = `Bearer ${tok}`;
+    const pc = p.startsWith("/pipelines/register") ? loadPipelineCred() : "";
+    if (pc) headers["x-oz-pipeline"] = pc;
     return fetch(`${host}${p}`, { method, headers, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
   };
   let res = await once(false);
@@ -218,6 +243,11 @@ async function register() {
     execute_url: executeUrl(),
     roles,
   });
+  if (out && typeof out.credential === "string" && out.credential) {
+    savePipelineCred(out.credential);
+    delete out.credential; // never printed
+    console.log("[connect] pipeline credential stored (shown once by the host)");
+  }
   console.log(
     `[connect] registered ${agentName} (${agentId}) roles=[${roles.join(",")}] execute_url=${executeUrl()}: ${JSON.stringify(out)}`,
   );
@@ -235,6 +265,7 @@ async function activity(message, level = "info", kind = "agent") {
 
 async function unregister() {
   const out = await post("/pipelines/unregister", { pipeline_id: agentId });
+  try { require("fs").unlinkSync(credPath()); } catch (_) { /* none stored */ } // the host revoked it with the registration
   console.log(`[connect] unregistered: ${JSON.stringify(out)}`);
 }
 
@@ -367,7 +398,7 @@ const arg = process.argv[3];
   else if (cmd === "activity") await activity(arg || "(empty)");
   else if (cmd === "unregister") await unregister();
   else if (cmd === "requests") console.log(JSON.stringify(await get(`/agent/requests?agent=${encodeURIComponent(agentName)}`), null, 2));
-  else if (cmd === "whoami") console.log(JSON.stringify({ agent: agentName, host, key_path: fs.existsSync(keyPath) ? keyPath : null, per_agent_key: keyPath === perAgentKey, provider_endpoint: providerEndpoint, jurisdiction_check: jurisdictionOff ? "off" : "on" }));
+  else if (cmd === "whoami") console.log(JSON.stringify({ agent: agentName, host, key_path: fs.existsSync(keyPath) ? keyPath : null, per_agent_key: keyPath === perAgentKey, provider_endpoint: providerEndpoint, jurisdiction_check: jurisdictionOff ? "off" : "on", model_role: "unsupported", model_role_note: "ZCode is a desktop app with no headless CLI: it takes part through ozone-mcp (ozone_orchestrate, walk feed, agent provider). When a headless ZCode exists, register it in the host as a cli model (endpoint cli:zcode, OZONE_CLI_ZCODE_COMMAND) instead of wiring handleModelCall()." }));
   else {
     console.error(`unknown command: ${cmd} (watch | register | activity | unregister | requests | whoami)`);
     process.exit(1);

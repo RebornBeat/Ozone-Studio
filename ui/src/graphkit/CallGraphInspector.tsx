@@ -9,6 +9,7 @@
 import React, { useMemo, useState } from "react";
 import { reachable, KIND_LABEL, type CGLit, type CGScene } from "./callGraphLayout";
 import type { CallGraphMetaFeedEvent, CallGraphRun, CallGraphRunEvent } from "../ozoneClient";
+import type { RouteSignalNotes } from "./routeSignals";
 
 export const CallGraphInspector: React.FC<{
   scene: CGScene;
@@ -24,7 +25,9 @@ export const CallGraphInspector: React.FC<{
   metaEvents?: CallGraphMetaFeedEvent[];
   loopFilter?: string | null;
   onLoopFilter?: (loop: string | null) => void;
-}> = ({ scene, lit, events, watched, selected, trail, onSelect, onBack, onPad, metaEvents = [], loopFilter = null, onLoopFilter }) => {
+  /** which route / guardrail nodes were lit from real data and which have NO live signal (see routeSignals.ts) */
+  routeNotes?: RouteSignalNotes;
+}> = ({ scene, lit, events, watched, selected, trail, onSelect, onBack, onPad, metaEvents = [], loopFilter = null, onLoopFilter, routeNotes }) => {
   const [copied, setCopied] = useState(false);
   // the event list is rendered in chunks (newest first window) so a long run never builds a huge DOM; every event stays reachable
   const [shown, setShown] = useState(200);
@@ -138,6 +141,23 @@ export const CallGraphInspector: React.FC<{
                 ))}
               </ol>
             </>
+          )}
+        </>
+      )}
+
+      {routeNotes && (
+        <>
+          <h4>Routes plane — live signal</h4>
+          <div className="gnw-muted">
+            Lit from real data only: the jurisdiction decision log (entry points), the call index of a watched walk and the background-loop calls.
+            {routeNotes.evidenced.length > 0 ? ` Lit now: ${routeNotes.evidenced.join(", ")}.` : " Nothing has been observed yet."}
+            {routeNotes.walkRoutesTogether ? " R1 and R2 are lit together: the call index cannot tell them apart." : ""}
+          </div>
+          {routeNotes.noSignal.length > 0 && (
+            <div className="gnw-muted">No live signal exists for {routeNotes.noSignal.join(", ")} — they show the static graph only, never a guess.</div>
+          )}
+          {routeNotes.unmappedEntries.length > 0 && (
+            <div className="gnw-muted">Decision-log entries with no node here (outbound gate, agreements, ...): {routeNotes.unmappedEntries.join(", ")}.</div>
           )}
         </>
       )}

@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import { fetchHeldCalls, type HeldCallsResponse } from "../ozoneClient";
+import { openDeepLink } from "../deepLinks";
 
 const card: React.CSSProperties = { border: "1px solid #2a3a4d", borderRadius: 8, padding: 12, background: "#101923" };
 const muted: React.CSSProperties = { color: "#8fa7bf", fontSize: 11.5 };
@@ -109,11 +110,14 @@ export const HeldCallsChip: React.FC<{ pollMs?: number }> = ({ pollMs = 8000 }) 
     data.unaccepted_requirements.length > 0 ? `${data.unaccepted_requirements.length} requirement${data.unaccepted_requirements.length === 1 ? "" : "s"} to accept` : null,
   ].filter(Boolean);
   return (
-    <span
-      title="The jurisdiction gate is holding outbound calls until you decide. Open Marketplace → Jurisdiction to accept requirements or approve a transfer. Held calls wait and retry on their own; nothing is dropped or let through."
-      style={{ color: "#d9b45f", fontSize: 11 }}
+    <button
+      type="button"
+      onClick={() => openDeepLink("held-calls")}
+      title="The jurisdiction gate is holding outbound calls until you decide. Click to open Marketplace → Jurisdiction (#held-calls) and accept requirements or approve a transfer. Held calls wait and retry on their own; nothing is dropped or let through."
+      aria-label={`Open held calls: ${parts.join(", ")}`}
+      style={{ color: "#d9b45f", fontSize: 11, background: "none", border: "none", padding: 0, cursor: "pointer", font: "inherit" }}
     >
       ⏸ {parts.join(" · ")}
-    </span>
+    </button>
   );
 };

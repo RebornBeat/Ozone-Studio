@@ -59,6 +59,7 @@ import { computeCallGraphScene, computeLit, traversalPath } from "./callGraphLay
 import { CallGraphInspector } from "./CallGraphInspector";
 import { TaskSelector } from "./TaskSelector";
 import { trailForRuns, trailIndices, useMetaEvents, useNodeTrail, useRunEvents, useRunSelection, useRuns } from "./runTrace";
+import { overlayRouteSignals, useDecisionSignals } from "./routeSignals";
 import { setCallLayer, setLoopFilter, useEngineNav } from "../engineNav";
 import { navigateTo } from "../navigation";
 import type { Modality } from "../graphViewTypes";
@@ -441,10 +442,17 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   // META (background-loop) calls: their own feed (they belong to no task trace), polled while the layer is on, lighting the loops plane.
   const metaFeed = useMetaEvents(callLayer);
   const metaScoped = useMemo(() => (loopFilter ? metaFeed.events.filter((e) => e.loop === loopFilter) : metaFeed.events), [metaFeed.events, loopFilter]);
-  const cgLit = useMemo(
+  const cgLitBase = useMemo(
     () => (cgScene ? computeLit(cgScene, [...runEvents.events, ...metaScoped]) : null),
     [cgScene, runEvents.events, metaScoped],
   );
+  // ROUTES plane: lit from real signals only (decision-log entry points, the call index, meta loop calls); the rest is reported as "no live signal".
+  const decisionFeed = useDecisionSignals(callLayer);
+  const routeOverlay = useMemo(
+    () => (cgScene && cgLitBase ? overlayRouteSignals(cgLitBase, cgScene, decisionFeed.decisions, runEvents.events, metaScoped) : null),
+    [cgScene, cgLitBase, decisionFeed.decisions, runEvents.events, metaScoped],
+  );
+  const cgLit = routeOverlay ? routeOverlay.lit : cgLitBase;
   const cgPath = useMemo(() => (cgScene ? traversalPath(cgScene, runEvents.events) : []), [cgScene, runEvents.events]);
   const cgMetaPath = useMemo(() => (cgScene ? traversalPath(cgScene, metaScoped) : []), [cgScene, metaScoped]);
   const nodeTrail = useNodeTrail(projectId);
@@ -1009,6 +1017,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                     onBack={cgBack}
                     onPad={soloModality}
                     metaEvents={metaFeed.events}
+                    routeNotes={routeOverlay ? routeOverlay.notes : undefined}
                     loopFilter={loopFilter}
                     onLoopFilter={setLoopFilter}
                   />

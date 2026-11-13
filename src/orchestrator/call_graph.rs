@@ -272,6 +272,31 @@ fn rows_for_trace(path: &std::path::Path, trace_id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Calls that STARTED (`capture/call_starts.jsonl`) and have no finished row yet (`finished` = every `span_id` already in `call_spans.jsonl` for the
+/// same scope). A start written by a previous process can never finish, so it is reported as `interrupted` (never as running, never dropped).
+/// Rows are `{"kind":"call_running", ts_ms, call_site, pipeline_id, span_id, parent_span, running|interrupted}`; a live view replaces a running
+/// row with the finished `call` row of the same `span_id` when it arrives.
+fn running_rows(starts: Vec<Value>, finished: &std::collections::HashSet<String>, after_ms: u64) -> Vec<Value> {
+    let boot = crate::orchestrator::instrumented::boot_ms();
+    let mut out = Vec::new();
+    for s in starts {
+        let Some(span) = s["span_id"].as_str() else { continue };
+        if finished.contains(span) {
+            continue;
+        }
+        let ts = s["ts_ms"].as_u64().unwrap_or(0);
+        if ts <= after_ms {
+            continue;
+        }
+        let live = ts >= boot;
+        out.push(json!({
+            "kind": "call_running", "ts_ms": ts, "call_site": s["call_site"], "pipeline_id": s["pipeline_id"], "span_id": s["span_id"],
+            "parent_span": s["parent_span"], "running": live, "interrupted": !live,
+        }));
+    }
+    out
+}
+
 /// The trace id of the most recent stage event in `walk_metrics.jsonl` (the walk that is running now, or ran last). Streams the file and keeps
 /// the last row that carries a trace id; `None` when there is no such row. Read-only.
 pub fn latest_trace_id() -> Option<String> {
@@ -361,8 +386,9 @@ pub fn runs_view(since_ms: u64) -> Vec<Value> {
 
 /// `GET /callgraph/events`: the stage events and finished calls of one trace with `ts_ms > after_ms`, oldest first, plus `next` (the newest
 /// `ts_ms` returned, else `after_ms`) — the cursor a live view asks with next time (ask with `next - 1` and de-duplicate: a stage row and a call
-/// row can share a millisecond). Every row is returned (no cap). A call row is written when the call FINISHES, so `started_ms` is derived
-/// (`ts_ms - latency_ms`) and a call still in flight is not here.
+/// row can share a millisecond). Every row is returned (no cap). A call row is written when the call FINISHES (`started_ms` is derived,
+/// `ts_ms - latency_ms`); a call still in flight is reported from its START marker as `kind:"call_running"` (`running:true`; `interrupted:true`
+/// when the process that started it is gone) until its finished `call` row with the same `span_id` arrives.
 pub fn events_since(trace_id: &str, after_ms: u64) -> Value {
     let dir = data_dir();
     let mut events: Vec<Value> = Vec::new();
@@ -376,7 +402,10 @@ pub fn events_since(trace_id: &str, after_ms: u64) -> Value {
             "duration_ms": s["duration_ms"], "summary": s["summary"],
         }));
     }
-    for c in rows_for_trace(&dir.join("capture/call_spans.jsonl"), trace_id) {
+    let finished_rows = rows_for_trace(&dir.join("capture/call_spans.jsonl"), trace_id);
+    let finished_spans: std::collections::HashSet<String> = finished_rows.iter().filter_map(|c| c["span_id"].as_str().map(|s| s.to_string())).collect();
+    events.extend(running_rows(rows_for_trace(&dir.join("capture/call_starts.jsonl"), trace_id), &finished_spans, after_ms));
+    for c in finished_rows {
         let ts = c["ts"]
             .as_str()
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
@@ -395,6 +424,83 @@ pub fn events_since(trace_id: &str, after_ms: u64) -> Value {
     events.sort_by_key(|e| e["ts_ms"].as_u64().unwrap_or(0));
     let next = events.iter().filter_map(|e| e["ts_ms"].as_u64()).max().unwrap_or(after_ms);
     json!({ "success": true, "trace_id": trace_id, "events": events, "next": next })
+}
+
+/// The META (background-loop) call sites of the `loops` graph: `(site label, loop label)` for every `calls_model` edge loop → site, read from the
+/// generated asset. Empty when the asset is missing.
+fn loop_sites() -> Vec<(String, String)> {
+    let Some(asset) = load_asset() else { return Vec::new() };
+    let Some(g) = asset["graphs"].as_array().and_then(|gs| gs.iter().find(|g| g["key"] == "loops")) else { return Vec::new() };
+    let label_of = |id: &str| -> Option<String> {
+        g["nodes"].as_array()?.iter().find(|n| n["id"] == id).and_then(|n| n["label"].as_str().map(|s| s.to_string()))
+    };
+    let mut out = Vec::new();
+    for e in g["edges"].as_array().into_iter().flatten() {
+        if e["kind"] != "calls_model" {
+            continue;
+        }
+        if let (Some(l), Some(s)) = (e["from"].as_str().and_then(label_of), e["to"].as_str().and_then(label_of)) {
+            out.push((s, l));
+        }
+    }
+    out
+}
+
+/// `GET /callgraph/meta?after_ms=C`: the finished model calls of the META background loops (amt_loop, assistant, i_loop, keyword_settle,
+/// meta_loop — whatever the `loops` graph names) after a cursor, oldest first, each tagged with its `loop`. Meta calls are not bound to a task's
+/// walk trace, so they are found by their labelled call site in `capture/call_spans.jsonl` (the same label the loops graph carries), never by
+/// guessing. Every row is returned (no cap). A call row is written when the call FINISHES. The loops have no stage events (only walks do), so
+/// none are reported here — absence of a stage event is not a verdict.
+pub fn meta_events_since(after_ms: u64) -> Value {
+    let sites = loop_sites();
+    let mut events: Vec<Value> = Vec::new();
+    let mut finished_spans: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(f) = std::fs::File::open(data_dir().join("capture/call_spans.jsonl")) {
+        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+            // cheap prefilter: a labelled row; the full parse and exact label match follow
+            if !line.contains("\"call_site\":\"") {
+                continue;
+            }
+            let Ok(c) = serde_json::from_str::<Value>(&line) else { continue };
+            let Some(site) = c["call_site"].as_str() else { continue };
+            let Some((_, lp)) = sites.iter().find(|(s, _)| s == site) else { continue };
+            if let Some(sp) = c["span_id"].as_str() {
+                finished_spans.insert(sp.to_string());
+            }
+            let ts = c["ts"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|d| d.timestamp_millis().max(0) as u64)
+                .unwrap_or(0);
+            if ts <= after_ms {
+                continue;
+            }
+            let latency = c["latency_ms"].as_u64().unwrap_or(0);
+            events.push(json!({
+                "kind": "call", "ts_ms": ts, "started_ms": ts.saturating_sub(latency), "call_site": site, "loop": lp,
+                "pipeline_id": c["pipeline_id"], "span_kind": c["span_kind"], "success": c["success"], "latency_ms": c["latency_ms"],
+                "span_id": c["span_id"], "parent_span": c["parent_span"], "error": c["error"], "trace_id": c["trace_id"],
+            }));
+        }
+    }
+    // META calls still in flight (START markers without a finished row of the same span): `kind:"call_running"`, tagged with their loop.
+    if let Ok(f) = std::fs::File::open(data_dir().join("capture/call_starts.jsonl")) {
+        let starts: Vec<Value> = std::io::BufReader::new(f)
+            .lines()
+            .map_while(Result::ok)
+            .filter(|l| l.contains("\"call_site\":\""))
+            .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+            .filter(|s| s["call_site"].as_str().map(|cs| sites.iter().any(|(site, _)| site == cs)).unwrap_or(false))
+            .collect();
+        for mut r in running_rows(starts, &finished_spans, after_ms) {
+            let lp = sites.iter().find(|(s, _)| Some(s.as_str()) == r["call_site"].as_str()).map(|(_, l)| l.clone());
+            r["loop"] = json!(lp);
+            events.push(r);
+        }
+    }
+    events.sort_by_key(|e| e["ts_ms"].as_u64().unwrap_or(0));
+    let next = events.iter().filter_map(|e| e["ts_ms"].as_u64()).max().unwrap_or(after_ms);
+    json!({ "success": true, "loops": sites.iter().map(|(_, l)| l.clone()).collect::<std::collections::BTreeSet<_>>(), "events": events, "next": next })
 }
 
 #[cfg(test)]
@@ -449,6 +555,27 @@ mod tests {
         assert_eq!(rows.len(), 2, "t10 shares the substring but is a different trace; the garbage line is skipped");
         assert_eq!(rows[1]["call_site"], "c");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn running_rows_report_unfinished_starts_and_mark_dead_process_starts_interrupted() {
+        let boot = crate::orchestrator::instrumented::boot_ms();
+        let starts = vec![
+            json!({"span_id": "a", "ts_ms": boot + 5, "call_site": "x", "pipeline_id": 9}),
+            json!({"span_id": "b", "ts_ms": boot + 6, "call_site": "y", "pipeline_id": 9}),
+            json!({"span_id": "c", "ts_ms": boot.saturating_sub(10), "call_site": "z", "pipeline_id": 9}),
+        ];
+        let mut finished = std::collections::HashSet::new();
+        finished.insert("b".to_string());
+        let rows = running_rows(starts, &finished, 0);
+        assert_eq!(rows.len(), 2, "the finished span b is not reported as running");
+        let a = rows.iter().find(|r| r["span_id"] == "a").unwrap();
+        assert_eq!(a["running"], true);
+        assert_eq!(a["interrupted"], false);
+        if boot > 10 {
+            let c = rows.iter().find(|r| r["span_id"] == "c").unwrap();
+            assert_eq!(c["interrupted"], true, "a start older than this process can never finish");
+        }
     }
 
     #[test]

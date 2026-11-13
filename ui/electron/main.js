@@ -386,7 +386,8 @@ async function ensureSessionToken() {
   } else {
     const kp = crypto.generateKeyPairSync("ed25519");
     privateKeyPem = kp.privateKey.export({ type: "pkcs8", format: "pem" });
-    fs.writeFileSync(keyPath, privateKeyPem);
+    // A private key: owner-only (it was written with the default mode before 2026-11-13).
+    fs.writeFileSync(keyPath, privateKeyPem, { mode: 0o600 });
   }
   const privateKey = crypto.createPrivateKey(privateKeyPem);
   const spki = crypto

@@ -157,8 +157,17 @@ function meetingToTaskInput(m) {
 const SYNC_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "order_sync.json");
 let syncMap = {};
 try { syncMap = JSON.parse(fs.readFileSync(SYNC_FILE, "utf8")); } catch {}
+// The sync map is the idempotency record (it stops an order from creating a second task), so a failed write is NEVER swallowed
+// (no-skip sweep 3): it is logged loudly and retried every 5 s until it lands; later saves rewrite the whole map anyway.
+let syncRetry = null;
 function saveSyncMap() {
-  try { fs.writeFileSync(SYNC_FILE, JSON.stringify(syncMap, null, 1), { mode: 0o600 }); } catch {}
+  try {
+    fs.writeFileSync(SYNC_FILE, JSON.stringify(syncMap, null, 1), { mode: 0o600 });
+    if (syncRetry) { clearInterval(syncRetry); syncRetry = null; }
+  } catch (e) {
+    console.error(`[order-sync] could not write ${SYNC_FILE}: ${e instanceof Error ? e.message : e} — retrying`);
+    if (!syncRetry) { syncRetry = setInterval(saveSyncMap, 5000); if (syncRetry.unref) syncRetry.unref(); }
+  }
 }
 function fingerprint(ti) {
   return crypto.createHash("sha1")

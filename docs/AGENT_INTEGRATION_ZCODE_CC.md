@@ -204,5 +204,5 @@ Expect shape mismatches on the first live run: fix the script from the real payl
 * Per-agent keys vs shared key (§4) — and a host-side key-approval step (src/auth/mod.rs get-or-create) if per-agent identity should mean something.
 * (done 2026-11-12) `agent:claude-code` / `agent:zcode` / `agent:*` ship as `agent_own_terms`; nothing to accept for them.
 * `/pipelines/unregister`, `/monitor/activity` (POST) are outside the strict-session prefixes today (another fork is adding internal-token paths); `connect.js` already authenticates all its calls so it works either way.
-* `handleModelCall()` for the pipeline-9 model role stays unfilled: ZCode has no headless invocation (verify against current ZCode docs before filling).
+* `handleModelCall()` for the pipeline-9 model role stays UNSUPPORTED by decision (2026-11-13): ZCode is a desktop app with no headless invocation, `node connect.js whoami` reports `model_role: "unsupported"`. When a headless ZCode exists, register it in the HOST as a `cli` model (`model_type "cli"`, endpoint `cli:zcode`, `OZONE_CLI_ZCODE_COMMAND`; prompt on stdin, answer on stdout; the paid-model refusal and the jurisdiction check apply) instead of wiring this function — see docs/evidence/bridges-incorporation/REPORT.md.
 * A UI/launcher for `connect.js watch` and `agent-loop.js` (they are manual commands).

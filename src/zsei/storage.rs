@@ -649,7 +649,17 @@ impl ContainerStorage {
         // Update header
         if let Some(ref mut mmap) = self.global_mmap {
             mmap[12..20].copy_from_slice(&self.next_id.to_le_bytes());
-            let _ = mmap.flush();
+            // NO SKIP (sweep 3): a failed header flush is retried until it succeeds — the allocator must never hand out an id whose
+            // counter is not on disk. Loud, paused at this point (the storage lock is held), never ignored.
+            loop {
+                match mmap.flush() {
+                    Ok(()) => break,
+                    Err(e) => {
+                        tracing::error!(error = %e, "global header flush failed — retrying (id counter must reach disk)");
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+            }
         }
         
         id

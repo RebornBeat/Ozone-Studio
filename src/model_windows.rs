@@ -349,16 +349,8 @@ pub async fn refresh_catalog() {
             };
             match serde_json::to_vec_pretty(&persisted) {
                 Ok(bytes) => {
-                    if let Some(dir) = path.parent() {
-                        let _ = tokio::fs::create_dir_all(dir).await;
-                    }
-                    if let Err(e) = tokio::fs::write(&path, bytes).await {
-                        tracing::warn!(
-                            path = %path.display(),
-                            error = %e,
-                            "OpenRouter catalog: could not persist the live copy"
-                        );
-                    }
+                    // DURABLE (src/durable_write.rs, no-skip sweep 3): retried until written; whole-file replace.
+                    crate::durable_write::replace(path.clone(), bytes);
                 }
                 Err(e) => tracing::warn!(
                     error = %e,

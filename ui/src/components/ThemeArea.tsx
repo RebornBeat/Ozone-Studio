@@ -23,6 +23,7 @@ import {
   clearModuleCache,
 } from "../pipeline-ui";
 import { navigateTo, onNavigate, NavTarget } from "../navigation";
+import { useHashDeepLinks } from "../deepLinks";
 import UnifiedSearch from "../views/search/UnifiedSearch";
 import { setSelectedProject } from "../projectSelection";
 import { getGraphEventClient } from "../graphEventClient";
@@ -168,6 +169,8 @@ export function ThemeArea({ theme }: ThemeAreaProps) {
 
   const [injectedTabs, setInjectedTabs] = useState<InjectedTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("workspace");
+  // Stable hash routes (#held-calls, #jurisdiction, #history, #devices): followed on load and on hash change.
+  useHashDeepLinks();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
 

@@ -63,6 +63,28 @@ fn append_span_row(row: &Value) {
     crate::durable_write::append(path, row.to_string());
 }
 
+/// Wall-clock ms this process first needed to know "when did I start". It is initialised BEFORE the first start marker is written, so every start
+/// marker of THIS process is `>= boot_ms()`; a start marker older than that belongs to a previous process and can never complete.
+pub(crate) fn boot_ms() -> u64 {
+    static BOOT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    })
+}
+
+/// Append one START marker to `<data_dir>/capture/call_starts.jsonl` (ADDITIVE, 2026-11-13: the finished row in `call_spans.jsonl` is written when
+/// a call ends, so a view could not show a call in flight). Shape only — the same trace fields as the finished row, joined by `span_id`; a start
+/// without a finished row from the same process is a call still running. Append-only, durable, never rotated, never capped; the existing
+/// `call_spans.jsonl` rows and their readers are unchanged.
+fn append_start_row(row: &Value) {
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&data_dir).join("capture/call_starts.jsonl");
+    crate::durable_write::append(path, row.to_string());
+}
+
 #[async_trait::async_trait]
 impl PipelineExecutor for InstrumentedExecutor {
     async fn execute(&self, pipeline_id: u64, input: Value) -> Result<Value, String> {
@@ -75,6 +97,26 @@ impl PipelineExecutor for InstrumentedExecutor {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         let started = std::time::Instant::now();
+        {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let _ = boot_ms(); // initialise BEFORE the first marker so this process's markers are >= boot
+            let mut start = serde_json::json!({
+                "ts": chrono::Utc::now().to_rfc3339(),
+                "ts_ms": now_ms,
+                "pipeline_id": pipeline_id,
+                "call_site": call_site,
+                "input_bytes": input_bytes,
+            });
+            if let (Some(obj), Value::Object(fields)) = (start.as_object_mut(), span.fields()) {
+                for (k, v) in fields {
+                    obj.insert(k, v);
+                }
+            }
+            append_start_row(&start);
+        }
 
         let result =
             crate::trace::with_trace(span.clone(), self.inner.execute(pipeline_id, input)).await;

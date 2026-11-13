@@ -193,16 +193,11 @@ fn snapshot_path() -> std::path::PathBuf {
 
 async fn persist(q: &FreeQuota) {
     let path = snapshot_path();
-    if let Some(dir) = path.parent() {
-        let _ = tokio::fs::create_dir_all(dir).await;
-    }
+    // DURABLE (src/durable_write.rs, no-skip sweep 3): parents are created by the write itself and a failed write is retried until
+    // it lands — a quota snapshot is never silently dropped. Whole-file replace: the newest snapshot supersedes an older queued one.
     match serde_json::to_string_pretty(q) {
-        Ok(text) => {
-            if let Err(e) = tokio::fs::write(&path, text).await {
-                tracing::warn!(path = %path.display(), error = %e, "OpenRouter quota snapshot not written");
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "OpenRouter quota snapshot not serialized"),
+        Ok(text) => crate::durable_write::replace(path, text.into_bytes()),
+        Err(e) => tracing::error!(error = %e, "OpenRouter quota snapshot not serialized"),
     }
 }
 

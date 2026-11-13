@@ -26,6 +26,7 @@ import {
 import { KeywordChips } from "./KeywordChips";
 import { MethodologyRefinementPanel } from "./MethodologyRefinementPanel";
 import { JurisdictionPolicyPanel } from "./JurisdictionPolicyPanel";
+import { onSubView, takePendingSubView } from "../deepLinks";
 
 type View = "catalog" | "installed" | "relations" | "contribute" | "refinement" | "jurisdiction";
 
@@ -119,7 +120,9 @@ const OfferRow: React.FC<{ o: MarketplacePeerOffer; onDecide: (key: string, d: "
 export const MarketplacePanel: React.FC<{ pollMs?: number }> = ({ pollMs = 15000 }) => {
   const [data, setData] = useState<MarketplaceOverview | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [view, setView] = useState<View>("catalog");
+  const [view, setView] = useState<View>(() => ((takePendingSubView("marketplace") as View | null) ?? "catalog"));
+  // Deep links (#held-calls / #jurisdiction) switch the sub-view of an already mounted panel.
+  useEffect(() => onSubView((tabId, sub) => { if (tabId === "marketplace") setView(sub as View); }), []);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "tools" | "methodologies" | "blueprints">("all");
   const [selMeth, setSelMeth] = useState<string | null>(null);

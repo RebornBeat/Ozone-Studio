@@ -7,6 +7,7 @@
 import React from "react";
 import { TaskStateIcon } from "../graphkit/indicators";
 import type { AwaitingOrderItem } from "../ozoneClient";
+import { openDeepLink } from "../deepLinks";
 
 export function formatTs(ts?: number | null): string | null {
   if (!ts) return null;
@@ -24,10 +25,13 @@ export const AwaitingBadge: React.FC<{ item: Partial<AwaitingOrderItem>; compact
     item.attempts != null ? `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}` : null,
     !human && next ? `next try ${next}` : null,
   ].filter(Boolean);
+  // A jurisdiction confirmation / held transfer / requirement is resolved in Marketplace → Jurisdiction: the chip links there (#held-calls).
+  const toJurisdiction = human && /jurisdiction|outbound|requirement/i.test(item.kind ?? "");
   return (
     <span
-      title={item.last_error ? `Last error: ${item.last_error}` : label}
-      style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#d9b45f" }}
+      title={item.last_error ? `Last error: ${item.last_error}` : toJurisdiction ? `${label} — click to open Jurisdiction (#held-calls)` : label}
+      style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#d9b45f", cursor: toJurisdiction ? "pointer" : undefined }}
+      {...(toJurisdiction ? { role: "button", tabIndex: 0, onClick: () => openDeepLink("held-calls"), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDeepLink("held-calls"); } } } : {})}
     >
       <TaskStateIcon status={human ? "awaiting_human" : "awaiting_meta"} size={12} />
       <span>{label}</span>
