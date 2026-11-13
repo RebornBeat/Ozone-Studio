@@ -492,7 +492,7 @@ work downstream. Fewer calls × same per-call speed = faster end-to-end.
 | Layer | Enforced by | Covers |
 |---|---|---|
 | Agent identity | Ed25519 device auth (`/auth/*`), QR pairing | who can hold a session at all |
-| Metering | `/mcp/call` usage ledger, `OZONE_MCP_DAILY_LIMIT` per agent/day/tool | runaway or abusive call volume |
+| Metering | `/mcp/call` usage ledger, per agent/day/tool (metering only; no quota gate) | runaway or abusive call volume |
 | Jurisdiction gate | runs on tool input like any input, host-side | content-level policy, always first |
 | Tool-side hardening | the MCP's OWN checks BEFORE execution | what the tool will actually do |
 | Order review | the Phase-1 insight envelope | visibility: every call leaves captured/missed/order state |

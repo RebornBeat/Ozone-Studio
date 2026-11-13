@@ -1,0 +1,1790 @@
+{
+ "note": "New containers register their keywords PENDING (zsei/query.rs); strict search ignores PENDING; settlement is paused, so validate by hand right after the batch (the assistant does it). Updates add no keywords.",
+ "creates": [
+  {
+   "draft": "01",
+   "name": "Binary Judgments and Measured Numbers",
+   "keywords": [
+    {
+     "term": "confidence",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "yes or no",
+     "words": 3,
+     "also_in": []
+    },
+    {
+     "term": "strength-N",
+     "words": 1,
+     "also_in": [
+      "48"
+     ]
+    },
+    {
+     "term": "provenance",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "measured",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "hotness",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "votes",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "judgment",
+    "validation",
+    "metrics"
+   ]
+  },
+  {
+   "draft": "02",
+   "name": "Chunk to the Reading Model's Window",
+   "keywords": [
+    {
+     "term": "chunking",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "token window",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "model agnostic",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "truncation",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "host guard",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "context size",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "windowing",
+    "context",
+    "limits"
+   ]
+  },
+  {
+   "draft": "03",
+   "name": "Zero-Shot Calls Are Never Dropped",
+   "keywords": [
+    {
+     "term": "zero-shot",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "model calls",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "empty response",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "batching",
+     "words": 1,
+     "also_in": [
+      "04",
+      "48"
+     ]
+    },
+    {
+     "term": "call registry",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "expansion guide",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "zero-shot",
+    "reliability"
+   ]
+  },
+  {
+   "draft": "04",
+   "name": "Optimized Routes Sit Beside the Sequential Path",
+   "keywords": [
+    {
+     "term": "concurrency",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "optimized route",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "sequential",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "watchdog",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "batching",
+     "words": 1,
+     "also_in": [
+      "03",
+      "48"
+     ]
+    },
+    {
+     "term": "hardware",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "performance",
+    "safety"
+   ]
+  },
+  {
+   "draft": "05",
+   "name": "Stored Values Are Read as Stored",
+   "keywords": [
+    {
+     "term": "stored value",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "writer",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "legacy data",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "scrub",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "read time",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "persistence",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "storage",
+    "data integrity"
+   ]
+  },
+  {
+   "draft": "06",
+   "name": "Gates That Remove Data Must See Evidence",
+   "keywords": [
+    {
+     "term": "gate",
+     "words": 1,
+     "also_in": [
+      "09",
+      "12"
+     ]
+    },
+    {
+     "term": "unanimity",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "removal",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "evidence",
+     "words": 1,
+     "also_in": [
+      "13"
+     ]
+    },
+    {
+     "term": "kill switch",
+     "words": 2,
+     "also_in": [
+      "18"
+     ]
+    },
+    {
+     "term": "validation",
+     "words": 1,
+     "also_in": [
+      "07"
+     ]
+    }
+   ],
+   "topics": [
+    "validation",
+    "data safety"
+   ]
+  },
+  {
+   "draft": "07",
+   "name": "Keyword Capture Validated and Hit Driven",
+   "keywords": [
+    {
+     "term": "keywords",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "hits",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "validation",
+     "words": 1,
+     "also_in": [
+      "06"
+     ]
+    },
+    {
+     "term": "expansion",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "ranking",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "hit log",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "search",
+    "keywords",
+    "learning"
+   ]
+  },
+  {
+   "draft": "08",
+   "name": "Learning Models Train Continuously",
+   "keywords": [
+    {
+     "term": "training",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "ranker",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "promotion",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "held-out",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "pipeline",
+     "words": 1,
+     "also_in": [
+      "47"
+     ]
+    },
+    {
+     "term": "actor",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "machine learning",
+    "learning"
+   ]
+  },
+  {
+   "draft": "09",
+   "name": "Peer Marketplace Notifies and Gates",
+   "keywords": [
+    {
+     "term": "marketplace",
+     "words": 1,
+     "also_in": [
+      "10",
+      "30"
+     ]
+    },
+    {
+     "term": "peers",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "announce",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "gate",
+     "words": 1,
+     "also_in": [
+      "06",
+      "12"
+     ]
+    },
+    {
+     "term": "manifest",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "blueprints private",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "p2p",
+    "sharing",
+    "privacy"
+   ]
+  },
+  {
+   "draft": "10",
+   "name": "Create What Is Missing On Identified Need",
+   "keywords": [
+    {
+     "term": "missing capability",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "tool creation",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "methodology creation",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "marketplace",
+     "words": 1,
+     "also_in": [
+      "09",
+      "30"
+     ]
+    },
+    {
+     "term": "provider step",
+     "words": 2,
+     "also_in": [
+      "22"
+     ]
+    },
+    {
+     "term": "gap",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "capability",
+    "creation"
+   ]
+  },
+  {
+   "draft": "11",
+   "name": "Work Order Completion Is Final",
+   "keywords": [
+    {
+     "term": "work order",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "checklist",
+     "words": 1,
+     "also_in": [
+      "17"
+     ]
+    },
+    {
+     "term": "task",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "step",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "rerun",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "graft",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "pause",
+     "words": 1,
+     "also_in": [
+      "23"
+     ]
+    }
+   ],
+   "topics": [
+    "tasks",
+    "orchestration"
+   ]
+  },
+  {
+   "draft": "12",
+   "name": "Gates That Cannot Judge Await",
+   "keywords": [
+    {
+     "term": "gate",
+     "words": 1,
+     "also_in": [
+      "06",
+      "09"
+     ]
+    },
+    {
+     "term": "await",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "meta",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "jurisdiction",
+     "words": 1,
+     "also_in": [
+      "45"
+     ]
+    },
+    {
+     "term": "fail open",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "refinement",
+     "words": 1,
+     "also_in": [
+      "21"
+     ]
+    }
+   ],
+   "topics": [
+    "gates",
+    "reliability"
+   ]
+  },
+  {
+   "draft": "13",
+   "name": "Verify Ozone Through Ozone as a Third Party",
+   "keywords": [
+    {
+     "term": "verification",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "orchestrate",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "third party",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "evidence",
+     "words": 1,
+     "also_in": [
+      "06"
+     ]
+    },
+    {
+     "term": "real data",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "end to end",
+     "words": 3,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "testing",
+    "verification"
+   ]
+  },
+  {
+   "draft": "14",
+   "name": "Verification Lives Outside Production Code",
+   "keywords": [
+    {
+     "term": "dry run",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "scripts",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "production code",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "tests",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "tools",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "deployment",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "testing",
+    "deployment"
+   ]
+  },
+  {
+   "draft": "15",
+   "name": "Local First Then Sync to the EU",
+   "keywords": [
+    {
+     "term": "local first",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "EU sync",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "deploy",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "diff",
+     "words": 1,
+     "also_in": [
+      "16"
+     ]
+    },
+    {
+     "term": "rollback",
+     "words": 1,
+     "also_in": [
+      "38"
+     ]
+    },
+    {
+     "term": "before-copy",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "deployment",
+    "operations"
+   ]
+  },
+  {
+   "draft": "16",
+   "name": "Review Parse-Only Edits Like a Compiler",
+   "keywords": [
+    {
+     "term": "code review",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "uncompiled",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "compiler",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "diff",
+     "words": 1,
+     "also_in": [
+      "15"
+     ]
+    },
+    {
+     "term": "parse-only",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "bug class",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "code review",
+    "quality"
+   ]
+  },
+  {
+   "draft": "17",
+   "name": "Remove Only What Is Shown To Be Superseded",
+   "keywords": [
+    {
+     "term": "dead code",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "superseded",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "cleanup",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "review",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "checklist",
+     "words": 1,
+     "also_in": [
+      "11"
+     ]
+    },
+    {
+     "term": "stale",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "maintenance",
+    "code review"
+   ]
+  },
+  {
+   "draft": "18",
+   "name": "Automatic Behaviors Have Switches Default On",
+   "keywords": [
+    {
+     "term": "kill switch",
+     "words": 2,
+     "also_in": [
+      "06"
+     ]
+    },
+    {
+     "term": "default on",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "guardrails",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "configuration",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "review stages",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "behaviors",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "configuration",
+    "safety"
+   ]
+  },
+  {
+   "draft": "19",
+   "name": "Ask What Ozone Already Owns First",
+   "keywords": [
+    {
+     "term": "taxonomy",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "porting",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "legacy",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "redundant",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "owner",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "Ozone-first",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "architecture",
+    "design"
+   ]
+  },
+  {
+   "draft": "20",
+   "name": "Stubs Fail and Never Fabricate",
+   "keywords": [
+    {
+     "term": "stub",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "fabricated",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "fail",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "modality",
+     "words": 1,
+     "also_in": [
+      "26"
+     ]
+    },
+    {
+     "term": "mock",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "placeholder",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "honesty",
+    "quality"
+   ]
+  },
+  {
+   "draft": "21",
+   "name": "Authoring a Sound Methodology",
+   "keywords": [
+    {
+     "term": "methodology",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "rules",
+     "words": 1,
+     "also_in": [
+      "22"
+     ]
+    },
+    {
+     "term": "refinement",
+     "words": 1,
+     "also_in": [
+      "12"
+     ]
+    },
+    {
+     "term": "providers",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "requires",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "split",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "methodology",
+    "authoring"
+   ]
+  },
+  {
+   "draft": "22",
+   "name": "Blueprint Steps Come From Rules",
+   "keywords": [
+    {
+     "term": "blueprint",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "steps",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "rules",
+     "words": 1,
+     "also_in": [
+      "21"
+     ]
+    },
+    {
+     "term": "provider step",
+     "words": 2,
+     "also_in": [
+      "10"
+     ]
+    },
+    {
+     "term": "pipeline 9",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "missing capabilities",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "blueprints",
+    "orchestration"
+   ]
+  },
+  {
+   "draft": "23",
+   "name": "Model Routing Respects the Operator's Chain",
+   "keywords": [
+    {
+     "term": "fallback chain",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "openrouter",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "free models",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "quota",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "pause",
+     "words": 1,
+     "also_in": [
+      "11"
+     ]
+    },
+    {
+     "term": "routing",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "models",
+    "configuration"
+   ]
+  },
+  {
+   "draft": "24",
+   "name": "Confirm Ambiguous Keep or Revert Instructions",
+   "keywords": [
+    {
+     "term": "revert",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "ambiguous",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "doctrine",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "confirm",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "keep",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "instructions",
+    "process"
+   ]
+  },
+  {
+   "draft": "25",
+   "name": "Control Processes by PID",
+   "keywords": [
+    {
+     "term": "pgrep",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "pkill",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "process",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "pid",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "shell",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "kill",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "operations",
+    "safety"
+   ]
+  },
+  {
+   "draft": "26",
+   "name": "Every Modality Has a Call Graph Rule",
+   "keywords": [
+    {
+     "term": "call graph",
+     "words": 2,
+     "also_in": [
+      "49"
+     ]
+    },
+    {
+     "term": "fan-out",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "modality",
+     "words": 1,
+     "also_in": [
+      "20"
+     ]
+    },
+    {
+     "term": "entries",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "workspace load",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "visualization",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "modalities",
+    "UI"
+   ]
+  },
+  {
+   "draft": "30",
+   "name": "Created Tools Publish Only Their Own General Body",
+   "keywords": [
+    {
+     "term": "publish",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "created tool",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "privacy",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "withhold",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "marketplace",
+     "words": 1,
+     "also_in": [
+      "09",
+      "10"
+     ]
+    },
+    {
+     "term": "secrets",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "local identity",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "tools",
+    "privacy",
+    "marketplace"
+   ]
+  },
+  {
+   "draft": "31",
+   "name": "There Is No Skip: Fix It or Pause and Retry",
+   "keywords": [
+    {
+     "term": "no skip",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "pause and retry",
+     "words": 3,
+     "also_in": []
+    },
+    {
+     "term": "failure handling",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "fail loud",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "resume",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "never drop",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "reliability",
+    "doctrine"
+   ]
+  },
+  {
+   "draft": "32",
+   "name": "Only What Can Be Read Is Linked",
+   "keywords": [
+    {
+     "term": "file link",
+     "words": 2,
+     "also_in": [
+      "37"
+     ]
+    },
+    {
+     "term": "accepted extension",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "readability",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "link time",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "reader",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "files",
+    "modalities",
+    "doctrine"
+   ]
+  },
+  {
+   "draft": "33",
+   "name": "Establish Invariants by Construction, Not by Failing",
+   "keywords": [
+    {
+     "term": "step index",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "normalize",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "population",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "invariant",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "deterministic",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "planning",
+    "doctrine"
+   ]
+  },
+  {
+   "draft": "34",
+   "name": "Identifiers Come From the Store, Never From a Clock",
+   "keywords": [
+    {
+     "term": "identifier",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "minted id",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "graph id",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "creation failure",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "dangling",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "graphs",
+    "doctrine"
+   ]
+  },
+  {
+   "draft": "35",
+   "name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+   "keywords": [
+    {
+     "term": "durable write",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "ordered retry",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "snapshot",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "backup",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "evidence log",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "reliability",
+    "storage"
+   ]
+  },
+  {
+   "draft": "36",
+   "name": "Resource Floors Pause the Work, They Never Skip or Refuse It",
+   "keywords": [
+    {
+     "term": "memory floor",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "backpressure",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "resource guard",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "pause and resume",
+     "words": 3,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "reliability",
+    "host"
+   ]
+  },
+  {
+   "draft": "37",
+   "name": "Link Captures the Structure First, the Walk Adds Intelligence on One Shared State",
+   "keywords": [
+    {
+     "term": "file link",
+     "words": 2,
+     "also_in": [
+      "32"
+     ]
+    },
+    {
+     "term": "structural graph",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "ledger",
+     "words": 1,
+     "also_in": [
+      "48"
+     ]
+    },
+    {
+     "term": "semantic layer",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "content hash",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "graphs",
+    "files",
+    "walk"
+   ]
+  },
+  {
+   "draft": "38",
+   "name": "Version History Is Chunked, Verified and Reversible",
+   "keywords": [
+    {
+     "term": "version history",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "chunk store",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "restore",
+     "words": 1,
+     "also_in": [
+      "39"
+     ]
+    },
+    {
+     "term": "rollback",
+     "words": 1,
+     "also_in": [
+      "15"
+     ]
+    },
+    {
+     "term": "de-duplication",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "storage",
+    "history"
+   ]
+  },
+  {
+   "draft": "39",
+   "name": "Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back",
+   "keywords": [
+    {
+     "term": "live data",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "before copy",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "citation scan",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "pilot",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "restore",
+     "words": 1,
+     "also_in": [
+      "38"
+     ]
+    }
+   ],
+   "topics": [
+    "operations",
+    "data"
+   ]
+  },
+  {
+   "draft": "42",
+   "name": "Coordinate Agents Through the Shared Context",
+   "keywords": [
+    {
+     "term": "shared context",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "file claim",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "handoff",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "fork",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "coordination",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "process",
+    "multi-agent"
+   ]
+  },
+  {
+   "draft": "43",
+   "name": "Every Entry Point Names Its Credential and Protects Its Mutations",
+   "keywords": [
+    {
+     "term": "credential",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "session",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "internal token",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "protected route",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "entry point",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "security",
+    "hardening"
+   ]
+  },
+  {
+   "draft": "44",
+   "name": "Review Every Call Site Against the Gate, Not Only the Obvious Route",
+   "keywords": [
+    {
+     "term": "call site",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "gate bypass",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "outbound",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "inventory",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "fail closed",
+     "words": 2,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "security",
+    "jurisdiction"
+   ]
+  },
+  {
+   "draft": "45",
+   "name": "Jurisdiction Is a Per-Instance Policy With a Durable Record",
+   "keywords": [
+    {
+     "term": "jurisdiction",
+     "words": 1,
+     "also_in": [
+      "12"
+     ]
+    },
+    {
+     "term": "policy",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "agreements",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "decision log",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "erasure",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "jurisdiction",
+    "compliance"
+   ]
+  },
+  {
+   "draft": "46",
+   "name": "MCP Agents Take Part in a Walk Without Becoming Part of Its Control Flow",
+   "keywords": [
+    {
+     "term": "mcp agent",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "walk feed",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "participant",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "agent provider",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "cursor",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "mcp",
+    "walk"
+   ]
+  },
+  {
+   "draft": "47",
+   "name": "Host-Called Pipelines Accept the Envelope and Flat Input",
+   "keywords": [
+    {
+     "term": "pipeline",
+     "words": 1,
+     "also_in": [
+      "08"
+     ]
+    },
+    {
+     "term": "envelope",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "input shape",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "unwrap",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "pipelines"
+   ]
+  },
+  {
+   "draft": "48",
+   "name": "Measure and Batch the Judgment Calls We Generate Ourselves",
+   "keywords": [
+    {
+     "term": "call volume",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "batching",
+     "words": 1,
+     "also_in": [
+      "03",
+      "04"
+     ]
+    },
+    {
+     "term": "strength-n",
+     "words": 1,
+     "also_in": [
+      "01"
+     ]
+    },
+    {
+     "term": "background actor",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "ledger",
+     "words": 1,
+     "also_in": [
+      "37"
+     ]
+    }
+   ],
+   "topics": [
+    "performance",
+    "models"
+   ]
+  },
+  {
+   "draft": "49",
+   "name": "Facts About the Code Are Generated, Checked for Drift and Honest About Limits",
+   "keywords": [
+    {
+     "term": "call graph",
+     "words": 2,
+     "also_in": [
+      "26"
+     ]
+    },
+    {
+     "term": "generated asset",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "drift check",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "extractor",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "registry",
+     "words": 1,
+     "also_in": []
+    }
+   ],
+   "topics": [
+    "documentation",
+    "graphs"
+   ]
+  }
+ ]
+}

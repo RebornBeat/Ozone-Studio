@@ -18,7 +18,7 @@ Rule of the registry: **a route with no row here is a bypass until proven otherw
 | G7 admission gate | `pipeline::gate` (priority tiers `Loop`, `Lane`, …, ordered admission) | concurrency, not rate |
 | G8 rate limiter | prompt binary, cross-process lock-file bucket (`OZONE_OPENROUTER_RPM`, default 20) | OpenRouter per-minute |
 | G9 free-only / paid refusal | model resolution + `zero_shot_simulation` policy checks | no paid provider reachable |
-| G10 usage ledger | `mcp::UsageLedger` (per agent/tool/day) | MCP daily limits |
+| G10 usage ledger | `mcp::UsageLedger` (per agent/tool/day) | METERING ONLY since 2026-11-12 (the opt-in daily limit was removed; operator: no quota gating) |
 | G11 model ledger | `model_ledger` (single-`write_all` rows) | outcome / latency / cause per model call |
 | G12 call index | `orchestrator::instrumented::InstrumentedExecutor` → `capture/call_spans.jsonl` | shape-only row per executor call (trace + span) |
 | G13 decision review | `DecisionReviewExecutor` (pipeline 39 interception) | multi-pass chunked review, safety-first merge |
@@ -178,4 +178,6 @@ Full inventory: `docs/evidence/jurisdiction-deepening/CALL_SITE_INVENTORY.md`.
 | R54 | **Held outbound calls view** `GET /jurisdiction/held` (+ ozone-mcp `ozone_held_calls`); **open agent requests** `GET /agent/open` | free | read-only; UI: HeldCallsPanel/Chip, WorkOrderTree AgentWaiting |
 | R55 | **Agent on its own terms** (`policy::check_outbound_to_agent`, region `agent_own_terms`; `agent_requests::request_and_await`): `agent:claude-code`, `agent:zcode`, `agent:*` — only the GLOBAL rule gate + the recorded personal-data SHAPE check apply (`agent_own_terms_on_personal_data`, default `allow_logged`); no instance-region agreement, no third-country hold. An operator `providers` row for the agent wins (tighten). Any other `agent:<name>` = unverified region (held). Operator ruling 2026-11-12. |
 | R56 | **MCP as a model** (`model_type "mcp"`, endpoint `mcp:<tool>` / `mcp:agent:<name>`; `prompt/main.rs::execute_mcp` → `POST /mcp/call`): judged at the `/mcp/call` hop (endpoint gate with `tool_egress`/sidecar destination, or the agent own-terms gate); adapter seam region `mcp_tool_hop` = allow (no second verdict); refused unless `allow_paid_models`; never auto-added to a chain. |
+| R57 | **Link-pass resume** (`graphs.rs resume_link_passes`, boot hook in `lib.rs`; journal `link_pass_pending.jsonl`) — re-runs a stage-13 link pass interrupted by a restart; store reads/writes only, no model call | none needed (no content leaves) | journaled opened-but-not-done passes re-run until done (no skip) |
+| R58 | **History erasure** (`jurisdiction::policy::erasure_plan_with/erasure_apply_with`, `History::erasure_scan/erase`) — operator `ERASE` flow incl. history tombstones + reference-aware chunk sweep; `older_than_days` is an operator-triggered filter | `/jurisdiction/` session-protected | plain-file walk skips `history/`; audit row hash-only |
 
