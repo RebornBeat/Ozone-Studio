@@ -1,0 +1,39 @@
+{
+ "slug": "merge-40384-into-40313",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Deduplication",
+ "target_hint": "container 40313",
+ "source_quotes": [
+  "cluster 'deduplication': Canonical Resolution & Deduplication merges into Deduplication"
+ ],
+ "overlap_check": "decided by reading both bodies: R1 restates 40313 R0/R1, R3 restates R3, H0 restates H0",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40384: the same entity appears in several records",
+    "condition": "the same entity appears in several records",
+    "outcome": "resolve them to one canonical record",
+    "requires": []
+   },
+   {
+    "name": "from 40384: merged records disagree on a value",
+    "condition": "merged records disagree on a value",
+    "outcome": "choose the surviving value by a documented survivorship rule",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "new records arrive continuously",
+    "action": "process them incrementally"
+   }
+  ]
+ }
+}

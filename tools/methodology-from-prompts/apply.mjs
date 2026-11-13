@@ -4,6 +4,8 @@
 //   node apply.mjs --apply                 creates / updates through the real pipeline 12 (methodology_create) route
 //   node apply.mjs --only <slug,slug>      restrict to some drafts
 //   node apply.mjs --include-unconfirmed   also take drafts whose status is "needs_confirm" (operator has not confirmed them)
+//   node apply.mjs --drafts <dir> --ledger <file>   apply another draft set (e.g. docs/evidence/methodology-final/drafts) with its own ledger
+//   Single-run ordering: creates run first, then updates; an update whose target is created by a draft of the SAME run is resolved after that create.
 //
 // Run it on the host that serves /pipeline/execute (the EU, from /opt/ozone-build/tools/..., or locally). It uses the same real
 // route every other methodology write uses; no mock, no direct file writes. The OpenRouter key is never read or printed.
@@ -33,7 +35,7 @@ const METHODOLOGY_ROOT = 2;
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const BEFORE = path.resolve(opt("--before-dir") || path.join(HERE, "../../docs/evidence/methodology-from-prompts/before-" + stamp));
-const LEDGER = path.join(HERE, "../../docs/evidence/methodology-from-prompts/applied.json");
+const LEDGER = path.resolve(opt("--ledger") || path.join(HERE, "../../docs/evidence/methodology-from-prompts/applied.json"));
 
 const die = (m) => { console.error("STOP: " + m); process.exit(2); };
 const getContainer = async (id) => (await http("POST", "/zsei/query", { query: { GetContainer: { container_id: id } }, session_token: "" })).json?.result?.Container;
@@ -87,17 +89,22 @@ for (const d of drafts) {
     const same = names.get(d.payload.name.trim().toLowerCase()) ?? [];
     plan.push(same.length ? { d, verdict: "refuse", why: `a methodology named "${d.payload.name}" exists: ${same.join(",")} — merge as an update draft instead` } : { d, verdict: "create" });
   } else {
-    const ids = names.get((d.target_name || "").trim().toLowerCase()) ?? [];
-    plan.push(ids.length === 1 ? { d, verdict: "update", id: ids[0] } : { d, verdict: "refuse", why: `target "${d.target_name}" resolves to ${ids.length} methodologies (${ids.join(",")}); need exactly one` });
+    const tkey = (d.target_name || "").trim().toLowerCase();
+    const ids = names.get(tkey) ?? [];
+    const sameRun = plan.find((x) => x.verdict === "create" && x.d.payload.name.trim().toLowerCase() === tkey);
+    if (ids.length === 0 && sameRun) plan.push({ d, verdict: "update", deferred: sameRun.d.slug });
+    else plan.push(ids.length === 1 ? { d, verdict: "update", id: ids[0] } : { d, verdict: "refuse", why: `target "${d.target_name}" resolves to ${ids.length} methodologies (${ids.join(",")}); need exactly one` });
   }
 }
-for (const p of plan) console.log(`${p.verdict.toUpperCase().padEnd(7)} ${p.d.slug}${p.id ? " -> " + p.id : ""}${p.why ? "  (" + p.why + ")" : ""}`);
+// creates first, then updates (stable within each), so an update may target a methodology created earlier in this same run
+plan.sort((a, b) => (a.verdict === "update" ? 1 : 0) - (b.verdict === "update" ? 1 : 0));
+for (const p of plan) console.log(`${p.verdict.toUpperCase().padEnd(7)} ${p.d.slug}${p.id ? " -> " + p.id : ""}${p.deferred ? " -> (created by " + p.deferred + " in this run)" : ""}${p.why ? "  (" + p.why + ")" : ""}`);
 if (!APPLY) { console.log("\ndry run: nothing written. Re-run with --apply (only when the operator has said to)."); process.exit(0); }
 
 // 5. before-copies, then write ---------------------------------------------------------------------------------------------------
 fs.mkdirSync(BEFORE, { recursive: true });
 fs.writeFileSync(path.join(BEFORE, "store_snapshot.json"), JSON.stringify(snapshot, null, 1));
-for (const p of plan.filter((x) => x.verdict === "update")) {
+for (const p of plan.filter((x) => x.verdict === "update" && !x.deferred)) {
   const c = await getContainer(p.id);
   if (!c) die("cannot read target " + p.id);
   fs.writeFileSync(path.join(BEFORE, `container_${p.id}.json`), JSON.stringify(c, null, 1));
@@ -110,6 +117,11 @@ for (const p of plan.filter((x) => x.verdict === "update")) {
 const rollback = { created: [], updated: [] };
 const out = (r) => r?.output ?? r?.data ?? r;
 for (const p of plan.filter((x) => x.verdict === "create" || x.verdict === "update")) {
+  if (p.deferred) {
+    const made = rollback.created.find((c) => c.slug === p.deferred);
+    if (!made) die(`${p.d.slug}: its target is created by ${p.deferred}, which was not created in this run`);
+    p.id = made.id;
+  }
   const body = p.verdict === "update" ? { ...p.d.payload, methodology_id: p.id } : p.d.payload;
   const r = out(await pipeline(12, body));
   const ok = r?.success === true;

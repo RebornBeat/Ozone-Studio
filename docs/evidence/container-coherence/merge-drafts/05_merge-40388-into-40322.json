@@ -1,0 +1,43 @@
+{
+ "slug": "merge-40388-into-40322",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Software Testing",
+ "target_hint": "container 40322",
+ "source_quotes": [
+  "cluster 'testing and verification': Testing & Verification merges into Software Testing"
+ ],
+ "overlap_check": "decided by reading both bodies: R1 restates 40322 R2/R4",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40388: a system is tested",
+    "condition": "a system is tested",
+    "outcome": "include tests at each applicable level (unit, integration, system)",
+    "requires": []
+   },
+   {
+    "name": "from 40388: tests are reviewed",
+    "condition": "tests are reviewed",
+    "outcome": "report the areas not covered",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "a test is flaky",
+    "action": "fix or quarantine it"
+   },
+   {
+    "condition": "a bug is found without a test",
+    "action": "add a test that would have caught it"
+   }
+  ]
+ }
+}

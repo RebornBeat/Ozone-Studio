@@ -30,18 +30,20 @@ const APPLY = argv.includes("--apply");
 const DATA = opt("data", process.env.OZONE_DATA ?? "");
 const HOST = opt("host", process.env.OZONE_HOST ?? "http://127.0.0.1:50051");
 const ONLY = opt("pair", null);
+const PAIRS_FILE = opt("pairs", null); // JSON [{dup, canon, citers:[...], cite_map?:{"<k>":{canon?:id, condition:"<canonical rule condition>"}}}] — overrides the built-in pairs
+const BEFORE_DEL_OPT = opt("before-del", null); // dir with container_<id>.json + bodies/ saved by tools/container-coherence/save_before.mjs
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, "..", "..");
-const BEFORE_DEL = path.join(REPO, "docs", "evidence", "methodology-duplicate-delete", "before");
+const BEFORE_DEL = BEFORE_DEL_OPT ? path.resolve(BEFORE_DEL_OPT) : path.join(REPO, "docs", "evidence", "methodology-duplicate-delete", "before");
 const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
 const OUT = opt("out", path.join(REPO, "docs", "evidence", "methodology-duplicate-repoint", `run-${stamp}${APPLY ? "" : "-dry"}`));
 const TOKEN = process.env.OZONE_SESSION_TOKEN ?? "";
 
 // citers = the records the 2026-11-11 citation scan found (eu_container_citations.json); anything else that cites the duplicate STOPS the pair
-const PAIRS = [
+const PAIRS = (PAIRS_FILE ? JSON.parse(fs.readFileSync(PAIRS_FILE, "utf8")) : [
   { dup: 40394, canon: 40396, citers: [40397] },
   { dup: 40252, canon: 40305, citers: [40255, 40253] },
-].filter((p) => !ONLY || String(p.dup) === ONLY);
+]).filter((p) => !ONLY || String(p.dup) === ONLY);
 
 if (!DATA) { console.error("--data <zsei_data dir> (or OZONE_DATA) is required"); process.exit(64); }
 if (!fs.existsSync(path.join(DATA, "local"))) { console.error(`${DATA}/local not found — run this ON the host that owns the data dir`); process.exit(64); }
@@ -88,8 +90,13 @@ function savedBody(id) {
 
 // ---- rewrite helpers ------------------------------------------------------------------------------------------------------------------
 const idKeys = new Set(["methodologies", "methodology_ids"]);
-function repointJson(node, dup, canon, stats) {
-  if (Array.isArray(node)) return node.map((x) => repointJson(x, dup, canon, stats));
+// citeMap: Map<"<k>", "m<canonId>:r<idx>"> — rewrites rule citations "m<dup>:r<k>" in any string leaf (blueprint steps cite rules by position)
+const CITE_RE = (dup) => new RegExp(`\\bm${dup}:r(\\d+)\\b`, "g");
+function repointJson(node, dup, canon, stats, citeMap) {
+  if (typeof node === "string" && citeMap) {
+    return node.replace(CITE_RE(dup), (m, k) => { if (!citeMap.has(k)) throw new Error(`no cite_map entry for ${m}`); stats.cites = (stats.cites ?? 0) + 1; return citeMap.get(k); });
+  }
+  if (Array.isArray(node)) return node.map((x) => repointJson(x, dup, canon, stats, citeMap));
   if (node && typeof node === "object") {
     const o = {};
     for (const [k, v] of Object.entries(node)) {
@@ -99,7 +106,7 @@ function repointJson(node, dup, canon, stats) {
           for (const x of v) { const y = x === dup ? canon : x; if (!seen.has(y)) { seen.add(y); nv.push(y); } }
           stats.changed += 1; o[k] = nv;
         } else o[k] = v;
-      } else o[k] = repointJson(v, dup, canon, stats);
+      } else o[k] = repointJson(v, dup, canon, stats, citeMap);
     }
     return o;
   }
@@ -177,16 +184,45 @@ async function runPair(pair) {
   if (stray.length) return { ...stop(pair, `body files of other records name ${pair.dup}: ${stray.join(", ")}`), plan };
   plan.checks.stray_body_refs = 0;
 
+  // 3b. rule citations "m<dup>:r<k>" in the citers follow POSITIONS of the duplicate's rules: remap each to the canonical rule that absorbed it.
+  // The pair's cite_map names the absorbing rule by its CONDITION text (positions are not known before the canonical is updated); it is resolved against
+  // the canonical's CURRENT stored rules and must match exactly one. A citation with no mapping STOPS the pair.
+  const citeRe = CITE_RE(pair.dup);
+  const usedKs = new Set();
+  for (const id of citers) {
+    const blobs = [JSON.stringify(citerC[id].local_state.context ?? {})];
+    const bp0 = bodyPath(citerC[id]); if (bp0 && fs.existsSync(bp0)) blobs.push(fs.readFileSync(bp0, "utf8"));
+    for (const b of blobs) for (const m of b.matchAll(citeRe)) usedKs.add(m[1]);
+  }
+  let citeMap = null;
+  if (usedKs.size) {
+    citeMap = new Map();
+    for (const k of [...usedKs].sort((a, b) => a - b)) {
+      const e = pair.cite_map?.[k];
+      if (!e) return { ...stop(pair, `citers hold rule citation m${pair.dup}:r${k} but the pair has no cite_map entry for r${k}`), plan };
+      const targetId = e.canon ?? pair.canon;
+      const tc = targetId === pair.canon ? canC : await getContainer(targetId);
+      const tb = tc ? currentBody(tc) : null;
+      const rules = (tb?.decision_rules ?? []).map((r) => norm(typeof r === "string" ? r : (r.condition ?? r.text ?? "")));
+      const want = norm(e.condition);
+      const hits = rules.map((t, i) => (t === want ? i : -1)).filter((i) => i >= 0);
+      if (hits.length !== 1) return { ...stop(pair, `cite_map r${k}: canonical ${targetId} has ${hits.length} rule(s) with the condition "${e.condition.slice(0, 80)}" (need exactly 1 — add it with the merge update first)`), plan };
+      citeMap.set(String(k), `m${targetId}:r${hits[0]}`);
+    }
+    plan.checks.cite_map = Object.fromEntries(citeMap);
+    say(`  rule citations remapped: ${[...citeMap].map(([k, v]) => `r${k}->${v}`).join(", ")}`);
+  }
+
   // 4. the planned rewrite, and what would remain
   for (const id of citers) {
     const c = citerC[id];
     const ctxStats = { changed: 0 };
-    const newCtx = repointJson(c.local_state.context, pair.dup, pair.canon, ctxStats);
+    const newCtx = repointJson(c.local_state.context, pair.dup, pair.canon, ctxStats, citeMap);
     const left = numericHits(newCtx, pair.dup).length;
     const bp = bodyPath(c); let bodyPlan = null;
     if (bp && fs.existsSync(bp)) {
       const body = readJson(bp); const st = { changed: 0 };
-      const nb = repointJson(body, pair.dup, pair.canon, st);
+      const nb = repointJson(body, pair.dup, pair.canon, st, citeMap);
       const bleft = numericHits(nb, pair.dup).length;
       bodyPlan = { file: path.relative(DATA, bp), arrays_changed: st.changed, numeric_left: bleft, newBody: nb };
       if (bleft) return { ...stop(pair, `after the rewrite ${path.relative(DATA, bp)} still holds ${bleft} numeric reference(s) to ${pair.dup}`), plan };

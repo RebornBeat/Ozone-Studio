@@ -1,0 +1,43 @@
+{
+ "slug": "merge-40391-into-40351",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Registry Management",
+ "target_hint": "container 40351",
+ "source_quotes": [
+  "cluster 'registry': Registry Access & Provider Management merges into Registry Management"
+ ],
+ "overlap_check": "decided by reading both bodies: R0 and R2 restate 40351 R1; the credential and trust-anchor rules are the additions",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40391: a credential is used",
+    "condition": "a credential is used",
+    "outcome": "rotate it on a schedule and record the rotation",
+    "requires": []
+   },
+   {
+    "name": "from 40391: a registry is relied on",
+    "condition": "a registry is relied on",
+    "outcome": "verify its trust anchors before trusting its content",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "a credential is long-lived",
+    "action": "replace it with a short-lived one"
+   },
+   {
+    "condition": "provider-specific code spreads",
+    "action": "hide it behind a common abstraction"
+   }
+  ]
+ }
+}

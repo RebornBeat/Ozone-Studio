@@ -1,0 +1,43 @@
+{
+ "slug": "merge-40381-into-40314",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Error Handling",
+ "target_hint": "container 40314",
+ "source_quotes": [
+  "cluster 'error handling': Error Handling & Resilience Engineering merges into Error Handling"
+ ],
+ "overlap_check": "decided by reading both bodies: R0 restates 40314 R0/R2",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40381: a component can fail",
+    "condition": "a component can fail",
+    "outcome": "define what it does on failure and how it returns to normal",
+    "requires": []
+   },
+   {
+    "name": "from 40381: a call depends on another service",
+    "condition": "a call depends on another service",
+    "outcome": "apply timeouts and retries with growing spacing so one failure does not spread to the caller",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "a retry could repeat a side effect",
+    "action": "make the operation idempotent first"
+   },
+   {
+    "condition": "failure paths are never exercised",
+    "action": "test them deliberately"
+   }
+  ]
+ }
+}

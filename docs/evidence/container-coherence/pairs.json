@@ -1,0 +1,143 @@
+[
+ {
+  "dup": 40395,
+  "canon": 40396,
+  "citers": [
+   40397
+  ]
+ },
+ {
+  "dup": 40222,
+  "canon": 40396,
+  "citers": [
+   40328,
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40226,
+  "canon": 40396,
+  "citers": [
+   40328,
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40262,
+  "canon": 40396,
+  "citers": [
+   40328,
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40264,
+  "canon": 40125,
+  "citers": [
+   40328,
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40268,
+  "canon": 40125,
+  "citers": [
+   40328,
+   40392,
+   40397
+  ],
+  "cite_map": {
+   "0": {
+    "condition": "An initial build or re-expansion is about to run on a container"
+   }
+  }
+ },
+ {
+  "dup": 40126,
+  "canon": 40125,
+  "citers": [
+   40133,
+   40187,
+   40211,
+   40212,
+   40253,
+   40255,
+   40328,
+   40392,
+   40397
+  ],
+  "cite_map": {
+   "0": {
+    "condition": "Input specifies a container ID AND the work concerns an AMT"
+   },
+   "1": {
+    "condition": "An initial build is followed by a re-expansion of the same container"
+   },
+   "2": {
+    "condition": "The work concerns the main AMT of a container"
+   },
+   "3": {
+    "condition": "An initial build is followed by a re-expansion of the same container"
+   },
+   "4": {
+    "condition": "A re-expansion has completed AND no error flags are set on the container"
+   },
+   "5": {
+    "canon": 40396,
+    "condition": "farm_profile_start fails because the profile_id is missing, empty or malformed"
+   }
+  }
+ },
+ {
+  "dup": 40382,
+  "canon": 40317,
+  "citers": [
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40381,
+  "canon": 40314,
+  "citers": [
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40384,
+  "canon": 40313,
+  "citers": [
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40385,
+  "canon": 40315,
+  "citers": [
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40388,
+  "canon": 40322,
+  "citers": [
+   40392,
+   40397
+  ]
+ },
+ {
+  "dup": 40391,
+  "canon": 40351,
+  "citers": [
+   40392,
+   40397
+  ]
+ }
+]

@@ -1,0 +1,1340 @@
+{
+ "generated": "2026-11-12",
+ "source": "eu_export.json (read-only)",
+ "counts": {
+  "keep": 66,
+  "update (rule fixes)": 11,
+  "remove (absorbed by canonical)": 7,
+  "update (receives merged rules)": 5,
+  "remove (merge-into)": 6
+ },
+ "methodologies": [
+  {
+   "id": 1000,
+   "name": "VPS Secure Deployment \u2014 hardened host baseline (EU)",
+   "rules": 0,
+   "heuristics": 0,
+   "action": "keep",
+   "why": "coherent: procedural step list (steps-shaped, no decision rules by design)",
+   "lint": [
+    "no rules or heuristics (steps-shaped)"
+   ]
+  },
+  {
+   "id": 1001,
+   "name": "Django/React Web App Deployment on Ubuntu VPS (nginx + gunicorn + Postgres + Redis)",
+   "rules": 0,
+   "heuristics": 0,
+   "action": "keep",
+   "why": "coherent: procedural step list (steps-shaped, no decision rules by design)",
+   "lint": [
+    "no rules or heuristics (steps-shaped)"
+   ]
+  },
+  {
+   "id": 1002,
+   "name": "VPS SSH Brute-Force Defense (Belarus-bot class countermeasures)",
+   "rules": 0,
+   "heuristics": 0,
+   "action": "keep",
+   "why": "coherent: procedural step list (steps-shaped, no decision rules by design)",
+   "lint": [
+    "no rules or heuristics (steps-shaped)"
+   ]
+  },
+  {
+   "id": 1003,
+   "name": "Ozone-Studio Self-Deployment on Ubuntu VPS (tarball + systemd + CLI)",
+   "rules": 0,
+   "heuristics": 0,
+   "action": "keep",
+   "why": "coherent: procedural step list (steps-shaped, no decision rules by design)",
+   "lint": [
+    "no rules or heuristics (steps-shaped)"
+   ]
+  },
+  {
+   "id": 1004,
+   "name": "Security Monitoring via Scoped-Capability MCP (read-only, unprivileged)",
+   "rules": 0,
+   "heuristics": 0,
+   "action": "keep",
+   "why": "coherent: procedural step list (steps-shaped, no decision rules by design)",
+   "lint": [
+    "no rules or heuristics (steps-shaped)"
+   ]
+  },
+  {
+   "id": 30001,
+   "name": "Conversational Response",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30002,
+   "name": "Contextual Awareness",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30003,
+   "name": "Clean Code Principles",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30004,
+   "name": "Code Review Best Practices",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30005,
+   "name": "Security Awareness",
+   "rules": 3,
+   "heuristics": 1,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30006,
+   "name": "Impact-First Development",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30007,
+   "name": "Test-Driven Development",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30008,
+   "name": "Incremental Development",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30009,
+   "name": "Data Analysis Methodology",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30010,
+   "name": "API Design Principles",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30011,
+   "name": "Documentation Standards",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30012,
+   "name": "Technical Writing",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30013,
+   "name": "Exploratory Analysis",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30014,
+   "name": "Formal Proof Methods",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30015,
+   "name": "Mathematical Rigor",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30016,
+   "name": "Host Lifecycle Management",
+   "rules": 4,
+   "heuristics": 4,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30017,
+   "name": "Memory-Pressure-Aware Build Sequencing",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30018,
+   "name": "CWD-Independent Path Resolution",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30019,
+   "name": "Retry Escalation Must Cycle",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30020,
+   "name": "Cross-Agent Claim Verification",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30021,
+   "name": "Jurisdiction Content Sourcing Standard",
+   "rules": 2,
+   "heuristics": 3,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30022,
+   "name": "Persistent-vs-Cached Field Parity",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30023,
+   "name": "Idempotency Checks Must Read Durable State",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30024,
+   "name": "Incremental Layering Requires Reconciliation",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30025,
+   "name": "Trace the Full Write-to-Read Path",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30026,
+   "name": "Attribution Requires a Capability Check",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30027,
+   "name": "Broad Relevance Discovery Pattern",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30028,
+   "name": "Extract for Testability",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30029,
+   "name": "Verify Test Assumptions Against Documented Exceptions Before Trusting a Failure",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30030,
+   "name": "Enforcement Actions Need Real Behavior, Not Just Labels",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30031,
+   "name": "Verify What's Actually Active, Not Just What's Built",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30032,
+   "name": "Self-Assessment Prompts Need a Calibration Bar",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30033,
+   "name": "Verify the Artifact, Not the Status",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30035,
+   "name": "Rescue JSON From Model Noise",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30036,
+   "name": "Persist Gates Must Measure Content Depth, Not Element Count",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30037,
+   "name": "Canonical Container Resolution Must Be Order-Independent",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30038,
+   "name": "Tune From Measured Metrics, Never Preemptive Caps",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30039,
+   "name": "A Guard Held Across a Forever-Loop Is a Permanent Lock",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30040,
+   "name": "Persisted Shape Must Match the Loader's Parse Shape",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30041,
+   "name": "New Nodes Link Through Relationship Paths First",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30042,
+   "name": "Planning Artifacts Outlive the Process That Made Them",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30043,
+   "name": "Every Failure Path Marks State Truthfully",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 30044,
+   "name": "Session Token Metering",
+   "rules": 1,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "built-in methodology; coherent on read (no finding in the 2026-11-10 review of all 98; live lint below)",
+   "lint": []
+  },
+  {
+   "id": 40084,
+   "name": "MCP Tool Failure & HTTP Response Recovery",
+   "rules": 4,
+   "heuristics": 3,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40125,
+   "name": "AMT Initial Build & Re-expansion Procedure",
+   "rules": 4,
+   "heuristics": 4,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; canonical for the AMT / farm cluster",
+   "lint": [
+    "literal container id in rule text"
+   ]
+  },
+  {
+   "id": 40126,
+   "name": "AMT Re-Expansion Initial Build Methodology",
+   "rules": 6,
+   "heuristics": 6,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40125 (AMT Initial Build & Re-expansion Procedure); citers [40133, 40187, 40211, 40212, 40253, 40255, 40328, 40392, 40397]",
+   "lint": [
+    "literal container id in rule text",
+    "requires unregistered: container-registry-mcp",
+    "requires unregistered: build-mcp",
+    "requires unregistered: amt-hierarchy-mcp",
+    "requires unregistered: reexpansion-mcp",
+    "requires unregistered: validation-mcp",
+    "requires unregistered: farm-profile-mcp",
+    "requires unregistered: rollback-mcp"
+   ]
+  },
+  {
+   "id": 40185,
+   "name": "MCP Capability Declaration Verification",
+   "rules": 3,
+   "heuristics": 4,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40222,
+   "name": "AMT Re-expansion MCP Tool Failure Handling",
+   "rules": 3,
+   "heuristics": 3,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40396 (farm-profile-start-failure-recovery); citers [40328, 40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40226,
+   "name": "amt-reexpansion-profile-resolution",
+   "rules": 4,
+   "heuristics": 4,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40396 (farm-profile-start-failure-recovery); citers [40328, 40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40262,
+   "name": "AMT Re-expansion Initial Build Container 40211 \u2014 Registry Access Methodology",
+   "rules": 3,
+   "heuristics": 4,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40396 (farm-profile-start-failure-recovery); citers [40328, 40392, 40397]",
+   "lint": [
+    "literal container id in rule text"
+   ]
+  },
+  {
+   "id": 40264,
+   "name": "AMT Hierarchy Initial Build via Registered Tools",
+   "rules": 5,
+   "heuristics": 5,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40125 (AMT Initial Build & Re-expansion Procedure); citers [40328, 40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40268,
+   "name": "AMT Re-expansion Rollback Methodology",
+   "rules": 2,
+   "heuristics": 2,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40125 (AMT Initial Build & Re-expansion Procedure); citers [40328, 40392, 40397]",
+   "lint": [
+    "literal container id in rule text",
+    "requires unregistered: rollback-mcp"
+   ]
+  },
+  {
+   "id": 40302,
+   "name": "API Design",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40303,
+   "name": "Authorization",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40304,
+   "name": "Boot Sequence",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40305,
+   "name": "Configuration Management",
+   "rules": 7,
+   "heuristics": 4,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40307,
+   "name": "Consistency Checking",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40308,
+   "name": "Concurrency Control",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40309,
+   "name": "Component Restoration",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40311,
+   "name": "Dependency Management",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40312,
+   "name": "Data Validation",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40313,
+   "name": "Deduplication",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (receives merged rules)",
+   "why": "canonical of a merge pair",
+   "lint": []
+  },
+  {
+   "id": 40314,
+   "name": "Error Handling",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "update (receives merged rules)",
+   "why": "canonical of a merge pair",
+   "lint": []
+  },
+  {
+   "id": 40315,
+   "name": "Hierarchy Construction",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40316,
+   "name": "HTTP Parsing",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40317,
+   "name": "Input Validation",
+   "rules": 5,
+   "heuristics": 2,
+   "action": "update (receives merged rules)",
+   "why": "canonical of a merge pair",
+   "lint": []
+  },
+  {
+   "id": 40320,
+   "name": "Mapping",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40321,
+   "name": "Resilience Engineering",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40322,
+   "name": "Software Testing",
+   "rules": 5,
+   "heuristics": 2,
+   "action": "update (receives merged rules)",
+   "why": "canonical of a merge pair",
+   "lint": []
+  },
+  {
+   "id": 40323,
+   "name": "State Propagation",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40324,
+   "name": "Storage Reconciliation",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40325,
+   "name": "System Architecture",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40326,
+   "name": "Verification",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40327,
+   "name": "Workflow Automation",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40349,
+   "name": "Capability Declarations",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40350,
+   "name": "Container Management",
+   "rules": 7,
+   "heuristics": 3,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40351,
+   "name": "Registry Management",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "update (receives merged rules)",
+   "why": "canonical of a merge pair",
+   "lint": []
+  },
+  {
+   "id": 40352,
+   "name": "Capability Management",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40353,
+   "name": "Rollback Strategies",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40381,
+   "name": "Error Handling & Resilience Engineering",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40314 (Error Handling); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40382,
+   "name": "Input Validation & Data Integrity",
+   "rules": 5,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40317 (Input Validation); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40383,
+   "name": "MCP Capability Management",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; ",
+   "lint": []
+  },
+  {
+   "id": 40384,
+   "name": "Canonical Resolution & Deduplication",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40313 (Deduplication); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40385,
+   "name": "Hierarchy Construction & Re-expansion Workflow",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40315 (Hierarchy Construction); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40386,
+   "name": "Container Lifecycle Management",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40388,
+   "name": "Testing & Verification",
+   "rules": 3,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40322 (Software Testing); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40389,
+   "name": "HTTP Protocol Error Handling",
+   "rules": 5,
+   "heuristics": 2,
+   "action": "keep",
+   "why": "coherent: no finding in the review; live lint clean",
+   "lint": []
+  },
+  {
+   "id": 40391,
+   "name": "Registry Access & Provider Management",
+   "rules": 4,
+   "heuristics": 2,
+   "action": "remove (merge-into)",
+   "why": "into 40351 (Registry Management); citers [40392, 40397]",
+   "lint": []
+  },
+  {
+   "id": 40395,
+   "name": "Registered Farm Start Fallback",
+   "rules": 1,
+   "heuristics": 1,
+   "action": "remove (absorbed by canonical)",
+   "why": "into 40396 (farm-profile-start-failure-recovery); citers [40397]",
+   "lint": [
+    "requires unregistered: reexpansion-mcp"
+   ]
+  },
+  {
+   "id": 40396,
+   "name": "farm-profile-start-failure-recovery",
+   "rules": 8,
+   "heuristics": 5,
+   "action": "update (rule fixes)",
+   "why": "P3 plan (fixes_final.json): retire / rewrite / add; canonical for the AMT / farm cluster",
+   "lint": []
+  }
+ ],
+ "blueprints": [
+  {
+   "id": 2506,
+   "name": "Generated Blueprint",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40001,
+   "name": "General Assistant",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40002,
+   "name": "Code Review",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40003,
+   "name": "Documentation",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40004,
+   "name": "Code Creation",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40006,
+   "name": "Data Analysis",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40007,
+   "name": "Mathematical Proof Verification",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40008,
+   "name": "Modality Pipeline Onboarding",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40009,
+   "name": "Jurisdiction Expansion",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40010,
+   "name": "Methodology Creation and Registration",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40011,
+   "name": "Living-Graph Linking Audit",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40012,
+   "name": "Cross-Process Retrieval Hardening",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40013,
+   "name": "Text Document Analysis",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40014,
+   "name": "Incident Postmortem to Methodology",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40015,
+   "name": "Agent Onboarding Protocol",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40016,
+   "name": "Data Integrity Audit and Repair",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40017,
+   "name": "Fallback and Capture Verification",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40018,
+   "name": "TD-1 Regulated Plan Review",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40019,
+   "name": "TD-2 Consciousness Full-Context",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40020,
+   "name": "TD-3 Switch Coherence",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40048,
+   "name": "AMT Re-expansion Farm Profile Start Failure Resolution",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40094,
+   "name": "AMT Re-expansion Initial Build Blueprint - Container 40047",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40160,
+   "name": "GraphDatabaseExplanationBlueprint",
+   "action": "keep",
+   "rule_cites_to_review": []
+  },
+  {
+   "id": 40212,
+   "name": "AMT Re-Expansion Recovery Blueprint for Container 3645",
+   "action": "keep (repoint: 40126)",
+   "rule_cites_to_review": [
+    "m40126:r0",
+    "m40126:r1",
+    "m40126:r2",
+    "m40126:r3",
+    "m40126:r4"
+   ]
+  },
+  {
+   "id": 40255,
+   "name": "AMT Re-Expansion Initial Build Blueprint",
+   "action": "keep (repoint: 40126)",
+   "rule_cites_to_review": [
+    "m40126:r0",
+    "m40126:r1",
+    "m40126:r2",
+    "m40126:r3",
+    "m40126:r4",
+    "m40126:r5"
+   ]
+  },
+  {
+   "id": 40397,
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644",
+   "action": "keep (repoint: 40126,40222,40226,40262,40264,40268,40381,40382,40384,40385,40388,40391,40395)",
+   "rule_cites_to_review": [
+    "m40126:r0",
+    "m40126:r1",
+    "m40126:r2",
+    "m40126:r3",
+    "m40126:r4",
+    "m40126:r5",
+    "m40268:r0"
+   ]
+  }
+ ],
+ "amt": [
+  {
+   "id": 2490,
+   "name": "Global Findings AMT",
+   "action": "keep"
+  },
+  {
+   "id": 2505,
+   "name": "AMT re-expansion [CoordinationReceived] container 2490 \u2014 MCP tool 'farm_state_get' failed (class: state key must match [a-za-z#-#._:/-]{#,#})",
+   "action": "keep"
+  },
+  {
+   "id": 40047,
+   "name": "AMT re-expansion [CoordinationReceived] container 3644 \u2014 MCP tool 'farm_profile_start' failed (class: farm 'default' post /profiles/profile_#/start \u2192 http #: [object ob)",
+   "action": "keep"
+  },
+  {
+   "id": 40090,
+   "name": "AMT re-expansion [InitialBuild] container 40047 \u2014 initial main AMT for this project",
+   "action": "keep"
+  },
+  {
+   "id": 40133,
+   "name": "AMT re-expansion [InitialBuild] container 40090 \u2014 initial main AMT for this project",
+   "action": "keep (repoint)"
+  },
+  {
+   "id": 40187,
+   "name": "AMT re-expansion [InitialBuild] container 40159 \u2014 initial main AMT for this project",
+   "action": "keep (repoint)"
+  },
+  {
+   "id": 40211,
+   "name": "failed (regarding AMT re-expansion [CoordinationReceived] container 3645)",
+   "action": "keep (repoint)"
+  },
+  {
+   "id": 40253,
+   "name": "AMT re-expansion [InitialBuild] container 40211 \u2014 initial main AMT for this project",
+   "action": "keep (repoint)"
+  },
+  {
+   "id": 40328,
+   "name": "Resolve AMT re-expansion failure for container 3644",
+   "action": "keep (repoint)"
+  },
+  {
+   "id": 40392,
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644",
+   "action": "keep (repoint)"
+  }
+ ],
+ "merges": [
+  {
+   "dup": 40382,
+   "dup_name": "Input Validation & Data Integrity",
+   "canon": 40317,
+   "canon_name": "Input Validation",
+   "cluster": "input validation",
+   "covered": "R0,R1,R2 restate 40317 R0,R2,R1; H0 (second layer) is carried by the added R3",
+   "added_rules": 2,
+   "added_heuristics": 1
+  },
+  {
+   "dup": 40381,
+   "dup_name": "Error Handling & Resilience Engineering",
+   "canon": 40314,
+   "canon_name": "Error Handling",
+   "cluster": "error handling",
+   "covered": "R0 restates 40314 R0/R2",
+   "added_rules": 2,
+   "added_heuristics": 2
+  },
+  {
+   "dup": 40384,
+   "dup_name": "Canonical Resolution & Deduplication",
+   "canon": 40313,
+   "canon_name": "Deduplication",
+   "cluster": "deduplication",
+   "covered": "R1 restates 40313 R0/R1, R3 restates R3, H0 restates H0",
+   "added_rules": 2,
+   "added_heuristics": 1
+  },
+  {
+   "dup": 40385,
+   "dup_name": "Hierarchy Construction & Re-expansion Workflow",
+   "canon": 40315,
+   "canon_name": "Hierarchy Construction",
+   "cluster": "hierarchy construction",
+   "covered": "R0 and R1 restate 40315 R0; the expansion rules (R2, R3, H0, H1) are the additions",
+   "added_rules": 2,
+   "added_heuristics": 2
+  },
+  {
+   "dup": 40388,
+   "dup_name": "Testing & Verification",
+   "canon": 40322,
+   "canon_name": "Software Testing",
+   "cluster": "testing and verification",
+   "covered": "R1 restates 40322 R2/R4",
+   "added_rules": 2,
+   "added_heuristics": 2
+  },
+  {
+   "dup": 40391,
+   "dup_name": "Registry Access & Provider Management",
+   "canon": 40351,
+   "canon_name": "Registry Management",
+   "cluster": "registry",
+   "covered": "R0 and R2 restate 40351 R1; the credential and trust-anchor rules are the additions",
+   "added_rules": 2,
+   "added_heuristics": 2
+  }
+ ],
+ "pairs": [
+  {
+   "dup": 40395,
+   "canon": 40396,
+   "citers": [
+    40397
+   ]
+  },
+  {
+   "dup": 40222,
+   "canon": 40396,
+   "citers": [
+    40328,
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40226,
+   "canon": 40396,
+   "citers": [
+    40328,
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40262,
+   "canon": 40396,
+   "citers": [
+    40328,
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40264,
+   "canon": 40125,
+   "citers": [
+    40328,
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40268,
+   "canon": 40125,
+   "citers": [
+    40328,
+    40392,
+    40397
+   ],
+   "cite_map": {
+    "0": {
+     "condition": "An initial build or re-expansion is about to run on a container"
+    }
+   }
+  },
+  {
+   "dup": 40126,
+   "canon": 40125,
+   "citers": [
+    40133,
+    40187,
+    40211,
+    40212,
+    40253,
+    40255,
+    40328,
+    40392,
+    40397
+   ],
+   "cite_map": {
+    "0": {
+     "condition": "Input specifies a container ID AND the work concerns an AMT"
+    },
+    "1": {
+     "condition": "An initial build is followed by a re-expansion of the same container"
+    },
+    "2": {
+     "condition": "The work concerns the main AMT of a container"
+    },
+    "3": {
+     "condition": "An initial build is followed by a re-expansion of the same container"
+    },
+    "4": {
+     "condition": "A re-expansion has completed AND no error flags are set on the container"
+    },
+    "5": {
+     "canon": 40396,
+     "condition": "farm_profile_start fails because the profile_id is missing, empty or malformed"
+    }
+   }
+  },
+  {
+   "dup": 40382,
+   "canon": 40317,
+   "citers": [
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40381,
+   "canon": 40314,
+   "citers": [
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40384,
+   "canon": 40313,
+   "citers": [
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40385,
+   "canon": 40315,
+   "citers": [
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40388,
+   "canon": 40322,
+   "citers": [
+    40392,
+    40397
+   ]
+  },
+  {
+   "dup": 40391,
+   "canon": 40351,
+   "citers": [
+    40392,
+    40397
+   ]
+  }
+ ],
+ "order": [
+  "S0 preflight (health, build live, crate >= 88d700a, settlement paused)",
+  "S1 apply_rule_fixes.mjs (19 methodology updates, incl. canonicals A=40396 and B=40125 in place)",
+  "S2 apply.mjs merge-drafts (add the uncovered rules of each duplicate to its canonical)",
+  "S3 save_before.mjs for every dup, canonical and citer",
+  "S4 repoint_and_delete.mjs --pairs pairs.json (leaf-most first, 40126 last; rule citations remapped)",
+  "S5 hand-validate keywords, re-run export + build_audit and diff"
+ ]
+}

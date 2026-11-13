@@ -1,0 +1,43 @@
+{
+ "slug": "merge-40385-into-40315",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Hierarchy Construction",
+ "target_hint": "container 40315",
+ "source_quotes": [
+  "cluster 'hierarchy construction': Hierarchy Construction & Re-expansion Workflow merges into Hierarchy Construction"
+ ],
+ "overlap_check": "decided by reading both bodies: R0 and R1 restate 40315 R0; the expansion rules (R2, R3, H0, H1) are the additions",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40385: a node is expanded further",
+    "condition": "a node is expanded further",
+    "outcome": "validate the new children before continuing to expand",
+    "requires": []
+   },
+   {
+    "name": "from 40385: an expansion is added",
+    "condition": "an expansion is added",
+    "outcome": "make it consistent with the existing levels and semantics",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "an expansion repeats existing content",
+    "action": "drop it"
+   },
+   {
+    "condition": "a level's meaning drifts",
+    "action": "revise the definition before further expansion"
+   }
+  ]
+ }
+}

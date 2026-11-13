@@ -1,0 +1,39 @@
+{
+ "slug": "merge-40382-into-40317",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Input Validation",
+ "target_hint": "container 40317",
+ "source_quotes": [
+  "cluster 'input validation': Input Validation & Data Integrity merges into Input Validation"
+ ],
+ "overlap_check": "decided by reading both bodies: R0,R1,R2 restate 40317 R0,R2,R1; H0 (second layer) is carried by the added R3",
+ "memory_links": "",
+ "evidence": [
+  "docs/evidence/methodology-rules-review/consolidations.json",
+  "docs/evidence/container-coherence/eu_export.json"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_decision_rules": [
+   {
+    "name": "from 40382: data passes through several components",
+    "condition": "data passes through several components",
+    "outcome": "validate at more than one layer",
+    "requires": []
+   },
+   {
+    "name": "from 40382: data is stored",
+    "condition": "data is stored",
+    "outcome": "make sure it is stored as received after validation, without silent alteration",
+    "requires": []
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "data is altered during validation",
+    "action": "record the alteration"
+   }
+  ]
+ }
+}
