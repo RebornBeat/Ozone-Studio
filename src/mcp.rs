@@ -397,15 +397,11 @@ impl McpRegistry {
 // ── Usage ledger ────────────────────────────────────────────────────────────
 // Every MCP tool call an agent makes is recorded here — per agent, per UTC
 // day, per tool. This is what lets MCP work carry its own measurable budget
-// instead of disappearing into an agent's un-metered native calls. A daily
-// limit, when configured, is enforced here: over-limit calls are refused by
-// the ledger itself, not by convention.
-
-use std::sync::atomic::{AtomicU32, Ordering};
+// instead of disappearing into an agent's un-metered native calls.
+// METERING ONLY (operator doctrine 2026-11-12: no quota gating): this ledger counts and reports; it never refuses a call. The former
+// opt-in OZONE_MCP_DAILY_LIMIT enforcement (default 0 = unlimited) was removed as unwanted.
 
 pub struct UsageLedger {
-    /// Per-agent daily call cap (0 = unlimited). From OZONE_MCP_DAILY_LIMIT.
-    daily_limit: AtomicU32,
     /// (agent, YYYY-MM-DD) → total calls that day.
     daily: RwLock<HashMap<(String, String), u64>>,
     /// (agent, YYYY-MM-DD, tool) → calls that day (breakdown).
@@ -441,27 +437,15 @@ fn utc_date_from_secs(secs: u64) -> String {
 
 impl UsageLedger {
     pub fn new() -> Self {
-        let daily_limit = std::env::var("OZONE_MCP_DAILY_LIMIT")
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        Self::with_limit(daily_limit)
-    }
-
-    /// Explicit-limit constructor (ops scripts + tests).
-    pub fn with_limit(daily_limit: u32) -> Self {
         Self {
-            daily_limit: AtomicU32::new(daily_limit),
             daily: RwLock::new(HashMap::new()),
             per_tool: RwLock::new(HashMap::new()),
         }
     }
 
-    /// Record one call. Returns (allowed, total_today, limit). An over-limit
-    /// call is counted but refused.
-    pub async fn record(&self, agent: &str, tool: &str) -> (bool, u64, u32) {
+    /// Record one call; returns today's total for the agent. Never refuses (metering only).
+    pub async fn record(&self, agent: &str, tool: &str) -> u64 {
         let day = utc_today();
-        let limit = self.daily_limit.load(Ordering::Relaxed);
 
         let mut daily = self.daily.write().await;
         let key = (agent.to_string(), day.clone());
@@ -477,14 +461,12 @@ impl UsageLedger {
             .entry((agent.to_string(), day, tool.to_string()))
             .or_insert(0) += 1;
 
-        let allowed = limit == 0 || total <= limit as u64;
-        (allowed, total, limit)
+        total
     }
 
-    /// Per-agent snapshot: today's total, limit, remaining, per-tool breakdown.
+    /// Per-agent snapshot: today's total and per-tool breakdown.
     pub async fn snapshot(&self, agent: &str) -> serde_json::Value {
         let day = utc_today();
-        let limit = self.daily_limit.load(Ordering::Relaxed);
         let total = *self
             .daily
             .read()
@@ -504,8 +486,6 @@ impl UsageLedger {
             "agent": agent,
             "day": day,
             "total_today": total,
-            "daily_limit": limit,
-            "remaining": if limit == 0 { None } else { Some((limit as u64).saturating_sub(total)) },
             "per_tool": per_tool,
         })
     }
@@ -595,7 +575,7 @@ impl McpRegistry {
         // name, so it is accounting by convention, not an authenticated quota
         // (a caller can rotate names). Validated identity travels separately
         // in `identity` and is forwarded to the tool in the envelope.
-        let (allowed, total_today, limit) = usage.record(&call.agent, &call.tool).await;
+        let total_today = usage.record(&call.agent, &call.tool).await;
         // Role authorization trust (2026-11-01): the ledger and the tool
         // envelope both say whether `agent` is BACKED by a validated session
         // or merely DECLARED by the caller. Tool servers that gate by role
@@ -606,23 +586,10 @@ impl McpRegistry {
             "agent": call.agent,
             "tool": call.tool,
             "total_today": total_today,
-            "daily_limit": limit,
-            "allowed": allowed,
+            "allowed": true,
             "identity_validated": identity.validated,
             "agent_trust": agent_trust,
         });
-
-        if !allowed {
-            return McpResult {
-                success: false,
-                output: None,
-                error: Some(format!(
-                    "MCP daily usage limit reached for {} ({}/{} calls today)",
-                    call.agent, total_today, limit
-                )),
-                usage: usage_json,
-            };
-        }
 
         let tool = match self.get(&call.tool).await {
             Some(t) => t,
@@ -780,14 +747,12 @@ mod tests {
     // T-U1: per-tool counting, same-day accumulation.
     #[test]
     fn ledger_counts_per_tool() {
-        let ledger = UsageLedger::with_limit(0); // unlimited
-        let (allowed, total, limit) = smol_block(ledger.record("zcode", "presence_heartbeat"));
-        assert!(allowed);
+        let ledger = UsageLedger::new();
+        let total = smol_block(ledger.record("zcode", "presence_heartbeat"));
         assert_eq!(total, 1);
-        assert_eq!(limit, 0);
-        let (_, total, _) = smol_block(ledger.record("zcode", "presence_heartbeat"));
+        let total = smol_block(ledger.record("zcode", "presence_heartbeat"));
         assert_eq!(total, 2);
-        let (_, total, _) = smol_block(ledger.record("zcode", "context_summary"));
+        let total = smol_block(ledger.record("zcode", "context_summary"));
         assert_eq!(total, 3);
         let snap = smol_block(ledger.snapshot("zcode"));
         assert_eq!(snap["total_today"], 3);
@@ -815,30 +780,22 @@ mod tests {
         assert_eq!(utc_date_from_secs(after), "2026-01-02");
     }
 
-    // T-U2: gate refuses over limit, still counts the refused call.
+    // T-U2 (rewritten 2026-11-12, no quota gating): the ledger never refuses, however many calls an agent makes.
     #[test]
-    fn ledger_gate_refuses_over_limit() {
-        let ledger = UsageLedger::with_limit(2);
-        let (allowed, _, _) = smol_block(ledger.record("cc", "tool_a"));
-        assert!(allowed);
-        let (allowed, _, _) = smol_block(ledger.record("cc", "tool_b"));
-        assert!(allowed);
-        let (allowed, total, limit) = smol_block(ledger.record("cc", "tool_c"));
-        assert!(!allowed, "third call over limit 2 must refuse");
-        assert_eq!(total, 3); // refused calls still counted (honest ledger)
-        assert_eq!(limit, 2);
+    fn ledger_never_refuses() {
+        let ledger = UsageLedger::new();
+        for i in 1..=50u64 {
+            assert_eq!(smol_block(ledger.record("cc", "tool_a")), i);
+        }
     }
 
     // T-U1: agents are isolated.
     #[test]
     fn ledger_isolates_agents() {
-        let ledger = UsageLedger::with_limit(1);
-        let (allowed, _, _) = smol_block(ledger.record("a", "t"));
-        assert!(allowed);
-        let (allowed, _, _) = smol_block(ledger.record("b", "t"));
-        assert!(allowed, "agent b has its own budget");
-        let (allowed, _, _) = smol_block(ledger.record("a", "t"));
-        assert!(!allowed, "agent a hit its limit");
+        let ledger = UsageLedger::new();
+        assert_eq!(smol_block(ledger.record("a", "t")), 1);
+        assert_eq!(smol_block(ledger.record("b", "t")), 1, "agent b has its own count");
+        assert_eq!(smol_block(ledger.record("a", "t")), 2);
     }
 
     // T-G1/T-U1 combined: stdio delegation path — metered, delegated, no network.
@@ -856,7 +813,7 @@ mod tests {
                 auto_start: false,
             })
             .await;
-        let usage = UsageLedger::with_limit(0);
+        let usage = UsageLedger::new();
         let result = registry
             .invoke(
                 McpCall {
@@ -879,7 +836,7 @@ mod tests {
     #[tokio::test]
     async fn invoke_unknown_tool_fails_with_usage_recorded() {
         let registry = McpRegistry::new();
-        let usage = UsageLedger::with_limit(0);
+        let usage = UsageLedger::new();
         let result = registry
             .invoke(
                 McpCall { tool: "nope".into(), agent: "zcode".into(), input: serde_json::json!({}), context: None, session_token: None },
@@ -912,7 +869,7 @@ mod global_tests {
     #[tokio::test]
     async fn call_global_delegates_and_meters() {
         let registry = Arc::new(McpRegistry::new());
-        let usage = Arc::new(UsageLedger::with_limit(0));
+        let usage = Arc::new(UsageLedger::new());
         install_global(registry.clone(), usage.clone());
         registry
             .register(McpTool {

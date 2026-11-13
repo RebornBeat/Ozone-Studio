@@ -34,7 +34,7 @@ with `ozone_orchestrate {prompt, participants:[…]}` and every participant foll
 | H6 | `ozone_link` refuses a path inside a file/dir claimed by another LIVE agent (reads `state.json`). |
 | H10 | `node tools/ozone-mcp/server.mjs --register` — operator-run, uses a real session (not the data-dir token), registers one stdio row `ozone-mcp` with the tool names as capabilities. |
 | H11 | `OZONE_MCP_READ_ONLY=1` makes an agent read-only (mutating tools refused). Default off. |
-| H9 | NOT wired: `/mcp/usage` enforces a daily limit per agent, which is quota gating (operator doctrine: no quota sharing/gating). |
+| H9 | NOT wired, and (2026-11-12) the existing opt-in enforcement it pointed at is REMOVED: `UsageLedger` is metering only (no `OZONE_MCP_DAILY_LIMIT`, `allowed` always true) — operator doctrine: no quota sharing/gating. |
 
 ## 4. Follow-ups — DONE in a second pass (operator: yes to all three; parse-only like the rest)
 1. **Bind at task creation.** `stages.rs` (task creation, `state.task_id = Some(task_id)`) and `run_checkpoint.rs` (the pre-task pause) call `walk_feed::bind_task(current trace, task_id)`; a RESUMED run (`resume_run_traced`) calls `walk_feed::alias_resumed(new trace, task_id)` — an `alias` row maps the resume's new trace id to the walk's original trace, `resolve` follows aliases and returns `traces:[original, resumed…]`, and `read_feed` matches rows of ALL of them, so the participants' feed follows a resume instead of going quiet. A task that is not a recorded walk is a no-op (a cached task→trace map, loaded once; no per-event file reads).

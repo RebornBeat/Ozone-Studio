@@ -226,6 +226,10 @@ pub struct JurisdictionPolicy {
 /// Region label of an agent that runs on its own terms (a coding assistant the operator itself uses: Claude Code, ZCode). Only the GLOBAL
 /// rule gate and the recorded shape check apply; no instance-region agreement, no third-country hold.
 pub const REGION_AGENT_OWN_TERMS: &str = "agent_own_terms";
+/// Region label of a model call that goes to an MCP tool / agent (`model_type "mcp"`, endpoint `mcp:<tool>`). The destination is the TOOL's own
+/// (sidecar endpoint, `tool_egress` row, or the agent's own-terms region) and is judged at the `/mcp/call` hop with the same gate and decision
+/// log, so this seam does not judge it a second time. An operator `providers` row for `mcp:<tool>` still wins (tighten).
+pub const REGION_MCP_HOP: &str = "mcp_tool_hop";
 /// Agent endpoints that are `agent_own_terms` even when a saved policy predates the shipped provider rows (an operator row for the same
 /// agent, listed in `providers`, wins).
 const OWN_TERMS_AGENTS: [&str; 3] = ["agent:claude-code", "agent:zcode", "agent:*"];
@@ -608,7 +612,9 @@ pub fn classify_destination(policy: &JurisdictionPolicy, input: &serde_json::Val
                 })
                 .map(|p| p.region.clone())
                 .unwrap_or_else(|| {
-                    if policy.default_region_unlisted_endpoint.is_empty() {
+                    if lower.starts_with("mcp:") {
+                        REGION_MCP_HOP.to_string()
+                    } else if policy.default_region_unlisted_endpoint.is_empty() {
                         "third_country_unverified".to_string()
                     } else {
                         policy.default_region_unlisted_endpoint.clone()
@@ -616,7 +622,9 @@ pub fn classify_destination(policy: &JurisdictionPolicy, input: &serde_json::Val
                 })
         }
         None => {
-            if matches!(
+            if mtype == "mcp" {
+                REGION_MCP_HOP.to_string()
+            } else if matches!(
                 mtype.as_str(),
                 "local" | "bitnet" | "llama" | "llama_cpp" | "gguf"
             ) {
@@ -1038,6 +1046,16 @@ async fn check_outbound_inner(
             }
         },
     };
+    // A model call to an MCP tool / agent is judged at the /mcp/call hop (the tool's real destination), not here.
+    if region == REGION_MCP_HOP {
+        return OutboundVerdict {
+            allow: true,
+            region,
+            kinds: Vec::new(),
+            reason: "mcp model: judged at the /mcp/call hop against the tool's own destination".into(),
+            await_id: None,
+        };
+    }
     // Destination allowed for personal data: nothing to scan, nothing to ask.
     if policy
         .allow_personal_data_regions

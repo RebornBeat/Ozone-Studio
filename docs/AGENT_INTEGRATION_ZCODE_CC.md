@@ -150,13 +150,20 @@ The caller is the first participant; named participants read the same feed (host
 it creates a durable request and **waits with no timeout** for `ozone_agent_report {id, result}`; completed is final. What stops it:
 * The agent must be in a live session that checks `ozone_agent_requests` (a session is not a daemon). `connect.js watch` (ZCode) or
   `agent-loop.js` + the monitor feed tell the operator/agent; Claude Code can poll from its session.
-* **Jurisdiction (G4):** content handed to an agent is judged like any outbound call; the destination is the agent endpoint matched
-  against the instance policy's `providers` rows, and an **unlisted agent is `third_country_unverified`** — held until the operator
-  lists it and accepts the agreements. `claude-code` forwards to Anthropic and `zcode` to Z.ai: the operator chooses the region label
-  for each row (`agent:claude-code`, `agent:zcode`) in UI → Marketplace → Jurisdiction → providers. Nothing is pre-listed.
+* **Jurisdiction (G4, ruling 2026-11-12 — agents run on their OWN terms):** content handed to `agent:claude-code`, `agent:zcode` or `agent:*` is
+  region `agent_own_terms`: only the GLOBAL (U.N.-level) rule gate applies (it runs at the plan stages as for every walk), plus the
+  personal-data SHAPE check, which still runs and is recorded in the decision log (default action `allow_logged`). No instance-region
+  agreement and no third-country hold apply to these agents — they are not pre-held, and nothing needs accepting for them. The rows are
+  shipped in `policy.default.json`, and `check_outbound_to_agent` also treats these three names as own-terms when a saved policy predates
+  the rows. To TIGHTEN: list that agent in `providers` with another region (an operator row wins), or set
+  `agent_own_terms_on_personal_data` to `await_operator` / `block`. An agent offering itself under any OTHER name (`agent:<other>`) is
+  still an unverified region until listed. The host-managed CLI agents (`cli:codex|claude|zcode`, bridges incorporation) are a different
+  transport — the host spawns them — and stay `third_country_unverified` until the operator lists them.
 * `agent:*` steps can be answered by any participant of that walk.
-* **MCP as a model:** an agent provider is the only built form today. A generic "MCP tool as a selectable model in the model chain"
-  entry is NOT built (decision pending with the operator); when it is, it goes through the same adapter seam, so the same check applies.
+* **MCP as a model (built 2026-11-12, parse-only):** `model_type "mcp"`, `api_endpoint "mcp:<tool>"` or `"mcp:agent:<name>"` (= tool row
+  `agent_<name>`, registered by `ozone_agent_offer`). The prompt pipeline sends `{instruction, system, context, ...}` to the tool through the host's
+  `/mcp/call` and reads the reply as the model's answer; an agent answers through `ozone_agent_requests` / `ozone_agent_report` (the host waits, no
+  timeout). See TOOLS_PIPELINES_MCP_GUIDE "MCP as a model".
 
 ### (4) Coordinate through shared context
 Protocol (`AGENTS.md`): `context_summary` first → `file_claim` before editing → `presence_heartbeat` while working → `file_release` →
@@ -189,13 +196,13 @@ them when the sensor work resumes. `file_claims` now flags such rows `stale:true
 5. `node tools/third-party-verify/mcp/m1-coordination.mjs` — three agents, surface, claims (P1–P5 incl. `holder_live`), identity binding (I2/I3).
 6. `node tools/third-party-verify/mcp/m4-participants.mjs` — Part A (no model calls): offer → request waits → only the target sees it → wrong agent refused → target's report completes → second report refused. Part B (`OZONE_TPV_WALK=1 … "<prompt>"`): walk with participants, identical feeds.
 7. `OZONE_TPV_WALK=1 node tools/third-party-verify/mcp/m2-walk.mjs "<prompt>"` — A starts, B/C observe, completion gate, live call graph (the first real walk).
-8. `node tools/third-party-verify/jurisdiction/j1…j6` first (read-only) — confirm held/allowed behaviour for `agent:zcode` / `agent:claude-code` rows.
+8. `node tools/third-party-verify/jurisdiction/j1…j6` first (read-only) — confirm the `agent_own_terms` rows allow (shape recorded) for `agent:zcode` / `agent:claude-code` and that an unlisted `agent:other` is held.
 9. Operator-run once: `node tools/ozone-mcp/server.mjs --register` (registers the ozone-mcp row with the host, H10).
 Expect shape mismatches on the first live run: fix the script from the real payload, never loosen a check.
 
 ## 9. Not done / needs the operator
 * Per-agent keys vs shared key (§4) — and a host-side key-approval step (src/auth/mod.rs get-or-create) if per-agent identity should mean something.
-* Region labels for `agent:claude-code` / `agent:zcode` in the jurisdiction policy; agreements acceptance.
+* (done 2026-11-12) `agent:claude-code` / `agent:zcode` / `agent:*` ship as `agent_own_terms`; nothing to accept for them.
 * `/pipelines/unregister`, `/monitor/activity` (POST) are outside the strict-session prefixes today (another fork is adding internal-token paths); `connect.js` already authenticates all its calls so it works either way.
 * `handleModelCall()` for the pipeline-9 model role stays unfilled: ZCode has no headless invocation (verify against current ZCode docs before filling).
 * A UI/launcher for `connect.js watch` and `agent-loop.js` (they are manual commands).

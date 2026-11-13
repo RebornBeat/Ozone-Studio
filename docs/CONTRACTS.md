@@ -242,7 +242,7 @@ These hold across every contract above:
 | `/task/create` | POST | `{prompt, assignee?, created_by?, priority?}` → real TaskManager record (source-tagged; survives restarts as queued) |
 | `/task/update` | POST | `{task_id, status: completed\|failed\|queued, error?, agent?}` — coordination-task lifecycle; source-tagged tasks only |
 | `/mcp/call` | POST | THE standardized abstract tool call: `{tool, agent, input, context?}` → `{success, output, error, usage}` — metered, gated, rippled |
-| `/mcp/usage` | GET/POST | Per-agent/day/tool ledger; `OZONE_MCP_DAILY_LIMIT` gate |
+| `/mcp/usage` | GET/POST | Per-agent/day/tool ledger (metering only; the former `OZONE_MCP_DAILY_LIMIT` gate was removed 2026-11-12, no quota gating) |
 | `/ws` | GET | WebSocket: pipeline progress + live `graph_event` frames |
 
 **GraphEvent scope keywords** (`scope:global` / `ws:<id>` / `proj:<id>`)

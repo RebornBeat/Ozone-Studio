@@ -1,0 +1,303 @@
+[
+  {
+    "name": "net_connections",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "security",
+      "read-only"
+    ],
+    "server_version": "1.0",
+    "registered_at": 1792392039,
+    "auto_start": true
+  },
+  {
+    "name": "farm_result",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "read the Command Center's RESULT record"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "firewall_status",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "security",
+      "read-only"
+    ],
+    "server_version": "1.0",
+    "registered_at": 1792392039,
+    "auto_start": true
+  },
+  {
+    "name": "document_info",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3282/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "document facts (format, size, PDF pages/metadata/encrypted) via pdfinfo"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  },
+  {
+    "name": "p2p-bridge",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3278/call",
+    "capabilities": [
+      "p2p",
+      "tunnel",
+      "connect-peer"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1794307460,
+    "auto_start": false
+  },
+  {
+    "name": "listening_ports",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "security",
+      "read-only"
+    ],
+    "server_version": "1.0",
+    "registered_at": 1792392039,
+    "auto_start": true
+  },
+  {
+    "name": "farm_command",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "issue a COMMAND to the Command Center profile via shared state"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_screenshot",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "farm profile screenshot -> local file"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "document_formats",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3282/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "which document backends are installed on this host (honest capability probe)"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  },
+  {
+    "name": "farm_state_set",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "write farm shared state (object)"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_state_get",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "read farm shared state"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "process_top",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "security",
+      "read-only"
+    ],
+    "server_version": "1.0",
+    "registered_at": 1792392039,
+    "auto_start": true
+  },
+  {
+    "name": "farm_profile_pause",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "pause a farm profile"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_profile_stop",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "stop a farm profile"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_profiles",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "list farm profiles (secrets stripped)"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_profile_start",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "start a farm profile"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "exposure_report",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "listeners split loopback/external, risky ports flagged"
+    ],
+    "server_version": "0.2.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  },
+  {
+    "name": "farm_status",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "Browser-Farm MCP posture + per-farm health"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_metrics",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "profile memory/cpu/uptime"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "farm_navigate",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "steer a farm profile to an allowlisted URL"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "security_status",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3240/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "security-mcp self posture (privileged?, tools)"
+    ],
+    "server_version": "0.2.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  },
+  {
+    "name": "document_extract",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3282/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "extract real text from pdf/docx/odt/pptx/xlsx/rtf/legacy-doc (poppler/unzip/LibreOffice; OCR only if tesseract present; honest error on no text)"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  },
+  {
+    "name": "farm_profile",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3281/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "one farm profile"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793323888,
+    "auto_start": false
+  },
+  {
+    "name": "document_images",
+    "transport": "http",
+    "endpoint": "http://127.0.0.1:3282/call",
+    "capabilities": [
+      "platform:linux/x64",
+      "lang:node",
+      "kind:mcp",
+      "list embedded images in a PDF (pdfimages) for image-modality hand-off"
+    ],
+    "server_version": "0.1.0",
+    "registered_at": 1793670003,
+    "auto_start": false
+  }
+]

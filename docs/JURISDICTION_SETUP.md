@@ -171,3 +171,11 @@ Model access that used to live in the standalone provider console is now an ordi
 - A **CLI agent** sends the prompt to whatever vendor sits behind the operator's own CLI login; the instance cannot see that destination, so the region you declare for `cli:<name>` is the operator's statement, not a verification.
 - These are paid classes: the host accepts them only while "Allow paid models" is on, and nothing adds them to a fallback chain automatically.
 - An instance that already saved a policy keeps its saved `providers` list: add the new rows in Marketplace → Jurisdiction (or adopt the defaults once). Until a row exists, the destination takes `default_region_unlisted_endpoint` (never silently allowed).
+
+## Agents on their own terms (2026-11-12)
+Participating coding agents (`agent:claude-code`, `agent:zcode`, `agent:*`) have their own terms with their own vendors, so for AGENT providers
+only the Global (U.N.-level) rules apply: those rows ship with region `agent_own_terms`. The personal-data shape check still runs and is
+recorded in `jurisdiction_decisions.jsonl`; instance-region agreements and third-country holds do not apply. Policy key
+`agent_own_terms_on_personal_data` (`allow_logged` default | `await_operator` | `block`) tightens all such agents; a `providers` row with
+another region tightens one. Host-managed CLI agents (`cli:*`) and any unlisted `agent:<name>` are NOT own-terms.
+

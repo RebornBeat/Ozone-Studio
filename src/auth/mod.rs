@@ -10,9 +10,36 @@ use crate::types::{UserID, DeviceID, OzoneError, OzoneResult};
 use crate::types::auth::{User, Session, DeviceRegistration, DeviceType, AuthChallenge};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rand::RngCore;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+
+/// One device KEY the host knows about (operator 2026-11-12: a strict host must not enrol an unknown key by itself). Durable, in
+/// `<keystore>/key_registry.json` (the in-memory user table is rebuilt on every boot, so approval has to live on disk).
+/// `status`: `approved` | `pending` | `revoked`. `operator`: this key's session may approve/revoke other keys (the key that was enrolled first,
+/// or one an operator marked). A session for a pending or revoked key is never issued.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyEntry {
+    pub public_key_hex: String,
+    pub status: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub operator: bool,
+    #[serde(default)]
+    pub first_seen: u64,
+    #[serde(default)]
+    pub decided_at: u64,
+    #[serde(default)]
+    pub decided_by: String,
+    #[serde(default)]
+    pub origin: String,
+}
+
+/// The error prefix a client recognises: the key signed correctly but the operator has not approved it yet.
+pub const PENDING_APPROVAL: &str = "PENDING_APPROVAL";
 
 /// Authentication system
 pub struct AuthSystem {
@@ -33,6 +60,10 @@ pub struct AuthSystem {
     
     /// Next device ID
     next_device_id: Arc<RwLock<DeviceID>>,
+
+    /// Known device keys and whether the operator approved them (durable).
+    registry: Arc<RwLock<HashMap<String, KeyEntry>>>,
+    registry_path: PathBuf,
 }
 
 impl AuthSystem {
@@ -42,6 +73,42 @@ impl AuthSystem {
         std::fs::create_dir_all(&config.keystore_path)
             .map_err(|e| OzoneError::AuthError(format!("Failed to create keystore: {}", e)))?;
         
+        let registry_path = PathBuf::from(&config.keystore_path).join("key_registry.json");
+        let mut registry: HashMap<String, KeyEntry> = HashMap::new();
+        match std::fs::read_to_string(&registry_path) {
+            Ok(text) => match serde_json::from_str::<Vec<KeyEntry>>(&text) {
+                Ok(rows) => {
+                    for r in rows {
+                        registry.insert(r.public_key_hex.clone(), r);
+                    }
+                }
+                // An unreadable registry is never an open door: fail the boot loudly rather than start with "no keys known" (which on a
+                // strict host would let the first key in as the operator).
+                Err(e) => {
+                    return Err(OzoneError::AuthError(format!(
+                        "key registry {} does not parse ({e}); fix or move it — the host will not start with an unreadable key registry",
+                        registry_path.display()
+                    )))
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(OzoneError::AuthError(format!("key registry unreadable: {e}"))),
+        }
+        // Operator pre-approval: OZONE_APPROVED_KEYS = comma-separated public keys (hex). Seeds approved operator keys without any UI.
+        if let Ok(list) = std::env::var("OZONE_APPROVED_KEYS") {
+            for k in list.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()) {
+                registry.entry(k.clone()).and_modify(|e| e.status = "approved".into()).or_insert(KeyEntry {
+                    public_key_hex: k,
+                    status: "approved".into(),
+                    name: "pre-approved (OZONE_APPROVED_KEYS)".into(),
+                    operator: true,
+                    first_seen: now_secs(),
+                    decided_at: now_secs(),
+                    decided_by: "env".into(),
+                    origin: "OZONE_APPROVED_KEYS".into(),
+                });
+            }
+        }
         Ok(Self {
             config: config.clone(),
             users: Arc::new(RwLock::new(HashMap::new())),
@@ -49,7 +116,145 @@ impl AuthSystem {
             challenges: Arc::new(RwLock::new(HashMap::new())),
             next_user_id: Arc::new(RwLock::new(1)),
             next_device_id: Arc::new(RwLock::new(1)),
+            registry: Arc::new(RwLock::new(registry)),
+            registry_path,
         })
+    }
+
+    fn persist_registry(&self, map: &HashMap<String, KeyEntry>) -> OzoneResult<()> {
+        let mut rows: Vec<&KeyEntry> = map.values().collect();
+        rows.sort_by(|a, b| a.first_seen.cmp(&b.first_seen).then(a.public_key_hex.cmp(&b.public_key_hex)));
+        let text = serde_json::to_string_pretty(&rows).map_err(|e| OzoneError::AuthError(format!("key registry serialize: {e}")))?;
+        let tmp = self.registry_path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp).map_err(|e| OzoneError::AuthError(format!("key registry unwritable: {e}")))?;
+            f.write_all(text.as_bytes()).map_err(|e| OzoneError::AuthError(format!("key registry unwritable: {e}")))?;
+            f.sync_all().map_err(|e| OzoneError::AuthError(format!("key registry unwritable: {e}")))?;
+        }
+        std::fs::rename(&tmp, &self.registry_path).map_err(|e| OzoneError::AuthError(format!("key registry unwritable: {e}")))
+    }
+
+    /// The key gate (after the signature proved possession of the key). `require_approval` = a strict host whose setup is complete.
+    /// Approved -> proceed. Pending/revoked -> refuse. Unknown: not strict -> enrol approved (the first key ever becomes an operator key);
+    /// strict and the registry has NO approved key yet (a host upgraded from the auto-enrol build) -> trust-on-first-use, logged loudly, that
+    /// key is the operator; strict otherwise -> record PENDING and refuse until an operator approves it. A registry write failure refuses too.
+    async fn gate_key(&self, public_key: &[u8], require_approval: bool) -> OzoneResult<()> {
+        let hex_key = hex::encode(public_key);
+        let now = now_secs();
+        let mut reg = self.registry.write().await;
+        match reg.get(&hex_key).map(|e| e.status.clone()) {
+            Some(st) if st == "approved" => Ok(()),
+            Some(st) if st == "revoked" => Err(OzoneError::AuthError(format!(
+                "KEY_REVOKED: the operator revoked this device key ({}…)",
+                &hex_key[..hex_key.len().min(16)]
+            ))),
+            Some(_) => Err(OzoneError::AuthError(pending_message(&hex_key))),
+            None => {
+                let approved_count = reg.values().filter(|e| e.status == "approved").count();
+                let (status, origin, operator) = if !require_approval {
+                    ("approved", "auto-enrolled (setup incomplete or non-strict host)", approved_count == 0)
+                } else if approved_count == 0 {
+                    ("approved", "trust-on-first-use: first key on a strict host with an empty key registry", true)
+                } else {
+                    ("pending", "unknown key on a strict host — awaiting operator approval", false)
+                };
+                reg.insert(
+                    hex_key.clone(),
+                    KeyEntry {
+                        public_key_hex: hex_key.clone(),
+                        status: status.into(),
+                        name: String::new(),
+                        operator,
+                        first_seen: now,
+                        decided_at: if status == "approved" { now } else { 0 },
+                        decided_by: if status == "approved" { "host".into() } else { String::new() },
+                        origin: origin.into(),
+                    },
+                );
+                if let Err(e) = self.persist_registry(&reg) {
+                    reg.remove(&hex_key);
+                    return Err(e);
+                }
+                if status == "approved" {
+                    if require_approval {
+                        tracing::warn!(key = %&hex_key[..16.min(hex_key.len())], "auth: {origin} — this key is now the operator key; verify it is yours");
+                    }
+                    Ok(())
+                } else {
+                    tracing::warn!(key = %&hex_key[..16.min(hex_key.len())], "auth: unknown device key recorded as PENDING — approve it in the UI or with the internal-token route");
+                    Err(OzoneError::AuthError(pending_message(&hex_key)))
+                }
+            }
+        }
+    }
+
+    /// Every known key (pending first, then by first sight).
+    pub async fn list_keys(&self) -> Vec<KeyEntry> {
+        let mut v: Vec<KeyEntry> = self.registry.read().await.values().cloned().collect();
+        v.sort_by(|a, b| (a.status != "pending").cmp(&(b.status != "pending")).then(a.first_seen.cmp(&b.first_seen)));
+        v
+    }
+
+    /// Approve or revoke one key (hex or a unique prefix of at least 8 characters). Revoking also ends that key's live sessions.
+    pub async fn decide_key(&self, key_ref: &str, approve: bool, name: Option<String>, operator: bool, by: &str) -> OzoneResult<KeyEntry> {
+        let key_ref = key_ref.trim().to_lowercase();
+        if key_ref.len() < 8 {
+            return Err(OzoneError::AuthError("give at least 8 characters of the key".into()));
+        }
+        let mut reg = self.registry.write().await;
+        let hits: Vec<String> = reg.keys().filter(|k| k.starts_with(&key_ref)).cloned().collect();
+        let key = match hits.as_slice() {
+            [one] => one.clone(),
+            [] => return Err(OzoneError::NotFound(format!("no key starting with {key_ref}"))),
+            _ => return Err(OzoneError::AuthError("that prefix matches several keys; give more characters".into())),
+        };
+        let before = reg.get(&key).cloned();
+        if let Some(e) = reg.get_mut(&key) {
+            e.status = if approve { "approved".into() } else { "revoked".into() };
+            e.decided_at = now_secs();
+            e.decided_by = by.to_string();
+            if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
+                e.name = n;
+            }
+            if approve {
+                e.operator = operator;
+            } else {
+                e.operator = false;
+            }
+        }
+        if let Err(e) = self.persist_registry(&reg) {
+            if let Some(b) = before {
+                reg.insert(key, b);
+            }
+            return Err(e);
+        }
+        let entry = reg.get(&key).cloned().ok_or_else(|| OzoneError::NotFound("key vanished".into()))?;
+        drop(reg);
+        if !approve {
+            let raw = hex::decode(&key).unwrap_or_default();
+            let uid = {
+                let users = self.users.read().await;
+                users.values().find(|u| u.public_key == raw).map(|u| u.user_id)
+            };
+            if let Some(uid) = uid {
+                self.sessions.write().await.retain(|_, s| s.user_id != uid);
+            }
+        }
+        Ok(entry)
+    }
+
+    /// Does this session belong to an approved OPERATOR key? (Pairing sessions and agent keys are not operators.)
+    pub async fn session_is_operator(&self, token: &[u8]) -> bool {
+        let uid = match self.sessions.read().await.get(token) {
+            Some(s) => s.user_id,
+            None => return false,
+        };
+        let key_hex = match self.users.read().await.get(&uid) {
+            Some(u) => hex::encode(&u.public_key),
+            None => return false,
+        };
+        self.registry.read().await.get(&key_hex).map(|e| e.status == "approved" && e.operator).unwrap_or(false)
     }
     
     /// Create authentication challenge
@@ -79,11 +284,22 @@ impl AuthSystem {
         Ok(challenge)
     }
     
-    /// Authenticate with signed challenge
+    /// Authenticate with signed challenge, key gate OFF (the key is enrolled as approved). Strict hosts use `authenticate_gated`.
     pub async fn authenticate(
         &self,
         public_key: &[u8],
         signature: &[u8],
+    ) -> OzoneResult<Session> {
+        self.authenticate_gated(public_key, signature, false).await
+    }
+
+    /// Authenticate with signed challenge. `require_approval` (a strict host with setup complete): an unknown key is recorded PENDING and
+    /// refused (`PENDING_APPROVAL: …`) until the operator approves it.
+    pub async fn authenticate_gated(
+        &self,
+        public_key: &[u8],
+        signature: &[u8],
+        require_approval: bool,
     ) -> OzoneResult<Session> {
         // Get pending challenge
         let challenge = self.challenges.write().await
@@ -102,6 +318,9 @@ impl AuthSystem {
         
         // Verify signature
         self.verify_signature(public_key, &challenge.challenge, signature)?;
+
+        // Key gate: possession is proven; is this key APPROVED on this host?
+        self.gate_key(public_key, require_approval).await?;
         
         // Get or create user
         let user = self.get_or_create_user(public_key).await?;
@@ -384,4 +603,20 @@ impl AuthSystem {
 
         Ok(session)
     }
+}
+
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn pending_message(hex_key: &str) -> String {
+    format!(
+        "{PENDING_APPROVAL}: this device key ({}…) signed correctly but the operator has not approved it on this host. Approve it in the UI (Pairing → Device keys) or with `ozone-cli devices approve {}`; until then no session is issued.",
+        &hex_key[..hex_key.len().min(16)],
+        &hex_key[..hex_key.len().min(16)]
+    )
 }

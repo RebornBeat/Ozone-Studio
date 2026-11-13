@@ -128,6 +128,8 @@ pub struct RollbackRequest {
     pub reason: String,
     pub impact_analysis: Option<ImpactAnalysis>,
     pub user_confirmed: bool,
+    /// WIRED 2026-11-12 as the `dry_run` flag of `POST /history/restore` (nothing is written; the response names the target and the version it
+    /// would overwrite). `IntegrityMonitor::rollback` itself only READS bytes and never mutates, so it has nothing to dry-run.
     pub dry_run_first: bool,
     pub preserve_newer: bool,
 }

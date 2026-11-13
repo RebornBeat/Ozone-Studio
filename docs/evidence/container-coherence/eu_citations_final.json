@@ -1,0 +1,293 @@
+{
+ "containers_scanned": 3471,
+ "citations": [
+  {
+   "target": 40126,
+   "container": 40133,
+   "type": "Derived",
+   "name": "AMT re-expansion [InitialBuild] container 40090 \u2014 initial main AMT for this project"
+  },
+  {
+   "target": 40084,
+   "container": 40133,
+   "type": "Derived",
+   "name": "AMT re-expansion [InitialBuild] container 40090 \u2014 initial main AMT for this project"
+  },
+  {
+   "target": 40126,
+   "container": 40187,
+   "type": "Derived",
+   "name": "AMT re-expansion [InitialBuild] container 40159 \u2014 initial main AMT for this project"
+  },
+  {
+   "target": 40084,
+   "container": 40187,
+   "type": "Derived",
+   "name": "AMT re-expansion [InitialBuild] container 40159 \u2014 initial main AMT for this project"
+  },
+  {
+   "target": 40126,
+   "container": 40211,
+   "type": "Derived",
+   "name": "failed (regarding AMT re-expansion [CoordinationReceived] container 3645)"
+  },
+  {
+   "target": 40126,
+   "container": 40212,
+   "type": "Blueprint",
+   "name": "AMT Re-Expansion Recovery Blueprint for Container 3645"
+  },
+  {
+   "target": 40126,
+   "container": 40253,
+   "type": "Derived",
+   "name": "AMT re-expansion [InitialBuild] container 40211 \u2014 initial main AMT for this project"
+  },
+  {
+   "target": 40126,
+   "container": 40255,
+   "type": "Blueprint",
+   "name": "AMT Re-Expansion Initial Build Blueprint"
+  },
+  {
+   "target": 40222,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40226,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40262,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40264,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40268,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40126,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40084,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40312,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40321,
+   "container": 40328,
+   "type": "Derived",
+   "name": "Resolve AMT re-expansion failure for container 3644"
+  },
+  {
+   "target": 40222,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40226,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40262,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40264,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40268,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40126,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40084,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40382,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40381,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40384,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40385,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40388,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40391,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40389,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40386,
+   "container": 40392,
+   "type": "Derived",
+   "name": "Resolve MCP tool farm_profile_start failure during AMT re-expansion for container 3644"
+  },
+  {
+   "target": 40222,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40226,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40262,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40264,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40268,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40395,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40126,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40084,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40382,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40381,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40384,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40385,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40388,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40391,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40389,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  },
+  {
+   "target": 40386,
+   "container": 40397,
+   "type": "Blueprint",
+   "name": "AMT Re-expansion Failure Recovery Blueprint for Container 3644"
+  }
+ ]
+}

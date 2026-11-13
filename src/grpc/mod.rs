@@ -2301,6 +2301,26 @@ async fn post_history_restore(State(state): State<Arc<AppState>>, Json(body): Js
     let Some(scope) = body.get("scope").and_then(|v| v.as_str()).map(|s| s.to_string()) else { return jx_err("body needs `scope` (file|container)") };
     let Some(id) = history_id_of(&body) else { return jx_err("body needs `id`") };
     let Some(version) = body.get("version").and_then(|v| v.as_u64()) else { return jx_err("body needs numeric `version`") };
+    // DRY RUN FIRST (spec §25.4 `dry_run_first`, wired 2026-11-12): with `dry_run:true` nothing is written; the answer names the target version
+    // and the version it would overwrite, so the operator can review (the History panel also shows the diff) before sending the real restore.
+    if body.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let h = crate::history::shared();
+        let (sc, idc) = (scope.clone(), id.clone());
+        return match tokio::task::spawn_blocking(move || h.list(&sc, &idc)).await {
+            Ok(Ok(rows)) => match rows.iter().find(|r| r.v == version) {
+                Some(target) if target.erased => jx_err("that version was erased (tombstone); it cannot be restored"),
+                Some(target) => Json(serde_json::json!({
+                    "success": true, "dry_run": true, "applied": false,
+                    "target": { "v": target.v, "ts": target.ts, "size": target.size, "reason": target.reason },
+                    "would_overwrite": rows.last().map(|l| serde_json::json!({ "v": l.v, "ts": l.ts, "size": l.size })),
+                    "note": "the current state is recorded first (reason pre-restore), so the restore is reversible",
+                })),
+                None => jx_err(format!("{scope}/{id} has no version {version}")),
+            },
+            Ok(Err(e)) => jx_err(e.to_string()),
+            Err(e) => jx_err(e.to_string()),
+        };
+    }
     let outcome: Result<String, String> = match scope.as_str() {
         "container" => match id.parse::<u64>() {
             Ok(cid) => {
@@ -5832,6 +5852,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/pairing/status", get(pairing_status))
         .route("/pairing/approve", post(approve_pairing))
         .route("/devices", get(list_devices))
+        .route("/devices/keys", get(list_device_keys))
+        .route("/devices/keys/decide", post(decide_device_key))
         // MCP TOOLS — external tool registration (the 90+ tool surface).
         .route("/mcp/tools", get(mcp_list_tools))
         .route("/mcp/tools/register", post(mcp_register_tool))
@@ -6573,6 +6595,59 @@ async fn list_devices(State(state): State<Arc<AppState>>) -> Json<serde_json::Va
     Json(serde_json::json!({ "devices": devices }))
 }
 
+/// Is this caller the OPERATOR for device-key decisions? The host's internal token (a same-user process with file access to the data dir), or a
+/// session of an approved key flagged `operator`. A pending agent key has no session; an approved agent key is not an operator.
+async fn device_key_operator_ok(state: &Arc<AppState>, headers: &axum::http::HeaderMap) -> bool {
+    let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let internal = hv("x-oz-internal");
+    if !internal.is_empty() && INTERNAL_TOKEN.get().map_or(false, |t| *t == internal) {
+        return true;
+    }
+    let bearer = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer ").map(|t| t.to_string()));
+    let token = bearer.unwrap_or_else(|| hv("x-oz-session"));
+    if token.is_empty() {
+        return false;
+    }
+    let runtime = state.runtime.read().await;
+    let auth = runtime.auth.read().await;
+    auth.session_is_operator(&hex::decode(&token).unwrap_or_default()).await
+}
+
+/// GET /devices/keys — every device key the host knows: approved, PENDING (signed correctly, awaiting the operator) and revoked.
+async fn list_device_keys(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    if !device_key_operator_ok(&state, &headers).await {
+        return jx_err("operator only: the host's internal token or a session of an approved operator key");
+    }
+    let runtime = state.runtime.read().await;
+    let keys = runtime.auth.read().await.list_keys().await;
+    Json(serde_json::json!({ "success": true, "keys": keys }))
+}
+
+/// POST /devices/keys/decide {key, approve, name?, operator?, by?} — approve (or revoke) one device key. Operator only. A revoke also ends that
+/// key's live sessions. Approval never happens on its own and is never taken from the key's own request.
+async fn decide_device_key(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    if !device_key_operator_ok(&state, &headers).await {
+        return jx_err("operator only: the host's internal token or a session of an approved operator key");
+    }
+    let Some(key) = body.get("key").and_then(|v| v.as_str()) else { return jx_err("body needs `key` (the public key hex or an 8+ character prefix)") };
+    let approve = body.get("approve").and_then(|v| v.as_bool()).unwrap_or(true);
+    let name = body.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let operator = body.get("operator").and_then(|v| v.as_bool()).unwrap_or(false);
+    let runtime = state.runtime.read().await;
+    let r = runtime.auth.read().await.decide_key(key, approve, name, operator, &jx_by(&body)).await;
+    match r {
+        Ok(entry) => Json(serde_json::json!({ "success": true, "key": entry })),
+        Err(e) => jx_err(e.to_string()),
+    }
+}
+
 // ============================================================================
 // MCP TOOLS — external tool registration (see src/mcp.rs)
 // ============================================================================
@@ -6777,23 +6852,21 @@ pub struct McpUsageRecordRequest {
     pub tool: String,
 }
 
-/// Record one MCP tool call. Returns the gate decision — an over-limit
-/// agent is refused here, not by convention.
+/// Record one MCP tool call (metering only; operator doctrine 2026-11-12: no quota gating, so `allowed` is always true).
 async fn mcp_usage_record(
     State(state): State<Arc<AppState>>,
     Json(req): Json<McpUsageRecordRequest>,
 ) -> Json<serde_json::Value> {
-    let (allowed, total_today, limit) = state.mcp_usage.record(&req.agent, &req.tool).await;
+    let total_today = state.mcp_usage.record(&req.agent, &req.tool).await;
     Json(serde_json::json!({
-        "allowed": allowed,
+        "allowed": true,
         "agent": req.agent,
         "tool": req.tool,
         "total_today": total_today,
-        "daily_limit": limit,
     }))
 }
 
-/// Per-agent usage snapshot: today's total, limit, remaining, per-tool.
+/// Per-agent usage snapshot: today's total and per-tool breakdown.
 async fn mcp_usage_snapshot(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(q): axum::extract::Query<McpUsageQuery>,

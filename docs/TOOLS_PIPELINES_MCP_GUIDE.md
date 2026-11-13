@@ -55,8 +55,8 @@ gamedev's four engine connectors are four more instances of it.
   registry (`/mcp/tools/register`), invocable by any agent (human UI,
   Claude Code, ZCode, another MCP server) through ONE standardized call:
   `/mcp/call` with `{tool, agent, input, context}`.
-- Every call is **metered** (per-agent/day/tool usage ledger,
-  `OZONE_MCP_DAILY_LIMIT` gate), **gated** (jurisdiction runs on tool
+- Every call is **metered** (per-agent/day/tool usage ledger;
+  metering only, no quota gate), **gated** (jurisdiction runs on tool
   input like any other input), and **rippling** (the call emits a scoped
   GraphEvent).
 - A tool NEVER bypasses review: the standardized call is the review
@@ -642,3 +642,21 @@ Taxonomy test applied (is it Ozone's own computation, or a capability Ozone cons
 - **Provider console + web dashboard/LLM proxy → retired.** The host's provider layer replaces them: vendor APIs are `AvailableModel` rows (presets in `config::VENDOR_PRESETS`: anthropic, openai, google, zai, minimax, openrouter), CLI agents are `model_type "cli"` / `api_endpoint "cli:<codex|claude|zcode>"` (pipeline 9), all behind the same adapter seam, jurisdiction gate, decision log and ledger. Capability map: `docs/evidence/bridges-incorporation/CAPABILITY_INVENTORY.md`.
 - **Auth:** the earlier note that bridge endpoints are "unauthenticated unless a token is configured" no longer holds on a strict host: `/execute` and `/call` require the host's `x-oz-internal` token (`src/ozone-auth.ts`), and the bridge sends it when registering.
 - **Operator steps** (untrack the gitlink, build, refresh the registry): `docs/evidence/bridges-incorporation/DECISION.md`.
+
+## MCP as a model (2026-11-12)
+An MCP tool — or a participating agent — is a selectable MODEL in the model chain: the host passes context and instruction to it and parses its reply
+like any model answer, instead of calling a local model or OpenRouter.
+* Entry: `model_type "mcp"`; `api_endpoint "mcp:<tool>"` (a registered tool row) or `"mcp:agent:<name>"` (the tool row `agent_<name>` an agent registered with
+  `ozone_agent_offer`). Settings → Model source → "MCP tool or agent as a model", or `add_model` with `model_type "mcp"` (endpoint defaults to `mcp:<identifier>`).
+* Contract (`assets/pipelines/general/prompt/main.rs::execute_mcp`): POST `/mcp/call` with the host's internal token (`OZONE_INTERNAL_TOKEN`, never a session):
+  `{tool, agent:"orchestrator", input:{kind:"model_call", instruction, system, context, context_ids, temperature, max_tokens, model}, context:{source:"mcp-model", internal:true}}`.
+  Reply parsing: first non-empty of `response|text|content|answer|result|message|output` (recursively through the double-nested `{output:{output:…}}` envelope); an object
+  with none of those is returned as its JSON text. An empty reply or a tool error is an ERROR (never a silent `{}`).
+* Two providers behind one contract: host-callable MCP servers (http/sse rows: answered synchronously) and agents (transport `agent`: a durable request, the host AWAITS the
+  agent's `ozone_agent_report`, no timeout, no fail-open).
+* Jurisdiction: judged ONCE, at the `/mcp/call` hop — the tool's own destination (`tool_egress` row or its sidecar endpoint) or the agent's own-terms region; the prompt
+  binary does not clear it a second time and the adapter seam labels it region `mcp_tool_hop` (allow; the hop records the decision). An operator `providers` row for
+  `mcp:<tool>` wins (tighten). A hold comes back as `AWAITING_OPERATOR…` and is paused and retried like any held model call.
+* No-paid-fallback doctrine: cost is unknown, so an `mcp:` entry is refused unless "Allow paid models" is on, is REMOTE for local-last ordering, is never in the free auto-batch,
+  and is never added to a fallback chain for the operator (chain editor: selectable only).
+

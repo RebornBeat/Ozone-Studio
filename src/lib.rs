@@ -1702,11 +1702,16 @@ impl OzoneRuntime {
         public_key: &[u8],
         signature: &[u8],
     ) -> Result<types::auth::Session, OzoneError> {
+        // KEY APPROVAL (operator 2026-11-12): on a strict host whose setup is complete, an unknown key does not enrol itself — it is recorded
+        // PENDING and refused until the operator approves it (src/auth key registry). First run / non-strict hosts keep auto-enrolling.
+        let require_approval = config::switch_on("OZONE_REQUIRE_SESSION")
+            && self.config.general.setup_complete
+            && self.config.general.user_setup_complete;
         let session = self
             .auth
             .write()
             .await
-            .authenticate(public_key, signature)
+            .authenticate_gated(public_key, signature, require_approval)
             .await?;
         *self.session.write().await = Some(session.clone());
         Ok(session)
