@@ -7300,6 +7300,23 @@ body {
 .gnw-search-results button:hover { background: #17233a; color: var(--gnw-text); }
 .gnw-sr-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 2026-11-12 — engine view: run selector, call-graph layer inspector (graphkit/TaskSelector.tsx, CallGraphInspector.tsx) */
+.gnw-run-select { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.gnw-run-select select { background: var(--gnw-panel-solid); color: var(--gnw-text); border: 1px solid var(--gnw-line-strong); border-radius: 8px; font-size: 12px; padding: 3px 6px; max-width: min(46ch, 100%); }
+.gnw-run-select select:focus-visible { outline: 2px solid var(--gnw-accent); outline-offset: 1px; }
+.gnw-run-all { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.gnw-cg { display: flex; flex-direction: column; gap: 6px; padding: 10px; font-size: 12px; color: var(--gnw-body); min-width: 0; }
+.gnw-cg h3 { margin: 2px 0; font-size: 14px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; color: var(--gnw-text); }
+.gnw-cg h4 { margin: 10px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--gnw-muted); }
+.gnw-cg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gnw-cg-loc { display: flex; gap: 8px; align-items: center; background: rgba(255,255,255,0.04); border: 1px solid var(--gnw-line); border-radius: 6px; padding: 4px 8px; }
+.gnw-cg-loc code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gnw-cg-links { display: flex; flex-direction: column; gap: 4px; }
+.gnw-cg-link { display: flex; justify-content: space-between; gap: 8px; text-align: left; }
+.gnw-cg-events { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
+.gnw-cg-run { padding: 4px 0; }
+@media (prefers-reduced-motion: reduce) { .gnw-run-select select { transition: none; } }
+
 /* ==========================================================================
    2026-10-28 — Workspaces tab polish (pipeline #6 workspace_tab) + indicator
    rail. Restyles the tab's existing class names to the graph-native

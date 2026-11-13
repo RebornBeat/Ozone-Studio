@@ -80,9 +80,12 @@ export interface WorldLayout {
   modalityCounts: Record<string, number>;
 }
 
-export const MAX_GRAPH_NODES = 2400;
-export const MAX_CONTAINER_NODES = 300;
-export const MAX_FILE_NODES = 300;
+// NO CAPS (operator doctrine 2026-11-12: no fixed limits — chunk/virtualize, never trim): everything is drawn. The renderer already batches
+// (instanced meshes, one line-segment buffer per edge class, labels only for small worlds). `truncation` stays in the layout so a future
+// host-memory guard can report honestly; today shown === total.
+export const MAX_GRAPH_NODES = Number.POSITIVE_INFINITY;
+export const MAX_CONTAINER_NODES = Number.POSITIVE_INFINITY;
+export const MAX_FILE_NODES = Number.POSITIVE_INFINITY;
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const C_ROOT = "#e6edf3";

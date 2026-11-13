@@ -407,3 +407,13 @@ New: `graphkit/GraphNativeWorkspace.tsx` (shell, inspector, search, dock, prefs 
 - The app's `index.html` CSP is `default-src 'self'`, so a plain browser cannot reach the host (Electron bridges through the main process) — a browser-only dev run needs the CSP meta removed.
 - SwiftShader (software WebGL) was used for the headless run; real-GPU performance on large substrates (2400+ nodes) is untested here, though node/edge drawing is instanced/batched by design (layout of a 3060-node substrate computes in ~36 ms).
 
+
+## 10. THE ENGINE VIEW RUN FEED + CALL-GRAPH REGION (2026-11-12, parse-only)
+
+The call graphs are now part of the same 3D world (details: `docs/evidence/engine-visual/DESIGN_REVIEW.md`).
+- **Call-graph layer** (header/HUD toggle, persisted): the system's walk / loops / routes as stacked planes beside the project world, plus one SITE pad per modality holding that modality's pipelines. Camera flies to it when switched on.
+- **Task selector:** "Global — every live run" or one run (from `GET /callgraph/runs`); it scopes the call-graph lighting, the animated traversal path and the project-world construction path. Several concurrent runs keep their own cursors (`GET /callgraph/events`).
+- **Traversal:** nodes light as the run's real events arrive (stage events, finished calls); a path with a travelling head replays the order; failed = red; fired in the last 4 s = pulse; unobserved = dim (absence is not a verdict).
+- **Click-to-traverse parity with the explorer:** select a node → file:line, leads-to / reached-from links, transitive highlight, Back trail; a chunked event list and the classic `CallGraphView` are the accessible fallback.
+- **Doctrine:** real data only (no mock path), empty states say why, no caps (layout MAX_* lifted; lists chunked), unmatched events reported.
+Files: `graphkit/callGraphLayout.ts`, `CallGraphWorld.tsx`, `WorldTrail.tsx`, `runTrace.ts`, `TaskSelector.tsx`, `CallGraphInspector.tsx`; host `call_graph.rs` (`runs_view`, `events_since`), `grpc/mod.rs` (`/callgraph/runs`, `/callgraph/events`).

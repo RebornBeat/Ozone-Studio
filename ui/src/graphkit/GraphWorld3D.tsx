@@ -51,6 +51,8 @@ export interface GraphWorld3DProps {
   focus: FocusRequest | null;
   onSelect: (index: number | null) => void;
   onOpen: (index: number) => void;
+  /** Extra scene content rendered inside the same canvas (the call-graph region, the run's traversal trail). */
+  children?: React.ReactNode;
 }
 
 // ── Edge styling ──
@@ -345,7 +347,7 @@ const CameraRig: React.FC<{ focus: FocusRequest | null; controlsRef: React.Mutab
     // Frame the target to fill the view: a narrow aspect needs more distance
     // to fit the same width.
     const aspect = (camera as THREE.PerspectiveCamera).aspect || 1;
-    const distance = Math.min(150, Math.max(10, focus.radius * 2.0 * Math.max(1, 1.2 / aspect)));
+    const distance = Math.min(600, Math.max(10, focus.radius * 2.0 * Math.max(1, 1.2 / aspect)));
     anim.current = {
       t: 0,
       fromPos: camera.position.clone(),
@@ -410,7 +412,7 @@ const Tooltip: React.FC<{ node: WorldNode }> = ({ node }) => (
 // ── Main ──
 
 export const GraphWorld3D: React.FC<GraphWorld3DProps> = ({
-  layout, lens, selectedIndex, pulses, showLabels, autoRotate, focus, onSelect, onOpen,
+  layout, lens, selectedIndex, pulses, showLabels, autoRotate, focus, onSelect, onOpen, children,
 }) => {
   const controlsRef = useRef<any>(null);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -440,7 +442,7 @@ export const GraphWorld3D: React.FC<GraphWorld3DProps> = ({
 
   return (
     <Canvas
-      camera={{ position: [0, layout.radius * 0.4, layout.radius * 1.9 + 8], fov: 50, near: 0.1, far: 1200 }}
+      camera={{ position: [0, layout.radius * 0.4, layout.radius * 1.9 + 8], fov: 50, near: 0.1, far: 4000 }}
       dpr={[1, 2]}
       gl={{ antialias: true }}
       onPointerMissed={() => onSelect(null)}
@@ -457,7 +459,7 @@ export const GraphWorld3D: React.FC<GraphWorld3DProps> = ({
         enableDamping
         dampingFactor={0.09}
         minDistance={4}
-        maxDistance={Math.max(120, layout.radius * 6)}
+        maxDistance={Math.max(400, layout.radius * 12)}
         autoRotate={autoRotate}
         autoRotateSpeed={0.5}
       />
@@ -489,6 +491,7 @@ export const GraphWorld3D: React.FC<GraphWorld3DProps> = ({
         </>
       )}
       {hoveredNode && hoveredNode.index !== selectedIndex && <Tooltip node={hoveredNode} />}
+      {children}
     </Canvas>
   );
 };

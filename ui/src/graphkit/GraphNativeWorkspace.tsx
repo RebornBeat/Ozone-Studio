@@ -24,6 +24,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  GitBranch,
   Crosshair,
   ExternalLink,
   Maximize2,
@@ -47,6 +48,17 @@ import {
   type WorldNode,
 } from "./layout3d";
 import { MODALITY_COLOR } from "../graphRenderers/defaults";
+import {
+  fetchCallGraphSystem,
+  fetchPipelineRegistry,
+  type CallGraphDoc,
+  type PipelineRegistryEntry,
+} from "../ozoneClient";
+import { CallGraphView } from "../components/CallGraphView";
+import { computeCallGraphScene, computeLit, traversalPath } from "./callGraphLayout";
+import { CallGraphInspector } from "./CallGraphInspector";
+import { TaskSelector } from "./TaskSelector";
+import { trailForRuns, trailIndices, useNodeTrail, useRunEvents, useRunSelection, useRuns } from "./runTrace";
 import { navigateTo } from "../navigation";
 import type { Modality } from "../graphViewTypes";
 
@@ -119,6 +131,9 @@ function savePrefs(p: Prefs) {
 // three.js + react-three-fiber are heavy: load the 3D world on demand so the
 // rest of the app (and the classic views in the dock) never pay for it until
 // a project's workspace is actually shown.
+// The call-graph region and the traversal trail draw INSIDE the 3D canvas, so they load with the 3D chunk (never into the main bundle).
+const CallGraphRegion = React.lazy(() => import("./CallGraphWorld").then((m) => ({ default: m.CallGraphRegion })));
+const WorldTrail = React.lazy(() => import("./WorldTrail").then((m) => ({ default: m.WorldTrail })));
 const GraphWorld3D = React.lazy(() =>
   import("./GraphWorld3D").then((m) => ({ default: m.GraphWorld3D })),
 );
@@ -376,7 +391,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
       return next;
     });
   }, []);
-  const [dockTab, setDockTab] = useState<"inspector" | "detail">("detail");
+  const [dockTab, setDockTab] = useState<"inspector" | "detail" | "calls">("detail");
   const [dockExpanded, setDockExpanded] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const [isFs, setIsFs] = useState(false);
@@ -386,6 +401,49 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   const focusKey = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+
+  // ── Call-graph layer + run selector (the system's own call graphs inside the same engine world) ──────────────────────────────────
+  // The scene comes from GET /callgraph/system + the pipeline registry; the run feed from GET /callgraph/runs + /callgraph/events. Selecting a
+  // run (or "Global") scopes the call-graph lighting, the traversal path and the project-world trail to it; several runs stay independent.
+  const [callLayer, setCallLayer] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ozone-gnw-calllayer") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [cgGraphs, setCgGraphs] = useState<CallGraphDoc[] | null>(null);
+  const [cgRegistry, setCgRegistry] = useState<PipelineRegistryEntry[]>([]);
+  const [cgError, setCgError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchCallGraphSystem()
+      .then((r) => {
+        if (!cancelled) {
+          setCgGraphs(r.graphs ?? []);
+          setCgError(r.available === false ? r.note ?? "the call graph asset is missing" : null);
+        }
+      })
+      .catch((e) => !cancelled && setCgError(String((e as Error)?.message ?? e)));
+    fetchPipelineRegistry()
+      .then((r) => !cancelled && setCgRegistry(r.registry ?? []))
+      .catch(() => {
+        /* the modality sites simply have no pipelines until the registry loads; the call graphs do not depend on it */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const cgScene = useMemo(() => (cgGraphs ? computeCallGraphScene(cgGraphs, cgRegistry) : null), [cgGraphs, cgRegistry]);
+  const [runSel, setRunSel] = useRunSelection();
+  const runsState = useRuns();
+  const runEvents = useRunEvents(runSel, runsState.runs);
+  const cgLit = useMemo(() => (cgScene ? computeLit(cgScene, runEvents.events) : null), [cgScene, runEvents.events]);
+  const cgPath = useMemo(() => (cgScene ? traversalPath(cgScene, runEvents.events) : []), [cgScene, runEvents.events]);
+  const nodeTrail = useNodeTrail(projectId);
+  const scopedTrail = useMemo(() => trailForRuns(nodeTrail, runEvents.watched, runSel.mode === "global"), [nodeTrail, runEvents.watched, runSel.mode]);
+  const [cgSel, setCgSel] = useState<number | null>(null);
+  const [cgHistory, setCgHistory] = useState<number[]>([]);
 
   // Layout is a pure function of the substrate: same substrate → same world.
   const layout = useMemo(
@@ -420,6 +478,60 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
   const requestFocus = useCallback((center: [number, number, number], radius: number) => {
     focusKey.current += 1;
     setFocus({ key: focusKey.current, center, radius });
+  }, []);
+
+  // Call-graph region placement + selection (needs the layout and the camera request, so it lives below them).
+  const worldTrail = useMemo(() => trailIndices(layout, scopedTrail), [layout, scopedTrail]);
+  const cgOffset = useMemo<[number, number, number]>(() => [layout.radius * 2.4 + 60, 0, 0], [layout.radius]);
+  const cgWorldCenter = useMemo<[number, number, number] | null>(
+    () => (cgScene ? [cgOffset[0] + cgScene.center[0], cgOffset[1] + cgScene.center[1], cgOffset[2] + cgScene.center[2]] : null),
+    [cgScene, cgOffset],
+  );
+  const selectCg = useCallback(
+    (i: number | null, fromHistory = false) => {
+      setCgSel(i);
+      if (i === null || !cgScene) return;
+      if (!fromHistory) setCgHistory((h) => (h[h.length - 1] === i ? h : [...h, i]));
+      setSelectedId(null);
+      setDockTab("calls");
+      updatePrefs({ dockOpen: true });
+      const p = cgScene.nodes[i].pos;
+      requestFocus([cgOffset[0] + p[0], cgOffset[1] + p[1], cgOffset[2] + p[2]], 14);
+    },
+    [cgScene, cgOffset, requestFocus, updatePrefs],
+  );
+  const cgBack = useCallback(() => {
+    setCgHistory((h) => {
+      const next = h.slice(0, -1);
+      const prev = next[next.length - 1];
+      if (prev !== undefined) selectCg(prev, true);
+      return next;
+    });
+  }, [selectCg]);
+  const toggleCallLayer = useCallback(() => {
+    setCallLayer((v) => {
+      const nv = !v;
+      try {
+        localStorage.setItem("ozone-gnw-calllayer", nv ? "1" : "0");
+      } catch {
+        /* preference only */
+      }
+      return nv;
+    });
+  }, []);
+  // Turning the layer on (or its scene arriving) flies the camera to the region; turning it off returns to the project world.
+  const cgFrameKey = callLayer && cgScene ? "on" : "off";
+  useEffect(() => {
+    if (cgFrameKey === "on" && cgWorldCenter && cgScene) requestFocus(cgWorldCenter, cgScene.radius);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cgFrameKey]);
+  // Selecting a world entity clears the call-graph selection (one inspector at a time).
+  useEffect(() => {
+    if (selectedId !== null) setCgSel(null);
+  }, [selectedId]);
+  // A modality pad (or a pipeline node's "show graph" button) solos that modality's graph in the project world.
+  const soloModality = useCallback((m: string) => {
+    setSolo(m);
   }, []);
 
   // Re-frame on lens change (and once when the world first has content).
@@ -660,6 +772,16 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
             </div>
           )}
         </div>
+        <TaskSelector
+          runs={runsState.runs}
+          selection={runSel}
+          onSelect={setRunSel}
+          loading={runsState.loading}
+          error={runsState.error}
+          allHistory={runsState.allHistory}
+          onAllHistory={runsState.setAllHistory}
+          missing={runEvents.missing}
+        />
         {statusStrip}
       </div>
       {banner}
@@ -683,7 +805,21 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                     focus={focus}
                     onSelect={select}
                     onOpen={openIndex}
-                  />
+                  >
+                    <WorldTrail layout={layout} path={worldTrail.path} />
+                    {callLayer && cgScene && cgLit && (
+                      <CallGraphRegion
+                        scene={cgScene}
+                        offset={cgOffset}
+                        lit={cgLit}
+                        path={cgPath}
+                        selected={cgSel}
+                        onSelect={(i) => selectCg(i)}
+                        onPad={soloModality}
+                        showLabels={prefs.labels}
+                      />
+                    )}
+                  </GraphWorld3D>
                 </React.Suspense>
               </WorldBoundary>
             )}
@@ -709,6 +845,25 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
               ) : nodeEventCount > 0 ? (
                 <div className="gnw-hud-dim">{nodeEventCount} construction events this session</div>
               ) : null}
+              <div className="gnw-hud-dim">
+                watching{" "}
+                {runSel.mode === "global"
+                  ? `every live run (${runEvents.watched.length} now)`
+                  : runEvents.watched[0]
+                    ? runEvents.watched[0].task_id !== null
+                      ? `task #${runEvents.watched[0].task_id}`
+                      : `trace ${runEvents.watched[0].trace_id.slice(0, 8)}`
+                    : "a run that is not in the host's record"}
+                {" · "}
+                {runEvents.events.length} event{runEvents.events.length === 1 ? "" : "s"}
+                {worldTrail.path.length > 0 ? ` · ${worldTrail.path.length} node${worldTrail.path.length === 1 ? "" : "s"} on the construction path` : ""}
+                {worldTrail.unresolved > 0 ? ` · ${worldTrail.unresolved} not in the drawn world` : ""}
+              </div>
+              {runSel.mode === "run" && scopedTrail.length > 0 && (
+                <div className="gnw-hud-dim">construction path is scoped by the run's time window (node events carry no trace id)</div>
+              )}
+              {cgError && callLayer && <div className="gnw-hud-warn">call graph: {cgError}</div>}
+              {runEvents.error && <div className="gnw-hud-warn">run events: {runEvents.error}</div>}
               {solo && (
                 <button className="gnw-chip" onClick={() => setSolo(null)} title="Clear solo">
                   solo: {solo} <X size={11} />
@@ -720,6 +875,14 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
             <div className="gnw-hud gnw-hud-tr">
               <button className="gnw-ibtn" onClick={resetView} title="Reset view (R)"><RotateCcw size={14} /></button>
               <button className="gnw-ibtn" onClick={frameSelection} title="Focus selection / lens (F)"><Crosshair size={14} /></button>
+              <button
+                className={"gnw-ibtn" + (callLayer ? " on" : "")}
+                onClick={toggleCallLayer}
+                title="Call-graph layer: the system's walk, loops and routes with a site per modality, lit by the watched run"
+                aria-pressed={callLayer}
+              >
+                <GitBranch size={14} />
+              </button>
               <button className={"gnw-ibtn" + (prefs.labels ? " on" : "")} onClick={() => updatePrefs({ labels: !prefs.labels })} title="Labels (L)"><Tag size={14} /></button>
               <button className={"gnw-ibtn" + (prefs.rotate ? " on" : "")} onClick={() => updatePrefs({ rotate: !prefs.rotate })} title="Auto-rotate"><Orbit size={14} /></button>
               <button className="gnw-ibtn" onClick={toggleFullscreen} title="Fullscreen">{isFs ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
@@ -780,6 +943,11 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                 <button className={dockTab === "detail" ? "on" : ""} onClick={() => setDockTab("detail")}>
                   Detail
                 </button>
+                {callLayer && (
+                  <button className={dockTab === "calls" ? "on" : ""} onClick={() => setDockTab("calls")}>
+                    Call graph
+                  </button>
+                )}
               </div>
               <span className="gnw-head-spacer" />
               <button
@@ -794,7 +962,27 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
               </button>
             </div>
 
-            {dockTab === "inspector" ? (
+            {dockTab === "calls" && callLayer ? (
+              <div className="gnw-dock-body">
+                {cgScene && cgLit ? (
+                  <CallGraphInspector
+                    scene={cgScene}
+                    lit={cgLit}
+                    events={runEvents.events}
+                    watched={runEvents.watched}
+                    selected={cgSel}
+                    trail={cgHistory}
+                    onSelect={(i) => selectCg(i)}
+                    onBack={cgBack}
+                    onPad={soloModality}
+                  />
+                ) : (
+                  <div className="gnw-muted gnw-pad">{cgError ?? "Loading the call graphs…"}</div>
+                )}
+                {/* the classic list view of the same graphs (accessible fallback; overlays the single watched run when it has a task) */}
+                <CallGraphView compact taskId={runEvents.watched.length === 1 ? runEvents.watched[0].task_id : null} follow={runEvents.watched.length !== 1} />
+              </div>
+            ) : dockTab === "inspector" ? (
               <div className="gnw-dock-body">
                 {selectedNode ? (
                   <Inspector
