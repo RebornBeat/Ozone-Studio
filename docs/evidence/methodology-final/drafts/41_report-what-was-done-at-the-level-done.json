@@ -1,0 +1,82 @@
+{
+ "slug": "report-what-was-done-at-the-level-done",
+ "kind": "update",
+ "status": "ready",
+ "target_name": "Verify the Artifact, Not the Status",
+ "target_hint": "built-in method 33 (container 30033 on the EU)",
+ "source_quotes": [
+  "capture true test totals",
+  "no fabricated metrics anywhere: token counts, presence, claims are real captured values or explicitly absent"
+ ],
+ "overlap_check": "FOLDED (final decision 2026-11-12): the overlap with built-in method_33 was real, so these rules extend it instead of a second methodology. Original name was: Report Work at the Level It Was Actually Done",
+ "memory_links": "persistent_cache_and_verification_discipline",
+ "evidence": [
+  "AGENTS.md (house rules: CHECKLIST additive, no fabricated metrics)",
+  "docs/evidence/final-decisions/DECISIONS.md:48 (true test totals by static count)",
+  "docs/STATUS_2026-11-12.md (section: worked on / open)",
+  "docs/evidence/no-skip-sweep/REPORT_D6_COMPLETE.md:57 (unverified items listed)"
+ ],
+ "payload": {
+  "action": "Update",
+  "add_principles": [
+   {
+    "name": "No fabricated metrics",
+    "description": "Every number is a captured value or is explicitly absent.",
+    "priority": 5
+   },
+   {
+    "name": "A claim ages",
+    "description": "A claim true when made can be false when read; the cheap re-check beats building on it.",
+    "priority": 4
+   }
+  ],
+  "add_heuristics": [
+   {
+    "condition": "a fork or another agent says it is done",
+    "action": "spot-check the real artifact before relying on it"
+   },
+   {
+    "condition": "an earlier statement turns out wrong",
+    "action": "write a separate correction and leave the first as the record"
+   }
+  ],
+  "add_decision_rules": [
+   {
+    "name": "Name the level",
+    "condition": "work is reported",
+    "outcome": "state each claim at its real level: edited, parse-checked, compiled, tested, run or deployed; parse-only is not verified",
+    "requires": []
+   },
+   {
+    "name": "Say how a count was made",
+    "condition": "a number is quoted",
+    "outcome": "say whether it came from a static count or a run; only a real run gives passing totals",
+    "requires": []
+   },
+   {
+    "name": "Other agents' reports are not evidence",
+    "condition": "a fork or agent reports completion",
+    "outcome": "verify against the real artifact; when the harness refuses a fork-written report, the parent writes it from the returned text and says so",
+    "requires": []
+   },
+   {
+    "name": "End with what to check first",
+    "condition": "work was never compiled or run",
+    "outcome": "list the unverified items and the first places to look when it is built",
+    "requires": []
+   },
+   {
+    "name": "Add, never rewrite",
+    "condition": "a checklist or status record is updated",
+    "outcome": "append new lines; dated history stays as the record; stale cross-references are marked, not erased",
+    "requires": []
+   }
+  ]
+ },
+ "final": {
+  "version": "new version of the target (the pipeline's versioned Update)",
+  "decision": "fold",
+  "merged_into": "Verify the Artifact, Not the Status (built-in 33 / container 30033)",
+  "reason": "real overlap: same trigger (claims of done need checking); adds the level-of-work vocabulary, count provenance and additive records"
+ }
+}
