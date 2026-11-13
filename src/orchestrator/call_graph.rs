@@ -65,11 +65,9 @@ fn write_registry(map: &serde_json::Map<String, Value>) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map.clone())) {
-        // temp + rename: a crash mid-write must not leave a truncated registry (the ids in it are what make the next boot idempotent)
-        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        // durable_write::replace: temp + rename, retried in order until applied (the ids in it are what make the next boot idempotent; a
+        // failed write used to be swallowed — no-skip sweep 2026-11-12)
+        crate::durable_write::replace(&path, text.into_bytes());
     }
 }
 

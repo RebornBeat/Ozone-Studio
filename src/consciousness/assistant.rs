@@ -347,11 +347,9 @@ fn save_last_digest(hash: &str, findings: usize) {
     }
     let body = serde_json::json!({ "hash": hash, "findings": findings, "at": now_secs() });
     if let Ok(json) = serde_json::to_string_pretty(&body) {
-        // temp + rename so a crash mid-write cannot leave a truncated file.
-        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        // DURABLE (no-skip sweep 2026-11-12): temp + rename inside durable_write::replace, retried in order until applied — a failed write is
+        // no longer swallowed (it was `if write.is_ok() { let _ = rename }`).
+        crate::durable_write::replace(&path, json.into_bytes());
     }
 }
 
@@ -457,10 +455,7 @@ fn save_followup_keys(m: &std::collections::HashMap<String, u64>) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(json) = serde_json::to_string_pretty(m) {
-        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        crate::durable_write::replace(&path, json.into_bytes()); // durable, retried until applied (no-skip sweep 2026-11-12)
     }
 }
 

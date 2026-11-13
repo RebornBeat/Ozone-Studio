@@ -90,12 +90,9 @@ fn save_ledger(rows: &serde_json::Map<String, Value>) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // write-then-rename: a crash never leaves a half-written ledger
-    let tmp = path.with_extension("json.tmp");
+    // durable_write::replace = write-then-rename, retried in order until applied (no-skip sweep 2026-11-12; a failed write used to be swallowed)
     if let Ok(text) = serde_json::to_string_pretty(&Value::Object(rows.clone())) {
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        crate::durable_write::replace(&path, text.into_bytes());
     }
 }
 

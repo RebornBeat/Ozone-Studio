@@ -568,10 +568,7 @@ fn merge_edge_use(delta: &BTreeMap<String, u64>) {
         *cur.entry(k.clone()).or_insert(0) += v;
     }
     if let Ok(t) = serde_json::to_string_pretty(&cur) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, t).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        crate::durable_write::replace(&path, t.into_bytes()); // durable, retried until applied (no-skip sweep 2026-11-12)
     }
 }
 

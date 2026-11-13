@@ -674,7 +674,9 @@ fn init_internal_token(data_dir: &str) {
             }
             #[cfg(not(unix))]
             {
-                let _ = std::fs::write(&path, &token);
+                if let Err(e) = std::fs::write(&path, &token) {
+                    tracing::error!(path = %path.display(), error = %e, "internal token file was NOT written"); // was swallowed (no-skip sweep 2026-11-12)
+                }
             }
             token
         }
@@ -2897,18 +2899,8 @@ const ZSEI_WRITE_VARIANTS: &[&str] = &[
 ];
 
 fn append_zsei_write_audit(data_dir: &str, row: &serde_json::Value) {
-    use std::io::Write;
-    let dir = format!("{}/model_calls", data_dir);
-    let outcome = std::fs::create_dir_all(&dir).and_then(|_| {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(format!("{}/zsei_writes.jsonl", dir))?;
-        writeln!(f, "{}", row)
-    });
-    if let Err(e) = outcome {
-        tracing::warn!("ZSEI write audit row not recorded: {e}");
-    }
+    // DURABLE (no-skip sweep 2026-11-12): was a best-effort append that only logged a warning on failure; now ordered + retried until written.
+    crate::durable_write::append_json(std::path::Path::new(data_dir).join("model_calls").join("zsei_writes.jsonl"), row);
 }
 
 /// POST /zsei/query. A pipeline is a separate process: it forwards `x-ozone-trace` (the walk's trace id, from `OZONE_TRACE_ID`) and
