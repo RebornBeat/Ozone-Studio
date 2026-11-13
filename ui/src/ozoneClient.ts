@@ -746,6 +746,52 @@ export function fetchCallGraphLive(by: { taskId?: number; traceId?: string; late
   return hostGet<CallGraphLiveResponse>(`/callgraph/live${q ? `?${q}` : ""}`);
 }
 
+// ── Runs and run events (GET /callgraph/runs, GET /callgraph/events) — the engine view's task selector and its traversal feed ─────────────
+// A RUN is one walk trace. `runs` lists every recorded run (newest first; `since_ms` narrows to runs active since that time, omit = all), each
+// joined to its task when a task carries the trace. `events` returns one run's stage events and finished model calls after a cursor.
+export interface CallGraphRun {
+  trace_id: string;
+  first_ts_ms: number;
+  last_ts_ms: number;
+  stages: number;
+  failed: number;
+  last_stage: number | null;
+  last_stage_name: string | null;
+  project_id: number | null;
+  workspace_id: number | null;
+  task_id: number | null;
+  task_status?: string;
+  progress?: number;
+  created_at?: number;
+  completed_at?: number | null;
+}
+export interface CallGraphRunsResponse { success: boolean; runs: CallGraphRun[] }
+export type CallGraphRunEvent =
+  | { kind: "stage"; ts_ms: number; stage: number | null; stage_name: string | null; success: boolean | null; duration_ms: number | null; summary: string | null }
+  | {
+      kind: "call";
+      ts_ms: number;
+      started_ms: number;
+      call_site: string | null;
+      pipeline_id: number | null;
+      span_kind: string | null;
+      success: boolean | null;
+      latency_ms: number | null;
+      span_id: string | null;
+      parent_span: string | null;
+      error: string | null;
+    };
+export interface CallGraphEventsResponse { success: boolean; trace_id: string | null; events: CallGraphRunEvent[]; next: number; note?: string }
+
+export function fetchCallGraphRuns(sinceMs?: number): Promise<CallGraphRunsResponse> {
+  return hostGet<CallGraphRunsResponse>(`/callgraph/runs${sinceMs ? `?since_ms=${Math.floor(sinceMs)}` : ""}`);
+}
+
+export function fetchCallGraphEvents(by: { taskId?: number; traceId?: string }, afterMs = 0): Promise<CallGraphEventsResponse> {
+  const id = by.traceId ? `trace_id=${encodeURIComponent(by.traceId)}` : by.taskId !== undefined ? `task_id=${by.taskId}` : "";
+  return hostGet<CallGraphEventsResponse>(`/callgraph/events?${id}${id ? "&" : ""}after_ms=${Math.floor(afterMs)}`);
+}
+
 // ── Graphs the host created by itself for linked files (GET /callgraph/files) ───────────────────────────
 // One row per linked file: the content hash it processed, the modality, the ModalityGraph container, its entries (explicit entry points for code,
 // otherwise the roots) and the state of the `wo_graph` task that did the work. Rows are as stored — nothing is scored.
@@ -863,6 +909,8 @@ export interface JurisdictionPolicy {
   exempt_pipelines: number[];
   /** Sidecar tools that reach an external destination (null = shipped rows). */
   tool_egress?: { tool_prefix: string; destination: string; note?: string }[] | null;
+  /** What happens when personal-data shapes are bound for an agent on its own terms (agent:claude-code, agent:zcode, agent:*): allow_logged | await_operator | block. */
+  agent_own_terms_on_personal_data?: string;
 }
 export interface JurisdictionHold { await_id: string; kind: string; status: string; subject: string; reason: string; created_at_ms: number }
 export interface JurisdictionPolicyResponse {
@@ -877,7 +925,15 @@ export interface JurisdictionDecision {
 }
 export interface ErasurePlanResponse {
   success: boolean; error?: string;
-  plan?: { needle_hash: string; total_matches: number; files: { path: string; matches: number; kind: string }[]; not_covered: string[] };
+  plan?: {
+    needle_hash: string; total_matches: number; files: { path: string; matches: number; kind: string }[]; not_covered: string[];
+    /** History store versions (files + containers) containing the needle; apply tombstones them and frees unreferenced chunks. */
+    history?: { scope: string; id: string; version: number; matches: number }[];
+    history_binary_versions?: number; history_unreadable?: string[];
+    older_than_days?: number | null;
+    /** Set by apply: [versions tombstoned, chunk objects removed, bytes freed]. */
+    applied_history?: [number, number, number] | null;
+  };
 }
 
 export function fetchJurisdictionPolicy(): Promise<JurisdictionPolicyResponse> {
@@ -895,11 +951,12 @@ export function fetchJurisdictionDecisions(since = 0) {
 export function decideOutboundTransfer(scope: "content" | "region", key: string, approve: boolean, awaitId?: string, by = "operator") {
   return hostPost<{ success: boolean; error?: string }>("/jurisdiction/outbound/approve", { scope, key, approve, await_id: awaitId, by });
 }
-export function planErasure(needle: string) {
-  return hostPost<ErasurePlanResponse>("/jurisdiction/erasure/plan", { needle });
+/** `olderThanDays` = the operator-triggered retention filter (never automatic): only items older than N days are listed / erased. */
+export function planErasure(needle: string, olderThanDays?: number) {
+  return hostPost<ErasurePlanResponse>("/jurisdiction/erasure/plan", { needle, older_than_days: olderThanDays });
 }
-export function applyErasure(needle: string, confirm: string, by = "operator") {
-  return hostPost<ErasurePlanResponse>("/jurisdiction/erasure/apply", { needle, confirm, by });
+export function applyErasure(needle: string, confirm: string, by = "operator", olderThanDays?: number) {
+  return hostPost<ErasurePlanResponse>("/jurisdiction/erasure/apply", { needle, confirm, by, older_than_days: olderThanDays });
 }
 export function adoptStagedJurisdictionPolicy(path: string, by = "operator") {
   return hostPost<{ success: boolean; error?: string; version?: number }>("/jurisdiction/policy/adopt", { path, by });

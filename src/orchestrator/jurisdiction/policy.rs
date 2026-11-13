@@ -1314,10 +1314,28 @@ pub struct ErasurePlan {
     pub total_matches: usize,
     /// Places this pass does NOT reach (store-held copies, hashes, indexes, peers) — named, never silently skipped.
     pub not_covered: Vec<String>,
+    /// HISTORY STORE (src/history): versions (files AND containers) whose text contains the needle. Apply turns each into a tombstone and
+    /// deletes chunk objects no remaining version references.
+    #[serde(default)]
+    pub history: Vec<crate::history::ErasureHit>,
+    /// History versions that are not UTF-8 text (not searched) and versions that could not be rebuilt (named, never silently skipped).
+    #[serde(default)]
+    pub history_binary_versions: usize,
+    #[serde(default)]
+    pub history_unreadable: Vec<String>,
+    /// Operator-triggered retention filter that produced this plan (only items OLDER than this many days); `None` = no age filter.
+    #[serde(default)]
+    pub older_than_days: Option<u64>,
+    /// Set by apply: tombstoned history versions, chunk objects removed, bytes freed.
+    #[serde(default)]
+    pub applied_history: Option<(usize, usize, u64)>,
 }
 
 fn is_sensitive_infra(rel: &str) -> bool {
-    rel.starts_with(".internal_token")
+    // history/ holds content-addressed chunk objects (name = hash of content): rewriting one in place would corrupt it. The history store is
+    // handled by its own reference-aware path (History::erasure_scan / erase), never by the plain-file walk.
+    rel.starts_with("history/")
+        || rel.starts_with(".internal_token")
         || rel == AGREEMENTS_FILE
         || rel == POLICY_FILE
         || rel == POLICY_HISTORY
@@ -1365,6 +1383,14 @@ fn file_kind(rel: &str) -> &'static str {
 
 /// Read-only: where does `needle` (case-insensitive) occur in the data dir's text files? Never returns the surrounding text.
 pub fn erasure_plan(needle: &str) -> Result<ErasurePlan, String> {
+    erasure_plan_with(needle, None)
+}
+
+/// `older_than_days` is the OPERATOR-TRIGGERED retention filter (G8 decision 2026-11-12: logs and history are never rotated automatically;
+/// `erasure.retention_days` is only a suggested default shown in the UI). When given, only files last modified, and history versions captured,
+/// more than that many days ago are listed.
+pub fn erasure_plan_with(needle: &str, older_than_days: Option<u64>) -> Result<ErasurePlan, String> {
+    let cutoff_ms: Option<u64> = older_than_days.map(|d| now_ms().saturating_sub(d.saturating_mul(86_400_000)));
     if needle.trim().chars().count() < 4 {
         return Err(
             "needle must be at least 4 characters (a short needle would match unrelated content)"
@@ -1378,9 +1404,21 @@ pub fn erasure_plan(needle: &str) -> Result<ErasurePlan, String> {
     let lower = needle.to_lowercase();
     let mut plan = ErasurePlan {
         needle_hash: hash_hex(lower.as_bytes())[..16].to_string(),
+        older_than_days,
         ..Default::default()
     };
     for p in files {
+        if let Some(c) = cutoff_ms {
+            let mtime_ms = std::fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(u64::MAX);
+            if mtime_ms >= c {
+                continue;
+            }
+        }
         let rel = p
             .strip_prefix(&root)
             .map(|r| r.to_string_lossy().to_string())
@@ -1402,8 +1440,16 @@ pub fn erasure_plan(needle: &str) -> Result<ErasurePlan, String> {
             });
         }
     }
+    // HISTORY STORE: read-only scan of every version (file and container scope), text only.
+    let hist = crate::history::open_shared(root.join("history"));
+    let scan = hist.erasure_scan(&lower, cutoff_ms);
+    plan.total_matches += scan.hits.iter().map(|h| h.matches).sum::<usize>();
+    plan.history = scan.hits;
+    plan.history_binary_versions = scan.binary_versions;
+    plan.history_unreadable = scan.unreadable;
     plan.not_covered = vec![
-        "container bodies held by the ZSEI store beyond plain files (content hashes and version histories are not rewritten here; use the store's UpdateContainer/DeleteContainer per container)".into(),
+        "the LIVE container record held by the ZSEI store (the global memory-mapped store and caches are not text files; erase the live record with UpdateContainer/DeleteContainer per container — its history versions ARE covered above)".into(),
+        "history versions that are not UTF-8 text, and versions that could not be rebuilt (counts above)".into(),
         "keyword and relationship indexes derived from the data (rebuilt from containers)".into(),
         "binary or non-UTF-8 files".into(),
         "copies already published to peers (cannot be recalled)".into(),
@@ -1417,6 +1463,10 @@ pub fn erasure_plan(needle: &str) -> Result<ErasurePlan, String> {
 /// confirmation phrase, a needle of >= 4 characters and `erasure.enabled`. Writes an audit row (needle HASH only). Optional before-copy only
 /// when the policy keeps one. Returns the plan that was executed.
 pub fn erasure_apply(needle: &str, confirm: &str, by: &str) -> Result<ErasurePlan, String> {
+    erasure_apply_with(needle, confirm, by, None)
+}
+
+pub fn erasure_apply_with(needle: &str, confirm: &str, by: &str, older_than_days: Option<u64>) -> Result<ErasurePlan, String> {
     let policy = load_policy();
     if !policy.erasure.enabled {
         return Err("erasure is disabled by the instance policy".into());
@@ -1424,7 +1474,7 @@ pub fn erasure_apply(needle: &str, confirm: &str, by: &str) -> Result<ErasurePla
     if confirm != "ERASE" {
         return Err("confirmation phrase must be exactly ERASE".into());
     }
-    let plan = erasure_plan(needle)?;
+    let plan = erasure_plan_with(needle, older_than_days)?;
     let root = std::path::PathBuf::from(data_dir());
     let lower = needle.to_lowercase();
     let stamp = now_ms();
@@ -1468,6 +1518,13 @@ pub fn erasure_apply(needle: &str, confirm: &str, by: &str) -> Result<ErasurePla
         std::fs::write(&tmp, &out).map_err(|e| format!("write {}: {e}", f.path))?;
         std::fs::rename(&tmp, &p).map_err(|e| format!("replace {}: {e}", f.path))?;
     }
+    // HISTORY: tombstone every matching version and delete chunk objects nothing references any more (reference-aware).
+    let mut plan = plan;
+    if !plan.history.is_empty() {
+        let hist = crate::history::open_shared(root.join("history"));
+        let r = hist.erase(&plan.history, &plan.needle_hash).map_err(|e| format!("history erase: {e}"))?;
+        plan.applied_history = Some(r);
+    }
     record_decision(
         "erasure",
         &plan.needle_hash,
@@ -1477,8 +1534,9 @@ pub fn erasure_apply(needle: &str, confirm: &str, by: &str) -> Result<ErasurePla
         "applied",
         &[],
         &format!(
-            "{} file(s), {} match(es) by {by}",
+            "{} file(s), {} history version(s), {} match(es) by {by}",
             plan.files.len(),
+            plan.history.len(),
             plan.total_matches
         ),
     );

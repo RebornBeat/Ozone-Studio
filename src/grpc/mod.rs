@@ -1833,6 +1833,86 @@ async fn get_callgraph_live(
 }
 
 #[derive(serde::Deserialize)]
+struct CallGraphRunsQuery {
+    /// only runs whose newest stage event is at or after this unix-ms time (omit = every recorded run)
+    since_ms: Option<u64>,
+}
+
+/// GET /callgraph/runs[?since_ms=N] — the RUNS (walk traces) the host has recorded, newest first, each joined to its task when a task carries the
+/// trace in `inputs.trace_id` (task id, status, progress). This feeds the engine view's task selector: pick which run's traversal to watch, or
+/// none (= global). Read-only; no row cap; nothing scored. A run with no task (a trace whose task record is gone) is listed with `task_id: null`.
+async fn get_callgraph_runs(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<CallGraphRunsQuery>,
+) -> Json<serde_json::Value> {
+    let runs = crate::orchestrator::call_graph::runs_view(q.since_ms.unwrap_or(0));
+    let runtime = state.runtime.read().await;
+    let task_mgr = runtime.task_manager.read().await;
+    let mut by_trace: std::collections::HashMap<String, crate::task::TaskData> = std::collections::HashMap::new();
+    for t in task_mgr.list_tasks(None, None, usize::MAX, 0).await {
+        if let Some(tr) = t.inputs.as_ref().and_then(|i| i.get("trace_id")).and_then(|v| v.as_str()) {
+            by_trace.insert(tr.to_string(), t);
+        }
+    }
+    let out: Vec<serde_json::Value> = runs
+        .into_iter()
+        .map(|mut r| {
+            let trace = r["trace_id"].as_str().unwrap_or("").to_string();
+            match by_trace.get(&trace) {
+                Some(t) => {
+                    r["task_id"] = serde_json::json!(t.task_id);
+                    r["task_status"] = serde_json::json!(t.status);
+                    r["progress"] = serde_json::json!(t.progress);
+                    r["created_at"] = serde_json::json!(t.created_at);
+                    r["completed_at"] = serde_json::json!(t.completed_at);
+                }
+                None => {
+                    r["task_id"] = serde_json::Value::Null;
+                }
+            }
+            r
+        })
+        .collect();
+    Json(serde_json::json!({ "success": true, "runs": out }))
+}
+
+#[derive(serde::Deserialize)]
+struct CallGraphEventsQuery {
+    task_id: Option<u64>,
+    trace_id: Option<String>,
+    /// cursor: only events with `ts_ms` greater than this (omit/0 = from the start of the run)
+    after_ms: Option<u64>,
+}
+
+/// GET /callgraph/events?task_id=N | ?trace_id=T [&after_ms=C] — the events of ONE run since a cursor: stage events and finished model calls in
+/// time order, plus `next`. The engine view replays and follows a run with it. Read-only; every row returned. No trace = empty events.
+async fn get_callgraph_events(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<CallGraphEventsQuery>,
+) -> Json<serde_json::Value> {
+    let trace_id = match (q.trace_id, q.task_id) {
+        (Some(t), _) if !t.trim().is_empty() => Some(t),
+        (_, Some(task_id)) => {
+            let runtime = state.runtime.read().await;
+            let task_mgr = runtime.task_manager.read().await;
+            task_mgr
+                .get_task(task_id)
+                .await
+                .and_then(|t| t.inputs)
+                .and_then(|i| i.get("trace_id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        }
+        _ => None,
+    };
+    match trace_id {
+        Some(t) => Json(crate::orchestrator::call_graph::events_since(&t, q.after_ms.unwrap_or(0))),
+        None => Json(serde_json::json!({
+            "success": true, "trace_id": null, "events": [], "next": q.after_ms.unwrap_or(0),
+            "note": "no trace id: pass ?trace_id=… or a ?task_id=… whose record carries the trace that created it",
+        })),
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct CallGraphFilesQuery {
     project_id: Option<u64>,
 }
@@ -1995,7 +2075,8 @@ async fn post_jurisdiction_outbound_approve(Json(body): Json<serde_json::Value>)
 /// POST /jurisdiction/erasure/plan {needle} — READ-ONLY: which data-dir files hold the needle (counts only, never the text).
 async fn post_jurisdiction_erasure_plan(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
     let Some(needle) = body.get("needle").and_then(|v| v.as_str()) else { return jx_err("body needs `needle`") };
-    match crate::orchestrator::jurisdiction::policy::erasure_plan(needle) {
+    // `older_than_days` = the operator-triggered retention filter (never automatic): only items older than N days are listed.
+    match crate::orchestrator::jurisdiction::policy::erasure_plan_with(needle, body.get("older_than_days").and_then(|v| v.as_u64())) {
         Ok(plan) => Json(serde_json::json!({ "success": true, "plan": plan })),
         Err(e) => jx_err(e),
     }
@@ -2006,7 +2087,7 @@ async fn post_jurisdiction_erasure_apply(Json(body): Json<serde_json::Value>) ->
     let (Some(needle), Some(confirm)) = (body.get("needle").and_then(|v| v.as_str()), body.get("confirm").and_then(|v| v.as_str())) else {
         return jx_err("body needs `needle` and `confirm`");
     };
-    match crate::orchestrator::jurisdiction::policy::erasure_apply(needle, confirm, &jx_by(&body)) {
+    match crate::orchestrator::jurisdiction::policy::erasure_apply_with(needle, confirm, &jx_by(&body), body.get("older_than_days").and_then(|v| v.as_u64())) {
         Ok(plan) => Json(serde_json::json!({ "success": true, "plan": plan })),
         Err(e) => jx_err(e),
     }
@@ -4133,6 +4214,10 @@ fn paid_policy_refusal(models: &serde_json::Value) -> Option<String> {
         if ep.starts_with("cli:") {
             return Some(format!("refused: api_endpoint '{ep}' is a vendor CLI agent (paid); {POLICY}"));
         }
+        // An MCP tool / agent as a model has an UNKNOWN cost (the tool or agent may call a paid vendor): same class, selectable only with allow_paid_models.
+        if ep.starts_with("mcp:") {
+            return Some(format!("refused: api_endpoint '{ep}' is an MCP tool/agent used as a model (cost unknown); {POLICY}"));
+        }
     }
     if let Some(model) = models.get("api_model").and_then(|v| v.as_str()) {
         match crate::model_windows::catalog_entry(model) {
@@ -4292,6 +4377,10 @@ async fn set_config(
                     }
                     if m.model_type == "cli" && m.api_endpoint.as_deref().map(str::is_empty).unwrap_or(true) {
                         m.api_endpoint = Some(format!("cli:{}", m.provider));
+                    }
+                    // An MCP tool / agent as a model: the destination is `mcp:<identifier>` (a registered tool, or `agent:<name>`).
+                    if m.model_type == "mcp" && m.api_endpoint.as_deref().map(str::is_empty).unwrap_or(true) {
+                        m.api_endpoint = Some(format!("mcp:{}", m.identifier));
                     }
                     model_config.available_models.retain(|existing| existing.identifier != m.identifier);
                     model_config.available_models.push(m);
@@ -5688,6 +5777,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/capability/gaps", get(get_capability_gaps))
         .route("/callgraph/system", get(get_callgraph_system))
         .route("/callgraph/live", get(get_callgraph_live))
+        .route("/callgraph/runs", get(get_callgraph_runs))
+        .route("/callgraph/events", get(get_callgraph_events))
         .route("/callgraph/files", get(get_callgraph_files))
         .route("/methodology/refinement", get(get_methodology_refinement))
         .route("/assistant/feed", get(get_assistant_feed))

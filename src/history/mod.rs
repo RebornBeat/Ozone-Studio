@@ -49,6 +49,36 @@ pub struct VersionRow {
     pub hash: String,
     /// blake3 hex of each chunk, in order.
     pub chunks: Vec<String>,
+    /// TOMBSTONE (jurisdiction erasure, `History::erase`): the content of this version was erased on the operator's ERASE; `chunks` is empty
+    /// and `hash` is empty. The row stays so version numbers and timestamps stay stable.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub erased: bool,
+    /// Hash-only audit for a tombstone (first 16 hex of the lower-cased needle's blake3) — never the needle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needle_hash: Option<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// One version that contains an erasure needle (jurisdiction erasure plan).
+#[derive(Clone, Debug, Serialize)]
+pub struct ErasureHit {
+    pub scope: String,
+    pub id: String,
+    pub version: u64,
+    pub matches: usize,
+}
+
+/// Read-only scan result: versions that match, plus what could not be judged (named, never silently skipped).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ErasureScan {
+    pub hits: Vec<ErasureHit>,
+    /// Versions whose content is not UTF-8 text (not searched).
+    pub binary_versions: usize,
+    /// Versions that could not be rebuilt (missing/corrupt chunk) — listed, never skipped silently.
+    pub unreadable: Vec<String>,
 }
 
 pub fn default_root() -> PathBuf {
@@ -235,6 +265,8 @@ impl History {
             size: bytes.len() as u64,
             hash,
             chunks,
+            erased: false,
+            needle_hash: None,
         };
         let idx = self.index_path(scope, id);
         if let Some(parent) = idx.parent() {
@@ -338,6 +370,9 @@ impl History {
     }
 
     pub fn rebuild(&self, row: &VersionRow) -> std::io::Result<Vec<u8>> {
+        if row.erased {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("history: version {} was erased (tombstone)", row.v)));
+        }
         let mut out = Vec::with_capacity(row.size as usize);
         for ch in &row.chunks {
             if ch.len() < 3 || !ch.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -359,6 +394,7 @@ impl History {
     pub fn verify_latest(&self, scope: &str, id: &str) -> std::io::Result<Option<u64>> {
         match self.latest(scope, id)? {
             None => Ok(None),
+            Some(row) if row.erased => Ok(Some(row.v)), // a tombstone has nothing to verify
             Some(row) => self.rebuild(&row).map(|_| Some(row.v)),
         }
     }
@@ -385,6 +421,102 @@ impl History {
         }
         std::fs::rename(&tmp, &path)?;
         Ok(PathBuf::from(path))
+    }
+
+    /// READ-ONLY erasure scan: every non-erased version whose text content contains `needle_lower` (already lower-cased), optionally only
+    /// versions captured before `cutoff_ms` (operator-triggered retention filter — never automatic). Binary and unreadable versions are
+    /// counted/listed, not guessed at. Never returns content.
+    pub fn erasure_scan(&self, needle_lower: &str, cutoff_ms: Option<u64>) -> ErasureScan {
+        let mut scan = ErasureScan::default();
+        for (scope, id, _n) in self.scopes() {
+            for row in self.read_rows(&scope, &id) {
+                if row.erased {
+                    continue;
+                }
+                if let Some(c) = cutoff_ms {
+                    if row.ts >= c {
+                        continue;
+                    }
+                }
+                match self.rebuild(&row) {
+                    Ok(bytes) => match String::from_utf8(bytes) {
+                        Ok(text) => {
+                            let n = text.to_lowercase().matches(needle_lower).count();
+                            if n > 0 {
+                                scan.hits.push(ErasureHit { scope: scope.clone(), id: id.clone(), version: row.v, matches: n });
+                            }
+                        }
+                        Err(_) => scan.binary_versions += 1,
+                    },
+                    Err(e) => scan.unreadable.push(format!("{scope}/{id} v{}: {e}", row.v)),
+                }
+            }
+        }
+        scan
+    }
+
+    /// DESTRUCTIVE (operator ERASE): turn every hit version into a TOMBSTONE (content, hash and path dropped; `erased` + hash-only audit kept),
+    /// rewrite each affected index atomically, then delete every chunk object no remaining version references (REFERENCE-AWARE: a chunk shared
+    /// with an unaffected version or item stays). Returns `(versions_tombstoned, chunks_removed, bytes_freed)`. Runs under the writer lock so no
+    /// concurrent `record` can reference a chunk while it is being judged unreferenced.
+    pub fn erase(&self, hits: &[ErasureHit], needle_hash: &str) -> std::io::Result<(usize, usize, u64)> {
+        let mut g = self.latest.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tomb = 0usize;
+        let mut items: std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>> = Default::default();
+        for h in hits {
+            Self::check(&h.scope, &h.id)?;
+            items.entry((h.scope.clone(), h.id.clone())).or_default().insert(h.version);
+        }
+        for ((scope, id), versions) in &items {
+            let rows = self.read_rows(scope, id);
+            let mut out = String::new();
+            for mut r in rows {
+                if versions.contains(&r.v) && !r.erased {
+                    r.erased = true;
+                    r.needle_hash = Some(needle_hash.to_string());
+                    r.chunks = Vec::new();
+                    r.hash = String::new();
+                    r.size = 0;
+                    r.path = None;
+                    r.reason = "erased".to_string();
+                    tomb += 1;
+                }
+                out.push_str(&serde_json::to_string(&r).map_err(|e| bad(e.to_string()))?);
+                out.push('\n');
+            }
+            let idx = self.index_path(scope, id);
+            let tmp = idx.with_extension("jsonl.erasing");
+            {
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(out.as_bytes())?;
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &idx)?;
+            g.remove(&format!("{scope}/{id}"));
+        }
+        // sweep: every chunk object no remaining row references
+        let mut referenced: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (scope, id, _n) in self.scopes() {
+            for r in self.read_rows(&scope, &id) {
+                referenced.extend(r.chunks);
+            }
+        }
+        let (mut removed, mut freed) = (0usize, 0u64);
+        if let Ok(shards) = std::fs::read_dir(self.root.join("objects")) {
+            for shard in shards.flatten() {
+                let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
+                for f in files.flatten() {
+                    let name = f.file_name().to_string_lossy().to_string();
+                    if !referenced.contains(&name) {
+                        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                        std::fs::remove_file(f.path())?;
+                        removed += 1;
+                        freed += len;
+                    }
+                }
+            }
+        }
+        Ok((tomb, removed, freed))
     }
 
     /// Import the pre-2026-11-12 stores WITHOUT deleting them: integrity `integrity/rollback/<id>_<v>.snapshot` (container scope) and the
@@ -543,6 +675,31 @@ mod tests {
         std::fs::write(h.object_path(&r.chunks[0]), b"tampered").unwrap();
         assert!(h.read_version("file", "1", 1).is_err());
         assert!(h.verify_latest("file", "1").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn erase_tombstones_hits_and_keeps_shared_chunks() {
+        let root = tmp("erase");
+        let h = History::open(&root);
+        let common: Vec<u8> = (0..120_000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        let mut a = common.clone();
+        a.extend_from_slice(b" jane.doe@example.org ");
+        let mut b = common.clone();
+        b.extend_from_slice(b" nothing sensitive ");
+        h.record("file", "1", &a, "t", Some("/p")).unwrap();
+        h.record("file", "2", &b, "t", None).unwrap();
+        let scan = h.erasure_scan("jane.doe@example.org", None);
+        assert_eq!(scan.hits.len(), 1);
+        assert_eq!(scan.hits[0].id, "1");
+        let (tomb, removed, _freed) = h.erase(&scan.hits, "abc").unwrap();
+        assert_eq!(tomb, 1);
+        assert!(removed >= 1, "the unshared tail chunk goes");
+        assert!(h.read_version("file", "1", 1).is_err(), "tombstone has no content");
+        assert_eq!(h.read_version("file", "2", 1).unwrap(), b, "chunks shared with another item survive");
+        assert!(h.erasure_scan("jane.doe@example.org", None).hits.is_empty());
+        let rows = h.list("file", "1").unwrap();
+        assert!(rows[0].erased && rows[0].chunks.is_empty() && rows[0].needle_hash.as_deref() == Some("abc"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

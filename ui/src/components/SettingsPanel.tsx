@@ -29,7 +29,7 @@ interface AvailableModelEntry {
 // Providers the host can talk to directly (host config::VENDOR_PRESETS + the vendor CLI agents). The HOST owns the endpoint and wire protocol
 // for each name (it fills them in when an entry is added), so this list is only the choice the operator sees. All are PAID classes:
 // the host refuses them while "Allow paid models" is off.
-const PROVIDER_CHOICES: { value: string; label: string; kind: "api" | "cli" }[] = [
+const PROVIDER_CHOICES: { value: string; label: string; kind: "api" | "cli" | "mcp" }[] = [
   { value: "anthropic", label: "Anthropic (API)", kind: "api" },
   { value: "openai", label: "OpenAI (API)", kind: "api" },
   { value: "google", label: "Google Gemini (API)", kind: "api" },
@@ -38,6 +38,8 @@ const PROVIDER_CHOICES: { value: string; label: string; kind: "api" | "cli" }[] 
   { value: "codex", label: "Codex CLI agent", kind: "cli" },
   { value: "claude", label: "Claude Code CLI agent", kind: "cli" },
   { value: "zcode", label: "ZCode CLI agent", kind: "cli" },
+  // An MCP tool / agent as a MODEL: the identifier is the registered tool name (or agent:<name>); cost is unknown, so it needs "Allow paid models".
+  { value: "mcp", label: "MCP tool or agent as a model", kind: "mcp" },
 ];
 
 interface ModelsCfg {
@@ -170,18 +172,19 @@ export const SettingsPanel: React.FC = () => {
     if (!choice) return;
     const identifier = addForm.identifier.trim() || (choice.kind === "cli" ? `cli/${choice.value}` : "");
     if (!identifier) {
-      setAddNote("Give the model identifier (for example the vendor's model id).");
+      setAddNote(choice.kind === "mcp" ? "Give the registered MCP tool name (or agent:<name>)." : "Give the model identifier (for example the vendor's model id).");
       return;
     }
     const entry: AvailableModelEntry & { api_key?: string } = {
       name: addForm.name.trim() || `${choice.label} — ${identifier}`,
-      model_type: choice.kind === "cli" ? "cli" : "api",
+      model_type: choice.kind === "cli" ? "cli" : choice.kind === "mcp" ? "mcp" : "api",
       identifier,
       context_length: addForm.context_length ? Number(addForm.context_length) : undefined,
       provider: choice.value,
       is_free: false,
     };
     if (choice.kind === "api" && addForm.api_key.trim()) entry.api_key = addForm.api_key.trim();
+    if (choice.kind === "mcp") entry.api_endpoint = `mcp:${identifier}`;
     try {
       const out = await ozoneConfigSet({ models: { add_model: entry } });
       if (out?.success === false) throw new Error(out?.error ?? "Could not add the model");
@@ -395,6 +398,7 @@ export const SettingsPanel: React.FC = () => {
                   <option value="gguf">GGUF (local, llama.cpp)</option>
                   <option value="onnx">ONNX (local)</option>
                   <option value="cli">CLI agent (codex / claude / zcode)</option>
+                  <option value="mcp">MCP tool or agent as a model</option>
                 </select>
               </div>
 
@@ -507,6 +511,28 @@ export const SettingsPanel: React.FC = () => {
                     providers (destination <code>cli:codex</code>,{" "}
                     <code>cli:claude</code>, <code>cli:zcode</code>) or it is
                     held for your decision. Needs "Allow paid models".
+                  </p>
+                </>
+              )}
+
+              {models.model_type === "mcp" && (
+                <>
+                  <div className="ofield">
+                    <label>MCP tool or agent (mcp:&lt;tool&gt; or mcp:agent:&lt;name&gt;)</label>
+                    <input
+                      className="oinput"
+                      placeholder="mcp:my_tool  ·  mcp:agent:claude-code"
+                      value={models.api_endpoint ?? ""}
+                      onChange={(e) => setModels({ ...models, api_endpoint: e.target.value })}
+                    />
+                  </div>
+                  <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: "2px 0 0" }}>
+                    The host sends the instruction and context to that registered
+                    MCP tool (or to a participating agent, which answers through
+                    ozone-mcp) and reads its reply as the model's answer. The
+                    tool's own destination is judged at the call, like any tool
+                    call. Cost is unknown, so it needs "Allow paid models" and is
+                    never added to a fallback chain for you.
                   </p>
                 </>
               )}
@@ -698,6 +724,8 @@ export const SettingsPanel: React.FC = () => {
                   placeholder={
                     PROVIDER_CHOICES.find((c) => c.value === addForm.provider)?.kind === "cli"
                       ? "optional — the CLI's model id (empty = its default)"
+                      : PROVIDER_CHOICES.find((c) => c.value === addForm.provider)?.kind === "mcp"
+                      ? "the registered MCP tool name, or agent:<name>"
                       : "the vendor's model id"
                   }
                   value={addForm.identifier}

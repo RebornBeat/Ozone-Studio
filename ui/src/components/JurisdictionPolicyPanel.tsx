@@ -40,6 +40,9 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
   const [needle, setNeedle] = useState("");
   const [plan, setPlan] = useState<ErasurePlanResponse | null>(null);
   const [confirm, setConfirm] = useState("");
+  // Retention filter (operator-triggered, never automatic): only items older than this many days. Empty = no age filter.
+  const [olderDays, setOlderDays] = useState("");
+  const olderParsed = olderDays.trim() === "" ? undefined : Math.max(0, Math.floor(Number(olderDays)));
 
   const load = useCallback(async () => {
     try {
@@ -147,6 +150,12 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
               <option value="block">block</option>
               <option value="allow_logged">allow, logged</option>
             </select>
+            <label style={{ ...label, marginTop: 8 }}>Agents on their own terms (agent:claude-code, agent:zcode, agent:*) — only Global rules apply; when personal-data shapes are in what they receive</label>
+            <select style={input} value={draft.agent_own_terms_on_personal_data || "allow_logged"} onChange={(e) => set("agent_own_terms_on_personal_data", e.target.value)}>
+              <option value="allow_logged">allow, recorded in the decision log (default)</option>
+              <option value="await_operator">hold and wait for me</option>
+              <option value="block">block</option>
+            </select>
             <label style={{ ...label, marginTop: 8 }}>When no jurisdiction is configured or detected</label>
             <select style={input} value={draft.unknown_jurisdiction} onChange={(e) => set("unknown_jurisdiction", e.target.value)}>
               <option value="global_only_flagged">Global rules only, flagged (default)</option>
@@ -207,10 +216,11 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
           <div style={card}>
             <div className="omono" style={{ fontWeight: 600, marginBottom: 6 }}>Erasure</div>
             <div style={{ fontSize: 12.5, color: "#c9d6e6", marginBottom: 6 }}>
-              Plan is read-only (counts only). Apply replaces the text with [erased] in this instance's data files. It does not reach store-held container copies, indexes, peers, provider-side copies or backups — the plan lists them.
+              Plan is read-only (counts only). Apply replaces the text with [erased] in this instance's data files and turns matching history versions (files and container records) into tombstones, deleting chunk data no other version uses. It does not reach the live container record, indexes, peers, provider-side copies or backups — the plan lists them. Logs and history are never rotated automatically; the age filter below only narrows what you choose to erase.
             </div>
             <input style={{ ...input, width: 260 }} placeholder="text to find (4+ characters)" value={needle} onChange={(e) => setNeedle(e.target.value)} />{" "}
-            <button style={btn} onClick={async () => setPlan(await planErasure(needle))}>Plan</button>
+            <input style={{ ...input, width: 150 }} placeholder="only older than N days (optional)" value={olderDays} onChange={(e) => setOlderDays(e.target.value)} />{" "}
+            <button style={btn} onClick={async () => setPlan(await planErasure(needle, olderParsed))}>Plan</button>
             {plan && (
               <div style={{ marginTop: 8, fontSize: 12.5 }}>
                 {plan.error && <div style={warnChip}>{plan.error}</div>}
@@ -218,10 +228,15 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
                   <>
                     <div>{plan.plan.total_matches} match(es) in {plan.plan.files.length} file(s)</div>
                     {plan.plan.files.map((f) => <div key={f.path} className="omono">{f.path} · {f.matches} · {f.kind}</div>)}
+                    {(plan.plan.history ?? []).length > 0 && <div style={{ marginTop: 6 }}>{plan.plan.history!.length} history version(s):</div>}
+                    {(plan.plan.history ?? []).map((h) => <div key={`${h.scope}/${h.id}/${h.version}`} className="omono">history {h.scope}/{h.id} v{h.version} · {h.matches}</div>)}
+                    {(plan.plan.history_binary_versions ?? 0) > 0 && <div style={{ color: "#f0b27a" }}>{plan.plan.history_binary_versions} binary history version(s) not searched</div>}
+                    {(plan.plan.history_unreadable ?? []).map((u) => <div key={u} style={warnChip}>unreadable: {u}</div>)}
+                    {plan.plan.applied_history && <div>Applied: {plan.plan.applied_history[0]} version(s) tombstoned, {plan.plan.applied_history[1]} chunk(s) removed, {plan.plan.applied_history[2]} bytes freed</div>}
                     <div style={{ marginTop: 6, color: "#f0b27a" }}>Not covered: {plan.plan.not_covered.join(" · ")}</div>
                     <div style={{ marginTop: 6 }}>
                       <input style={{ ...input, width: 140 }} placeholder='type ERASE' value={confirm} onChange={(e) => setConfirm(e.target.value)} />{" "}
-                      <button style={btn} onClick={async () => { setPlan(await applyErasure(needle, confirm)); setConfirm(""); }}>Apply erasure</button>
+                      <button style={btn} onClick={async () => { setPlan(await applyErasure(needle, confirm, "operator", olderParsed)); setConfirm(""); }}>Apply erasure</button>
                     </div>
                   </>
                 )}

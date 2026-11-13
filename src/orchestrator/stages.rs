@@ -4033,7 +4033,7 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                         // Without an identifier the override must itself be
                         // local or name an OpenRouter endpoint; anything else
                         // could point at a paid provider.
-                        let local = model_override.model_type.as_deref().is_some_and(|t| t != "api");
+                        let local = model_override.model_type.as_deref().is_some_and(|t| t != "api" && t != "cli" && t != "mcp");
                         let openrouter = model_override
                             .api_endpoint
                             .as_deref()

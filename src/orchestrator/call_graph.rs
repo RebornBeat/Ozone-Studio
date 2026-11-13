@@ -318,9 +318,117 @@ pub fn live_for_trace(trace_id: &str) -> Value {
     })
 }
 
+/// `GET /callgraph/runs`: one row per walk trace found in `walk_metrics.jsonl` whose newest stage event is at or after `since_ms` (0 = every
+/// trace ever recorded), newest first. Streams the file; no row cap. A trace is a RUN: the host joins it to its task (when one carries it in
+/// `inputs.trace_id`) in the route handler. Read-only; nothing is scored.
+pub fn runs_view(since_ms: u64) -> Vec<Value> {
+    let Ok(f) = std::fs::File::open(data_dir().join("walk_metrics.jsonl")) else { return Vec::new() };
+    let mut order: Vec<String> = Vec::new();
+    let mut by: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(t) = v.get("trace_id").and_then(|x| x.as_str()) else { continue };
+        let ts = v["ts_ms"].as_u64().unwrap_or(0);
+        if !by.contains_key(t) {
+            order.push(t.to_string());
+            by.insert(
+                t.to_string(),
+                json!({
+                    "trace_id": t, "first_ts_ms": ts, "last_ts_ms": ts, "stages": 0u64, "failed": 0u64,
+                    "last_stage": null, "last_stage_name": null,
+                    "project_id": v["project_id"], "workspace_id": v["workspace_id"],
+                }),
+            );
+        }
+        let Some(e) = by.get_mut(t) else { continue };
+        e["stages"] = json!(e["stages"].as_u64().unwrap_or(0) + 1);
+        if v["success"].as_bool() == Some(false) {
+            e["failed"] = json!(e["failed"].as_u64().unwrap_or(0) + 1);
+        }
+        if ts < e["first_ts_ms"].as_u64().unwrap_or(ts) {
+            e["first_ts_ms"] = json!(ts);
+        }
+        if ts >= e["last_ts_ms"].as_u64().unwrap_or(0) {
+            e["last_ts_ms"] = json!(ts);
+            e["last_stage"] = v["stage"].clone();
+            e["last_stage_name"] = v["stage_name"].clone();
+        }
+    }
+    let mut out: Vec<Value> = order.into_iter().filter_map(|t| by.remove(&t)).filter(|r| r["last_ts_ms"].as_u64().unwrap_or(0) >= since_ms).collect();
+    out.sort_by_key(|r| std::cmp::Reverse(r["last_ts_ms"].as_u64().unwrap_or(0)));
+    out
+}
+
+/// `GET /callgraph/events`: the stage events and finished calls of one trace with `ts_ms > after_ms`, oldest first, plus `next` (the newest
+/// `ts_ms` returned, else `after_ms`) — the cursor a live view asks with next time (ask with `next - 1` and de-duplicate: a stage row and a call
+/// row can share a millisecond). Every row is returned (no cap). A call row is written when the call FINISHES, so `started_ms` is derived
+/// (`ts_ms - latency_ms`) and a call still in flight is not here.
+pub fn events_since(trace_id: &str, after_ms: u64) -> Value {
+    let dir = data_dir();
+    let mut events: Vec<Value> = Vec::new();
+    for s in rows_for_trace(&dir.join("walk_metrics.jsonl"), trace_id) {
+        let ts = s["ts_ms"].as_u64().unwrap_or(0);
+        if ts <= after_ms {
+            continue;
+        }
+        events.push(json!({
+            "kind": "stage", "ts_ms": ts, "stage": s["stage"], "stage_name": s["stage_name"], "success": s["success"],
+            "duration_ms": s["duration_ms"], "summary": s["summary"],
+        }));
+    }
+    for c in rows_for_trace(&dir.join("capture/call_spans.jsonl"), trace_id) {
+        let ts = c["ts"]
+            .as_str()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|d| d.timestamp_millis().max(0) as u64)
+            .unwrap_or(0);
+        if ts <= after_ms {
+            continue;
+        }
+        let latency = c["latency_ms"].as_u64().unwrap_or(0);
+        events.push(json!({
+            "kind": "call", "ts_ms": ts, "started_ms": ts.saturating_sub(latency), "call_site": c["call_site"],
+            "pipeline_id": c["pipeline_id"], "span_kind": c["span_kind"], "success": c["success"], "latency_ms": c["latency_ms"],
+            "span_id": c["span_id"], "parent_span": c["parent_span"], "error": c["error"],
+        }));
+    }
+    events.sort_by_key(|e| e["ts_ms"].as_u64().unwrap_or(0));
+    let next = events.iter().filter_map(|e| e["ts_ms"].as_u64()).max().unwrap_or(after_ms);
+    json!({ "success": true, "trace_id": trace_id, "events": events, "next": next })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_since_orders_stage_and_call_rows_and_returns_a_cursor() {
+        let dir = std::env::temp_dir().join(format!("oz-cg-ev-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("capture")).unwrap();
+        std::fs::write(
+            dir.join("walk_metrics.jsonl"),
+            "{\"trace_id\":\"t1\",\"ts_ms\":1000,\"stage\":1,\"stage_name\":\"A\",\"success\":true}\n{\"trace_id\":\"t2\",\"ts_ms\":1500,\"stage\":1}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("capture/call_spans.jsonl"),
+            "{\"trace_id\":\"t1\",\"ts\":\"1970-01-01T00:00:02+00:00\",\"latency_ms\":500,\"call_site\":\"x\",\"success\":true}\n",
+        )
+        .unwrap();
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &dir);
+        let all = events_since("t1", 0);
+        let ev = all["events"].as_array().unwrap();
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0]["kind"], "stage");
+        assert_eq!(ev[1]["kind"], "call");
+        assert_eq!(ev[1]["started_ms"], 1500);
+        assert_eq!(all["next"], 2000);
+        assert_eq!(events_since("t1", 2000)["events"].as_array().unwrap().len(), 0);
+        let runs = runs_view(0);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0]["trace_id"], "t2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rows_for_trace_filters_by_exact_trace_id_and_streams_every_row() {
