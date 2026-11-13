@@ -90,7 +90,9 @@ fn ensure_loaded(s: &mut Store) {
                     e.row["result"] = r["result"].clone();
                     e.row["reported_by"] = r["by"].clone();
                     e.row["reported_at"] = r["at"].clone();
-                    let _ = e.tx.send(Some(r["result"].clone()));
+                    // send_replace, NOT send: `send` refuses (and does NOT store) when no receiver exists, and during a boot replay no
+                    // receiver does — a resumed walk would then subscribe, see `None` and wait forever for an answer already on disk.
+                    e.tx.send_replace(Some(r["result"].clone()));
                 }
             }
             _ => {}
@@ -207,7 +209,9 @@ pub fn report(id: &str, by: &str, result: Value, device_id: Option<u64>) -> Resu
     e.row["result"] = result.clone();
     e.row["reported_by"] = json!(by);
     e.row["reported_at"] = row["at"].clone();
-    let _ = e.tx.send(Some(result));
+    // send_replace (see ensure_loaded): the answer must be stored even when no walk is awaiting at this moment (restart, or the step not yet
+    // re-issued), so a later `request_and_await` for the same id subscribes and sees it immediately.
+    e.tx.send_replace(Some(result));
     Ok(json!({ "id": id, "status": "answered", "reported_by": by }))
 }
 

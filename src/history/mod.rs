@@ -516,6 +516,9 @@ impl History {
                 }
             }
         }
+        // Tombstones dropped their recorded paths: the lazily built path -> id map must be rebuilt on next use (R2 review: it kept pointing at
+        // erased items). Lock order latest -> by_path matches `record_with`.
+        *self.by_path.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok((tomb, removed, freed))
     }
 

@@ -132,6 +132,25 @@ fn local_writer() -> Option<&'static std::sync::mpsc::Sender<LocalOp>> {
         .as_ref()
 }
 
+/// `crate::mem_below_floor()` reads /proc/meminfo; under a write flood the queue is never empty, so this runs once per enqueue. Re-measure
+/// at most every 250 ms (R2 review: a file read per container write). A stale answer is at most 250 ms old; the wait loop re-checks anyway.
+fn mem_below_floor_cached() -> bool {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static LAST_MS: AtomicU64 = AtomicU64::new(0);
+    static BELOW: AtomicBool = AtomicBool::new(false);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if now.saturating_sub(LAST_MS.load(Ordering::Relaxed)) < 250 && LAST_MS.load(Ordering::Relaxed) != 0 {
+        return BELOW.load(Ordering::Relaxed);
+    }
+    let below = crate::mem_below_floor();
+    BELOW.store(below, Ordering::Relaxed);
+    LAST_MS.store(now.max(1), Ordering::Relaxed);
+    below
+}
+
 /// Queue one local-state operation behind every earlier one, waiting first if
 /// host memory is below the floor while earlier writes are still queued (no
 /// fixed count). Errors are returned to the caller; queued failures are
@@ -148,7 +167,7 @@ fn enqueue_local_op(op: LocalOp) -> OzoneResult<()> {
         let (count, signal) = &LOCAL_WRITE_PENDING;
         let mut n = lock_ignoring_poison(count);
         // Memory-based backpressure. The timeout lets a recovery in MemAvailable (not only a queue change) release the wait.
-        while *n > 0 && crate::mem_below_floor() {
+        while *n > 0 && mem_below_floor_cached() {
             n = signal
                 .wait_timeout(n, std::time::Duration::from_millis(500))
                 .unwrap_or_else(|e| e.into_inner())
