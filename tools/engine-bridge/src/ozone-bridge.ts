@@ -15,6 +15,9 @@
 // (URL Ozone should call back, default http://127.0.0.1:3210),
 // OZONE_BRIDGE_PORT (default 3210), OZONE_BRIDGE_HEARTBEAT_SECS (default 30).
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { executeRobloxCommand } from "./connectors/roblox/index.js";
 import { executeUnityCommand } from "./connectors/unity/index.js";
@@ -48,18 +51,51 @@ const ENGINES: Record<
   203: { name: "blender-bridge", prefix: "blender", dispatch: executeBlenderCommand as EngineDispatch },
 };
 
+// Per-pipeline SCOPED credential (src/pipeline_creds.rs): returned ONCE by the host at first registration, kept 0600 beside the bridge's
+// state, and presented as `x-oz-pipeline` on later (heartbeat) registrations. The first registration uses the host's internal token.
+function credFile(pipelineId: number): string {
+  const dir = process.env["OZONE_PIPELINE_CRED_DIR"] || path.join(os.homedir(), ".ozone-pipelines");
+  return path.join(dir, `pipeline-${pipelineId}.cred`);
+}
+function loadCred(pipelineId: number): string {
+  try {
+    return fs.readFileSync(credFile(pipelineId), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+function saveCred(pipelineId: number, token: string): void {
+  const f = credFile(pipelineId);
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f, token + "\n", { mode: 0o600 });
+  } catch (e) {
+    console.error(`[ozone-bridge] could not store the pipeline credential for ${pipelineId} (${(e as Error).message}); unregister and register again after fixing the path`);
+  }
+}
+
 async function register(pipelineId: number, name: string): Promise<boolean> {
   try {
+    const cred = loadCred(pipelineId);
+    // /pipelines/register is a PROTECTED host route on a strict host: the scoped credential once we have one, else the internal token.
+    const headers = cred ? { "Content-Type": "application/json", "x-oz-pipeline": cred } : internalHeaders();
     const res = await fetch(`${OZONE_HOST}/pipelines/register`, {
       method: "POST",
-      // /pipelines/register is a PROTECTED host route on a strict host: carry the host's internal token.
-      headers: internalHeaders(),
+      headers,
       body: JSON.stringify({
         pipeline_id: pipelineId,
         name,
         execute_url: `${BASE_URL}/execute`,
       }),
     });
+    if (res.ok) {
+      try {
+        const out = (await res.json()) as { credential?: string };
+        if (out && typeof out.credential === "string" && out.credential) saveCred(pipelineId, out.credential);
+      } catch {
+        /* a heartbeat answer without a body is fine */
+      }
+    }
     return res.ok;
   } catch {
     return false; // host down — heartbeat retries; never crashes the shim

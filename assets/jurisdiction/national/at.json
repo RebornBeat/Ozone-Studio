@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Austrian federal law, retrieved via live web search on 2026-10-27 (domains: ris.bka.gv.at - the official Rechtsinformationssystem des Bundes, dsb.gv.at - the Austrian Data Protection Authority, plus the secondary site gesetzefinden.at where the official page was not returned). Rule snippets paraphrase what the search results reported; the consolidated RIS texts were not independently fetched, so section numbers, amendment dates and current wording must be re-verified on RIS. Covers Austrian NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. Austria's NIS2 implementing act (NISG 2024) is deliberately omitted: sources reported that the 2024 bill was rejected by the National Council in July 2024 and the later status could not be verified. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

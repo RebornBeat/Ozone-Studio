@@ -120,6 +120,37 @@ pub struct Requirement {
     /// Bump to re-ask the operator after the requirement changed.
     #[serde(default)]
     pub version: u64,
+    /// Which jurisdiction DECLARED this requirement (content file label: `global`, `eu`, `de`…); empty = the instance policy itself.
+    /// Filled by the loader (`requirements.rs`), never trusted from a file.
+    #[serde(default)]
+    pub jurisdiction: String,
+    /// `agreement` (default: the operator accepts it) | `action` (the operator marks it done) | `block` | `warn`.
+    #[serde(default = "enforce_agreement")]
+    pub enforcement: String,
+    /// When it applies (all optional; empty/None = always): see `RequirementApplies`.
+    #[serde(default)]
+    pub applies: RequirementApplies,
+}
+
+fn enforce_agreement() -> String {
+    "agreement".to_string()
+}
+
+/// Scope of a requirement. Every field narrows; none set = it applies to every outbound call.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct RequirementApplies {
+    /// `Some(false)` = not an outbound-call requirement (it governs only the entries named in `actions`).
+    #[serde(default)]
+    pub outbound: Option<bool>,
+    /// `Some(true)` = only when the content carries personal-data shapes.
+    #[serde(default)]
+    pub personal_data: Option<bool>,
+    /// Destination regions it covers (`third_country_unverified`, `eea`…); empty = any destination.
+    #[serde(default)]
+    pub regions: Vec<String>,
+    /// Entry points it covers: `outbound` (model/tool calls) and/or `walk` (orchestrate intake). Empty = `outbound`.
+    #[serde(default)]
+    pub actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -393,7 +424,7 @@ pub struct Agreement {
     pub at: u64,
 }
 
-fn requirement_hash(r: &Requirement) -> String {
+pub(crate) fn requirement_hash(r: &Requirement) -> String {
     hash_hex(format!("{}\n{}\n{}", r.key, r.version, r.text).as_bytes())[..16].to_string()
 }
 
@@ -408,12 +439,14 @@ pub fn load_agreements() -> Vec<Agreement> {
 /// is also appended to the decision log so acceptance history is auditable.
 pub fn record_agreement(key: &str, accepted: bool, by: &str) -> Result<Agreement, String> {
     let policy = load_policy();
-    let req = policy
-        .requirements
-        .iter()
+    // The EFFECTIVE set: instance requirements plus those declared by the jurisdictions that apply (requirements.rs).
+    let req = super::requirements::effective_for_instance(&policy)
+        .into_iter()
         .find(|r| r.key == key)
-        .ok_or_else(|| format!("no requirement '{key}' in policy v{}", policy.version))?
-        .clone();
+        .ok_or_else(|| format!("no requirement '{key}' in policy v{} or in an applicable jurisdiction", policy.version))?;
+    if accepted && req.enforcement == "block" {
+        return Err(format!("requirement '{key}' (declared by '{}') is a block: acceptance cannot lift it", req.jurisdiction));
+    }
     let row = Agreement {
         key: key.to_string(),
         version: req.version,
@@ -437,8 +470,8 @@ pub fn record_agreement(key: &str, accepted: bool, by: &str) -> Result<Agreement
         &policy,
         "",
         if accepted { "accepted" } else { "withdrawn" },
-        &[key.to_string()],
-        &format!("requirement '{key}' v{} by {by}", req.version),
+        &[super::requirements::tag(&req)],
+        &format!("requirement '{key}' v{} (jurisdiction '{}', {}) by {by}", req.version, req.jurisdiction, req.enforcement),
     );
     Ok(row)
 }
@@ -446,8 +479,7 @@ pub fn record_agreement(key: &str, accepted: bool, by: &str) -> Result<Agreement
 /// One row per requirement with whether the operator has accepted its CURRENT version and text.
 pub fn agreement_status(policy: &JurisdictionPolicy) -> Vec<serde_json::Value> {
     let all = load_agreements();
-    policy
-        .requirements
+    super::requirements::effective_for_instance(policy)
         .iter()
         .map(|r| {
             let h = requirement_hash(r);
@@ -455,6 +487,7 @@ pub fn agreement_status(policy: &JurisdictionPolicy) -> Vec<serde_json::Value> {
             let current = row.map(|a| a.accepted && a.text_hash == h).unwrap_or(false);
             serde_json::json!({
                 "key": r.key, "title": r.title, "text": r.text, "source": r.source, "version": r.version,
+                "jurisdiction": r.jurisdiction, "enforcement": r.enforcement, "applies": r.applies,
                 "accepted_current": current,
                 "accepted_version": row.map(|a| a.version),
                 "stale": row.map(|a| a.accepted && a.text_hash != h).unwrap_or(false),
@@ -465,9 +498,24 @@ pub fn agreement_status(policy: &JurisdictionPolicy) -> Vec<serde_json::Value> {
 }
 
 /// Keys of requirements whose CURRENT version is not accepted.
+///
+/// Instance-level requirements only (jurisdiction `""`): those gate every call to a non-allowed region. Requirements DECLARED by a
+/// jurisdiction are judged per call, with their own `applies` scope, by `requirements::outbound_effects` (see `unaccepted_all`).
 pub fn unaccepted_requirements(policy: &JurisdictionPolicy) -> Vec<String> {
     agreement_status(policy)
         .into_iter()
+        .filter(|v| v["jurisdiction"].as_str().map_or(true, |j| j.is_empty()))
+        .filter(|v| matches!(v["enforcement"].as_str(), Some("agreement") | None))
+        .filter(|v| !v["accepted_current"].as_bool().unwrap_or(false))
+        .filter_map(|v| v["key"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Every effective requirement still awaiting the operator (agreement or action, any jurisdiction) — for the UI badge.
+pub fn unaccepted_all(policy: &JurisdictionPolicy) -> Vec<String> {
+    agreement_status(policy)
+        .into_iter()
+        .filter(|v| matches!(v["enforcement"].as_str(), Some("agreement") | Some("action") | None))
         .filter(|v| !v["accepted_current"].as_bool().unwrap_or(false))
         .filter_map(|v| v["key"].as_str().map(str::to_string))
         .collect()
@@ -1056,6 +1104,56 @@ async fn check_outbound_inner(
             await_id: None,
         };
     }
+    // PER-JURISDICTION REQUIREMENTS (requirements.rs): the effective set includes requirements declared by the jurisdictions that apply
+    // (global always — also for an agent on its own terms; the instance region + what it extends). Evaluated BEFORE the allowed-region
+    // shortcut because a jurisdiction may require something even of an in-region call. A block denies; an unaccepted agreement/action
+    // HOLDS (awaiting item, pause + retry — never allow, never skip); a warn is logged once and proceeds.
+    {
+        let input_ref = input;
+        let text_fn = move || {
+            let mut t = String::new();
+            collect_strings(input_ref, &mut t);
+            t
+        };
+        let fx = super::requirements::outbound_effects(&policy, &region, &text_fn, forced_kind.is_some(), region == REGION_AGENT_OWN_TERMS);
+        for w in &fx.warn {
+            super::requirements::log_warn_once(&policy, w, "outbound");
+        }
+        if !fx.deny.is_empty() || !fx.hold.is_empty() {
+            let content_hash = hash_hex(text_fn().as_bytes())[..32].to_string();
+            let reg = super::requirements::instance_region();
+            if !fx.deny.is_empty() {
+                let tags: Vec<String> = fx.deny.iter().map(super::requirements::tag).collect();
+                record_decision("outbound", &content_hash, reg.as_deref(), &policy, "", "blocked_requirement", &tags, &format!("pipeline {pipeline_id} region {region}"));
+                return OutboundVerdict {
+                    allow: false,
+                    region,
+                    kinds: Vec::new(),
+                    reason: format!("blocked by a jurisdiction requirement: {}", tags.join(", ")),
+                    await_id: None,
+                };
+            }
+            let tags: Vec<String> = fx.hold.iter().map(super::requirements::tag).collect();
+            let titles: Vec<String> = fx.hold.iter().map(|r| r.title.clone()).collect();
+            let subject = format!("jreq:{}", hash_hex(tags.join("+").as_bytes())[..16].to_string());
+            let item = crate::orchestrator::awaiting::open(
+                &data_dir(),
+                KIND_AGREEMENT,
+                &subject,
+                None,
+                None,
+                &format!("outbound calls to region '{region}' wait for the operator to accept / mark done: {}", titles.join("; ")),
+            );
+            record_decision("outbound", &content_hash, reg.as_deref(), &policy, "", "held_requirement", &tags, &format!("pipeline {pipeline_id} region {region}"));
+            return OutboundVerdict {
+                allow: false,
+                region,
+                kinds: Vec::new(),
+                reason: format!("{AWAITING_PREFIX} jurisdiction requirements not accepted: {}", tags.join(", ")),
+                await_id: item.ok().map(|i| i.await_id),
+            };
+        }
+    }
     // Destination allowed for personal data: nothing to scan, nothing to ask.
     if policy
         .allow_personal_data_regions
@@ -1608,6 +1706,59 @@ pub fn adopt_staged_policy(rel_path: &str, by: &str) -> Result<JurisdictionPolic
         );
     }
     save_policy(candidate, by, &format!("adopted:{rel_path}"))
+}
+
+/// EXPLICIT operator action (never automatic): add the shipped default rows that a SAVED policy predates — `providers` (by `endpoint_contains`),
+/// `tool_egress` (by `tool_prefix`, only when the saved policy carries an explicit list) and `requirements` (by `key`) — without touching
+/// anything the operator already has: an existing row is never overwritten, reordered or removed. `preview = true` returns the diff only
+/// and writes nothing. A real merge is one versioned history row (origin `merge_defaults`). Returns the added rows either way.
+pub fn merge_shipped_defaults(preview: bool, by: &str) -> Result<serde_json::Value, String> {
+    let current = load_policy();
+    let defaults = shipped_defaults();
+    let mut next = current.clone();
+    let mut added_providers: Vec<ProviderRule> = Vec::new();
+    for d in &defaults.providers {
+        if !current.providers.iter().any(|c| c.endpoint_contains == d.endpoint_contains) {
+            added_providers.push(d.clone());
+        }
+    }
+    next.providers.extend(added_providers.iter().cloned());
+    let mut added_egress: Vec<ToolEgressRule> = Vec::new();
+    if let Some(cur_rows) = current.tool_egress.as_ref() {
+        // `None` already means "the shipped rows apply", so there is nothing to merge; an explicit list may predate newer shipped rows.
+        for d in defaults.tool_egress.clone().unwrap_or_default() {
+            if !cur_rows.iter().any(|c| c.tool_prefix == d.tool_prefix) {
+                added_egress.push(d);
+            }
+        }
+        let mut rows = cur_rows.clone();
+        rows.extend(added_egress.iter().cloned());
+        next.tool_egress = Some(rows);
+    }
+    let mut added_requirements: Vec<Requirement> = Vec::new();
+    for d in &defaults.requirements {
+        if !current.requirements.iter().any(|c| c.key == d.key) {
+            added_requirements.push(d.clone());
+        }
+    }
+    next.requirements.extend(added_requirements.iter().cloned());
+    let changed = !added_providers.is_empty() || !added_egress.is_empty() || !added_requirements.is_empty();
+    let mut out = serde_json::json!({
+        "preview": preview,
+        "changed": changed,
+        "from_version": current.version,
+        "added": {
+            "providers": added_providers,
+            "tool_egress": added_egress,
+            "requirements": added_requirements.iter().map(|r| serde_json::json!({"key": r.key, "title": r.title, "version": r.version})).collect::<Vec<_>>(),
+        },
+        "note": "Existing rows are never overwritten. A newly added requirement is unaccepted until the operator accepts it (it holds outbound calls until then).",
+    });
+    if !preview && changed {
+        let saved = save_policy(next, by, "merge_defaults")?;
+        out["to_version"] = serde_json::json!(saved.version);
+    }
+    Ok(out)
 }
 
 /// The live policy as a jurisdiction content file (disclaimer + one marker rule + `policy`) that the existing marketplace staging accepts.

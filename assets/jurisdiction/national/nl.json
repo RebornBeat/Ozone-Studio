@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Dutch law information retrieved via live web fetch/search on 2026-10-27 from wetten.overheid.nl, belastingdienst.nl, kansspelautoriteit.nl and (where flagged official_source=false) secondary sources. Member-state law only; EU-wide instruments are in eu.json. Engineering starting point only; NOT legal compliance; not a substitute for qualified counsel. Every rule action is Log only. Laws change; re-verify.",
   "rules": [
     {

@@ -721,13 +721,17 @@ async fn session_gate(
         "/jurisdiction/",
         // The native history store: /history/restore overwrites a file or container with an older version — an operator action.
         "/history/",
+        // Usage limits are an operator setting (opt-in; none established by default).
+        "/usage/",
         // The engine view's run feed: which runs exist and what each did (stage summaries, call sites) — read-only but run content, so session-gated.
         "/callgraph/runs",
         "/callgraph/events",
+        "/callgraph/meta",
         // Credentials pass (2026-11-12): unregistering a remote pipeline, feeding node events into the graph ripple, running a consciousness
         // review pass and cancelling a pipeline were open to any local process. Callers: UI (Electron attaches the device session as a
         // header), tools (internal token via tools/shared/guard.mjs), spawned modality pipelines (OZONE_INTERNAL_TOKEN env, `x-oz-internal`).
         "/pipelines/unregister",
+        "/pipelines/credentials",
         "/orchestration/",
         "/consciousness/review_pass",
         "/pipeline/cancel",
@@ -779,8 +783,12 @@ async fn session_gate(
             .unwrap_or_default();
         let internal_ok = !internal.is_empty()
             && INTERNAL_TOKEN.get().map_or(false, |t| *t == internal);
+        // A per-pipeline SCOPED credential (src/pipeline_creds.rs): accepted only on the routes a pipeline legitimately calls.
+        let pipeline_cred = req.headers().get("x-oz-pipeline").and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+        let route_path = req.uri().path().to_string();
+        let pipeline_ok = !pipeline_cred.is_empty() && crate::pipeline_creds::verify(&pipeline_cred, &route_path).is_some();
         let token = bearer.or(alt).unwrap_or_default();
-        let ok = internal_ok || {
+        let ok = internal_ok || pipeline_ok || {
             let runtime = state.runtime.read().await;
             let auth = runtime.auth.read().await;
             auth.validate_session(&hex::decode(&token).unwrap_or_default())
@@ -1886,6 +1894,18 @@ async fn get_callgraph_runs(
 }
 
 #[derive(serde::Deserialize)]
+struct CallGraphMetaQuery {
+    after_ms: Option<u64>,
+}
+
+/// GET /callgraph/meta[?after_ms=C] — the finished model calls of the META background loops (the `loops` graph: amt_loop, assistant, i_loop,
+/// keyword_settle, meta_loop), each tagged with its loop, after a cursor. Read-only; every row; session-protected. Feeds the engine view's loops
+/// plane (loop → call site lighting, traversal replay, per-loop filter) and the Meta pane's I-Loop shortcut.
+async fn get_callgraph_meta(axum::extract::Query(q): axum::extract::Query<CallGraphMetaQuery>) -> Json<serde_json::Value> {
+    Json(crate::orchestrator::call_graph::meta_events_since(q.after_ms.unwrap_or(0)))
+}
+
+#[derive(serde::Deserialize)]
 struct CallGraphEventsQuery {
     task_id: Option<u64>,
     trace_id: Option<String>,
@@ -2003,6 +2023,8 @@ async fn get_jurisdiction_policy(State(state): State<Arc<AppState>>) -> Json<ser
         "fingerprint": policy::policy_fingerprint(&p),
         "agreements": policy::agreement_status(&p),
         "unaccepted": policy::unaccepted_requirements(&p),
+        "unaccepted_all": policy::unaccepted_all(&p),
+        "applicable_jurisdictions": crate::orchestrator::jurisdiction::requirements::applicable_jurisdictions(instance_region.as_deref(), &[]),
         "holds": holds,
         "instance_region": instance_region,
         "region_known": instance_region.as_deref().map_or(false, |r| !r.trim().is_empty()),
@@ -2142,6 +2164,25 @@ async fn post_jurisdiction_policy_share(State(state): State<Arc<AppState>>, Json
             Json(serde_json::json!({ "success": true, "name": name, "body_hash": hash }))
         }
         Err(e) => jx_err(e.to_string()),
+    }
+}
+
+/// GET /usage/limits — the operator's opt-in usage limits (none established by default) with live usage per limited rule.
+async fn get_usage_limits() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "success": true, "state": crate::usage_limits::state() }))
+}
+
+/// POST /usage/limits {limits: {mcp: {default?, keys{}}, non_mcp: {...}}, by?} — save the limits (an empty config = unlimited). A reached limit
+/// HOLDS the call (AWAITING_OPERATOR); a change wakes every held call.
+async fn post_usage_limits(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let by = jx_by(&body);
+    let raw = body.get("limits").cloned().unwrap_or_else(|| body.clone());
+    match serde_json::from_value::<crate::usage_limits::UsageLimits>(raw) {
+        Ok(l) => match crate::usage_limits::save(l, &by) {
+            Ok(n) => Json(serde_json::json!({ "success": true, "limits": n, "state": crate::usage_limits::state() })),
+            Err(e) => jx_err(e),
+        },
+        Err(e) => jx_err(format!("invalid limits: {e}")),
     }
 }
 
@@ -2359,6 +2400,17 @@ async fn post_history_restore(State(state): State<Arc<AppState>>, Json(body): Js
     crate::durable_write::append_json(std::path::Path::new(&data_dir).join("history_restores.jsonl"), &row);
     match outcome {
         Ok(msg) => Json(serde_json::json!({ "success": true, "restored": msg })),
+        Err(e) => jx_err(e),
+    }
+}
+
+/// POST /jurisdiction/policy/merge_defaults {preview?: bool, by?} — add the shipped default `providers` / `tool_egress` / `requirements` rows a saved
+/// policy predates, never overwriting an operator choice. `preview:true` (default) returns the diff and writes nothing; `preview:false` applies it
+/// as one versioned history row. Operator action, never automatic (the `/jurisdiction/` prefix is session-protected on strict hosts).
+async fn post_jurisdiction_policy_merge_defaults(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let preview = body.get("preview").and_then(|v| v.as_bool()).unwrap_or(true);
+    match crate::orchestrator::jurisdiction::policy::merge_shipped_defaults(preview, &jx_by(&body)) {
+        Ok(v) => Json(serde_json::json!({ "success": true, "merge": v })),
         Err(e) => jx_err(e),
     }
 }
@@ -4557,6 +4609,8 @@ async fn set_config(
             if let Some(v) = jurisdiction.get("instance_region").and_then(|v| v.as_str()) {
                 j.instance_region = if v.trim().is_empty() { None } else { Some(v.to_string()) };
             }
+            // keep the per-jurisdiction requirements resolver on the same region as the gates (disabled = only `global` applies)
+            crate::orchestrator::jurisdiction::requirements::set_instance_region(if j.enabled { j.instance_region.clone() } else { None });
         }
 
         // Handle K-ALGORITHM preset updates — applies to both the persisted
@@ -5789,6 +5843,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/order/work/:task_id", get(get_work_order))
         .route("/jurisdiction/policy", get(get_jurisdiction_policy).post(post_jurisdiction_policy))
         .route("/jurisdiction/policy/adopt", post(post_jurisdiction_policy_adopt))
+        .route("/jurisdiction/policy/merge_defaults", post(post_jurisdiction_policy_merge_defaults))
+        .route("/usage/limits", get(get_usage_limits).post(post_usage_limits))
         .route("/history/list", post(post_history_list))
         .route("/history/status", post(post_history_status))
         .route("/history/diff", post(post_history_diff))
@@ -5808,6 +5864,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/callgraph/live", get(get_callgraph_live))
         .route("/callgraph/runs", get(get_callgraph_runs))
         .route("/callgraph/events", get(get_callgraph_events))
+        .route("/callgraph/meta", get(get_callgraph_meta))
         .route("/callgraph/files", get(get_callgraph_files))
         .route("/methodology/refinement", get(get_methodology_refinement))
         .route("/assistant/feed", get(get_assistant_feed))
@@ -5849,6 +5906,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         // CONNECT MODEL — pipelines register themselves here on boot; the
         // executor dispatches to registered remotes before any spawn.
         .route("/pipelines/remote", get(list_remote_pipelines))
+        .route("/pipelines/credentials", get(list_pipeline_credentials))
         .route("/pipelines/register", post(register_remote_pipeline))
         .route("/pipelines/unregister", post(unregister_remote_pipeline))
         // MONITOR — activity hub (dashboard feed, browser plugin, ZCode).
@@ -6011,10 +6069,20 @@ pub struct RemotePipelineRegisterRequest {
     pub session_token: String,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Serialize)]
 pub struct RemotePipelineRegisterResponse {
     pub success: bool,
     pub error: Option<String>,
+    /// The pipeline's scoped credential, returned ONCE at first registration (send it as `x-oz-pipeline`). Absent on a heartbeat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// A credential already exists for this id (a lost one needs unregister + register).
+    #[serde(skip_serializing_if = "is_false")]
+    pub credential_exists: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -6167,8 +6235,29 @@ async fn upsert_bridge_container(
 
 async fn register_remote_pipeline(
     State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<RemotePipelineRegisterRequest>,
 ) -> Json<RemotePipelineRegisterResponse> {
+    // A pipeline presenting its SCOPED credential may only (re-)register ITS OWN id (the heartbeat); a different id needs a session or the
+    // internal token (src/pipeline_creds.rs).
+    if let Some(cred) = headers.get("x-oz-pipeline").and_then(|v| v.to_str().ok()).filter(|c| !c.is_empty()) {
+        match crate::pipeline_creds::owner_of(cred) {
+            Some(owner) if owner == req.pipeline_id => {}
+            Some(owner) => {
+                return Json(RemotePipelineRegisterResponse {
+                    success: false,
+                    error: Some(format!("this credential belongs to pipeline {owner}, not {}", req.pipeline_id)),
+                    credential: None,
+                    credential_exists: false,
+                });
+            }
+            None => {
+                // an unknown/revoked credential is not silently ignored: the caller may still hold a valid session, but a stale pipeline
+                // token is a configuration error worth surfacing
+                tracing::warn!(pipeline_id = req.pipeline_id, "register: x-oz-pipeline credential not recognised (revoked or stale)");
+            }
+        }
+    }
     // RESERVED-ID GUARD, reconciled (2026-10-23): remote dispatch wins over
     // built-ins at the executor, so an override of a built-in id redirects
     // that pipeline's every call — a hijack in unauthenticated hands, but a
@@ -6201,6 +6290,8 @@ async fn register_remote_pipeline(
                     "pipeline id {} is a built-in: override requires allow_builtin_override=true AND a valid session token",
                     req.pipeline_id
                 )),
+                credential: None,
+                credential_exists: false,
             });
         }
         tracing::warn!(
@@ -6228,7 +6319,7 @@ async fn register_remote_pipeline(
     {
         Ok(entry) => entry,
         Err(e) => {
-            return Json(RemotePipelineRegisterResponse { success: false, error: Some(e) });
+            return Json(RemotePipelineRegisterResponse { success: false, error: Some(e), credential: None, credential_exists: false });
         }
     };
     // BRIDGE GRAPH STATE (guide §4, Phase 2 — operator-approved): bridge-
@@ -6317,9 +6408,21 @@ async fn register_remote_pipeline(
         url = %entry.execute_url,
         "Remote pipeline registered"
     );
+    // Scoped credential: issued ONCE per pipeline id (never rotated by a heartbeat). Built-in overrides get one too (the registrant was
+    // authenticated by session above). A registry that cannot be read refuses to issue and says why.
+    let (credential, credential_exists) = match crate::pipeline_creds::issue_if_absent(entry.pipeline_id, &entry.name, "register") {
+        Ok(Some(t)) => (Some(t), false),
+        Ok(None) => (None, true),
+        Err(e) => {
+            tracing::error!(pipeline_id = entry.pipeline_id, error = %e, "pipeline registered but its credential could not be issued");
+            return Json(RemotePipelineRegisterResponse { success: false, error: Some(e), credential: None, credential_exists: false });
+        }
+    };
     Json(RemotePipelineRegisterResponse {
         success: true,
         error: None,
+        credential,
+        credential_exists,
     })
 }
 
@@ -6331,10 +6434,17 @@ async fn unregister_remote_pipeline(
     let registry = runtime.pipeline_registry.read().await;
     let was_registered = registry.remote_pipelines().deregister(req.pipeline_id).await;
     let _ = registry.unregister_custom(req.pipeline_id).await;
+    // the pipeline's scoped credential dies with its registration (a new registration issues a new one)
+    let _ = crate::pipeline_creds::revoke(req.pipeline_id);
     Json(RemotePipelineUnregisterResponse {
         success: true,
         was_registered,
     })
+}
+
+/// GET /pipelines/credentials — which pipelines hold a scoped credential (never a token or hash).
+async fn list_pipeline_credentials() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "success": true, "credentials": crate::pipeline_creds::list_public() }))
 }
 
 async fn list_remote_pipelines(State(state): State<Arc<AppState>>) -> Json<RemotePipelineListResponse> {

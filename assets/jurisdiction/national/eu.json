@@ -1,5 +1,37 @@
 {
   "disclaimer": "Drafted from real, current EU legislation (GDPR — Regulation (EU) 2016/679; Digital Services Act — Regulation (EU) 2022/2065; Unfair Commercial Practices Directive — Directive 2005/29/EC), retrieved via web search against official EUR-Lex summaries and the regulation texts themselves, as an engineering starting point. This is NOT verified legal compliance and NOT a substitute for review by qualified EU legal counsel before relying on it for any real compliance purpose. Scope: National(\"EU\") applies this content to any EU member state's instance_region, since these are EU-wide regulations that apply uniformly across all 27 member states (national implementing/supplementary law, e.g. a specific member state's own data protection act, is NOT covered here and would need its own per-country file). Every rule's action is a conservative, generic engineering policy, not a legal conclusion. This content will age — EU law is amended and reinterpreted over time; re-verify before relying on it. ENRICHMENT 2026-10-27: further EU-wide instruments (DMA, NIS2, Data Act, Data Governance Act, ePrivacy, Terrorist Content Online Regulation, DSM copyright Directive, AVMSD, AML Regulation, EU sanctions, MiCA, Product Liability Directive, political advertising Regulation, Directive 2011/93, Consumer Rights Directive, Framework Decision 2008/913/JHA, Directive 2013/40/EU, Cyber Resilience Act, GDPR Articles 9/17/22 and Chapter V, AI Act omnibus prohibition) were added from live web retrieval on 2026-10-27 against eur-lex.europa.eu, europa.eu, consilium.europa.eu, edpb.europa.eu and ec.europa.eu; summaries are close paraphrases of what those pages returned, not legal text. Bills and proposals (e.g. the CSA Regulation 2022/0155(COD)) are mentioned only to state they are NOT law. Every added rule's action is Log. PROVENANCE NOTE (2026-10-27): the snippets added in this enrichment come from web-search result summaries of the cited pages (the search tool returned page-derived text); only the AI Act omnibus rule (Commission AI Act page) was additionally confirmed by fetching the page itself, and the Product Liability Directive page fetch returned empty so that rule rests on the search summary alone (with its corrigendum caveat). ADDENDUM 2026-11-11 (jurisdiction deepening): ten rules were added (condition: data protection impact assessment, international transfer, adequacy decision, legitimate interest, training data, general-purpose ai, privacy by design, data processor, records of processing, data minimisation). Each `retrieved_snippet` says exactly what was read: GDPR Art. 35, 44 (and 17 for the existing erasure rule) were fetched; Art. 5, 25, 28, 30, the EDPB opinions/guidelines, the DPF case status and the AI Act dates were read only as search summaries or not at all. See docs/evidence/jurisdiction-deepening/SOURCES.md. All new rules are Log (a cited warning, never blocking); elevation is an operator act.",
+  "requirements": [
+    {
+      "key": "eu-dpia-before-personal-data-outbound",
+      "title": "Data protection impact assessment considered",
+      "version": 1,
+      "enforcement": "action",
+      "text": "Before this instance sends content that carries personal data to a model provider, tool or peer, you record that a data protection impact assessment was considered for this processing and either carried out or found not required (GDPR Art. 35). Mark this done once you have recorded that decision. Engineering acknowledgement drafted from the cited source, not legal advice.",
+      "source": "GDPR Art. 35 (text of Art. 35(1) and 35(3)(a)-(c) fetched 2026-11-11) — see docs/evidence/jurisdiction-deepening/SOURCES.md",
+      "applies": {
+        "outbound": true,
+        "personal_data": true,
+        "actions": [
+          "outbound"
+        ]
+      }
+    },
+    {
+      "key": "eu-records-of-processing",
+      "title": "Records of processing activities",
+      "version": 1,
+      "enforcement": "warn",
+      "text": "The decision log (append-only, hashes and rule vocabulary only) records each gated call; it is not a GDPR Art. 30 record of processing activities. Keep your own record if this instance processes personal data. Engineering notice drafted from the cited source, not legal advice.",
+      "source": "GDPR Art. 30 (records of processing activities) — Regulation (EU) 2016/679, EUR-Lex; see docs/evidence/jurisdiction-deepening/SOURCES.md",
+      "applies": {
+        "outbound": true,
+        "personal_data": true,
+        "actions": [
+          "outbound"
+        ]
+      }
+    }
+  ],
   "rules": [
     {
       "scope": {

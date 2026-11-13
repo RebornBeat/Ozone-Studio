@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import HeldCallsPanel from "./HeldCallsPanel";
+import MergeDefaultsCard from "./MergeDefaultsCard";
 import {
   JurisdictionDecision,
   JurisdictionPolicy,
@@ -89,6 +90,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
       </div>
       {msg && <div style={{ ...card, color: "#9fd4b4" }}>{msg}</div>}
       {!compact && <HeldCallsPanel />}
+      {!compact && <MergeDefaultsCard onDone={load} />}
       {data.region_known === false && (
         <div style={{ ...card, color: "#f0c987" }}>
           <strong>This instance's region is not set or detected.</strong> Only Global (U.N.-level) rules apply, and the policy action for an unknown
@@ -99,23 +101,49 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
 
       <div style={card}>
         <div className="omono" style={{ fontWeight: 600, marginBottom: 6 }}>
-          Requirements — accept each one ({data.unaccepted.length === 0 ? "all current requirements accepted" : `${data.unaccepted.length} awaiting you`})
+          Requirements — accept or mark done ({(data.unaccepted_all ?? data.unaccepted).length === 0 ? "nothing awaiting you" : `${(data.unaccepted_all ?? data.unaccepted).length} awaiting you`})
         </div>
-        {data.agreements.map((a) => (
-          <div key={a.key} style={{ marginBottom: 10 }}>
-            <div>
-              <strong>{a.title}</strong> <span style={chip}>v{a.version}</span>
-              {a.accepted_current ? <span style={okChip}>accepted by {a.by ?? "operator"}</span> : <span style={warnChip}>{a.stale ? "changed — re-accept" : "not accepted"}</span>}
+        {data.applicable_jurisdictions && (
+          <div style={{ fontSize: 12, color: "#8fa7bf", marginBottom: 8 }}>
+            Jurisdictions that apply to this instance: {data.applicable_jurisdictions.map((j) => j.toUpperCase()).join(", ")}
+            {data.region_known ? "" : " (region unknown: only GLOBAL applies — set the region to bring national requirements in)"}
+          </div>
+        )}
+        {Array.from(new Set(data.agreements.map((a) => a.jurisdiction ?? ""))).map((jur) => (
+          <div key={jur || "instance"} style={{ marginBottom: 12 }}>
+            <div className="omono" style={{ fontSize: 12, color: "#9fb6cf", margin: "2px 0 6px" }}>
+              {jur === "" ? "This instance" : jur === "global" ? "GLOBAL (UN level, applies everywhere)" : jur.toUpperCase()}
             </div>
-            <div style={{ fontSize: 12.5, color: "#c9d6e6", margin: "4px 0" }}>{a.text}</div>
-            {a.source && <div style={{ fontSize: 11.5, color: "#7f94ab" }}>source: {a.source}</div>}
-            <div style={{ marginTop: 4 }}>
-              {a.accepted_current ? (
-                <button style={btn} onClick={() => agree(a.key, false)}>Withdraw</button>
-              ) : (
-                <button style={btn} onClick={() => agree(a.key, true)}>I accept this requirement</button>
-              )}
-            </div>
+            {data.agreements.filter((a) => (a.jurisdiction ?? "") === jur).map((a) => {
+              const enf = a.enforcement ?? "agreement";
+              return (
+                <div key={a.key} style={{ marginBottom: 10 }}>
+                  <div>
+                    <strong>{a.title}</strong> <span style={chip}>v{a.version}</span> <span style={chip}>{enf}</span>
+                    {enf === "block" ? <span style={warnChip}>blocks what it covers</span>
+                      : enf === "warn" ? <span style={chip}>notice, logged once</span>
+                      : a.accepted_current ? <span style={okChip}>{enf === "action" ? "done" : "accepted"} by {a.by ?? "operator"}</span>
+                      : <span style={warnChip}>{a.stale ? "changed — re-confirm" : enf === "action" ? "not done" : "not accepted"}</span>}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#c9d6e6", margin: "4px 0" }}>{a.text}</div>
+                  {a.source && <div style={{ fontSize: 11.5, color: "#7f94ab" }}>source: {a.source}</div>}
+                  {a.applies && (a.applies.personal_data || (a.applies.regions ?? []).length > 0 || (a.applies.actions ?? []).length > 0) && (
+                    <div style={{ fontSize: 11.5, color: "#7f94ab" }}>
+                      applies to: {[a.applies.personal_data ? "calls carrying personal data" : "", (a.applies.regions ?? []).length ? `destinations ${(a.applies.regions ?? []).join(", ")}` : "", (a.applies.actions ?? []).length ? `entry ${(a.applies.actions ?? []).join(", ")}` : ""].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  {enf !== "block" && enf !== "warn" && (
+                    <div style={{ marginTop: 4 }}>
+                      {a.accepted_current ? (
+                        <button style={btn} onClick={() => agree(a.key, false)}>{enf === "action" ? "Undo" : "Withdraw"}</button>
+                      ) : (
+                        <button style={btn} onClick={() => agree(a.key, true)}>{enf === "action" ? "Mark done" : "I accept this requirement"}</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ))}
         {data.agreements.length === 0 && <div className="oempty">This policy lists no requirements.</div>}

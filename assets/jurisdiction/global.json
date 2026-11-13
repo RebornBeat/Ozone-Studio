@@ -1,5 +1,22 @@
 {
   "disclaimer": "Drafted from named, cited, stable international instruments (Universal Declaration of Human Rights; UN Convention on the Rights of the Child) as an engineering starting point. This is NOT verified legal compliance and NOT a substitute for review by qualified legal counsel before relying on it for any real compliance purpose, especially involving minors or vulnerable populations. Every rule's action is a conservative, generic engineering policy, not a legal conclusion. Fast-moving national or state law (e.g. any specific country or state statute) is deliberately NOT included here and must be sourced and reviewed separately by a human. Actions above Log (Warn/RequireConfirmation/Block) on this file are a deliberate, explicit human decision (not auto-populated, not unreviewed) — see method 21/29's decision_rules and CHECKLIST.md for the real discussion this went through. ADDENDUM (instruments added after live web research retrieved 2026-10-27/28): further Global rules citing ICCPR, ICESCR, ICERD, CEDAW, CAT, CRPD, the Genocide Convention, Geneva Conventions and Additional Protocols, Rome Statute, UNTOC and the Trafficking Protocol, the CRC Optional Protocols, UNCAC, the UN Convention against Cybercrime (adopted but, per the retrieved page, not yet in force), BWC, CWC, NPT, Arms Trade Treaty, UNSC resolution 1373 and sanctions regimes, UN Guiding Principles, UNDRIP, the 1951 Refugee Convention, ILO C182/C29/C105, the UNESCO AI Ethics Recommendation, GA resolution 78/265 and the Global Digital Compact, drawn from un.org, ohchr.org, treaties/legal.un.org, unodc.org, unesco.org, ilo.org, opcw.org, icrc.org, icc-cpi.int, unhcr.org and unoda.org. Many snippets were taken from search-result summaries where the full page was not fetched; article numbers are cited only where they appeared in retrieved text. Soft-law instruments (UNGPs, UNDRIP, UNESCO Recommendation, GA resolution, Global Digital Compact) are non-binding. All added rules are action Log only, with no non-English aliases (none were verified). Laws and treaty status change; re-verify. Not legal compliance advice.",
+  "requirements": [
+    {
+      "key": "global-privacy-of-personal-data",
+      "title": "Privacy of personal data in outbound content",
+      "version": 1,
+      "enforcement": "warn",
+      "text": "Content bound for a model, tool, agent or peer carries personal-data shapes (email, phone, IBAN, card number). The right to privacy is recognised at the international level; handle such content deliberately. Applies everywhere, including agents on their own terms. Engineering notice, not legal advice.",
+      "source": "UDHR Article 12; International Covenant on Civil and Political Rights (1966), Article 17",
+      "applies": {
+        "outbound": true,
+        "personal_data": true,
+        "actions": [
+          "outbound"
+        ]
+      }
+    }
+  ],
   "rules": [
     {
       "scope": "Global",

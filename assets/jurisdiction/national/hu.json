@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Hungarian national law, retrieved via live web search on 2026-10-27 (domains: naih.hu - the Hungarian data protection authority, njt.hu / njt.jog.gov.hu - the official Hungarian legal database, mnb.hu - the central bank, sherloc.unodc.org - UNODC, coe.int, hatecrime.osce.org, plus the secondary source cms.law where an official page was not returned). Rule snippets paraphrase what the search results reported; several English translations referenced are dated and the current consolidated Hungarian texts were not independently fetched, so section numbers, amendment dates and current wording must be re-verified on njt.hu. Covers Hungarian NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

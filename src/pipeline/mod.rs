@@ -252,6 +252,13 @@ impl PipelineRegistry {
                 crate::orchestrator::jurisdiction::policy::held_backoff(verdict.await_id.as_deref().unwrap_or(&verdict.reason)).await;
                 return Err(OzoneError::PipelineError(verdict.reason));
             }
+            // OPT-IN USAGE LIMIT for direct model-call dispatches (calls through the orchestrator adapter were counted there).
+            if matches!(pipeline_id, 9 | 16) && !crate::usage_limits::is_mcp_model(&json_in) {
+                if let crate::usage_limits::Verdict::Held(h) = crate::usage_limits::check_and_count(crate::usage_limits::Class::NonMcp, &crate::usage_limits::model_keys(&json_in)) {
+                    crate::orchestrator::jurisdiction::policy::held_backoff(&format!("usage:{}", h.rule)).await;
+                    return Err(OzoneError::PipelineError(h.message()));
+                }
+            }
         }
         // LOCK-SCOPE FIX (same class as the adapter fix, one level down):
         // the read guard used to be held across the ENTIRE pipeline

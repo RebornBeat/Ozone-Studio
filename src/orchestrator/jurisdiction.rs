@@ -21,6 +21,8 @@ use super::*;
 
 /// Per-instance jurisdiction POLICY surface (outbound gate, agreements, decision log, erasure) — see jurisdiction/policy.rs.
 pub(crate) mod policy;
+/// Per-jurisdiction requirements (declared in jurisdiction content files) — see jurisdiction/requirements.rs.
+pub(crate) mod requirements;
 
 /// Where a rule applies. Global = worldwide (e.g. a real U.N.-level rule, if
 /// one is ever loaded); National/Local are free-form region labels matched
@@ -134,6 +136,13 @@ pub struct JurisdictionContentFile {
     /// for older readers; it is only ever ADOPTED by an explicit operator action, never applied by loading or staging.
     #[serde(default)]
     pub policy: Option<serde_json::Value>,
+    /// Requirements this jurisdiction declares (`policy::Requirement` entries; read by `requirements.rs`, kept raw here so an older
+    /// reader of the same file is unaffected).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<serde_json::Value>,
+    /// Other jurisdictions this one builds on (e.g. a member state extends `eu`): their requirements apply too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<serde_json::Value>,
 }
 
 /// The minimal global rule set compiled into the binary, mirroring
@@ -473,6 +482,27 @@ impl PromptOrchestrator {
         // append-only decision row (hashes and rule vocabulary only, never the request text).
         let pol = policy::load_policy();
         let mut held_unknown: Option<String> = None;
+        // PER-JURISDICTION REQUIREMENTS at walk entry: the jurisdictions in play are those of the rules the gate itself loaded (same
+        // resolution), plus the instance region and what they extend. `block` scoped to `walk` stops the request; an unaccepted
+        // walk-scoped agreement/action HOLDS it; everything else is surfaced as a warning (outbound calls enforce their own).
+        let held_req: Option<String> = {
+            let labels: Vec<String> = rules
+                .iter()
+                .map(|r| match &r.scope {
+                    JurisdictionScope::Global => "global".to_string(),
+                    JurisdictionScope::National(n) | JurisdictionScope::Local(n) => n.to_lowercase(),
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let wr = requirements::walk_effects(&pol, region, &labels);
+            result.warnings.extend(wr.warnings);
+            if !wr.blocked.is_empty() {
+                result.blocked = true;
+                result.warnings.extend(wr.blocked);
+            }
+            wr.held
+        };
         if region.is_none() {
             let note = format!(
                 "No jurisdiction region is configured or detected — only Global rules applied (policy unknown_jurisdiction={})",
@@ -494,6 +524,8 @@ impl PromptOrchestrator {
                 "blocked"
             } else if !result.pending_reviews.is_empty() {
                 "held_review"
+            } else if held_req.is_some() {
+                "held_requirement"
             } else if held_unknown.is_some() {
                 "held_unknown_jurisdiction"
             } else if !result.warnings.is_empty() {
@@ -536,6 +568,18 @@ impl PromptOrchestrator {
 
         if blocked {
             return Err(jurisdiction_block_message(&result, "Request"));
+        }
+
+        if let Some(note) = held_req {
+            let _ = crate::orchestrator::awaiting::open(
+                &self.data_dir,
+                policy::KIND_AGREEMENT,
+                "walk-requirements",
+                state.task_id.map(|t| t.to_string()).as_deref(),
+                None,
+                &note,
+            );
+            return Err(format!("{} {}", policy::AWAITING_PREFIX, note));
         }
 
         if let Some(note) = held_unknown {

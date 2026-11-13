@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Bulgarian national law, retrieved via live web search on 2026-10-27 (domains: kzp.bg - Commission for Consumer Protection, fsc.bg - Financial Supervision Commission, coe.int, plus secondary sources linklaters.com, wolftheiss.com, bghelsinki.org and cms.law where the official State Gazette / lex.bg texts were not returned). Rule snippets paraphrase what the search results reported; the official State Gazette and lex.bg consolidated texts were not independently fetched, so article numbers, amendment dates and current wording must be re-verified there. Covers Bulgarian NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

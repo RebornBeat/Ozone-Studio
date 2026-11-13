@@ -172,7 +172,38 @@ fn write_response(stream: &mut TcpStream, json: &serde_json::Value) {
     let _ = stream.flush();
 }
 
-/// Minimal raw-TCP JSON POST (no deps) for host registration + heartbeat.
+/// Where this pipeline keeps its SCOPED credential (src/pipeline_creds.rs): `OZONE_PIPELINE_CRED_DIR`, else `$HOME/.ozone-pipelines`.
+/// The host returns the credential ONCE, at first registration; later heartbeats present it as `x-oz-pipeline`.
+fn cred_path(pipeline_id: u64) -> std::path::PathBuf {
+    let dir = std::env::var("OZONE_PIPELINE_CRED_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| {
+        format!("{}/.ozone-pipelines", std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+    });
+    std::path::Path::new(&dir).join(format!("pipeline-{pipeline_id}.cred"))
+}
+
+fn load_cred(pipeline_id: u64) -> Option<String> {
+    std::fs::read_to_string(cred_path(pipeline_id)).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+fn save_cred(pipeline_id: u64, token: &str) {
+    let p = cred_path(pipeline_id);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&p, format!("{token}\n")).is_err() {
+        eprintln!("ozone_serve: could not store the pipeline credential at {} — unregister and register again after fixing it", p.display());
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+/// Minimal raw-TCP JSON POST (no deps) for host registration + heartbeat. Credentials (strict host): the pipeline's own scoped credential
+/// (`x-oz-pipeline`) once it has one, else the host's internal token from `OZONE_INTERNAL_TOKEN` (`x-oz-internal`) for the FIRST
+/// registration. The credential in the response is stored (0600) and never printed.
 fn register_with_host(register_url: &str, pipeline_id: u64, name: &str, port: u16, roles: &[String]) {
     // Split host:port from path BEFORE connect — ToSocketAddrs rejects a
     // trailing path component.
@@ -192,16 +223,35 @@ fn register_with_host(register_url: &str, pipeline_id: u64, name: &str, port: u1
         "roles": roles,
     })
     .to_string();
+    let mut extra = String::new();
+    if let Some(c) = load_cred(pipeline_id) {
+        extra.push_str(&format!("x-oz-pipeline: {c}\r\n"));
+    } else if let Some(t) = std::env::var("OZONE_PIPELINE_TOKEN").ok().filter(|t| !t.is_empty()) {
+        // a custom pipeline the host spawned carries its own scoped token (never the broad internal token)
+        extra.push_str(&format!("x-oz-pipeline: {t}\r\n"));
+    } else if let Ok(t) = std::env::var("OZONE_INTERNAL_TOKEN") {
+        if !t.is_empty() {
+            extra.push_str(&format!("x-oz-internal: {t}\r\n"));
+        }
+    }
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         body
     );
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let _ = stream.write_all(request.as_bytes());
     let _ = stream.flush();
-    // Drain the response (best-effort; failures retried by heartbeat).
-    let mut buf = vec![0u8; 4096];
-    let _ = stream.read(&mut buf);
+    // Read the whole response (Connection: close); failures are retried by the heartbeat.
+    let mut resp = Vec::new();
+    let _ = stream.read_to_end(&mut resp);
+    if let Some(i) = find_subsequence(&resp, b"\r\n\r\n") {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&resp[i + 4..]) {
+            if let Some(tok) = v.get("credential").and_then(|c| c.as_str()) {
+                save_cred(pipeline_id, tok);
+            }
+        }
+    }
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {

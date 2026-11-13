@@ -803,7 +803,7 @@ impl PipelineExecutor {
             "Invoking builtin pipeline"
         );
 
-        self.invoke_pipeline(&pipeline_path, input, execution_id, task_id)
+        self.invoke_pipeline(&pipeline_path, input, execution_id, task_id, None)
             .await
     }
 
@@ -851,7 +851,7 @@ impl PipelineExecutor {
             "Invoking custom pipeline"
         );
 
-        self.invoke_pipeline(&pipeline_path, input, execution_id, task_id)
+        self.invoke_pipeline(&pipeline_path, input, execution_id, task_id, Some(blueprint.pipeline_id))
             .await
     }
 
@@ -862,6 +862,9 @@ impl PipelineExecutor {
         mut input: PipelineInput,
         execution_id: ExecutionID,
         task_id: Option<TaskID>,
+        // `Some(id)` = a CUSTOM (non-built-in) pipeline: it gets a per-pipeline SCOPED token (`OZONE_PIPELINE_TOKEN`, src/pipeline_creds.rs)
+        // instead of the host's broad internal token. `None` = a built-in pipeline shipped with the host.
+        scoped_pipeline_id: Option<u64>,
     ) -> OzoneResult<PipelineOutput> {
         // TRACE SPINE: capture the current trace NOW — task-locals do not
         // cross `spawn_blocking`, so everything the child needs from it is
@@ -988,8 +991,18 @@ impl PipelineExecutor {
         // are covered by the limiter (rate), not by the gate (concurrency).
         // Host-internal token so a spawned pipeline can call strict-session host
         // routes (e.g. the text modality's document tool call via /mcp/call).
-        if let Some(tok) = crate::grpc::internal_token() {
-            cmd.env("OZONE_INTERNAL_TOKEN", tok);
+        match scoped_pipeline_id {
+            // custom pipeline: scoped to the routes a pipeline legitimately calls, never the broad internal token
+            Some(id) => {
+                if let Some(tok) = crate::pipeline_creds::spawn_token(id) {
+                    cmd.env("OZONE_PIPELINE_TOKEN", tok);
+                }
+            }
+            None => {
+                if let Some(tok) = crate::grpc::internal_token() {
+                    cmd.env("OZONE_INTERNAL_TOKEN", tok);
+                }
+            }
         }
         if std::env::var_os("OZONE_LIMITER_DIR").is_none() {
             let data = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

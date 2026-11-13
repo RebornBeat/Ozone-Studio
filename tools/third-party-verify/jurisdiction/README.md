@@ -12,3 +12,6 @@ These scripts never accept a requirement and never approve a transfer on their o
 | `j5-phase2.mjs` | read-mostly | region visibility (G12), publish-kinds policy refusal (G5), review entry points in the decision log (G2) |
 
 Order: after the build gate and first deploy, run j1; then (with the operator present) accept the requirements in the UI; then j3, j2, j4. On the first boot of this build, outbound calls to third-country providers are HELD until the requirements are accepted — that is the policy default working, not a fault.
+
+## j8 — per-jurisdiction requirements (2026-11-13)
+`j8-requirements.mjs` (read-only): requirement rows carry `jurisdiction` + `enforcement`; GLOBAL always applies; decision rows for requirement actions name `<jurisdiction>:<key>`. It never accepts a requirement.

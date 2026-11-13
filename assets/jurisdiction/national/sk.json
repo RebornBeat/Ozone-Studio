@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Slovak national law, retrieved via live web search on 2026-10-27 (domains: static.slov-lex.sk - the official Slovak e-Collection of Laws, hatecrime.osce.org, genpro.gov.sk - Slovak Prosecutor General, plus secondary sources linklaters.com, najpravo.sk and lexmundi.com where an official text was not returned). Rule snippets paraphrase what the search results reported; the consolidated slov-lex texts were not independently fetched, so paragraph numbers, amendment dates and current wording must be re-verified on slov-lex.sk. Covers Slovak NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. Criminal Code section 359 was not confirmed and is deliberately not cited. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

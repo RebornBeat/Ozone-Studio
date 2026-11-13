@@ -192,6 +192,8 @@ pub async fn populate_jurisdiction_content_for_region(
         ),
         rules,
         policy: None,
+        requirements: None,
+        extends: None,
     };
 
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

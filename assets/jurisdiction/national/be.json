@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Belgian national law, retrieved via live web search on 2026-10-27 (domains: dataprotectionauthority.be, coe.int, senate.be, ccb.belgium.be, ctif-cfi.be, plus reputable secondary sources lexgo.be and legal500.com where an official page was not returned). Rule snippets paraphrase what the search results reported; the official Moniteur belge / ejustice texts were not independently fetched, so citations and dates must be re-verified against the consolidated official text. Covers Belgian NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

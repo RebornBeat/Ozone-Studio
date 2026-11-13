@@ -76,6 +76,8 @@ pub mod walk_feed;
 
 // Durable bookkeeping writes: one synchronous attempt, retried in order until they succeed (no skip) — see src/durable_write.rs.
 pub mod durable_write;
+pub mod usage_limits;
+pub mod pipeline_creds;
 
 /// Host-side link-path guard (hardening H4).
 pub mod link_guard;
@@ -1387,6 +1389,8 @@ impl OzoneRuntime {
                         None
                     }
                 };
+                // The per-jurisdiction requirements resolver (jurisdiction/requirements.rs) reads the same instance region the gates do.
+                crate::orchestrator::jurisdiction::requirements::set_instance_region(sg_region.clone());
                 // G9 (jurisdiction phase 2): the gates are installed SYNCHRONOUSLY here, before anything is served, from the compiled Global
                 // set (the unconditional layer) — never an uninstalled window. The loaded rules replace the snapshot as soon as the store can
                 // answer, and the snapshot is rebuilt on every rule / policy change (`jurisdiction::notify_rules_changed`), not only on the

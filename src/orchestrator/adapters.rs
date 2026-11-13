@@ -71,6 +71,14 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             crate::orchestrator::jurisdiction::policy::held_backoff(verdict.await_id.as_deref().unwrap_or(&verdict.reason)).await;
             return Err(verdict.reason);
         }
+        // OPT-IN USAGE LIMIT for model calls (non-MCP class; src/usage_limits.rs — none established by default). Counted AFTER the
+        // jurisdiction gate so a call held there is not counted; a reached limit HOLDS the call (never failed open, never moved).
+        if matches!(pipeline_id, 9 | 16) && !crate::usage_limits::is_mcp_model(&input) {
+            if let crate::usage_limits::Verdict::Held(h) = crate::usage_limits::check_and_count(crate::usage_limits::Class::NonMcp, &crate::usage_limits::model_keys(&input)) {
+                crate::orchestrator::jurisdiction::policy::held_backoff(&format!("usage:{}", h.rule)).await;
+                return Err(h.message());
+            }
+        }
 
         // "_execution_context", if present, carries the caller's real
         // ExecutionContext (user/device/workspace/project ids) — e.g. a step

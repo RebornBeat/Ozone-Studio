@@ -209,6 +209,18 @@ impl AuthSystem {
             [] => return Err(OzoneError::NotFound(format!("no key starting with {key_ref}"))),
             _ => return Err(OzoneError::AuthError("that prefix matches several keys; give more characters".into())),
         };
+        // The LAST approved operator key can neither be revoked nor demoted: nothing would be left to approve other keys (the internal-token
+        // route still can, but an operator should never have to rely on it). Approve another operator key first.
+        if let Some(e) = reg.get(&key) {
+            if e.status == "approved" && e.operator && (!approve || !operator) {
+                let others = reg.values().filter(|x| x.public_key_hex != key && x.status == "approved" && x.operator).count();
+                if others == 0 {
+                    return Err(OzoneError::AuthError(
+                        "this is the last approved operator key: approve another operator key first, then revoke or demote this one".into(),
+                    ));
+                }
+            }
+        }
         let before = reg.get(&key).cloned();
         if let Some(e) = reg.get_mut(&key) {
             e.status = if approve { "approved".into() } else { "revoked".into() };

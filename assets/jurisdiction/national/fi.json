@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Finnish national law, retrieved via live web search on 2026-10-27 (domains: finlex.fi / data.finlex.fi - the official Finnish legal database, korkeinoikeus.fi - the Supreme Court, traficom.fi, coe.int). Rule snippets paraphrase what the search results reported; the Finnish/Swedish consolidated texts (the only legally binding versions) were not independently fetched, so section numbers, amendment dates and current wording must be re-verified on Finlex. Covers Finnish NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. The Lotteries Act reform (ending the Veikkaus online monopoly, licensing from 2027) is deliberately omitted because only news coverage of the reform bill, not the enacted statute, was retrieved. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {

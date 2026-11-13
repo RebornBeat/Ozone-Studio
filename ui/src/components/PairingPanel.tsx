@@ -277,6 +277,15 @@ export const PairingPanel: React.FC = () => {
         The first key a strict host ever sees becomes the operator key — check that it is yours.
       </p>
       {keyNote && <div className="oempty">{keyNote}</div>}
+      {keys
+        .filter((k) => k.status === "approved" && (k.origin ?? "").startsWith("trust-on-first-use") && k.decided_by === "host")
+        .map((k) => (
+          <div key={`tofu-${k.public_key_hex}`} role="alert" style={{ border: "1px solid #a35a2a", borderRadius: 8, padding: "8px 10px", margin: "0 0 10px", background: "#1b1410" }}>
+            <strong>Check this key is yours.</strong> This host had no approved key, so the first key that signed in ({k.public_key_hex.slice(0, 16)}…)
+            was let in as the operator key without asking. If it is not yours, revoke it and set <span className="omono">OZONE_APPROVED_KEYS</span> to your own key.{" "}
+            <button className="obtn" onClick={() => decideKey(k, true, true)}>This is my key</button>
+          </div>
+        ))}
       {keys.length === 0 && !keyNote ? (
         <div className="oempty">No device keys recorded yet.</div>
       ) : (
@@ -296,6 +305,9 @@ export const PairingPanel: React.FC = () => {
                 <td>
                   {k.status !== "approved" && (
                     <button className="obtn" onClick={() => decideKey(k, true)}>Approve</button>
+                  )}{" "}
+                  {k.status !== "approved" && (
+                    <button className="obtn" onClick={() => decideKey(k, true, true)}>Approve as operator</button>
                   )}{" "}
                   {k.status !== "revoked" && (
                     <button className="obtn" onClick={() => decideKey(k, false)}>Revoke</button>

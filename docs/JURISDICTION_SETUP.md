@@ -179,3 +179,19 @@ recorded in `jurisdiction_decisions.jsonl`; instance-region agreements and third
 `agent_own_terms_on_personal_data` (`allow_logged` default | `await_operator` | `block`) tightens all such agents; a `providers` row with
 another region tightens one. Host-managed CLI agents (`cli:*`) and any unlisted `agent:<name>` are NOT own-terms.
 
+
+
+## Per-jurisdiction requirements (2026-11-13)
+Each jurisdiction may REQUIRE something. A content file (`global.json`, `national/<code>.json`, `local/<code>.json`) can declare `requirements[]` and `extends` (e.g. a member state extends `eu`):
+```json
+{ "requirements": [ { "key": "eu-dpia-before-personal-data-outbound", "title": "...", "text": "...", "source": "...", "version": 1,
+    "enforcement": "action",            // agreement | action | block | warn
+    "applies": { "outbound": true, "personal_data": true, "regions": [], "actions": ["outbound"] } } ],
+  "extends": ["eu"] }
+```
+Effective set for a call or a walk = the instance policy's requirements ∪ those of every applicable jurisdiction (global always, including for agents on their own terms; the instance region and its national prefix; whatever they `extends`; and, at walk entry, the scopes of the rules the gate itself loaded), de-duplicated by `key`, strictest enforcement winning (block > agreement > action > warn).
+- `agreement`: unaccepted = the outbound call (or, with `applies.actions` containing `walk`, the walk) is HELD; accepted per (key, version, text) in the Jurisdiction panel.
+- `action`: same hold, but you "Mark done" (a DPIA considered, records kept).
+- `block`: denied; acceptance cannot lift it (with `walk` in `actions` the walk itself stops).
+- `warn`: logged once per (jurisdiction, key, version) and shown as a warning; never holds.
+A content file whose requirements cannot be read FAILS CLOSED (synthetic `<label>:requirements_unreadable` agreement). Decision-log rows name `<jurisdiction>:<key>`. Shipped examples (EU DPIA = action, EU records = warn, GLOBAL privacy notice = warn) are engineering acknowledgements drafted from docs/evidence/jurisdiction-deepening/SOURCES.md — NOT legal advice; counsel must review before reliance. The UI groups requirements by jurisdiction; the setup wizard shows those applicable to the chosen region.

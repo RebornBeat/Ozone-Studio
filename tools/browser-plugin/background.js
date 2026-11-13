@@ -89,13 +89,26 @@ async function ensureSession() {
   return null;
 }
 
+// Per-pipeline SCOPED credential (src/pipeline_creds.rs): the host returns it ONCE at first registration; stored in chrome.storage.local
+// (never sync) and presented as `x-oz-pipeline` on later /pipelines/register heartbeats, which then need no session.
+const PIPELINE_CRED_KEY = "ozonePipelineCred";
+async function storedPipelineCred() {
+  const o = await chrome.storage.local.get(PIPELINE_CRED_KEY);
+  return o[PIPELINE_CRED_KEY] || "";
+}
+
 async function apiPost(path, body) {
   const cfg = await getConfig();
+  const pipelineCred = path.startsWith("/pipelines/register") ? await storedPipelineCred() : "";
   const call = async (token) => fetch(`${cfg.ozoneUrl}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(pipelineCred ? { "x-oz-pipeline": pipelineCred } : {}) },
     body: JSON.stringify(body),
   });
+  // A heartbeat that already has its scoped pipeline credential needs no session at all.
+  if (pipelineCred) {
+    try { const r0 = await call(null); if (r0.ok) return r0.json(); } catch (_) { /* fall through to the session path */ }
+  }
   let token = await ensureSession();
   let resp = await call(token);
   if (resp.status === 401) {
@@ -111,11 +124,14 @@ async function apiPost(path, body) {
 async function register() {
   const cfg = await getConfig();
   if (!cfg.enabled) return;
-  await apiPost("/pipelines/register", {
+  const reg = await apiPost("/pipelines/register", {
     pipeline_id: 9001, // observer-agent range (host treats as custom)
     name: cfg.agentName,
     execute_url: `${cfg.ozoneUrl}/noop`, // observer has no execute endpoint
   });
+  if (reg && typeof reg.credential === "string" && reg.credential) {
+    await chrome.storage.local.set({ [PIPELINE_CRED_KEY]: reg.credential });
+  }
   await pushActivity("agent", `${cfg.agentName} registered (id 9001)`);
 }
 

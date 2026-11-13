@@ -13,6 +13,7 @@
  * live is low-value and higher-risk (e.g. changing the bound gRPC port).
  */
 import React, { useEffect, useState } from "react";
+import UsageLimitsPanel from "./UsageLimitsPanel";
 
 type Section = "model" | "voice" | "consciousness" | "network" | "algorithms" | "advanced";
 
@@ -1120,6 +1121,7 @@ export const SettingsPanel: React.FC = () => {
 
         {section === "advanced" && (
           <div className="ocards">
+            <UsageLimitsPanel />
             <div className="ocard">
               <h4>⚙️ System info (read-only)</h4>
               <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: "0 0 10px" }}>

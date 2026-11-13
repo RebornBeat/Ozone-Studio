@@ -575,6 +575,24 @@ impl McpRegistry {
         // name, so it is accounting by convention, not an authenticated quota
         // (a caller can rotate names). Validated identity travels separately
         // in `identity` and is forwarded to the tool in the envelope.
+        // OPT-IN USAGE LIMIT (src/usage_limits.rs): NONE is established by default (empty config = unlimited, nothing counted). When the
+        // operator has named a limit for this tool / tool prefix / server / agent and it is reached, the call is HELD (AWAITING_OPERATOR with
+        // the window and reset time, durable awaiting item) — never failed open, never dropped, never moved elsewhere.
+        {
+            let mut keys = vec![call.tool.clone(), format!("agent:{}", call.agent)];
+            if let Some(t) = self.get(&call.tool).await {
+                keys.push(format!("server:{}", t.endpoint));
+            }
+            if let crate::usage_limits::Verdict::Held(h) = crate::usage_limits::check_and_count(crate::usage_limits::Class::Mcp, &keys) {
+                crate::orchestrator::jurisdiction::policy::held_backoff(&format!("usage:{}", h.rule)).await;
+                return McpResult {
+                    success: false,
+                    output: None,
+                    error: Some(h.message()),
+                    usage: serde_json::json!({ "agent": call.agent, "tool": call.tool, "allowed": false, "gate": "usage_limit", "limit": h }),
+                };
+            }
+        }
         let total_today = usage.record(&call.agent, &call.tool).await;
         // Role authorization trust (2026-11-01): the ledger and the tool
         // envelope both say whether `agent` is BACKED by a validated session

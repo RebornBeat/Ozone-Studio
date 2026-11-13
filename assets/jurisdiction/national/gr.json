@@ -1,4 +1,5 @@
 {
+  "extends": ["eu"],
   "disclaimer": "Drafted from Greek national law, retrieved via live web search on 2026-10-27 (domains: dpa.gr - the Hellenic Data Protection Authority, coe.int, hatecrime.osce.org - OSCE/ODIHR, plus secondary sources wipo.int, ey.com, cms.law where an official gazette (FEK) page was not returned). Rule snippets paraphrase what the search results reported; the Greek Government Gazette texts were not independently fetched, so article numbers, amendment dates and current wording must be re-verified in the FEK / official codifications. Covers Greek NATIONAL law only; EU-wide regulations (GDPR, DSA, AI Act etc.) are in eu.json. Items whose number or status could not be confirmed (e.g. a claimed Law 5002/2022 on gambling and a claimed Law 4960/2022) are deliberately omitted. This is an engineering starting point, NOT verified legal compliance and NOT a substitute for review by qualified counsel. Every rule's action is Log only; elevation is an operator policy decision. Laws change - re-verify before relying on any entry.",
   "rules": [
     {
