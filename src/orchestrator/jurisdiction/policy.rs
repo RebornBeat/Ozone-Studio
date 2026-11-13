@@ -90,7 +90,10 @@ fn t() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProviderRule {
-    /// Substring of the model endpoint (host) this rule classifies.
+    /// The destination this row classifies: a HOST (or host suffix, `openai.com` also covers `api.openai.com`; with a port or a path prefix when
+    /// the row has one), or a one-identity label (`agent:<name>`, `cli:<name>`, `mcp:<tool>`, matched exactly). Matching is on the endpoint's
+    /// HOST, never on text elsewhere in the URL (see `row_matches`); a partial-host row such as `openai` no longer matches (fail-closed: such a
+    /// destination takes `default_region_unlisted_endpoint`).
     pub endpoint_contains: String,
     /// Region label: `local`, `eea`, `third_country_verified`, `third_country_unverified` — or any label the operator defines.
     pub region: String,
@@ -505,7 +508,10 @@ pub fn unaccepted_requirements(policy: &JurisdictionPolicy) -> Vec<String> {
     agreement_status(policy)
         .into_iter()
         .filter(|v| v["jurisdiction"].as_str().map_or(true, |j| j.is_empty()))
-        .filter(|v| matches!(v["enforcement"].as_str(), Some("agreement") | None))
+        // Every enforcement except `warn` holds at the instance level: `agreement` / `action` until accepted / marked done, `block` always
+        // (acceptance cannot lift it: `record_agreement` refuses), and an unknown label is treated strictly (same as `requirements::rank`).
+        // The earlier filter kept only `agreement`, so an instance row saved with `action` or `block` was enforced nowhere.
+        .filter(|v| !matches!(v["enforcement"].as_str(), Some("warn")))
         .filter(|v| !v["accepted_current"].as_bool().unwrap_or(false))
         .filter_map(|v| v["key"].as_str().map(str::to_string))
         .collect()
@@ -630,6 +636,54 @@ pub struct OutboundVerdict {
     pub await_id: Option<String>,
 }
 
+/// Does the provider row `row` classify the destination `endpoint` (both lower-cased)?
+///
+/// The earlier rule was a plain substring (`endpoint.contains(row)`), which let a destination that merely MENTIONS a local row ride its
+/// classification: `https://evil.example/v1?u=localhost`, `http://localhost.evil.com`, `http://localhost@evil.com` all contain `localhost` and
+/// classified `local`. Now:
+///   * a row naming one identity (`agent:`, `cli:`, `mcp:`) matches that identity EXACTLY (`agent:claude-code-evil` is not `agent:claude-code`);
+///   * a plain URL is matched on its HOST only (userinfo, path and query are never consulted): the host equals the row or is a subdomain of it
+///     (a row with a port, e.g. `localhost:11434`, is compared with host:port; a row with a path part must be a prefix of host+path);
+///   * anything else (a free-form label such as a `tool_egress` destination, or a scheme-less endpoint) keeps the containment match.
+fn row_matches(endpoint: &str, row: &str) -> bool {
+    if row.is_empty() {
+        return false;
+    }
+    if row.starts_with("agent:") || row.starts_with("cli:") || row.starts_with("mcp:") {
+        return endpoint == row;
+    }
+    if let Some((_, rest)) = endpoint.split_once("://") {
+        if !rest.contains("://") && !endpoint.chars().any(|c| c.is_whitespace()) {
+            let auth_end = rest.find(|c: char| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
+            let (authority, tail) = rest.split_at(auth_end);
+            let hostport = authority.rsplit('@').next().unwrap_or(authority);
+            if row.contains('/') {
+                let path = tail.split(|c: char| c == '?' || c == '#').next().unwrap_or("");
+                return format!("{hostport}{path}").starts_with(row);
+            }
+            if row.contains(':') {
+                return hostport == row || hostport.ends_with(&format!(".{row}"));
+            }
+            let host = if let Some(stripped) = hostport.strip_prefix('[') {
+                stripped.split(']').next().unwrap_or("")
+            } else {
+                hostport.split(':').next().unwrap_or(hostport)
+            };
+            return host == row || host.ends_with(&format!(".{row}"));
+        }
+    }
+    endpoint.contains(row)
+}
+
+/// The first `providers` row that classifies `endpoint_lower` (rows in operator order).
+fn provider_region(policy: &JurisdictionPolicy, endpoint_lower: &str) -> Option<String> {
+    policy
+        .providers
+        .iter()
+        .find(|p| row_matches(endpoint_lower, &p.endpoint_contains.to_lowercase()))
+        .map(|p| p.region.clone())
+}
+
 /// Classify a model endpoint into a policy region. `None` endpoint = the instance's configured default (env `OZONE_API_ENDPOINT`);
 /// no endpoint anywhere and a `local`/`bitnet`/`llama` model type = `local`. An endpoint no provider rule matches takes the policy's
 /// `default_region_unlisted_endpoint` (never silently "allowed").
@@ -651,14 +705,7 @@ pub fn classify_destination(policy: &JurisdictionPolicy, input: &serde_json::Val
     match endpoint {
         Some(ep) => {
             let lower = ep.to_lowercase();
-            policy
-                .providers
-                .iter()
-                .find(|p| {
-                    !p.endpoint_contains.is_empty()
-                        && lower.contains(&p.endpoint_contains.to_lowercase())
-                })
-                .map(|p| p.region.clone())
+            provider_region(policy, &lower)
                 .unwrap_or_else(|| {
                     if lower.starts_with("mcp:") {
                         REGION_MCP_HOP.to_string()
@@ -892,11 +939,7 @@ pub async fn check_outbound_to_agent(
 ) -> OutboundVerdict {
     let policy = load_policy();
     let lower = agent_endpoint.to_lowercase();
-    let region = policy
-        .providers
-        .iter()
-        .find(|p| !p.endpoint_contains.is_empty() && lower.contains(&p.endpoint_contains.to_lowercase()))
-        .map(|p| p.region.clone())
+    let region = provider_region(&policy, &lower)
         .unwrap_or_else(|| {
             if OWN_TERMS_AGENTS.iter().any(|a| lower == *a) {
                 REGION_AGENT_OWN_TERMS.to_string()
@@ -1079,11 +1122,7 @@ async fn check_outbound_inner(
             Egress::Endpoint { dest, forced_kind: fk } => {
                 forced_kind = fk;
                 let lower = dest.to_lowercase();
-                policy
-                    .providers
-                    .iter()
-                    .find(|p| !p.endpoint_contains.is_empty() && lower.contains(&p.endpoint_contains.to_lowercase()))
-                    .map(|p| p.region.clone())
+                provider_region(&policy, &lower)
                     .unwrap_or_else(|| {
                         if policy.default_region_unlisted_endpoint.is_empty() {
                             "third_country_unverified".to_string()
@@ -1842,6 +1881,26 @@ mod tests {
         for prefix in ["web_search", "geo_", "gcal_", "zoom_", "farm_"] {
             assert!(rows.iter().any(|r| r.tool_prefix == prefix), "missing tool_egress row for {prefix}");
         }
+    }
+
+    #[test]
+    fn provider_rows_match_the_host_not_a_mention() {
+        assert!(row_matches("http://localhost:8080/v1", "localhost"));
+        assert!(row_matches("https://api.openai.com/v1/chat", "api.openai.com"));
+        assert!(row_matches("https://eu.api.openai.com", "api.openai.com"));
+        // a destination that only MENTIONS a local row is not local
+        assert!(!row_matches("https://evil.example/v1?u=localhost", "localhost"));
+        assert!(!row_matches("http://localhost.evil.com/", "localhost"));
+        assert!(!row_matches("http://localhost@evil.com/", "localhost"));
+        assert!(!row_matches("http://127.0.0.1.evil.com", "127.0.0.1"));
+        assert!(row_matches("http://127.0.0.1:50051/x", "127.0.0.1"));
+        assert!(row_matches("http://localhost:11434", "localhost:11434"));
+        // one-identity labels are exact
+        assert!(row_matches("agent:claude-code", "agent:claude-code"));
+        assert!(!row_matches("agent:claude-code-evil", "agent:claude-code"));
+        assert!(row_matches("cli:codex", "cli:codex"));
+        // free-form labels keep containment
+        assert!(row_matches("https://nominatim.openstreetmap.org + https://overpass-api.de", "overpass-api.de"));
     }
 
     #[test]

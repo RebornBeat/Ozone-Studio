@@ -236,7 +236,7 @@ pub fn sanitize_marketplace_message(data: &[u8]) -> Result<serde_json::Value, St
             if !is_hex16(hash) {
                 return Err("an error reply needs a 16-digit hex body hash".to_string());
             }
-            let reason: String = v["reason"].as_str().unwrap_or("the peer could not serve it").chars().filter(|c| !c.is_control()).take(300).collect();
+            let reason: String = v["reason"].as_str().unwrap_or("the peer could not serve it").chars().filter(|c| !c.is_control()).collect();
             Ok(json!({"kind": kind, "item_type": clean_item_type(&v["item_type"])?, "name": clean_name(&v["name"])?, "body_hash": hash, "reason": reason}))
         }
     }

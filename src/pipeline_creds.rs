@@ -52,6 +52,15 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Constant-time string equality for credential material (no early exit on the first differing byte).
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 fn hash(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
 }
@@ -141,7 +150,7 @@ pub fn owner_of(token: &str) -> Option<u64> {
         let (id_s, mac_s) = rest.split_once('_')?;
         let id: u64 = id_s.parse().ok()?;
         let key = crate::grpc::internal_token()?;
-        return (spawn_mac(&key, id) == mac_s).then_some(id);
+        return ct_eq(&spawn_mac(&key, id), mac_s).then_some(id);
     }
     if !token.starts_with("ozp_") {
         return None;
@@ -152,7 +161,7 @@ pub fn owner_of(token: &str) -> Option<u64> {
         return None;
     }
     let h = hash(token);
-    r.entries.iter().find(|e| !e.revoked && e.token_hash == h).map(|e| e.pipeline_id)
+    r.entries.iter().find(|e| !e.revoked && ct_eq(&e.token_hash, &h)).map(|e| e.pipeline_id)
 }
 
 /// Is `token` a valid pipeline credential for a call to `route_path`? (Route scope only; the register handler also checks the id.)
