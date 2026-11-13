@@ -28,6 +28,8 @@ import { useConsciousnessToggles } from '../hooks/useConsciousnessToggles';
 import { useChatSession } from '../hooks/useChatSession';
 import { hostGet } from '../ozoneClient';
 import { loadILoopStatus } from '../data/iLoopReflections';
+import { EngineIconButton } from './EngineIconButton';
+import { openEngineOnLoop, openEngineOnMetaRuns } from '../engineNav';
 import { getGraphEventClient, GraphEventFrame } from '../graphEventClient';
 
 interface MetaPortionProps {
@@ -649,6 +651,17 @@ export function MetaPortion({ width }: MetaPortionProps) {
               <option key={w.id} value={`ws:${w.id}`}>📁 {w.name}</option>
             ))}
           </select>
+          {/* Engine shortcut: opens the engine section beside this pane with the call-graph layer on and the selector on the run(s) started
+              from the prompt below — the ongoing/latest one, or Global when several are in flight. This pane is never replaced. */}
+          <EngineIconButton
+            label="Open the engine: call graphs for the run(s) started from this prompt"
+            onOpen={() => {
+              const withTask = transcript.filter((e: TranscriptEntry) => e.role === 'assistant' && typeof e.taskId === 'number');
+              const ongoing = withTask.filter((e: TranscriptEntry) => e.content.startsWith('⏳')).map((e: TranscriptEntry) => e.taskId as number);
+              const ids = currentTaskId ? [currentTaskId, ...ongoing] : ongoing.length > 0 ? ongoing : withTask.length > 0 ? [withTask[withTask.length - 1].taskId as number] : [];
+              openEngineOnMetaRuns(ids);
+            }}
+          />
         </div>
 
         {/* Emotion Display — the consciousness-disabled overlay is scoped to
@@ -838,6 +851,7 @@ export function MetaPortion({ width }: MetaPortionProps) {
               <span className="iloop-stats">
                 {iLoopState.insightsGenerated} insights
               </span>
+              <EngineIconButton label="Open the engine on the I-Loop's call graph (loops plane, i_loop only)" onOpen={() => openEngineOnLoop('i_loop')} size={12} />
             </div>
             <div className="iloop-reflection">
               <span className="reflection-label">Current reflection:</span>

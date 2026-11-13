@@ -258,6 +258,8 @@ export interface CGLit {
   /** per node: number of finished calls / stage events attributed to it (0 = nothing observed; NOT a verdict) */
   runs: Float64Array;
   failed: Float64Array;
+  /** per node: number of calls IN FLIGHT right now (a start marker with no finished row yet; interrupted ones excluded) */
+  running: Float64Array;
   /** per node: ts_ms of its newest attributed event (0 = none) */
   lastTs: Float64Array;
   /** stage events that no stage node of the walk graph matches by name — reported, never dropped */
@@ -279,6 +281,7 @@ export function computeLit(scene: CGScene, events: CallGraphRunEvent[]): CGLit {
   const n = scene.nodes.length;
   const runs = new Float64Array(n);
   const failed = new Float64Array(n);
+  const running = new Float64Array(n);
   const lastTs = new Float64Array(n);
   const unmappedStages: string[] = [];
   let unmappedCalls = 0;
@@ -293,7 +296,19 @@ export function computeLit(scene: CGScene, events: CallGraphRunEvent[]): CGLit {
   const padNode = new Map<number, number>();
   for (const x of scene.nodes) if (x.pipelineId !== null) padNode.set(x.pipelineId, x.index);
 
+  // A running marker is replaced by its finished call (same span_id): only unfinished, non-interrupted starts count as in flight.
+  const finishedSpans = new Set<string>();
+  for (const ev of events) if (ev.kind === "call" && ev.span_id) finishedSpans.add(ev.span_id);
+
   for (const ev of events) {
+    if (ev.kind === "call_running") {
+      if (!ev.running || ev.interrupted || (ev.span_id && finishedSpans.has(ev.span_id))) continue;
+      const si = ev.call_site && siteByLabel.has(ev.call_site) ? (siteByLabel.get(ev.call_site) as number) : null;
+      const pi = ev.pipeline_id !== null && padNode.has(ev.pipeline_id) ? (padNode.get(ev.pipeline_id) as number) : null;
+      if (si !== null) running[si] += 1;
+      if (pi !== null) running[pi] += 1;
+      continue;
+    }
     if (ev.kind === "stage") {
       const hit = stageNodes.find((s) => ev.stage_name !== null && stageMatches(ev.stage_name, s.label));
       if (hit) bump(hit.index, ev.ts_ms, ev.success === false);
@@ -326,7 +341,13 @@ export function computeLit(scene: CGScene, events: CallGraphRunEvent[]): CGLit {
   };
   pushUp(["calls_model", "calls_vote"]); // function / loop ← its call sites
   pushUp(["reaches"]); // stage ← the functions it reaches
-  return { runs, failed, lastTs, unmappedStages, unmappedCalls };
+  // In-flight is derived upward the same way (a function is running while one of its call sites is; a stage while one of its functions is).
+  const pushUpRunning = (kinds: string[]) => {
+    for (const e of scene.edges) if (kinds.includes(e.kind) && running[e.b] > 0) running[e.a] = Math.max(running[e.a], 1);
+  };
+  pushUpRunning(["calls_model", "calls_vote"]);
+  pushUpRunning(["reaches"]);
+  return { runs, failed, running, lastTs, unmappedStages, unmappedCalls };
 }
 
 /** The traversal of a run through the call-graph scene: the nodes its events attribute to, in time order, consecutive repeats collapsed. */
@@ -341,6 +362,7 @@ export function traversalPath(scene: CGScene, events: CallGraphRunEvent[]): numb
     if (i !== undefined && path[path.length - 1] !== i) path.push(i);
   };
   for (const ev of [...events].sort((a, b) => a.ts_ms - b.ts_ms)) {
+    if (ev.kind === "call_running") continue; // the finished call of the same span carries the traversal
     if (ev.kind === "stage") {
       push(stageNodes.find((s) => ev.stage_name !== null && stageMatches(ev.stage_name, s.label))?.index);
     } else {

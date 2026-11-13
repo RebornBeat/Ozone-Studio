@@ -794,7 +794,10 @@ export type CallGraphRunEvent =
       span_id: string | null;
       parent_span: string | null;
       error: string | null;
-    };
+    }
+  // A call that STARTED and has no finished row yet (GET /callgraph/events, from capture/call_starts.jsonl). `interrupted` = the process that
+  // started it is gone, so it can never finish. Replaced by the finished `call` row with the same `span_id` when that arrives.
+  | { kind: "call_running"; ts_ms: number; call_site: string | null; pipeline_id: number | null; span_id: string | null; parent_span: string | null; running: boolean; interrupted: boolean };
 export interface CallGraphEventsResponse { success: boolean; trace_id: string | null; events: CallGraphRunEvent[]; next: number; note?: string }
 
 export function fetchCallGraphRuns(sinceMs?: number): Promise<CallGraphRunsResponse> {
@@ -804,6 +807,41 @@ export function fetchCallGraphRuns(sinceMs?: number): Promise<CallGraphRunsRespo
 export function fetchCallGraphEvents(by: { taskId?: number; traceId?: string }, afterMs = 0): Promise<CallGraphEventsResponse> {
   const id = by.traceId ? `trace_id=${encodeURIComponent(by.traceId)}` : by.taskId !== undefined ? `task_id=${by.taskId}` : "";
   return hostGet<CallGraphEventsResponse>(`/callgraph/events?${id}${id ? "&" : ""}after_ms=${Math.floor(afterMs)}`);
+}
+
+// ── META (background loop) calls (GET /callgraph/meta) — the loops plane of the engine view ────────────────────────────────────────────────
+// Finished model calls of the background loops (amt_loop, assistant, i_loop, keyword_settle, meta_loop), each tagged with its loop, after a cursor.
+export interface CallGraphMetaEvent {
+  kind: "call";
+  ts_ms: number;
+  started_ms: number;
+  call_site: string;
+  loop: string;
+  pipeline_id: number | null;
+  span_kind: string | null;
+  success: boolean | null;
+  latency_ms: number | null;
+  span_id: string | null;
+  parent_span: string | null;
+  error: string | null;
+  trace_id: string | null;
+}
+/** A META call still in flight (START marker without a finished row); `interrupted` when the process that started it is gone. */
+export interface CallGraphMetaRunning {
+  kind: "call_running";
+  ts_ms: number;
+  call_site: string;
+  loop: string | null;
+  pipeline_id: number | null;
+  span_id: string | null;
+  parent_span: string | null;
+  running: boolean;
+  interrupted: boolean;
+}
+export type CallGraphMetaFeedEvent = CallGraphMetaEvent | CallGraphMetaRunning;
+export interface CallGraphMetaResponse { success: boolean; loops: string[]; events: CallGraphMetaFeedEvent[]; next: number }
+export function fetchCallGraphMeta(afterMs = 0): Promise<CallGraphMetaResponse> {
+  return hostGet<CallGraphMetaResponse>(`/callgraph/meta?after_ms=${Math.floor(afterMs)}`);
 }
 
 // ── Graphs the host created by itself for linked files (GET /callgraph/files) ───────────────────────────
@@ -907,6 +945,11 @@ export function fetchMethodologyRefinement(): Promise<MethodologyRefinementRespo
 export interface JurisdictionRequirementStatus {
   key: string; title: string; text: string; source: string; version: number;
   accepted_current: boolean; accepted_version: number | null; stale: boolean; by: string | null; at: number | null;
+  /** Which jurisdiction DECLARED this requirement ("" = this instance's own policy). */
+  jurisdiction?: string;
+  /** agreement (accept) | action (mark done) | block (cannot be lifted) | warn (notice, logged once). */
+  enforcement?: "agreement" | "action" | "block" | "warn" | string;
+  applies?: { outbound?: boolean | null; personal_data?: boolean | null; regions?: string[]; actions?: string[] };
 }
 export interface JurisdictionPolicy {
   disclaimer?: string; version: number; updated_at: number; updated_by: string; origin: string;
@@ -930,6 +973,10 @@ export interface JurisdictionHold { await_id: string; kind: string; status: stri
 export interface JurisdictionPolicyResponse {
   success: boolean; fingerprint: string; policy: JurisdictionPolicy;
   agreements: JurisdictionRequirementStatus[]; unaccepted: string[]; holds: JurisdictionHold[];
+  /** Every effective requirement still awaiting the operator (any jurisdiction; agreement or action). */
+  unaccepted_all?: string[];
+  /** Jurisdictions whose requirements apply to this instance (global, its region, what those extend). */
+  applicable_jurisdictions?: string[];
   /** G12: the region this instance knows (configured or hardware-detected); null/empty = unknown, only Global rules apply. */
   instance_region?: string | null; region_known?: boolean; jurisdiction_enabled?: boolean;
 }
@@ -950,6 +997,23 @@ export interface ErasurePlanResponse {
   };
 }
 
+/** Opt-in usage limits (none established by default). A reached limit HOLDS the call (AWAITING_OPERATOR) until the window rolls. */
+export interface UsageLimit { per_hour?: number | null; per_day?: number | null }
+export interface UsageClassLimits { default?: UsageLimit | null; keys: Record<string, UsageLimit> }
+export interface UsageLimitsConfig { version?: number; updated_at?: number; updated_by?: string; mcp: UsageClassLimits; non_mcp: UsageClassLimits }
+export interface UsageLimitsState {
+  success: boolean; error?: string;
+  state: {
+    limits: UsageLimitsConfig; any_established: boolean;
+    rules: { class: "mcp" | "non_mcp"; rule: string; per_hour: number | null; per_day: number | null; used_hour: number; used_day: number; held: boolean }[];
+  };
+}
+export function fetchUsageLimits(): Promise<UsageLimitsState> {
+  return hostGet<UsageLimitsState>("/usage/limits");
+}
+export function saveUsageLimits(limits: UsageLimitsConfig, by = "operator") {
+  return hostPost<{ success: boolean; error?: string }>("/usage/limits", { limits, by });
+}
 export function fetchJurisdictionPolicy(): Promise<JurisdictionPolicyResponse> {
   return hostGet<JurisdictionPolicyResponse>("/jurisdiction/policy");
 }
@@ -977,6 +1041,14 @@ export function adoptStagedJurisdictionPolicy(path: string, by = "operator") {
 }
 export function exportJurisdictionPolicy() {
   return hostGet<{ success: boolean; content: unknown }>("/jurisdiction/policy/export");
+}
+export interface JurisdictionMergeDiff {
+  preview: boolean; changed: boolean; from_version: number; to_version?: number; note?: string;
+  added: { providers: { endpoint_contains: string; region: string; note?: string }[]; tool_egress: { tool_prefix: string; destination: string; note?: string }[]; requirements: { key: string; title: string; version: number }[] };
+}
+/** EXPLICIT operator action: add the shipped default providers / tool_egress / requirements rows a saved policy predates. `preview` (default) writes nothing. */
+export function mergeJurisdictionDefaults(preview = true, by = "operator") {
+  return hostPost<{ success: boolean; error?: string; merge?: JurisdictionMergeDiff }>("/jurisdiction/policy/merge_defaults", { preview, by });
 }
 
 // ── Native history store (src/history; routes /history/*) ────────────────────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@
  */
 import React, { useMemo, useState } from "react";
 import { reachable, KIND_LABEL, type CGLit, type CGScene } from "./callGraphLayout";
-import type { CallGraphRun, CallGraphRunEvent } from "../ozoneClient";
+import type { CallGraphMetaFeedEvent, CallGraphRun, CallGraphRunEvent } from "../ozoneClient";
 
 export const CallGraphInspector: React.FC<{
   scene: CGScene;
@@ -20,10 +20,17 @@ export const CallGraphInspector: React.FC<{
   onSelect: (i: number | null) => void;
   onBack: () => void;
   onPad?: (modality: string) => void;
-}> = ({ scene, lit, events, watched, selected, trail, onSelect, onBack, onPad }) => {
+  /** META (background-loop) calls and the per-loop filter chips (null filter = every loop) */
+  metaEvents?: CallGraphMetaFeedEvent[];
+  loopFilter?: string | null;
+  onLoopFilter?: (loop: string | null) => void;
+}> = ({ scene, lit, events, watched, selected, trail, onSelect, onBack, onPad, metaEvents = [], loopFilter = null, onLoopFilter }) => {
   const [copied, setCopied] = useState(false);
   // the event list is rendered in chunks (newest first window) so a long run never builds a huge DOM; every event stays reachable
   const [shown, setShown] = useState(200);
+  const [metaShown, setMetaShown] = useState(200);
+  const loopNodes = useMemo(() => scene.nodes.filter((n) => n.graphKey === "loops" && n.kind === "loop"), [scene]);
+  const visibleMeta = useMemo(() => (loopFilter ? metaEvents.filter((e) => e.loop === loopFilter) : metaEvents), [metaEvents, loopFilter]);
   const node = selected !== null ? scene.nodes[selected] : null;
   const counts = useMemo(
     () => (selected === null ? null : { down: reachable(scene, selected, "down").size, up: reachable(scene, selected, "up").size }),
@@ -99,6 +106,42 @@ export const CallGraphInspector: React.FC<{
         <div className="gnw-muted">Pick a node in the world (or the list below) to see where it lives in the code and what it leads to.</div>
       )}
 
+      <h4>Background loops (meta)</h4>
+      {loopNodes.length === 0 ? (
+        <div className="gnw-muted">The call-graph asset names no background loops.</div>
+      ) : (
+        <>
+          <div className="gnw-cg-chips" role="group" aria-label="View one background loop alone">
+            <button className={"gnw-btn" + (loopFilter === null ? " on" : "")} aria-pressed={loopFilter === null} onClick={() => onLoopFilter?.(null)}>all loops</button>
+            {loopNodes.map((l) => (
+              <button key={l.key} className={"gnw-btn" + (loopFilter === l.label ? " on" : "")} aria-pressed={loopFilter === l.label} onClick={() => { onLoopFilter?.(l.label); onSelect(l.index); }}>
+                {l.label}
+                <span className="gnw-muted"> {metaEvents.filter((e) => e.loop === l.label).length}</span>
+              </button>
+            ))}
+          </div>
+          {visibleMeta.length === 0 ? (
+            <div className="gnw-muted">No finished call from {loopFilter ?? "any background loop"} is recorded yet (loops run on their own schedule; a call row is written when the call finishes).</div>
+          ) : (
+            <>
+              {visibleMeta.length > metaShown && (
+                <button className="gnw-btn" onClick={() => setMetaShown((n) => n + 200)}>Show 200 earlier ({visibleMeta.length - metaShown} more)</button>
+              )}
+              <ol className="gnw-cg-events">
+                {visibleMeta.slice(-metaShown).map((e, i) => (
+                  <li key={`${e.ts_ms}:${e.span_id ?? i}:${e.kind}`} className={e.kind === "call" && e.success === false ? "gnw-hud-warn" : undefined}>
+                    <span className="gnw-muted">{new Date(e.ts_ms).toLocaleTimeString()}</span> <b>{e.loop}</b> · {e.call_site}
+                    {e.kind === "call_running"
+                      ? (e.interrupted ? " · interrupted (the process that started it is gone)" : " · running…")
+                      : <>{e.latency_ms !== null ? ` · ${e.latency_ms} ms` : ""}{e.success === false ? ` · failed${e.error ? `: ${e.error}` : ""}` : ""}</>}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </>
+      )}
+
       <h4>Watched run{watched.length === 1 ? "" : "s"}</h4>
       {watched.length === 0 ? (
         <div className="gnw-muted">No run is being watched — the static graph is shown. Start a prompt or pick a recorded run in the selector.</div>
@@ -116,11 +159,13 @@ export const CallGraphInspector: React.FC<{
           )}
           <ol className="gnw-cg-events">
             {events.slice(-shown).map((e, i) => (
-              <li key={`${e.ts_ms}:${i}`} className={e.success === false ? "gnw-hud-warn" : undefined}>
+              <li key={`${e.ts_ms}:${i}`} className={e.kind !== "call_running" && e.success === false ? "gnw-hud-warn" : undefined}>
                 <span className="gnw-muted">{new Date(e.ts_ms).toLocaleTimeString()}</span>{" "}
                 {e.kind === "stage"
                   ? <>stage <b>{e.stage_name ?? e.stage}</b>{e.duration_ms ? ` · ${e.duration_ms} ms` : ""}{e.summary ? ` — ${e.summary}` : ""}</>
-                  : <>call <b>{e.call_site ?? `pipeline ${e.pipeline_id ?? "?"}`}</b>{e.latency_ms !== null ? ` · ${e.latency_ms} ms` : ""}{e.success === false ? ` · failed${e.error ? `: ${e.error}` : ""}` : ""}</>}
+                  : e.kind === "call_running"
+                    ? <>call <b>{e.call_site ?? `pipeline ${e.pipeline_id ?? "?"}`}</b>{e.interrupted ? " · interrupted (the process that started it is gone)" : " · running…"}</>
+                    : <>call <b>{e.call_site ?? `pipeline ${e.pipeline_id ?? "?"}`}</b>{e.latency_ms !== null ? ` · ${e.latency_ms} ms` : ""}{e.success === false ? ` · failed${e.error ? `: ${e.error}` : ""}` : ""}</>}
               </li>
             ))}
           </ol>

@@ -25,6 +25,8 @@ export interface CallGraphRegionProps {
   lit: CGLit;
   /** node indices in the order the run traversed them */
   path: number[];
+  /** the META (background-loop) traversal, drawn as its own path in a second colour (meta calls belong to no task trace) */
+  metaPath?: number[];
   selected: number | null;
   onSelect: (index: number | null) => void;
   /** click on a modality pad: the host view solos that modality's graph in the project world */
@@ -87,6 +89,11 @@ const Group: React.FC<{
         if (isSel) tint.lerp(COL.sel, 0.6);
         if (dim) tint.multiplyScalar(0.25);
         else if (!ran && selected === null && observed) tint.multiplyScalar(0.62); // a run is overlaid: unobserved nodes recede
+        if (lit.running[idx] > 0) {
+          // IN FLIGHT (a start marker with no finished row yet): a steady pulse until the call finishes
+          scale *= 1.12 + 0.18 * Math.sin(nowMs / 160);
+          tint.lerp(COL.ran, 0.5);
+        }
         const last = lit.lastTs[idx];
         if (last > 0) {
           const age = (nowMs - last) / 1000;
@@ -118,7 +125,7 @@ const Group: React.FC<{
     let active = false;
     for (const it of items) {
       const t = lit.lastTs[it.index];
-      if (t > 0 && (now - t) / 1000 < ACTIVE_SECONDS) {
+      if ((t > 0 && (now - t) / 1000 < ACTIVE_SECONDS) || lit.running[it.index] > 0) {
         active = true;
         break;
       }
@@ -214,7 +221,7 @@ const Edges: React.FC<{ scene: CGScene; lit: CGLit; selected: number | null; up:
 };
 
 /** The traversal path with a travelling head: the order the run's events touched nodes, drawn as one polyline. */
-const Trail: React.FC<{ scene: CGScene; path: number[] }> = ({ scene, path }) => {
+const Trail: React.FC<{ scene: CGScene; path: number[]; color?: string; headColor?: string }> = ({ scene, path, color = "#fbbf24", headColor = "#fde68a" }) => {
   const head = useRef<THREE.Mesh>(null);
   const u = useRef(0);
   const points = useMemo(() => path.map((i) => new THREE.Vector3(...scene.nodes[i].pos)), [scene, path]);
@@ -238,10 +245,10 @@ const Trail: React.FC<{ scene: CGScene; path: number[] }> = ({ scene, path }) =>
   if (points.length === 0) return null;
   return (
     <>
-      {points.length > 1 && <Line points={points} color="#fbbf24" lineWidth={2.2} transparent opacity={0.9} depthTest={false} />}
+      {points.length > 1 && <Line points={points} color={color} lineWidth={2.2} transparent opacity={0.9} depthTest={false} />}
       <mesh ref={head} position={points[0]} renderOrder={6}>
         <sphereGeometry args={[0.55, 16, 12]} />
-        <meshBasicMaterial color="#fde68a" depthTest={false} />
+        <meshBasicMaterial color={headColor} depthTest={false} />
       </mesh>
     </>
   );
@@ -253,7 +260,7 @@ const Label: React.FC<{ pos: [number, number, number]; text: string; strong?: bo
   </Html>
 );
 
-export const CallGraphRegion: React.FC<CallGraphRegionProps> = ({ scene, offset, lit, path, selected, onSelect, onPad, showLabels }) => {
+export const CallGraphRegion: React.FC<CallGraphRegionProps> = ({ scene, offset, lit, path, metaPath, selected, onSelect, onPad, showLabels }) => {
   const [hovered, setHovered] = useState<number | null>(null);
   const up = useMemo(() => (selected === null ? new Set<number>() : reachable(scene, selected, "up")), [scene, selected]);
   const down = useMemo(() => (selected === null ? new Set<number>() : reachable(scene, selected, "down")), [scene, selected]);
@@ -324,6 +331,7 @@ export const CallGraphRegion: React.FC<CallGraphRegionProps> = ({ scene, offset,
         <Group key={shape} shape={shape} items={groups[shape]} lit={lit} selected={selected} up={up} down={down} hovered={hovered} onSelect={onSelect} onHover={setHovered} />
       ))}
       <Trail scene={scene} path={path} />
+      {metaPath && metaPath.length > 0 && <Trail scene={scene} path={metaPath} color="#e879f9" headColor="#f5d0fe" />}
 
       {showLabels &&
         Array.from(labelled).map((i) =>

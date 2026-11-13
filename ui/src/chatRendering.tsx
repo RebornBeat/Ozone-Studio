@@ -58,6 +58,8 @@ export interface TranscriptEntry {
   /** Paid/unknown model-override refusals for this run, forwarded verbatim
    * from OrchestrateResponse.refusals. Present on BOTH success and failure. */
   refusals?: string[];
+  /** The task this answer's run created, once the host has one (discovered or returned) — real id, never guessed. Lets the engine view open on exactly this run. */
+  taskId?: number;
 }
 
 // Per-model accent so a model switch mid-conversation is visible at a

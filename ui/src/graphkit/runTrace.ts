@@ -17,44 +17,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchCallGraphEvents,
+  fetchCallGraphMeta,
   fetchCallGraphRuns,
+  type CallGraphMetaFeedEvent,
   type CallGraphRun,
   type CallGraphRunEvent,
 } from "../ozoneClient";
+import { setRunSelection, useEngineNav, type RunSelection } from "../engineNav";
 import { getGraphEventClient, type NodeEventFrame } from "../graphEventClient";
 import type { WorldLayout } from "./layout3d";
 
-const SEL_KEY = "ozone-engine-run-selection-v1";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A run counts as live while its task is running/queued/paused, or it produced an event this recently. */
 const LIVE_WINDOW_MS = 90_000;
 
-export type RunSelection = { mode: "global" } | { mode: "run"; traceId: string };
-
-function loadSelection(): RunSelection {
-  try {
-    const raw = localStorage.getItem(SEL_KEY);
-    if (raw) {
-      const p = JSON.parse(raw);
-      if (p && p.mode === "run" && typeof p.traceId === "string" && p.traceId) return { mode: "run", traceId: p.traceId };
-    }
-  } catch {
-    /* storage unavailable — the choice just does not persist */
-  }
-  return { mode: "global" };
-}
+// The selection lives in the shared store (../engineNav) so the Meta pane and the engine select the SAME run: a run chosen in either is
+// chosen in both. Re-exported here so the graphkit files keep one import site.
+export type { RunSelection } from "../engineNav";
 
 export function useRunSelection(): [RunSelection, (s: RunSelection) => void] {
-  const [sel, setSel] = useState<RunSelection>(loadSelection);
-  const set = useCallback((s: RunSelection) => {
-    setSel(s);
-    try {
-      localStorage.setItem(SEL_KEY, JSON.stringify(s));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  return [sel, set];
+  const nav = useEngineNav();
+  return [nav.selection, setRunSelection];
 }
 
 export function isLiveRun(r: CallGraphRun, now = Date.now()): boolean {
@@ -118,6 +101,8 @@ export interface RunEvents {
   watched: CallGraphRun[];
   /** a selected run id that is not in the recorded runs (e.g. the log was rotated by an operator) */
   missing: boolean;
+  /** a selected TASK whose run the host has not recorded yet (its first stage event is still to come) */
+  waitingFor: number | null;
   error: string | null;
 }
 
@@ -129,10 +114,13 @@ export function useRunEvents(sel: RunSelection, runs: CallGraphRun[], pollMs = 1
   const watched = useMemo(() => {
     const now = Date.now();
     if (sel.mode === "run") return runs.filter((r) => r.trace_id === sel.traceId);
+    if (sel.mode === "task") return runs.filter((r) => r.task_id === sel.taskId);
     return runs.filter((r) => isLiveRun(r, now));
   }, [sel, runs]);
   const watchedKey = watched.map((r) => r.trace_id).join(",");
   const missing = sel.mode === "run" && runs.length > 0 && watched.length === 0;
+  // A task chosen from the Meta pane the moment it starts has no run row until its first stage event is recorded: that is WAITING, not missing.
+  const waitingFor = sel.mode === "task" && watched.length === 0 ? sel.taskId : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -186,7 +174,7 @@ export function useRunEvents(sel: RunSelection, runs: CallGraphRun[], pollMs = 1
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watched, version]);
 
-  return { events, watched, missing, error };
+  return { events, watched, missing, waitingFor, error };
 }
 
 export interface TrailEvent {
@@ -266,3 +254,50 @@ export function trailIndices(layout: WorldLayout, trail: TrailEvent[]): { path: 
   return { path, unresolved };
 }
 
+
+/**
+ * META (background-loop) calls: GET /callgraph/meta followed from a cursor. Meta calls are not part of any task's walk trace, so they are
+ * their own feed, tagged by loop. Only polled while `enabled` (the call-graph layer is on). Returns every event in time order.
+ */
+export function useMetaEvents(enabled: boolean, pollMs = 3000): { events: CallGraphMetaFeedEvent[]; loops: string[]; error: string | null } {
+  const feed = useRef<{ events: CallGraphMetaFeedEvent[]; cursor: number; seen: Set<string> }>({ events: [], cursor: 0, seen: new Set() });
+  const [version, setVersion] = useState(0);
+  const [loops, setLoops] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const f = feed.current;
+        const r = await fetchCallGraphMeta(Math.max(0, f.cursor - 1));
+        if (cancelled || !r || !r.success) return;
+        let changed = false;
+        for (const ev of r.events) {
+          // a running marker and its later finished row are different events (the layout counts a span as in flight only while unfinished)
+          const k = `${ev.kind}:${ev.ts_ms}:${ev.span_id ?? ""}:${ev.call_site}`;
+          if (f.seen.has(k)) continue;
+          f.seen.add(k);
+          f.events.push(ev);
+          changed = true;
+        }
+        if (r.next > f.cursor) f.cursor = r.next;
+        setLoops((prev) => (prev.length === r.loops.length && prev.every((x, i) => x === r.loops[i]) ? prev : r.loops));
+        setError(null);
+        if (changed) setVersion((v) => v + 1);
+      } catch (e) {
+        if (!cancelled) setError(String((e as Error)?.message ?? e));
+      }
+    };
+    poll();
+    const t = setInterval(poll, pollMs);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [enabled, pollMs]);
+  // `version` is the change signal for the mutable feed
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const events = useMemo(() => feed.current.events.slice(), [version]);
+  return { events, loops, error };
+}

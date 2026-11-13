@@ -9,6 +9,8 @@
 import React, { useState } from 'react';
 import { TranscriptEntry, modelStyle, summarizeTrail } from '../chatRendering';
 import { useConsciousnessToggles } from '../hooks/useConsciousnessToggles';
+import { EngineIconButton } from './EngineIconButton';
+import { openEngineOnRun } from '../engineNav';
 
 export function TranscriptEntryMeta({ entry }: { entry: TranscriptEntry }) {
   const [thinkingOpen, setThinkingOpen] = useState(false);
@@ -237,6 +239,13 @@ export function TranscriptEntryMeta({ entry }: { entry: TranscriptEntry }) {
           ))}
         </div>
       )}
+    </div>
+  )}
+  {/* The run this answer belongs to, in the engine: call graphs, traversal and context graphs scoped to exactly this task. The Meta pane stays visible. */}
+  {entry.role === 'assistant' && typeof entry.taskId === 'number' && (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+      <EngineIconButton label={`Open task #${entry.taskId} in the engine (call graphs and traversal)`} onOpen={() => openEngineOnRun({ taskId: entry.taskId as number })} size={12} />
+      <span style={{ fontSize: 11, opacity: 0.5 }}>task #{entry.taskId}</span>
     </div>
   )}
     </>

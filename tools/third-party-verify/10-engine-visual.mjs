@@ -12,6 +12,8 @@ try {
 if (strict) {
   const anon = await fetch(HOST + "/callgraph/events?trace_id=x");
   s.check("E1", "GET /callgraph/events refuses an anonymous caller on a strict host", anon.status === 401, `HTTP ${anon.status}`);
+  const anonMeta = await fetch(HOST + "/callgraph/meta");
+  s.check("E1b", "GET /callgraph/meta refuses an anonymous caller on a strict host", anonMeta.status === 401, `HTTP ${anonMeta.status}`);
 } else s.skip("E1", "anonymous refusal", "host is not in strict-session mode");
 
 try {
@@ -32,6 +34,9 @@ try {
       s.check("E6", "events resolve by task id to the same trace", byTask.json?.trace_id === run.trace_id, `${byTask.json?.trace_id} vs ${run.trace_id}`);
     } else s.skip("E6", "events by task id", "the newest run has no task");
   }
+  const meta = await api("GET", "/callgraph/meta?after_ms=0");
+  s.check("E8", "GET /callgraph/meta answers {success, loops[], events[] each tagged with its loop, next} in time order", meta.status === 200 && meta.json?.success === true && Array.isArray(meta.json?.loops) && Array.isArray(meta.json?.events)
+    && meta.json.events.every((e, i, a) => typeof e.loop === "string" && typeof e.call_site === "string" && (i === 0 || a[i - 1].ts_ms <= e.ts_ms)) && typeof meta.json?.next === "number", `${meta.json?.events?.length ?? "?"} meta call(s) across loops [${(meta.json?.loops ?? []).join(", ")}]`);
   const nothing = await api("GET", "/callgraph/events");
   s.check("E7", "no id answers an empty event list, not an error", nothing.json?.success === true && Array.isArray(nothing.json?.events) && nothing.json.events.length === 0, JSON.stringify(nothing.json));
 } catch (e) { s.fail("E9", "authenticated run-feed checks", String(e)); }

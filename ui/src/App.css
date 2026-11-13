@@ -7315,6 +7315,14 @@ body {
 .gnw-cg-link { display: flex; justify-content: space-between; gap: 8px; text-align: left; }
 .gnw-cg-events { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
 .gnw-cg-run { padding: 4px 0; }
+.gnw-cg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gnw-cg-chips .gnw-btn.on { border-color: var(--gnw-accent); color: var(--gnw-text); }
+.chat-context-switcher { display: flex; align-items: center; gap: 6px; }
+.chat-context-switcher .chat-context-select { flex: 1 1 auto; min-width: 0; }
+.iloop-header .meta-engine-btn { margin-left: auto; }
+.meta-engine-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: transparent; border: 1px solid var(--gnw-line, #223046); border-radius: 6px; color: inherit; cursor: pointer; opacity: .75; }
+.meta-engine-btn:hover, .meta-engine-btn:focus-visible { opacity: 1; border-color: var(--gnw-accent, #4fc3f7); outline: none; }
+.meta-engine-btn:focus-visible { box-shadow: 0 0 0 2px var(--gnw-accent, #4fc3f7); }
 @media (prefers-reduced-motion: reduce) { .gnw-run-select select { transition: none; } }
 
 /* ==========================================================================

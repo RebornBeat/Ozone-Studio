@@ -351,6 +351,8 @@ export function useChatSession({
         if (fresh.length > 0) {
           foundTaskId = fresh[0].task_id;
           setCurrentTaskId(foundTaskId);
+          const tagged = foundTaskId as number;
+          setTranscriptFor(key, prev => prev.map(e => (e.id === placeholderId ? { ...e, taskId: tagged } : e)));
         }
       } catch { /* transient */ }
     };
@@ -377,6 +379,7 @@ export function useChatSession({
         const tid = Number(result.task_id ?? foundTaskId ?? 0);
         if (tid) {
           setCurrentTaskId(tid);
+          setTranscriptFor(key, prev => prev.map(e => (e.id === placeholderId ? { ...e, taskId: tid } : e)));
           const finalTask = await recoverTaskResult(tid, placeholderId, key);
           if (finalTask) await onResultRef.current?.({ ...finalTask, response: finalTask.response, success: !finalTask.error });
         } else {
@@ -387,9 +390,10 @@ export function useChatSession({
       } else {
         const pauseNotice = parsePause(result?.error, result?.task_id ?? foundTaskId);
         if (pauseNotice && pauseNotice.taskId) setPaused({ taskId: pauseNotice.taskId, step: pauseNotice.step, error: pauseNotice.error });
+        const resultTaskId = Number(result?.task_id ?? foundTaskId ?? 0) || undefined;
         setTranscriptFor(key, prev => prev.map(entry =>
           entry.id === placeholderId
-            ? applyResultToEntry(entry, {
+            ? applyResultToEntry({ ...entry, taskId: resultTaskId ?? entry.taskId }, {
                 response: result.response,
                 error: result.error,
                 modelUsed: result.model_used,
