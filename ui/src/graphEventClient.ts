@@ -218,6 +218,8 @@ export interface NodeEventFrame {
   node_type: string;
   operation: string;
   timestamp: number;
+  /** the walk's trace id when the producing pipeline ran inside a traced walk (additive 2026-11-13); absent/null otherwise */
+  trace_id?: string | null;
 }
 
 export type NodeEventListener = (frame: NodeEventFrame) => void;

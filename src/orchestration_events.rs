@@ -197,6 +197,11 @@ pub struct OrchestrationNodeEvent {
     /// never a fabricated placeholder.
     pub operation: String,
     pub timestamp: u64,
+    /// The walk's trace id (`x-ozone-trace`, from the pipeline's `OZONE_TRACE_ID`) when the producing pipeline ran inside a traced walk —
+    /// ADDITIVE (2026-11-13): lets a live view scope a run's construction path by trace instead of by time window. `None` for a producer that
+    /// sent none (an older pipeline binary, or a call outside any walk).
+    #[serde(default)]
+    pub trace_id: Option<String>,
 }
 
 static NODE_HUB: OnceLock<NodeEventHub> = OnceLock::new();
@@ -230,6 +235,7 @@ pub fn emit_node_event(
     related_node_id: Option<u64>,
     node_type: &str,
     operation: &str,
+    trace_id: Option<String>,
 ) {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -244,6 +250,7 @@ pub fn emit_node_event(
         node_type: node_type.to_string(),
         operation: operation.to_string(),
         timestamp,
+        trace_id,
     };
     // No active subscribers is the common case — not an error, nothing to log.
     let _ = NodeEventHub::global().tx.send(std::sync::Arc::new(evt));

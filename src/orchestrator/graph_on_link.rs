@@ -457,6 +457,13 @@ fn ledger_row(job: &Job, hash: &str, modality: &str, pipeline_id: u64, status: &
     row
 }
 
+/// Tick one checklist item with a SHORT-LIVED read guard on the outer task-manager lock. (R2 review: `process_job` held one guard across the whole pipeline
+/// `Analyze` / `CreateGraph` await — minutes for a large file — so a pending writer of that lock (assistant / AMT loop) queued behind it and, the lock being
+/// fair, every later `read()` (task routes, walks) queued behind the writer.)
+async fn tick(tasks: &Arc<RwLock<TaskManager>>, task_id: u64, key: &str, evidence: &str) {
+    tasks.read().await.complete_item(task_id, key, evidence, "graph-on-link").await;
+}
+
 async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, tasks: &Arc<RwLock<TaskManager>>, job: &Job) -> Result<(), String> {
     // 1. the content as it is NOW
     let hash_path = job.path.clone();
@@ -537,8 +544,7 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
         tm.create_work_task(None, TASK_KIND, &key, &title, &items, rerun_of, None).await
     };
     let Some(task_id) = task_id else { return Err("could not create the work-order task".into()) };
-    let tm = tasks.read().await;
-    tm.complete_item(task_id, "classify", &format!("modality {modality}, pipeline {pipeline_id}"), "graph-on-link").await;
+    tick(tasks, task_id, "classify", &format!("modality {modality}, pipeline {pipeline_id}")).await;
 
     // resume point: a graph already created for THIS content (an earlier run stopped before `entries`)
     let mut graph_id = if same_content { claim.existing_graph() } else { None };
@@ -556,7 +562,7 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 return Err(format!("analyze failed: {e}"));
             }
         };
-        tm.complete_item(task_id, "analyze", "pipeline Analyze returned", "graph-on-link").await;
+        tick(tasks, task_id, "analyze", "pipeline Analyze returned").await;
         let created = match executor.execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, job.project_id)).await {
             Ok(g) => g,
             Err(e) => {
@@ -569,14 +575,14 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
             put_row(job.container_id, ledger_row(job, &hash, &modality, pipeline_id, "failed_create_graph", json!({"task_id": task_id, "error": msg.clone()})));
             return Err(msg);
         };
-        tm.complete_item(task_id, "graph", &format!("ModalityGraph container {gid} created (link_to_existing)"), "graph-on-link").await;
+        tick(tasks, task_id, "graph", &format!("ModalityGraph container {gid} created (link_to_existing)")).await;
         graph_id = Some(gid);
         put_row(job.container_id, ledger_row(job, &hash, &modality, pipeline_id, "graph_created", json!({"task_id": task_id, "graph_id": gid})));
     } else {
         // resumed: the earlier run already ticked analyze/graph; complete_item is idempotent and keeps the original evidence
         let by = if prev["created_by"].as_str() == Some("walk") { "built by the walk's attached-file step (same pipeline calls)" } else { "created in an earlier run of this content" };
-        tm.complete_item(task_id, "analyze", &format!("analysed — {by}"), "graph-on-link").await;
-        tm.complete_item(task_id, "graph", &format!("ModalityGraph container {} {by}", graph_id.unwrap_or(0)), "graph-on-link").await;
+        tick(tasks, task_id, "analyze", &format!("analysed — {by}")).await;
+        tick(tasks, task_id, "graph", &format!("ModalityGraph container {} {by}", graph_id.unwrap_or(0))).await;
     }
     let gid = graph_id.unwrap_or(0);
 
@@ -585,7 +591,7 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
     match digest {
         Some(d) => {
             let ev = format!("{} nodes, {} edges; entries: {}", d.nodes, d.edges, if d.entries.is_empty() { "none found".to_string() } else { d.entries.join(", ") });
-            tm.complete_item(task_id, "entries", &ev, "graph-on-link").await;
+            tick(tasks, task_id, "entries", &ev).await;
             put_row(
                 job.container_id,
                 ledger_row(job, &hash, &modality, pipeline_id, "complete", json!({"task_id": task_id, "graph_id": gid, "nodes": d.nodes, "edges": d.edges, "entries": d.entries})),

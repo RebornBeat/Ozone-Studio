@@ -35,3 +35,5 @@ Scope: the dynamic 3D engine (the graph-native world) vs the operator's ask: *ca
 - Stage-name → graph-stage matching is name-based; stages whose event name does not normalise to a stage function name are listed, not placed.
 - The routes plane is static (no run events map to routes).
 - Real-GPU behaviour with very large substrates is unverified; nothing here was compiled or rendered.
+
+> UPDATE 2026-11-13: the "node events have no trace id" fact above is closed by the R2 review — see REPORT.md "UPDATE 2026-11-13".

@@ -187,6 +187,8 @@ export interface TrailEvent {
   operation: string;
   nodeType: string;
   modality: string;
+  /** the walk's trace id carried by the event (null = the producer sent none; such events are scoped by the run's time window) */
+  traceId: string | null;
 }
 
 export function useNodeTrail(projectId: number | null): TrailEvent[] {
@@ -206,6 +208,7 @@ export function useNodeTrail(projectId: number | null): TrailEvent[] {
         operation: f.operation,
         nodeType: f.node_type,
         modality: f.modality,
+        traceId: typeof f.trace_id === "string" && f.trace_id !== "" ? f.trace_id : null,
       });
       if (timer.current) return;
       // batched like the provider's pulses: producers can fire hundreds of events per graph
@@ -226,14 +229,26 @@ export function useNodeTrail(projectId: number | null): TrailEvent[] {
   return trail;
 }
 
-/** The node trail inside a run's time window (global = everything seen this session). DERIVED scoping — frames carry no trace id. */
+/**
+ * The node trail of the selected run(s) (global = everything seen this session). An event that carries a trace id is scoped EXACTLY by it
+ * (it belongs to a watched run or it does not). Only an event with no trace id (an older pipeline binary, or a call outside a walk) falls back
+ * to the DERIVED scoping by the run's time window; `trailDerivedCount` says how many of a scoped trail were scoped that way.
+ */
 export function trailForRuns(trail: TrailEvent[], watched: CallGraphRun[], global: boolean): TrailEvent[] {
   if (global) return trail;
   if (watched.length === 0) return [];
   const now = Date.now();
+  const traces = new Set(watched.map((r) => r.trace_id));
   return trail.filter((t) =>
-    watched.some((r) => t.ts >= r.first_ts_ms - 2000 && t.ts <= (isLiveRun(r, now) ? now + 1000 : r.last_ts_ms + 120_000)),
+    t.traceId !== null
+      ? traces.has(t.traceId)
+      : watched.some((r) => t.ts >= r.first_ts_ms - 2000 && t.ts <= (isLiveRun(r, now) ? now + 1000 : r.last_ts_ms + 120_000)),
   );
+}
+
+/** How many events of a scoped trail carry no trace id (scoped by time window only). */
+export function trailDerivedCount(trail: TrailEvent[]): number {
+  return trail.filter((t) => t.traceId === null).length;
 }
 
 /** The trail as indices into the drawn world, in arrival order, consecutive repeats collapsed; `unresolved` = events whose node is not in the drawn layout (reported by the caller, not dropped). */

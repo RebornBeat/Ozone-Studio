@@ -58,7 +58,7 @@ import { CallGraphView } from "../components/CallGraphView";
 import { computeCallGraphScene, computeLit, traversalPath } from "./callGraphLayout";
 import { CallGraphInspector } from "./CallGraphInspector";
 import { TaskSelector } from "./TaskSelector";
-import { trailForRuns, trailIndices, useMetaEvents, useNodeTrail, useRunEvents, useRunSelection, useRuns } from "./runTrace";
+import { trailDerivedCount, trailForRuns, trailIndices, useMetaEvents, useNodeTrail, useRunEvents, useRunSelection, useRuns } from "./runTrace";
 import { overlayRouteSignals, useDecisionSignals } from "./routeSignals";
 import { setCallLayer, setLoopFilter, useEngineNav } from "../engineNav";
 import { navigateTo } from "../navigation";
@@ -899,7 +899,11 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                 {worldTrail.unresolved > 0 ? ` · ${worldTrail.unresolved} not in the drawn world` : ""}
               </div>
               {runSel.mode === "run" && scopedTrail.length > 0 && (
-                <div className="gnw-hud-dim">construction path is scoped by the run's time window (node events carry no trace id)</div>
+                <div className="gnw-hud-dim">
+                  {trailDerivedCount(scopedTrail) === 0
+                    ? "construction path is scoped by the run's trace id"
+                    : `construction path: ${scopedTrail.length - trailDerivedCount(scopedTrail)} event(s) scoped by trace id, ${trailDerivedCount(scopedTrail)} without one scoped by the run's time window`}
+                </div>
               )}
               {cgError && callLayer && <div className="gnw-hud-warn">call graph: {cgError}</div>}
               {runEvents.error && <div className="gnw-hud-warn">run events: {runEvents.error}</div>}

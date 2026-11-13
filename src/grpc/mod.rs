@@ -3237,6 +3237,9 @@ pub struct NodeEventRequest {
     pub related_node_id: Option<u64>,
     pub node_type: String,
     pub operation: String,
+    /// Optional body form of the trace id (the `x-ozone-trace` header wins when both are present).
+    #[serde(default)]
+    pub trace_id: Option<String>,
 }
 
 /// POST /orchestration/node-event — the real entry point a modality
@@ -3249,7 +3252,14 @@ pub struct NodeEventRequest {
 /// returns; no validation beyond deserialization, matching `query_zsei`'s
 /// own tolerance for a best-effort internal signal rather than a
 /// security-sensitive write path.
-async fn report_node_event(Json(req): Json<NodeEventRequest>) -> Json<serde_json::Value> {
+async fn report_node_event(headers: axum::http::HeaderMap, Json(req): Json<NodeEventRequest>) -> Json<serde_json::Value> {
+    // The walk's trace id, exactly as `/zsei/query` receives it (`x-ozone-trace`, from the pipeline's OZONE_TRACE_ID); empty = none.
+    let trace_id = headers
+        .get("x-ozone-trace")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| req.trace_id.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
     crate::orchestration_events::emit_node_event(
         req.project_id,
         &req.modality,
@@ -3258,6 +3268,7 @@ async fn report_node_event(Json(req): Json<NodeEventRequest>) -> Json<serde_json
         req.related_node_id,
         &req.node_type,
         &req.operation,
+        trace_id,
     );
     Json(serde_json::json!({ "success": true }))
 }
@@ -5520,6 +5531,7 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<AppState>) {
                             "node_type": evt.node_type,
                             "operation": evt.operation,
                             "timestamp": evt.timestamp,
+                            "trace_id": evt.trace_id,
                         });
                         if tx
                             .send(serde_json::to_string(&wire).unwrap_or_default())

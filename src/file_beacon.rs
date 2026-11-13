@@ -92,7 +92,7 @@ async fn poll_once(store: &dyn StoreAccess, cache: &mut HashMap<u64, FileState>)
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
+            .map(|d| d.as_millis() as u64) // millis (R2 review: whole seconds missed a same-size edit within one second)
             .unwrap_or(0);
         let state = FileState { modified, size: meta.len() };
         // HashMap::insert returns the prior value, if any — the first
@@ -248,7 +248,7 @@ fn poll_watch(mut cache: HashMap<String, FileState>) -> HashMap<String, FileStat
     let history = crate::history::shared();
     for path in files {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
-        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
         let state = FileState { modified, size: meta.len() };
         let key = path.to_string_lossy().to_string();
         let prev = cache.insert(key.clone(), state);
