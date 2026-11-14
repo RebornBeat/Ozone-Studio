@@ -1,0 +1,191 @@
+# Per-edit test rows (mechanically generated 2026-11-14 from ALL_EDITS + fork + final-pass edit tables — one row per edit, none omitted)
+
+Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1 unit + live walk; MCP/JS = node contract via ozone-mcp; UI = browser-mcp drive + screenshot; ? = classify at surgery time), edit text (truncated 110 chars). Result columns empty until run: `RESULT` (pass/fail/blocked), `EVIDENCE` (call-graph run id / history version / file hash). No row is pre-filled as passing.
+
+| edit | table | pri | surface | edit text | RESULT | EVIDENCE |
+|---|---|---|---|---|---|---|
+| #1 | ALL | P1 | RS+MCP/JS+UI | Marketplace LISTINGS: jurisdiction classification (declared + classified + requires) on tool/methodology/pipel |  |  |
+| #2 | ALL | P1 | RS | Rename "offer" → "listing" (UI strings, docs, routes with compat aliases, file names read under both) |  |  |
+| #3 | ALL | P1 | RS+MCP/JS | Provider-step argument derivation: store `input_schema` per tool from MCP `tools/list`; one registered zero-sh |  |  |
+| #4 | ALL | P1 | RS | Record link-time rejections (unsupported extension/modality) as capability gaps kind `modality`; then remove ` |  |  |
+| #5 | ALL | P2 | RS | Meta duplicate detector (proposal + awaiting item, never auto-merge); then remove `run_deduplication` citing i |  |  |
+| #6 | ALL | P2 | RS | Relationship constructors: Supersedes (AMT versions, methodology update/merge, blueprint bumps), SourcedFrom ( |  |  |
+| #7 | ALL | ? | RS | `order_for_search`: do not hold MODEL_CACHE across ranking; cache the registry stamp; read OZONE_KEYWORD_BACKE |  |  |
+| #8 | ALL | P2 | UI | Show awaiting jurisdiction RequireConfirmation reviews in the work-order tree/held-calls view with an explicit |  |  |
+| #9 | ALL | P2 | RS+MCP/JS | Ozone Vault per spec (encrypted store, lease-only access, no HTTP reveal, audit, UI, farm-vault migration, met |  |  |
+| #10 | ALL | ? | MCP/JS | Document-extraction real run (document-mcp registered on the EU? pdf/docx E2E) + a per-modality tool aggregati |  |  |
+| #11 | ALL | P1 | MCP/JS | Regenerate `system_call_graph.json` after the gate; add the drift check to the suite |  |  |
+| #12 | ALL | P3 | RS | Marketplace: coalescing many publishes into one push |  |  |
+| #13 | ALL | P3 | UI | UI designs: Fan-out Lens, AMT growth, blueprint forge finale, step wave, run_state/span_out frames, Farm lens, |  |  |
+| #14 | ALL | ? | RS | Docs: LATENCY_AUDIT.md candidate statuses (C3/C4/C6/C7 built; C5 superseded), GRAPH_RELATIONSHIP_REGISTRY rewr |  |  |
+| #15 | ALL | P1 | DOC | Re-run the seven area reviews (A1–A7) for the unreviewed code; each returns FINDINGS + EDITS_NEEDED |  |  |
+| #16 | ALL | ? | RS | Training readiness verification at the first real run: dataset groups > 0, held-out evaluation, promotion yes/ |  |  |
+| #17 | ALL | P1 | RS+UI | Jurisdiction requirements over METHODOLOGIES / BLUEPRINTS / MODALITIES / PIPELINES / LISTINGS: `applies.items` |  |  |
+| #18 | ALL | P1 | RS | Assistant operator-action findings (awaiting items by kind, unaccepted requirements, pending keys, parked link |  |  |
+| #19 | ALL | P2 | RS | Degraded tool → capability gap/proposal bridge |  |  |
+| #20 | ALL | P1 | DOC | Register new call sites in ZERO_SHOT_CALL_REGISTRY (provider-step args, duplicate vote, optional listing-juris |  |  |
+| #21 | ALL | P3 | DOC | Stale doc notes: EDIT_MANIFEST "still open: store_local sync write" (now queued with backpressure) |  |  |
+| #22 | ALL | P1 | RS | UI: Retry button for failed/interrupted/parked tasks and work-order children (`/task/retry`); Revoke beside Ap |  |  |
+| #23 | ALL | P2 | RS | Modality node-event posts: stop swallowing failures silently (count per run, one warning, capture-row note); b |  |  |
+| #24 | ALL | P2 | RS | Re-read dna and kinematics (and any modality with many synthetic markers) for fabricated-output regressions |  |  |
+| #25 | ALL | P2 | RS+UI | UI `useRuns`/`useRunEvents`: set runs only when changed, stable `watched`, incremental sorted insert instead o |  |  |
+| #26 | ALL | P3 | RS | `zsei/storage.rs`: treat a short/truncated mmap (shorter than the header/record slice) as a load error, not an |  |  |
+| #27 | ALL | P1 | RS | `optional` (KEEP the flag; it means 'absence is not a gap'): an attempted optional provider that fails PAUSES/ |  |  |
+| #28 | ALL | P1 | RS | Check walk_expansion + cancellation between ready steps inside the `for` |  |  |
+| #29 | ALL | P1 | RS | Validate/repair `depends_on` at blueprint population (dangling/cyclic), topological order; deadlock branch → p |  |  |
+| #30 | ALL | P1 | RS | Step bookkeeping: `update_step`/`update_progress` errors → log + durable retry or pause |  |  |
+| #31 | ALL | P3 | RS | `complete_step` helper (dedupe the two branches); drop the non-binding `max_iterations` guard |  |  |
+| #32 | ALL | ? | RS | OPTIONAL design: concurrent independent steps under the gate's Lane tier (needs positional-context ruling) |  |  |
+| #33 | ALL | P1 | RS | Context-flow capture: `sources`/`excluded` object ids on `ContextSection`/`ContextRecord`, filled at every `as |  |  |
+| #34 | ALL | P2 | RS | Consumers of context records (served_window_exceeded repeats; per-call-site context quality → context-selectio |  |  |
+| #35 | ALL | P2 | RS | Stage 3 reuse: record methodology versions on stored blueprints and re-plan when a cited rule was retired/spli |  |  |
+| #36 | ALL | P1 | RS | Optional-tool decision site: extend `rule_gate_rounds` with one batched asymmetric yes/no per optional+registe |  |  |
+| #37 | ALL | P2 | RS+UI | Replace the model-self-reported `overall_feasibility` (high/medium/low, default "medium") control signal with  |  |  |
+| #38 | ALL | P3 | RS | Stage 4 'Skipped (no AMT)' → error/pause |  |  |
+| #39 | ALL | P1 | RS | After stage 4/E15: if the simulation raised clarifications (and a yes/no strength-N says no reasonable default |  |  |
+| #39b | ALL | P1 | RS | Stage 5 gate: accept exactly `Approve`/`Decline`; any other decision string = not judged (await); fix the FAIL |  |  |
+| #40 | ALL | P1 | RS | Re-plan prompt must carry the previous plan + simulated risks/needs/availability facts + clarifications; recor |  |  |
+| #41 | ALL | P3 | RS+UI | One stage numbering across code/log markers/UI/docs (+ mapping table) |  |  |
+| #42 | ALL | P2 | RS | Close the prediction↔execution loop: record per step predicted needs present? produces observed? (facts) for m |  |  |
+| #43 | ALL | P1 | RS | Replace attempt caps (meta gap draft 10, amt re-expansion 10) with escalating backoff + visible stuck state/ri |  |  |
+| #44 | ALL | P1 | RS | Methodology compliance check: pause/hold+retry instead of continuing without a verdict |  |  |
+| #45 | ALL | P1 | RS | File-role classification: retry/pause until every attached graph is classified (no empty/partial proceed) |  |  |
+| #46 | ALL | P1 | RS | `complete_or_park` failure: durable retry + OperatorActionNeeded |  |  |
+| #47 | ALL | P2 | RS | Post-execution (stage 12) failures: durable retry item |  |  |
+| #48 | ALL | ? | RS | Ignored results → durable retry/pause: work_order.rs:59 graft_item (P1: completion semantics), persist_chat_tu |  |  |
+| #49 | ALL | P2 | RS+MCP/JS | MCP graph unknown relations: map to RelatedTo + original name instead of skipping |  |  |
+| #50 | ALL | P3 | RS | review.rs: traversal failure → warn + ripple |  |  |
+| #51 | ALL | P2 | RS | P2P dialogue: replace the daily turn cap/hop cap/size cap with an operator-established `usage_limits` key (`p2 |  |  |
+| #52 | ALL | ? | RS | `new_thread_id`: blake3 of the normalized topic instead of `DefaultHasher` (not stable across Rust builds → pe |  |  |
+| #53 | ALL | ? | RS | Inverted keyword index maintained at the write choke point, rebuilt at boot; all search strategies use it for  |  |  |
+| #54 | ALL | P2 | RS+MCP/JS | Flip `OZONE_SEARCH_DEFAULT` to `token` after the first evaluation run (keyword-measure); keep scan/exact as ba |  |  |
+| #55 | ALL | P2 | RS | AMT branch prune: replace the weighted-score removal with a unanimous yes/no strength-N vote over the facts; k |  |  |
+| #56 | ALL | P2 | RS | `rank_methodologies` → shared token ranker (`keyword_program::order_for_search`), no JSON serialization on the |  |  |
+| #57 | ALL | P1 | RS | TASK STORE durability/perf: atomic durable write (replace) at minimum; per-task files or append-only journal + |  |  |
+| #57b | ALL | P1 | RS | Blueprint persistence: durable write + retry; a failed persist pauses stage 3 (no 'proceeds, nothing reusable' |  |  |
+| #58 | ALL | P2 | RS | `enqueue_task`: never refuse (hold/queue); wire or remove `max_queued_tasks`; show queue depth in UI |  |  |
+| #59 | ALL | ? | ? | Route all state/content writes through `durable_write` (AMT files, blueprint body, index files, config.toml, t |  |  |
+| #60 | ALL | P1 | RS | `/config/set`: atomic durable write of config.toml (+ `.prev`), mode 0600 on write and at boot |  |  |
+| #61 | ALL | ? | ? | config.toml permissions: local 664→600 now; EU 644→600 is an OPERATOR action (`chmod 600 /opt/ozone-studio/con |  |  |
+| #62 | ALL | P2 | RS | Replace runtime `std::env::set_var` (28 sites) with a process-global config cell + `Command::env`; keep set_va |  |  |
+| #63 | ALL | P3 | RS | `/config/set`: validate numeric ranges (no `as u16/u32` truncation), error names the bad field |  |  |
+| #64 | ALL | P2 | MCP/JS+UI | Electron hardening: will-navigate block, setWindowOpenHandler deny + openExternal(https), IPC sender-origin ch |  |  |
+| #65 | ALL | P2 | MCP/JS | MCP tool servers: chunk instead of refusing/truncating (document-mcp 200 MB refusal + 500-row cut, farm 32 KB, |  |  |
+| #66 | ALL | P1 | RS+MCP/JS | Path guard for file-reading tools: `tools/shared/pathguard.mjs` (link roots + data dir, realpath) in every ser |  |  |
+| #67 | ALL | P2 | RS+MCP/JS | Auth hygiene: purge expired challenges per insert + bind to connection; domain-separated signed message (coord |  |  |
+| #68 | ALL | P3 | RS | Custom `Debug` for ModelConfig/AvailableModel/VoiceConfig that never prints `api_key` + a test |  |  |
+| #69 | ALL | ? | RS | Checkpoint completeness: add rule_verdicts, gate_result, jurisdiction_gate_result, simulation_result, classifi |  |  |
+| #70 | ALL | P2 | RS | Consciousness store: append-only journals for experiences/gate decisions/emotional history/reflections (no rem |  |  |
+| #71 | ALL | ? | RS | Remove the unbounded in-memory `version_history` (full container clone per update); serve `GetVersionHistory`  |  |  |
+| #72 | ALL | ? | RS | Shared journal+compaction primitive in `durable_write` and migration of the hot whole-document rewrites (graph |  |  |
+| #73 | ALL | P2 | RS | run_spans: per-run small files + time-bounded in-memory working set instead of one growing map |  |  |
+| #74 | ALL | P2 | RS+MCP/JS | MCP registry: replacing/changing an existing tool's endpoint/transport/capabilities needs operator confirmatio |  |  |
+| #75 | ALL | P3 | UI | UI: one shared poll/subscribe scheduler (dedupe, visibility pause, prefer WS events) |  |  |
+| #76 | ALL | P3 | RS | Modalities: one shared `prompt_call.rs` replacing ≈22 copies of the prompt-pipeline spawn code |  |  |
+| #77 | ALL | ? | RS+MCP/JS | Variant-scoped (and project-scoped) pipeline credentials on `/zsei/query`: no Delete/Rollback/Unlink for `x-oz |  |  |
+| #78 | ALL | P3 | RS+MCP/JS | ZSEIQuery surface: remove 12 superseded unimplemented variants (cite superseders), implement `Rollback` via `r |  |  |
+| #79 | ALL | P3 | RS | Schema-only enums: ledger the 198 unused variants by group (designed-not-built: consciousness taxonomy, integr |  |  |
+| #80 | ALL | P3 | RS | Dead code: (a) remove orphan `src/zsei/hooks.rs` (superseders: graph_fanout, modality semantic inference, cros |  |  |
+| #81 | ALL | ? | RS | `build_amt`: derive `validation_streak`/`amt_validated` from the builder's real convergence (not the literal 5 |  |  |
+| #82 | ALL | P3 | RS | entry_gate: record `entered` not a constant `allowed` verdict; refresh header comment |  |  |
+| #83 | ALL | P2 | RS | Remove the keyword-heuristic `pre_task_gate` (pattern tables, literal confidence 0.85, ethical_score); record  |  |  |
+| #84 | ALL | ? | RS+MCP/JS | REGISTRY ROW v2 (enabling #1, #3, #6, #17, #66): each MCP server declares per tool `modality`, `input_schema`, |  |  |
+| #85 | ALL | P2 | RS | Incremental training dataset: persist builder offset + running counters/labels, append only new groups, TrainM |  |  |
+| #86 | ALL | P2 | RS+MCP/JS | Bind identity: derive user_id/device_id from the validated session on /orchestrate, /zsei/query, /mcp/call, ch |  |  |
+| #87 | ALL | ? | RS | Jurisdiction vote Undetermined ⇒ HOLD (never 'shapes only') when `detection.vote` is on; decision row `held_vo |  |  |
+| #88 | ALL | ? | RS | Tri-state vote primitive (`Tri::{Confirmed, Rejected, Undetermined}`), migrate decision sites (Undetermined re |  |  |
+| #89 | ALL | P2 | RS | `parse_yes_no`: accept the tolerated definite shapes (bare YES/NO, `Yes.`, `{"answer":"yes"}`); keep None for  |  |  |
+| #90 | ALL | ? | RS | Fix unguarded `[start..end]` slicing of model text (mod.rs:5242–5245 on_step_complete, amt.rs:3960–3962): use  |  |  |
+| #91 | ALL | P2 | RS | on_step_complete: record + retry a failed/unparseable alignment review; (operator question) also review once o |  |  |
+| #92 | ALL | ? | RS+UI | P2P hygiene: log peer id + length + hash only (not bodies); per-peer backoff/mute for stranger marketplace spa |  |  |
+| #93 | ALL | ? | RS+MCP/JS+UI | WebSocket auth: single-use ticket + exact Origin allow-list on `/ws`, per-session scope filtering of the strea |  |  |
+| #94 | ALL | ? | RS+MCP/JS+UI | CORS: exact Origin parsing (no substring, no blanket `null`), Electron on `app://` or a loopback origin, read  |  |  |
+| #95 | ALL | ? | RS+MCP/JS | MCP server guard fail-closed by default; supervisor exports token env to children; reject any Origin header an |  |  |
+| #96 | ALL | P2 | MCP/JS | terminal-mcp: argv parsing + `shell:false`; confine cwd/path args; full output to a file with chunk handle (no |  |  |
+| #97 | ALL | P3 | MCP/JS | Remove hard-coded `/home/rebornbeat` defaults (web-mcp, git-mcp, visual-mcp, code-mcp, SetupWizard); derive fr |  |  |
+| #98 | ALL | ? | RS | Reasoning salvage: never for yes/no or closed-schema calls; schema-validate and prefer the LAST JSON elsewhere |  |  |
+| #99 | ALL | ? | RS | Confetti: without a definite judge choice treat as FAILED attempt (next candidate); keep rescue only for ident |  |  |
+| #100 | ALL | P2 | RS | `prompt_normalization`: use the real primary/configured model identity for the processing-path decision (no ha |  |  |
+| #101 | ALL | ? | RS | Count/surface `ProcessedChunk` deserialize failures (pause/retry, shape in the event) + contract test with rea |  |  |
+| #102 | ALL | ? | RS | Stable ids: blake3 for awaiting ids, proposal review ids, P2P thread ids (+ legacy-id compatibility lookup for |  |  |
+| #103 | ALL | ? | RS | Awaiting store on the journal primitive: durable ordered appends, in-memory index, coalesced attempts, archive |  |  |
+| #104 | ALL | P2 | RS | durable_write: fsync file + temp + parent dir for `replace`; policy-based `sync_data` for appends (strict for  |  |  |
+| #105 | ALL | P2 | RS | durable_write: async variants / spawn_blocking for large replaces and async call sites; first-attempt stall me |  |  |
+| #106 | ALL | P2 | RS | Visible stuck retries: registry of active `retry_until_ok` operations in stats()/`/durable_writes`/UI + Operat |  |  |
+| #107 | ALL | P2 | RS | context_needs: per_kind_limit literal 5 → budget-driven fill; context_mirror truncate(max) budget-derived + re |  |  |
+| #108 | ALL | P1 | RS | AMT intent phase: failed/unparseable chunk call → pause+retry, never counts toward convergence; request_fallba |  |  |
+| #109 | ALL | P3 | ? | (CORRECTED → P3, superseded by #113) literal max_tokens are hints only, not sent unless OZONE_API_FORCE_MAX_TO |  |  |
+| #110 | ALL | P1 | RS | context_mirror slug(): truncate by chars, not bytes (panic on multibyte) |  |  |
+| #111 | ALL | P2 | MCP/JS | gcal/zoom order sync: hostPost try/catch, per-item map save, retire-failure handling, atomic map/token writes; |  |  |
+| #112 | ALL | P2 | RS+UI | Remove literal 0.9 confidence on jurisdiction scope edges (lib.rs:234/249) and its UI display; speaking wavefo |  |  |
+| #113 | FORK_A | P3 | RS | Rename literal `max_tokens` hints to a non-cap field (supersedes #109: they are NOT sent by default) |  |  |
+| #114 | FORK_A | P1 | RS | AMT intent/pair/lane dispatch: replace flat `tokio::time::timeout` with `progress_bounded` stall budget |  |  |
+| #115 | FORK_A | P1 | RS | Lane failure → pause + full-chain retry; return LaneOutcome and gate AMT completion on it |  |  |
+| #116 | FORK_A | P2 | RS | Methodology attribution: only the named methodology; unresolved = unattributed, no methodology score |  |  |
+| #117 | FORK_A | P2 | RS | get_container Err in member/rank/enrich loops → retry, not silent drop |  |  |
+| #118 | FORK_A | P1 | RS | Domain search: retry on Err; prefer exact-name match over first() |  |  |
+| #119 | FORK_A | P1 | RS | Synthesized methodologies enter as drafts via refinement meta loop, not live store/state; create failure retri |  |  |
+| #120 | FORK_A | P2 | RS | Record methodology gap when synthesis fails |  |  |
+| #121 | FORK_A | P2 | RS | Remove `min(3)` layer cap; explicit branch→intent link; unattributed layer |  |  |
+| #122 | FORK_A | P3 | RS | Record non-convergence; use id_to_idx in cross-ref loop |  |  |
+| #123 | FORK_A | P1 | RS | Verify model `source_sentence` against chunk text before setting verified/chunk evidence |  |  |
+| #124 | FORK_A | P1 | RS | Unresolved detail parent → re-ask/pause or explicit unattributed node; key by node_id not name |  |  |
+| #125 | FORK_A | P2 | RS | Window-guard branches_summary/known_details in detail prompt |  |  |
+| #126 | FORK_A | P2 | RS | Cross-ref pair selection by relevance, record pairs considered/judged, retry failures, de-dup, drop duplicate  |  |  |
+| #127 | FORK_A | P2 | RS | Deterministic tie-break in `dominant()` |  |  |
+| #128 | FORK_A | P2 | RS | Enrich hop: window-budgeted, retry traverse/search/get on Err, remove 12/6/5000 caps |  |  |
+| #129 | FORK_A | P1 | RS | Gap/review logs: never replace on failed read/parse; JSONL append under lock |  |  |
+| #130 | FORK_A | P1 | RS | Typed WalkFailure instead of substring `is_pausable_failure` |  |  |
+| #131 | FORK_A | P1 | RS | I-loop wait indefinite/pausing; voice failure pauses with audio checkpointed |  |  |
+| #132 | FORK_A | P3 | RS | `validation_status` from configured strength; retry/surface load_pipeline_index and set_* failures |  |  |
+| #133 | FORK_A | P3 | RS | K-registry knob for User-tier batch width; poisoned-mutex handling; single-pass JSON candidate scan |  |  |
+| #213 | FORK_B | P1 | RS | Unparseable consciousness store file ⇒ rename aside + OperatorActionNeeded; never overwrite with empty |  |  |
+| #214 | FORK_B | P2 | RS+MCP/JS | Same for assistant_followups.json (dup follow-ups) and i_loop_state.json (unreadable ⇒ busy/unknown) |  |  |
+| #215 | FORK_B | P2 | RS | Remove 1000/100 caps (archive instead), incremental persistence, per-update trigger list |  |  |
+| #216 | FORK_B | P3 | RS | Drop literal significance/intensity/valence constants; stop writing as ml_prediction_weight |  |  |
+| #217 | FORK_B | P3 | RS | Migration: missing experience_type ⇒ unknown; no default significance; keep unparsable rows |  |  |
+| #218 | FORK_B | P2 | RS | Durable retry queue for experience→graph mirror failures; sort+dedup keywords |  |  |
+| #219 | FORK_B | P2 | RS | Assistant digest: drop max_tokens 350; no dedup-hash on failed digest; hold when no meta model |  |  |
+| #220 | FORK_B | P3 | RS | Assistant policy thresholds into config |  |  |
+| #221 | FORK_B | P2 | RS | keyword_settle: omit max_tokens 1500, drop 200-item cap, halve-and-retry failed chunks |  |  |
+| #222 | FORK_B | P2 | RS | Replace modality take(N)/MAX_KEYFRAMES with chunked passes over all items; note "N of M" where cut |  |  |
+| #223 | FORK_B | P2 | RS | Fold modality llm_zero_shot max_tokens into #109 removal |  |  |
+| #224 | FORK_B | P1 | RS | Network resilience metrics: real algorithms or omit |  |  |
+| #225 | FORK_B | P1 | RS | Haptic KNN: real ranked distances, no literal 0.8/0.7 |  |  |
+| #226 | FORK_B | P2 | RS | IMU harmonics: rank by power |  |  |
+| #227 | FORK_B | P1 | RS | Text modality: char-boundary-safe slices at 8093 and 5533; wire/remove overlap skip |  |  |
+| #228 | FORK_B | P3 | RS | Delete unreachable fabricated EEG channels block |  |  |
+| #229 | FORK_B | P1 | RS+UI | UI: no invented 1/1 or 0/0 identity; ids only from session |  |  |
+| #230 | FORK_B | P2 | UI | UI chat: host is source of truth, merge by turn id, server ids as keys |  |  |
+| #231 | FORK_B | P1 | RS+UI | Gate /pipeline/ui-component by session, hash-verify, sandbox iframe instead of new Function |  |  |
+| #313 | FORK_C | P1 | RS | Proof analysis: is_valid/confidence absent unless a verifier ran; populate gaps or report not performed; FAIL  |  |  |
+| #314 | FORK_C | P2 | ? | Option<f32>/remove confidence for "0.0 = not computed" fields |  |  |
+| #315 | FORK_C | P2 | RS | Audio Transcribe/Diarize → Err (route to ASR tool) instead of Ok-empty |  |  |
+| #316 | FORK_C | P1 | RS | Code modality: propagate graph write errors; file before container; UpdateGraph success:false on failed write; |  |  |
+| #317 | FORK_C | P2 | ? | control + geospatial: windows_for instead of take(25)/80 chars; propagate llm label failures (6 sites) |  |  |
+| #318 | FORK_C | P3 | ? | Delete 54 dead fabricated bodies behind early returns; guard test on allow(unreachable_code |  |  |
+| #319 | FORK_C | P2 | RS | Shared durable (temp+fsync+rename) graph writer for 16 save_graph copies |  |  |
+| #320 | FORK_C | P2 | RS | One shared async llm_zero_shot (tokio::process, watchdog, typed retry) replacing 18 blocking copies |  |  |
+| #321 | FORK_C | P2 | ? | Remove graph-construction take(N) caps (hyperspectral 200, EM 50, CAD 50, PNG tEXt); honor joint_ids; "N of M  |  |  |
+| #322 | FORK_C | P3 | MCP/JS | Per-modality capability table (implemented / provider-only / not implemented) in docs and a surface; verify ch |  |  |
+| #413 | FORK_D | P1 | RS | AMT container persist failure → retry_until_ok (no continue with amt_container_id None); tree serialize failur |  |  |
+| #414 | FORK_D | P2 | RS | Real blake3 content_hash (or absent) and drop literal integrity_score 1.0 for AMT container |  |  |
+| #415 | FORK_D | P1 | RS | merge_back_to_main: target container's current object_store_path (not earliest file); no unwrap_or_default ove |  |  |
+| #416 | FORK_D | P2 | RS | Prior-generation lookup propagates errors; reverse ContinuedBy edge retried; tree files via durable_write |  |  |
+| #417 | FORK_D | P2 | RS | Step retries: no literal cap of 1, retry/pause for every pipeline (confirm run_checkpoint behaviour first) |  |  |
+| #418 | FORK_D | P2 | RS | resolve_context_limit: unknown window for unregistered id (recorded/hold), checked cast |  |  |
+| #419 | FORK_D | P3 | RS | ResponseVoiceSpec fields Option<f32>; no fabricated 0.5 |  |  |
+| #420 | FORK_D | P1 | RS | ORDERING: add #[serde(default)] to AMTNode/AMTRelation confidence BEFORE removing mirror-confidence writers; r |  |  |
+| #421 | FORK_D | P2 | RS | render_within_budget: split into extra calls instead of dropping user-derived text |  |  |
+| #422 | FORK_D | P2 | UI | TaskDetailPanel awaiting fetch error: keep last item + "could not refresh" |  |  |
+| #423 | FORK_D | P2 | UI | UnifiedSearch: per-source error note; server-side capture search |  |  |
+| #424 | FORK_D | P3 | UI | StatusBar unknown≠0; App web-mode config-failure banner/retry; shared usePolled in-flight guard |  |  |
+| #425 | FORK_D | P3 | UI | Replace literal display caps (20/20/8/50) with paging |  |  |
+| #501 | FINAL_PASS | P2 | RS | Pipeline 39 Evaluate refuses un-wrapped execution (ReviewFailed), no simulation |  |  |
+| #502 | FINAL_PASS | P2 | RS | Remove literal importance/confidence/quality in consciousness pipelines; serde default first |  |  |
+| #503 | FINAL_PASS | P2 | ? | text_analysis similarity / context_aggregation coverage computed or removed |  |  |
+| #504 | FINAL_PASS | P1 | RS | zsei_write snapshot: propagate write errors, durable writes |  |  |
+| #505 | FINAL_PASS | P2 | ? | Host passes data root in envelope; no relative ./ defaults |  |  |
+| #506 | FINAL_PASS | P1 | RS+MCP/JS | task_manager: single tasks.json owner, no `let _ =` writes |  |  |
+| #507 | FINAL_PASS | P3 | UI | Shared visibility-aware in-flight-guarded poller |  |  |
+| #508 | FINAL_PASS | P3 | UI | UI shows host-unreachable after consecutive poll failures |  |  |

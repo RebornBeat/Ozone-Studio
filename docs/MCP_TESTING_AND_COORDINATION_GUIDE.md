@@ -277,3 +277,6 @@ The table row "bridges | `tools/bridges/` | :3210 | 67" now reads: **engine-brid
 - On a strict host `/call` and `/execute` refuse a request without `x-oz-internal` (401), and refuse everything with 503 if the guard is on and no token is available. Call it through `/mcp/call` (the host adds the token) or send the token yourself.
 - New: `bridge_status` (engine + project detection) via `/mcp/call`; the foundation tools (`doctor`, `list_capabilities`, `inspect_project`, `project_init`) are only on the stdio MCP surface (not on `/call`) — as before.
 - `:3100` (dashboard, `/api/chat`, `/mcp`) no longer exists.
+
+## 2026-11-14 — MCP client as the model call
+Claude Code / ZCode act as agent providers through `ozone-mcp`; test matrix M1–M10 in `docs/LIVE_SURGERY_TEST_PLAN_2026-11-14.md` §4 (identity binding, MCP-as-model chain, absence → durable pause, held calls, key approval, scoped credentials, per-MCP contract incl. FINDINGS §64 failure-honesty rows). NOT RUN.
