@@ -25,3 +25,6 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 19 | Degraded tool → capability gap/proposal bridge | tool_binding.rs, meta_loop.rs | FINDINGS §11 | P2 |
 | 20 | Register new call sites in ZERO_SHOT_CALL_REGISTRY (provider-step args, duplicate vote, optional listing-jurisdiction vote) | docs/ZERO_SHOT_CALL_REGISTRY.md, code | FINDINGS §12 | P1 |
 | 21 | Stale doc notes: EDIT_MANIFEST "still open: store_local sync write" (now queued with backpressure) | docs | FINDINGS §14 | P3 |
+| 22 | UI: Retry button for failed/interrupted/parked tasks and work-order children (`/task/retry`); Revoke beside Approve for peers; durable-writes status chip (`/durable_writes`); decide `/pipeline/progress`, `/consciousness/responses`, `/cross-modal-pairs` (view or internal-only, documented) | ui (WorkOrderTree, TaskDetailPane, peers view, status bar) | FINDINGS §15 | P1 |
+| 23 | Modality node-event posts: stop swallowing failures silently (count per run, one warning, capture-row note); best-effort stays | assets/pipelines/modalities/*/main.rs (shared helper preferred: assets/pipelines/shared) | FINDINGS §16 | P2 |
+| 24 | Re-read dna and kinematics (and any modality with many synthetic markers) for fabricated-output regressions | assets/pipelines/modalities/{dna,kinematics} | FINDINGS §16 | P2 |
