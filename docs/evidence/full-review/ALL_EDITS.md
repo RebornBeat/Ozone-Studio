@@ -57,3 +57,5 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 50 | review.rs: traversal failure → warn + ripple | consciousness/review.rs:63 | FINDINGS §27.8 | P3 |
 | 51 | P2P dialogue: replace the daily turn cap/hop cap/size cap with an operator-established `usage_limits` key (`p2p:dialogue`, default none) + structural loop guard; keep the env kill switch as enablement; chunk never refuse — OPERATOR DECISION | network/mod.rs (DIALOGUE_*, take_dialogue_budget, send_dialogue_turn), usage_limits.rs | FINDINGS §28 | P2 |
 | 52 | `new_thread_id`: blake3 of the normalized topic instead of `DefaultHasher` (not stable across Rust builds → peers cannot correlate threads) | network/mod.rs:1596 | FINDINGS §28 | P1 (small) |
+| 53 | Inverted keyword index maintained at the write choke point, rebuilt at boot; all search strategies use it for candidates (scan = test oracle) | zsei/search.rs, query.rs, storage.rs, zsei/mod.rs | FINDINGS §29 | P1 (scale) |
+| 54 | Flip `OZONE_SEARCH_DEFAULT` to `token` after the first evaluation run (keyword-measure); keep scan/exact as baselines | zsei/search.rs:338, tools/keyword-measure | FINDINGS §29 | P2 |
