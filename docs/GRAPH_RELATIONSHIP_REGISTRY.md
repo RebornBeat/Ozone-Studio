@@ -1,5 +1,8 @@
 # Graph Relationship Registry — nodes, edges, relationships, source of truth
 
+> **STATE NOTE 2026-11-13:** this registry predates the structural layers landed after 2026-10: cross-file code `Calls` (structural call layer, commit 4d8ac59), AMT lineage (`ForkOf`/`ContinuedBy`), UiDocument `Renders`/`Locates`/`DepictsSameEntity`, `JurisdictionScope`. Container `RelationType` (src/types/container.rs) currently has: DependsOn PartOf Contains SimilarTo RelatedTo Contradicts Supersedes ImportsFrom ExportsTo CallsTo CalledBy Implements Extends Precedes Follows References ReferencedBy Above Below NearTo InFrontOf Overlaps DocumentedAt SourcedFrom ForkOf ContinuedBy JurisdictionScope LeftOf RightOf; whether each has a CONSTRUCTOR is re-verified in the 2026-11-13 full code review (docs/evidence/full-review/). Treat the "schema-only / never constructed" rows below as unverified until then.
+
+
 > The single, current, source-verified inventory of every graph node type,
 > edge type, and cross-cutting relationship mechanism in Ozone-Studio: what
 > exists, what's real vs. schema-only, exactly where it's constructed (or

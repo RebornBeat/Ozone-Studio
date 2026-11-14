@@ -1,4 +1,7 @@
 # OZONE STUDIO — COMPREHENSIVE STATE CAPTURE
+
+> **STATE NOTE 2026-11-13:** the headline stack below is historical (newest entries first, last written 2026-11-07). Current state: `docs/STATUS_2026-11-12.md` (§F, §G2), `docs/OPEN_ITEMS_FINAL_2026-11-13.md`, `docs/DESIGN_IMPLEMENTATION_AUDIT_2026-11-13.md`; line-level record: `CHECKLIST.md`.
+
 ## 2026-09-17 · ZCode + Claude Code joint session · living graph operational
 
 > **LATEST 2026-11-07 (CC + zcode catch-up, 134ba97/9d55c56)** — the Nov 1-7 arc CAPTURED (was missing from this headline stack; the detail lived in CHECKLIST + EDIT_CAPTURE_2026-11-07): CC re-passed the EU gates TWICE (host ~6.5 min builds, 224 lib tests, 16 modality crates, text 25/25 ×3); the edit waves L22-L31 — windowing/latency/UI (L23-27), capability closure L28 (in-walk judge, draft-on-gap, the Stage 6-7 loop), keyword hygiene + relevance-first floor L29a (the ROOT-CAUSE fix for the 61-branch bad plans), walk metrics + scorecard L29b (walk completion honestly measured at 7% of 14 walks), ONE vote primitive L29c, E13-E19; the Chat Store (586e3b9: chat persistence via localStorage, voice IO, consciousness toggles, 138 files); zcode's catch-up (134ba97 preserved the 203-file tree; the WIP commits 4af0752/e0f3fd9 preserved the forks' work) + the reconciliation (76c9c00) + the sync-discipline audits (75e02ce, d37a9a1). The scorecard: walk completion 7% (1 of 14 walks), funnel S2 50% → S5 43% → S6 29% → S9 21% → S10 7%; L29a/L29c are the designed fixes; the re-run after the next EU build measures them.

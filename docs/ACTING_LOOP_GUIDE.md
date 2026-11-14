@@ -1,5 +1,8 @@
 # The Acting Loop — what responds when something is seen
 
+> **STATE NOTE 2026-11-13:** §6 "Build order (queued, not started)" is DONE in the tree (parse-only for the post-build8 parts): `amt_candidates.rs` routes `SecurityFinding` / `CoordinationReceived` / `TaskFailure`; `src/orchestrator/actors.rs` has the `RippleActor` trait, `ActorRegistry`, SecurityFinding / CoordinationFinding / TaskFailed / CodeStaleness actors and `spawn_ripple_actor_dispatch` (wired in `src/lib.rs`). Still unverified: the global (project-less) candidate handling question in §4 — check at the code review.
+
+
 > **UPDATE 2026-11-04 (supersedes the interval/trigger-model discussion below):** the I-Loop, the methodology meta-loop and the assistant are now EVENT-DRIVEN through the META RIPPLE (`src/orchestrator/ripple_class.rs`): a meta-significant ripple event wakes them; a minimum gap between paid passes (I-Loop/meta-loop 10 min, assistant 5 min, env-tunable) replaces the fixed 1800 s schedule and keeps the ~1,000-calls/day budget guarantee; a 6 h heartbeat remains only as a liveness net; a 60 s startup catch-up processes signals that accumulated while the host was down. `GET /ripple/meta/status` shows counters. The 60 s-vs-1800 s analysis in §5 is kept as history. See docs/RIPPLE_CATEGORIES_AND_META_RIPPLE_2026-11-04.md.
 
 

@@ -1,5 +1,8 @@
 # P2P and Shared-MCP Communication — Three Subsystems, Disambiguated
 
+> **STATE NOTE 2026-11-13:** §7 "not built" statements are stale: approve-peer/revoke/paired-peers, peer review, and the marketplace path (publish, pull, fetch, verify, import/stage, advisory offer review) exist (STATUS_2026-11-10 §B2, parse-only after build8). Operator ruling: P2P is "notify and allow others to act via a gate" (never auto-sync; blueprints never shared); marketplace entries are LISTINGS (the term "offers" is retired) and carry a jurisdiction classification (see docs/evidence/final-decisions/DECISIONS_2026-11-13.md). Still not built: notes/claims mirrored as ZSEI containers (§5.6), content replication, coalescing many publishes, listing jurisdiction classification.
+
+
 > **UPDATE 2026-11-04:** §7's statements that approve-peer / peer review are "not built" are STALE — both exist (`POST /network/approve-peer`, `/network/revoke-peer`, `/network/paired-peers`, default-deny bidirectional pairing, `spawn_peer_sync_review`). What is genuinely NOT built: tool/MCP/provider catalog exchange, signed offers, quarantine/review states for peer artifacts, install-from-peer, and the `Propose` flow (see docs/METHODOLOGY_BLUEPRINT_TOOLS_REVIEW_2026-11-04.md §5–§6 and the Marketplace tab, which says so instead of listing invented offers).
 
 > **STATUS CORRECTION 2026-10-23 (read before acting on this document):**

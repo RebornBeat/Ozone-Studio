@@ -1,5 +1,8 @@
 # Master remaining-work guide — full state as of 2026-10-29 (cc)
 
+> **STATE NOTE 2026-11-13:** this guide is the 2026-10-29 full-state capture and is HISTORICAL. Most of its work items have since landed in the tree (parse-only) or were superseded (`capability_ids` → provider bindings + tool routing; call-graph viewing → `/callgraph/*` + engine layer; vault → still open, captured in DESIGNED_NOT_BUILT §5). Use `docs/OPEN_ITEMS_FINAL_2026-11-13.md`, `docs/DESIGN_IMPLEMENTATION_AUDIT_2026-11-13.md`, `docs/STATUS_2026-11-12.md`.
+
+
 > Operator ask (2026-10-29): *capture everything left before any more edits — no builds, no tests; review all of
 > what is left; tie the browser stack to the Personal Assistant and the Command Center; is the MCP index/registry
 > guide findable; can Browser-Farm's account vault be extracted/isolated/extended into an Ozone vault (for

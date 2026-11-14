@@ -1,5 +1,8 @@
 # Designed-Not-Built Registry — every deferred feature, fully specified (2026-10-29, zcode)
 
+> **STATE NOTE 2026-11-13 (read first; the entries below are the 2026-10-29/11-08 design capture, not the current status):** §3 (3D call-graph lens) is BUILT (engine visual: call-graph layer, per-modality sites, per-run selector, Meta pane icons, loops plane; parse-only). §6 (PDF/DOCX pipeline) is SUPERSEDED: PDF/DOCX/RTF/ODT/PPT are TEXT-modality inputs extracted by the `document-mcp` tool (`document_extract`, `document_info`, `document_images`, `document_formats`) through the text pipeline (`file_reader.rs`, `modality_ext.rs`, `text/main.rs`); what is missing is only a real run. §1 (ingest hook) is built (route + browser-mcp hook, default OFF). §2 Farm lens, §4 in-world indicators (partial), §5 Vault, §7 modality→tool auto-run registry remain OPEN. Current ledger: `docs/DESIGN_IMPLEMENTATION_AUDIT_2026-11-13.md` and `docs/OPEN_ITEMS_FINAL_2026-11-13.md`.
+
+
 > Operator directive: "capture all … without omission, no build, no tests — just capture all
 > edits, ensure all are fully wired in." This registry is the COMPLETE capture of every feature
 > that is designed but deliberately not built yet. Each entry is implementation-ready: exact
