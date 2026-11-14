@@ -190,6 +190,7 @@ Each jurisdiction may REQUIRE something. A content file (`global.json`, `nationa
   "extends": ["eu"] }
 ```
 Effective set for a call or a walk = the instance policy's requirements ∪ those of every applicable jurisdiction (global always, including for agents on their own terms; the instance region and its national prefix; whatever they `extends`; and, at walk entry, the scopes of the rules the gate itself loaded), de-duplicated by `key`, strictest enforcement winning (block > agreement > action > warn).
+- `applies.destinations` (2026-11-13): narrows a requirement to specific tools/MCPs/agents/providers, matched like `providers` rows (host or subdomain; exact `agent:<n>`, `cli:<n>`, `mcp:<tool>`); empty = any destination. Where the earlier design (docs/METHODOLOGY_BLUEPRINT_TOOLS_REVIEW_2026-11-04.md §manifest) put `jurisdiction_tags[]`/`requires{}` on tool and offer manifests, this is the enforced form: the jurisdiction declares which tools/MCPs it covers.
 - `agreement`: unaccepted = the outbound call (or, with `applies.actions` containing `walk`, the walk) is HELD; accepted per (key, version, text) in the Jurisdiction panel.
 - `action`: same hold, but you "Mark done" (a DPIA considered, records kept).
 - `block`: denied; acceptance cannot lift it (with `walk` in `actions` the walk itself stops).

@@ -3076,7 +3076,16 @@ async fn query_zsei(
 ) -> Json<ZseiResponse> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).unwrap_or_default();
     let (trace_hdr, origin_hdr) = (header("x-ozone-trace"), header("x-ozone-origin"));
-    let mut fut: std::pin::Pin<Box<dyn std::future::Future<Output = Json<ZseiResponse>> + Send>> = Box::pin(query_zsei_inner(State(state), Json(req)));
+    // R3 review: the write gate below (OZONE_ZSEI_REQUIRE_SESSION, default ON) looked ONLY at the body `session_token`, but the 34 modality pipelines
+    // (and every spawned/self-registered pipeline) call this route with a HEADER credential (`x-oz-internal` / `x-oz-pipeline`) and no body token —
+    // the strict-session middleware admitted them and this handler then refused every store write. A valid header credential is the same identity.
+    let header_validated = header_credential_ok(&state, &headers).await
+        || headers
+            .get("x-oz-pipeline")
+            .and_then(|v| v.to_str().ok())
+            .map(|c| crate::pipeline_creds::verify(c, "/zsei/query").is_some())
+            .unwrap_or(false);
+    let mut fut: std::pin::Pin<Box<dyn std::future::Future<Output = Json<ZseiResponse>> + Send>> = Box::pin(query_zsei_inner(State(state), Json(req), header_validated));
     if let Some(origin) = crate::keyword_program::Origin::from_header(&origin_hdr) {
         fut = Box::pin(crate::keyword_program::with_origin(origin, fut));
     }
@@ -3091,6 +3100,7 @@ async fn query_zsei(
 async fn query_zsei_inner(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ZseiQueryRequest>,
+    header_validated: bool,
 ) -> Json<ZseiResponse> {
     crate::model_ledger::touch_pipeline_activity(); // non-model progress signal for the orchestrator watchdogs
     let variant = req
@@ -3119,13 +3129,14 @@ async fn query_zsei_inner(
 
     let runtime = state.runtime.read().await;
 
-    let identity_validated = if session_token.trim().is_empty() {
-        false
-    } else {
-        let auth = runtime.auth.read().await;
-        let token_bytes = hex::decode(&session_token).unwrap_or_default();
-        auth.validate_session(&token_bytes).await.is_ok()
-    };
+    let identity_validated = header_validated
+        || if session_token.trim().is_empty() {
+            false
+        } else {
+            let auth = runtime.auth.read().await;
+            let token_bytes = hex::decode(&session_token).unwrap_or_default();
+            auth.validate_session(&token_bytes).await.is_ok()
+        };
 
     let require_session = crate::config::switch_on("OZONE_ZSEI_REQUIRE_SESSION");
     if is_write && require_session && !identity_validated {

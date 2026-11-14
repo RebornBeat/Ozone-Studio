@@ -127,9 +127,9 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
                   </div>
                   <div style={{ fontSize: 12.5, color: "#c9d6e6", margin: "4px 0" }}>{a.text}</div>
                   {a.source && <div style={{ fontSize: 11.5, color: "#7f94ab" }}>source: {a.source}</div>}
-                  {a.applies && (a.applies.personal_data || (a.applies.regions ?? []).length > 0 || (a.applies.actions ?? []).length > 0) && (
+                  {a.applies && (a.applies.personal_data || (a.applies.regions ?? []).length > 0 || (a.applies.actions ?? []).length > 0 || (a.applies.destinations ?? []).length > 0) && (
                     <div style={{ fontSize: 11.5, color: "#7f94ab" }}>
-                      applies to: {[a.applies.personal_data ? "calls carrying personal data" : "", (a.applies.regions ?? []).length ? `destinations ${(a.applies.regions ?? []).join(", ")}` : "", (a.applies.actions ?? []).length ? `entry ${(a.applies.actions ?? []).join(", ")}` : ""].filter(Boolean).join(" · ")}
+                      applies to: {[a.applies.personal_data ? "calls carrying personal data" : "", (a.applies.regions ?? []).length ? `destinations ${(a.applies.regions ?? []).join(", ")}` : "", (a.applies.actions ?? []).length ? `entry ${(a.applies.actions ?? []).join(", ")}` : "", (a.applies.destinations ?? []).length ? `only for ${(a.applies.destinations ?? []).join(", ")}` : ""].filter(Boolean).join(" · ")}
                     </div>
                   )}
                   {enf !== "block" && enf !== "warn" && (

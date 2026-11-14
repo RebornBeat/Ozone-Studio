@@ -147,10 +147,20 @@ pub fn current() -> UsageLimits {
     let parsed = match std::fs::read_to_string(&p).map(|t| serde_json::from_str::<UsageLimits>(&t)) {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
+            // LAST KNOWN GOOD (2026-11-13, R1 follow-up): an operator-established limit does not silently vanish because the file was
+            // damaged — the previously parsed limits keep applying until the file is fixed.
+            if let Some((_, c)) = cfg_cache().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                tracing::error!(error = %e, "usage_limits.json is not valid — the last good limits keep applying until it is fixed");
+                return c.clone();
+            }
             tracing::error!(error = %e, "usage_limits.json is not valid — no limit is enforced until it is fixed (limits are an operator preference, not a safety gate)");
             UsageLimits::default()
         }
         Err(e) => {
+            if let Some((_, c)) = cfg_cache().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                tracing::error!(error = %e, "usage_limits.json could not be read — the last good limits keep applying until it can be");
+                return c.clone();
+            }
             tracing::error!(error = %e, "usage_limits.json could not be read — no limit is enforced until it can be");
             UsageLimits::default()
         }

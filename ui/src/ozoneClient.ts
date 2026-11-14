@@ -949,7 +949,7 @@ export interface JurisdictionRequirementStatus {
   jurisdiction?: string;
   /** agreement (accept) | action (mark done) | block (cannot be lifted) | warn (notice, logged once). */
   enforcement?: "agreement" | "action" | "block" | "warn" | string;
-  applies?: { outbound?: boolean | null; personal_data?: boolean | null; regions?: string[]; actions?: string[] };
+  applies?: { outbound?: boolean | null; personal_data?: boolean | null; regions?: string[]; actions?: string[]; destinations?: string[] };
 }
 export interface JurisdictionPolicy {
   disclaimer?: string; version: number; updated_at: number; updated_by: string; origin: string;

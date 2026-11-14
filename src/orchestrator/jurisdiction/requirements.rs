@@ -14,6 +14,7 @@
 //!   * `agreement` — an applicable, unaccepted requirement HOLDS the call (awaiting item; pause, never allow, never skip).
 //!   * `action`    — like `agreement`, but the operator "marks it done" (DPIA done, records kept…): same durable acceptance record.
 //!   * `block`     — the call (or the walk, when `applies.actions` lists `walk`) is denied; acceptance cannot lift it.
+//! A requirement's `applies.destinations` narrows it to specific tools/MCPs/agents/providers (matched like `providers` rows).
 //!   * `warn`      — logged once per (jurisdiction, key, version) in the decision log and surfaced as a warning; never holds.
 //! Acceptance is per (key, version, text) exactly like instance requirements (`/jurisdiction/agree`), and every decision row names the
 //! jurisdiction whose requirement acted (`<jurisdiction>:<key>`).
@@ -257,7 +258,7 @@ pub struct OutboundEffects {
 
 /// Evaluate jurisdiction-declared requirements (not the instance-wide ones, which the agreement step already covers) for a call to
 /// destination `region` carrying `text`. `own_terms` (an agent on its own terms): only GLOBAL requirements apply.
-pub fn outbound_effects(policy: &JurisdictionPolicy, dest_region: &str, text_fn: &dyn Fn() -> String, forced_personal: bool, own_terms: bool) -> OutboundEffects {
+pub fn outbound_effects(policy: &JurisdictionPolicy, dest_region: &str, dest_label: &str, text_fn: &dyn Fn() -> String, forced_personal: bool, own_terms: bool) -> OutboundEffects {
     let agreements = policy::load_agreements();
     let mut personal: Option<bool> = None;
     let mut fx = OutboundEffects::default();
@@ -273,6 +274,9 @@ pub fn outbound_effects(policy: &JurisdictionPolicy, dest_region: &str, text_fn:
             continue;
         }
         if !a.regions.is_empty() && !a.regions.iter().any(|x| x == dest_region) {
+            continue;
+        }
+        if !a.destinations.is_empty() && (dest_label.is_empty() || !a.destinations.iter().any(|row| policy::row_matches(dest_label, &row.to_lowercase()))) {
             continue;
         }
         if a.personal_data == Some(true) {

@@ -154,6 +154,12 @@ pub struct RequirementApplies {
     /// Entry points it covers: `outbound` (model/tool calls) and/or `walk` (orchestrate intake). Empty = `outbound`.
     #[serde(default)]
     pub actions: Vec<String>,
+    /// Destinations it covers, matched like `providers` rows (`row_matches`: a host or a subdomain of it, or the exact label `agent:<n>`,
+    /// `cli:<n>`, `mcp:<tool>`). Lets a jurisdiction require something of ONE tool/MCP/agent/provider (e.g. a requirement for `mcp:geo_lookup`
+    /// or `api.example.com`) instead of every outbound call. Empty = any destination. A call whose destination is not known to the gate
+    /// (empty label) does NOT match a non-empty list — it is treated as not covered, and the destination-less requirements still apply.
+    #[serde(default)]
+    pub destinations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -645,7 +651,7 @@ pub struct OutboundVerdict {
 ///   * a plain URL is matched on its HOST only (userinfo, path and query are never consulted): the host equals the row or is a subdomain of it
 ///     (a row with a port, e.g. `localhost:11434`, is compared with host:port; a row with a path part must be a prefix of host+path);
 ///   * anything else (a free-form label such as a `tool_egress` destination, or a scheme-less endpoint) keeps the containment match.
-fn row_matches(endpoint: &str, row: &str) -> bool {
+pub(crate) fn row_matches(endpoint: &str, row: &str) -> bool {
     if row.is_empty() {
         return false;
     }
@@ -687,6 +693,17 @@ fn provider_region(policy: &JurisdictionPolicy, endpoint_lower: &str) -> Option<
 /// Classify a model endpoint into a policy region. `None` endpoint = the instance's configured default (env `OZONE_API_ENDPOINT`);
 /// no endpoint anywhere and a `local`/`bitnet`/`llama` model type = `local`. An endpoint no provider rule matches takes the policy's
 /// `default_region_unlisted_endpoint` (never silently "allowed").
+/// The model endpoint a call would use (override, else the process default), the same resolution `classify_destination` uses.
+pub fn model_endpoint(input: &serde_json::Value) -> Option<String> {
+    input
+        .get("model_override_config")
+        .and_then(|o| o.get("api_endpoint"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| std::env::var("OZONE_API_ENDPOINT").ok())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn classify_destination(policy: &JurisdictionPolicy, input: &serde_json::Value) -> String {
     let over = input.get("model_override_config");
     let endpoint = over
@@ -925,7 +942,7 @@ pub async fn check_outbound(
     input: &serde_json::Value,
     executor: Option<&dyn crate::orchestrator::PipelineExecutor>,
 ) -> OutboundVerdict {
-    check_outbound_inner(pipeline_id, None, input, executor).await
+    check_outbound_inner(pipeline_id, None, None, input, executor).await
 }
 
 /// G4 (jurisdiction phase 2): the SAME outbound gate for content handed to a participating MCP AGENT (agent-provider steps). The
@@ -949,7 +966,7 @@ pub async fn check_outbound_to_agent(
                 policy.default_region_unlisted_endpoint.clone()
             }
         });
-    check_outbound_inner(0, Some(region), input, executor).await
+    check_outbound_inner(0, Some(region), Some(lower.clone()), input, executor).await
 }
 
 /// The destination label a registered tool really reaches, when it is not its own sidecar endpoint: the first matching `tool_egress` row
@@ -1083,6 +1100,7 @@ fn pipeline_egress(pipeline_id: u64, input: &serde_json::Value) -> Egress {
 async fn check_outbound_inner(
     pipeline_id: u64,
     region_override: Option<String>,
+    override_dest: Option<String>,
     input: &serde_json::Value,
     executor: Option<&dyn crate::orchestrator::PipelineExecutor>,
 ) -> OutboundVerdict {
@@ -1106,10 +1124,14 @@ async fn check_outbound_inner(
         };
     }
     let mut forced_kind: Option<&'static str> = None;
+    let mut dest_label = override_dest.unwrap_or_default();
     let region = match region_override {
         Some(r) => r,
         None => match pipeline_egress(pipeline_id, input) {
-            Egress::Model => classify_destination(&policy, input),
+            Egress::Model => {
+                dest_label = model_endpoint(input).unwrap_or_default().to_lowercase();
+                classify_destination(&policy, input)
+            }
             Egress::None => {
                 return OutboundVerdict {
                     allow: true,
@@ -1122,6 +1144,7 @@ async fn check_outbound_inner(
             Egress::Endpoint { dest, forced_kind: fk } => {
                 forced_kind = fk;
                 let lower = dest.to_lowercase();
+                dest_label = lower.clone();
                 provider_region(&policy, &lower)
                     .unwrap_or_else(|| {
                         if policy.default_region_unlisted_endpoint.is_empty() {
@@ -1154,7 +1177,7 @@ async fn check_outbound_inner(
             collect_strings(input_ref, &mut t);
             t
         };
-        let fx = super::requirements::outbound_effects(&policy, &region, &text_fn, forced_kind.is_some(), region == REGION_AGENT_OWN_TERMS);
+        let fx = super::requirements::outbound_effects(&policy, &region, &dest_label, &text_fn, forced_kind.is_some(), region == REGION_AGENT_OWN_TERMS);
         for w in &fx.warn {
             super::requirements::log_warn_once(&policy, w, "outbound");
         }
