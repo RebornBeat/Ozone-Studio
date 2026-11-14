@@ -82,3 +82,4 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 74 | MCP registry: replacing/changing an existing tool's endpoint/transport/capabilities needs operator confirmation (awaiting item) + append-only registration audit log | mcp.rs `register`, grpc `/mcp/tools/register`, UI | FINDINGS §38 | P2 |
 | 75 | UI: one shared poll/subscribe scheduler (dedupe, visibility pause, prefer WS events) | ui/src (41 setInterval sites, graphkit hooks) | FINDINGS §38 | P3 |
 | 76 | Modalities: one shared `prompt_call.rs` replacing ≈22 copies of the prompt-pipeline spawn code | assets/pipelines/shared + modality mains | FINDINGS §38 | P3 |
+| 77 | Variant-scoped (and project-scoped) pipeline credentials on `/zsei/query`: no Delete/Rollback/Unlink for `x-oz-pipeline`; audit + probe cases | pipeline_creds.rs, grpc/mod.rs ~3052–3140, tools/third-party-verify/12-usage-and-pipeline-creds.mjs | FINDINGS §39 | P1 (security) |
