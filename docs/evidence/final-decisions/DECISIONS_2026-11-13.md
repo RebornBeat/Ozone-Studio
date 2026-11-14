@@ -28,3 +28,6 @@ All code below is PARSE-ONLY (rustfmt / node --check / ts.transpileModule): neve
 - Ozone Vault: CAPTURE (design in DESIGNED_NOT_BUILT §5), build after the gate.
 - Screen-overlay assistant: NOT now (deferred). All other UI designs: capture in the ledger (done: audit rows 3, 6, 8).
 - A FULL CODE REVIEW of everything (call graphs, call-site intelligence, keyword program + algorithms efficiency/soundness, meta capture completeness, training readiness, latency candidates, provider-step args, relationships, fork-branch merge, dead refinement code) is run READ-ONLY first; a final summary of how everything comes together and the complete edit list are produced BEFORE any edit.
+
+## Addendum 2026-11-14: jurisdiction requirements scope (operator clarification)
+Each jurisdiction may have legal requirements around TOOLS, METHODOLOGIES or other items that must then be required; the per-jurisdiction requirements engine (requirements.rs) must therefore cover not only outbound calls/destinations/walks but also applying a methodology, using a blueprint, running a modality/pipeline and installing a listing (`applies.items`, FINDINGS_INLINE §13; ALL_EDITS #17). The earlier "clock-gated jurisdiction child" memory was NOT this; it was an old local awaiting item (FINDINGS §2).
