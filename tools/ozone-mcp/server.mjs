@@ -312,6 +312,7 @@ const TOOLS = [
   { name: "ozone_callgraph_system", description: "READ. The host's own call graphs: walk stages, loops, call routes (GET /callgraph/system).", inputSchema: obj() },
   { name: "ozone_callgraph_live", description: "READ. What actually ran in one walk, joined by trace id (GET /callgraph/live). Give task_id, trace_id or latest=true.", inputSchema: obj({ task_id: { type: "number" }, trace_id: { type: "string" }, latest: { type: "boolean" } }) },
   { name: "ozone_callgraph_runs", description: "READ. Every recorded run (walk trace), newest first, with its task id/status and the newest stage seen; since_ms narrows to runs active since that unix-ms time (GET /callgraph/runs). Pick a trace_id, then follow it with ozone_callgraph_events.", inputSchema: obj({ since_ms: { type: "number" } }) },
+  { name: "ozone_callgraph_meta", description: "READ. Finished (and running) model calls of the BACKGROUND LOOPS (amt_loop, assistant, i_loop, meta_loop, keyword_settle…) after a cursor, each tagged with its loop; loops belong to no task trace (GET /callgraph/meta). Pass the returned `next` as after_ms to follow.", inputSchema: obj({ after_ms: { type: "number" } }) },
   { name: "ozone_callgraph_events", description: "READ. One run's stage events and finished model calls after a cursor, oldest first, plus `next` (GET /callgraph/events). Give task_id or trace_id; pass the returned `next` (minus 1, then de-duplicate) as after_ms to follow a live run.", inputSchema: obj({ task_id: { type: "number" }, trace_id: { type: "string" }, after_ms: { type: "number" } }) },
   { name: "ozone_callgraph_files", description: "READ. Graphs the host created by itself for linked files (graph_on_link ledger: status, content hash, graph id, per-modality entry meaning) (GET /callgraph/files).", inputSchema: obj({ project_id: { type: "number" } }) },
   { name: "ozone_gaps", description: "READ. Capability gaps and their provenance (GET /capability/gaps).", inputSchema: obj() },
@@ -373,6 +374,7 @@ async function callTool(name, a) {
       return get("/callgraph/live" + qs(q));
     }
     case "ozone_callgraph_runs": return get("/callgraph/runs" + qs({ since_ms: uint(a.since_ms, "since_ms") }));
+    case "ozone_callgraph_meta": return get("/callgraph/meta" + qs({ after_ms: uint(a.after_ms, "after_ms") }));
     case "ozone_callgraph_events": {
       const q = { task_id: uint(a.task_id, "task_id"), trace_id: a.trace_id, after_ms: uint(a.after_ms, "after_ms") };
       if (q.task_id === undefined && !q.trace_id) throw new Error("give task_id or trace_id");
