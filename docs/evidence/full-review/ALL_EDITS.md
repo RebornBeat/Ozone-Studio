@@ -30,3 +30,9 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 24 | Re-read dna and kinematics (and any modality with many synthetic markers) for fabricated-output regressions | assets/pipelines/modalities/{dna,kinematics} | FINDINGS §16 | P2 |
 | 25 | UI `useRuns`/`useRunEvents`: set runs only when changed, stable `watched`, incremental sorted insert instead of re-sorting all events every poll | ui/src/graphkit/runTrace.ts | FINDINGS §17 | P2 |
 | 26 | `zsei/storage.rs`: treat a short/truncated mmap (shorter than the header/record slice) as a load error, not an index panic (13 fixed-size slice unwraps) | src/zsei/storage.rs | FINDINGS §18 | P3 |
+| 27 | Provider steps: remove the optional-skip path (pause/retry like required) or remove the `optional` flag — OPERATOR DECISION (no-skip vs optional rules) | stages.rs `execute_provider_step`, types/blueprint.rs, tool_binding.rs, stage 4 table | FINDINGS §20.1 | P1 |
+| 28 | Check walk_expansion + cancellation between ready steps inside the `for` | stages.rs `stage_6_to_8_execute_steps` | FINDINGS §20.2 | P1 |
+| 29 | Validate/repair `depends_on` at blueprint population (dangling/cyclic), topological order; deadlock branch → pause with reason | blueprint creation (stages.rs stage 3), stage 6–8 | FINDINGS §20.3 | P1 |
+| 30 | Step bookkeeping: `update_step`/`update_progress` errors → log + durable retry or pause | stages.rs, task/mod.rs | FINDINGS §20.4 | P1 |
+| 31 | `complete_step` helper (dedupe the two branches); drop the non-binding `max_iterations` guard | stages.rs | FINDINGS §20.5/7 | P3 |
+| 32 | OPTIONAL design: concurrent independent steps under the gate's Lane tier (needs positional-context ruling) | stages.rs, pipeline/gate.rs | FINDINGS §20.6 | P3 (decision) |
