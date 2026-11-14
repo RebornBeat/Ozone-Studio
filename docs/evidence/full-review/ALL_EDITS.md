@@ -65,3 +65,7 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 57b | Blueprint persistence: durable write + retry; a failed persist pauses stage 3 (no 'proceeds, nothing reusable') | stages.rs ~2287, 618 | FINDINGS §30.4 | P1 |
 | 58 | `enqueue_task`: never refuse (hold/queue); wire or remove `max_queued_tasks`; show queue depth in UI | task/mod.rs:748, config/mod.rs:523, lib.rs | FINDINGS §30.6 | P2 |
 | 59 | Route all state/content writes through `durable_write` (AMT files, blueprint body, index files, config.toml, token, actors, context_mirror, i_loop, review, peer_import, bootstrap) + 'no direct state write' grep gate in the suite | listed in §30.7 | FINDINGS §30.7 | P1 (task/AMT/blueprint/config) P2 (rest) |
+| 60 | `/config/set`: atomic durable write of config.toml (+ `.prev`), mode 0600 on write and at boot | grpc/mod.rs ~4686, config/mod.rs | FINDINGS §31 | P1 |
+| 61 | config.toml permissions: local 664→600 now; EU 644→600 is an OPERATOR action (`chmod 600 /opt/ozone-studio/config.toml`, local first); prefer `api_key_env`/Vault over a key in the file | local files, EU, host boot check | FINDINGS §31 | P1 (EU operator-gated) |
+| 62 | Replace runtime `std::env::set_var` (28 sites) with a process-global config cell + `Command::env`; keep set_var for single-threaded boot only | grpc/mod.rs, entry_gate.rs, lib.rs, pipeline spawn | FINDINGS §31 | P2 |
+| 63 | `/config/set`: validate numeric ranges (no `as u16/u32` truncation), error names the bad field | grpc/mod.rs | FINDINGS §31 | P3 |
