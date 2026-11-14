@@ -118,3 +118,4 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 110 | context_mirror slug(): truncate by chars, not bytes (panic on multibyte) | context_mirror.rs:93 | FINDINGS §62 | P1 | not made |
 | 111 | gcal/zoom order sync: hostPost try/catch, per-item map save, retire-failure handling, atomic map/token writes; visual-mcp capture error passthrough | tools/gcal-mcp, zoom-mcp, visual-mcp | FINDINGS §64 | P2 | not made |
 | 112 | Remove literal 0.9 confidence on jurisdiction scope edges (lib.rs:234/249) and its UI display; speaking waveform from real analyser | lib.rs, JurisdictionHierarchy.tsx, MetaPortion.tsx | FINDINGS §65 | P2 | not made |
+| 109 | (CORRECTED → P3, superseded by #113) literal max_tokens are hints only, not sent unless OZONE_API_FORCE_MAX_TOKENS=1 | see FINDINGS_INLINE §62 correction | | P3 | not made |
