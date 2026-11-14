@@ -94,7 +94,7 @@ Later stages (order proposed, operator decides): image, audio, video, math, geos
 - Defect regression: every failure found during surgery becomes a permanent row in MASTER_TEST_GUIDE §15-style catalog.
 
 ## 9. Still NOT reviewed (deferred by the operator — "leave for later")
-Modality bodies only grepped (radar, sonar, thermal, depth, hyperspectral, EM, BCI, proteomics, biology, CAD, 3D, kinematics, control; chemistry/dna beyond stubs), audio DSP maths, image decoders, geospatial geometry; UI: graphkit internals, views/engines/*, most views/capture/* bodies, Marketplace/WorkOrderTree bodies; `assets/pipelines/shared` (empty). These are planned to be reviewed BY Ozone's own graph traversal in a later stage (§3 benchmark), not by another manual pass.
+Modality bodies only grepped (radar, sonar, thermal, depth, hyperspectral, EM, BCI, proteomics, biology, CAD, 3D, kinematics, control; chemistry/dna beyond stubs), audio DSP maths, image decoders, geospatial geometry; UI: graphkit internals, views/engines/*, most views/capture/* bodies, Marketplace/WorkOrderTree bodies; These are planned to be reviewed BY Ozone's own graph traversal in a later stage (§3 benchmark), not by another manual pass.
 
 ## 10. Test rows added by the final pass (not RUN)
 | row | test | expected before edits |
@@ -111,3 +111,9 @@ Modality bodies only grepped (radar, sonar, thermal, depth, hyperspectral, EM, B
 | T-S6 | pipeline 39 invoked without the wrapper | expected "Proceed 0.9" pre-#501 |
 | T-S7 | gcal/zoom order sync with host down mid-loop, then up | expected duplicate tasks pre-#111 |
 | T-S8 | `/ws` without session; `Origin: null` | expected accepted pre-#93/#94 |
+
+| T-S9 | POST to a pipeline's 127.0.0.1:<port>/execute with no credential, and with `Origin: http://evil` | expected EXECUTES pre-#509 (FP-6) |
+| T-S10 | register a pipeline; stat its `.cred` file during creation (strace/inotify or umask 022) | expected 0644 window pre-#511 |
+| T-S11 | POST invalid JSON to /execute | expected handler runs on `{}` pre-#510 |
+
+Correction (2026-11-14): `assets/pipelines/shared` is not empty and WAS reviewed (FINDINGS_FINAL_PASS FP-6); it is removed from the deferred list. R13 now includes pipeline-layer /execute.

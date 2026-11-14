@@ -189,3 +189,7 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | #506 | FINAL_PASS | P1 | RS+MCP/JS | task_manager: single tasks.json owner, no `let _ =` writes |  |  |
 | #507 | FINAL_PASS | P3 | UI | Shared visibility-aware in-flight-guarded poller |  |  |
 | #508 | FINAL_PASS | P3 | UI | UI shows host-unreachable after consecutive poll failures |  |  |
+| #509 | FINAL_PASS | P1 | RS | Pipeline /execute requires host-issued credential; reject browser-origin requests |  |  |
+| #510 | FINAL_PASS | P2 | RS | Malformed envelope → 400, not empty-action |  |  |
+| #511 | FINAL_PASS | P1 | RS | Credential file created with mode 0600 (no write-then-chmod window) |  |  |
+| #512 | FINAL_PASS | P3 | RS | Durable capture append + monotonic span id; honest HTTP status |  |  |

@@ -7,3 +7,7 @@
 | 506 | task_manager: single tasks.json owner, no `let _ =` writes | task_manager/main.rs | FP-4 (+#57) | P1 | not made |
 | 507 | Shared visibility-aware in-flight-guarded poller | ui/src (43 intervals) | FP-5 | P3 | not made |
 | 508 | UI shows host-unreachable after consecutive poll failures | PairingPanel etc. | FP-5 | P3 | not made |
+| 509 | Pipeline /execute requires host-issued credential; reject browser-origin requests | shared/ozone_serve.rs ~95–106 | FP-6 | P1 | not made |
+| 510 | Malformed envelope → 400, not empty-action | ozone_serve.rs | FP-6 | P2 | not made |
+| 511 | Credential file created with mode 0600 (no write-then-chmod window) | ozone_serve.rs save_cred | FP-6 | P1 | not made |
+| 512 | Durable capture append + monotonic span id; honest HTTP status | shared/capture.rs:132, ozone_serve.rs write_response | FP-6 | P3 | not made |
