@@ -72,3 +72,11 @@ FIXED 2026-11-13 (state notes/replacement paragraph added, additive): README "St
 
 ## 7. Follow-up pass (not yet done)
 Per-item verification of every **D** row above, and a full read of the guides listed under "NOT covered" in §0 plus a spec-vs-code diff of `OZONE_STUDIO_SPECIFICATION.md` / `technical_documentation.md`. Recommended as parallel forks per document cluster once usage allows; each returns a table row per designed item with V/S/open and the evidence line.
+
+
+## 8. CORRECTIONS 2026-11-14 (parent, inline verification — supersede the rows above)
+- Row 9 (latency candidates): C3 gate, C4 reorder-by-health, C6 kill-on-abandon, C7 per-lane retry are BUILT; C5 superseded by the progress-aware ceiling. See docs/evidence/full-review/FINDINGS_INLINE.md §1.
+- Row 20 (merge-back v2): BUILT as `AMT::merge_back_to_main` (amt.rs ~546, tested).
+- Row 11 (auto_broadcast_sync text): fixed for hosts that report `exchange`; only the offer→listing rename remains.
+- Rows 4/1: see §1 and DECISIONS_2026-11-13.
+- Consolidated edit list: docs/evidence/full-review/ALL_EDITS.md; how it comes together: FINAL_SUMMARY.md.

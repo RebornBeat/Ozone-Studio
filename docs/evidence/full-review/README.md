@@ -1,0 +1,3 @@
+# Full code review, 2026-11-13 — READ-ONLY (no code edits)
+
+Operator: "full review of all code; let me know how everything actually comes together in a final summary BEFORE edits, to capture all edits we will need to make." Seven area reviews (A1–A7). Each writes `<area>/FINDINGS.md` (how it works, verified with file:line; defects; inefficiencies; intelligence of call sites; stale docs; verification of the audit's D rows) and `<area>/EDITS_NEEDED.md` (every edit to make: file/function, why, priority, risk, doctrine check). The parent compiles `FINAL_SUMMARY.md` (how everything comes together) and `ALL_EDITS.md` from them. No skipping; nothing is "left for later" without a ledger row.
