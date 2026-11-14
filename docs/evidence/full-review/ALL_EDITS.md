@@ -47,3 +47,11 @@ Priority: P1 = do right after the build gate is green; P2 = next wave; P3 = late
 | 40 | Re-plan prompt must carry the previous plan + simulated risks/needs/availability facts + clarifications; record plan-version diff; stop on a yes/no 'resolved the stated problems?' instead of a rank | stages.rs stage 3 blueprint prompt (~1560–1700), E15 loop, work_order_after_replan | FINDINGS §26.3a | P1 |
 | 41 | One stage numbering across code/log markers/UI/docs (+ mapping table) | stages.rs, mod.rs, ui, docs/CALL_ROUTE_REGISTRY | FINDINGS §26.3e | P3 |
 | 42 | Close the prediction↔execution loop: record per step predicted needs present? produces observed? (facts) for meta/ML | stages.rs step execution, run_spans/capture | FINDINGS §26.3d | P2 |
+| 43 | Replace attempt caps (meta gap draft 10, amt re-expansion 10) with escalating backoff + visible stuck state/ripple; never `handled=true` on failure | meta_loop.rs ~1017, amt_loop.rs ~490, ripple_class.rs | FINDINGS §27.1 | P1 |
+| 44 | Methodology compliance check: pause/hold+retry instead of continuing without a verdict | stages.rs ~4195–4260 | FINDINGS §27.2 | P1 |
+| 45 | File-role classification: retry/pause until every attached graph is classified (no empty/partial proceed) | graphs.rs ~555–650 | FINDINGS §27.3 | P1 |
+| 46 | `complete_or_park` failure: durable retry + OperatorActionNeeded | stages.rs ~4340 | FINDINGS §27.4 | P1 |
+| 47 | Post-execution (stage 12) failures: durable retry item | stages.rs ~4415–4766 | FINDINGS §27.5 | P2 |
+| 48 | Ignored results → durable retry/pause: work_order.rs:59 graft_item (P1: completion semantics), persist_chat_turn ×4, amt_candidates::append ×2, graphs.rs hooks ×3, record_with_cap, reconcile_tool_bindings, update_step/progress | work_order.rs, mod.rs, amt.rs, graphs.rs, stages.rs | FINDINGS §27.6 | P1/P2 |
+| 49 | MCP graph unknown relations: map to RelatedTo + original name instead of skipping | mcp_graph.rs 451/577 | FINDINGS §27.7 | P2 |
+| 50 | review.rs: traversal failure → warn + ripple | consciousness/review.rs:63 | FINDINGS §27.8 | P3 |
