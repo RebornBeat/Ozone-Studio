@@ -638,7 +638,7 @@ impl PromptOrchestrator {
 
     /// Read a Blueprint container's body file (the JSON at
     /// storage.object_store_path, resolved under OZONE_ZSEI_DATA_DIR).
-    fn read_blueprint_body(container: &serde_json::Value) -> Option<serde_json::Value> {
+    pub(crate) fn read_blueprint_body(container: &serde_json::Value) -> Option<serde_json::Value> {
         let rel = container
             .get("local_state")
             .and_then(|ls| ls.get("storage"))

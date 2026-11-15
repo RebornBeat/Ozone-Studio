@@ -1,0 +1,102 @@
+{
+ "slug": "every-model-call-names-its-site-and-passes-capture",
+ "kind": "create",
+ "status": "ready",
+ "target_name": null,
+ "target_hint": null,
+ "source_quotes": [
+  "all fixes should be applied all nothing should be captured by design only",
+  "be careful with call site modifications add methodologies around everytime found as needed",
+  "ensure nothing else is captured by design only capture all edits",
+  "we need to ensure all fan outs are appropriate"
+ ],
+ "overlap_check": "'Facts About the Code Are Generated, Checked for Drift and Honest About Limits' (40179) covers generated call graphs and registries with a drift check; 'Review Every Call Site Against the Gate, Not Only the Obvious Route' (40175) covers gate coverage per destination. Neither says that every model call names its own site, goes through the one capture path with the inner retry, and has a registry row in the same change; this one does, and cross-references both.",
+ "memory_links": "feedback_confetti_never_dropped, persistent_cache_and_verification_discipline, feedback_ozone_first_taxonomy_test",
+ "evidence": [
+  "docs/ZERO_SHOT_CALL_REGISTRY.md \u00a725/\u00a726",
+  "tests/call_site_registry.rs",
+  "docs/evidence/live-surgery/CALL_SITE_COVERAGE_2026-11-15.md",
+  "docs/REVIEW_ALIGNMENT_2026-11-05.md B1"
+ ],
+ "payload": {
+  "action": "Create",
+  "name": "Every Model Call Names Its Site, Passes the Capture Path and Has a Registry Row",
+  "category_id": 0,
+  "description": "A model call is a call site with its own name. It goes through the one capture path (ledger row with the site name, the same inner retry), and the registry row, key-table entry and context row are added in the same change; a drift test fails when a site has none. A call that bypasses capture, or shares one label with others, is a gap to fix, not a design.",
+  "principles": [
+   {
+    "name": "A call you cannot name is a call you cannot review",
+    "description": "The ledger row says which site asked. One shared label for many sites hides which question failed, was held or was retried.",
+    "priority": 5
+   },
+   {
+    "name": "Capture is the path, not an option",
+    "description": "A call that reaches the executor around the capture path has no ledger row and no retry. Route it through the path; never add a second path.",
+    "priority": 5
+   },
+   {
+    "name": "Registry and code change together",
+    "description": "A new or renamed site, its registry row, its key-table entry and its context row are one change, checked by a test, so the registry cannot drift behind the code.",
+    "priority": 4
+   }
+  ],
+  "heuristics": [
+   {
+    "condition": "a prompt shows a count or a state read from a container",
+    "action": "read the real source (the body file, the store), not a field that only looked right: a blueprint said '0 steps' because its steps live in the body file"
+   },
+   {
+    "condition": "many calls share one ledger label",
+    "action": "split the label by function; the distinction is lost the day a failure needs it"
+   },
+   {
+    "condition": "a call fails because it is held (AWAITING_OPERATOR)",
+    "action": "the ledger row says it is held and why; it is retried, never dropped, and the operator's act that releases it is named"
+   }
+  ],
+  "decision_rules": [
+   {
+    "name": "Name the site",
+    "condition": "a model call is added or changed",
+    "outcome": "give it a site name that is unique per function, pass it into the capture path, and add its registry row, key-table entry and context row in the same change",
+    "requires": []
+   },
+   {
+    "name": "No path around capture",
+    "condition": "code calls the executor or a model route directly",
+    "outcome": "route it through the one capture path so it has a ledger row and the inner retry; record the change as a fixed gap",
+    "requires": []
+   },
+   {
+    "name": "A test holds the registry",
+    "condition": "a call site is added, renamed or removed",
+    "outcome": "the drift test diffs code sites against the registry and fails on a missing row or a bare shared label; nothing is removed to make it pass",
+    "requires": []
+   },
+   {
+    "name": "Change a call site with care",
+    "condition": "an existing call site or its prompt is modified",
+    "outcome": "keep its prompt, retry, parsing and fan-out unchanged unless the change is the point; capture the edit, build it, test it, and say which level was reached (compiled, tested, live-observed)",
+    "requires": []
+   }
+  ],
+  "keywords": [
+   "call site",
+   "ledger",
+   "capture",
+   "registry",
+   "zero-shot",
+   "drift test",
+   "site name"
+  ],
+  "topics": [
+   "call sites",
+   "capture",
+   "registry"
+  ]
+ },
+ "final": {
+  "version": "v1",
+  "decision": "keep"
+ }
+}

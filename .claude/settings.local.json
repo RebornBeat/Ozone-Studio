@@ -11,7 +11,8 @@
       "mcp__ozone-mcp__ozone_run_status",
       "mcp__ozone-mcp__ozone_walk_feed",
       "mcp__ozone-mcp__ozone_health",
-      "mcp__ozone-mcp__ozone_held_calls"
+      "mcp__ozone-mcp__ozone_held_calls",
+      "mcp__ozone-mcp__ozone_orchestrate"
     ]
   }
 }

@@ -876,3 +876,27 @@ The walk put 133 host-issued requests to the agent-provider model (agent_request
 | 2 | jurisdiction review (§24) | jurisdiction.rs `resolve_jurisdiction_review` | yes |
 | 1 each | branch discovery, blueprint, simulation, consciousness gate, response render, 2 compliance checks | §1/§18 | yes |
 Gaps found (recorded, not fixed): (a) the text-modality pipeline's ten extraction prompts are call sites with no row here; (b) their ledger rows (pipeline_zero_shot_calls.jsonl) all carry the single label `llm_execute`, so the site cannot be told from the ledger — the same defect REVIEW_ALIGNMENT B1 found for `walk:pipeline-9`; (c) `amt_branch_graph_native` (amt.rs:1188) is still not in the §18 key table; (d) the host ledger (zero_shot_calls.jsonl) shows 18 rows for this trace against 133 agent requests, because votes and pipeline-internal calls are captured elsewhere; no single place counts every call. Fix direction (not built): each pipeline call passes its function name as the ledger site; a test diffs code sites ⟷ ledger labels ⟷ this registry.
+
+## 26. 2026-11-15 — text-modality call sites NAMED (COMPILED; the label change is not yet live-observed) — closes the §25 gaps
+`assets/pipelines/modalities/text/main.rs`: `llm_execute` is now `llm_execute_at(site, pipeline_id, input)`; every call passes its own site, and the ledger row (`model_calls/pipeline_zero_shot_calls.jsonl`, field `call_site`) carries it. Nothing was removed; each call keeps its prompt, retry and parsing. Three sites called `self.executor.execute` directly, so they had NO ledger row and NO inner retry; they go through the same path now (this also meters them in `llm_calls`/`tokens_used`).
+| Site label | Function | Question asked |
+|---|---|---|
+| `text_yes_no_vote` | `ask_yes_no` | strict YES/NO validation vote (strength-N) |
+| `text_next_sentence` | `extract_next_sentence` | next sentence boundary |
+| `text_section_event` | `extract_next_section_event` | next section/subsection marker |
+| `text_paragraph` | `extract_next_paragraph` | next paragraph boundary (validated by `text_yes_no_vote`) |
+| `text_embedded_modality` | `extract_next_modality` | embedded non-prose content |
+| `text_grammar_relationships` | `extract_grammar_relationships_from_text` | grammar relationships within text |
+| `text_clean_chunk` | `clean_chunk` | clean/normalize a chunk (was uncaptured, no retry) |
+| `text_keywords` | `extract_keywords_attempt` | keywords |
+| `text_entities` | `extract_entities_from_text` | named entities (was uncaptured, no retry) |
+| `text_topics` | `extract_topics_attempt` | topics/themes |
+| `text_sentence_list` | `list_sentences_for_paragraph` | list and grammar-correct sentences of a span |
+| `text_grammar_extraction` | `grammar_extraction_task` (via `llm_execute_task`) | grammatical structure of one sentence |
+| `text_sentence_relationships` | `extract_grammar_from_graphs` | relationships between a sentence and the following ones |
+| `text_omex_parser` | `process_chunk_omex` | OMEX text parser pipeline call |
+| `text_sentiment` | `analyze_sentiment` | sentiment (was uncaptured, no retry) |
+Other modality pipelines label every call `llm_zero_shot` with `pipeline` = the modality, one call function each (distinguishable by `pipeline`). Host labels still missing from the §18 key table: `amt_branch_graph_native` (amt.rs:1188, per-branch graph-native discovery, 6 calls in the golden walk), `amt_branch_generation`, `amt_intent_extraction`, `amt_cross_ref` (REVIEW_ALIGNMENT B1 counts). Drift test: `tests/call_site_registry.rs` fails when a `llm_execute_at("…")` site is missing here, when a bare `llm_execute` label returns, or when a `llm_execute_at` call bypasses naming.
+Related findings fixed the same day: (1) the related-blueprint line in the AMT prompt said "(0 steps)" for a 3-step blueprint (it counted child containers; the steps live in the body file) — it now lists the step descriptions (amt.rs, `read_blueprint_body` made `pub(crate)`); compiled and lib-tested 340/340, host NOT restarted so it is not live. Open, not fixed: the text pipeline test `test_create_and_query_graph` writes to the live host (refused here with "valid session_token required") — a test-isolation defect (#572).
+Host key-table additions (§18 rows that were missing; sites verified in the code 2026-11-15): `amt_branch_graph_native` | amt.rs:1188 | per-branch graph-native branch discovery; `amt_branch_generation` | amt.rs:1721 | branch generation for an intent; `amt_intent_extraction` | amt.rs:1555 (warn site; the call is in the same function) | intent extraction, held and re-asked on failure; `amt_cross_ref` | amt.rs:2279/2300 | cross-reference verdict between branches, unparseable verdict recorded, never assumed absent.
+Methodology added for this class of change (2026-11-15, applied through pipeline 12; draft docs/evidence/methodology-final/drafts/59_…json, ledger docs/evidence/methodology-final/applied_59.json): "Every Model Call Names Its Site, Passes the Capture Path and Has a Registry Row" = container 40772 (version 1).

@@ -3630,14 +3630,25 @@ Return ONLY valid JSON with a single one-word answer:
                         .and_then(|m| m.get("name"))
                         .and_then(|n| n.as_str())
                         .unwrap_or("unnamed blueprint");
-                    let bp_children = bp_container
-                        .get("local_state")
-                        .and_then(|ls| ls.get("child_ids"))
-                        .and_then(|c| c.as_array())
-                        .map(|a| a.len())
-                        .unwrap_or(0);
+                    // The steps live in the blueprint's BODY file (typed containers have no step children), so counting `child_ids`
+                    // always said "0 steps" (found live 2026-11-15, blueprint #40540 with 3 steps). Read the body, as the cross-walk
+                    // design promised: the step descriptions are what a later walk needs to see.
+                    let body = Self::read_blueprint_body(&bp_container);
+                    let step_descriptions: Vec<String> = body
+                        .as_ref()
+                        .and_then(|b| b.get("steps"))
+                        .and_then(|st| st.as_array())
+                        .map(|arr| arr.iter().filter_map(|st| st.get("description").and_then(|d| d.as_str()).map(String::from)).collect())
+                        .unwrap_or_default();
+                    let bp_children = step_descriptions.len();
                     knowledge.methodology_summaries.push(
-                        format!("[RELATED BLUEPRINT #{}] {} ({} steps) — prior work on this topic exists; review it before designing from scratch", bp_id, bp_name, bp_children)
+                        format!(
+                            "[RELATED BLUEPRINT #{}] {} ({} steps{}) — prior work on this topic exists; review it before designing from scratch",
+                            bp_id,
+                            bp_name,
+                            bp_children,
+                            if step_descriptions.is_empty() { String::new() } else { format!(": {}", step_descriptions.join(" | ")) }
+                        )
                     );
                 }
             }

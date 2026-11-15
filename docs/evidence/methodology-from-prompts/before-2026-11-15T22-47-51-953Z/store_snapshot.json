@@ -1,0 +1,307 @@
+[
+ {
+  "id": 40158,
+  "name": "There Is No Skip: Fix It or Pause and Retry",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40146,
+  "name": "Local First Then Sync to the EU",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40173,
+  "name": "Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30015,
+  "name": "Mathematical Rigor",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40175,
+  "name": "Review Every Call Site Against the Gate, Not Only the Obvious Route",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40154,
+  "name": "Model Routing Respects the Operator's Chain",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40156,
+  "name": "Control Processes by PID",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30001,
+  "name": "Conversational Response",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40160,
+  "name": "Establish Invariants by Construction, Not by Failing",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40213,
+  "name": "Version History Is Chunked, Verified and Reversible",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40210,
+  "name": "Work Order Completion Is Final",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40153,
+  "name": "Blueprint Steps Come From Rules",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40138,
+  "name": "Stored Values Are Read as Stored",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40132,
+  "name": "Binary Judgments and Measured Numbers",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30005,
+  "name": "Security Awareness",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30013,
+  "name": "Exploratory Analysis",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40147,
+  "name": "Review Parse-Only Edits Like a Compiler",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40159,
+  "name": "Only What Can Be Read Is Linked",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40183,
+  "name": "Verification Lives Outside Production Code",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40178,
+  "name": "Measure and Batch the Judgment Calls We Generate Ourselves",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30011,
+  "name": "Documentation Standards",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40137,
+  "name": "Optimized Routes Sit Beside the Sequential Path",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40142,
+  "name": "Peer Marketplace Notifies and Gates",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40139,
+  "name": "Gates That Remove Data Must See Evidence",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30003,
+  "name": "Clean Code Principles",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40217,
+  "name": "Every Entry Point Names Its Credential and Protects Its Mutations",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40180,
+  "name": "Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40177,
+  "name": "Host-Called Pipelines Accept the Envelope and Flat Input",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30002,
+  "name": "Contextual Awareness",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40162,
+  "name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40133,
+  "name": "Chunk to the Reading Model's Window",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40143,
+  "name": "Create What Is Missing On Identified Need",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30016,
+  "name": "Host Lifecycle Management",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40144,
+  "name": "Gates That Cannot Judge Await",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40174,
+  "name": "Coordinate Agents Through the Shared Context",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30009,
+  "name": "Data Analysis Methodology",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30012,
+  "name": "Technical Writing",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40140,
+  "name": "Keyword Capture Validated and Hit Driven",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40145,
+  "name": "Verify Ozone Through Ozone as a Third Party",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40155,
+  "name": "Confirm Ambiguous Keep or Revert Instructions",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40149,
+  "name": "Automatic Behaviors Have Switches Default On",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40151,
+  "name": "Stubs Fail and Never Fabricate",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40179,
+  "name": "Facts About the Code Are Generated, Checked for Drift and Honest About Limits",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40184,
+  "name": "Every Modality Has a Call Graph Rule",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30004,
+  "name": "Code Review Best Practices",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40157,
+  "name": "Created Tools Publish Only Their Own General Body",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30014,
+  "name": "Formal Proof Methods",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40161,
+  "name": "Identifiers Come From the Store, Never From a Clock",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40150,
+  "name": "Ask What Ozone Already Owns First",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40148,
+  "name": "Remove Only What Is Shown To Be Superseded",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30007,
+  "name": "Test-Driven Development",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40176,
+  "name": "MCP Agents Take Part in a Walk Without Becoming Part of Its Control Flow",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40134,
+  "name": "Zero-Shot Calls Are Never Dropped",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40152,
+  "name": "Authoring a Sound Methodology",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30010,
+  "name": "API Design Principles",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30008,
+  "name": "Incremental Development",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40220,
+  "name": "Jurisdiction Is a Per-Instance Policy With a Durable Record",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40163,
+  "name": "Resource Floors Pause the Work, They Never Skip or Refuse It",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40141,
+  "name": "Learning Models Train Continuously",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 40164,
+  "name": "Link Captures the Structure First, the Walk Adds Intelligence on One Shared State",
+  "container_type": "Methodology"
+ },
+ {
+  "id": 30006,
+  "name": "Impact-First Development",
+  "container_type": "Methodology"
+ }
+]

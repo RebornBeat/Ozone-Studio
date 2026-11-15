@@ -2656,8 +2656,14 @@ impl TextModalityPipeline {
     /// Execute a pipeline call, metering tokens and call count. Every LLM
     /// interaction in this pipeline goes through here so the orchestrator's
     /// token budget stays truthful.
-    async fn llm_execute(
+    ///
+    /// EVERY call names its CALL SITE (`site`): the ledger row (`pipeline_zero_shot_calls.jsonl`) carries it, so a row says which
+    /// extractor asked (docs/ZERO_SHOT_CALL_REGISTRY.md §26). It used to be one unnamed `llm_execute` label for all of them, and
+    /// three sites (clean_chunk, extract_entities_from_text, analyze_sentiment) called the executor directly with no capture and
+    /// no inner retry at all; they go through here now.
+    async fn llm_execute_at(
         &self,
+        site: &str,
         pipeline_id: u64,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
@@ -2674,7 +2680,7 @@ impl TextModalityPipeline {
         let mut result = self.executor.execute(pipeline_id, input.clone()).await;
         capture::capture_zero_shot_call(
             "text",
-            "llm_execute",
+            site,
             &prompt_preview,
             &result,
         );
@@ -2703,7 +2709,7 @@ impl TextModalityPipeline {
             result = self.executor.execute(pipeline_id, input).await;
             capture::capture_zero_shot_call(
                 "text",
-                "llm_execute",
+                site,
                 &prompt_preview,
                 &result,
             );
@@ -2720,7 +2726,7 @@ impl TextModalityPipeline {
     /// contract (k_validation) — single source for host and pipelines.
     async fn ask_yes_no(&self, prompt: String) -> (Option<bool>, u64) {
         let input = k_validation::yes_no_input(&prompt);
-        match self.llm_execute(9, input).await {
+        match self.llm_execute_at("text_yes_no_vote", 9, input).await {
             Ok(result) => {
                 let tokens = result.get("tokens_used").and_then(|t| t.as_u64()).unwrap_or(0);
                 let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
@@ -2817,7 +2823,7 @@ If {task_word} sentence exists: {{"found": false}}"#,
             "system_prompt": "Sentence identification with grammar correction. Return only valid JSON. No explanation."
         });
 
-        match self.llm_execute(9, input).await {
+        match self.llm_execute_at("text_next_sentence", 9, input).await {
             Ok(result) => {
                 let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
                 if raw.trim().is_empty() {
@@ -3275,7 +3281,7 @@ or {{"found": false}}"#,
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = self.llm_execute(9, input.clone()).await;
+            let result = self.llm_execute_at("text_section_event", 9, input.clone()).await;
             let raw = match &result {
                 Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 Err(_) => String::new(),
@@ -3559,7 +3565,7 @@ or {{"found": false}} if no paragraph remains after the given position."#,
             "system_prompt": "Paragraph boundary detection. Return only valid JSON. No explanation."
         });
 
-        match self.llm_execute(9, input).await {
+        match self.llm_execute_at("text_paragraph", 9, input).await {
             Ok(result) => {
                 let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
                 let json_str = Self::extract_json_from_response(raw, '{', '}');
@@ -3821,7 +3827,7 @@ or {{"found": false}}"#,
             "system_prompt": "Modality occurrence detection. Return only valid JSON. No explanation."
         });
 
-        match self.llm_execute(9, input).await {
+        match self.llm_execute_at("text_embedded_modality", 9, input).await {
             Ok(result) => {
                 let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
                 let json_str = Self::extract_json_from_response(raw, '{', '}');
@@ -4073,7 +4079,7 @@ Return ONLY a valid JSON array:
         let mut attempt = 0;
         let json_str = loop {
             attempt += 1;
-            let result = self.llm_execute(9, input.clone()).await;
+            let result = self.llm_execute_at("text_grammar_relationships", 9, input.clone()).await;
             let raw = match &result {
                 Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 Err(_) => return vec![],
@@ -4179,7 +4185,7 @@ Return ONLY a valid JSON array:
             "system_prompt": "You are a text cleaning assistant. Return only valid JSON: {\"cleaned_text\": \"...\"}. No explanation. No markdown. No preamble."
         });
 
-        match self.executor.execute(9, clean_input).await {
+        match self.llm_execute_at("text_clean_chunk", 9, clean_input).await {
             Ok(result) => {
                 let cleaned_text = result
                     .get("response")
@@ -4366,7 +4372,7 @@ RESPOND ONLY WITH JSON ARRAY: ["keyword1", "keyword2", ...]"#,
             input["model_override_config"] = v.clone();
         }
 
-        let result = self.llm_execute(9, input).await?;
+        let result = self.llm_execute_at("text_keywords", 9, input).await?;
         let response = result
             .get("response")
             .and_then(|r| r.as_str())
@@ -4422,7 +4428,7 @@ RESPOND ONLY WITH JSON ARRAY."#,
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = self.executor.execute(9, input.clone()).await;
+            let result = self.llm_execute_at("text_entities", 9, input.clone()).await;
             let response_text = result
                 .as_ref()
                 .ok()
@@ -4515,7 +4521,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = self.llm_execute(9, input.clone()).await?;
+            let result = self.llm_execute_at("text_topics", 9, input.clone()).await?;
             let response = result
                 .get("response")
                 .and_then(|r| r.as_str())
@@ -5651,7 +5657,7 @@ Return ONLY valid JSON:
             "system_prompt": "Sentence listing with grammar correction. Return only valid JSON. No explanation."
         });
 
-        match self.llm_execute(9, input).await {
+        match self.llm_execute_at("text_sentence_list", 9, input).await {
             Ok(result) => {
                 let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
                 let json_str = Self::extract_json_from_response(raw, '{', '}');
@@ -5921,7 +5927,7 @@ Return ONLY valid JSON:
     let parsed_opt: Option<serde_json::Value> = loop {
         grammar_attempt += 1;
         let (result, task_calls, task_tokens) =
-            Self::llm_execute_task(executor.clone(), 9, input.clone()).await;
+            Self::llm_execute_task("text_grammar_extraction", executor.clone(), 9, input.clone()).await;
         calls += task_calls;
         tokens_sum += task_tokens;
         let raw = match &result {
@@ -5965,6 +5971,7 @@ Return ONLY valid JSON:
     /// inner retry + token read). Returns (result, calls_made, tokens).
     /// KEEP IN SYNC with llm_execute — if one changes behavior, change both.
     async fn llm_execute_task(
+        site: &'static str,
         executor: std::sync::Arc<dyn PipelineExecutor>,
         pipeline_id: u64,
         input: serde_json::Value,
@@ -5976,7 +5983,7 @@ Return ONLY valid JSON:
             .unwrap_or("")
             .to_string();
         let mut result = executor.execute(pipeline_id, input.clone()).await;
-        capture::capture_zero_shot_call("text", "llm_execute", &prompt_preview, &result);
+        capture::capture_zero_shot_call("text", site, &prompt_preview, &result);
         let is_retry_worthy = match &result {
             Err(_) => true,
             Ok(v) => v
@@ -5990,7 +5997,7 @@ Return ONLY valid JSON:
             calls += 1;
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             result = executor.execute(pipeline_id, input).await;
-            capture::capture_zero_shot_call("text", "llm_execute", &prompt_preview, &result);
+            capture::capture_zero_shot_call("text", site, &prompt_preview, &result);
         }
         let tokens = match &result {
             Ok(v) => v.get("tokens_used").and_then(|t| t.as_u64()).unwrap_or(0),
@@ -6377,7 +6384,7 @@ If nothing relates, return empty arrays."#,
                 let mut cross_sentence_attempt = 0;
                 let parsed_opt: Option<serde_json::Value> = loop {
                     cross_sentence_attempt += 1;
-                    let result = self.llm_execute(9, input.clone()).await;
+                    let result = self.llm_execute_at("text_sentence_relationships", 9, input.clone()).await;
                     let raw = match &result {
                         Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                         Err(_) => break None,
@@ -6550,7 +6557,7 @@ If nothing relates, return empty arrays."#,
         });
 
         let parsed = self
-            .llm_execute(OMEX_TEXT_PARSER_PIPELINE_ID, input)
+            .llm_execute_at("text_omex_parser", OMEX_TEXT_PARSER_PIPELINE_ID, input)
             .await
             .map_err(|e| format!("OMEX parser failed: {}", e))?;
 
@@ -6894,7 +6901,7 @@ RESPOND ONLY WITH JSON."#,
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = self.executor.execute(9, input.clone()).await;
+            let result = self.llm_execute_at("text_sentiment", 9, input.clone()).await;
             let raw = match &result {
                 Ok(r) => r.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 Err(_) => return None,
