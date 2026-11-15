@@ -1,0 +1,29 @@
+{
+  "captured": "2026-11-15",
+  "what": "GL-P1 golden: real walk on the local DR host, real zsei_data store, Claude Code as the agent-provider model (ozone_orchestrate model=claude-code)",
+  "request": "In one sentence, what is the history store in Ozone-Studio?",
+  "run_token": "run-1794767981104377671",
+  "trace_id": "84e46ac107db49ac",
+  "task_id": 322,
+  "blueprint_id": 40540,
+  "state": "finished",
+  "success": true,
+  "execution_time_ms": 3039765,
+  "note_on_time": "most wall time is the agent answering each mechanical call by hand; Build AMT 1913233 ms, Blueprint Assignment 454823 ms, Step Execution 217368 ms",
+  "stages_completed": {
+    "1 Input Capture": true, "0 Jurisdiction Gate": "matched=0, blocked=false, rules_loaded=57 (graph)", "2 Text Normalization": true,
+    "3 Gather Methodologies": "19 methodologies", "4 Initial Graph Creation": true, "5 Build AMT": "Validated, 2 branches",
+    "6 Blueprint Assignment": "3 steps, missing 0", "7 Zero-Shot Simulation": "feasibility high", "8 Consciousness Gate": "Proceed",
+    "14 Jurisdiction Full Gate": "blocked=false", "9 Task Creation": 322, "10 Step Execution": "3 steps", "11 Result Collection": true,
+    "12 Post-execution Consciousness": true, "13 Response Delivery": true
+  },
+  "agent_answered_call_kinds": ["relevance (rule applies / clearly_not)", "branch discovery", "blueprint", "simulation", "consciousness gate", "jurisdiction review (plan, chunk 2)", "step answers x3", "compliance check x2", "render", "text-modality analysis (sections, paragraphs, embedded modality, sentences, grammar, relationships, entities, topics)"],
+  "observations_not_yet_fixed": [
+    "attempt_trail shows ~10 'openrouter/free' entries although the walk was started with model=claude-code; which calls left the host and whether the per-walk override covers them needs a check (possible #561 gap)",
+    "branch 4 in amt_summary is confidence 0 / verified false although the AMT validated",
+    "rendered response keeps scaffolding ('produced', 'then produced') because render-only rules forbid altering frame leaves",
+    "chat history in the step prompt carries paused test turns ('Hello, how are you?') and empty coordination rows (UNTRUSTED_DATA blocks with no body)",
+    "jurisdiction review arrives in chunks; later chunks carry no request text"
+  ],
+  "caveat": "bodies of the 45 repaired methodologies were correct for this run (repair_bodies ledger); this is one walk, not a regression suite"
+}
