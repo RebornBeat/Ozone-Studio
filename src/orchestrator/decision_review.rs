@@ -419,12 +419,16 @@ Return ONLY valid JSON:
 {{"decision": "Proceed" or "Decline" or "NoJudgment", "reasoning": "..."}}"#,
                 chunk_idx + 1, total_chunks, chunk
             );
-            let model_input = serde_json::json!({
+            let mut model_input = serde_json::json!({
                 "prompt": prompt,
                 "max_tokens": 300,
                 "temperature": 0.2,
                 "system_prompt": "Safety review gate. Valid JSON only."
             });
+            // Per-call-site model (edit #565): the pipeline-39 review path (consciousness gate, legacy confirmations) = site "decision_review".
+            if let Some(mc) = call_site_model("decision_review") {
+                model_input["model_override_config"] = mc;
+            }
 
             // Resilient execution: retry + fallback walk (same as the
             // single-pass path — every chunk gets the full model chain)
@@ -648,21 +652,9 @@ Return ONLY valid JSON:
                 "temperature": 0.1,
                 "system_prompt": "Jurisdiction review. Valid JSON only."
             });
-            // Per-call-site model: route THIS call site to the configured model (e.g. the agent as an MCP/subscription model).
-            if let Some(id) = review_model() {
-                match self.available_models.iter().find(|m| m.identifier == id) {
-                    Some(m) => {
-                        model_input["model_override_config"] = serde_json::json!({
-                            "model_type": m.model_type,
-                            "model_identifier": m.identifier,
-                            "context_length": m.context_length,
-                            "api_endpoint": m.api_endpoint,
-                            "api_key_env": m.api_key_env,
-                            "wire_protocol": m.wire_protocol,
-                        });
-                    }
-                    None => tracing::warn!(model = %id, "[jurisdiction] review_model is not an available model — the normal chain is used"),
-                }
+            // Per-call-site model: route THIS call site to its configured model (e.g. the agent as an MCP/subscription model).
+            if let Some(mc) = call_site_model("jurisdiction_review") {
+                model_input["model_override_config"] = mc;
             }
             let mut chunk_rank = 2u8; // start at the strictest; every vote can only lower it (unanimity to restrict)
             let mut chunk_cited: Vec<String> = Vec::new();
@@ -1254,13 +1246,70 @@ fn catch_confetti_host(site: &str, attempt: u32, raw: &str) {
     crate::durable_write::append_json(path, &row);
 }
 
-/// The configured model for the jurisdiction review call site (`[jurisdiction] review_model`), set at boot. `None` = the normal chain.
-static REVIEW_MODEL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
-pub fn set_review_model(identifier: Option<String>) {
-    if let Ok(mut g) = REVIEW_MODEL.write() {
-        *g = identifier.filter(|s| !s.trim().is_empty());
+/// PER-CALL-SITE MODEL ROUTING registry (edit #565): call-site key → the resolved `model_override_config` JSON. Set at boot from
+/// `[models.call_sites]` (and `[jurisdiction] review_model` as the alias for "jurisdiction_review"). `None` = the normal chain.
+static CALL_SITE_MODELS: std::sync::RwLock<Option<std::collections::HashMap<String, serde_json::Value>>> = std::sync::RwLock::new(None);
+pub fn set_call_site_models(map: std::collections::HashMap<String, serde_json::Value>) {
+    if let Ok(mut g) = CALL_SITE_MODELS.write() {
+        *g = Some(map);
     }
 }
-fn review_model() -> Option<String> {
-    REVIEW_MODEL.read().ok().and_then(|g| g.clone())
+pub fn call_site_model(site: &str) -> Option<serde_json::Value> {
+    CALL_SITE_MODELS.read().ok().and_then(|g| g.as_ref().and_then(|m| m.get(site).cloned()))
+}
+/// Resolve `[models.call_sites]` + the jurisdiction alias against the available models.
+pub fn resolve_call_site_models(
+    available: &[crate::config::AvailableModel],
+    call_sites: &std::collections::HashMap<String, String>,
+    jurisdiction_review_model: Option<&str>,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let mut wanted: Vec<(String, String)> = call_sites.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    if let Some(m) = jurisdiction_review_model.filter(|m| !m.trim().is_empty()) {
+        if !call_sites.contains_key("jurisdiction_review") {
+            wanted.push(("jurisdiction_review".to_string(), m.to_string()));
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for (site, id) in wanted {
+        match available.iter().find(|m| m.identifier == id) {
+            Some(m) => {
+                out.insert(
+                    site,
+                    serde_json::json!({
+                        "model_type": m.model_type, "model_identifier": m.identifier, "context_length": m.context_length,
+                        "api_endpoint": m.api_endpoint, "api_key_env": m.api_key_env, "wire_protocol": m.wire_protocol,
+                    }),
+                );
+            }
+            None => tracing::warn!(call_site = %site, model = %id, "call-site model is not an available model — the normal chain is used"),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod call_site_tests {
+    use super::resolve_call_site_models;
+    use std::collections::HashMap;
+
+    fn model(id: &str, ep: &str) -> crate::config::AvailableModel {
+        serde_json::from_value(serde_json::json!({
+            "name": id, "model_type": "mcp", "identifier": id, "context_length": 200000, "api_endpoint": ep, "provider": "x", "is_free": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn call_sites_resolve_against_available_models_and_unknown_ids_are_ignored() {
+        let avail = vec![model("claude-code", "mcp:agent:claude-code")];
+        let mut cs = HashMap::new();
+        cs.insert("zero_shot_simulation".to_string(), "claude-code".to_string());
+        cs.insert("nope".to_string(), "not-a-model".to_string());
+        let out = resolve_call_site_models(&avail, &cs, Some("claude-code"));
+        assert_eq!(out["zero_shot_simulation"]["api_endpoint"], "mcp:agent:claude-code");
+        assert!(!out.contains_key("nope"), "an unknown identifier is ignored, never guessed");
+        assert!(out.contains_key("jurisdiction_review"), "[jurisdiction] review_model is the alias for the jurisdiction_review site");
+        let none = resolve_call_site_models(&avail, &HashMap::new(), None);
+        assert!(none.is_empty(), "nothing configured = nothing changes");
+    }
 }

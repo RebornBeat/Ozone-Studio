@@ -835,6 +835,13 @@ pub struct ModelConfig {
     /// Turning `allow_paid_models` on is NOT required for it, and turning this off refuses `mcp:` selections.
     #[serde(default = "default_true")]
     pub allow_subscription_models: bool,
+    /// PER-CALL-SITE MODEL ROUTING (operator 2026-11-15, edit #565): call-site key (the label passed to `metered_execute_resilient`, e.g.
+    /// "zero_shot_simulation", or "decision_review" for the pipeline-39 review path incl. the consciousness gate, or "jurisdiction_review")
+    /// → the identifier of an `available_models` entry. The agent (subscription-class MCP model) can answer the JUDGMENT sites while the
+    /// mechanical extraction sites keep the normal chain. Selectable only; an unknown identifier is ignored with a warning. Empty = nothing
+    /// changes.
+    #[serde(default)]
+    pub call_sites: std::collections::HashMap<String, String>,
 }
 
 fn default_openrouter_pool() -> String {
@@ -999,6 +1006,7 @@ impl Default for ModelConfig {
             openrouter_pool_size: default_openrouter_pool_size(),
             allow_paid_models: false,
             allow_subscription_models: true,
+            call_sites: std::collections::HashMap::new(),
         }
     }
 }

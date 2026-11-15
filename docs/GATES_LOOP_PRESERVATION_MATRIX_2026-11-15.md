@@ -40,7 +40,7 @@ Inventory read from src/orchestrator/stages.rs (7: 2307–2790; 8: 2791–3035; 
 ## E. Equivalence + preservation tests (written BEFORE the loop is switched on; rows GL-P1…)
 | row | proves |
 |---|---|
-| GL-P1 | with all three verdicts passing, the loop produces the SAME sequence of stage rows (7, 8, 14), the same `state` fields (simulation_result, gate_result, jurisdiction_gate_result, missing_capabilities, clarification_points) and the same number of model calls as today (golden run on the mock executors recorded from the CURRENT code first) |
+| GL-P1 | with all three verdicts passing, the loop produces the SAME sequence of stage rows (7, 8, 14), the same `state` fields (simulation_result, gate_result, jurisdiction_gate_result, missing_capabilities, clarification_points) and the same number of model calls as today. **Recorded from a REAL walk on the live system (no mocks — operator doctrine)**; the mock-driven prefix test added on 2026-11-15 was REMOVED the same day |
 | GL-P2 | the clarification stop still stops the walk, including when it appears on a re-simulation |
 | GL-P3 | the consciousness await loop is unchanged: unjudged ⇒ awaiting item + backoff; cancelled ⇒ the same Err text; never fail-open |
 | GL-P4 | a Decline / Block that re-planning cannot resolve ends the walk with the original reason text and cited law |
