@@ -108,3 +108,50 @@ async fn search_registry_default_is_selectable() {
     assert!(registry.set_default("scan").await);
     assert!(!registry.set_default("nonexistent").await);
 }
+
+/// EDIT #509: a serve-mode pipeline hands the host a per-registration call token; the host presents it as `x-oz-call` on every dispatch
+/// (and sends nothing when the registrant supplied none). The server here captures the raw request so the header is asserted for real.
+fn spawn_capturing_pipeline_server() -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+    let addr = listener.local_addr().expect("local addr");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = vec![0u8; 65536];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+            let resp = r#"{"success": true}"#;
+            let body = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp.len(),
+                resp
+            );
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (format!("http://{addr}/execute"), rx)
+}
+
+#[tokio::test]
+async fn dispatch_sends_the_call_token_only_when_registered_with_one() {
+    let executor = test_executor();
+    let remotes: std::sync::Arc<RemotePipelines> = executor.remote_pipelines();
+    let input = PipelineInput { data: HashMap::new(), context: Default::default() };
+
+    // with a token
+    let (url, rx) = spawn_capturing_pipeline_server();
+    remotes.register(998, "tok-remote".to_string(), url, vec![]).await;
+    remotes.set_call_token(998, Some("calltok-xyz".to_string())).await;
+    remotes.execute(998, &input, ExecutionID::new(), None).await.expect("dispatch with token");
+    let req = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("captured request");
+    assert!(req.to_ascii_lowercase().contains("x-oz-call: calltok-xyz"), "request was: {req}");
+
+    // re-registration without a token clears it: nothing is sent
+    let (url2, rx2) = spawn_capturing_pipeline_server();
+    remotes.register(998, "tok-remote".to_string(), url2, vec![]).await;
+    remotes.set_call_token(998, None).await;
+    remotes.execute(998, &input, ExecutionID::new(), None).await.expect("dispatch without token");
+    let req2 = rx2.recv_timeout(std::time::Duration::from_secs(5)).expect("captured request");
+    assert!(!req2.to_ascii_lowercase().contains("x-oz-call"), "request was: {req2}");
+}
