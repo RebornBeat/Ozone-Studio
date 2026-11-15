@@ -292,5 +292,35 @@
   "kind": "create",
   "version": 1,
   "at": "2026-11-15T12:40:58.818Z"
+ },
+ "work-order-completion-is-final": {
+  "id": 40210,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T13:25:46.409Z"
+ },
+ "history-chunked-verified-reversible": {
+  "id": 40213,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T13:26:26.972Z"
+ },
+ "every-entry-point-names-its-credential": {
+  "id": 40217,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T13:26:38.720Z"
+ },
+ "jurisdiction-per-instance-policy": {
+  "id": 40220,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T13:26:51.234Z"
+ },
+ "refine-work-order-expansion-and-gates": {
+  "id": 40210,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T13:27:05.017Z"
  }
 }

@@ -1400,6 +1400,8 @@ impl OzoneRuntime {
                 };
                 // The per-jurisdiction requirements resolver (jurisdiction/requirements.rs) reads the same instance region the gates do.
                 crate::orchestrator::jurisdiction::requirements::set_instance_region(sg_region.clone());
+                // The jurisdiction review's zero-shot call site may use its own model (e.g. the agent as an MCP/subscription model).
+                crate::orchestrator::decision_review::set_review_model(runtime.read().await.config.jurisdiction.review_model.clone());
                 // G9 (jurisdiction phase 2): the gates are installed SYNCHRONOUSLY here, before anything is served, from the compiled Global
                 // set (the unconditional layer) — never an uninstalled window. The loaded rules replace the snapshot as soon as the store can
                 // answer, and the snapshot is rebuilt on every rule / policy change (`jurisdiction::notify_rules_changed`), not only on the

@@ -7309,15 +7309,30 @@ async fn mcp_call(
     // real functions, not reimplemented here. Runs BEFORE invoke() — a Block
     // match refuses the tool call outright, mirroring Stage 0's own
     // block-before-processing behavior.
-    let jurisdiction_result: crate::orchestrator::jurisdiction::JurisdictionGateResult = jurisdiction_review_for_call(
-        &runtime,
-        &call_tool,
-        &call_agent,
-        &call_input,
-        "MCP tool call — no project standing context (not a chat request)",
-        "mcp-call",
-    )
-    .await;
+    // MODEL TRANSPORT HOP (found live 2026-11-15): when an MCP tool / agent is used AS the model, the prompt pipeline sends the model call
+    // through /mcp/call (context.source = "mcp-model"). That content is the review's OWN prompt (or the origin action's prompt) — it was
+    // judged at its origin, and reviewing the reviewer recurses without end (each review prompt quotes the laws, which retrieve laws,
+    // which start another review). The hop is judged once, by the outbound policy at this seam (region `mcp_tool_hop` / agent own terms),
+    // never by a content review again.
+    let is_model_transport_hop = call
+        .context
+        .as_ref()
+        .and_then(|c| c.get("source"))
+        .and_then(|s| s.as_str())
+        == Some("mcp-model");
+    let jurisdiction_result: crate::orchestrator::jurisdiction::JurisdictionGateResult = if is_model_transport_hop {
+        crate::orchestrator::jurisdiction::JurisdictionGateResult::default()
+    } else {
+        jurisdiction_review_for_call(
+            &runtime,
+            &call_tool,
+            &call_agent,
+            &call_input,
+            "MCP tool call — no project standing context (not a chat request)",
+            "mcp-call",
+        )
+        .await
+    };
 
     if jurisdiction_result.awaiting {
         return Json(serde_json::json!({

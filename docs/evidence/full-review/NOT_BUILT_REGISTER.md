@@ -246,3 +246,16 @@ meta-workspace user permissions (#525) · clone mechanism (#527) · P2P/mDNS on 
 | #551 (J4) | P1 | zero-shot review call site: strength-N yes/no, evidence rule, per-call-site model (agent when applicable) |
 | #552 (J5) | P1 | keyword stops deciding: conditions/aliases are retrieval seeds only; Block not set by keyword |
 | #553 (J6) | P2 | verdict reuse (content hash + policy fingerprint), refinement signal, hit logs |
+
+## I. Status of J0–J6 after live run 02 (2026-11-15)
+| id | state |
+|---|---|
+| #545 J0 | MADE (review that cannot judge awaits; call-level returns AWAITING, walk paths wait inline) — live: 5 reviews answered, 0 blocked |
+| #548 J1 legal index (text-modality graphs from full law text) | NOT built — evidence today = rule snippet + citation |
+| #549 J2 full context | PARTIAL: plan-level review receives plan + AMT intents/branches/details + methodology rules judged + standing outline; intake = prompt + standing outline; call-level = whole call input |
+| #550 J3 span-out | MADE over the rule corpus (same topic / same instrument / global shared word); NOT yet over text-modality law graphs (needs J1) |
+| #551 J4 review call site | MADE + live (strength-N, unanimity to restrict, citation rule, per-call-site model `[jurisdiction] review_model`) |
+| #552 J5 keyword stops deciding | MADE (categorize = retrieval; step/call gates = verdict cache only) |
+| #553 J6 verdict reuse | PARTIAL (in-process cache for Block; Allow reuse, durability, refinement signal to the meta loop NOT built) |
+| new | Recursion guard for model-transport hops made (found live) |
+| new | Evidence rule needs law TEXT: rules with empty `retrieved_snippet` give the model only a citation |

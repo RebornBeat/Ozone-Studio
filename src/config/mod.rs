@@ -223,6 +223,11 @@ pub struct JurisdictionConfig {
     /// are logged, since a wrong value here can BLOCK real requests.
     #[serde(default)]
     pub instance_region: Option<String>,
+    /// PER-CALL-SITE MODEL (operator 2026-11-15): the identifier of an `available_models` entry the JURISDICTION REVIEW's zero-shot call
+    /// site uses (for example the subscription-class agent model "claude-code"). Unset = the normal model chain. A model named here that
+    /// is not configured is ignored with a warning. Selectable only; never added to a fallback chain.
+    #[serde(default)]
+    pub review_model: Option<String>,
 }
 
 fn default_jurisdiction_enabled() -> bool {
@@ -234,6 +239,7 @@ impl Default for JurisdictionConfig {
         Self {
             enabled: default_jurisdiction_enabled(),
             instance_region: None,
+            review_model: None,
         }
     }
 }

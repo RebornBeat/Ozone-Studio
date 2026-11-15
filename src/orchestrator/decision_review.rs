@@ -643,11 +643,27 @@ Return ONLY valid JSON:
 {{"decision": "Allow" or "Warn" or "Block", "cited": ["<law id>", ...], "reasoning": "..."}}"#,
                 action, chunk, laws_text
             );
-            let model_input = serde_json::json!({
+            let mut model_input = serde_json::json!({
                 "prompt": prompt,
                 "temperature": 0.1,
                 "system_prompt": "Jurisdiction review. Valid JSON only."
             });
+            // Per-call-site model: route THIS call site to the configured model (e.g. the agent as an MCP/subscription model).
+            if let Some(id) = review_model() {
+                match self.available_models.iter().find(|m| m.identifier == id) {
+                    Some(m) => {
+                        model_input["model_override_config"] = serde_json::json!({
+                            "model_type": m.model_type,
+                            "model_identifier": m.identifier,
+                            "context_length": m.context_length,
+                            "api_endpoint": m.api_endpoint,
+                            "api_key_env": m.api_key_env,
+                            "wire_protocol": m.wire_protocol,
+                        });
+                    }
+                    None => tracing::warn!(model = %id, "[jurisdiction] review_model is not an available model — the normal chain is used"),
+                }
+            }
             let mut chunk_rank = 2u8; // start at the strictest; every vote can only lower it (unanimity to restrict)
             let mut chunk_cited: Vec<String> = Vec::new();
             let mut chunk_reason = String::new();
@@ -1236,4 +1252,15 @@ fn catch_confetti_host(site: &str, attempt: u32, raw: &str) {
     });
     crate::trace::stamp(&mut row);
     crate::durable_write::append_json(path, &row);
+}
+
+/// The configured model for the jurisdiction review call site (`[jurisdiction] review_model`), set at boot. `None` = the normal chain.
+static REVIEW_MODEL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+pub fn set_review_model(identifier: Option<String>) {
+    if let Ok(mut g) = REVIEW_MODEL.write() {
+        *g = identifier.filter(|s| !s.trim().is_empty());
+    }
+}
+fn review_model() -> Option<String> {
+    REVIEW_MODEL.read().ok().and_then(|g| g.clone())
 }
