@@ -276,3 +276,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 | #560 G6 | P2 | same loop on walk expansion |
 | #547/#554 | P1 | EU methodology import by name; first marketplace two-host test (operator-gated: EU needs a build with the marketplace, bootstrap address, approve-peer both ways). A LOCAL two-node test (second host, other ports, same machine) is possible without the EU if resources allow |
 | J1 / J3b | P1 | legal corpus as text-modality graphs; seed the span-out from the existing content↔ruleset edges |
+| GL-P1…P8 | P1 | preservation/equivalence tests for the gate loop (docs/GATES_LOOP_PRESERVATION_MATRIX_2026-11-15.md §E): golden run recorded on today's code BEFORE any change; the loop's first pass must equal today's sequence; idempotent merges on re-simulation (missing capabilities, clarifications, warnings, confirmations) |
