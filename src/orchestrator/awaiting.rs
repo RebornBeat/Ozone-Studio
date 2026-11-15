@@ -18,6 +18,9 @@ use tokio::sync::Notify;
 pub const KIND_CONSCIOUSNESS_GATE: &str = "consciousness_gate";
 pub const KIND_META_GATE: &str = "meta_gate";
 pub const KIND_JURISDICTION_CONFIRM: &str = "jurisdiction_confirm";
+/// A jurisdiction REVIEW that could not be judged yet (models held / unusable). META-resolved (re-asked with backoff, woken by the hub) —
+/// unlike `jurisdiction_confirm`, which is a legacy operator-held confirmation.
+pub const KIND_JURISDICTION_REVIEW: &str = "jurisdiction_review";
 
 pub const STATUS_AWAITING: &str = "awaiting";
 pub const STATUS_RESOLVED: &str = "resolved";

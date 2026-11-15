@@ -1525,6 +1525,19 @@ async fn execute_pipeline(
             "pipeline-execute-review",
         )
         .await;
+        if review.awaiting {
+            // The review could not be judged yet: AWAIT (a durable awaiting item is open), never block and never pass.
+            return Json(PipelineResponse {
+                success: false,
+                task_id: Some(0),
+                output: None,
+                error: Some(format!(
+                    "{} the jurisdiction review of this call is awaiting a judgment (review {}); nothing was executed — retry",
+                    crate::orchestrator::jurisdiction::policy::AWAITING_PREFIX,
+                    review.pending_reviews.join(",")
+                )),
+            });
+        }
         if review.blocked {
             let reason = review
                 .confirmations
@@ -7198,17 +7211,26 @@ async fn jurisdiction_review_for_call(
         rules_loaded: rules.len(),
         ..Default::default()
     };
-    let confirmation_matches = crate::orchestrator::jurisdiction::categorize_jurisdiction_matches(&rules, &haystack, &mut jr);
-    if !confirmation_matches.is_empty() {
-        crate::orchestrator::jurisdiction::resolve_confirmation_reviews(
+    // RETRIEVAL, then the review (operator 2026-11-15): keyword hits only RETRIEVE candidate laws. The review runs for call classes that are
+    // jurisdictional actions (authoring a methodology/blueprint/tool, web search, anything that leaves the box); it reads the call in its
+    // full context plus the span-out law evidence and decides Allow / Warn / Block. It never blocks when it cannot judge: the caller gets
+    // AWAITING_OPERATOR-style retry semantics (a durable awaiting item), exactly like a held outbound call.
+    let candidates = crate::orchestrator::jurisdiction::categorize_jurisdiction_matches(&rules, &haystack, &mut jr);
+    if !candidates.is_empty() && call_is_jurisdictional_action(tool, entry) {
+        let data_dir = runtime.config.general.data_dir.clone();
+        crate::orchestrator::jurisdiction::resolve_jurisdiction_review(
             &executor_adapter,
-            &confirmation_matches,
-            &haystack,
+            &rules,
+            &candidates,
+            &format!("call: {} by {} ({})", tool, agent, context_note),
+            &format!("CALL INPUT (whole):\n{}\n\n{}", serde_json::to_string_pretty(input).unwrap_or_default(), context_note),
             0,
             0,
             &mut jr,
-            context_note,
             entry,
+            false,
+            &data_dir,
+            None,
         )
         .await;
     }
@@ -7227,6 +7249,18 @@ async fn jurisdiction_review_for_call(
         "call-level review (Block / Warn / Log / RequireConfirmation) — same path as /mcp/call and /orchestrate",
     );
     jr
+}
+
+/// Which call-level actions are jurisdictional ACTION CLASSES for the review (Q1, decided 2026-11-15): authoring (methodology / blueprint /
+/// pipeline-creation / tool creation), web search, P2P-facing and every MCP tool call. Everything else (store queries, UI reads, internal
+/// plumbing) is not a jurisdictional action and is not reviewed (it is still logged as allowed).
+fn call_is_jurisdictional_action(tool: &str, entry: &str) -> bool {
+    if tool.starts_with("pipeline-") {
+        // 12 methodology_create, 14 blueprint_create, 56 web search, 9 prompt (outbound content), 32 pipeline_creation
+        return matches!(tool.trim_start_matches("pipeline-").parse::<u64>().unwrap_or(0), 9 | 12 | 14 | 32 | 56);
+    }
+    // MCP tool calls (including agent providers) and everything routed through /mcp/call are actions that reach tools.
+    entry.starts_with("mcp") || !tool.is_empty()
 }
 
 async fn mcp_call(
@@ -7285,6 +7319,19 @@ async fn mcp_call(
     )
     .await;
 
+    if jurisdiction_result.awaiting {
+        return Json(serde_json::json!({
+            "success": false,
+            "output": null,
+            "error": format!(
+                "{} the jurisdiction review of this MCP call is awaiting a judgment (review {}); the call was not made — retry",
+                crate::orchestrator::jurisdiction::policy::AWAITING_PREFIX,
+                jurisdiction_result.pending_reviews.join(",")
+            ),
+            "usage": null,
+            "jurisdiction_gate": jurisdiction_result,
+        }));
+    }
     if jurisdiction_result.blocked {
         let reason = jurisdiction_result
             .confirmations

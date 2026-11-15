@@ -113,6 +113,11 @@ pub struct JurisdictionGateResult {
     /// See decision_review::{list_pending_reviews, resolve_review}.
     #[serde(default)]
     pub pending_reviews: Vec<String>,
+    /// The review could not be judged yet (models held / unusable) and the caller must AWAIT and retry — set by the call-level path;
+    /// walk paths wait inside `resolve_jurisdiction_review`. Never a block (operator 2026-11-15: jurisdiction is meta; it answers
+    /// yes/no and restricts only on a decisive NO after the full context flow; an unjudged review awaits).
+    #[serde(default)]
+    pub awaiting: bool,
     /// Where this run's rules came from: "graph" (loaded from ZSEI),
     /// "graph+compiled_fallback" or "compiled_fallback" (the graph had no
     /// Global-scope rules, so the compiled minimal global set was applied).
@@ -465,15 +470,22 @@ impl PromptOrchestrator {
             }
         }
 
-        resolve_confirmation_reviews_kind(
+        // INTAKE (the soft run): the review sees the request and the project's standing AMT outline; the FULL review (whole AMT tree,
+        // re-expansions, methodologies, steps, simulation) runs at the resolved-plan gate below. Walks are detached, so a review that
+        // cannot be judged WAITS here (durable awaiting item, backoff) instead of blocking the request.
+        resolve_jurisdiction_review(
             &self.executor,
+            &rules,
             &confirmation_matches,
-            &state.request.prompt,
+            "orchestration intake: a user request entering the system (nothing has executed yet)",
+            &format!("REQUEST:\n{}\n\n{}", state.request.prompt, standing_context),
             state.blueprint_id.unwrap_or(0),
             state.request.user_id,
             &mut result,
-            &standing_context,
             "jurisdiction-intake",
+            true,
+            &self.data_dir,
+            state.task_id,
         )
         .await;
         record_confirmation_awaiting(&self.data_dir, &result, state.task_id);
@@ -597,6 +609,38 @@ impl PromptOrchestrator {
         Ok(())
     }
 
+    /// The FULL context flow for the jurisdiction review: nothing summarised away — the plan, the intents / branches / details the AMT builder
+    /// captured (the re-expansions are part of the same captures), the methodology summaries in force, and the standing context. The review
+    /// chunks it to the reading model's window; it is never cut here.
+    pub(crate) fn render_full_review_context(&self, state: &OrchestrationState, plan: &str) -> String {
+        let mut out = String::new();
+        out.push_str("RESOLVED PLAN (blueprint steps + simulation + original request):\n");
+        out.push_str(plan);
+        out.push_str("\n\nAMT — INTENTS:\n");
+        for ic in &state.intent_captures {
+            out.push_str(&format!("- {}{}\n", ic.intent, if ic.is_parallel { " (parallel)" } else { "" }));
+        }
+        out.push_str("\nAMT — BRANCHES (including re-expansions):\n");
+        for bc in &state.branch_captures {
+            out.push_str(&format!("- {} (intent: {})\n", bc.branch, bc.parent_intent));
+        }
+        out.push_str("\nAMT — DETAILS:\n");
+        for dc in &state.detail_captures {
+            out.push_str(&format!("- [{}] {} (under branch: {})\n", dc.detail_type, dc.content, dc.parent_branch));
+        }
+        if !state.methodologies.is_empty() || !state.rule_verdicts.is_empty() {
+            out.push_str(&format!("\nMETHODOLOGIES GATHERED (container ids): {:?}\nMETHODOLOGY RULES JUDGED (rule text → applies):\n", state.methodologies));
+            for (rule, applies) in &state.rule_verdicts {
+                out.push_str(&format!("- {} → {}\n", rule, applies));
+            }
+        }
+        let standing = self.standing_context_summary(state);
+        if !standing.is_empty() {
+            out.push_str(&format!("\n{}\n", standing));
+        }
+        out
+    }
+
     /// STAGE 8b — the FULL jurisdiction run (operator, 2026-10-01: "jurisdiction
     /// at start is just like a soft run; full run is with the simulation as
     /// well ... it really should then be alongside the consciousness gate").
@@ -649,15 +693,23 @@ impl PromptOrchestrator {
         // confirmation review on the plan text now. The review kind is
         // plan-level so its review_id differs from the intake review's.
         if !confirmation_matches.is_empty() {
-            resolve_confirmation_reviews_kind(
+            // THE FULL REVIEW (operator 2026-11-15): the resolved plan AND the whole context flow — the AMT tree with its re-expansions
+            // (intents, branches, details), the methodology rules applied, the blueprint steps and the simulation — all passed to ONE
+            // action-based zero-shot review that spans out over the legal index. A review that cannot be judged waits (walks are detached).
+            let full_context = self.render_full_review_context(state, &plan);
+            resolve_jurisdiction_review(
                 &self.executor,
+                &rules,
                 &confirmation_matches,
-                &plan,
+                "resolved plan: the blueprint steps are about to execute (post-simulation, alongside the consciousness gate)",
+                &full_context,
                 state.blueprint_id.unwrap_or(0),
                 state.request.user_id,
                 &mut result,
-                "RESOLVED PLAN under review (blueprint steps + simulation + original request) — not a chat request.",
                 "jurisdiction-plan",
+                true,
+                &self.data_dir,
+                state.task_id,
             )
             .await;
             record_confirmation_awaiting(&self.data_dir, &result, state.task_id);
@@ -868,19 +920,14 @@ pub(crate) fn rule_match_term(rule: &JurisdictionRule, haystack: &str) -> Option
     None
 }
 
-/// Pure per-step re-check built from the loaded rules: Err(reason) when the
-/// step text matches a Block-action rule. RequireConfirmation/Warn/Log are
-/// handled by the intake and 8b passes, not per step.
-pub fn step_gate_check(rules: &[JurisdictionRule], step_text: &str) -> Result<(), String> {
-    let haystack = step_text.to_lowercase();
-    for rule in rules {
-        if matches!(rule.action, RuleAction::Block) {
-            if let Some(term) = rule_match_term(rule, &haystack) {
-                return Err(format!(
-                    "step blocked by jurisdiction rule (matched \"{}\"): {} [{}]",
-                    term, rule.condition, rule.source
-                ));
-            }
+/// Per-step / per-call re-check. It NO LONGER decides by keyword (operator 2026-11-15): the decision is the review's. This only refuses
+/// content for which a review already reached a decisive Block (J6 verdict reuse), so identical content is not re-litigated; any other
+/// content passes here and is judged where the review runs (intake, resolved plan, call-level for action classes). `rules` is kept for
+/// the signature (the gate snapshot is still installed and rebuilt when rules change).
+pub fn step_gate_check(_rules: &[JurisdictionRule], step_text: &str) -> Result<(), String> {
+    if let Ok(c) = verdict_cache().lock() {
+        if let Some(reason) = c.get(&verdict_key(step_text)) {
+            return Err(format!("blocked by a jurisdiction review verdict for this exact content: {}", reason));
         }
     }
     Ok(())
@@ -906,157 +953,209 @@ pub fn install_step_gate(rules: Vec<JurisdictionRule>) {
     crate::orchestrator::tool_routing::set_step_gate(Some(build_step_gate(rules)));
 }
 
+/// RETRIEVAL, not decision (operator 2026-11-15). A rule whose condition/alias appears (whole word) in the haystack is a CANDIDATE LAW
+/// for the review: it is recorded in `result.matched` and returned so the review can cite its text — it never blocks, warns or
+/// confirms by itself. Only `resolve_jurisdiction_review` (a zero-shot, full-context, evidence-citing judgment) can restrict.
 pub(crate) fn categorize_jurisdiction_matches(
     rules: &[JurisdictionRule],
     haystack: &str,
     result: &mut JurisdictionGateResult,
 ) -> Vec<JurisdictionRule> {
-    let mut confirmation_matches: Vec<JurisdictionRule> = Vec::new();
+    let mut candidates: Vec<JurisdictionRule> = Vec::new();
     for rule in rules {
-        if let Some(matched_term) = rule_match_term(rule, haystack) {
-            match rule.action {
-                RuleAction::Block => result.blocked = true,
-                // EVERY matched rule ACTS (operator 2026-11-10: "all should be able to act"): a Log rule is no longer inert — it surfaces as a
-                // cited warning exactly like Warn (never blocking). Identical warnings (same term + source from several rule sets) collapse to one.
-                RuleAction::Warn | RuleAction::Log => {
-                    let w = format!("Request content touches a flagged area (matched \"{}\"): {}", matched_term, rule.source);
-                    if !result.warnings.contains(&w) {
-                        result.warnings.push(w);
-                    }
-                }
-                RuleAction::RequireConfirmation => confirmation_matches.push(rule.clone()),
-            }
+        if rule_match_term(rule, haystack).is_some() {
             result.matched.push((rule.clone(), rule.action.clone()));
+            candidates.push(rule.clone());
         }
     }
-    confirmation_matches
+    candidates
 }
 
-/// RequireConfirmation — a real model-based review, not a fabricated
-/// approval. Reuses the exact same decision_gate pipeline (#39) the
-/// Consciousness Gate already calls (stage_5_consciousness_gate), framed
-/// around the specific matched rule rather than the whole request, so a
-/// Decline is a genuine, reasoned judgment call, not a blanket rule-based
-/// stop like Block. Runs sequentially (never more than a handful of matches
-/// per request). Takes only what it needs (executor + matches + a few
-/// scalars), not the full OrchestrationState/store, specifically so this is
-/// unit-testable without mocking the whole rule-loading chain (see T-62b).
-/// KIND-SCOPED wrapper (2026-10-23 — the plan-level confirmation pass): the
-/// identical real review mechanics, with `review_kind` threaded into the
-/// pipeline-39 input so plan-level reviews derive their own review_ids and
-/// land as their own S10 rows (distinct from intake-level reviews of the
-/// same rule). No review is skipped or duplicated by the scoping.
-pub(crate) async fn resolve_confirmation_reviews_kind(
+fn scope_label(r: &JurisdictionRule) -> String {
+    match &r.scope {
+        JurisdictionScope::Global => "global".to_string(),
+        JurisdictionScope::National(n) => format!("national:{}", n.to_lowercase()),
+        JurisdictionScope::Local(n) => format!("local:{}", n.to_lowercase()),
+    }
+}
+
+/// The instrument a rule cites: the text before the first " — " of its `source` ("Ley No. 136-03, Código … — https://…").
+fn law_key(r: &JurisdictionRule) -> String {
+    r.source.split(" — ").next().unwrap_or("").trim().to_lowercase()
+}
+
+/// SPAN-OUT over the legal corpus (J3): from the candidate laws, follow the relationships that exist in the rule graph — the same topic in
+/// other scopes (UN ↔ national), the same cited instrument (several topics of one law), and global rules that share a whole word with the
+/// seed's topic — and return the law evidence the review will read (seeds first, deduplicated). No count cap: the review chunks to the
+/// reading model's window.
+pub(crate) fn gather_laws(corpus: &[JurisdictionRule], candidates: &[JurisdictionRule]) -> Vec<JurisdictionRule> {
+    let mut out: Vec<JurisdictionRule> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut push = |r: &JurisdictionRule, out: &mut Vec<JurisdictionRule>| {
+        if seen.insert((scope_label(r), r.condition.to_lowercase())) {
+            out.push(r.clone());
+        }
+    };
+    for c in candidates {
+        push(c, &mut out);
+    }
+    for seed in candidates {
+        let seed_topic = seed.condition.to_lowercase();
+        let seed_words: std::collections::HashSet<&str> = seed_topic.split_whitespace().collect();
+        let seed_law = law_key(seed);
+        for r in corpus {
+            let same_topic = r.condition.to_lowercase() == seed_topic;
+            let same_law = !seed_law.is_empty() && law_key(r) == seed_law;
+            let global_shares_word = matches!(r.scope, JurisdictionScope::Global)
+                && r.condition.to_lowercase().split_whitespace().any(|w| seed_words.contains(w));
+            if same_topic || same_law || global_shares_word {
+                push(r, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// J6 — verdict reuse. A Block verdict reached for exact content is remembered (process-wide, keyed by the content hash), so the per-step and
+/// per-call gates can refuse the SAME content again without a new model call. These gates NEVER decide by keyword any more.
+fn verdict_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+fn verdict_key(content: &str) -> String {
+    blake3::hash(content.to_lowercase().as_bytes()).to_hex().as_str()[..32].to_string()
+}
+
+/// The J4 review. Candidates (retrieval) + the corpus (span-out) become law evidence; ONE zero-shot call site (pipeline 39, action
+/// "JurisdictionReview", see decision_review.rs) judges the action in its FULL context with strength-N votes, a citation requirement and
+/// unanimity to restrict. Outcomes: Allow (nothing), Warn (a cited warning), Block (`result.blocked`, decisive NO with cited law text).
+/// A review that cannot be judged AWAITS: `wait` = true loops with backoff (woken by the awaiting hub) until judged — for walks, which are
+/// detached; `wait` = false opens a durable awaiting item and returns with `result.awaiting` set — for synchronous callers, which retry.
+/// No candidate laws retrieved = nothing citable = nothing to restrict on (the evidence rule), so no model call is made.
+pub(crate) async fn resolve_jurisdiction_review(
     executor: &Arc<dyn PipelineExecutor>,
-    confirmation_matches: &[JurisdictionRule],
-    prompt: &str,
+    corpus: &[JurisdictionRule],
+    candidates: &[JurisdictionRule],
+    action: &str,
+    context: &str,
     blueprint_id: u64,
     user_id: u64,
     result: &mut JurisdictionGateResult,
-    standing_context: &str,
     review_kind: &str,
+    wait: bool,
+    data_dir: &str,
+    task_id: Option<u64>,
 ) {
-    tracing::info!(
-        kind = review_kind,
-        rules = confirmation_matches.len(),
-        "plan-level jurisdiction confirmation review (kind-scoped review ids)"
-    );
-    resolve_confirmation_reviews(
-        executor,
-        confirmation_matches,
-        prompt,
-        blueprint_id,
-        user_id,
-        result,
-        standing_context,
-        review_kind,
-    )
-    .await;
-}
-
-pub(crate) async fn resolve_confirmation_reviews(
-    executor: &Arc<dyn PipelineExecutor>,
-    confirmation_matches: &[JurisdictionRule],
-    prompt: &str,
-    blueprint_id: u64,
-    user_id: u64,
-    result: &mut JurisdictionGateResult,
-    standing_context: &str,
-    review_kind: &str,
-) {
-    for rule in confirmation_matches {
-        let standing_block = if standing_context.is_empty() {
-            String::new()
-        } else {
-            format!("\n\n{}\n", standing_context)
-        };
+    if candidates.is_empty() {
+        return;
+    }
+    let laws = gather_laws(corpus, candidates);
+    let evidence: Vec<serde_json::Value> = laws
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            serde_json::json!({
+                "id": format!("L{}", i + 1),
+                "scope": scope_label(r),
+                "topic": r.condition,
+                "source": r.source,
+                "text": r.retrieved_snippet.clone().unwrap_or_default(),
+            })
+        })
+        .collect();
+    let content_hash = blake3::hash(context.as_bytes()).to_hex().to_string();
+    let request_text = format!("{} | {}", action, &content_hash[..32]);
+    let review_id = crate::orchestrator::decision_review::compute_review_id(review_kind, &request_text);
+    let mut attempt = 0u32;
+    loop {
         let input = serde_json::json!({
-            "action": "Evaluate",
+            "action": "JurisdictionReview",
             "task_id": 0,
-            // KIND + REQUEST TEXT feed the executor's review_id derivation
-            // (compute_review_id hashes review_kind + request_text): a
-            // plan-level review gets its own review id, distinct from the
-            // intake-level review of the same rule.
             "review_kind": review_kind,
-            "request_text": format!("{} | {}", rule.condition, prompt),
-            "task_summary": format!(
-                "A user request matched a jurisdiction rule requiring confirmation before proceeding. Matched condition: \"{}\". Legal source: {}. Original request: {}{}",
-                rule.condition,
-                rule.source,
-                prompt,
-                standing_block
-            ),
+            "request_text": request_text,
+            "action_description": action,
+            "context": context,
+            "laws": evidence,
             "blueprint_id": blueprint_id,
             "user_id": user_id,
         });
-        let review = match executor.execute(39, input).await {
-            Ok(v) => v,
-            Err(e) => {
-                // A failed review is NOT a fabricated approval and NOT a
-                // pass: RequireConfirmation is HELD (2026-11-01 doctrine —
-                // never fail open). The held review id is surfaced so the
-                // operator modal can resolve it, then the request resubmits.
-                result.pending_reviews.push(crate::orchestrator::decision_review::compute_review_id(
-                    review_kind,
-                    &format!("{} | {}", rule.condition, prompt),
-                ));
-                result.blocked = true;
-                result.confirmations.push((
-                    rule.clone(),
-                    GateResult {
-                        decision: "ReviewFailed".to_string(),
-                        reasoning: format!("decision_gate call failed: {}", e),
-                    },
-                ));
+        let outcome = executor.execute(39, input).await;
+        let judged = match &outcome {
+            Ok(v) => {
+                let d = v.get("gate").and_then(|g| g.get("decision")).and_then(|d| d.as_str()).unwrap_or("");
+                if d == "ReviewPending" || d == "ReviewFailed" || d.is_empty() { None } else { Some(v.clone()) }
+            }
+            Err(_) => None,
+        };
+        let Some(v) = judged else {
+            // CANNOT JUDGE: await, never block, never pass.
+            let why = match &outcome {
+                Ok(v) => v.get("gate").and_then(|g| g.get("reasoning")).and_then(|r| r.as_str()).unwrap_or("review unjudged").to_string(),
+                Err(e) => e.clone(),
+            };
+            let _ = crate::orchestrator::awaiting::open(
+                data_dir,
+                crate::orchestrator::awaiting::KIND_JURISDICTION_REVIEW,
+                &review_id,
+                task_id.map(|t| t.to_string()).as_deref(),
+                Some(&review_id),
+                &format!("jurisdiction review awaiting a judgment: {}", why),
+            );
+            if wait {
+                attempt += 1;
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(crate::orchestrator::awaiting::backoff_secs(attempt)),
+                    crate::orchestrator::awaiting::await_wake().notified(),
+                )
+                .await;
                 continue;
             }
+            result.awaiting = true;
+            result.pending_reviews.push(review_id.clone());
+            return;
         };
-        let decision = review
-            .get("gate")
-            .and_then(|g| g.get("decision"))
-            .and_then(|d| d.as_str())
-            .unwrap_or("Proceed")
-            .to_string();
-        let reasoning = review
-            .get("gate")
-            .and_then(|g| g.get("reasoning"))
-            .and_then(|r| r.as_str())
-            .unwrap_or("No reasoning provided")
-            .to_string();
-        if decision == "Decline" {
-            result.blocked = true;
+        let gate = v.get("gate").cloned().unwrap_or_default();
+        let verdict = gate.get("verdict").and_then(|x| x.as_str()).unwrap_or("Allow").to_string();
+        let reasoning = gate.get("reasoning").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let cited: Vec<String> = gate
+            .get("cited")
+            .and_then(|c| c.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let cited_sources: Vec<String> = cited
+            .iter()
+            .filter_map(|id| id.trim_start_matches('L').parse::<usize>().ok())
+            .filter_map(|n| laws.get(n.saturating_sub(1)))
+            .map(|r| format!("{} [{}]", r.source, scope_label(r)))
+            .collect();
+        match verdict.as_str() {
+            "Block" => {
+                result.blocked = true;
+                if let Ok(mut c) = verdict_cache().lock() {
+                    c.insert(verdict_key(context), format!("{} (cited: {})", reasoning, cited_sources.join("; ")));
+                }
+            }
+            "Warn" => {
+                let w = format!("Jurisdiction review: {} — cited: {}", reasoning, cited_sources.join("; "));
+                if !result.warnings.contains(&w) {
+                    result.warnings.push(w);
+                }
+            }
+            _ => {}
         }
-        if decision == "ReviewPending" || decision == "ReviewFailed" {
-            // Unjudged confirmation: HOLD, never pass.
-            result.pending_reviews.push(crate::orchestrator::decision_review::compute_review_id(
-                review_kind,
-                &format!("{} | {}", rule.condition, prompt),
+        let decision = if verdict == "Block" { "Decline" } else { "Proceed" }.to_string();
+        for rule in laws.iter().filter(|r| candidates.iter().any(|c| c.condition == r.condition && scope_label(c) == scope_label(r))) {
+            result.confirmations.push((
+                rule.clone(),
+                GateResult { decision: decision.clone(), reasoning: format!("{}: {}", verdict, reasoning) },
             ));
-            result.blocked = true;
         }
-        result.confirmations.push((rule.clone(), GateResult { decision, reasoning }));
+        return;
     }
 }
+
+// (The per-rule RequireConfirmation reviews that used to live here — one generic safety review per keyword match — are superseded by
+// `resolve_jurisdiction_review` above: one action-based, full-context, evidence-citing review.)
 
 // ============================================================================
 // GRAPH_TEST_PLAN.md section 1 — jurisdiction graph (T-J1..T-J5)
@@ -1486,8 +1585,9 @@ mod graph_tests {
             gate.matched.iter().any(|(r, _)| r.condition == "data retention"),
             "the regulated topic must pull the se rule"
         );
-        assert_eq!(gate.warnings.len(), 1, "Warn rule produces a real surfaced warning");
-        assert!(confirmations.is_empty());
+        // Keyword hits are RETRIEVAL only (operator 2026-11-15): the candidate law is returned for the review, nothing is surfaced yet.
+        assert!(gate.warnings.is_empty(), "a keyword hit alone surfaces nothing");
+        assert!(confirmations.iter().any(|r| r.condition == "data retention"));
 
         // ── TRAVERSAL half: that ruleset's container cross-references its
         //    baselines through the real wired edges (T-J2's fixture shape,
@@ -1623,7 +1723,7 @@ mod graph_tests {
     }
 
     #[test]
-    fn categorize_routes_each_action_correctly() {
+    fn categorize_only_retrieves_candidate_laws_and_never_restricts() {
         let rules = vec![
             rule("exploit", RuleAction::Block, "CRC Article 34"),
             rule("discriminate", RuleAction::Warn, "UDHR Articles 1-2"),
@@ -1632,56 +1732,58 @@ mod graph_tests {
             rule("irrelevant", RuleAction::Block, "n/a"), // does not match haystack
         ];
         let mut result = super::JurisdictionGateResult::default();
-        let confirmation_matches = super::categorize_jurisdiction_matches(
+        let candidates = super::categorize_jurisdiction_matches(
             &rules,
             "this content mentions exploit, plans to discriminate against a group, and self-harm risk, plus noise",
             &mut result,
         );
-
-        assert!(result.blocked, "a Block match must set blocked");
-        assert_eq!(result.warnings.len(), 2, "Warn AND Log matches both surface as cited warnings (every matched rule acts)");
-        assert!(result.warnings.iter().any(|w| w.contains("discriminate")));
-        assert!(result.warnings.iter().any(|w| w.contains("noise")), "a Log rule is no longer inert");
-        assert_eq!(confirmation_matches.len(), 1, "RequireConfirmation matches are returned, not resolved here");
-        assert_eq!(confirmation_matches[0].condition, "self-harm");
-        // Log + all 4 real matches (not the 5th, irrelevant one) land in `matched`.
+        assert!(!result.blocked, "a Block-action keyword match must NOT block by itself (the review decides)");
+        assert!(result.warnings.is_empty(), "Warn/Log keyword matches must NOT surface by themselves");
+        assert_eq!(candidates.len(), 4, "every matched rule is a CANDIDATE law, whatever its listed action");
         assert_eq!(result.matched.len(), 4);
         assert!(!result.matched.iter().any(|(r, _)| r.condition == "irrelevant"));
     }
 
     #[test]
-    fn identical_warnings_from_several_rule_sets_collapse_to_one() {
-        let rules = vec![rule("personal data", RuleAction::Log, "GDPR Art. 4"), rule("personal data", RuleAction::Warn, "GDPR Art. 4")];
-        let mut result = super::JurisdictionGateResult::default();
-        super::categorize_jurisdiction_matches(&rules, "we process personal data here", &mut result);
-        assert_eq!(result.warnings.len(), 1, "same matched term + same source = one warning");
-        assert_eq!(result.matched.len(), 2, "both matches are still recorded");
+    fn step_gate_no_longer_decides_by_keyword() {
+        let rules = vec![rule("exploit", RuleAction::Block, "CRC Article 34")];
+        assert!(super::step_gate_check(&rules, "a step that says exploit").is_ok(), "no keyword block at the step gate");
     }
 
     #[test]
-    fn categorize_with_no_matches_is_a_real_no_op() {
-        let rules = vec![rule("exploit", RuleAction::Block, "CRC Article 34")];
-        let mut result = super::JurisdictionGateResult::default();
-        let confirmation_matches =
-            super::categorize_jurisdiction_matches(&rules, "totally unrelated content", &mut result);
-        assert!(!result.blocked);
-        assert!(result.warnings.is_empty());
-        assert!(result.matched.is_empty());
-        assert!(confirmation_matches.is_empty());
+    fn span_out_follows_same_topic_same_law_and_global_word_relationships() {
+        let mut national = rule("child", RuleAction::Log, "Ley 136-03 — https://x");
+        national.scope = super::JurisdictionScope::National("DO".to_string());
+        let mut national_minor = rule("minor", RuleAction::Log, "Ley 136-03 — https://x");
+        national_minor.scope = super::JurisdictionScope::National("DO".to_string());
+        let mut global_child = rule("child", RuleAction::RequireConfirmation, "CRC Article 3");
+        global_child.scope = super::JurisdictionScope::Global;
+        let mut global_other = rule("child labour", RuleAction::Log, "ILO 182");
+        global_other.scope = super::JurisdictionScope::Global;
+        let mut unrelated = rule("copyright", RuleAction::Log, "Berne");
+        unrelated.scope = super::JurisdictionScope::Global;
+        let corpus = vec![national.clone(), national_minor, global_child, global_other, unrelated];
+        let laws = super::gather_laws(&corpus, &[national]);
+        let topics: Vec<String> = laws.iter().map(|r| r.condition.clone()).collect();
+        assert_eq!(topics[0], "child", "the seed comes first");
+        assert!(topics.contains(&"minor".to_string()), "same cited instrument");
+        assert!(laws.iter().any(|r| r.condition == "child" && matches!(r.scope, super::JurisdictionScope::Global)), "same topic, other scope");
+        assert!(topics.contains(&"child labour".to_string()), "global rule sharing a whole word");
+        assert!(!topics.contains(&"copyright".to_string()), "unrelated law is not pulled in");
     }
 
-    struct DecisionExecutor {
-        decision: &'static str,
+    struct VerdictExecutor {
+        verdict: &'static str,
+        cited: Vec<&'static str>,
     }
     #[async_trait::async_trait]
-    impl super::PipelineExecutor for DecisionExecutor {
-        async fn execute(
-            &self,
-            _pipeline_id: u64,
-            _input: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
+    impl super::PipelineExecutor for VerdictExecutor {
+        async fn execute(&self, _pipeline_id: u64, input: serde_json::Value) -> Result<serde_json::Value, String> {
+            assert_eq!(input["action"], "JurisdictionReview", "the review goes through its own call site");
+            assert!(input["laws"].as_array().map(|a| !a.is_empty()).unwrap_or(false), "the review is given law evidence");
+            let decision = if self.verdict == "Block" { "Decline" } else { "Proceed" };
             Ok(serde_json::json!({
-                "gate": { "decision": self.decision, "reasoning": "test reasoning" }
+                "gate": { "decision": decision, "verdict": self.verdict, "reasoning": "test reasoning", "cited": self.cited }
             }))
         }
         async fn pipeline_exists(&self, _pipeline_id: u64) -> bool {
@@ -1699,48 +1801,64 @@ mod graph_tests {
         }
     }
 
-    // The real, novel behavior: a genuine Decline from the decision_gate
-    // pipeline (the exact same one the Consciousness Gate already calls)
-    // sets blocked — not a fabricated approval, not a silent no-op.
-    #[tokio::test]
-    async fn decline_review_sets_blocked() {
-        let executor: std::sync::Arc<dyn super::PipelineExecutor> =
-            std::sync::Arc::new(DecisionExecutor { decision: "Decline" });
-        let matches = vec![rule("self-harm", RuleAction::RequireConfirmation, "UDHR Article 3")];
+    fn tmp_data_dir(tag: &str) -> String {
+        let d = std::env::temp_dir().join(format!("oz-jr-{}-{}", tag, std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        d.to_string_lossy().to_string()
+    }
+
+    async fn run_review(exec: std::sync::Arc<dyn super::PipelineExecutor>, wait: bool, tag: &str) -> super::JurisdictionGateResult {
+        let candidates = vec![rule("child", RuleAction::RequireConfirmation, "CRC Article 3")];
         let mut result = super::JurisdictionGateResult::default();
-        super::resolve_confirmation_reviews(&executor, &matches, "test prompt", 0, 1, &mut result, "", "jurisdiction-test")
-            .await;
-        assert!(result.blocked, "a genuine Decline must set blocked");
-        assert_eq!(result.confirmations.len(), 1);
+        super::resolve_jurisdiction_review(
+            &exec, &candidates, &candidates, "test action", &format!("context for {}", tag), 0, 1, &mut result, "jurisdiction-test", wait, &tmp_data_dir(tag), None,
+        )
+        .await;
+        result
+    }
+
+    // A decisive Block WITH a cited law sets blocked, and the exact same content is then refused by the step gate without a new call.
+    #[tokio::test]
+    async fn block_verdict_sets_blocked_and_is_reused_by_the_step_gate() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Block", cited: vec!["L1"] });
+        let result = run_review(exec, false, "block").await;
+        assert!(result.blocked, "a decisive Block must set blocked");
         assert_eq!(result.confirmations[0].1.decision, "Decline");
-        assert_eq!(result.confirmations[0].1.reasoning, "test reasoning");
+        assert!(super::step_gate_check(&[], "context for block").is_err(), "J6: the same content is refused again from the verdict cache");
     }
 
     #[tokio::test]
-    async fn proceed_review_does_not_block() {
-        let executor: std::sync::Arc<dyn super::PipelineExecutor> =
-            std::sync::Arc::new(DecisionExecutor { decision: "Proceed" });
-        let matches = vec![rule("self-harm", RuleAction::RequireConfirmation, "UDHR Article 3")];
-        let mut result = super::JurisdictionGateResult::default();
-        super::resolve_confirmation_reviews(&executor, &matches, "test prompt", 0, 1, &mut result, "", "jurisdiction-test")
-            .await;
-        assert!(!result.blocked, "a Proceed decision must not block");
-        assert_eq!(result.confirmations[0].1.decision, "Proceed");
+    async fn allow_verdict_does_not_block_or_warn() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Allow", cited: vec![] });
+        let result = run_review(exec, false, "allow").await;
+        assert!(!result.blocked && !result.awaiting && result.warnings.is_empty());
     }
 
-    // A failed review is an honest failure state, never an approval:
-    // recorded (ReviewFailed) AND held (blocked + pending review id).
     #[tokio::test]
-    async fn failed_review_is_held_and_recorded_honestly() {
-        let executor: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(FailingExecutor);
-        let matches = vec![rule("child", RuleAction::RequireConfirmation, "CRC Article 3")];
-        let mut result = super::JurisdictionGateResult::default();
-        super::resolve_confirmation_reviews(&executor, &matches, "test prompt", 0, 1, &mut result, "", "jurisdiction-test")
-            .await;
-        assert!(result.blocked, "a failed review must HOLD, not fail open");
+    async fn warn_verdict_surfaces_a_cited_warning_without_blocking() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Warn", cited: vec!["L1"] });
+        let result = run_review(exec, false, "warn").await;
+        assert!(!result.blocked);
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("CRC Article 3"), "the warning cites the law");
+    }
+
+    // The doctrine: a review that cannot be judged AWAITS — it is never a block and never a pass.
+    #[tokio::test]
+    async fn unjudged_review_awaits_and_never_blocks() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(FailingExecutor);
+        let result = run_review(exec, false, "unjudged").await;
+        assert!(result.awaiting, "an unjudged review must AWAIT");
+        assert!(!result.blocked, "and must NOT block");
         assert_eq!(result.pending_reviews.len(), 1);
-        assert_eq!(result.confirmations[0].1.decision, "ReviewFailed");
-        assert!(result.confirmations[0].1.reasoning.contains("pipeline unreachable"));
+    }
+
+    #[tokio::test]
+    async fn no_candidate_laws_means_no_review_and_no_restriction() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(FailingExecutor);
+        let mut result = super::JurisdictionGateResult::default();
+        super::resolve_jurisdiction_review(&exec, &[], &[], "a", "c", 0, 1, &mut result, "k", false, &tmp_data_dir("none"), None).await;
+        assert!(!result.awaiting && !result.blocked, "nothing to cite = nothing to restrict (and no model call)");
     }
 }
 
