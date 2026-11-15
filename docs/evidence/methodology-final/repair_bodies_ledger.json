@@ -1,0 +1,307 @@
+[
+ {
+  "container_id": 40158,
+  "name": "There Is No Skip: Fix It or Pause and Retry",
+  "previous_path": "methodologies_created/methodology_1794745164_new.json",
+  "previous_body_name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+  "rebuilt_from": [
+   "no-skip-fix-or-pause-and-retry"
+  ],
+  "rules": 6,
+  "new_path": "methodologies_created/methodology_repair_40158_1794766328646_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40146,
+  "name": "Local First Then Sync to the EU",
+  "previous_path": "methodologies_created/methodology_1794745161_new.json",
+  "previous_body_name": "Automatic Behaviors Have Switches Default On",
+  "rebuilt_from": [
+   "local-first-then-sync-eu"
+  ],
+  "rules": 5,
+  "new_path": "methodologies_created/methodology_repair_40146_1794766328665_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40173,
+  "name": "Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back",
+  "previous_path": "methodologies_created/methodology_1794746013_new.json",
+  "previous_body_name": "Coordinate Agents Through the Shared Context",
+  "rebuilt_from": [
+   "live-data-changes-copy-check-apply-verify-restore"
+  ],
+  "rules": 8,
+  "new_path": "methodologies_created/methodology_repair_40173_1794766328682_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40154,
+  "name": "Model Routing Respects the Operator's Chain",
+  "previous_path": "methodologies_created/methodology_1794745163_new.json",
+  "previous_body_name": "Created Tools Publish Only Their Own General Body",
+  "rebuilt_from": [
+   "model-routing-respects-operator-chain"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40154_1794766328701_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40156,
+  "name": "Control Processes by PID",
+  "previous_path": "methodologies_created/methodology_1794745163_new.json",
+  "previous_body_name": "Created Tools Publish Only Their Own General Body",
+  "rebuilt_from": [
+   "process-control-by-pid"
+  ],
+  "rules": 2,
+  "new_path": "methodologies_created/methodology_repair_40156_1794766328716_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40160,
+  "name": "Establish Invariants by Construction, Not by Failing",
+  "previous_path": "methodologies_created/methodology_1794745164_new.json",
+  "previous_body_name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+  "rebuilt_from": [
+   "invariants-assigned-by-construction"
+  ],
+  "rules": 5,
+  "new_path": "methodologies_created/methodology_repair_40160_1794766328734_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40138,
+  "name": "Stored Values Are Read as Stored",
+  "previous_path": "methodologies_created/methodology_1794744832_new.json",
+  "previous_body_name": "Keyword Capture Validated and Hit Driven",
+  "rebuilt_from": [
+   "stored-values-are-read-as-stored"
+  ],
+  "rules": 3,
+  "new_path": "methodologies_created/methodology_repair_40138_1794766328787_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40147,
+  "name": "Review Parse-Only Edits Like a Compiler",
+  "previous_path": "methodologies_created/methodology_1794745161_new.json",
+  "previous_body_name": "Automatic Behaviors Have Switches Default On",
+  "rebuilt_from": [
+   "review-uncompiled-edits-like-a-compiler"
+  ],
+  "rules": 5,
+  "new_path": "methodologies_created/methodology_repair_40147_1794766328819_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40159,
+  "name": "Only What Can Be Read Is Linked",
+  "previous_path": "methodologies_created/methodology_1794745164_new.json",
+  "previous_body_name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+  "rebuilt_from": [
+   "acceptance-is-readability"
+  ],
+  "rules": 6,
+  "new_path": "methodologies_created/methodology_repair_40159_1794766328843_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40183,
+  "name": "Verification Lives Outside Production Code",
+  "previous_path": "methodologies_created/methodology_1794746458_new.json",
+  "previous_body_name": "Every Modality Has a Call Graph Rule",
+  "rebuilt_from": [
+   "verification-lives-outside-production-code"
+  ],
+  "rules": 3,
+  "new_path": "methodologies_created/methodology_repair_40183_1794766328867_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40142,
+  "name": "Peer Marketplace Notifies and Gates",
+  "previous_path": "methodologies_created/methodology_1794746198_40142.json",
+  "previous_body_name": "Create What Is Missing On Identified Need",
+  "rebuilt_from": [
+   "p2p-notify-and-gate",
+   "refine-p2p-paired-devices-vs-marketplace"
+  ],
+  "rules": 10,
+  "new_path": "methodologies_created/methodology_repair_40142_1794766328922_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40139,
+  "name": "Gates That Remove Data Must See Evidence",
+  "previous_path": "methodologies_created/methodology_1794744832_new.json",
+  "previous_body_name": "Keyword Capture Validated and Hit Driven",
+  "rebuilt_from": [
+   "removal-gates-need-evidence"
+  ],
+  "rules": 5,
+  "new_path": "methodologies_created/methodology_repair_40139_1794766328955_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40133,
+  "name": "Chunk to the Reading Model's Window",
+  "previous_path": "methodologies_created/methodology_1794746200_40133.json",
+  "previous_body_name": "Optimized Routes Sit Beside the Sequential Path",
+  "rebuilt_from": [
+   "chunk-to-the-window-never-cap-or-refuse",
+   "refine-protocol-constants-and-spacing"
+  ],
+  "rules": 7,
+  "new_path": "methodologies_created/methodology_repair_40133_1794766329045_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40145,
+  "name": "Verify Ozone Through Ozone as a Third Party",
+  "previous_path": "methodologies_created/methodology_1794746198_40145.json",
+  "previous_body_name": "Automatic Behaviors Have Switches Default On",
+  "rebuilt_from": [
+   "third-party-verification-through-ozone",
+   "refine-verify-through-ozone-no-mocks"
+  ],
+  "rules": 8,
+  "new_path": "methodologies_created/methodology_repair_40145_1794766329120_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40155,
+  "name": "Confirm Ambiguous Keep or Revert Instructions",
+  "previous_path": "methodologies_created/methodology_1794745163_new.json",
+  "previous_body_name": "Created Tools Publish Only Their Own General Body",
+  "rebuilt_from": [
+   "confirm-ambiguous-revert-direction"
+  ],
+  "rules": 3,
+  "new_path": "methodologies_created/methodology_repair_40155_1794766329135_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40151,
+  "name": "Stubs Fail and Never Fabricate",
+  "previous_path": "methodologies_created/methodology_1794745162_new.json",
+  "previous_body_name": "Blueprint Steps Come From Rules",
+  "rebuilt_from": [
+   "stubs-fail-never-fabricate"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40151_1794766329152_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40179,
+  "name": "Facts About the Code Are Generated, Checked for Drift and Honest About Limits",
+  "previous_path": "methodologies_created/methodology_1794746195_new.json",
+  "previous_body_name": "Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back",
+  "rebuilt_from": [
+   "generated-facts-extracted-with-drift-check"
+  ],
+  "rules": 5,
+  "new_path": "methodologies_created/methodology_repair_40179_1794766329170_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40161,
+  "name": "Identifiers Come From the Store, Never From a Clock",
+  "previous_path": "methodologies_created/methodology_1794745164_new.json",
+  "previous_body_name": "Writes That Matter Are Durable, Ordered and Never Disable Their Sink",
+  "rebuilt_from": [
+   "never-mint-an-identifier"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40161_1794766329200_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40150,
+  "name": "Ask What Ozone Already Owns First",
+  "previous_path": "methodologies_created/methodology_1794746197_40150.json",
+  "previous_body_name": "Blueprint Steps Come From Rules",
+  "rebuilt_from": [
+   "ozone-first-taxonomy-test",
+   "refine-ozone-first-fold-in-redundant-components"
+  ],
+  "rules": 8,
+  "new_path": "methodologies_created/methodology_repair_40150_1794766329228_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40148,
+  "name": "Remove Only What Is Shown To Be Superseded",
+  "previous_path": "methodologies_created/methodology_1794746199_40148.json",
+  "previous_body_name": "Automatic Behaviors Have Switches Default On",
+  "rebuilt_from": [
+   "remove-only-what-is-superseded",
+   "refine-remove-superseded-lessons-from-the-pass"
+  ],
+  "rules": 9,
+  "new_path": "methodologies_created/methodology_repair_40148_1794766329256_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40176,
+  "name": "MCP Agents Take Part in a Walk Without Becoming Part of Its Control Flow",
+  "previous_path": "methodologies_created/methodology_1794746193_new.json",
+  "previous_body_name": "Host-Called Pipelines Accept the Envelope and Flat Input",
+  "rebuilt_from": [
+   "mcp-agents-participate-additively"
+  ],
+  "rules": 7,
+  "new_path": "methodologies_created/methodology_repair_40176_1794766329285_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40134,
+  "name": "Zero-Shot Calls Are Never Dropped",
+  "previous_path": "methodologies_created/methodology_1794744831_new.json",
+  "previous_body_name": "Optimized Routes Sit Beside the Sequential Path",
+  "rebuilt_from": [
+   "zero-shot-calls-are-never-dropped"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40134_1794766329311_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40152,
+  "name": "Authoring a Sound Methodology",
+  "previous_path": "methodologies_created/methodology_1794745162_new.json",
+  "previous_body_name": "Blueprint Steps Come From Rules",
+  "rebuilt_from": [
+   "methodology-authoring-all-rules-apply"
+  ],
+  "rules": 6,
+  "new_path": "methodologies_created/methodology_repair_40152_1794766329346_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40163,
+  "name": "Resource Floors Pause the Work, They Never Skip or Refuse It",
+  "previous_path": "methodologies_created/methodology_1794745165_new.json",
+  "previous_body_name": "Link Captures the Structure First, the Walk Adds Intelligence on One Shared State",
+  "rebuilt_from": [
+   "resource-floors-pause-never-skip"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40163_1794766329383_0.json",
+  "status": "repaired"
+ },
+ {
+  "container_id": 40141,
+  "name": "Learning Models Train Continuously",
+  "previous_path": "methodologies_created/methodology_1794744833_new.json",
+  "previous_body_name": "Create What Is Missing On Identified Need",
+  "rebuilt_from": [
+   "training-never-stops"
+  ],
+  "rules": 4,
+  "new_path": "methodologies_created/methodology_repair_40141_1794766329409_0.json",
+  "status": "repaired"
+ }
+]
