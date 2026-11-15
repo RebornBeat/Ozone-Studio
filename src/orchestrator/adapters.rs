@@ -45,8 +45,21 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
     async fn execute(
         &self,
         pipeline_id: u64,
-        input: serde_json::Value,
+        mut input: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
+        // PER-WALK MODEL (edit #561b, live-found 2026-11-15): a walk submitted with a per-walk model (e.g. the agent as a subscription-class
+        // MCP model) registered its override under its trace id. EVERY host-side pipeline-9 call of that walk — labelled sites and the
+        // unlabelled strength-N votes alike — crosses this seam, so the override is applied HERE (unless the call carries its own). Without
+        // it the AMT/blueprint calls of such a walk went to the default chain (held by the unaccepted agreements) and the walk paused.
+        if pipeline_id == 9 && input.get("model_override_config").map(|v| v.is_null()).unwrap_or(true) {
+            if let Some(tc) = crate::trace::current_trace() {
+                if let Some(j) = crate::trace::trace_model_override(&tc.trace_id) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
+                        input["model_override_config"] = v;
+                    }
+                }
+            }
+        }
         // LOCK-SCOPE FIX (found live 2026-10-02 via 6-thread all-futex dump):
         // this fn used to hold `self.registry.read()` across the ENTIRE
         // pipeline execution. A queued writer (a boot-time self-registration)
