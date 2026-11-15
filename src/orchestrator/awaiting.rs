@@ -100,7 +100,9 @@ fn append_row(data_dir: &str, item: &AwaitingItem) -> Result<(), String> {
         .append(true)
         .open(&p)
         .map_err(|e| format!("awaiting open {}: {}", p, e))?;
-    writeln!(f, "{}", line).map_err(|e| e.to_string())?;
+    // ONE write of row + newline (edit #566): `writeln!` on an unbuffered file issues the text and the newline as separate writes, so a crash
+    // (or a concurrent appender) left two rows on one line — observed after the 2026-11-15 crash.
+    f.write_all(format!("{}\n", line).as_bytes()).map_err(|e| e.to_string())?;
     await_wake().notify_waiters();
     Ok(())
 }
@@ -113,7 +115,8 @@ pub fn load_all(data_dir: &str) -> Vec<AwaitingItem> {
     let mut order: Vec<String> = Vec::new();
     let mut map: std::collections::HashMap<String, AwaitingItem> = Default::default();
     for line in text.lines() {
-        if let Ok(item) = serde_json::from_str::<AwaitingItem>(line) {
+        // A line may hold SEVERAL concatenated rows (a torn newline): read every JSON value on it instead of dropping the line.
+        for item in serde_json::Deserializer::from_str(line).into_iter::<AwaitingItem>().flatten() {
             if !map.contains_key(&item.await_id) {
                 order.push(item.await_id.clone());
             }
@@ -232,6 +235,22 @@ pub fn take_resume_requests(data_dir: &str) -> Vec<AwaitingItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concatenated_rows_on_one_line_are_all_read() {
+        let dir = std::env::temp_dir().join(format!("oz-aw-concat-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let d = dir.to_string_lossy().to_string();
+        let a = open(&d, KIND_META_GATE, "subj-a", Some("1"), None, "first").unwrap();
+        let b = open(&d, KIND_META_GATE, "subj-b", Some("2"), None, "second").unwrap();
+        // simulate the torn newline: join the two physical lines into one
+        let p = path(&d);
+        let text = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, text.replace("\n", "")).unwrap();
+        let ids: Vec<String> = load_all(&d).into_iter().map(|i| i.await_id).collect();
+        assert!(ids.contains(&a.await_id) && ids.contains(&b.await_id), "both concatenated rows are read, none dropped: {:?}", ids);
+    }
+
 
     #[test]
     fn backoff_is_capped() {
