@@ -23,3 +23,12 @@ Not yet made from Wave A: #93/#94 (/ws Origin+ticket, exact-origin CORS), #95, #
 | #227 | text modality `trim_to_sentence_boundary` steps back to a char boundary before slicing (5533 slice still unchecked — plausible only) | assets/pipelines/modalities/text/main.rs | made |
 | #415 (part) | merge_back_to_main: process-wide async lock around read→graft→write; serialization failure no longer writes an empty file (`unwrap_or_default`). Still NOT done: writing to the file the container actually points at after version bumps | src/orchestrator/amt.rs | partial |
 | #129 | gap/review logs: missing file = empty; unreadable/unparseable = Err → log left untouched, entry captured to `*.pending.jsonl` (durable append) so nothing is dropped; in-process lock around the read-modify-write | src/orchestrator/amt.rs | made |
+
+## Batch 3 (parse-checked only: rustfmt for .rs, `node --check` for .mjs)
+| edit | what changed | files | state |
+|---|---|---|---|
+| #316 | code modality: `create_graph` helper returns every write error (atomic write); `update_graph` fails (`success:false`) when the graph file was not saved or does not serialize | assets/pipelines/modalities/code/main.rs (write_file_atomic helper added) | made |
+| #313 | math `analyze_proof`: no verifier exists → `verify:true` is an honest Err (never "valid"); otherwise `is_valid=false` ("not verified") and confidence 0.0 (not computed); the one unit test that passed `verify:true` now passes `false` | assets/pipelines/modalities/math/main.rs | made |
+| #111 | gcal-mcp + zoom-mcp order sync: `hostPost` catches fetch failure, map saved per item, a failed retire during supersede keeps the old task and does not create a duplicate | tools/gcal-mcp/server.mjs, tools/zoom-mcp/server.mjs | made |
+Direction rule honored: no consciousness code changed in this batch.
+Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of the first table plus the rest of ALL_EDITS / FORK_*_EDITS / FINAL_PASS_EDITS (≈160). Many need an operator decision (see SURGERY_PREREQUISITES §5 and the decision list in the plan §6) or a build to be safe (AMT no-skip rewrite #108/#115/#413, identity binding #86, task store #57).

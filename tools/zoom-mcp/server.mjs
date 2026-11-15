@@ -194,7 +194,13 @@ function internalHeaders() {
   return h;
 }
 async function hostPost(route, body) {
-  const r = await fetch(`${HOST}${route}`, { method: "POST", headers: internalHeaders(), body: JSON.stringify(body) });
+  // FINDINGS §64 / EDIT #111: a host that is down must come back as {ok:false}, not an exception that escapes the sync loop before the map is saved.
+  let r;
+  try {
+    r = await fetch(`${HOST}${route}`, { method: "POST", headers: internalHeaders(), body: JSON.stringify(body) });
+  } catch (e) {
+    return { ok: false, status: 0, body: null, error: String(e?.message ?? e) };
+  }
   let j = null;
   try { j = await r.json(); } catch {}
   return { ok: r.ok && j?.success !== false, status: r.status, body: j };
@@ -227,13 +233,16 @@ async function syncToOrder(provider, items, window, sessionToken) {
     if (known && known.status === "active" && known.fp === fp) { out.unchanged++; continue; }
     if (known && known.status === "active") {
       // Changed upstream: supersede (fields cannot be patched through /task/update).
-      await retireOrderTask(known.task_id, `superseded: event changed in ${provider}`);
+      // EDIT #111: retire FIRST and only replace when it worked — a failed retire used to fall through to create, leaving two active tasks
+      // and overwriting the old task id in the map (orphan). A failed retire keeps the old task active and is retried next pass.
+      if (!(await retireOrderTask(known.task_id, `superseded: event changed in ${provider}`))) { out.failed++; continue; }
       out.updated++;
     }
     const id = await createOrderTask(it.ti, sessionToken);
     if (id == null) { out.failed++; if (known) known.status = "retired-unreplaced"; continue; }
     syncMap[key] = { task_id: id, fp, due_at: it.ti.due_at ?? null, status: "active", last_synced: Math.floor(Date.now() / 1000) };
     if (!known || known.status !== "active") out.created++;
+    saveSyncMap(); // EDIT #111: persist per item — a host outage later in the loop must not lose the ids of tasks already created (duplicates next pass)
   }
   // Events that disappeared from the window since the last pass.
   for (const [key, v] of Object.entries(syncMap)) {

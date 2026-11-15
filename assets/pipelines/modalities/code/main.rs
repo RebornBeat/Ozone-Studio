@@ -177,21 +177,22 @@ async fn persist_graph_container(
 
     let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let graphs_dir = format!("{}/graphs", data_dir);
-    let _ = std::fs::create_dir_all(&graphs_dir);
+    // EDIT #316: every write error is RETURNED (the graph file is the product; the container already exists, so a silent failure left a
+    // container whose graph file does not). Atomic write: a crash leaves the old or the new file, never a torn one.
+    std::fs::create_dir_all(&graphs_dir).map_err(|e| format!("create {}: {}", graphs_dir, e))?;
     let graph_content = serde_json::json!({ "graph_id": local_graph_id, "nodes": nodes, "edges": edges, "analysis": analysis });
-    if let Ok(json) = serde_json::to_string_pretty(&graph_content) {
-        // local_graph_id path: matches the container's own
-        // storage.object_store_path (read_code_graph resolves it there).
-        let graph_path = format!("{}/code_{}.json", graphs_dir, local_graph_id);
-        let _ = std::fs::write(&graph_path, json.clone());
-        // container_id path: matches the text-modality convention every
-        // container-id-keyed reader uses (load_code_graph_from_disk,
-        // QueryGraph/UpdateGraph by graph_id, GetGraphWithProvisional) —
-        // without this the file existed only under an id nothing outside
-        // this one process had ever been told.
-        let by_container = format!("{}/code_{}.json", graphs_dir, container_id);
-        let _ = std::fs::write(&by_container, json);
-    }
+    let json = serde_json::to_string_pretty(&graph_content).map_err(|e| format!("code graph does not serialize: {}", e))?;
+    // local_graph_id path: matches the container's own
+    // storage.object_store_path (read_code_graph resolves it there).
+    let graph_path = format!("{}/code_{}.json", graphs_dir, local_graph_id);
+    write_file_atomic(&graph_path, &json)?;
+    // container_id path: matches the text-modality convention every
+    // container-id-keyed reader uses (load_code_graph_from_disk,
+    // QueryGraph/UpdateGraph by graph_id, GetGraphWithProvisional) —
+    // without this the file existed only under an id nothing outside
+    // this one process had ever been told.
+    let by_container = format!("{}/code_{}.json", graphs_dir, container_id);
+    write_file_atomic(&by_container, &json)?;
 
     Ok((container_id, keywords, topics))
 }
@@ -2700,16 +2701,34 @@ impl CodeModalityPipeline {
                     "affected_nodes": delta.affected_nodes,
                     "recorded_at": chrono::Utc::now().to_rfc3339(),
                 });
-                if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+                // EDIT #316: UpdateGraph reported `success: true` even when nothing was saved. Serialize and write errors now fail the call.
+                let json = match serde_json::to_string_pretty(&serde_json::json!({
                     "graph_id": persisted.graph_id,
                     "nodes": persisted.nodes,
                     "edges": persisted.edges,
                     "analysis": persisted.analysis,
                     "last_delta": note,
                 })) {
-                    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-                    let _ = std::fs::create_dir_all(format!("{}/graphs", data_dir));
-                    let _ = std::fs::write(format!("{}/graphs/code_{}.json", data_dir, graph_id), json);
+                    Ok(j) => j,
+                    Err(e) => {
+                        return CodeModalityOutput {
+                            success: false,
+                            error: Some(format!("graph {} update does not serialize: {}", graph_id, e)),
+                            ..Default::default()
+                        }
+                    }
+                };
+                let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                let graphs_dir = format!("{}/graphs", data_dir);
+                if let Err(e) = std::fs::create_dir_all(&graphs_dir)
+                    .map_err(|e| format!("create {}: {}", graphs_dir, e))
+                    .and_then(|_| write_file_atomic(&format!("{}/code_{}.json", graphs_dir, graph_id), &json))
+                {
+                    return CodeModalityOutput {
+                        success: false,
+                        error: Some(format!("graph {} update was NOT saved: {}", graph_id, e)),
+                        ..Default::default()
+                    };
                 }
                 CodeModalityOutput {
                     success: true,
@@ -3776,4 +3795,27 @@ mod callgraph_tests {
         assert!(by(13).to_node_id.is_none() && by(13).unresolved_reason.is_some());
         assert_eq!(derive_xfile_resolutions(&index).len(), r.len(), "pure: the same index derives the same resolutions");
     }
+}
+
+
+/// Atomic file write (EDIT #316 / #59 class): temp sibling + fsync + rename + parent-dir fsync. Every failure is returned.
+fn write_file_atomic(path: &str, contents: &str) -> Result<(), String> {
+    use std::io::Write;
+    let p = std::path::Path::new(path);
+    let dir = p.parent().ok_or_else(|| format!("{} has no parent directory", path))?;
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("graph");
+    let tmp = dir.join(format!(".{}.tmp-{}", name, std::process::id()));
+    let mut f = std::fs::File::create(&tmp).map_err(|e| format!("create {}: {}", tmp.display(), e))?;
+    f.write_all(contents.as_bytes()).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
+    f.sync_all().map_err(|e| format!("fsync {}: {}", tmp.display(), e))?;
+    drop(f);
+    std::fs::rename(&tmp, p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("rename {} -> {}: {}", tmp.display(), path, e)
+    })?;
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("fsync dir {}: {}", dir.display(), e))?;
+    }
+    Ok(())
 }

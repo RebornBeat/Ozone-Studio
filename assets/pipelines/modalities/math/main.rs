@@ -2538,8 +2538,16 @@ async fn analyze_proof(
         }))
         .collect();
 
-    let is_valid = verify && gaps.is_empty();
-    let confidence = if is_valid { 0.90 } else { 0.60 };
+    // EDIT #313: there is NO proof verifier in this pipeline (`gaps` is never filled, `check_completeness` is never read, `verify_step`
+    // is not wired). The old `is_valid = verify && gaps.is_empty()` therefore returned VALID for any text analysed with `verify: true`,
+    // with a literal 0.90/0.60 "confidence". Now: asking for verification is an honest failure; without it `is_valid` is false and means
+    // "NOT verified" (not "invalid"), and `confidence` is 0.0 = not computed (same convention as the keyword-heuristic parse above).
+    if verify {
+        return Err("proof verification was requested but this pipeline has no proof verifier (AnalyzeProof can only decompose a proof into steps); refusing to report a proof as valid".to_string());
+    }
+    let _ = check_completeness; // completeness checking is not implemented either; reported as not performed (gaps stays empty = unknown)
+    let is_valid = false;
+    let confidence = 0.0;
 
     // P4 extended to proofs: parse_result is always None here, so the
     // existing P4 supplement in derive_math_keywords never fired for proof
@@ -3896,7 +3904,7 @@ mod tests {
                 "type": "AnalyzeProof",
                 "proof": proof,
                 "format": "Plain",
-                "verify": true,
+                "verify": false,
                 "check_completeness": true
             }
         });
