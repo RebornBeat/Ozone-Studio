@@ -797,9 +797,9 @@ async fn review_methodology_requests_once(
         tracing::info!(raised, "Methodology review: request judged ({})", if raised > 0 { "new/modify gaps raised" } else { "sufficient" });
     }
     if changed {
-        let json = serde_json::to_string_pretty(&reviews).map_err(|e| e.to_string())?;
-        // Durable replace (retried until written; same path as amt.rs's recorders, so queue order is shared).
-        crate::durable_write::replace(&path, json.into_bytes());
+        // Durable replace (retried until written; same path as amt.rs's recorders, so queue order is shared). EDIT #129: merged with rows
+        // the walks appended during this pass (the append-only log's tail), never a blind overwrite with the pass's stale copy.
+        crate::orchestrator::PromptOrchestrator::write_json_log_merged(&path, &reviews)?;
     }
     Ok(())
 }
@@ -1296,8 +1296,8 @@ async fn review_methodology_gaps_once(
     }
 
     if any_change {
-        let json = serde_json::to_string_pretty(&gaps).map_err(|e| e.to_string())?;
-        crate::durable_write::replace(&path, json.into_bytes());
+        // EDIT #129: merge with gaps recorded while this pass ran (see write_json_log_merged) instead of overwriting with the stale copy.
+        crate::orchestrator::PromptOrchestrator::write_json_log_merged(&path, &gaps)?;
     }
 
     Ok(())

@@ -32,3 +32,7 @@ Not yet made from Wave A: #93/#94 (/ws Origin+ticket, exact-origin CORS), #95, #
 | #111 | gcal-mcp + zoom-mcp order sync: `hostPost` catches fetch failure, map saved per item, a failed retire during supersede keeps the old task and does not create a duplicate | tools/gcal-mcp/server.mjs, tools/zoom-mcp/server.mjs | made |
 Direction rule honored: no consciousness code changed in this batch.
 Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of the first table plus the rest of ALL_EDITS / FORK_*_EDITS / FINAL_PASS_EDITS (≈160). Many need an operator decision (see SURGERY_PREREQUISITES §5 and the decision list in the plan §6) or a build to be safe (AMT no-skip rewrite #108/#115/#413, identity binding #86, task store #57).
+| 522 | meta loop reconciles methodology_gaps.pending.jsonl / methodology_reviews.pending.jsonl back into the logs (merge-on-write) | meta_loop.rs, amt.rs | P1 (needed by #129 side-file design) |
+
+## Batch 4
+| #129 (meta side) | `write_json_log_merged`: meta_loop's review and gap passes merge-write (loop's rows for indices it read + rows appended meanwhile; unreadable = Err/retry) instead of overwriting with the stale copy | src/orchestrator/amt.rs, meta_loop.rs | made |

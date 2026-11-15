@@ -2700,7 +2700,7 @@ Return ONLY valid JSON with a single one-word answer:
     /// Read a JSON-array log (gaps / reviews) for read-modify-write. EDIT #129: a missing file is a legitimate empty log; a file that
     /// EXISTS but cannot be read or parsed is an `Err` — the old `.ok().and_then(..).unwrap_or_default()` treated it as empty and the
     /// next write replaced the whole log with one row (history erased).
-    fn read_json_log(path: &str) -> Result<Vec<serde_json::Value>, String> {
+    pub(crate) fn read_json_log(path: &str) -> Result<Vec<serde_json::Value>, String> {
         match crate::durable_write::read_to_string(path) {
             Ok(s) if s.trim().is_empty() => Ok(Vec::new()),
             Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} exists but does not parse: {}", path, e)),
@@ -2710,9 +2710,26 @@ Return ONLY valid JSON with a single one-word answer:
     }
 
     /// Process-wide lock for the log read-modify-write (EDIT #129: no lock existed; two concurrent walks lost entries).
-    fn log_rmw_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn log_rmw_lock() -> std::sync::MutexGuard<'static, ()> {
         static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
         L.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Write back a gap/review log that the META LOOP held in memory for a whole (model-call) pass. EDIT #129 (meta side): the loop used to
+    /// replace the file with its stale copy, silently dropping every gap/review the walks recorded during the pass. The logs are
+    /// APPEND-ONLY (rows are never removed), so row `i` of the fresh file is row `i` of the loop's copy: the loop's (modified) rows win for
+    /// the indices it read, and any rows appended since are kept. An unreadable/unparseable fresh file is an Err (nothing overwritten; the
+    /// pass reports failure and is retried — no skip).
+    pub(crate) fn write_json_log_merged(path: &str, mine: &[serde_json::Value]) -> Result<(), String> {
+        let _rmw = Self::log_rmw_lock();
+        let fresh = Self::read_json_log(path)?;
+        let mut out: Vec<serde_json::Value> = mine.to_vec();
+        if fresh.len() > mine.len() {
+            out.extend(fresh[mine.len()..].iter().cloned());
+        }
+        let json = serde_json::to_string_pretty(&out).map_err(|e| format!("{} does not serialize: {}", path, e))?;
+        crate::durable_write::replace(path, json.into_bytes());
+        Ok(())
     }
 
     /// Gap with a KIND: `"new"` (a methodology that does not exist and is needed) or `"modify"` (an existing methodology, by
