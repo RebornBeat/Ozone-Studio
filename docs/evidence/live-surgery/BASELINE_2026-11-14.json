@@ -1,0 +1,32 @@
+{
+ "captured_at": "2026-11-15T02:00:49.111546Z",
+ "git_head": "cc60bff6f11e927c909db3f1fe20cc27e37c89a0",
+ "git_dirty_files": 2,
+ "backup_branch_local_only": "backup-2026-11-11-pre-build",
+ "host_binary_sha256": "2355659e8a3250e4eda7a9e95d788ba5666b7b7f74ed9f853d6e62215df957cf",
+ "pipelines_sha256": {
+  "zsei_write": "b1e9966fbde7e87074cbc1ca5c06f4666e365534bd7cb2abc20820cbc5d0c701",
+  "task_manager": "e26260760cea3f38221c56de11786917238df1593326ffe20441b5f95df1822d",
+  "context_aggregation": "8fbbc0678a5e1918fed28b7d28da7ffd4e68eb697ce582e7ede183dc45b3f143",
+  "text_analysis": "99b9c5ca1ad54360150619f45e4b583e7f6935f350440d463d3932dc55f0a692",
+  "code": "6620a76b8d225b71652869dceafdbef072d7742f70cd7337a142c73131eaf813",
+  "math": "a912ba72f41e03cf1791f0412a1d5cd69e9f5f44171b644acdc7d7171811aed4",
+  "text": "d3ef90df2934894f759570739e63caca93e2fe775641d515852992da1e2b4c71",
+  "prompt": "58d35200bb72e1849134ce32343da823e8f616f9132ca9ddf3d3b042a759ec4f"
+ },
+ "health": {
+  "healthy": true,
+  "version": "0.4.0",
+  "uptime_secs": 641,
+  "active_tasks": 0,
+  "peer_count": 0,
+  "p2p_enabled": false,
+  "peer_id": "12D3KooWLfqk8LJrg89ecSrWL26taEyFdiK6XfEvcYiskZw6RCrW",
+  "paired_count": 0,
+  "pairedCount": 0
+ },
+ "history_status": {
+  "error": "HTTP Error 405: Method Not Allowed"
+ },
+ "mcp_tool_count": 1
+}

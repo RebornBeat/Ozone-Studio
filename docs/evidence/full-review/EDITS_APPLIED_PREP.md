@@ -38,3 +38,12 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 | #129 (meta side) | `write_json_log_merged`: meta_loop's review and gap passes merge-write (loop's rows for indices it read + rows appended meanwhile; unreadable = Err/retry) instead of overwriting with the stale copy | src/orchestrator/amt.rs, meta_loop.rs | made |
 | #77 (part) | `/zsei/query`: a per-pipeline scoped credential (without the internal token or a session) is refused `DeleteContainer` and `Rollback`; spawned modality pipelines (internal token) unaffected. `/Consciousness/*` target refusal (#514) NOT done | src/grpc/mod.rs query_zsei | made |
 | #522 | `reconcile_pending_log`: meta loop folds `*.pending.jsonl` side files back into the gap/review logs before each pass (same lock as the recorders; damaged line/log = Err, nothing cleared) | amt.rs, meta_loop.rs | made |
+
+## Doctrine added by the operator mid-turn (2026-11-14): CONFETTI IS NEVER DROPPED
+"We never drop anything on confetti; we have a doctrine around it; it is a catch to review." Confetti (garbled / multi-candidate model output, the BitNet bug in TOP_DOWN_REVIEW_GUIDE §3.6) must be CAUGHT and kept for review, never discarded, never silently resolved by picking one candidate.
+| edit | what must change | where | pri | state |
+|---|---|---|---|---|
+| #523 | text modality: after MAX_GRAMMAR_ATTEMPTS the sentence grammar is dropped ("still confetti after N attempts, dropping this sentence's grammar", `break None`) and cross-sentence pairs dropped after repeated confetti (OPEN_WORK 2.7, reported only on stderr) → instead capture the raw responses + attempt trail durably in the confetti review catch and keep the item PENDING (retry later / reviewed), never finalized as absent | assets/pipelines/modalities/text/main.rs (~5940, pairs path) | P1 | NOT made — needs the existing catch location confirmed (the `cause=confetti` model-ledger kind) before editing |
+| #99 (restated) | confetti pick-first: choosing the first candidate silently discards the rest → catch all candidates for review | orchestrator confetti extractors | P1 | not made |
+| #98 (restated) | reasoning-salvage fabricating answers is a form of resolving garbled output → capture, do not fabricate | model-call path | P1 | not made |
+| (review) | sweep every `still confetti`/`dropping`/`break None` site for the same drop; the fork C/D passes did not audit this doctrine | assets/pipelines/**, src/orchestrator/** | P1 | to do |
