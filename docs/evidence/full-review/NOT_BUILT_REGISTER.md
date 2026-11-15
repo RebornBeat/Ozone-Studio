@@ -226,3 +226,12 @@ Modality bodies only grepped (radar, sonar, thermal, depth, hyperspectral, EM, B
 
 ## F. Decisions still open (each blocks the edits named)
 meta-workspace user permissions (#525) · clone mechanism (#527) · P2P/mDNS on during surgery · 12/14 authoring steps for the walk · optional-tool design (#27/#36) · feasibility→yes/no (#37) · P2P dialogue limit (#51) · AMT prune vote (#55) · queue cap removal (#58) · Electron bridge strictness incl. `null` origin (#64) · peer mute (#92) · activation point for host-binary waves under "host never restarts".
+
+## G. Added 2026-11-15 (after the methodology apply)
+| id | pri | item |
+|---|---|---|
+| #543 | P2 | `/config/set` rewrites the whole config.toml (drops comments, materializes defaults, non-atomic) — patch in place + atomic write |
+| #545 | P1 | call-level jurisdiction review must AWAIT (durable awaiting item + backoff) when it cannot judge, not report "blocked" |
+| #547 | P1 | EU→local methodology reconcile (id-preserving) so the 4 pending updates can resolve their targets |
+| apply | — | 9 methodology drafts still unapplied: 11, 38, 43, 45 (held by #545), 50 (needs 11), 28, 29, 41, 53 (need #547) |
+| mcp-model | — | MCP model registered but NOT yet used by any walk/review; routing decision reviews to the agent needs the model selectable per call site (it is selectable-only by design) |

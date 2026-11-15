@@ -1,0 +1,296 @@
+{
+ "binary-judgments-measured-numbers": {
+  "id": 40132,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:51.046Z"
+ },
+ "chunk-to-the-window-never-cap-or-refuse": {
+  "id": 40133,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:51.281Z"
+ },
+ "zero-shot-calls-are-never-dropped": {
+  "id": 40134,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:51.553Z"
+ },
+ "optimized-routes-are-added-beside": {
+  "id": 40137,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:52.003Z"
+ },
+ "stored-values-are-read-as-stored": {
+  "id": 40138,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:52.463Z"
+ },
+ "removal-gates-need-evidence": {
+  "id": 40139,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:52.708Z"
+ },
+ "keyword-capture-validated-and-hit-driven": {
+  "id": 40140,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:52.967Z"
+ },
+ "training-never-stops": {
+  "id": 40141,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:53.428Z"
+ },
+ "p2p-notify-and-gate": {
+  "id": 40142,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:53.697Z"
+ },
+ "capability-closure-create-on-need": {
+  "id": 40143,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:13:54.153Z"
+ },
+ "gates-await-never-fail-open": {
+  "id": 40144,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:20.973Z"
+ },
+ "third-party-verification-through-ozone": {
+  "id": 40145,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:21.212Z"
+ },
+ "local-first-then-sync-eu": {
+  "id": 40146,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:21.439Z"
+ },
+ "review-uncompiled-edits-like-a-compiler": {
+  "id": 40147,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:21.672Z"
+ },
+ "remove-only-what-is-superseded": {
+  "id": 40148,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:21.899Z"
+ },
+ "automatic-behaviors-have-switches-default-on": {
+  "id": 40149,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:22.126Z"
+ },
+ "ozone-first-taxonomy-test": {
+  "id": 40150,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:22.361Z"
+ },
+ "stubs-fail-never-fabricate": {
+  "id": 40151,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:22.588Z"
+ },
+ "methodology-authoring-all-rules-apply": {
+  "id": 40152,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:22.820Z"
+ },
+ "blueprint-rules-to-steps": {
+  "id": 40153,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:23.058Z"
+ },
+ "model-routing-respects-operator-chain": {
+  "id": 40154,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:23.285Z"
+ },
+ "confirm-ambiguous-revert-direction": {
+  "id": 40155,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:23.519Z"
+ },
+ "process-control-by-pid": {
+  "id": 40156,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:23.754Z"
+ },
+ "tool-publish-privacy": {
+  "id": 40157,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:23.981Z"
+ },
+ "no-skip-fix-or-pause-and-retry": {
+  "id": 40158,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:24.211Z"
+ },
+ "acceptance-is-readability": {
+  "id": 40159,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:24.440Z"
+ },
+ "invariants-assigned-by-construction": {
+  "id": 40160,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:24.672Z"
+ },
+ "never-mint-an-identifier": {
+  "id": 40161,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:24.908Z"
+ },
+ "durable-ordered-writes": {
+  "id": 40162,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:25.141Z"
+ },
+ "resource-floors-pause-never-skip": {
+  "id": 40163,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:25.373Z"
+ },
+ "link-first-walk-adds-intelligence": {
+  "id": 40164,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:19:25.593Z"
+ },
+ "live-data-changes-copy-check-apply-verify-restore": {
+  "id": 40173,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:33:33.477Z"
+ },
+ "coordinate-agents-through-shared-context": {
+  "id": 40174,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:33:33.982Z"
+ },
+ "review-every-call-site-against-the-gate": {
+  "id": 40175,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:35:03.493Z"
+ },
+ "mcp-agents-participate-additively": {
+  "id": 40176,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:36:33.513Z"
+ },
+ "host-called-pipelines-accept-envelope-and-flat": {
+  "id": 40177,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:36:34.199Z"
+ },
+ "measure-and-batch-our-own-judgment-volume": {
+  "id": 40178,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:36:34.740Z"
+ },
+ "generated-facts-extracted-with-drift-check": {
+  "id": 40179,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:36:35.310Z"
+ },
+ "meta-self-surgery-clone-claim-evidence-reverse": {
+  "id": 40180,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:36:35.834Z"
+ },
+ "refine-contextual-awareness": {
+  "id": 30002,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:36.557Z"
+ },
+ "hand-validation-when-settlement-paused": {
+  "id": 40140,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:37.131Z"
+ },
+ "refine-ozone-first-fold-in-redundant-components": {
+  "id": 40150,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:37.870Z"
+ },
+ "refine-verify-through-ozone-no-mocks": {
+  "id": 40145,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:38.490Z"
+ },
+ "refine-p2p-paired-devices-vs-marketplace": {
+  "id": 40142,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:39.194Z"
+ },
+ "refine-remove-superseded-lessons-from-the-pass": {
+  "id": 40148,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:39.726Z"
+ },
+ "refine-protocol-constants-and-spacing": {
+  "id": 40133,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:40.384Z"
+ },
+ "refine-retire-a-persisted-field": {
+  "id": 40132,
+  "kind": "update",
+  "version": 2,
+  "at": "2026-11-15T12:36:41.171Z"
+ },
+ "verification-lives-outside-production-code": {
+  "id": 40183,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:40:58.590Z"
+ },
+ "modality-call-graph-rule-and-fan-out": {
+  "id": 40184,
+  "kind": "create",
+  "version": 1,
+  "at": "2026-11-15T12:40:58.818Z"
+ }
+}

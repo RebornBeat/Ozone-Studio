@@ -62,7 +62,11 @@ const files = fs.readdirSync(DRAFTS).filter((f) => /^\d+_.*\.json$/.test(f)).sor
 let drafts = files.map((f) => ({ file: f, ...JSON.parse(fs.readFileSync(path.join(DRAFTS, f), "utf8")) }));
 if (ONLY.length) drafts = drafts.filter((d) => ONLY.includes(d.slug));
 const skippedUnconfirmed = drafts.filter((d) => d.status === "needs_confirm" && !INCLUDE_UNCONFIRMED);
-drafts = drafts.filter((d) => d.status === "ready" || INCLUDE_UNCONFIRMED);
+// "confirmed" = the operator confirmed a draft that was first marked needs_confirm; it applies exactly like "ready". Any OTHER status is
+// REPORTED (never silently dropped — drafts 14 and 26 were skipped without a word until 2026-11-15 because "confirmed" matched neither list).
+const otherStatus = drafts.filter((d) => !["ready", "confirmed", "needs_confirm"].includes(d.status));
+if (otherStatus.length) console.log(`drafts with an unrecognised status (NOT applied): ${otherStatus.map((d) => d.slug + "=" + d.status).join(", ")}`);
+drafts = drafts.filter((d) => d.status === "ready" || d.status === "confirmed" || INCLUDE_UNCONFIRMED);
 console.log(`drafts: ${drafts.length} selected; ${skippedUnconfirmed.length} held (needs_confirm): ${skippedUnconfirmed.map((d) => d.slug).join(", ") || "-"}`);
 
 // 3. name -> id map of the live methodology store ------------------------------------------------------------------------------
