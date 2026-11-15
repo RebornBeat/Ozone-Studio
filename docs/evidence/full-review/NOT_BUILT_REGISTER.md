@@ -264,3 +264,15 @@ meta-workspace user permissions (#525) · clone mechanism (#527) · P2P/mDNS on 
 Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = []` (the approved-peer allow-list is empty), peer_count 0, catalog exchange = announce-only manifests; the DR host has PUBLISHED 45 items (the methodologies just applied) but nothing has been RECEIVED (peer_offers = 0). So the EU's methodologies cannot arrive by P2P today: (a) no EU peer is connected/approved (a VPS is not on the LAN, so mDNS cannot find it — it needs a bootstrap address and an operator approve-peer on both sides), and (b) the EU runs build8 (2026-11-10), which predates the marketplace publish/pull path. Design intent stands: methodologies/tools flow as manifests (name + hash), the receiver gates each offer and imports it (peer_import: fetch, re-verify hash, import; never auto-apply), blueprints stay private, and jurisdiction-based REQUIREMENTS are what is evaluated per instance — other content shares. CORRECTION to #547: the 4 pending updates (drafts 28, 29, 41, 53) resolve their targets BY NAME (apply.mjs), so an id-preserving import is NOT required for them; any import that creates the three targets locally with the same names (P2P offer accepted, or a read-only EU export + create) unblocks them. Blueprint citations by rule position (m40126:r0…) are separate and matter only for blueprint sharing, which does not happen.
 | #547 (revised) | P1 | get the three EU-only methodologies ("Tune From Measured Metrics, Never Preemptive Caps", "Enforcement Actions Need Real Behavior, Not Just Labels", "Verify the Artifact, Not the Status") onto the DR instance by name — via P2P once an EU peer on a build with the marketplace is approved, else by a read-only EU export + create |
 | #554 | P1 | first marketplace two-host test: EU on a build with the marketplace, bootstrap address, approve-peer both ways, one methodology offer end-to-end (announce → gated review → hash-verified import) — operator-gated |
+
+## K. Gates inside the simulation loop (operator 2026-11-15; docs/GATES_IN_SIMULATION_LOOP_2026-11-15.md) — none built
+| id | pri | item |
+|---|---|---|
+| #555 G1 | P1 | typed gate outcome Pass / Rework(reasons) / Hold at stage 8 and 8b |
+| #556 G2 | P1 | re-plan carries the simulation risks and the gate reasons (closes #40) |
+| #557 G3 | P1 | the gate loop: simulate → consciousness + jurisdiction verdicts → rework → re-simulate; progress-bounded; decisive NO cites reason |
+| #558 G4 | P2 | one shared full-context assembly for both gates |
+| #559 G5 | P2 | concurrent gate verdicts from a read-only snapshot |
+| #560 G6 | P2 | same loop on walk expansion |
+| #547/#554 | P1 | EU methodology import by name; first marketplace two-host test (operator-gated: EU needs a build with the marketplace, bootstrap address, approve-peer both ways). A LOCAL two-node test (second host, other ports, same machine) is possible without the EU if resources allow |
+| J1 / J3b | P1 | legal corpus as text-modality graphs; seed the span-out from the existing content↔ruleset edges |
