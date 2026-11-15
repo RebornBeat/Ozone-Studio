@@ -709,6 +709,10 @@ async fn session_gate(
         "/network/",
         "/task/",
         "/context/mirror",
+        // EDIT #513 (operator 2026-11-14: nothing non-meta may call consciousness): the WHOLE consciousness route family is protected —
+        // reads (`/consciousness/state`, `/reviews/pending`, `/responses`) were open to any local process. A per-pipeline credential is
+        // not accepted here (pipeline_creds::ALLOWED_ROUTES); the operator's device session (the META pane) and the host-internal token are.
+        "/consciousness/",
         "/consciousness/reviews/resolve",
         "/capture/ingest_image",
         "/capture/ingest_uidocument",
@@ -6090,6 +6094,10 @@ pub struct RemotePipelineRegisterRequest {
     pub allow_builtin_override: bool,
     #[serde(default)]
     pub session_token: String,
+    /// Serve-mode pipelines (shared/ozone_serve.rs) hand over a per-registration call token; the host presents it as `x-oz-call`
+    /// on every dispatch so the pipeline can refuse any other caller (EDIT #509). Absent = a registrant that does its own auth.
+    #[serde(default)]
+    pub call_token: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -6345,6 +6353,8 @@ async fn register_remote_pipeline(
             return Json(RemotePipelineRegisterResponse { success: false, error: Some(e), credential: None, credential_exists: false });
         }
     };
+    // EDIT #509: remember (or clear) the call token the registrant handed over; sent as `x-oz-call` on dispatch.
+    registry.remote_pipelines().set_call_token(req.pipeline_id, req.call_token.clone()).await;
     // BRIDGE GRAPH STATE (guide §4, Phase 2 — operator-approved): bridge-
     // range registrations (200-299) get a real container under /External
     // (keyword `bridge:<id>` for idempotent find-or-create) whose state

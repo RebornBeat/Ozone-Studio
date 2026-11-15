@@ -78,6 +78,28 @@ struct StoredRelationship {
     confidence: f32,
 }
 
+/// Atomic, durable file write (EDIT #504 / #59 class): write a sibling temp file, fsync it, rename over the target, fsync the parent
+/// directory. A crash leaves the old content or the new content, never a torn file; every failure is returned to the caller.
+fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+    let tmp = dir.join(format!(".{}.tmp-{}", name, std::process::id()));
+    let mut f = fs::File::create(&tmp).map_err(|e| format!("create {}: {}", tmp.display(), e))?;
+    f.write_all(bytes).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
+    f.sync_all().map_err(|e| format!("fsync {}: {}", tmp.display(), e))?;
+    drop(f);
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("rename {} -> {}: {}", tmp.display(), path.display(), e)
+    })?;
+    #[cfg(unix)]
+    {
+        fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("fsync dir {}: {}", dir.display(), e))?;
+    }
+    Ok(())
+}
+
 /// Load global state for a container
 fn load_global(container_id: u64) -> Result<GlobalState, String> {
     let path = zsei_path().join("global").join(format!("{}.json", container_id));
@@ -95,7 +117,7 @@ fn save_global(state: &GlobalState) -> Result<(), String> {
     let path = zsei_path().join("global").join(format!("{}.json", state.container_id));
     let content = serde_json::to_string_pretty(state)
         .map_err(|e| format!("Failed to serialize global state: {}", e))?;
-    fs::write(&path, content)
+    atomic_write(&path, content.as_bytes())
         .map_err(|e| format!("Failed to write global state: {}", e))
 }
 
@@ -116,7 +138,7 @@ fn save_local(state: &LocalState) -> Result<(), String> {
     let path = zsei_path().join("local").join(format!("{}.json", state.container_id));
     let content = serde_json::to_string_pretty(state)
         .map_err(|e| format!("Failed to serialize local state: {}", e))?;
-    fs::write(&path, content)
+    atomic_write(&path, content.as_bytes())
         .map_err(|e| format!("Failed to write local state: {}", e))
 }
 
@@ -127,19 +149,31 @@ fn create_snapshot(container_id: u64) -> Result<u64, String> {
     fs::create_dir_all(&snapshot_dir)
         .map_err(|e| format!("Failed to create snapshot dir: {}", e))?;
     
-    // Copy current state to snapshot
-    if let Ok(global) = load_global(container_id) {
+    // Copy current state to snapshot. EDIT #504: a snapshot id is returned ONLY when its files were really written. "State file does
+    // not exist" is a legitimate absence; a read/parse failure of an existing file or ANY write failure is an error (callers `?` it,
+    // so the modification does not proceed without a recoverable snapshot).
+    let mut written = 0usize;
+    if zsei_path().join("global").join(format!("{}.json", container_id)).exists() {
+        let global = load_global(container_id)?;
         let path = snapshot_dir.join(format!("global_{}.json", snapshot_id));
-        let content = serde_json::to_string_pretty(&global).unwrap();
-        fs::write(&path, content).ok();
+        let content = serde_json::to_string_pretty(&global)
+            .map_err(|e| format!("Failed to serialize global snapshot: {}", e))?;
+        atomic_write(&path, content.as_bytes()).map_err(|e| format!("Failed to write global snapshot: {}", e))?;
+        written += 1;
     }
-    
-    if let Ok(local) = load_local(container_id) {
+
+    if zsei_path().join("local").join(format!("{}.json", container_id)).exists() {
+        let local = load_local(container_id)?;
         let path = snapshot_dir.join(format!("local_{}.json", snapshot_id));
-        let content = serde_json::to_string_pretty(&local).unwrap();
-        fs::write(&path, content).ok();
+        let content = serde_json::to_string_pretty(&local)
+            .map_err(|e| format!("Failed to serialize local snapshot: {}", e))?;
+        atomic_write(&path, content.as_bytes()).map_err(|e| format!("Failed to write local snapshot: {}", e))?;
+        written += 1;
     }
-    
+
+    if written == 0 {
+        return Err(format!("Container {} has no global or local state to snapshot", container_id));
+    }
     Ok(snapshot_id)
 }
 
@@ -670,7 +704,7 @@ pub async fn execute(input: ZSEIWriteInput) -> Result<ZSEIWriteOutput, String> {
                 .flat_map(|f| f.to_le_bytes())
                 .collect();
             
-            fs::write(&embedding_path, &bytes)
+            atomic_write(&embedding_path, &bytes)
                 .map_err(|e| format!("Failed to write embedding: {}", e))?;
             
             // Update version

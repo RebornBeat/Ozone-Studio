@@ -160,10 +160,7 @@ mod consciousness_hooks {
             .and_then(|c| serde_json::from_str(&c).ok())
             .unwrap_or_default();
         decisions.push(gate_record);
-        let _ = std::fs::write(
-            &decisions_path,
-            serde_json::to_string_pretty(&decisions).unwrap_or_default(),
-        );
+        write_json_durable(&decisions_path, &decisions);
 
         GateDecision {
             proceed: ethical_score >= 0.7,
@@ -250,10 +247,7 @@ mod consciousness_hooks {
         exp_data["index_by_task"] = serde_json::to_value(&index).unwrap();
 
         let _ = std::fs::create_dir_all(&config_path);
-        let _ = std::fs::write(
-            &experiences_path,
-            serde_json::to_string_pretty(&exp_data).unwrap_or_default(),
-        );
+        write_json_durable(&experiences_path, &exp_data);
 
         // Update emotional state based on outcome
         let emotional_path = Path::new(&config_path).join("emotional_state.json");
@@ -285,10 +279,7 @@ mod consciousness_hooks {
         });
         emotional["timestamp"] = serde_json::json!(now());
 
-        let _ = std::fs::write(
-            &emotional_path,
-            serde_json::to_string_pretty(&emotional).unwrap_or_default(),
-        );
+        write_json_durable(&emotional_path, &emotional);
     }
 
     /// Add task to perception window for consciousness observation
@@ -323,10 +314,43 @@ mod consciousness_hooks {
         }
 
         let _ = std::fs::create_dir_all(&config_path);
-        let _ = std::fs::write(
-            &window_path,
-            serde_json::to_string_pretty(&window).unwrap_or_default(),
-        );
+        write_json_durable(&window_path, &window);
+    }
+}
+
+/// Durable JSON write for this pipeline's state files (EDIT #506 / #59 class): serialize first (a serialization failure NEVER writes an
+/// empty file over good state — the old `unwrap_or_default()` did), then temp + fsync + rename + fsync dir. A failure is logged loudly on
+/// stderr (this pipeline has no host logger); callers that can return an error should be migrated when #57's single-owner design lands.
+fn write_json_durable<T: serde::Serialize + ?Sized>(path: &Path, value: &T) {
+    use std::io::Write;
+    let content = match serde_json::to_string_pretty(value) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("task_manager: NOT writing {} — serialization failed: {}", path.display(), e);
+            return;
+        }
+    };
+    let result = (|| -> Result<(), String> {
+        let dir = path.parent().ok_or("no parent directory")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("create_dir_all: {e}"))?;
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+        let tmp = dir.join(format!(".{}.tmp-{}", name, std::process::id()));
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("create temp: {e}"))?;
+        f.write_all(content.as_bytes()).map_err(|e| format!("write: {e}"))?;
+        f.sync_all().map_err(|e| format!("fsync: {e}"))?;
+        drop(f);
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("rename: {e}")
+        })?;
+        #[cfg(unix)]
+        {
+            std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("fsync dir: {e}"))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        eprintln!("task_manager: write of {} FAILED: {}", path.display(), e);
     }
 }
 
@@ -379,12 +403,8 @@ impl TaskStore {
             next_id: self.next_id,
         };
 
-        if let Ok(content) = serde_json::to_string_pretty(&data) {
-            let _ = std::fs::write(path.join("tasks.json"), content);
-        }
-        if let Ok(content) = serde_json::to_string_pretty(&self.logs) {
-            let _ = std::fs::write(path.join("logs.json"), content);
-        }
+        write_json_durable(&path.join("tasks.json"), &data);
+        write_json_durable(&path.join("logs.json"), &self.logs);
     }
 
     fn create_task(&mut self, task: StoredTask) -> u64 {
@@ -1723,10 +1743,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
                 .join("clarifications")
                 .join(format!("{}.json", task_id));
             let _ = std::fs::create_dir_all(response_path.parent().unwrap());
-            let _ = std::fs::write(
-                &response_path,
-                serde_json::to_string_pretty(&response).unwrap_or_default(),
-            );
+            write_json_durable(&response_path, &response);
 
             // Clear the pending clarification from task
             {

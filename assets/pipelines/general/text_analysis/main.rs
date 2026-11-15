@@ -166,7 +166,9 @@ pub struct AMTRelation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimilarDocument {
     pub container_id: u64,
-    pub similarity_score: f32,
+    /// EDIT #503: not computed here (the old literal 0.8 was fabricated) — absent until the keyword/ML ranker supplies a real value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similarity_score: Option<f32>,
     pub preview: String,
 }
 
@@ -1209,7 +1211,7 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 .map(|arr| arr.iter().take(limit.unwrap_or(10) as usize).filter_map(|v| {
                     Some(SimilarDocument {
                         container_id: v.get("container_id")?.as_u64()?,
-                        similarity_score: 0.8,
+                        similarity_score: None,
                         preview: "".to_string(),
                     })
                 }).collect())

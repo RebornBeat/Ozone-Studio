@@ -33,6 +33,9 @@ pub struct RemotePipeline {
 pub struct RemotePipelines {
     map: RwLock<HashMap<u64, Arc<RemotePipeline>>>,
     client: once_cell_lazy_client::Client,
+    /// Per-pipeline CALL TOKEN a serve-mode pipeline handed over at registration (assets/pipelines/shared/ozone_serve.rs, EDIT #509).
+    /// Sent as `x-oz-call` on every dispatch so the pipeline can refuse any other caller. Memory only — re-sent on every heartbeat.
+    call_tokens: RwLock<HashMap<u64, String>>,
 }
 
 // A tiny holder so RemotePipelines stays Default without a Clone dance.
@@ -61,6 +64,19 @@ mod once_cell_lazy_client {
 impl RemotePipelines {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Record (or clear, `None`) the call token a pipeline registered with. Latest registration wins, like the connection itself.
+    pub async fn set_call_token(&self, pipeline_id: u64, token: Option<String>) {
+        let mut m = self.call_tokens.write().await;
+        match token.filter(|t| !t.is_empty()) {
+            Some(t) => {
+                m.insert(pipeline_id, t);
+            }
+            None => {
+                m.remove(&pipeline_id);
+            }
+        }
     }
 
     /// Register (or re-register — latest wins) a live pipeline connection.
@@ -203,11 +219,12 @@ impl RemotePipelines {
             }
         }
 
-        let resp = self
-            .client
-            .get()
-            .post(&remote.execute_url)
-            .json(&body)
+        let call_token = self.call_tokens.read().await.get(&pipeline_id).cloned();
+        let mut request = self.client.get().post(&remote.execute_url).json(&body);
+        if let Some(t) = call_token {
+            request = request.header("x-oz-call", t);
+        }
+        let resp = request
             .send()
             .await
             .map_err(|e| {

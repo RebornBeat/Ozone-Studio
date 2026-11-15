@@ -105,7 +105,9 @@ pub struct AggregatedContext {
     pub token_count: u32,
     pub sources: Vec<ContextSource>,
     pub truncated: bool,
-    pub coverage_score: f32,
+    /// EDIT #503: not computed by this pipeline (the old literal 0.9/1.0 was fabricated) — absent until a real coverage measure exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_score: Option<f32>,
     pub consciousness_context: Option<ConsciousnessContext>,
     /// Coordination layer (task 43) — scoped agent notes/decisions from the
     /// /SharedContext graph. Separate from context_text by the same
@@ -710,7 +712,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             }
             let (mut context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
             context_text = format!("Query: {}\n\n{}", query, context_text);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: 0.9, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForProject { project_id, token_budget, include_files: _, include_urls: _ } => {
@@ -723,13 +725,13 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                 all_containers.push(project);
             }
             let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: 0.85, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::Custom { container_ids, token_budget, .. } => {
             let all_containers = resolve_containers(&container_ids, Some(token_budget)).await;
             let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: 0.9, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForBlueprint { blueprint_id, step_index, token_budget } => {
@@ -738,7 +740,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                 None => Vec::new(),
             };
             let (context_text, sources, truncated) = build_context_from_containers(&containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: format!("Blueprint step {} context:\n{}", step_index, context_text), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: 0.85, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: format!("Blueprint step {} context:\n{}", step_index, context_text), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForStep {
@@ -892,7 +894,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                     token_count,
                     sources,
                     truncated,
-                    coverage_score: 1.0,
+                    coverage_score: None,
                     consciousness_context,
                     coordination_context,
                 }),
@@ -909,7 +911,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                     token_count: token_budget,
                     sources: vec![],
                     truncated: false,
-                    coverage_score: 1.0,
+                    coverage_score: None,
                     consciousness_context: None,
                     coordination_context: None,
                 }),
