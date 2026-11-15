@@ -2,5 +2,16 @@
   "enabledMcpjsonServers": [
     "ozone-shared-context",
     "ozone-mcp"
-  ]
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__ozone-mcp__ozone_agent_requests",
+      "mcp__ozone-mcp__ozone_agent_report",
+      "mcp__ozone-mcp__ozone_agent_offer",
+      "mcp__ozone-mcp__ozone_run_status",
+      "mcp__ozone-mcp__ozone_walk_feed",
+      "mcp__ozone-mcp__ozone_health",
+      "mcp__ozone-mcp__ozone_held_calls"
+    ]
+  }
 }
