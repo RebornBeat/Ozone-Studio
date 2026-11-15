@@ -56,12 +56,29 @@ export function internalHeaders(extra = {}) {
 }
 
 export function guardRequired() {
-  return process.env.OZONE_MCP_REQUIRE_INTERNAL === "1" || process.env.OZONE_REQUIRE_SESSION === "1";
+  // EDIT #95 (security-MCP review 2026-11-15): DEFAULT ON, like every other switch. It used to be opt-in (an MCP started without
+  // OZONE_REQUIRE_SESSION in its environment accepted ANY local caller, even on a strict host). An instance that really runs a tool
+  // standalone, with no host, turns it off explicitly with OZONE_MCP_REQUIRE_INTERNAL=0.
+  const v = String(process.env.OZONE_MCP_REQUIRE_INTERNAL ?? "").trim().toLowerCase();
+  if (v === "0" || v === "off" || v === "false" || v === "no") return false;
+  return true;
+}
+
+/** Loopback Host header (`127.0.0.1[:port]`, `localhost[:port]`, `[::1][:port]`): refuses DNS-rebinding names. */
+function hostHeaderIsLoopback(h) {
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i.test(String(h ?? "").trim());
 }
 
 /** true = proceed. false = a refusal has already been written to `res`. */
 export function guardOk(req, res) {
   if (!guardRequired()) return true;
+  // EDIT #95: a browser always sends `Origin` on a cross-origin request, and a DNS-rebinding page arrives with a non-loopback `Host`.
+  // The host's own calls (reqwest / node fetch) send neither an Origin nor a foreign Host. Refuse both BEFORE any token comparison.
+  if (req.headers["origin"] !== undefined || !hostHeaderIsLoopback(req.headers["host"])) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: false, error: "this MCP does not accept browser-originated or non-loopback-Host requests" }));
+    return false;
+  }
   const need = internalToken();
   if (!need) {
     res.writeHead(503, { "Content-Type": "application/json" });
