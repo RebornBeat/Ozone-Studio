@@ -241,5 +241,14 @@
   "name": "Binary Judgments and Measured Numbers",
   "rules": 2,
   "heuristics": 1
+ },
+ {
+  "file": "58_meta-self-surgery-clone-claim-evidence-reverse.json",
+  "slug": "meta-self-surgery-clone-claim-evidence-reverse",
+  "kind": "create",
+  "status": "ready",
+  "name": "Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back",
+  "rules": 11,
+  "heuristics": 3
  }
 ]

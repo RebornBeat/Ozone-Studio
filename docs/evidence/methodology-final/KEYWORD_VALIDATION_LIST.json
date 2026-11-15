@@ -242,7 +242,8 @@
      "term": "evidence",
      "words": 1,
      "also_in": [
-      "13"
+      "13",
+      "58"
      ]
     },
     {
@@ -561,7 +562,8 @@
      "term": "evidence",
      "words": 1,
      "also_in": [
-      "06"
+      "06",
+      "58"
      ]
     },
     {
@@ -627,7 +629,9 @@
     {
      "term": "local first",
      "words": 2,
-     "also_in": []
+     "also_in": [
+      "58"
+     ]
     },
     {
      "term": "EU sync",
@@ -1085,7 +1089,8 @@
      "term": "call graph",
      "words": 2,
      "also_in": [
-      "49"
+      "49",
+      "58"
      ]
     },
     {
@@ -1757,7 +1762,8 @@
      "term": "call graph",
      "words": 2,
      "also_in": [
-      "26"
+      "26",
+      "58"
      ]
     },
     {
@@ -1784,6 +1790,75 @@
    "topics": [
     "documentation",
     "graphs"
+   ]
+  },
+  {
+   "draft": "58",
+   "name": "Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back",
+   "keywords": [
+    {
+     "term": "surgery",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "meta workspace",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "clone",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "claim",
+     "words": 1,
+     "also_in": []
+    },
+    {
+     "term": "fail first",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "evidence",
+     "words": 1,
+     "also_in": [
+      "06",
+      "13"
+     ]
+    },
+    {
+     "term": "stale binary",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "history store",
+     "words": 2,
+     "also_in": []
+    },
+    {
+     "term": "call graph",
+     "words": 2,
+     "also_in": [
+      "26",
+      "49"
+     ]
+    },
+    {
+     "term": "local first",
+     "words": 2,
+     "also_in": [
+      "15"
+     ]
+    }
+   ],
+   "topics": [
+    "operations",
+    "self-modification",
+    "code"
    ]
   }
  ]

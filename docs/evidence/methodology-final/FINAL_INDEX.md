@@ -70,6 +70,7 @@ Docs/data only. Nothing applied; the EU and local store untouched; no build, no 
 | 47 | 47_host-called-pipelines-accept-envelope-and-flat.json | create | Host-Called Pipelines Accept the Envelope and Flat Input | v1 | 3 | 2 |  |
 | 48 | 48_measure-and-batch-our-own-judgment-volume.json | create | Measure and Batch the Judgment Calls We Generate Ourselves | v1 | 4 | 3 |  |
 | 49 | 49_generated-facts-extracted-with-drift-check.json | create | Facts About the Code Are Generated, Checked for Drift and Honest About Limits | v1 | 5 | 4 |  |
+| 58 | 58_meta-self-surgery-clone-claim-evidence-reverse.json | create | Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back | v1 | 11 | 5 |  |
 | 27 | 27_refine-contextual-awareness.json | update | Contextual Awareness | new version of the target | 3 | 3 |  |
 | 28 | 28_refine-measure-before-capping.json | update | Tune From Measured Metrics, Never Preemptive Caps | new version of the target | 1 | 1 |  |
 | 29 | 29_refine-enforcement-actions-act.json | update | Enforcement Actions Need Real Behavior, Not Just Labels | new version of the target | 1 | 2 |  |
@@ -84,7 +85,7 @@ Docs/data only. Nothing applied; the EU and local store untouched; no build, no 
 | 56 | 56_refine-protocol-constants-and-spacing.json | update | Chunk to the Reading Model's Window | new version of the target | 2 | 3 |  |
 | 57 | 57_refine-retire-a-persisted-field.json | update | Binary Judgments and Measured Numbers | new version of the target | 2 | 3 |  |
 
-Totals: 44 creates, 13 updates (57 drafts).
+Totals: 45 creates, 13 updates (58 drafts).
 
 ## Apply order (single run, `apply.mjs` now resolves an update whose target is created in the same run)
 1. Preconditions: build gate open, deploy done, crate >= 88d700a live, EU healthy, settlement still paused.

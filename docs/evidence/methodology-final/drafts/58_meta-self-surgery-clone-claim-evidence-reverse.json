@@ -1,0 +1,149 @@
+{
+ "slug": "meta-self-surgery-clone-claim-evidence-reverse",
+ "kind": "create",
+ "status": "ready",
+ "target_name": null,
+ "target_hint": null,
+ "source_quotes": [
+  "we are doing the surgery protocol we are creating methodologies because one for meta and it must be followed/captured is working on a backup/copy/clone w.e but yes this mostly goes in our methodology expansions no?",
+  "expected behavior is meta can edit its own workspace so we need to ... create a meta ozone-studio workspace for meta to be able to work on and this workspace is only for meta",
+  "meta may call non-meta; non-meta may not call into meta/consciousness",
+  "we never drop anything on confetti ... it is a catch to review",
+  "the host never restarts, pipelines may; local first then sync EU"
+ ],
+ "overlap_check": "Draft 39 (Changing Live Data) is the DATA procedure; this is the CODE-and-pipeline procedure for meta editing its own source in its own meta workspace. Shared ideas (copy first, one at a time, verify independently, keep a way back) are referenced, not duplicated. Draft 03/31 (no skip, confetti), 15 (reversible), 42 (coordinate through shared context) are cross-referenced by rule.",
+ "memory_links": "feedback_local_first_then_sync_eu, feedback_confetti_never_dropped, feedback_ozone_doctrines_2026_11, multi_agent_coordination_practice",
+ "evidence": [
+  "docs/LIVE_SURGERY_TEST_PLAN_2026-11-14.md",
+  "docs/SURGERY_PREREQUISITES_2026-11-14.md",
+  "docs/SURGERY_READINESS_2026-11-14.md",
+  "docs/evidence/live-surgery/LIVE_RUN_01_2026-11-14.md (stale prompt binary bypassed the hold; found only by running it)",
+  "docs/evidence/full-review/EDITS_APPLIED_PREP.md"
+ ],
+ "payload": {
+  "action": "Create",
+  "name": "Meta Self-Surgery: Edit a Clone, Claim, Prove, Capture, Keep a Way Back",
+  "description": "When meta (or an agent acting for meta) changes Ozone-Studio's own code, pipelines, tools or UI, it works in the meta Ozone-Studio workspace on a clone, claims the files, proves each edit fails-before and passes-after on a real run, captures evidence on the call graph, and keeps every step versioned and reversible. It is the code-side twin of 'Changing Live Data'.",
+  "category_id": 0,
+  "principles": [
+   {
+    "name": "Meta edits its own workspace, on a clone",
+    "description": "The running system is never the first test subject: the meta workspace holds a clone/copy, edits land there through the native history store, and only a verified wave is promoted.",
+    "priority": 5
+   },
+   {
+    "name": "A change is not done until it is proven at the level done",
+    "description": "Parse-only, compiled, unit-tested, live-observed and evidenced are different levels; report the level reached, never a higher one.",
+    "priority": 5
+   },
+   {
+    "name": "Direction of authority",
+    "description": "Meta may call non-meta; non-meta may not call into meta. A user may be shown meta files; only meta (through the gates) writes them.",
+    "priority": 4
+   }
+  ],
+  "heuristics": [
+   {
+    "condition": "an edit touches src/, assets/pipelines/**, tools/** or ui/src",
+    "action": "treat it as surgery: this methodology applies, with claims, baseline, fail-first row and evidence"
+   },
+   {
+    "condition": "a binary, pipeline or tool on the box is older than its source",
+    "action": "it is stale: rebuild before testing, because a stale binary can bypass a gate (live run 01: a 7-day-old prompt binary sent content outbound while the hold said held)"
+   },
+   {
+    "condition": "a phase is marked 'no build, no tests'",
+    "action": "edits are written and parse-checked only; record them as parse-only and queue the build gate, do not call them done"
+   }
+  ],
+  "decision_rules": [
+   {
+    "name": "Work on a clone in the meta workspace",
+    "condition": "meta or an agent is about to change Ozone-Studio's own code",
+    "outcome": "open the meta Ozone-Studio workspace, edit the clone there, never the live tree or live data; the user's own Ozone-Studio workspace is separate",
+    "requires": []
+   },
+   {
+    "name": "Claim before editing",
+    "condition": "a file is about to change",
+    "outcome": "read the shared context first, claim every file, refuse to edit a file another live agent holds, release and hand off when the wave ends",
+    "requires": []
+   },
+   {
+    "name": "Capture the baseline first",
+    "condition": "a wave is about to start",
+    "outcome": "record git head, backup branch, binary and pipeline hashes, history versions and a call-graph snapshot before any change",
+    "requires": []
+   },
+   {
+    "name": "Fail first, then pass",
+    "condition": "an edit claims to fix a defect",
+    "outcome": "run its test row against the unedited code and see it fail, then apply the edit and see it pass; a row that passes before the edit means the edit or the row is wrong",
+    "requires": []
+   },
+   {
+    "name": "Apply through the history store, one wave at a time",
+    "condition": "edits are ready",
+    "outcome": "each write is a version; apply one wave, compile, run its targeted tests, then check it live; a failed row pauses the wave and the version is restored, never skipped",
+    "requires": []
+   },
+   {
+    "name": "Evidence is a captured value",
+    "condition": "a result is recorded",
+    "outcome": "store the run id, history versions, hashes and command output on the call graph; a number without a capture is absent, not estimated",
+    "requires": []
+   },
+   {
+    "name": "Stale means refused",
+    "condition": "a pipeline binary is older than its source or lacks a gate it must honour",
+    "outcome": "refuse to run it and rebuild; check freshness before every wave and before any sync",
+    "requires": []
+   },
+   {
+    "name": "Nothing destructive on real stores",
+    "condition": "a test could delete, roll back or erase",
+    "outcome": "use throwaway fixtures in a scratch data directory; DeleteContainer, Rollback and erasure never run against a real store without the operator's explicit go for that action",
+    "requires": []
+   },
+   {
+    "name": "Failures pause, confetti is caught",
+    "condition": "a model call fails, is held, or returns garbled output",
+    "outcome": "pause and retry with backoff; keep the whole raw answer in the confetti catch for meta to review; never record-and-continue, never pick one candidate",
+    "requires": []
+   },
+   {
+    "name": "Local first, then EU",
+    "condition": "a wave is green locally",
+    "outcome": "diff EU against local, reconcile into local, then sync with the operator's go; never edit EU first; run the freshness and gate checks on EU too",
+    "requires": []
+   },
+   {
+    "name": "Report at the level done",
+    "condition": "status is reported",
+    "outcome": "say parse-only, compiled, tested, live-observed or evidenced exactly; the independent check, not the script's own report, decides",
+    "requires": []
+   }
+  ],
+  "keywords": [
+   "surgery",
+   "meta workspace",
+   "clone",
+   "claim",
+   "fail first",
+   "evidence",
+   "stale binary",
+   "history store",
+   "call graph",
+   "local first"
+  ],
+  "topics": [
+   "operations",
+   "self-modification",
+   "code"
+  ]
+ },
+ "final": {
+  "version": "v1",
+  "decision": "keep"
+ }
+}

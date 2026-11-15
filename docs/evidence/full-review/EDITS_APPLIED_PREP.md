@@ -57,3 +57,10 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 | #95 | MCP loopback guard default ON; refuses Origin / non-loopback Host before the token check | tools/shared/guard.mjs | node --check; not yet run live |
 | (fix) | ozone-mcp session re-auth also refreshes the body `session_token` and detects "Invalid session token" | tools/ozone-mcp/server.mjs | node --check; the MCP process must be restarted to load it |
 | (fix) | history erasure scan searches binary versions (lossy) | src/history/mod.rs | lib test erase_tombstones... passes |
+
+## Design rows added 2026-11-15 (operator; NOT made)
+| 525 | auto-created meta-owned "Ozone-Studio (meta)" workspace at boot (idempotent, marker, scoped, user's own Ozone-Studio workspace separate) | src boot + workspace_tab | P1 |
+| 526 | meta edits land on the clone via the history store; promotion only after the wave's rows pass | meta workspace + history | P1 |
+| 527 | clone/copy mechanism (worktree vs directory copy) — decision needed | design | P1 |
+| 528 | confetti catch → ripple event + shared-context mirror → meta loop reviews and acts | meta_loop.rs, ripple_class.rs, confetti_catch.jsonl | P1 |
+| 529 | methodology #58 (surgery) drafted — apply only on operator go | docs/evidence/methodology-final/drafts/58_* | docs |
