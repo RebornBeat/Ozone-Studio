@@ -7215,8 +7215,8 @@ async fn jurisdiction_review_for_call(
     // jurisdictional actions (authoring a methodology/blueprint/tool, web search, anything that leaves the box); it reads the call in its
     // full context plus the span-out law evidence and decides Allow / Warn / Block. It never blocks when it cannot judge: the caller gets
     // AWAITING_OPERATOR-style retry semantics (a durable awaiting item), exactly like a held outbound call.
-    let candidates = crate::orchestrator::jurisdiction::categorize_jurisdiction_matches(&rules, &haystack, &mut jr);
-    if !candidates.is_empty() && call_is_jurisdictional_action(tool, entry) {
+    let candidates = crate::orchestrator::jurisdiction::categorize_jurisdiction_matches(&rules, &haystack, &mut jr); // retrieval order only
+    if call_is_jurisdictional_action(tool, entry) {
         let data_dir = runtime.config.general.data_dir.clone();
         crate::orchestrator::jurisdiction::resolve_jurisdiction_review(
             &executor_adapter,

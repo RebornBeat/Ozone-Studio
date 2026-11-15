@@ -692,7 +692,7 @@ impl PromptOrchestrator {
         // matched in the plan never got its review. Run the same real
         // confirmation review on the plan text now. The review kind is
         // plan-level so its review_id differs from the intake review's.
-        if !confirmation_matches.is_empty() {
+        {
             // THE FULL REVIEW (operator 2026-11-15): the resolved plan AND the whole context flow — the AMT tree with its re-expansions
             // (intents, branches, details), the methodology rules applied, the blueprint steps and the simulation — all passed to ONE
             // action-based zero-shot review that spans out over the legal index. A review that cannot be judged waits (walks are detached).
@@ -1031,7 +1031,10 @@ fn verdict_key(content: &str) -> String {
 /// unanimity to restrict. Outcomes: Allow (nothing), Warn (a cited warning), Block (`result.blocked`, decisive NO with cited law text).
 /// A review that cannot be judged AWAITS: `wait` = true loops with backoff (woken by the awaiting hub) until judged — for walks, which are
 /// detached; `wait` = false opens a durable awaiting item and returns with `result.awaiting` set — for synchronous callers, which retry.
-/// No candidate laws retrieved = nothing citable = nothing to restrict on (the evidence rule), so no model call is made.
+/// ALWAYS RUNS (operator 2026-11-15: "jurisdiction review always runs, it is not keyword based"): the review is triggered by the ACTION, never
+/// by a keyword. Evidence = the candidate laws retrieved first, then the rest of the instance's applicable corpus (global + region), so a
+/// jurisdictional matter with no matching rule word is still reviewed. Only an empty corpus (no law to cite at all) skips the call. An
+/// identical (content, rule-set fingerprint) already judged Allow is reused without a new call (J6), invalidated when the rules change.
 pub(crate) async fn resolve_jurisdiction_review(
     executor: &Arc<dyn PipelineExecutor>,
     corpus: &[JurisdictionRule],
@@ -1046,10 +1049,25 @@ pub(crate) async fn resolve_jurisdiction_review(
     data_dir: &str,
     task_id: Option<u64>,
 ) {
-    if candidates.is_empty() {
-        return;
+    let mut laws = gather_laws(corpus, candidates);
+    {
+        // the rest of the applicable corpus follows the retrieved laws (deduplicated)
+        let mut seen: std::collections::HashSet<(String, String)> = laws.iter().map(|r| (scope_label(r), r.condition.to_lowercase())).collect();
+        for r in corpus {
+            if seen.insert((scope_label(r), r.condition.to_lowercase())) {
+                laws.push(r.clone());
+            }
+        }
     }
-    let laws = gather_laws(corpus, candidates);
+    if laws.is_empty() {
+        return; // no law exists to cite at all
+    }
+    let allow_key = verdict_key(&format!("allow|{}|{}", policy::rules_fingerprint(corpus), context));
+    if let Ok(c) = verdict_cache().lock() {
+        if c.get(&allow_key).map(|v| v == "Allow").unwrap_or(false) {
+            return;
+        }
+    }
     let evidence: Vec<serde_json::Value> = laws
         .iter()
         .enumerate()
@@ -1141,7 +1159,13 @@ pub(crate) async fn resolve_jurisdiction_review(
                     result.warnings.push(w);
                 }
             }
-            _ => {}
+            _ => {
+                if verdict == "Allow" {
+                    if let Ok(mut c) = verdict_cache().lock() {
+                        c.insert(allow_key.clone(), "Allow".to_string());
+                    }
+                }
+            }
         }
         let decision = if verdict == "Block" { "Decline" } else { "Proceed" }.to_string();
         for rule in laws.iter().filter(|r| candidates.iter().any(|c| c.condition == r.condition && scope_label(c) == scope_label(r))) {
@@ -1851,6 +1875,34 @@ mod graph_tests {
         assert!(result.awaiting, "an unjudged review must AWAIT");
         assert!(!result.blocked, "and must NOT block");
         assert_eq!(result.pending_reviews.len(), 1);
+    }
+
+    // ALWAYS RUNS: no keyword matched anything, yet the review still runs over the applicable corpus and can restrict with a citation.
+    #[tokio::test]
+    async fn review_runs_without_any_keyword_match() {
+        let exec: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Block", cited: vec!["L1"] });
+        let corpus = vec![rule("data breach", RuleAction::Log, "Some Law Art. 5")];
+        let mut result = super::JurisdictionGateResult::default();
+        super::resolve_jurisdiction_review(
+            &exec, &corpus, &[], "test action", "context with no rule word at all", 0, 1, &mut result, "jurisdiction-test", false, &tmp_data_dir("nokw"), None,
+        )
+        .await;
+        assert!(result.blocked, "the review ran with no keyword candidate and its cited Block restricted");
+    }
+
+    // J6: an Allow already judged for the same content and rule set is reused without a new model call.
+    #[tokio::test]
+    async fn allow_verdict_is_reused_for_identical_content() {
+        let corpus = vec![rule("child", RuleAction::Log, "CRC Article 3")];
+        let allow: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(VerdictExecutor { verdict: "Allow", cited: vec![] });
+        let mut r1 = super::JurisdictionGateResult::default();
+        super::resolve_jurisdiction_review(&allow, &corpus, &[], "a", "same content for reuse", 0, 1, &mut r1, "k", false, &tmp_data_dir("reuse"), None).await;
+        assert!(!r1.awaiting && !r1.blocked);
+        // a failing executor would AWAIT if it were asked again — it is not asked
+        let failing: std::sync::Arc<dyn super::PipelineExecutor> = std::sync::Arc::new(FailingExecutor);
+        let mut r2 = super::JurisdictionGateResult::default();
+        super::resolve_jurisdiction_review(&failing, &corpus, &[], "a", "same content for reuse", 0, 1, &mut r2, "k", false, &tmp_data_dir("reuse"), None).await;
+        assert!(!r2.awaiting, "the Allow was reused, no new call");
     }
 
     #[tokio::test]
