@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "937b9937d9e84a1705bef871cab5e8c6bfd0c1005b16c33d36782dffd738e944",
+  "inputs_sha256": "e32e4cd39183a3f686a27a179b3c9f0780714152ca065b636ecb62fe405ed1ee",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
-    "26 function name(s) are defined more than once and take no part in reachability.",
+    "31 function name(s) are defined more than once and take no part in reachability.",
     "An edge is present (found in the source) or absent. Nothing here is scored.",
     "call_site.in_registry = the label appears in docs/ZERO_SHOT_CALL_REGISTRY.md (a call site with no row there is unregistered)."
   ],
@@ -19,7 +19,7 @@
           "label": "stage_jurisdiction_gate",
           "order": 1,
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 348
+          "line": 369
         },
         {
           "id": "stage:prompt_normalization",
@@ -27,21 +27,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2239
+          "line": 2262
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2239
+          "line": 2262
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2549,
+          "line": 2512,
           "in_registry": true
         },
         {
@@ -50,35 +50,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2605
+          "line": 2568
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5111
+          "line": 5066
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5117
+          "line": 5072
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2605
+          "line": 2568
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2718
+          "line": 2681
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -86,22 +86,22 @@
           "label": "classify_file_graphs_post_creation",
           "order": 4,
           "file": "src/orchestrator/graphs.rs",
-          "line": 476
+          "line": 474
         },
         {
           "id": "fn:classify_file_graphs_post_creation",
           "kind": "fn",
           "label": "classify_file_graphs_post_creation",
           "file": "src/orchestrator/graphs.rs",
-          "line": 476
+          "line": 474
         },
         {
           "id": "site:file_role_classification",
           "kind": "call_site",
           "label": "file_role_classification",
           "file": "src/orchestrator/graphs.rs",
-          "line": 568,
-          "in_registry": false
+          "line": 566,
+          "in_registry": true
         },
         {
           "id": "stage:build_amt",
@@ -116,28 +116,28 @@
           "kind": "fn",
           "label": "build_amt_from_graphs",
           "file": "src/orchestrator/amt.rs",
-          "line": 647
+          "line": 702
         },
         {
           "id": "vote:build_amt_from_graphs",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in build_amt_from_graphs",
           "file": "src/orchestrator/amt.rs",
-          "line": 870
+          "line": 925
         },
         {
           "id": "fn:build_amt_layer_by_layer",
           "kind": "fn",
           "label": "build_amt_layer_by_layer",
           "file": "src/orchestrator/amt.rs",
-          "line": 1254
+          "line": 1309
         },
         {
           "id": "site:amt_detail_extraction",
           "kind": "call_site",
           "label": "amt_detail_extraction",
           "file": "src/orchestrator/amt.rs",
-          "line": 1727,
+          "line": 1819,
           "in_registry": true
         },
         {
@@ -145,36 +145,36 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5096
+          "line": 5051
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5102
+          "line": 5057
         },
         {
-          "id": "stage:stage_3_blueprint_assignment",
+          "id": "stage:stage_3_validated",
           "kind": "stage",
-          "label": "stage_3_blueprint_assignment",
+          "label": "stage_3_validated",
           "order": 6,
           "file": "src/orchestrator/stages.rs",
-          "line": 1300
+          "line": 1402
         },
         {
           "id": "fn:stage_3_blueprint_assignment",
           "kind": "fn",
           "label": "stage_3_blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1300
+          "line": 1411
         },
         {
           "id": "site:blueprint_assignment",
           "kind": "call_site",
           "label": "blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1665,
+          "line": 1776,
           "in_registry": true
         },
         {
@@ -183,50 +183,57 @@
           "label": "close_capability_gaps",
           "order": 7,
           "file": "src/orchestrator/stages.rs",
-          "line": 1074
+          "line": 1080
         },
         {
           "id": "fn:close_capability_gaps",
           "kind": "fn",
           "label": "close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1074
+          "line": 1080
         },
         {
           "id": "vote:close_capability_gaps",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1109
+          "line": 1115
         },
         {
           "id": "fn:create_tool_for_capability",
           "kind": "fn",
           "label": "create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1156
+          "line": 1177
         },
         {
           "id": "site:capability_tool_draft",
           "kind": "call_site",
           "label": "capability_tool_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1190,
+          "line": 1217,
           "in_registry": true
+        },
+        {
+          "id": "vote:create_tool_for_capability",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in create_tool_for_capability",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1248
         },
         {
           "id": "fn:draft_methodology_for_capability",
           "kind": "fn",
           "label": "draft_methodology_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1250
+          "line": 1290
         },
         {
           "id": "site:capability_closure_draft",
           "kind": "call_site",
           "label": "capability_closure_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1271,
+          "line": 1313,
           "in_registry": true
         },
         {
@@ -235,21 +242,21 @@
           "label": "stage_4_zero_shot_simulation",
           "order": 8,
           "file": "src/orchestrator/stages.rs",
-          "line": 2161
+          "line": 2307
         },
         {
           "id": "fn:stage_4_zero_shot_simulation",
           "kind": "fn",
           "label": "stage_4_zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2161
+          "line": 2307
         },
         {
           "id": "site:zero_shot_simulation",
           "kind": "call_site",
           "label": "zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2479,
+          "line": 2625,
           "in_registry": true
         },
         {
@@ -258,7 +265,7 @@
           "label": "stage_5_consciousness_gate",
           "order": 9,
           "file": "src/orchestrator/stages.rs",
-          "line": 2645
+          "line": 2791
         },
         {
           "id": "stage:stage_jurisdiction_full_gate",
@@ -266,7 +273,7 @@
           "label": "stage_jurisdiction_full_gate",
           "order": 10,
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 503
+          "line": 654
         },
         {
           "id": "stage:stage_6_to_8_execute_steps",
@@ -274,21 +281,21 @@
           "label": "stage_6_to_8_execute_steps",
           "order": 11,
           "file": "src/orchestrator/stages.rs",
-          "line": 2902
+          "line": 3035
         },
         {
           "id": "fn:execute_provider_step",
           "kind": "fn",
           "label": "execute_provider_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3200
+          "line": 3379
         },
         {
           "id": "site:provider_tool_choice",
           "kind": "call_site",
           "label": "provider_tool_choice",
           "file": "src/orchestrator/stages.rs",
-          "line": 3239,
+          "line": 3418,
           "in_registry": true
         },
         {
@@ -296,14 +303,14 @@
           "kind": "fn",
           "label": "execute_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3384
+          "line": 3563
         },
         {
           "id": "site:context_compaction",
           "kind": "call_site",
           "label": "context_compaction",
           "file": "src/orchestrator/stages.rs",
-          "line": 3645,
+          "line": 3839,
           "in_registry": true
         },
         {
@@ -311,22 +318,22 @@
           "kind": "call_site",
           "label": "methodology_compliance_check",
           "file": "src/orchestrator/stages.rs",
-          "line": 4020,
-          "in_registry": false
+          "line": 4218,
+          "in_registry": true
         },
         {
           "id": "fn:execute_web_search_step",
           "kind": "fn",
           "label": "execute_web_search_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3295
+          "line": 3474
         },
         {
           "id": "site:web_search_decompose",
           "kind": "call_site",
           "label": "web_search_decompose",
           "file": "src/orchestrator/stages.rs",
-          "line": 3328,
+          "line": 3507,
           "in_registry": true
         },
         {
@@ -334,14 +341,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5228
+          "line": 5183
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5288,
+          "line": 5244,
           "in_registry": true
         },
         {
@@ -350,7 +357,7 @@
           "label": "stage_9_result_collection",
           "order": 12,
           "file": "src/orchestrator/stages.rs",
-          "line": 4113
+          "line": 4311
         },
         {
           "id": "stage:stage_10_post_execution",
@@ -358,15 +365,15 @@
           "label": "stage_10_post_execution",
           "order": 13,
           "file": "src/orchestrator/stages.rs",
-          "line": 4204
+          "line": 4419
         },
         {
-          "id": "stage:stage_11_response_delivery",
+          "id": "stage:deliver_then_link",
           "kind": "stage",
-          "label": "stage_11_response_delivery",
+          "label": "deliver_then_link",
           "order": 14,
-          "file": "src/orchestrator/response.rs",
-          "line": 380
+          "file": "src/orchestrator/graphs.rs",
+          "line": 927
         },
         {
           "id": "fn:render_response_graph_tier1",
@@ -388,7 +395,7 @@
           "kind": "call_site",
           "label": "methodology_domain_id",
           "file": "src/orchestrator/amt.rs",
-          "line": 3907,
+          "line": 4092,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -398,7 +405,7 @@
           "kind": "call_site",
           "label": "methodology_synthesis",
           "file": "src/orchestrator/amt.rs",
-          "line": 3973,
+          "line": 4157,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -523,14 +530,15 @@
         },
         {
           "from": "stage:build_amt",
-          "to": "stage:stage_3_blueprint_assignment",
+          "to": "stage:stage_3_validated",
           "kind": "order"
         },
         {
-          "from": "stage:stage_3_blueprint_assignment",
+          "from": "stage:stage_3_validated",
           "to": "fn:stage_3_blueprint_assignment",
           "kind": "reaches",
           "via": [
+            "stage_3_validated",
             "stage_3_blueprint_assignment"
           ]
         },
@@ -540,7 +548,7 @@
           "kind": "calls_model"
         },
         {
-          "from": "stage:stage_3_blueprint_assignment",
+          "from": "stage:stage_3_validated",
           "to": "stage:close_capability_gaps",
           "kind": "order"
         },
@@ -584,6 +592,11 @@
           "from": "fn:create_tool_for_capability",
           "to": "site:capability_tool_draft",
           "kind": "calls_model"
+        },
+        {
+          "from": "fn:create_tool_for_capability",
+          "to": "vote:create_tool_for_capability",
+          "kind": "calls_vote"
         },
         {
           "from": "stage:close_capability_gaps",
@@ -631,6 +644,64 @@
           "from": "stage:stage_jurisdiction_full_gate",
           "to": "stage:stage_6_to_8_execute_steps",
           "kind": "order"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:close_capability_gaps",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "close_capability_gaps"
+          ]
+        },
+        {
+          "from": "fn:close_capability_gaps",
+          "to": "vote:close_capability_gaps",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:confirm_yes_no_batch",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "close_capability_gaps",
+            "confirm_yes_no_batch"
+          ]
+        },
+        {
+          "from": "fn:confirm_yes_no_batch",
+          "to": "vote:confirm_yes_no_batch",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:create_tool_for_capability",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "close_capability_gaps",
+            "create_tool_for_capability"
+          ]
+        },
+        {
+          "from": "fn:create_tool_for_capability",
+          "to": "vote:create_tool_for_capability",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:draft_methodology_for_capability",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "close_capability_gaps",
+            "draft_methodology_for_capability"
+          ]
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
@@ -698,6 +769,15 @@
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:stage_4_zero_shot_simulation",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "stage_4_zero_shot_simulation"
+          ]
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
           "to": "stage:stage_9_result_collection",
           "kind": "order"
         },
@@ -708,14 +788,15 @@
         },
         {
           "from": "stage:stage_10_post_execution",
-          "to": "stage:stage_11_response_delivery",
+          "to": "stage:deliver_then_link",
           "kind": "order"
         },
         {
-          "from": "stage:stage_11_response_delivery",
+          "from": "stage:deliver_then_link",
           "to": "fn:render_response_graph_tier1",
           "kind": "reaches",
           "via": [
+            "deliver_then_link",
             "stage_11_response_delivery",
             "render_response",
             "render_response_graph_tier1"
@@ -743,7 +824,7 @@
           "kind": "call_site",
           "label": "amt_reexpansion",
           "file": "src/orchestrator/amt_loop.rs",
-          "line": 844,
+          "line": 836,
           "in_registry": true
         },
         {
@@ -757,7 +838,7 @@
           "kind": "call_site",
           "label": "assistant_check_up",
           "file": "src/consciousness/assistant.rs",
-          "line": 678,
+          "line": 673,
           "in_registry": true
         },
         {
@@ -785,7 +866,7 @@
           "kind": "call_site",
           "label": "keyword_settle",
           "file": "src/orchestrator/keyword_settle.rs",
-          "line": 563,
+          "line": 551,
           "in_registry": true
         },
         {
@@ -793,7 +874,7 @@
           "kind": "call_site",
           "label": "keyword_validate",
           "file": "src/orchestrator/keyword_settle.rs",
-          "line": 402,
+          "line": 390,
           "in_registry": true
         },
         {
@@ -807,7 +888,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1179,
+          "line": 1165,
           "in_registry": true
         },
         {
@@ -815,7 +896,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 868,
+          "line": 863,
           "in_registry": true
         },
         {
@@ -823,7 +904,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 731,
+          "line": 725,
           "in_registry": true
         },
         {
@@ -831,7 +912,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 502,
+          "line": 499,
           "in_registry": true
         },
         {
@@ -839,7 +920,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 333,
+          "line": 330,
           "in_registry": true
         }
       ],
@@ -943,6 +1024,13 @@
           "detail": "meta-only; cannot judge → AWAIT (durable awaiting_items.jsonl), never fail-open, never a human"
         },
         {
+          "id": "guard:G13",
+          "kind": "guardrail",
+          "label": "G13 jurisdiction (outbound content)",
+          "where": "orchestrator::jurisdiction::policy::{check_outbound, check_outbound_to_agent, check_outbound_to_endpoint, check_p2p_body}; seams: adapters.rs, pipeline/mod.rs, mcp.rs (HTTP/SSE), pipeline/remote.rs, agent_requests.rs, network/mod.rs (fetch serve), prompt/main.rs → POST /jurisdiction/outbound/check",
+          "detail": "agreements → destination region (per pipeline, per tool, per endpoint) → personal-data shapes (+ vote) → operator approvals → action; held = AWAITING_OPERATOR, never allow; decision rows in jurisdiction_decisions.jsonl"
+        },
+        {
           "id": "guard:G7",
           "kind": "guardrail",
           "label": "G7 admission gate",
@@ -968,7 +1056,7 @@
           "kind": "guardrail",
           "label": "G10 usage ledger",
           "where": "mcp::UsageLedger (per agent/tool/day)",
-          "detail": "MCP daily limits"
+          "detail": "METERING ONLY since 2026-11-12 (the opt-in daily limit was removed; operator: no quota gating)"
         },
         {
           "id": "guard:G11",
@@ -983,13 +1071,6 @@
           "label": "G12 call index",
           "where": "orchestrator::instrumented::InstrumentedExecutor → capture/call_spans.jsonl",
           "detail": "shape-only row per executor call (trace + span)"
-        },
-        {
-          "id": "guard:G13",
-          "kind": "guardrail",
-          "label": "G13 decision review",
-          "where": "DecisionReviewExecutor (pipeline 39 interception)",
-          "detail": "multi-pass chunked review, safety-first merge"
         },
         {
           "id": "route:R1",
@@ -1073,7 +1154,7 @@
           "kind": "route",
           "label": "R12 Direct provider HTTP from a non-prompt pipeline",
           "entry": "—",
-          "status": "❌ none known after the zero_shot_simulation fix (below). Any new openrouter.ai URL outside prompt/main.rs, model_windows.rs, openrouter_quota.rs, model_ledger.rs is a bypass."
+          "status": "❌ none known after the zero_shot_simulation fix (below). Any new openrouter.ai URL outside prompt/main.rs, model_windows.rs, openrouter_quota.rs, model_ledger.rs is a bypass. 2026-11-12 correction: non-model egress also exists — web search (pipeline 56, Brave), voice api backend (pipeline 10), browser navigation (25), sidecar MCP tools (web_search, geo_*, gcal_*, zoom_*, farm_*) and the tools/bridges console (direct Anthropic/OpenAI/Google/z.ai/MiniMax calls, NOT gated; see docs/evidence/jurisdiction-deepening/CALL_SITE_INVENTORY.md §E) — RETIRED 2026-11-12 (bridges incorporation, R46–R48): the console and the web LLM proxy are no longer started or vendored; their model access is now ordinary host providers behind the adapter seam."
         },
         {
           "id": "route:R13",
@@ -1224,6 +1305,123 @@
           "kind": "route",
           "label": "R37 Tool creation on need (stages::close_capability_gaps → create_tool_for_capability → tool_creation::{parse_spec, write_artifact} → mcp::register_global → tool_binding::mark_gap_tool_created → network::publish_created_tool → bridge on_items_announced)",
           "detail": "creates <data_dir>/created_tools/<name>/ + a stdio registry row (nothing executed by the host); gap → satisfied with provenance; work-order tool/register ticked by tool_created/tool_registered; the finding is published as a manifest (name + body hash + keywords, item_type tool) while marketplace_publish is on. PARSE-ONLY"
+        },
+        {
+          "id": "route:R38",
+          "kind": "route",
+          "label": "R38 System call graphs (host boot → orchestrator::call_graph::ensure_system_call_graphs creates/refreshes one Derived graph container per graph from assets/call_graphs/system_call_graph.json; GET /callgraph/system, GET /callgraph/live?task_id=\\",
+          "entry": "trace_id=\\",
+          "status": "boot pass: idempotent (ids + body hashes in <data_dir>/call_graphs/containers.json, body in <data_dir>/call_graphs/<key>.json, container via the normal create door so R27/R28 capture and gate apply); endpoints are read-only (the asset; capture/call_spans.jsonl + walk_metrics.jsonl streamed by exact trace id, no row cap). The asset is generated by tools/call-graph/extract_system_call_graph.mjs (--check detects drift); the host never rewrites it. A call row is written when the call finishes, so an in-flight call is not in the live view. PARSE-ONLY (2026-11-11)"
+        },
+        {
+          "id": "route:R39",
+          "kind": "route",
+          "label": "R39 Operator retry of a failed child (POST /task/retry {task_id} → TaskManager::retry_task; POST /task/cancel accepts a failed/interrupted child)",
+          "detail": "a retry is a NEW task under the SAME parent walk (its completion gate waits on it); a cancelled failed child no longer blocks the walk (2026-11-11)"
+        },
+        {
+          "id": "route:R40",
+          "kind": "route",
+          "label": "R40 Per-file graphs (GET /callgraph/files → orchestrator::graph_on_link ledger graph_on_link_ledger.json; graphs built on FileReference created/updated + once at workspace load as wo_graph tasks, shared per-path lock with the walk's graphs.rs::graph_attached_file)",
+          "detail": "read-only view: per file structural_done, created_by, semantic_layers, status; OZONE_GRAPH_ON_LINK default ON"
+        },
+        {
+          "id": "route:R41",
+          "kind": "route",
+          "label": "R41 Walk participants + agent provider (/orchestrate agent+participants, GET /walk/feed, GET /walk/mine, /orchestrate/status; src/walk_feed.rs; transport agent → src/agent_requests.rs durable request awaiting the agent's report, no timeout / no fail-open; src/link_guard.rs guards links)",
+          "detail": "walk_participants.jsonl, walk_feed.jsonl, agent_requests.jsonl; OZONE_LINK_ROOTS, OZONE_LINK_GUARD=off"
+        },
+        {
+          "id": "route:R42",
+          "kind": "route",
+          "label": "R42 Per-pipeline outbound destination (policy::pipeline_egress: 9/16 model endpoint; 56 search provider; 10 voice api endpoint + forced kind voice_recording; 25 URL host; 1–127 audited local = none; other ids unaudited-pipeline:<id>)",
+          "detail": "replaces \"classify every pipeline by the model endpoint\" (judged web search local; held local pipelines)"
+        },
+        {
+          "id": "route:R43",
+          "kind": "route",
+          "label": "R43 Tool / remote-pipeline outbound hop (mcp.rs HTTP/SSE, pipeline/remote.rs) via check_outbound_to_endpoint; sidecars that reach external services declared in policy tool_egress",
+          "detail": "mark scoped_passed is NOT honoured here (it cleared the model hop, not this one)"
+        },
+        {
+          "id": "route:R44",
+          "kind": "route",
+          "label": "R44 Provider-request clearance (prompt/main.rs::jurisdiction_clearance → POST /jurisdiction/outbound/check)",
+          "detail": "host unreachable = request not sent; OZONE_JURISDICTION_CHECK=off only for standalone use"
+        },
+        {
+          "id": "route:R45",
+          "kind": "route",
+          "label": "R45 P2P serve scan (policy::check_p2p_body at fetch serve)",
+          "detail": "body with personal-data shapes withheld until the operator approves that content hash"
+        },
+        {
+          "id": "route:R46",
+          "kind": "route",
+          "label": "R46 Vendor API providers (anthropic / openai / google / zai / minimax) as AvailableModel rows via config::VENDOR_PRESETS; pipeline 9 anthropic / chat_completions wires",
+          "detail": "same adapter seam + prompt-binary clearance as any model; destination = the preset endpoint (policy providers rows ship for each)"
+        },
+        {
+          "id": "route:R47",
+          "kind": "route",
+          "label": "R47 CLI agent providers (model_type \"cli\", api_endpoint \"cli:<codex",
+          "entry": "claude",
+          "status": "cleared by jurisdiction_clearance BEFORE the spawn (destination cli:<name>; an unlisted vendor takes the unlisted-endpoint region and is held); scratch cwd, cleared env, prompt on stdin; arbitrary cli: names need OZONE_CLI_<NAME>_COMMAND"
+        },
+        {
+          "id": "route:R48",
+          "kind": "route",
+          "label": "R48 Engine bridge (tools/engine-bridge, :3210 /execute + /call, pipelines 200–203): gated host-side by the remote-pipeline / tool hop (R43); itself guarded by the host internal token on a strict host",
+          "detail": "engine commands include arbitrary Luau/Python execution — never reachable without the host's token on a strict instance"
+        },
+        {
+          "id": "route:R49",
+          "kind": "route",
+          "label": "R49 Credentials pass — strict-session list extended (/pipelines/unregister, /orchestration/, /consciousness/review_pass, /pipeline/cancel, /history/, mutating /monitor/activity); /orchestrate requires session OR internal token on a strict host; callers fixed (Electron header, ozone-cli, e2e/tpv, 24 modality pipelines x-oz-internal, zcode-connector, git-mcp); tools/shared/guard.mjs::internalHeaders()",
+          "detail": "docs/SECURITY_CREDENTIAL_MATRIX.md"
+        },
+        {
+          "id": "route:R50",
+          "kind": "route",
+          "label": "R50 History read routes POST /history/status, /history/list, /history/diff, /history/read (chunked, no size refusal) over src/history; ozone-mcp ozone_history_status",
+          "entry": "history",
+          "status": "free"
+        },
+        {
+          "id": "route:R51",
+          "kind": "route",
+          "label": "R51 History restore POST /history/restore {scope,id,version,confirm:\"RESTORE\"} operator-only; container restore goes through ZSEI::restore_container_version → UpdateContainer (pre-write snapshot, keyword program, cache, graph ripple); file restore writes the recorded path atomically (the beacon then records the restored content)",
+          "detail": "audit history_restores.jsonl"
+        },
+        {
+          "id": "route:R52",
+          "kind": "route",
+          "label": "R52 Watch roots (file_beacon::poll_watch; OZONE_HISTORY_WATCH, OZONE_HISTORY_WATCH_EXT): docs/, CHECKLIST.md, AGENTS.md, .ozone-context recorded into history (scope file, id p<24 hex>)",
+          "detail": "history-only, no container, no ripple"
+        },
+        {
+          "id": "route:R53",
+          "kind": "route",
+          "label": "R53 Walk context: recent changes (stages.rs step context; history::changes_block for attached files: newest version, reason, +/- lines vs previous)",
+          "detail": "read-only text block; no control-flow change"
+        },
+        {
+          "id": "route:R54",
+          "kind": "route",
+          "label": "R54 Held outbound calls view GET /jurisdiction/held (+ ozone-mcp ozone_held_calls); open agent requests GET /agent/open",
+          "detail": "read-only; UI: HeldCallsPanel/Chip, WorkOrderTree AgentWaiting"
+        },
+        {
+          "id": "route:R57",
+          "kind": "route",
+          "label": "R57 Link-pass resume (graphs.rs resume_link_passes, boot hook in lib.rs; journal link_pass_pending.jsonl) — re-runs a stage-13 link pass interrupted by a restart; store reads/writes only, no model call",
+          "detail": "journaled opened-but-not-done passes re-run until done (no skip)"
+        },
+        {
+          "id": "route:R58",
+          "kind": "route",
+          "label": "R58 History erasure (jurisdiction::policy::erasure_plan_with/erasure_apply_with, History::erasure_scan/erase) — operator ERASE flow incl. history tombstones + reference-aware chunk sweep; older_than_days is an operator-triggered filter",
+          "detail": "plain-file walk skips history/; audit row hash-only"
         }
       ],
       "edges": [
@@ -1305,6 +1503,11 @@
         {
           "from": "route:R4",
           "to": "guard:G6",
+          "kind": "guarded_by"
+        },
+        {
+          "from": "route:R4",
+          "to": "guard:G13",
           "kind": "guarded_by"
         },
         {
