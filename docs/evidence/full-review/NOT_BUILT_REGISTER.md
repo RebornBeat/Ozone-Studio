@@ -235,3 +235,14 @@ meta-workspace user permissions (#525) · clone mechanism (#527) · P2P/mDNS on 
 | #547 | P1 | EU→local methodology reconcile (id-preserving) so the 4 pending updates can resolve their targets |
 | apply | — | 9 methodology drafts still unapplied: 11, 38, 43, 45 (held by #545), 50 (needs 11), 28, 29, 41, 53 (need #547) |
 | mcp-model | — | MCP model registered but NOT yet used by any walk/review; routing decision reviews to the agent needs the model selectable per call site (it is selectable-only by design) |
+
+## H. Jurisdiction review redesign (operator 2026-11-15; docs/JURISDICTION_REVIEW_REDESIGN_2026-11-15.md) — none built
+| id | pri | item |
+|---|---|---|
+| #545 (J0) | P1 | review that cannot judge AWAITS (no "blocked") — all paths |
+| #548 (J1) | P1 | legal corpus indexed as text-modality graphs (JurisdictionIndex) with relationships |
+| #549 (J2) | P1 | action description + FULL AMT tree/re-expansions/methodologies/steps context assembly |
+| #550 (J3) | P1 | span-out over the legal index from the action's seeds |
+| #551 (J4) | P1 | zero-shot review call site: strength-N yes/no, evidence rule, per-call-site model (agent when applicable) |
+| #552 (J5) | P1 | keyword stops deciding: conditions/aliases are retrieval seeds only; Block not set by keyword |
+| #553 (J6) | P2 | verdict reuse (content hash + policy fingerprint), refinement signal, hit logs |
