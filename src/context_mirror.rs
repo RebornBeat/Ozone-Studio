@@ -89,8 +89,9 @@ fn slug(s: &str, max: usize) -> String {
         .collect();
     let collapsed: Vec<&str> = clean.split('-').filter(|p| !p.is_empty()).collect();
     let joined = collapsed.join("-").to_lowercase();
-    let mut out = joined.as_str().to_string();
-    out.truncate(max);
+    // EDIT #110: truncate by CHARS — `String::truncate(max)` panics when `max` lands inside a multi-byte character, and `is_alphanumeric`
+    // keeps accented / CJK letters, so a non-ASCII title or claim key could crash the mirror path.
+    let out: String = joined.chars().take(max).collect();
     out.trim_matches('-').to_string()
 }
 

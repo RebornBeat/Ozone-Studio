@@ -12,3 +12,14 @@ Operator direction: "continue with all edits, no build no tests, to prepare for 
 | #513 | `/consciousness/` added to the protected-route list (reads were open). Consider the UI: reads go through hostGet (bridge/device session) | src/grpc/mod.rs PROTECTED | made — operator may veto (it was a judgment call) |
 | (reverted) | task_manager consciousness hooks + context_aggregation consciousness reads were removed then RESTORED at the operator's instruction | — | net: no change |
 Not yet made from Wave A: #93/#94 (/ws Origin+ticket, exact-origin CORS), #95, #57, #59 rest, #110 slug, #90 slices, #108/#114/#115 AMT, #129, #415, #413, #86 identity, #77 credential scope.
+
+## Batch 2 (same session; parse-checked only)
+| edit | what changed | files | state |
+|---|---|---|---|
+| #94 | CORS: exact-origin check `is_allowed_browser_origin` (null | http(s)://localhost|127.0.0.1|[::1] + optional numeric port); was substring `contains` | src/grpc/mod.rs | made |
+| #93 (part 1) | `/ws` refuses a non-allowed `Origin` (403); non-browser clients with no Origin unaffected. Part 2 (session ticket for every client under strict mode; UI fetches a ticket) NOT done | src/grpc/mod.rs websocket_handler | partial |
+| #110 | `slug()` truncates by chars (was `String::truncate` → multibyte panic) | src/context_mirror.rs | made |
+| #90 | `raw[start..end]` slicing replaced by the guarded `extract_json_from_response` at orchestrator/mod.rs (alignment review) and amt.rs (domain-id) | mod.rs, amt.rs | made |
+| #227 | text modality `trim_to_sentence_boundary` steps back to a char boundary before slicing (5533 slice still unchecked — plausible only) | assets/pipelines/modalities/text/main.rs | made |
+| #415 (part) | merge_back_to_main: process-wide async lock around read→graft→write; serialization failure no longer writes an empty file (`unwrap_or_default`). Still NOT done: writing to the file the container actually points at after version bumps | src/orchestrator/amt.rs | partial |
+| #129 | gap/review logs: missing file = empty; unreadable/unparseable = Err → log left untouched, entry captured to `*.pending.jsonl` (durable append) so nothing is dropped; in-process lock around the read-modify-write | src/orchestrator/amt.rs | made |

@@ -5239,10 +5239,8 @@ impl PromptOrchestrator {
                 .get("response")
                 .and_then(|r| r.as_str())
                 .unwrap_or("");
-            let start = raw.find('{').unwrap_or(0);
-            let end = raw.rfind('}').map(|i| i + 1).unwrap_or(raw.len());
-
-            let alignment_parsed = serde_json::from_str::<serde_json::Value>(&raw[start..end]);
+            // EDIT #90: `raw[start..end]` panicked when a `}` preceded the first `{` (start > end); the shared helper guards that.
+            let alignment_parsed = serde_json::from_str::<serde_json::Value>(Self::extract_json_from_response(raw, '{', '}'));
             if let Err(e) = &alignment_parsed {
                 // Was a silent "no expansion needed". A blank/unparseable review is a
                 // FAILED review: recorded, and the AMT is not assumed aligned.

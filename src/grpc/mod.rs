@@ -5420,10 +5420,44 @@ async fn get_pipeline_ui_component(
     })
 }
 
+/// EDIT #94: exact-origin check. The old test was a substring match (`contains("localhost")`), so `https://localhost.evil.example`
+/// or `http://evil.example/?127.0.0.1` passed. Now: `null` (the Electron file:// origin — operator decision #64 on whether to keep
+/// it), or `http(s)://` + EXACTLY `localhost` | `127.0.0.1` | `[::1]` + an optional numeric port and nothing else.
+fn is_allowed_browser_origin(origin: &str) -> bool {
+    if origin == "null" {
+        return true;
+    }
+    let rest = match origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) {
+        Some(r) => r,
+        None => return false,
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (h, Some(p)),
+        _ => (rest, None),
+    };
+    // `[::1]` contains colons: when the rsplit landed inside the brackets, treat the whole thing as the host.
+    let (host, port) = if host.starts_with('[') && !host.ends_with(']') { (rest, None) } else { (host, port) };
+    let host_ok = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let port_ok = port.map(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())).unwrap_or(true);
+    host_ok && port_ok
+}
+
 async fn websocket_handler(
     ws: WebSocketUpgrade,
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    // EDIT #93 (part 1 — Origin): a browser always sends `Origin` on a WebSocket handshake and CORS does not apply to it, so any web page
+    // could connect to the loopback host and read the live graph/task event stream. Refuse a non-allowed Origin. Non-browser clients
+    // (agents, tools) send no Origin and are unaffected. Part 2 (a session ticket required of every client under strict mode) needs the
+    // UI client to fetch a ticket first — NOT done yet (see docs/evidence/full-review/EDITS_APPLIED_PREP.md).
+    if let Some(o) = headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !is_allowed_browser_origin(o) {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        }
+    } else if headers.contains_key(axum::http::header::ORIGIN) {
+        return axum::http::StatusCode::FORBIDDEN.into_response();
+    }
     ws.on_upgrade(|socket| handle_websocket(socket, state))
 }
 
@@ -5842,10 +5876,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
                 Ok(s) => s,
                 Err(_) => return false,
             };
-            o == "null"
-                || o.contains("localhost")
-                || o.contains("127.0.0.1")
-                || o.contains("[::1]")
+            is_allowed_browser_origin(o)
         }))
         .allow_methods(Any)
         .allow_headers(Any);

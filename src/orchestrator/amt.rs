@@ -544,6 +544,10 @@ impl PromptOrchestrator {
     /// write goes through `durable_write::replace` (retried until written). A main AMT file that parses
     /// as nothing is a data defect no retry can fix: it is an ERROR (not a debug line) and left for the operator.
     async fn merge_back_to_main(&self, project_id: u64, amt: &AMTNode) {
+        // EDIT #415 (part): serialize merge-backs (read-modify-write of the main AMT file). Two concurrent walks on one project each read
+        // the same tree and the later write dropped the earlier graft. One process-wide async lock held across read → graft → write.
+        static MERGE_BACK_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        let _merge_guard = MERGE_BACK_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         let amt_dir = format!("{}/amt", data_dir);
         // (the directory is created by durable_write::replace when the graft is written)
@@ -616,7 +620,15 @@ impl PromptOrchestrator {
         }
 
         if grafted > 0 {
-            let updated = serde_json::to_string_pretty(&main_tree).unwrap_or_default();
+            // EDIT #415 (part): a serialization error used to become an EMPTY string via `unwrap_or_default()` and the durable replace then
+            // overwrote the main AMT with an empty file. Now the write is skipped and the failure is loud.
+            let updated = match serde_json::to_string_pretty(&main_tree) {
+                Ok(u) => u,
+                Err(e) => {
+                    tracing::error!(project_id, path = %main_path, error = %e, "merge-back: the grafted main AMT does not serialize — NOT written (the main AMT file is unchanged)");
+                    return;
+                }
+            };
             crate::durable_write::replace(&main_path, updated.into_bytes());
             tracing::info!(project_id, grafted, "Merge-back: grafted verified branches into main AMT");
         }
@@ -2685,6 +2697,24 @@ Return ONLY valid JSON with a single one-word answer:
         Self::record_methodology_gap_ex(keywords, topics, "new", None, "", "");
     }
 
+    /// Read a JSON-array log (gaps / reviews) for read-modify-write. EDIT #129: a missing file is a legitimate empty log; a file that
+    /// EXISTS but cannot be read or parsed is an `Err` — the old `.ok().and_then(..).unwrap_or_default()` treated it as empty and the
+    /// next write replaced the whole log with one row (history erased).
+    fn read_json_log(path: &str) -> Result<Vec<serde_json::Value>, String> {
+        match crate::durable_write::read_to_string(path) {
+            Ok(s) if s.trim().is_empty() => Ok(Vec::new()),
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} exists but does not parse: {}", path, e)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("{} could not be read: {}", path, e)),
+        }
+    }
+
+    /// Process-wide lock for the log read-modify-write (EDIT #129: no lock existed; two concurrent walks lost entries).
+    fn log_rmw_lock() -> std::sync::MutexGuard<'static, ()> {
+        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        L.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Gap with a KIND: `"new"` (a methodology that does not exist and is needed) or `"modify"` (an existing methodology, by
     /// `target_id`, that needs additions in light of this request). `reason` is the review's insight; `request` the request text
     /// WHOLE. Kinds other than a bare zero-match gap come from the sufficiency review (meta_loop) and skip the "already covered"
@@ -2700,10 +2730,24 @@ Return ONLY valid JSON with a single one-word answer:
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         let path = format!("{}/methodology_gaps.json", data_dir);
 
-        let mut gaps: Vec<serde_json::Value> = crate::durable_write::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let _rmw = Self::log_rmw_lock();
+        let mut gaps: Vec<serde_json::Value> = match Self::read_json_log(&path) {
+            Ok(g) => g,
+            Err(e) => {
+                // The log is damaged/unreadable: do NOT overwrite it. The gap itself is not dropped — it goes to a durable side file
+                // (append-only) for reconciliation once the log is repaired.
+                tracing::error!(error = %e, "methodology gaps log unreadable — gap captured to the pending side file, log left untouched");
+                crate::durable_write::append_json(
+                    format!("{}/methodology_gaps.pending.jsonl", data_dir),
+                    &serde_json::json!({
+                        "recorded_at": chrono::Utc::now().timestamp(),
+                        "keywords": keywords, "topics": topics, "handled": false, "kind": kind,
+                        "target_id": target_id, "reason": reason, "request": request,
+                    }),
+                );
+                return;
+            }
+        };
 
         let mut sorted_keywords: Vec<String> = keywords.iter().map(|k| k.to_lowercase()).collect();
         sorted_keywords.sort();
@@ -2747,6 +2791,7 @@ Return ONLY valid JSON with a single one-word answer:
             Ok(json) => {
                 // Durable replace; readers in this process (here and in meta_loop) see a snapshot still being retried.
                 crate::durable_write::replace(&path, json.into_bytes());
+                drop(_rmw); // release before notifying the ripple (no re-entrancy under the log lock)
                 // META RIPPLE (2026-11-04): a NEW methodology gap is the meta-loop's real trigger —
                 // tell the ripple instead of waiting for a timer.
                 crate::orchestrator::ripple_class::emit_methodology_gap();
@@ -2766,10 +2811,22 @@ Return ONLY valid JSON with a single one-word answer:
         }
         let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         let path = format!("{}/methodology_reviews.json", data_dir);
-        let mut reviews: Vec<serde_json::Value> = crate::durable_write::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let _rmw = Self::log_rmw_lock();
+        let mut reviews: Vec<serde_json::Value> = match Self::read_json_log(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "methodology reviews log unreadable — review captured to the pending side file, log left untouched");
+                crate::durable_write::append_json(
+                    format!("{}/methodology_reviews.pending.jsonl", data_dir),
+                    &serde_json::json!({
+                        "recorded_at": chrono::Utc::now().timestamp(),
+                        "request": request, "keywords": keywords, "topics": topics,
+                        "gathered_ids": gathered_ids, "handled": false, "attempts": 0,
+                    }),
+                );
+                return;
+            }
+        };
         let dup = reviews.iter().any(|r| {
             !r.get("handled").and_then(|h| h.as_bool()).unwrap_or(false)
                 && r.get("request").and_then(|q| q.as_str()) == Some(request)
@@ -3957,9 +4014,8 @@ Return ONLY valid JSON with a single one-word answer:
                     tracing::warn!(stage = "5.xref", "[5.xref.1] domain-id returned no response text — NOT treated as 'no domains needed'");
                     return findings;
                 };
-                let start = raw.find('[').unwrap_or(0);
-                let end = raw.rfind(']').map(|i| i + 1).unwrap_or(raw.len());
-                match serde_json::from_str::<Vec<String>>(&raw[start..end]) {
+                // EDIT #90: guarded slice (a `]` before the first `[` made `raw[start..end]` panic).
+                match serde_json::from_str::<Vec<String>>(Self::extract_json_from_response(&raw, '[', ']')) {
                     Ok(v) => v,
                     Err(e) => {
                         record_intent_event(

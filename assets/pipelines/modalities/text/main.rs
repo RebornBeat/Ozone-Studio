@@ -8090,7 +8090,13 @@ fn trim_to_sentence_boundary(
         Some(end) if end > 0 => text[..end].to_string(),
         _ => {
             // No sentence boundary found — fall back to last space before max_chars
-            let slice = &text[..max_chars];
+            // EDIT #227: `max_chars` is a BYTE budget here; step back to a char boundary before slicing (a raw `&text[..max_chars]`
+            // panicked inside a multi-byte character).
+            let mut cut = max_chars.min(text.len());
+            while cut > 0 && !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let slice = &text[..cut];
             match slice.rfind(' ') {
                 Some(space_idx) => text[..space_idx].to_string(),
                 None => slice.to_string(),
