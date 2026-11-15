@@ -823,6 +823,12 @@ pub struct ModelConfig {
     /// models are selectable. true: paid models may be selected as well.
     #[serde(default)]
     pub allow_paid_models: bool,
+    /// SUBSCRIPTION class (operator 2026-11-15): an MCP tool or agent used AS a model (`model_type "mcp"`, endpoint `mcp:<tool>` /
+    /// `mcp:agent:<name>`) runs on a subscription the operator already holds, so it is neither "free" nor "paid per call". It has its own
+    /// switch (default ON like every switch) and is selectable only — never added to a fallback chain, never in the free auto-batch.
+    /// Turning `allow_paid_models` on is NOT required for it, and turning this off refuses `mcp:` selections.
+    #[serde(default = "default_true")]
+    pub allow_subscription_models: bool,
 }
 
 fn default_openrouter_pool() -> String {
@@ -986,6 +992,7 @@ impl Default for ModelConfig {
             openrouter_pool: default_openrouter_pool(),
             openrouter_pool_size: default_openrouter_pool_size(),
             allow_paid_models: false,
+            allow_subscription_models: true,
         }
     }
 }
@@ -1031,6 +1038,13 @@ pub struct AvailableModel {
     /// hardcoded model list.
     #[serde(default)]
     pub is_free: bool,
+}
+
+impl AvailableModel {
+    /// Subscription class: an MCP tool / agent used as a model (see `ModelsConfig::allow_subscription_models`).
+    pub fn is_subscription(&self) -> bool {
+        self.model_type == "mcp" || self.api_endpoint.as_deref().map(|e| e.starts_with("mcp:")).unwrap_or(false)
+    }
 }
 
 fn default_context_length() -> usize {

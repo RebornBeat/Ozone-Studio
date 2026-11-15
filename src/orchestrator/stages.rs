@@ -1562,7 +1562,7 @@ impl PromptOrchestrator {
             .request
             .available_models
             .iter()
-            .filter(|m| m.is_free || state.request.allow_paid_models)
+            .filter(|m| m.is_free || state.request.allow_paid_models || (m.is_subscription() && state.request.allow_subscription_models))
             .collect();
         let available_models_desc: String = if free_models_for_prompt.is_empty() {
             "  (no free or local models configured; the default chain is used)".to_string()
@@ -4015,7 +4015,11 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                         .iter()
                         .find(|m| &m.identifier == id)
                     {
-                        Some(profile) if !profile.is_free && !state.request.allow_paid_models => {
+                        Some(profile)
+                            if !profile.is_free
+                                && !state.request.allow_paid_models
+                                && !(profile.is_subscription() && state.request.allow_subscription_models) =>
+                        {
                             refusal = Some("paid model")
                         }
                         Some(profile) => {

@@ -53,6 +53,7 @@ interface ModelsCfg {
   gpu_layers?: number | null;
   allow_user_selection?: boolean;
   allow_paid_models?: boolean;
+  allow_subscription_models?: boolean;
   wire_protocol?: string;
   bitnet_cli_path?: string;
   local_model_path?: string;
@@ -282,6 +283,7 @@ export const SettingsPanel: React.FC = () => {
         gpu_layers: models.gpu_layers ?? undefined,
         allow_user_selection: models.allow_user_selection,
         allow_paid_models: models.allow_paid_models,
+        allow_subscription_models: models.allow_subscription_models,
         wire_protocol: models.wire_protocol || undefined,
         bitnet_cli_path: models.bitnet_cli_path || undefined,
         local_model_path: models.local_model_path || undefined,
@@ -639,6 +641,21 @@ export const SettingsPanel: React.FC = () => {
                 />
                 <span>Allow paid models</span>
               </label>
+              <label className="otoggle" style={{ marginTop: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={models.allow_subscription_models ?? true}
+                  onChange={(e) =>
+                    setModels({ ...models, allow_subscription_models: e.target.checked })
+                  }
+                />
+                <span>Allow subscription models (MCP tool or agent as a model)</span>
+              </label>
+              <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: "2px 0 0" }}>
+                On (default): an MCP tool or an agent (for example Claude Code or ZCode) can be selected as a model. It runs on a
+                subscription you already hold, so it is not a paid model and does not need "Allow paid models". It is selectable
+                only; it is never added to a fallback chain.
+              </p>
               <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: "2px 0 0" }}>
                 Off (default): only free OpenRouter models and the local model
                 are selectable. On: paid OpenRouter models and paid direct

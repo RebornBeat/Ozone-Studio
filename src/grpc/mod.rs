@@ -4322,6 +4322,26 @@ async fn get_config(
 /// endpoint, or an OpenRouter model the live catalog does not mark free (or
 /// does not list at all). None means the update may proceed. A refusal applies
 /// nothing: set_config returns success=false with this text as the error.
+/// SUBSCRIPTION class (operator 2026-11-15): an MCP tool / agent used as a model runs on a subscription, so it is neither free nor paid
+/// per call. It is refused only while the user's `allow_subscription_models` (default ON) is off. Checks an `api_endpoint` update and an
+/// `add_model` entry. Selectable only: it is never added to a fallback chain for the operator.
+fn subscription_policy_refusal(models: &serde_json::Value) -> Option<String> {
+    const POLICY: &str = "policy: MCP tools and agents as models need allow_subscription_models";
+    if let Some(ep) = models.get("api_endpoint").and_then(|v| v.as_str()) {
+        if ep.starts_with("mcp:") {
+            return Some(format!("refused: api_endpoint '{ep}' is a subscription (MCP/agent) model; {POLICY}"));
+        }
+    }
+    if let Some(v) = models.get("add_model") {
+        if let Ok(m) = serde_json::from_value::<crate::config::AvailableModel>(v.clone()) {
+            if m.is_subscription() {
+                return Some(format!("refused: add_model '{}' is a subscription (MCP/agent) model; {POLICY}", m.name));
+            }
+        }
+    }
+    None
+}
+
 fn paid_policy_refusal(models: &serde_json::Value) -> Option<String> {
     const POLICY: &str = "policy: only free OpenRouter models and local BitNet may be used";
     if let Some(p) = models.get("api_provider").and_then(|v| v.as_str()) {
@@ -4339,10 +4359,8 @@ fn paid_policy_refusal(models: &serde_json::Value) -> Option<String> {
         if ep.starts_with("cli:") {
             return Some(format!("refused: api_endpoint '{ep}' is a vendor CLI agent (paid); {POLICY}"));
         }
-        // An MCP tool / agent as a model has an UNKNOWN cost (the tool or agent may call a paid vendor): same class, selectable only with allow_paid_models.
-        if ep.starts_with("mcp:") {
-            return Some(format!("refused: api_endpoint '{ep}' is an MCP tool/agent used as a model (cost unknown); {POLICY}"));
-        }
+        // An MCP tool / agent as a model is the SUBSCRIPTION class (operator 2026-11-15), not paid: it is governed by
+        // `allow_subscription_models` (see `subscription_policy_refusal`), not by `allow_paid_models`.
     }
     if let Some(model) = models.get("api_model").and_then(|v| v.as_str()) {
         match crate::model_windows::catalog_entry(model) {
@@ -4390,12 +4408,22 @@ async fn set_config(
 ) -> Json<ConfigSetResponse> {
     // Per-user policy: refuse paid selections only while this user's config
     // has allow_paid_models = false (the default). Nothing is silently changed.
-    let allow_paid = state.runtime.read().await.config.models.allow_paid_models;
+    let (allow_paid, allow_subscription) = {
+        let rt = state.runtime.read().await;
+        (rt.config.models.allow_paid_models, rt.config.models.allow_subscription_models)
+    };
     if let Some(refusal) = (!allow_paid)
         .then(|| req.updates.get("models").and_then(paid_policy_refusal))
         .flatten()
     {
         tracing::warn!(reason = %refusal, "set_config refused a paid model selection");
+        return Json(ConfigSetResponse { success: false, error: Some(refusal) });
+    }
+    if let Some(refusal) = (!allow_subscription)
+        .then(|| req.updates.get("models").and_then(subscription_policy_refusal))
+        .flatten()
+    {
+        tracing::warn!(reason = %refusal, "set_config refused a subscription (MCP/agent) model selection");
         return Json(ConfigSetResponse { success: false, error: Some(refusal) });
     }
 
@@ -4467,6 +4495,14 @@ async fn set_config(
             }
             if let Some(v) = models.get("allow_user_selection").and_then(|v| v.as_bool()) {
                 model_config.allow_user_selection = v;
+            }
+            // The Settings toggles `allow_paid_models` and `allow_subscription_models` were accepted by the UI and policy check above but never
+            // APPLIED here (a silent no-op: the switch could not be turned on from the UI). Applied now.
+            if let Some(v) = models.get("allow_paid_models").and_then(|v| v.as_bool()) {
+                model_config.allow_paid_models = v;
+            }
+            if let Some(v) = models.get("allow_subscription_models").and_then(|v| v.as_bool()) {
+                model_config.allow_subscription_models = v;
             }
             if let Some(v) = models.get("local_model_path").and_then(|v| v.as_str()) {
                 model_config.local_model_path = Some(v.to_string());

@@ -1866,6 +1866,7 @@ impl OzoneRuntime {
             meta_fallback_order: self.config.models.meta_fallback.order.clone(),
             meta_fallback_free_only: self.config.models.meta_fallback.free_only,
             allow_paid_models: self.config.models.allow_paid_models,
+            allow_subscription_models: self.config.models.allow_subscription_models,
             // The primary attempt runs config's api_model when the call carries no
             // per-call override; the walk uses it to avoid re-requesting that model.
             primary_default_model: if self.config.models.model_type == "api" {

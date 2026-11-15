@@ -657,6 +657,5 @@ like any model answer, instead of calling a local model or OpenRouter.
 * Jurisdiction: judged ONCE, at the `/mcp/call` hop — the tool's own destination (`tool_egress` row or its sidecar endpoint) or the agent's own-terms region; the prompt
   binary does not clear it a second time and the adapter seam labels it region `mcp_tool_hop` (allow; the hop records the decision). An operator `providers` row for
   `mcp:<tool>` wins (tighten). A hold comes back as `AWAITING_OPERATOR…` and is paused and retried like any held model call.
-* No-paid-fallback doctrine: cost is unknown, so an `mcp:` entry is refused unless "Allow paid models" is on, is REMOTE for local-last ordering, is never in the free auto-batch,
-  and is never added to a fallback chain for the operator (chain editor: selectable only).
+* SUBSCRIPTION class (operator 2026-11-15; supersedes the earlier "cost unknown = paid" rule): an MCP tool or agent as a model runs on a subscription the operator already holds — neither free nor paid per call. It has its own switch `[models] allow_subscription_models` (default ON, Settings → "Allow subscription models") and does NOT need "Allow paid models". It is REMOTE for local-last ordering, never in the free auto-batch, and never added to a fallback chain for the operator (selectable only); the no-paid-fallback doctrine is untouched.
 

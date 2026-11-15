@@ -4394,6 +4394,7 @@ mod tests {
             meta_fallback_order: Vec::new(),
             meta_fallback_free_only: false,
             allow_paid_models: false,
+            allow_subscription_models: true,
             primary_default_model: None,
         }
     }

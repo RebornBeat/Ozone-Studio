@@ -223,6 +223,14 @@ pub struct OrchestrationRequest {
     /// refused only while this is false.
     #[serde(default)]
     pub allow_paid_models: bool,
+    /// Copied from the user's config (`allow_subscription_models`, default ON): MCP tools / agents used as models are the SUBSCRIPTION
+    /// class — selectable without `allow_paid_models`, refused only while this is false.
+    #[serde(default = "default_allow_subscription")]
+    pub allow_subscription_models: bool,
+}
+
+fn default_allow_subscription() -> bool {
+    true
 }
 
 /// Voice input attached to a request by non-UI callers.
@@ -5901,6 +5909,7 @@ mod tests {
             meta_fallback_order: Vec::new(),
             meta_fallback_free_only: false,
             allow_paid_models: false,
+            allow_subscription_models: true,
         };
 
         let response = orchestrator.orchestrate(request).await;
