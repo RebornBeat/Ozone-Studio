@@ -107,6 +107,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
           <div style={{ fontSize: 12, color: "#8fa7bf", marginBottom: 8 }}>
             Jurisdictions that apply to this instance: {data.applicable_jurisdictions.map((j) => j.toUpperCase()).join(", ")}
             {data.region_known ? "" : " (region unknown: only GLOBAL applies — set the region to bring national requirements in)"}
+            {" — another jurisdiction's requirements (for example EU) appear only when it is this instance's region or is listed as an exchange nexus in the policy (nexus_jurisdictions)."}
           </div>
         )}
         {Array.from(new Set(data.agreements.map((a) => a.jurisdiction ?? ""))).map((jur) => (
@@ -127,9 +128,10 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
                   </div>
                   <div style={{ fontSize: 12.5, color: "#c9d6e6", margin: "4px 0" }}>{a.text}</div>
                   {a.source && <div style={{ fontSize: 11.5, color: "#7f94ab" }}>source: {a.source}</div>}
-                  {a.applies && (a.applies.personal_data || (a.applies.regions ?? []).length > 0 || (a.applies.actions ?? []).length > 0 || (a.applies.destinations ?? []).length > 0) && (
+                  <div style={{ fontSize: 11.5, color: "#7f94ab" }}>{a.reviewed ? `sources last checked ${a.reviewed}` : "sources not re-checked since this text was drafted"}</div>
+                  {a.applies && (a.applies.outbound === false || a.applies.personal_data || (a.applies.regions ?? []).length > 0 || (a.applies.actions ?? []).length > 0 || (a.applies.destinations ?? []).length > 0) && (
                     <div style={{ fontSize: 11.5, color: "#7f94ab" }}>
-                      applies to: {[a.applies.personal_data ? "calls carrying personal data" : "", (a.applies.regions ?? []).length ? `destinations ${(a.applies.regions ?? []).join(", ")}` : "", (a.applies.actions ?? []).length ? `entry ${(a.applies.actions ?? []).join(", ")}` : "", (a.applies.destinations ?? []).length ? `only for ${(a.applies.destinations ?? []).join(", ")}` : ""].filter(Boolean).join(" · ")}
+                      applies to: {[a.applies.outbound === false ? "not model or tool calls" : "", a.applies.personal_data ? "calls carrying personal data" : "", (a.applies.regions ?? []).length ? `destinations ${(a.applies.regions ?? []).join(", ")}` : "", (a.applies.actions ?? []).length ? `entry ${(a.applies.actions ?? []).join(", ")}` : "", (a.applies.destinations ?? []).length ? `only for ${(a.applies.destinations ?? []).join(", ")}` : ""].filter(Boolean).join(" · ")}
                     </div>
                   )}
                   {enf !== "block" && enf !== "warn" && (

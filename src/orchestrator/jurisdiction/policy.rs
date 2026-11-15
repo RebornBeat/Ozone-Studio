@@ -133,6 +133,10 @@ pub struct Requirement {
     /// When it applies (all optional; empty/None = always): see `RequirementApplies`.
     #[serde(default)]
     pub applies: RequirementApplies,
+    /// When the text and its sources were last checked against the published source (ISO date), so the operator can see how current it is.
+    /// Empty = never re-checked since it was drafted (shown as such, never invented).
+    #[serde(default)]
+    pub reviewed: String,
 }
 
 fn enforce_agreement() -> String {
@@ -242,6 +246,11 @@ pub struct JurisdictionPolicy {
     pub require_agreements_before_outbound: bool,
     #[serde(default)]
     pub requirements: Vec<Requirement>,
+    /// Jurisdictions that apply to THIS instance beyond its own region because of who it serves or exchanges with (an EU peer, EU users):
+    /// the operator lists them (e.g. `["eu"]`) and their declared requirements then apply as if the instance sat there. Empty (default) =
+    /// only `global` + the instance region apply, so a DO instance sees no EU requirement until an EU nexus is declared.
+    #[serde(default)]
+    pub nexus_jurisdictions: Vec<String>,
     #[serde(default = "default_detection")]
     pub detection: DetectionPolicy,
     #[serde(default = "default_erasure")]
@@ -327,6 +336,7 @@ pub fn shipped_defaults() -> JurisdictionPolicy {
             conflict_resolution: "strictest".into(),
             require_agreements_before_outbound: true,
             requirements: Vec::new(),
+            nexus_jurisdictions: Vec::new(),
             detection: DetectionPolicy {
                 deterministic: true,
                 kinds: vec!["email".into(), "phone".into(), "iban".into(), "card_number".into()],
@@ -496,7 +506,7 @@ pub fn agreement_status(policy: &JurisdictionPolicy) -> Vec<serde_json::Value> {
             let current = row.map(|a| a.accepted && a.text_hash == h).unwrap_or(false);
             serde_json::json!({
                 "key": r.key, "title": r.title, "text": r.text, "source": r.source, "version": r.version,
-                "jurisdiction": r.jurisdiction, "enforcement": r.enforcement, "applies": r.applies,
+                "jurisdiction": r.jurisdiction, "enforcement": r.enforcement, "applies": r.applies, "reviewed": r.reviewed,
                 "accepted_current": current,
                 "accepted_version": row.map(|a| a.version),
                 "stale": row.map(|a| a.accepted && a.text_hash != h).unwrap_or(false),
@@ -508,7 +518,8 @@ pub fn agreement_status(policy: &JurisdictionPolicy) -> Vec<serde_json::Value> {
 
 /// Keys of requirements whose CURRENT version is not accepted.
 ///
-/// Instance-level requirements only (jurisdiction `""`): those gate every call to a non-allowed region. Requirements DECLARED by a
+/// Instance-level requirements only (jurisdiction `""`), NOT scoped to a call: used for the pending-count badge. What a given call is held
+/// for is `requirements::instance_holds_for_call`, which honours each requirement's `applies`. Requirements DECLARED by a
 /// jurisdiction are judged per call, with their own `applies` scope, by `requirements::outbound_effects` (see `unaccepted_all`).
 pub fn unaccepted_requirements(policy: &JurisdictionPolicy) -> Vec<String> {
     agreement_status(policy)
@@ -992,6 +1003,21 @@ pub fn check_p2p_body(item_type: &str, name: &str, body: &str) -> Result<(), Str
         return Ok(());
     }
     let region = "p2p_peers".to_string();
+    // Requirements scoped to the `p2p` action (e.g. "peer sharing cannot be recalled") hold what leaves for a peer until accepted.
+    let p2p_missing = super::requirements::p2p_holds(&policy);
+    if !p2p_missing.is_empty() {
+        let content_hash = hash_hex(body.as_bytes())[..32].to_string();
+        let _ = crate::orchestrator::awaiting::open(
+            &data_dir(),
+            KIND_AGREEMENT,
+            &format!("p2p:{}", hash_hex(p2p_missing.join("+").as_bytes())[..16].to_string()),
+            None,
+            None,
+            &format!("content for peers waits for the operator to accept: {}", p2p_missing.join(", ")),
+        );
+        record_decision("p2p_serve", &content_hash, None, &policy, "", "held_agreements", &p2p_missing, &format!("{item_type} '{name}'"));
+        return Err(format!("{AWAITING_PREFIX} serving {item_type} '{name}' to a peer waits for the operator to accept: {}", p2p_missing.join(", ")));
+    }
     if policy.allow_personal_data_regions.iter().any(|r| r == &region) {
         return Ok(());
     }
@@ -1250,7 +1276,11 @@ async fn check_outbound_inner(
 
     // 1. Agreements: a third-country / unverified transfer needs the operator's acceptance of every current requirement.
     if policy.require_agreements_before_outbound && !own_terms {
-        let missing = unaccepted_requirements(&policy);
+        // SCOPED (2026-11-15): an instance requirement holds only the calls its `applies` covers (outbound / destination / region /
+        // personal-data shapes), exactly as `RequirementApplies` documents. It used to hold EVERY call to a non-allowed region, so a
+        // requirement about logs or peers (`outbound: false`) stopped all model calls and every background loop.
+        let text_for_scope = text.clone();
+        let missing = super::requirements::instance_holds_for_call(&policy, &region, &dest_label, &move || text_for_scope.clone(), forced_kind.is_some());
         if !missing.is_empty() {
             let subject = format!("agreements:{}", policy_fingerprint(&policy));
             let item = crate::orchestrator::awaiting::open(
@@ -1850,7 +1880,9 @@ mod tests {
         let p = shipped_defaults();
         assert!(p.enabled && p.require_agreements_before_outbound);
         assert!(!p.providers.is_empty() && !p.allow_personal_data_regions.is_empty());
-        assert!(!p.requirements.is_empty(), "the shipped content lists the requirements the operator must accept");
+        // The GDPR-sourced agreements are declared by the EU jurisdiction content (national/eu.json), not instance-wide: a DO instance
+        // sees none of them unless an EU nexus is declared (see requirements.rs tests).
+        assert!(p.requirements.is_empty() && p.nexus_jurisdictions.is_empty());
         assert_eq!(p.on_personal_data_outbound, "await_operator");
         assert_ne!(p.version.to_string(), "", "version is a number");
     }

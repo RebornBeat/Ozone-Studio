@@ -30,6 +30,49 @@
           "outbound"
         ]
       }
+    },
+    {
+      "key": "transfer-awareness",
+      "title": "Transfers to third-party model providers",
+      "text": "Prompts, file text and derived content may be sent to model providers outside the EEA or in an unverified region. Before relying on such calls for personal data you confirm that a transfer mechanism and the provider's data-processing terms are in place (GDPR Chapter V, Art. 44-49; EDPB Guidelines 05/2021), or you keep personal data out of those calls.",
+      "source": "GDPR Art. 44 (fetched); Art. 45-49 (not fetched); EDPB Guidelines 05/2021 on the interplay of Art. 3 and Chapter V — final version adopted 14 Feb 2023 (confirmed by search summary 2026-11-15; official PDF not fetched)",
+      "version": 2,
+      "enforcement": "agreement",
+      "applies": {
+        "outbound": true,
+        "personal_data": true
+      },
+      "reviewed": "2026-11-15"
+    },
+    {
+      "key": "erasure-and-logs",
+      "title": "Erasure and append-only logs",
+      "text": "Hit, judgment, decision and run logs are append-only and never rotated, and derived copies (graphs, keywords, run files) can hold personal data. You accept responsibility for running the erasure path when a valid request arrives (GDPR Art. 17); where a legal obligation requires retention (Art. 17(3)(b)) you record that decision.",
+      "source": "GDPR Art. 17(1), 17(2), 17(3)(b) (fetched); EDPB Guidelines 02/2025 on processing personal data through blockchain technologies, used by analogy — final v2.0 adopted 7 July 2026 (status confirmed by search 2026-11-15; text not read; the earlier reference was the April 2025 consultation draft)",
+      "version": 2,
+      "enforcement": "agreement",
+      "applies": {
+        "outbound": false,
+        "actions": [
+          "walk"
+        ]
+      },
+      "reviewed": "2026-11-15"
+    },
+    {
+      "key": "peer-exposure",
+      "title": "Peer sharing cannot be recalled",
+      "text": "Manifests, tool findings and rule sets published to peers over the marketplace reach other instances and cannot be recalled once received. Peers act on them only through their own operator gate. Do not publish anything that contains personal data.",
+      "source": "GDPR Art. 17(2) (reasonable steps to inform others; fetched); engineering design of the P2P marketplace",
+      "version": 2,
+      "enforcement": "agreement",
+      "applies": {
+        "outbound": false,
+        "actions": [
+          "p2p"
+        ]
+      },
+      "reviewed": "2026-11-15"
     }
   ],
   "rules": [

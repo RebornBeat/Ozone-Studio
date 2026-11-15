@@ -94,6 +94,7 @@ fn unreadable(label: &str, why: String) -> Declared {
             jurisdiction: label.to_string(),
             enforcement: "agreement".to_string(),
             applies: policy::RequirementApplies::default(),
+            reviewed: String::new(),
         }],
         extends: Vec::new(),
     }
@@ -227,7 +228,62 @@ pub fn effective_requirements(policy: &JurisdictionPolicy, region: Option<&str>,
 
 /// `effective_requirements` for the instance's own region.
 pub fn effective_for_instance(policy: &JurisdictionPolicy) -> Vec<Requirement> {
-    effective_requirements(policy, instance_region().as_deref(), &[])
+    // `nexus_jurisdictions`: jurisdictions that apply because of who the instance serves or exchanges with (an EU peer, EU users).
+    effective_requirements(policy, instance_region().as_deref(), &policy.nexus_jurisdictions)
+}
+
+/// Whether a requirement's `applies` scope covers ONE outbound call (shared by the instance step and the jurisdiction-declared step, so the
+/// two can never disagree). `personal` is only evaluated when the requirement asks for it.
+fn call_in_scope(r: &Requirement, dest_region: &str, dest_label: &str, personal: &mut dyn FnMut() -> bool) -> bool {
+    let a = &r.applies;
+    if a.outbound == Some(false) {
+        return false;
+    }
+    if !a.actions.is_empty() && !a.actions.iter().any(|x| x == "outbound") {
+        return false;
+    }
+    if !a.regions.is_empty() && !a.regions.iter().any(|x| x == dest_region) {
+        return false;
+    }
+    if !a.destinations.is_empty() && (dest_label.is_empty() || !a.destinations.iter().any(|row| policy::row_matches(dest_label, &row.to_lowercase()))) {
+        return false;
+    }
+    if a.personal_data == Some(true) && !personal() {
+        return false;
+    }
+    true
+}
+
+/// Keys of the INSTANCE-level requirements (jurisdiction empty) that hold THIS call: in scope, not a `warn`, and either a `block` (acceptance
+/// cannot lift it) or not yet accepted. Nothing is dropped: a held call waits and retries.
+pub fn instance_holds_for_call(policy: &JurisdictionPolicy, dest_region: &str, dest_label: &str, text_fn: &dyn Fn() -> String, forced_personal: bool) -> Vec<String> {
+    let agreements = policy::load_agreements();
+    let mut personal: Option<bool> = None;
+    let mut out = Vec::new();
+    for r in effective_for_instance(policy).into_iter().filter(|r| r.jurisdiction.is_empty()) {
+        if r.enforcement == "warn" {
+            continue;
+        }
+        let mut has_personal = || *personal.get_or_insert_with(|| forced_personal || !policy::detect_personal_data_shapes(&text_fn(), &policy.detection.kinds).is_empty());
+        if !call_in_scope(&r, dest_region, dest_label, &mut has_personal) {
+            continue;
+        }
+        if r.enforcement == "block" || !is_accepted(&r, &agreements) {
+            out.push(r.key.clone());
+        }
+    }
+    out
+}
+
+/// Tags of unaccepted requirements scoped to the `p2p` action (content leaving for a peer), instance or jurisdiction-declared.
+pub fn p2p_holds(policy: &JurisdictionPolicy) -> Vec<String> {
+    let agreements = policy::load_agreements();
+    effective_for_instance(policy)
+        .into_iter()
+        .filter(|r| r.applies.actions.iter().any(|x| x == "p2p") && r.enforcement != "warn")
+        .filter(|r| r.enforcement == "block" || !is_accepted(r, &agreements))
+        .map(|r| tag(&r))
+        .collect()
 }
 
 pub fn is_accepted(r: &Requirement, agreements: &[Agreement]) -> bool {
@@ -266,24 +322,9 @@ pub fn outbound_effects(policy: &JurisdictionPolicy, dest_region: &str, dest_lab
         if own_terms && r.jurisdiction != "global" {
             continue;
         }
-        let a = &r.applies;
-        if a.outbound == Some(false) {
+        let mut has_personal = || *personal.get_or_insert_with(|| forced_personal || !policy::detect_personal_data_shapes(&text_fn(), &policy.detection.kinds).is_empty());
+        if !call_in_scope(&r, dest_region, dest_label, &mut has_personal) {
             continue;
-        }
-        if !a.actions.is_empty() && !a.actions.iter().any(|x| x == "outbound") {
-            continue;
-        }
-        if !a.regions.is_empty() && !a.regions.iter().any(|x| x == dest_region) {
-            continue;
-        }
-        if !a.destinations.is_empty() && (dest_label.is_empty() || !a.destinations.iter().any(|row| policy::row_matches(dest_label, &row.to_lowercase()))) {
-            continue;
-        }
-        if a.personal_data == Some(true) {
-            let has = *personal.get_or_insert_with(|| forced_personal || !policy::detect_personal_data_shapes(&text_fn(), &policy.detection.kinds).is_empty());
-            if !has {
-                continue;
-            }
         }
         let enforcement = r.enforcement.clone();
         match enforcement.as_str() {
@@ -326,7 +367,9 @@ pub fn walk_effects(policy: &JurisdictionPolicy, region: Option<&str>, rule_labe
     let agreements = policy::load_agreements();
     let mut fx = WalkEffects::default();
     let mut held: Vec<String> = Vec::new();
-    for r in effective_requirements(policy, region, rule_labels).into_iter().filter(|r| !r.jurisdiction.is_empty()) {
+    let mut labels: Vec<String> = rule_labels.to_vec();
+    labels.extend(policy.nexus_jurisdictions.iter().cloned());
+    for r in effective_requirements(policy, region, &labels).into_iter().filter(|r| !r.jurisdiction.is_empty()) {
         let walk_scoped = r.applies.actions.iter().any(|x| x == "walk");
         match r.enforcement.as_str() {
             "block" => {
@@ -371,6 +414,7 @@ mod tests {
             jurisdiction: j.into(),
             enforcement: enf.into(),
             applies: policy::RequirementApplies::default(),
+            reviewed: String::new(),
         };
         let mut p = policy::shipped_defaults();
         p.requirements = vec![mk("warn", "")];
@@ -378,6 +422,61 @@ mod tests {
         let k = eff.iter().find(|r| r.key == "k").unwrap();
         assert_eq!(k.enforcement, "warn");
         assert!(rank("block") > rank("agreement") && rank("agreement") > rank("action") && rank("action") > rank("warn"));
+    }
+
+    fn req(key: &str, enf: &str, applies: policy::RequirementApplies) -> Requirement {
+        Requirement {
+            key: key.into(),
+            title: key.into(),
+            text: "x".into(),
+            source: String::new(),
+            version: 1,
+            jurisdiction: String::new(),
+            enforcement: enf.into(),
+            applies,
+            reviewed: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_instance_requirement_holds_only_the_calls_its_scope_covers() {
+        let mut p = policy::shipped_defaults();
+        // not an outbound requirement: never holds a model call
+        p.requirements = vec![req("logs", "agreement", policy::RequirementApplies { outbound: Some(false), actions: vec!["walk".into()], ..Default::default() })];
+        let t = || "hello there".to_string();
+        assert!(instance_holds_for_call(&p, "third_country_unverified", "api.example.com", &t, false).is_empty());
+        // no scope: holds every outbound call (the documented default)
+        p.requirements = vec![req("all", "agreement", policy::RequirementApplies::default())];
+        assert_eq!(instance_holds_for_call(&p, "third_country_unverified", "api.example.com", &t, false), vec!["all".to_string()]);
+        // personal-data scoped: holds only content that carries a personal-data shape
+        p.requirements = vec![req("pd", "agreement", policy::RequirementApplies { personal_data: Some(true), ..Default::default() })];
+        assert!(instance_holds_for_call(&p, "third_country_unverified", "api.example.com", &t, false).is_empty());
+        let with_email = || "write to someone@example.com today".to_string();
+        assert_eq!(instance_holds_for_call(&p, "third_country_unverified", "api.example.com", &with_email, false), vec!["pd".to_string()]);
+        // a warn never holds
+        p.requirements = vec![req("w", "warn", policy::RequirementApplies::default())];
+        assert!(instance_holds_for_call(&p, "x", "", &t, false).is_empty());
+    }
+
+    #[test]
+    fn eu_agreements_apply_to_a_do_instance_only_with_an_eu_nexus() {
+        let p = policy::shipped_defaults();
+        let keys = |extra: &[String]| -> Vec<String> { effective_requirements(&p, Some("do"), extra).into_iter().map(|r| r.key).collect() };
+        let plain = keys(&[]);
+        for k in ["transfer-awareness", "erasure-and-logs", "peer-exposure"] {
+            assert!(!plain.iter().any(|x| x == k), "{k} must not apply to a DO instance without an EU nexus");
+        }
+        let with_eu = keys(&["eu".to_string()]);
+        for k in ["transfer-awareness", "erasure-and-logs", "peer-exposure"] {
+            assert!(with_eu.iter().any(|x| x == k), "{k} must apply once an EU nexus is declared");
+        }
+        let eu = effective_requirements(&p, Some("do"), &["eu".to_string()]);
+        let r = |k: &str| eu.iter().find(|r| r.key == k).unwrap().clone();
+        assert_eq!(r("transfer-awareness").applies.personal_data, Some(true));
+        assert_eq!(r("erasure-and-logs").applies.outbound, Some(false));
+        assert!(r("peer-exposure").applies.actions.iter().any(|a| a == "p2p"));
+        assert_eq!(r("transfer-awareness").jurisdiction, "eu");
+        assert!(!r("transfer-awareness").reviewed.is_empty(), "the review date is shown, not left blank");
     }
 
     #[test]

@@ -947,6 +947,8 @@ export interface JurisdictionRequirementStatus {
   accepted_current: boolean; accepted_version: number | null; stale: boolean; by: string | null; at: number | null;
   /** Which jurisdiction DECLARED this requirement ("" = this instance's own policy). */
   jurisdiction?: string;
+  /** When the text and its sources were last checked against the published source (ISO date); empty = not re-checked since drafted. */
+  reviewed?: string;
   /** agreement (accept) | action (mark done) | block (cannot be lifted) | warn (notice, logged once). */
   enforcement?: "agreement" | "action" | "block" | "warn" | string;
   applies?: { outbound?: boolean | null; personal_data?: boolean | null; regions?: string[]; actions?: string[]; destinations?: string[] };
@@ -959,6 +961,8 @@ export interface JurisdictionPolicy {
   allow_personal_data_regions: string[];
   on_personal_data_outbound: string; unknown_jurisdiction: string; conflict_resolution: string;
   require_agreements_before_outbound: boolean;
+  /** Jurisdictions that apply beyond the instance region because of who it serves or exchanges with (e.g. ["eu"] for an EU peer). */
+  nexus_jurisdictions?: string[];
   requirements: { key: string; title: string; text: string; source?: string; version: number }[];
   detection: { deterministic: boolean; kinds: string[]; vote: boolean; vote_model: string; vote_model_region: string };
   erasure: { enabled: boolean; keep_before_copy: boolean; retention_days: number | null; covers: string[] };
