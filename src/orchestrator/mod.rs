@@ -5698,6 +5698,11 @@ mod tests {
             input: serde_json::Value,
         ) -> Result<serde_json::Value, String> {
             match pipeline_id {
+                // The jurisdiction review ALWAYS runs now (action-triggered, operator 2026-11-15) and an unjudged review AWAITS, so a mock that
+                // never answers it would wait forever: this mock judges it Allow.
+                39 if input.get("action").and_then(|a| a.as_str()) == Some("JurisdictionReview") => Ok(serde_json::json!({
+                    "gate": { "decision": "Proceed", "verdict": "Allow", "reasoning": "mock: not a jurisdictional matter", "cited": [] }
+                })),
                 9 => Ok(serde_json::json!({
                     "response": "Test response from LLM",
                     "tokens_used": 100
