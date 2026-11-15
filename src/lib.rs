@@ -2137,3 +2137,21 @@ fn mem_available_mb() -> u64 {
         .map(|kb| kb / 1024)
         .unwrap_or(0)
 }
+// TEST DATA ISOLATION (found 2026-11-15): `cargo test --lib` used the repo-relative default data dirs (`./zsei_data`, `./zsei_data/consciousness`)
+// and wrote mock rows into the operator's REAL store for weeks — 644 mock rows in model_calls/zero_shot_calls.jsonl, and writes to
+// consciousness/{experiences,gate_decisions,emotional_state,perception_window}.json, jurisdiction_decisions.jsonl, keyword_hits.jsonl and
+// tasks/tasks.json. Before any test runs, point every defaulted data location at a throw-away directory. Tests that set these variables
+// themselves (under ENV_LOCK) still override. Linux `.init_array` runs this before `main` while the process is single-threaded.
+#[cfg(all(test, target_os = "linux"))]
+#[used]
+#[link_section = ".init_array"]
+static TEST_DATA_ISOLATION: extern "C" fn() = {
+    extern "C" fn isolate_test_data() {
+        let root = std::env::temp_dir().join(format!("ozone-lib-test-data-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(root.join("consciousness"));
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &root);
+        std::env::set_var("OZONE_CONSCIOUSNESS_PATH", root.join("consciousness"));
+        std::env::set_var("OZONE_DATA_PATH", &root);
+    }
+    isolate_test_data
+};

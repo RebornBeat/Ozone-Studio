@@ -77,7 +77,12 @@ impl Default for TaskQueueConfig {
             i_loop_timeout_ms: 30000,
             consciousness_enabled: false,
             consciousness_path: "./zsei_data/consciousness".to_string(),
-            storage_path: "./zsei_data/tasks".to_string(),
+            // follows OZONE_ZSEI_DATA_DIR when set (the host and the test isolation both set it); the repo-relative default only when unset
+            storage_path: std::env::var("OZONE_ZSEI_DATA_DIR")
+                .ok()
+                .filter(|d| !d.trim().is_empty())
+                .map(|d| format!("{}/tasks", d.trim_end_matches('/')))
+                .unwrap_or_else(|| "./zsei_data/tasks".to_string()),
             store_backend: "json_file".to_string(),
         }
     }

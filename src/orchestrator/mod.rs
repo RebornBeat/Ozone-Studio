@@ -5884,6 +5884,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_basic_orchestration() {
+        // TEST ISOLATION (found 2026-11-15 after a crash): this test used the repo-relative "zsei_data" as its data dir and wrote its mock
+        // zero-shot rows (prompt "Hello, how are you?") into the operator's REAL model_calls log — 644 test rows polluted the judgment log
+        // (hits feed ML). It now runs in a throw-away data dir, serialized against the other tests that point OZONE_ZSEI_DATA_DIR somewhere.
+        let _env_guard = crate::orchestrator::amt::test_env::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("oz-basic-orch-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &tmp);
         let executor = Arc::new(MockExecutor);
         let zsei = Arc::new(MockZSEI);
 
@@ -5905,7 +5912,7 @@ mod tests {
             Arc::new(RwLock::new(None)),
             200000,
             crate::config::JurisdictionConfig::default(),
-            "zsei_data".to_string(),
+            tmp.to_string_lossy().to_string(),
         );
 
         let request = OrchestrationRequest {
