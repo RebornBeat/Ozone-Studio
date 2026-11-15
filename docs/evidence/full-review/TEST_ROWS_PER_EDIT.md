@@ -197,3 +197,33 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | #108(part) | LIVE-RUN | P1 | RS | AMT intent retry on held/failed chunks | PENDING live (compiled, lib tests 334/334) | G1 |
 | #523(part) | LIVE-RUN | P1 | RS | confetti catch at 7 text sites | PENDING live | G2 |
 | #95 | LIVE-RUN | P1 | MCP/JS | MCP guard default ON + Origin/Host refusal | PENDING live | G3 |
+
+## Rows for edits numbered after the table was generated (2026-11-15) — surface | state | RESULT (level reached) | EVIDENCE
+| #513 | SURGERY_PREREQUISITES §7 | P1 | RS | /consciousness/* protected | made | LIVE-VERIFIED (scratch host, strict): 401 without credential, 200 with internal token, 401 with pipeline credential | LIVE_RUN_01 |
+| #514 | same | P1 | RS | /zsei/query,/write refuse /Consciousness/* for scoped credentials and non-meta | NOT made | — | — |
+| #515 | same | P1 | RS | /mcp/call and MCP dispatch refuse consciousness targets; agents are non-meta | NOT made | — | — |
+| #516 | same | P1 | RS | caller-role field (meta/core vs external) in the executor path | NOT made | — | — |
+| #517 | same | P2 | RS | Finding/evidence writer credential | NOT made | — | — |
+| #518 | same | P2 | RS/CLI | pipeline hot-swap procedure | NOT made (manual stop/rebuild/respawn works) | — | — |
+| #519 | same | P3 | admin | release stale R2/R3/R4 claims | NOT done | — | — |
+| #520/#521 | same | — | — | (withdrawn: consciousness hooks stay) | withdrawn | — | — |
+| #522 | EDITS_APPLIED_PREP | P1 | RS | meta reconciles *.pending.jsonl into gap/review logs | made | COMPILED, lib tests pass; NOT live | — |
+| #523/#523b | EDITS_APPLIED_PREP | P1 | RS | confetti never dropped: catch at 7 text sites made; pending-review marking not made (meta log, #528) | part | COMPILED; NOT live | — |
+| #525 | EDITS_APPLIED_PREP | P1 | RS/UI | auto-created meta-owned Ozone-Studio workspace | NOT built (design; user permissions decision pending) | — | — |
+| #526 | same | P1 | RS | meta edits land on a clone via history store, promoted after rows pass | NOT built | — | — |
+| #527 | same | P1 | design | clone mechanism (git worktree vs directory copy) | decision needed | — | — |
+| #528 | same | P1 | RS | confetti catch → ripple + shared-context mirror → meta loop acts | NOT built | — | — |
+| #529 | same | docs | docs | methodology #58 (meta self-surgery) drafted | made (draft only) | docs | docs/evidence/methodology-final/drafts/58_* |
+| #530 | SUBSCRIPTION | P1 | RS/UI | subscription model class: allow_subscription_models (default ON), MCP/agent as model not paid | made | COMPILED, UI typecheck, lib tests 334/334; NOT live | commit 777a8dd |
+| #531 | GATE G0 | P1 | ops | pipeline freshness: 67 rebuilt, 0 failed; prompt/methodology_create carry required markers | made | PASS locally; EU NOT checked | SURGERY_READINESS §G0 |
+
+## Results ledger for rows in the generated table that have since been exercised (the generated rows above keep empty RESULT cells on purpose; this is the capture)
+| edit | level reached | evidence |
+|---|---|---|
+| #93 (Origin), #94 | LIVE-VERIFIED | /ws 403 evil.example & localhost.evil.example, 101 for localhost:5173, null, [::1]:8767, no Origin; CORS only localhost:5173 |
+| #77 (part) | LIVE-VERIFIED | scoped credential refused DeleteContainer/Rollback (nonexistent id, scratch), read allowed |
+| #509 | LIVE-VERIFIED (+ integration test) | task_manager --serve: 401/401/401/400/200; remote_dispatch test sends x-oz-call only when registered with a token |
+| #510, #511 | LIVE-VERIFIED | 400 on bad JSON; secret file mode 600 under umask 022 |
+| #313, #316, #504, #506(part), #503, #111, #110, #90, #227, #415(part), #129 | COMPILED + lib/pipeline tests where they exist; NOT individually live-observed | commits 3e9c92a, 1e81462, 1d79c4e |
+| #108(part) | COMPILED, lib tests; live wait event not yet observed | gate G1 |
+| #95 (guard default ON) | node --check only; NOT run live | gate G3 |
