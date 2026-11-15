@@ -970,10 +970,6 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 chunks,
                 suggested_methodology_ids: Some(suggested_methodologies),
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -998,10 +994,6 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 chunks: Some(chunks),
                 suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1045,11 +1037,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1082,11 +1071,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1119,11 +1105,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1156,11 +1139,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1188,11 +1168,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1223,11 +1200,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: Some(similar),
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1254,6 +1228,10 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None,
+                token_count: None,
+                chunks: None,
+                suggested_methodology_ids: None,
                 error: Some("Document not found".to_string()),
             })
         }
@@ -1269,11 +1247,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1351,11 +1326,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: Some(amt),
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
         
@@ -1388,11 +1360,8 @@ pub async fn execute(input: TextAnalysisInput) -> Result<TextAnalysisOutput, Str
                 similar: None,
                 amt: None,
                 container_id: None,
+                normalized_text: None, token_count: None, chunks: None, suggested_methodology_ids: None,
                 error: None,
-                normalized_text: None,
-                token_count: None,
-                chunks: None,
-                suggested_methodology_ids: None,
             })
         }
     }

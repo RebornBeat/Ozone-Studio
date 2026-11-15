@@ -1043,7 +1043,7 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
                     onFocus={frameSelection}
                     onOpenInEngine={onOpenInEngine}
                     onOpenFiles={onOpenFiles}
-                    projectId={projectId}
+                    projectId={projectId ?? 0}
                   />
                 ) : (
                   <div className="gnw-muted gnw-pad">

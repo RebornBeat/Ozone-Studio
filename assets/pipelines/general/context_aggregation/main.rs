@@ -697,7 +697,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                 build_consciousness_context(&consciousness_data)
             } else { None };
 
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: if containers.is_empty() { 0.0 } else { 0.85 }, consciousness_context, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForQuery { query, token_budget, container_ids, project_id } => {

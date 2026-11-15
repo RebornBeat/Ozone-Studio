@@ -176,6 +176,9 @@ mod tests {
     /// `current_trace()` sees the entry root) and record one row.
     #[tokio::test]
     async fn gated_installs_trace_and_records_row() {
+        // Test isolation: other tests (amt, amt_loop, actors) point OZONE_ZSEI_DATA_DIR at their own temp dirs under this lock; setting the
+        // process-wide variable without it raced them (an intermittent amt_loop failure, 1 run in 3).
+        let _env_guard = crate::orchestrator::amt::test_env::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("entry_gate_test_{}", std::process::id()));
         std::env::set_var("OZONE_ZSEI_DATA_DIR", &dir);
         let seen = gated(9, async {

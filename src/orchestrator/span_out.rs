@@ -639,7 +639,9 @@ mod tests {
     async fn stops_when_the_token_budget_is_full() {
         let r = span_out(&store(), ".", vec![SpanSeed::new(1, 1.0, "test")], 30).await;
         assert!(r.items.len() < 3);
-        assert!(r.budget_filled);
+        // The fetch allowance is DERIVED from the token budget (budget/50, no fixed floor — operator 2026-11-11), so at a 30-token budget the
+        // derived allowance (1 fetch) can run out before the packed text does: either signal means "the budget stopped the walk".
+        assert!(r.budget_filled || r.fetch_cap_hit);
     }
 
     #[tokio::test]

@@ -293,7 +293,8 @@ async fn act_on_refinement_candidates(
                 break;
             }
             let rot = ((round - 1) as usize * alive.len()) / strength as usize;
-            alive.rotate_left(rot.min(alive.len() - 1));
+            let rot_by = rot.min(alive.len() - 1); // computed first: `rotate_left` derefs `alive` mutably, so `alive.len()` cannot sit in its argument
+            alive.rotate_left(rot_by);
             let list = alive
                 .iter()
                 .enumerate()

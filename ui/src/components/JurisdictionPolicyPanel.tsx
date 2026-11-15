@@ -258,7 +258,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
                     {plan.plan.files.map((f) => <div key={f.path} className="omono">{f.path} · {f.matches} · {f.kind}</div>)}
                     {(plan.plan.history ?? []).length > 0 && <div style={{ marginTop: 6 }}>{plan.plan.history!.length} history version(s):</div>}
                     {(plan.plan.history ?? []).map((h) => <div key={`${h.scope}/${h.id}/${h.version}`} className="omono">history {h.scope}/{h.id} v{h.version} · {h.matches}</div>)}
-                    {(plan.plan.history_binary_versions ?? 0) > 0 && <div style={{ color: "#f0b27a" }}>{plan.plan.history_binary_versions} binary history version(s) not searched</div>}
+                    {(plan.plan.history_binary_versions ?? 0) > 0 && <div style={{ color: "#f0b27a" }}>{plan.plan.history_binary_versions} binary history version(s) searched as raw bytes (text stored UTF-16 or compressed cannot be detected)</div>}
                     {(plan.plan.history_unreadable ?? []).map((u) => <div key={u} style={warnChip}>unreadable: {u}</div>)}
                     {plan.plan.applied_history && <div>Applied: {plan.plan.applied_history[0]} version(s) tombstoned, {plan.plan.applied_history[1]} chunk(s) removed, {plan.plan.applied_history[2]} bytes freed</div>}
                     <div style={{ marginTop: 6, color: "#f0b27a" }}>Not covered: {plan.plan.not_covered.join(" · ")}</div>

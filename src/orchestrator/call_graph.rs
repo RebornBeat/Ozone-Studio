@@ -509,6 +509,8 @@ mod tests {
 
     #[test]
     fn events_since_orders_stage_and_call_rows_and_returns_a_cursor() {
+        // Test isolation: serialize against every other test that points OZONE_ZSEI_DATA_DIR at its own temp dir.
+        let _env_guard = crate::orchestrator::amt::test_env::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("oz-cg-ev-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("capture")).unwrap();
         std::fs::write(

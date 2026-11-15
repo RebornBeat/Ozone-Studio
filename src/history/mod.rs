@@ -75,7 +75,7 @@ pub struct ErasureHit {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ErasureScan {
     pub hits: Vec<ErasureHit>,
-    /// Versions whose content is not UTF-8 text (not searched).
+    /// Versions whose content is not valid UTF-8: searched LOSSILY as bytes (text in UTF-16/compressed form cannot be detected).
     pub binary_versions: usize,
     /// Versions that could not be rebuilt (missing/corrupt chunk) — listed, never skipped silently.
     pub unreadable: Vec<String>,
@@ -439,15 +439,23 @@ impl History {
                     }
                 }
                 match self.rebuild(&row) {
-                    Ok(bytes) => match String::from_utf8(bytes) {
-                        Ok(text) => {
-                            let n = text.to_lowercase().matches(needle_lower).count();
-                            if n > 0 {
-                                scan.hits.push(ErasureHit { scope: scope.clone(), id: id.clone(), version: row.v, matches: n });
+                    Ok(bytes) => {
+                        // Binary (non-UTF-8) versions used to be skipped ("not searched"), so a PDF/DOCX/image history version holding the
+                        // data subject's text was never found — an erasure gap. They are now SEARCHED LOSSILY (a UTF-8 needle still matches
+                        // text embedded in the bytes) and still counted, so the operator knows text stored in another form (UTF-16,
+                        // compressed streams) cannot be detected by this scan.
+                        let text = match String::from_utf8(bytes) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                scan.binary_versions += 1;
+                                String::from_utf8_lossy(e.as_bytes()).into_owned()
                             }
+                        };
+                        let n = text.to_lowercase().matches(needle_lower).count();
+                        if n > 0 {
+                            scan.hits.push(ErasureHit { scope: scope.clone(), id: id.clone(), version: row.v, matches: n });
                         }
-                        Err(_) => scan.binary_versions += 1,
-                    },
+                    }
                     Err(e) => scan.unreadable.push(format!("{scope}/{id} v{}: {e}", row.v)),
                 }
             }
