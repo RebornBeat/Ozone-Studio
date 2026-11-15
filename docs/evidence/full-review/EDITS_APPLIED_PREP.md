@@ -64,3 +64,13 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 | 527 | clone/copy mechanism (worktree vs directory copy) — decision needed | design | P1 |
 | 528 | confetti catch → ripple event + shared-context mirror → meta loop reviews and acts | meta_loop.rs, ripple_class.rs, confetti_catch.jsonl | P1 |
 | 529 | methodology #58 (surgery) drafted — apply only on operator go | docs/evidence/methodology-final/drafts/58_* | docs |
+
+## Batch 6 — build-gate and test fixes that previously had no ledger row (compiled; lib tests 334/334)
+| id | what | files |
+|---|---|---|
+| #537 | build-gate compile fixes: meta_loop `rotate_left` borrow; context_aggregation + text_analysis struct/literal drift (duplicate and missing TextAnalysisOutput fields, coverage 0.85 literal); GraphNativeWorkspace `projectId ?? 0` | meta_loop.rs, pipelines, ui |
+| #538 | history erasure scan searches non-UTF-8 versions lossily (GDPR gap: PDF/DOCX/image versions were never searched); UI message says what still cannot be detected | src/history/mod.rs, JurisdictionPolicyPanel.tsx |
+| #539 | test isolation: call_graph + entry_gate tests take ENV_LOCK (they raced OZONE_ZSEI_DATA_DIR users; intermittent amt_loop failure) | call_graph.rs, entry_gate.rs |
+| #540 | span_out test follows the budget-derived fetch cap (budget_filled OR fetch_cap_hit) | span_out.rs |
+| #541 | ozone-mcp: re-authentication also refreshes the body `session_token`; detects 200 + "Invalid session token" | tools/ozone-mcp/server.mjs |
+| #542 | new integration test: dispatch sends x-oz-call only when registered with a token; new unit test for prompt-binary clearance | tests/remote_dispatch.rs, executor.rs |
