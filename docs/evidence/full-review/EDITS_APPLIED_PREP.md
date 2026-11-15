@@ -47,3 +47,13 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 | #99 (restated) | confetti pick-first: choosing the first candidate silently discards the rest → catch all candidates for review | orchestrator confetti extractors | P1 | not made |
 | #98 (restated) | reasoning-salvage fabricating answers is a form of resolving garbled output → capture, do not fabricate | model-call path | P1 | not made |
 | (review) | sweep every `still confetti`/`dropping`/`break None` site for the same drop; the fork C/D passes did not audit this doctrine | assets/pipelines/**, src/orchestrator/** | P1 | to do |
+
+## Batch 5 (compiled and tested where stated; 2026-11-14/15)
+| edit | what | files | verification |
+|---|---|---|---|
+| #524 (new) | stale-binary gate: host refuses a `prompt` binary without the outbound clearance; no OZONE_PROMPT_PIPELINE_PATH for it | src/pipeline/executor.rs, src/lib.rs | unit test; live: 36 calls held, 0 successful after rebuild |
+| #108 (part) | AMT intent phase retries failed/held chunks with backoff + wake; raw unparseable answers kept in the event (confetti doctrine) | src/orchestrator/amt.rs | compiled; lib tests pass; live event not yet seen. Detail/crossref/branch_lane/domain_id/methodology_synthesis sites NOT yet converted |
+| #523 (part) | `catch_confetti` at 7 text-modality drop sites → `model_calls/confetti_catch.jsonl` (whole raw response, trace ids). Marking the item pending-review (#523b) NOT done | assets/pipelines/modalities/text/main.rs | compiled; not yet observed live |
+| #95 | MCP loopback guard default ON; refuses Origin / non-loopback Host before the token check | tools/shared/guard.mjs | node --check; not yet run live |
+| (fix) | ozone-mcp session re-auth also refreshes the body `session_token` and detects "Invalid session token" | tools/ozone-mcp/server.mjs | node --check; the MCP process must be restarted to load it |
+| (fix) | history erasure scan searches binary versions (lossy) | src/history/mod.rs | lib test erase_tombstones... passes |

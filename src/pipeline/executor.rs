@@ -1219,3 +1219,34 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+#[cfg(test)]
+mod clearance_tests {
+    use super::PipelineExecutor;
+
+    fn tmp_file(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("oz-clearance-{}-{}", tag, std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    /// Live run 01 (2026-11-14): a prompt binary built before the outbound clearance existed must NOT be treated as cleared.
+    #[test]
+    fn prompt_binary_without_the_clearance_endpoint_is_refused_and_with_it_is_accepted() {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var("OZONE_JURISDICTION_CHECK");
+        let stale = tmp_file("stale", b"\x7fELF...old prompt binary... /chat/completions ...");
+        let fresh = tmp_file("fresh", b"\x7fELF...new... POST {host}/jurisdiction/outbound/check ...");
+        assert!(!PipelineExecutor::prompt_binary_has_clearance(&stale));
+        assert!(PipelineExecutor::prompt_binary_has_clearance(&fresh));
+        // unreadable = not cleared (fail closed)
+        assert!(!PipelineExecutor::prompt_binary_has_clearance(std::path::Path::new("/nonexistent/prompt")));
+        // the operator switch the binary itself honours also lifts the requirement
+        std::env::set_var("OZONE_JURISDICTION_CHECK", "off");
+        assert!(PipelineExecutor::prompt_binary_has_clearance(&stale));
+        std::env::remove_var("OZONE_JURISDICTION_CHECK");
+        let _ = std::fs::remove_file(stale);
+        let _ = std::fs::remove_file(fresh);
+    }
+}

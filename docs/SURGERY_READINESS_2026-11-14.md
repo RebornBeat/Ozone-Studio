@@ -33,3 +33,10 @@ Everything else in ALL_EDITS / FORK_*_EDITS / FINAL_PASS_EDITS can follow in wav
 
 ## E. Rule recorded (operator 2026-11-14)
 Meta may call non-meta; non-meta may not call into meta/consciousness. A user seeing meta files in the UI is a separate display question from the walk/meta loops using them. I will not remove or re-scope consciousness, blueprint or methodology code on my own reading of a rule — ask first.
+
+
+## F. Gates added 2026-11-15 (from live run 01)
+- **G0 — pipeline binary freshness (BLOCKING):** 60 of 83 pipeline binaries on this box were older than their source and 16 had none; a stale `prompt` bypassed the jurisdiction hold. The host now refuses an un-cleared `prompt` (#524), and a full `scripts/build-pipelines.sh` rebuild is running (log in the session scratchpad). Surgery waves must not start until the rebuild reports built=N failed=0 and the freshness script (compare binary mtime with `git log -1` of its crate + assets/pipelines/shared) shows 0 stale. The same check must run on EU before any sync: EU's binaries are older still (build8, 2026-11-10).
+- **G1 — live proof of the no-skip intent phase:** observe `intent_phase_waiting` in a walk while outbound is held, then accept the agreements (or use the MCP model) and watch the phase resume without dropping a chunk.
+- **G2 — confetti catch observed:** force a confetti response and see a row in `model_calls/confetti_catch.jsonl`; then decide #523b (where pending-review items surface).
+- **G3 — MCP guard default-ON run:** supervised tools still answer the host (token via OZONE_INTERNAL_TOKEN) while a direct, token-less or Origin-bearing request is refused.

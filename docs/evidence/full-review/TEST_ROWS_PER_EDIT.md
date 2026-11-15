@@ -193,3 +193,7 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | #510 | FINAL_PASS | P2 | RS | Malformed envelope → 400, not empty-action |  |  |
 | #511 | FINAL_PASS | P1 | RS | Credential file created with mode 0600 (no write-then-chmod window) |  |  |
 | #512 | FINAL_PASS | P3 | RS | Durable capture append + monotonic span id; honest HTTP status |  |  |
+| #524 | LIVE-RUN | P1 | RS | Stale-binary gate (prompt without clearance refused) | PASS (unit) + live: 36 calls after rebuild, 0 successful, all held | docs/evidence/live-surgery/LIVE_RUN_01_2026-11-14.md addendum |
+| #108(part) | LIVE-RUN | P1 | RS | AMT intent retry on held/failed chunks | PENDING live (compiled, lib tests 334/334) | G1 |
+| #523(part) | LIVE-RUN | P1 | RS | confetti catch at 7 text sites | PENDING live | G2 |
+| #95 | LIVE-RUN | P1 | MCP/JS | MCP guard default ON + Origin/Host refusal | PENDING live | G3 |
