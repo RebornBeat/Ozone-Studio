@@ -165,11 +165,29 @@ fn write_content_file(id_hint: &str, content: &serde_json::Value) -> Option<Stri
     let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let dir = format!("{}/methodologies_created", data_dir);
     let _ = std::fs::create_dir_all(&dir);
-    let file_name = format!("methodology_{}_{}.json", now_secs(), id_hint);
-    let path = format!("{}/{}", dir, file_name);
+    // UNIQUE BY CONSTRUCTION (found live 2026-11-15): the name used to be `methodology_<unix SECONDS>_<hint>.json` and a Create has hint "new",
+    // so every methodology created within the same second OVERWROTE the previous one's body — 12 body files were shared by 2–4 containers each
+    // and ~19 applied methodologies silently held another methodology's rules. The name now carries nanoseconds + pid + a process counter, and
+    // the file is created with `create_new` (an existing file is never overwritten; a clash picks the next counter value).
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let json = serde_json::to_string_pretty(content).ok()?;
-    std::fs::write(&path, json).ok()?;
-    Some(format!("methodologies_created/{}", file_name))
+    for _ in 0..1000 {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let file_name = format!("methodology_{}_{}_{}_{}_{}.json", now_secs(), nanos, std::process::id(), seq, id_hint);
+        let path = format!("{}/{}", dir, file_name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(json.as_bytes()).ok()?;
+                f.sync_all().ok()?;
+                return Some(format!("methodologies_created/{}", file_name));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 fn build_container_json(
