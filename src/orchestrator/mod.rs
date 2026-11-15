@@ -5925,6 +5925,44 @@ mod tests {
         assert!(response.stages_completed[0].success);
     }
 
+    // GL-P1 (docs/GATES_LOOP_PRESERVATION_MATRIX_2026-11-15.md §E): the GOLDEN stage sequence of today's walk on the mock executors, recorded
+    // BEFORE the gates loop is built. The loop's first pass must reproduce exactly this sequence (stage number, name, success), so tying the
+    // simulation, consciousness and jurisdiction gates together cannot drop or reorder anything that runs today. If this test fails after
+    // a change, the change altered the walk: either it is a deliberate, documented addition (update the golden with the reason) or a loss.
+    #[tokio::test]
+    async fn gl_p1_golden_stage_sequence_of_todays_walk() {
+        let executor = Arc::new(MockExecutor);
+        let zsei = Arc::new(MockZSEI);
+        let task_config = TaskQueueConfig { consciousness_enabled: false, storage_path: "/tmp/test_tasks_glp1".to_string(), ..Default::default() };
+        let refinement_config = RefinementConfig { enabled: false, ..Default::default() };
+        let task_manager = Arc::new(tokio::sync::RwLock::new(TaskManager::new(task_config, refinement_config).unwrap()));
+        let orchestrator = PromptOrchestrator::new(
+            executor, zsei, task_manager, Arc::new(RwLock::new(None)), 200000, crate::config::JurisdictionConfig::default(), "zsei_data".to_string(),
+        );
+        let request = OrchestrationRequest {
+            prompt: "Hello, how are you?".to_string(),
+            project_id: None, workspace_id: None, user_id: 1, device_id: 1, consciousness_enabled: false, token_budget: Some(10000),
+            model_config: None, attached_files: Vec::new(), processing_path: ProcessingPathPref::default(), executor_model: ExecutorModelKind::default(),
+            voice_input: None, available_models: Vec::new(), fallback_order: Vec::new(), fallback_free_only: false, internal_source: None,
+            primary_default_model: None, meta_fallback_order: Vec::new(), meta_fallback_free_only: false, allow_paid_models: false,
+            allow_subscription_models: true,
+        };
+        let response = orchestrator.orchestrate(request).await;
+        let seq: Vec<(u32, String, bool)> = response.stages_completed.iter().map(|s| (s.stage as u32, s.name.clone(), s.success)).collect();
+        eprintln!("GL-P1 SEQUENCE: {:?}", seq);
+        // GOLDEN (recorded 2026-11-15 on today's code). The mock executors only drive the walk through stage 3; the FULL golden (stages
+        // 7 simulation, 8 consciousness, 14 jurisdiction full gate, 9-13) is recorded from a REAL walk on the live system (no mocks) and kept
+        // in docs/evidence/live-surgery/gl_p1_golden_real_walk.json — the loop must reproduce both.
+        let golden: Vec<(u32, &str, bool)> = vec![
+            (1, "Input Capture", true),
+            (0, "Jurisdiction Gate", true),
+            (2, "Text Normalization", true),
+            (3, "Gather Methodologies", true),
+        ];
+        let got: Vec<(u32, &str, bool)> = seq.iter().map(|(n, s, ok)| (*n, s.as_str(), *ok)).collect();
+        assert_eq!(got, golden, "the walk's stage sequence changed — see the comment above this test");
+    }
+
     #[test]
     fn test_amt_node_counting() {
         let mut root = AMTNode::new(1, AMTNodeType::Root, "Root".to_string(), 0);
