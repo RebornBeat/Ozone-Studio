@@ -294,3 +294,12 @@ The conversation itself is now graph context. Per scope (global / workspace / pr
 New per-walk context state: `OrchestrationState.keywords_extracted` / `floor_used` / `closure_attempted` / `replan` / `cross_modal_linked`; the Stage 3 methodology set is now relevance-first (a floor that loads everything is the last resort), so plan size no longer scales with the methodology store. Per-stage metrics are durable in `zsei_data/walk_metrics.jsonl` (trace_id keyed).
 
 > 2026-11-11 note (fork X), updated by the dead-code pass: the S6 row's old alias `load_methodology_rules_text` was REMOVED (it was an identical body to `load_methodology_rules_full`); the S6 row now names `load_methodology_rules_full`. Rules reach the prompts through it and `PromptOrchestrator::rules_text_for` (cited `[m<id>:r<n>]` rules, `state.rule_verdicts`). See docs/evidence/dead-code-removal/REPORT.md.
+
+## 2026-11-15 — jurisdiction review wiring row (zero-shot call site #35, ZERO_SHOT_CALL_REGISTRY §24)
+| source | consumer | carrier | status |
+|---|---|---|---|
+| intake request + project standing outline (S1) | `jurisdiction_review` (soft run) | `resolve_jurisdiction_review(context = REQUEST + standing)` | ✅ compiled · live (call level) |
+| resolved plan + AMT intents/branches/details (incl. re-expansions) + methodology rules judged (`rule_verdicts`) + simulation | `jurisdiction_review` (full run, stage 8b) | `PromptOrchestrator::render_full_review_context` | ✅ compiled · not yet exercised in a live walk |
+| applicable rule corpus (global + region) + retrieved candidates | `jurisdiction_review` law evidence | `gather_laws` (same topic / same instrument / global shared word) then the rest of the corpus | ✅ compiled · live |
+| full law text (PDF/DOCX/pages indexed as text-modality graphs) | law evidence | span-out over the legal index | ❌ J1 not built (evidence = rule snippet + citation) |
+| content↔JurisdictionRuleSet edges (registration-time, 2026-09-22) | span-out seeds | existing RelatedTo edges | ❌ J3b not wired |
