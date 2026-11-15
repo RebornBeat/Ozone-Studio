@@ -281,3 +281,5 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 | #562 | P2 | stamp the edit/wave id into history version reasons (so Ozone's own version history says which edit each version is) |
 | #563 | P2 | label the jurisdiction review call site so the static system call graph shows it; regenerate the asset on every wave (tools/call-graph/extract_system_call_graph.mjs --check in the build gate) |
 | #564 | P2 | back-import the surgery's code history (git) into the history store as baseline versions if the operator wants Ozone to hold the pre-today history |
+| #561 | — | MADE, compiled, deployed, live-proven (text modality internal calls follow the per-walk model) |
+| #565 | P1 | per-call-site model routing: `[models.call_sites]` (call-site key → available model identifier), generalising `[jurisdiction] review_model` to every labelled site, so the agent answers judgment sites (jurisdiction review, consciousness gate, simulation, creation) while mechanical extraction uses the normal chain; prerequisite for recording the full GL-P1 golden walk without answering ~100 mechanical sub-calls by hand |
