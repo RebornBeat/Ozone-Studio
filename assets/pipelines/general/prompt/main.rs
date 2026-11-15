@@ -362,7 +362,14 @@ pub async fn execute(input: PromptInput, config: &ModelConfig) -> Result<PromptO
     // process-wide is mutated, so concurrent serve-mode requests each get
     // their own effective config.
     let effective_owned;
-    let effective: &ModelConfig = match &input.model_override_config {
+    // PER-WALK MODEL (edit #561): a call with no override of its own follows the walk's model (set by the host as OZONE_MODEL_OVERRIDE_JSON for
+    // every pipeline the walk spawns — this includes the modality pipelines' internal prompt calls). An explicit per-call override still wins.
+    let walk_override: Option<ModelOverrideConfig> = if input.model_override_config.is_none() {
+        std::env::var("OZONE_MODEL_OVERRIDE_JSON").ok().filter(|v| !v.trim().is_empty()).and_then(|v| serde_json::from_str(&v).ok())
+    } else {
+        None
+    };
+    let effective: &ModelConfig = match input.model_override_config.as_ref().or(walk_override.as_ref()) {
         Some(over) => {
             effective_owned = merge_override(config, over);
             &effective_owned

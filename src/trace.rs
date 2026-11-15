@@ -184,3 +184,18 @@ mod tests {
         assert!(rec["span_id"].is_string());
     }
 }
+
+/// PER-WALK MODEL OVERRIDE registry (operator 2026-11-15, edit #561): a walk submitted with a per-walk model (for example the agent as a
+/// subscription-class MCP model) registers its override JSON under its trace id. Spawned pipelines get it as `OZONE_MODEL_OVERRIDE_JSON`
+/// (executor.rs); the prompt binary applies it to any call that carries no override of its own — so the modality pipelines' internal model
+/// calls (which spawn the prompt binary themselves) follow the walk's model instead of the instance default chain.
+static TRACE_MODEL_OVERRIDES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+pub fn set_trace_model_override(trace_id: &str, override_json: String) {
+    if let Ok(mut m) = TRACE_MODEL_OVERRIDES.lock() {
+        m.insert(trace_id.to_string(), override_json);
+    }
+}
+pub fn trace_model_override(trace_id: &str) -> Option<String> {
+    TRACE_MODEL_OVERRIDES.lock().ok().and_then(|m| m.get(trace_id).cloned())
+}

@@ -1046,6 +1046,10 @@ impl PipelineExecutor {
             for (k, v) in ctx.env_pairs() {
                 cmd.env(k, v);
             }
+            // PER-WALK MODEL (edit #561): the walk's model override travels to the pipeline (and to the prompt binary it spawns).
+            if let Some(j) = crate::trace::trace_model_override(&ctx.trace_id) {
+                cmd.env("OZONE_MODEL_OVERRIDE_JSON", j);
+            }
         }
         // ORIGIN for the keyword program (ASCII-only by construction — it travels in an HTTP header): which pipeline this is and the scope
         // the host ran it for. The pipeline forwards it as `x-ozone-origin` on its /zsei/query calls.

@@ -2001,6 +2001,14 @@ impl PromptOrchestrator {
     /// capability summary, trace id). Shared by `orchestrate_traced` and `resume_run`
     /// (resume rebuilds the state, then overlays the saved checkpoint).
     pub(crate) async fn init_state(&self, request: OrchestrationRequest, trace_id: String) -> OrchestrationState {
+        // PER-WALK MODEL (edit #561): make the walk's model override visible to every pipeline this walk spawns.
+        if let Some(mc) = request.model_config.as_ref() {
+            if mc.api_endpoint.is_some() || mc.model_type.is_some() {
+                if let Ok(j) = serde_json::to_string(mc) {
+                    crate::trace::set_trace_model_override(&trace_id, j);
+                }
+            }
+        }
         let model_identifier = request
             .model_config
             .as_ref()
