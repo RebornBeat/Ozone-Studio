@@ -1467,8 +1467,21 @@ Return ONLY valid JSON with a single one-word answer:
         let walk_free_only = state.request.fallback_free_only;
         let walk_primary_default = state.request.primary_default_model.clone();
         let walk_executor = self.executor.clone();
+        // NO-SKIP (EDIT #108, live-run evidence 2026-11-14: with outbound calls HELD the phase logged "intent_call_failed" and CONTINUED with zero
+        // intents from those chunks, so a hold or a model failure read as "nothing new"): a chunk whose call failed (held, rate-limited,
+        // unreachable, empty or unparseable answer) is RETRIED — the round waits (backoff, woken by an operator decision) and re-asks only the
+        // failed chunks — until every chunk has answered. The merge below still runs in chunk order; successes of earlier rounds stay applied.
+        let mut intent_pending: Vec<(u32, serde_json::Value)> = intent_calls;
+        let mut intent_round = 0u32;
+        loop {
+        let round_calls = intent_pending.clone();
+        let mut intent_failed: Vec<(u32, serde_json::Value)> = Vec::new();
+        let walk_models = walk_models.clone();
+        let walk_order = walk_order.clone();
+        let walk_primary_default = walk_primary_default.clone();
+        let walk_executor = walk_executor.clone();
         let intent_results = crate::orchestrator::dispatch::dispatch_bounded(
-            intent_calls,
+            round_calls,
             crate::orchestrator::dispatch::default_width(),
             move |(chunk_index, input)| {
                 // Clone per call: the closure must stay Fn (dispatch_bounded
@@ -1527,17 +1540,19 @@ Return ONLY valid JSON with a single one-word answer:
         // ── APPLY IN CHUNK ORDER (identical dedup/merge semantics to the
         // sequential loop: the growing state.intent_captures is consulted in
         // the same order the sequential loop produced) ──
-        for intent_result in &intent_results {
+        for (round_idx, intent_result) in intent_results.iter().enumerate() {
             let (chunk_index, intent_input_result) = match intent_result {
                 Ok(pair) => pair,
                 Err(e) => {
-                    tracing::warn!(error = %e, "intent wave task join failure — chunk skipped loudly");
+                    tracing::warn!(error = %e, "intent wave task join failure — chunk will be re-asked (no skip)");
+                    intent_failed.push(intent_pending[round_idx].clone());
                     continue;
                 }
             };
             let intent_input_result = intent_input_result.clone();
                         if let Err(e) = &intent_input_result {
-                            tracing::warn!(site = "amt_intent_extraction", error = %e, "AMT sub-call failed loudly — no silent skips");
+                            intent_failed.push(intent_pending[round_idx].clone());
+                            tracing::warn!(site = "amt_intent_extraction", error = %e, "AMT sub-call failed — the chunk is held and re-asked (no skip)");
                             record_intent_event(
                                 state,
                                 "intent_call_failed",
@@ -1561,9 +1576,12 @@ Return ONLY valid JSON with a single one-word answer:
                                     serde_json::json!({
                                         "chunk": *chunk_index,
                                         "response_chars": response.chars().count(),
+                                        // confetti doctrine: the WHOLE raw answer is kept with the event, never dropped
+                                        "raw": response,
                                         "error": e.to_string(),
                                     }),
                                 );
+                                intent_failed.push(intent_pending[round_idx].clone());
                                 serde_json::json!({"new_intents": []})
                             }
                         };
@@ -1641,6 +1659,25 @@ Return ONLY valid JSON with a single one-word answer:
                         }
                     }
                 }
+
+        if intent_failed.is_empty() {
+            break;
+        }
+        intent_round += 1;
+        record_intent_event(
+            state,
+            "intent_phase_waiting",
+            serde_json::json!({ "round": intent_round, "chunks_failed": intent_failed.iter().map(|(c, _)| *c).collect::<Vec<_>>() }),
+        );
+        intent_pending = intent_failed;
+        // wait out the backoff, or wake early on an operator decision (agreement accepted, etc.) — never give up
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(crate::orchestrator::awaiting::backoff_secs(intent_round)),
+            crate::orchestrator::awaiting::await_wake().notified(),
+        )
+        .await;
+        } // end intent retry loop
+
 
             // No intents found at all: the request itself is the intent
             // (was the generic "Process user request"). Recorded.

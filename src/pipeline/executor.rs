@@ -740,6 +740,27 @@ impl PipelineExecutor {
         candidates
     }
 
+    /// JURISDICTION CLEARANCE FRESHNESS (live run 01, 2026-11-14): a `prompt` binary built BEFORE the outbound clearance existed (the local
+    /// binary was 7 days behind its source) sends content to third-country providers without ever asking `/jurisdiction/outbound/check`, so
+    /// the host's hold was silently bypassed on every modality-internal model call (8 successful OpenRouter calls while all outbound
+    /// decisions said "held"). This reads the binary and requires the clearance endpoint string; the operator switch
+    /// `OZONE_JURISDICTION_CHECK=off` (same switch the binary honours) disables the requirement. Fail-closed: unreadable = not cleared.
+    pub fn prompt_binary_has_clearance(path: &std::path::Path) -> bool {
+        let off = std::env::var("OZONE_JURISDICTION_CHECK")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
+            .unwrap_or(false);
+        if off {
+            return true;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let needle = b"/jurisdiction/outbound/check";
+                bytes.windows(needle.len()).any(|w| w == needle)
+            }
+            Err(_) => false,
+        }
+    }
+
     /// First existing candidate for a builtin pipeline id, or None. Boot-time
     /// callers (lib.rs) use this instead of a private partial search.
     pub fn find_builtin_binary(builtin_path: &std::path::Path, pipeline_id: PipelineID) -> Option<PathBuf> {
@@ -866,6 +887,13 @@ impl PipelineExecutor {
         // instead of the host's broad internal token. `None` = a built-in pipeline shipped with the host.
         scoped_pipeline_id: Option<u64>,
     ) -> OzoneResult<PipelineOutput> {
+        // A stale `prompt` binary has no jurisdiction clearance (see `prompt_binary_has_clearance`): never spawn it.
+        if pipeline_path.file_name().and_then(|n| n.to_str()) == Some("prompt") && !Self::prompt_binary_has_clearance(pipeline_path) {
+            return Err(OzoneError::PipelineError(format!(
+                "REFUSED: the prompt pipeline binary at {} predates the jurisdiction outbound clearance (it never asks /jurisdiction/outbound/check). Rebuild it (cargo build --release --manifest-path assets/pipelines/general/prompt/Cargo.toml with CARGO_TARGET_DIR=target/pipelines) before any model call.",
+                pipeline_path.display()
+            )));
+        }
         // TRACE SPINE: capture the current trace NOW — task-locals do not
         // cross `spawn_blocking`, so everything the child needs from it is
         // read here, before the command is moved. The ids ride (a) the

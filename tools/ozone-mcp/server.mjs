@@ -112,10 +112,16 @@ function scrub(s) {
 async function api(agent, method, p, body) {
   const call = async (force) => {
     const tok = await sessionToken(force);
-    return rawHttp(method, p, body, { authorization: `Bearer ${tok}`, "x-ozone-agent": agent });
+    // Many routes also read the session from the BODY (`session_token`); the caller built it from the cached token, so after a
+    // re-authentication the body must carry the NEW token or the retry fails with "Invalid session token" (found live 2026-11-14:
+    // after a host restart every ozone_orchestrate failed until this process was restarted).
+    const b = body && typeof body === "object" && !Array.isArray(body) && "session_token" in body ? { ...body, session_token: tok } : body;
+    return rawHttp(method, p, b, { authorization: `Bearer ${tok}`, "x-ozone-agent": agent });
   };
+  const sessionRejected = (r) =>
+    r.status === 401 || (r.status === 200 && r.json && typeof r.json === "object" && /invalid session|session expired/i.test(String(r.json.error ?? "")));
   let r = await call(false);
-  if (r.status === 401) r = await call(true); // session expired: re-authenticate once
+  if (sessionRejected(r)) r = await call(true); // session expired / host restarted: re-authenticate once
   return r;
 }
 

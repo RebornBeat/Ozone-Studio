@@ -3290,6 +3290,7 @@ or {{"found": false}}"#,
                     );
                     continue;
                 }
+                catch_confetti("extract_next_section_event", attempt, &raw); // confetti doctrine: caught for review, never dropped
                 eprintln!("extract_next_section_event: still confetti after {} attempts, treating as not-found", attempt);
                 return None;
             }
@@ -4092,6 +4093,7 @@ Return ONLY a valid JSON array:
                     );
                     continue;
                 }
+                catch_confetti("extract_grammar_relationships_from_text", attempt, &raw); // confetti doctrine: caught for review, never dropped
                 eprintln!("extract_grammar_relationships_from_text: still confetti after {} attempts, giving up", attempt);
                 return vec![];
             }
@@ -4438,6 +4440,7 @@ RESPOND ONLY WITH JSON ARRAY."#,
                     );
                     continue;
                 }
+                catch_confetti("extract_entities_from_text", attempt, &response_text); // confetti doctrine: caught for review, never dropped
                 eprintln!("extract_entities_from_text: still confetti after {} attempts, giving up", attempt);
                 return Vec::new();
             }
@@ -4534,6 +4537,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                     );
                     continue;
                 }
+                catch_confetti("extract_topics_attempt", attempt, &response); // confetti doctrine
                 return Err(format!("{} conflicting JSON candidates (confetti) after {} attempts", candidates.len(), attempt));
             }
             let parsed = candidates
@@ -5939,6 +5943,7 @@ Return ONLY valid JSON:
                 );
                 continue;
             }
+            catch_confetti("extract_grammar_from_graphs.sentence_grammar", grammar_attempt, &raw); // confetti doctrine: caught for review, never dropped
             eprintln!("extract_grammar_from_graphs (sentence grammar): still confetti after {} attempts, dropping this sentence's grammar", grammar_attempt);
             break None;
         }
@@ -6392,6 +6397,7 @@ If nothing relates, return empty arrays."#,
                             );
                             continue;
                         }
+                        catch_confetti("extract_grammar_from_graphs.cross_sentence", cross_sentence_attempt, &raw); // confetti doctrine: caught for review, never dropped
                         eprintln!("extract_grammar_from_graphs (cross-sentence+coreference): still confetti after {} attempts, dropping both relationships and coreference for sentence {}", cross_sentence_attempt, from_id);
                         break None;
                     }
@@ -6903,6 +6909,7 @@ RESPOND ONLY WITH JSON."#,
                     );
                     continue;
                 }
+                catch_confetti("analyze_sentiment", attempt, &raw); // confetti doctrine: caught for review, never dropped
                 eprintln!("analyze_sentiment: still confetti after {} attempts, giving up", attempt);
                 return None;
             }
@@ -8102,6 +8109,38 @@ fn trim_to_sentence_boundary(
                 None => slice.to_string(),
             }
         }
+    }
+}
+
+/// CONFETTI DOCTRINE (operator 2026-11-14): garbled / multi-candidate model output is NEVER dropped. Every place that exhausted its confetti
+/// retries and used to log "dropping / giving up / treating as not-found" now first CATCHES the full raw response here — a durable,
+/// append-only review catch (`<data_dir>/model_calls/confetti_catch.jsonl`: site, attempt, trace ids, the WHOLE raw text, candidate count) —
+/// so nothing is lost and the operator/meta review can act on it. A write failure is loud (stderr), never silent. Marking the affected
+/// graph item as pending-review (instead of absent) still needs the review queue's home to be confirmed (edit #523b).
+fn catch_confetti(site: &str, attempt: u32, raw: &str) {
+    use std::io::Write;
+    let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&dir).join("model_calls").join("confetti_catch.jsonl");
+    let row = serde_json::json!({
+        "ts": chrono::Utc::now().to_rfc3339(),
+        "site": site,
+        "attempt": attempt,
+        "trace_id": std::env::var("OZONE_TRACE_ID").ok().filter(|s| !s.is_empty()),
+        "parent_span": std::env::var("OZONE_PARENT_SPAN").ok().filter(|s| !s.is_empty()),
+        "raw_chars": raw.chars().count(),
+        "raw": raw,
+        "status": "caught_for_review",
+    });
+    let result = (|| -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        f.write_all(format!("{}\n", row).as_bytes())?;
+        f.sync_data()
+    })();
+    if let Err(e) = result {
+        eprintln!("catch_confetti: FAILED to record the confetti catch for {} at {}: {} (raw response NOT persisted)", site, path.display(), e);
     }
 }
 

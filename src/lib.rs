@@ -1048,7 +1048,16 @@ impl OzoneRuntime {
         {
             let builtin_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pipelines");
             if let Some(found) = crate::pipeline::PipelineExecutor::find_builtin_binary(&builtin_root, 9) {
-                std::env::set_var("OZONE_PROMPT_PIPELINE_PATH", found);
+                // Never hand pipelines a prompt binary that predates the outbound clearance: their internal model calls (text modality
+                // and every other modality spawn it directly) would bypass the jurisdiction hold.
+                if crate::pipeline::PipelineExecutor::prompt_binary_has_clearance(&found) {
+                    std::env::set_var("OZONE_PROMPT_PIPELINE_PATH", found);
+                } else {
+                    tracing::error!(
+                        path = %found.display(),
+                        "Pipeline 9 (prompt) binary PREDATES the jurisdiction outbound clearance — OZONE_PROMPT_PIPELINE_PATH left unset (modality-internal model calls are unavailable until it is rebuilt); a stale binary would send content outbound without asking the hold"
+                    );
+                }
             } else {
                 tracing::warn!(
                     "Pipeline 9 (prompt) binary not found — OZONE_PROMPT_PIPELINE_PATH left \
