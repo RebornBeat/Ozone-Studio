@@ -3083,12 +3083,30 @@ async fn query_zsei(
     // R3 review: the write gate below (OZONE_ZSEI_REQUIRE_SESSION, default ON) looked ONLY at the body `session_token`, but the 34 modality pipelines
     // (and every spawned/self-registered pipeline) call this route with a HEADER credential (`x-oz-internal` / `x-oz-pipeline`) and no body token —
     // the strict-session middleware admitted them and this handler then refused every store write. A valid header credential is the same identity.
-    let header_validated = header_credential_ok(&state, &headers).await
-        || headers
-            .get("x-oz-pipeline")
-            .and_then(|v| v.to_str().ok())
-            .map(|c| crate::pipeline_creds::verify(c, "/zsei/query").is_some())
-            .unwrap_or(false);
+    let strong_credential = header_credential_ok(&state, &headers).await; // internal token or a device session
+    let pipeline_credential = headers
+        .get("x-oz-pipeline")
+        .and_then(|v| v.to_str().ok())
+        .map(|c| crate::pipeline_creds::verify(c, "/zsei/query").is_some())
+        .unwrap_or(false);
+    let header_validated = strong_credential || pipeline_credential;
+    // EDIT #77: a per-pipeline SCOPED credential (remote / self-registered / tool-created pipelines) is a least-privilege identity. It may
+    // read and create/update/link, but not destroy: DeleteContainer and Rollback need the host-internal token or an operator session. (The
+    // spawned modality pipelines present the internal token and are unaffected.) Not yet done: refusing `/Consciousness/*` targets to
+    // scoped credentials (#514) — that needs the target container's type, resolved inside the store.
+    if pipeline_credential && !strong_credential && req.session_token.is_empty() {
+        let variant = req.query.as_object().and_then(|o| o.keys().next()).map(|k| k.as_str());
+        if matches!(variant, Some("DeleteContainer") | Some("Rollback")) {
+            return Json(ZseiResponse {
+                success: false,
+                result: None,
+                error: Some(format!(
+                    "{} is not permitted with a per-pipeline credential (destructive store operations need the host-internal token or an operator session)",
+                    variant.unwrap_or("this operation")
+                )),
+            });
+        }
+    }
     let mut fut: std::pin::Pin<Box<dyn std::future::Future<Output = Json<ZseiResponse>> + Send>> = Box::pin(query_zsei_inner(State(state), Json(req), header_validated));
     if let Some(origin) = crate::keyword_program::Origin::from_header(&origin_hdr) {
         fut = Box::pin(crate::keyword_program::with_origin(origin, fut));

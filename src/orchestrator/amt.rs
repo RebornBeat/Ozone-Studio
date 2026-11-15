@@ -2732,6 +2732,37 @@ Return ONLY valid JSON with a single one-word answer:
         Ok(())
     }
 
+    /// EDIT #522: fold the `<log>.pending.jsonl` side file (entries the walks captured while the log was unreadable, see
+    /// `record_methodology_gap_ex` / `record_methodology_review`) back into the log. Called by the meta loop before each pass. Under the same
+    /// lock the recorders hold while appending, so no line can arrive between the read and the clear. Any damaged line or damaged log is an
+    /// Err (nothing is cleared, nothing dropped); returns how many rows were folded in.
+    pub(crate) fn reconcile_pending_log(path: &str) -> Result<usize, String> {
+        let pending_path = format!("{}.pending.jsonl", path.trim_end_matches(".json"));
+        let _rmw = Self::log_rmw_lock();
+        let raw = match crate::durable_write::read_to_string(&pending_path) {
+            Ok(r) => r,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(format!("{} could not be read: {}", pending_path, e)),
+        };
+        let mut rows: Vec<serde_json::Value> = Vec::new();
+        for (i, line) in raw.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            rows.push(serde_json::from_str(line).map_err(|e| format!("{} line {} does not parse: {}", pending_path, i + 1, e))?);
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut log = Self::read_json_log(path)?;
+        let n = rows.len();
+        log.extend(rows);
+        let json = serde_json::to_string_pretty(&log).map_err(|e| format!("{} does not serialize: {}", path, e))?;
+        crate::durable_write::replace(path, json.into_bytes());
+        crate::durable_write::replace(pending_path.as_str(), Vec::<u8>::new());
+        Ok(n)
+    }
+
     /// Gap with a KIND: `"new"` (a methodology that does not exist and is needed) or `"modify"` (an existing methodology, by
     /// `target_id`, that needs additions in light of this request). `reason` is the review's insight; `request` the request text
     /// WHOLE. Kinds other than a bare zero-match gap come from the sufficiency review (meta_loop) and skip the "already covered"

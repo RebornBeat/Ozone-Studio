@@ -36,3 +36,5 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 
 ## Batch 4
 | #129 (meta side) | `write_json_log_merged`: meta_loop's review and gap passes merge-write (loop's rows for indices it read + rows appended meanwhile; unreadable = Err/retry) instead of overwriting with the stale copy | src/orchestrator/amt.rs, meta_loop.rs | made |
+| #77 (part) | `/zsei/query`: a per-pipeline scoped credential (without the internal token or a session) is refused `DeleteContainer` and `Rollback`; spawned modality pipelines (internal token) unaffected. `/Consciousness/*` target refusal (#514) NOT done | src/grpc/mod.rs query_zsei | made |
+| #522 | `reconcile_pending_log`: meta loop folds `*.pending.jsonl` side files back into the gap/review logs before each pass (same lock as the recorders; damaged line/log = Err, nothing cleared) | amt.rs, meta_loop.rs | made |

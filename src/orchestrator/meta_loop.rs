@@ -624,6 +624,8 @@ async fn review_methodology_requests_once(
 ) -> Result<(), String> {
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let path = format!("{}/methodology_reviews.json", data_dir);
+    // EDIT #522: fold entries captured to the pending side file (while the log was unreadable) back in before judging.
+    crate::orchestrator::PromptOrchestrator::reconcile_pending_log(&path)?;
     let mut reviews: Vec<serde_json::Value> = match crate::durable_write::read_to_string(&path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("parse {}: {}", path, e))?,
         Err(_) => return Ok(()),
@@ -918,6 +920,8 @@ async fn review_methodology_gaps_once(
     stats: &mut PassStats,
 ) -> Result<(), String> {
     let path = gaps_log_path();
+    // EDIT #522: fold entries captured to the pending side file (while the log was unreadable) back in before judging.
+    crate::orchestrator::PromptOrchestrator::reconcile_pending_log(&path)?;
 
     let mut gaps: Vec<serde_json::Value> = match crate::durable_write::read_to_string(&path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("parse {}: {}", path, e))?,
