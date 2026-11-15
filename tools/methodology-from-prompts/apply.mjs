@@ -135,6 +135,23 @@ for (const p of plan.filter((x) => x.verdict === "create" || x.verdict === "upda
   (p.verdict === "create" ? rollback.created : rollback.updated).push({ slug: p.d.slug, id, version: r.version ?? null });
   const c = await getContainer(id);
   if (!c || c.local_state?.metadata?.container_type !== "Methodology") die(`${p.d.slug}: container ${id} does not read back as a Methodology`);
+  // VERIFY THE BODY, not just the container (EDIT #570, 2026-11-15): a body file shared between two methodologies (same-second name collision) made
+  // 25 applied methodologies hold another methodology's rules and read back as perfectly valid containers. When the host's data dir is readable
+  // from here, the body file the container points at must exist, parse, carry THIS methodology's name, and not be pointed at by an earlier one.
+  {
+    const dataDir = process.env.OZONE_ZSEI_DATA_DIR || "zsei_data";
+    const rel = c.local_state?.storage?.object_store_path;
+    if (rel && fs.existsSync(path.join(dataDir, rel))) {
+      let bodyName = null;
+      try { bodyName = JSON.parse(fs.readFileSync(path.join(dataDir, rel), "utf8")).name ?? null; } catch { bodyName = "(unparseable)"; }
+      const want = c.local_state?.metadata?.name;
+      if (bodyName !== want) die(`${p.d.slug}: the body file ${rel} belongs to '${bodyName}', not '${want}' — body-file collision; stopping before more are created`);
+      globalThis.__bodyPaths ??= new Map();
+      const prev = globalThis.__bodyPaths.get(rel);
+      if (prev && prev !== id) die(`${p.d.slug}: body file ${rel} is already used by container ${prev}`);
+      globalThis.__bodyPaths.set(rel, id);
+    }
+  }
   applied[p.d.slug] = { id, kind: p.verdict, version: r.version ?? null, at: new Date().toISOString() };
   fs.writeFileSync(LEDGER, JSON.stringify(applied, null, 1));
 }
