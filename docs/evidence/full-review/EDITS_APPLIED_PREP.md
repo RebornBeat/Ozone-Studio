@@ -74,3 +74,10 @@ Remaining Wave-A/B edits NOT yet made are listed in the "Not yet made" line of t
 | #540 | span_out test follows the budget-derived fetch cap (budget_filled OR fetch_cap_hit) | span_out.rs |
 | #541 | ozone-mcp: re-authentication also refreshes the body `session_token`; detects 200 + "Invalid session token" | tools/ozone-mcp/server.mjs |
 | #542 | new integration test: dispatch sends x-oz-call only when registered with a token; new unit test for prompt-binary clearance | tests/remote_dispatch.rs, executor.rs |
+
+## Batch 7 (2026-11-15, DR host on the real store)
+| id | what | state |
+|---|---|---|
+| #543 (finding, not fixed) | `POST /config/set` RE-SERIALIZES the whole config.toml: drops every comment, reorders, materializes defaults ([k_algorithms], [jurisdiction], [web_search], [models.meta_fallback]…), non-atomically. Observed live when adding the MCP model: the operator's annotated file was rewritten (backup of the rewritten file: ~/ozone-backups/pre-surgery-2026-11-15/config.toml.after-set_config; original restored, the new [[models.available_models]] block appended by hand). Fallback order/free_only were preserved. Fix needed: patch-in-place (toml_edit) + atomic write (ties to #60/#61) | NOT fixed |
+| #544 | add_model for a subscription (MCP/agent) model skips the paid-provider-name check (provider label "claude-code" was misread as a paid direct provider) | made, host rebuilt + restarted, verified: add_model accepted |
+| ops | agent:claude-code registered via ozone_agent_offer; real local host (DR) running on the real store, P2P enabled (operator's config); MCP model added to config.toml (original file restored + block appended) | done |

@@ -4388,6 +4388,11 @@ fn paid_policy_refusal(models: &serde_json::Value) -> Option<String> {
                 return Some(format!("refused: add_model is malformed ({e}); nothing was applied"));
             }
             Ok(m) => {
+                // SUBSCRIPTION class (an MCP tool / agent as a model): governed by `allow_subscription_models`, not by the paid-provider list —
+                // its `provider` label is the agent's name (e.g. "claude-code"), which the paid-provider check would otherwise misread.
+                if m.is_subscription() {
+                    return None;
+                }
                 let as_update = serde_json::json!({
                     "api_provider": m.provider,
                     "api_endpoint": m.api_endpoint,
