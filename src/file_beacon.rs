@@ -202,7 +202,17 @@ async fn ripple_change(store: &dyn StoreAccess, container_id: u64) -> Result<(),
 fn watch_roots() -> Vec<std::path::PathBuf> {
     match std::env::var("OZONE_HISTORY_WATCH") {
         Ok(v) => v.split(':').filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from).collect(),
-        Err(_) => ["docs", "CHECKLIST.md", "AGENTS.md", ".ozone-context"].iter().map(std::path::PathBuf::from).filter(|p| p.exists()).collect(),
+        // DEFAULT ROOTS now include Ozone-Studio's OWN SOURCE (operator 2026-11-15: "is Ozone-Studio already tracking its own workspace?" — it
+        // tracked docs/evidence/checklists only; src, pipelines, tools and ui were versioned by git alone, so the surgery's code edits had no
+        // restorable history inside Ozone). Build/vendored/hidden trees stay skipped by `collect_watched` (node_modules, target, dot-dirs).
+        Err(_) => [
+            "docs", "CHECKLIST.md", "AGENTS.md", ".ozone-context", "src", "assets", "tools", "ui/src", "tests", "shared", "proto", "scripts",
+            "Cargo.toml", "config.example.toml", "README.md",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+        .collect(),
     }
 }
 
