@@ -336,6 +336,7 @@ const TOOLS = [
     inputSchema: obj({
       prompt: { type: "string" }, workspace_id: { type: "number" }, project_id: { type: "number" },
       token_budget: { type: "number" }, consciousness_enabled: { type: "boolean" },
+      model: { type: "string", description: "optional PER-WALK model: the identifier of an available model entry (for example the subscription-class agent model `claude-code`); the walk's pipeline-9 calls then route to it. Unknown identifiers are refused by the host. Default: the configured chain." },
       attached_files: { type: "array", items: { type: "string" }, description: "absolute paths inside the allowed link roots; the host reads them itself" },
       participants: { type: "array", items: { type: "string" }, description: "other agents taking part in this walk (the caller is always the first). They read the walk with ozone_walk_feed and can answer agent-provider steps addressed to them or to agent:*." },
     }, ["prompt"]),
@@ -423,6 +424,15 @@ async function callTool(name, a) {
         attached_files: attached.map((p) => ({ file_path: p, mime_type: null, is_inline: false, content_preview: null })), submit_only: true,
       };
       if (typeof a.consciousness_enabled === "boolean") body.consciousness_enabled = a.consciousness_enabled;
+      // PER-WALK MODEL (operator 2026-11-15, subscription class): resolve the identifier against the host's own available models so the
+      // walk uses exactly that entry; an unknown identifier is an error here, never a silent fallback to another model.
+      if (typeof a.model === "string" && a.model.trim()) {
+        const cfg = unwrap(await api(agent, "POST", "/config/get", { section: "models", session_token: await sessionToken() }), "/config/get");
+        const models = cfg?.config?.available_models ?? cfg?.config?.models?.available_models ?? [];
+        const m = models.find((x) => x.identifier === a.model.trim());
+        if (!m) throw new Error(`model '${a.model}' is not an available model on this host (available: ${models.map((x) => x.identifier).join(", ")})`);
+        body.model_config = { model_type: m.model_type, model_identifier: m.identifier, context_length: m.context_length, api_endpoint: m.api_endpoint ?? null, api_key_env: m.api_key_env ?? null, wire_protocol: m.wire_protocol ?? null };
+      }
       const r = unwrap(await api(agent, "POST", "/orchestrate", body), "/orchestrate");
       const note_id = recordMutation(agent, "ozone_orchestrate", { prompt_sha: sha(a.prompt), prompt_chars: a.prompt.length, attached: attached.length, participants, workspace_id: body.workspace_id, project_id: body.project_id, run_token: r?.run_token ?? null });
       if (r?.run_token && TOKEN_RE.test(r.run_token)) {
