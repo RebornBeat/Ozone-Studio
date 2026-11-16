@@ -1,0 +1,327 @@
+//! METHODOLOGY GRAPH, LEGAL-TEXT LINKS, RETRIEVAL REACH AND CONFETTI REVIEW — deterministic meta-loop passes (no model call).
+//!
+//! Operator 2026-11-16: "we depend more on graphed data vs keywords … fan out relationships between methodologies … as long as we have more than one
+//! container with relationships fan out can happen … legal laws". A methodology container used to be an island (`relationships: []`, no children): it
+//! was reachable ONLY by keyword search, so the span-out (which follows relationship edges) never reached one methodology from another. These passes
+//! give the graph something to follow, without a model call and without touching any existing edge:
+//!
+//! * `wire_methodology_references_once` — a methodology whose body NAMES another methodology (its full name, as a whole phrase) gains a `References`
+//!   edge to it and the named one gains the matching `ReferencedBy` edge, so a walk that reaches either reaches the other through the existing
+//!   span-out. The reference is a fact found verbatim in the text: present or absent, nothing scored. Idempotent, additive; an existing edge is never
+//!   changed or removed.
+//! * `wire_legal_text_links_once` — a legal-review record that names the text graph a check captured (`graph_container_id`) links the scope's
+//!   `JurisdictionRuleSet` container to that graph (`References` / `ReferencedBy`), so the law's captured text is reachable from its scope.
+//! * `report_retrieval_reach_once` — evidence for "is the graph better than keywords": for every reference edge, whether keyword search from the
+//!   referrer's own keywords ALSO finds the referenced methodology, and how long each path takes. It measures REACH and speed, not answer quality
+//!   (the relevance filter still judges every candidate); `retrieval_reach_report.json`.
+//! * `review_confetti_catches_once` — every confetti row a pipeline caught (`model_calls/confetti_catch.jsonl`) becomes an open item in
+//!   `confetti_review_queue.jsonl` for the meta loop (#528); nothing is dropped or picked.
+//! Kill switch for the edge writers: `OZONE_METHOD_GRAPH=off` (default on).
+
+use crate::orchestrator::StoreAccess;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+pub fn enabled() -> bool {
+    !matches!(std::env::var("OZONE_METHOD_GRAPH").ok().as_deref().map(str::trim), Some("off") | Some("0") | Some("false"))
+}
+
+fn data_dir() -> String {
+    std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())
+}
+
+/// Ids of the methodologies whose NAME appears as a whole phrase in `text` (case-insensitive, not inside a longer word). Names shorter than
+/// `MIN_NAME_CHARS` are never matched (a short generic name would link everything). `self_id` is never returned.
+pub fn find_references(names: &[(u64, String)], self_id: u64, text: &str) -> Vec<u64> {
+    const MIN_NAME_CHARS: usize = 12;
+    let hay = text.to_lowercase();
+    let mut out = BTreeSet::new();
+    for (id, name) in names {
+        if *id == self_id {
+            continue;
+        }
+        let n = name.trim().to_lowercase();
+        if n.chars().count() < MIN_NAME_CHARS {
+            continue;
+        }
+        let mut from = 0usize;
+        while let Some(pos) = hay[from..].find(&n) {
+            let start = from + pos;
+            let end = start + n.len();
+            let before_ok = hay[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric());
+            let after_ok = hay[end..].chars().next().map_or(true, |c| !c.is_alphanumeric());
+            if before_ok && after_ok {
+                out.insert(*id);
+                break;
+            }
+            from = end;
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn relation(target: u64, kind: &str, via: &str) -> Value {
+    json!({ "target_id": target, "relation_type": kind, "discovered_via": via, "graph_hops": null })
+}
+
+fn existing_targets(container: &Value) -> BTreeSet<(u64, String)> {
+    container
+        .pointer("/local_state/context/relationships")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|r| Some((r.get("target_id")?.as_u64()?, r.get("relation_type")?.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// Append `new` edges to a container's context and store it. Existing edges are kept exactly as they are.
+async fn add_edges(store: &Arc<dyn StoreAccess>, id: u64, container: &Value, new: Vec<Value>) -> Result<(), String> {
+    if new.is_empty() {
+        return Ok(());
+    }
+    let mut ctx = container.pointer("/local_state/context").cloned().ok_or("container has no context")?;
+    let rels = ctx.get_mut("relationships").and_then(|r| r.as_array_mut()).ok_or("context has no relationships array")?;
+    rels.extend(new);
+    store.update_container(id, json!({ "context": ctx })).await
+}
+
+#[derive(Default, Debug)]
+pub struct WireReport {
+    pub methodologies: usize,
+    pub references_found: usize,
+    pub edges_added: usize,
+    pub failed: usize,
+}
+
+/// Wire `References` / `ReferencedBy` edges between methodologies that name each other. Idempotent.
+pub async fn wire_methodology_references_once(store: &Arc<dyn StoreAccess>) -> WireReport {
+    let mut rep = WireReport::default();
+    if !enabled() {
+        return rep;
+    }
+    let Ok(ids) = store.list_ids(Some("Methodology")).await else { return rep };
+    let mut names: Vec<(u64, String)> = Vec::new();
+    let mut bodies: BTreeMap<u64, String> = BTreeMap::new();
+    for id in &ids {
+        let Some((name, _kws, body)) = crate::orchestrator::meta_loop::methodology_whole(store, *id).await else { continue };
+        if name.trim().is_empty() || name.starts_with("[retired]") {
+            continue;
+        }
+        names.push((*id, name));
+        bodies.insert(*id, body);
+    }
+    rep.methodologies = names.len();
+    // wanted edges: (from, kind, to)
+    let mut wanted: BTreeMap<u64, Vec<(String, u64)>> = BTreeMap::new();
+    for (id, _) in &names {
+        for target in find_references(&names, *id, bodies.get(id).map(String::as_str).unwrap_or("")) {
+            rep.references_found += 1;
+            wanted.entry(*id).or_default().push(("References".into(), target));
+            wanted.entry(target).or_default().push(("ReferencedBy".into(), *id));
+        }
+    }
+    for (id, edges) in wanted {
+        let Ok(Some(container)) = store.get_container(id).await else { continue };
+        let have = existing_targets(&container);
+        let new: Vec<Value> = edges
+            .iter()
+            .filter(|(k, t)| !have.contains(&(*t, k.clone())))
+            .map(|(k, t)| relation(*t, k, "TextAnalysis"))
+            .collect();
+        let n = new.len();
+        match add_edges(store, id, &container, new).await {
+            Ok(()) => rep.edges_added += n,
+            Err(e) => {
+                rep.failed += 1;
+                tracing::warn!(container = id, error = %e, "methodology graph: could not store relationship edges");
+            }
+        }
+    }
+    if rep.edges_added > 0 || rep.failed > 0 {
+        tracing::info!(methodologies = rep.methodologies, references = rep.references_found, added = rep.edges_added, failed = rep.failed, "methodology graph: reference edges wired");
+    }
+    rep
+}
+
+/// Link each scope's `JurisdictionRuleSet` to the text graph a legal-review record says it captured. Idempotent.
+pub async fn wire_legal_text_links_once(store: &Arc<dyn StoreAccess>) -> usize {
+    if !enabled() {
+        return 0;
+    }
+    let dir = data_dir();
+    let Ok(text) = std::fs::read_to_string(std::path::Path::new(&dir).join(crate::orchestrator::jurisdiction::legal_review::LOG_FILE)) else { return 0 };
+    let mut links: BTreeSet<(String, u64)> = BTreeSet::new();
+    for l in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        if let (Some(scope), Some(g)) = (v["scope"].as_str(), v["graph_container_id"].as_u64()) {
+            links.insert((scope.to_lowercase(), g));
+        }
+    }
+    if links.is_empty() {
+        return 0;
+    }
+    let Ok(sets) = store.list_ids(Some("JurisdictionRuleSet")).await else { return 0 };
+    let mut by_scope: BTreeMap<String, u64> = BTreeMap::new();
+    for id in sets {
+        if let Ok(Some(c)) = store.get_container(id).await {
+            if let Some(name) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
+                by_scope.insert(name.trim_start_matches("Jurisdiction:").trim().to_lowercase(), id);
+            }
+        }
+    }
+    let mut added = 0usize;
+    for (scope, graph) in links {
+        let Some(set_id) = by_scope.get(&scope).copied() else { continue };
+        for (from, to, kind) in [(set_id, graph, "References"), (graph, set_id, "ReferencedBy")] {
+            let Ok(Some(c)) = store.get_container(from).await else { continue };
+            if existing_targets(&c).contains(&(to, kind.to_string())) {
+                continue;
+            }
+            if add_edges(store, from, &c, vec![relation(to, kind, "TextAnalysis")]).await.is_ok() {
+                added += 1;
+            }
+        }
+    }
+    if added > 0 {
+        tracing::info!(added, "legal knowledge: captured law text linked to its jurisdiction scope");
+    }
+    added
+}
+
+/// Evidence for "graph vs keywords": reach and speed, per reference edge. Read-only; writes `retrieval_reach_report.json`.
+pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
+    let Ok(ids) = store.list_ids(Some("Methodology")).await else { return };
+    let (mut edges, mut also_by_keywords, mut graph_only) = (0u64, 0u64, 0u64);
+    let (mut kw_ns, mut kw_n, mut graph_ns, mut graph_n) = (0u128, 0u64, 0u128, 0u64);
+    // breadth: how many methodologies keyword search returns for one methodology's own keywords, against how many neighbours its edges name
+    let (mut kw_results_total, mut neighbours_total, mut methodologies_total) = (0u64, 0u64, 0u64);
+    let mut graph_only_examples: Vec<Value> = Vec::new();
+    for id in ids {
+        let t0 = std::time::Instant::now();
+        let Ok(Some(c)) = store.get_container(id).await else { continue };
+        let rels: Vec<u64> = c
+            .pointer("/local_state/context/relationships")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter(|r| r["relation_type"] == "References" || r["relation_type"] == "ReferencedBy").filter_map(|r| r["target_id"].as_u64()).collect())
+            .unwrap_or_default();
+        graph_ns += t0.elapsed().as_nanos();
+        graph_n += 1;
+        if rels.is_empty() {
+            continue;
+        }
+        let kws: Vec<String> = c.pointer("/local_state/context/keywords").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        if kws.is_empty() {
+            continue;
+        }
+        let t1 = std::time::Instant::now();
+        let found: BTreeSet<u64> = store.search_by_keywords(&kws, Some("Methodology")).await.unwrap_or_default().into_iter().collect();
+        kw_ns += t1.elapsed().as_nanos();
+        kw_n += 1;
+        kw_results_total += found.len() as u64;
+        neighbours_total += rels.len() as u64;
+        methodologies_total = kw_n;
+        for r in rels {
+            edges += 1;
+            if found.contains(&r) {
+                also_by_keywords += 1;
+            } else {
+                graph_only += 1;
+                if graph_only_examples.len() < 12 {
+                    graph_only_examples.push(json!({ "from": id, "reaches": r }));
+                }
+            }
+        }
+    }
+    let avg = |ns: u128, n: u64| if n == 0 { Value::Null } else { json!((ns / n as u128) as u64) };
+    let report = json!({
+        "generated_at_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "reference_edges_checked": edges,
+        "also_found_by_keyword_search_from_the_same_methodology": also_by_keywords,
+        "reached_only_through_the_graph": graph_only,
+        "graph_only_examples": graph_only_examples,
+        "methodologies_with_edges_and_keywords": methodologies_total,
+        "avg_methodologies_returned_by_keyword_search": avg(kw_results_total as u128, methodologies_total),
+        "avg_methodologies_named_by_edges": avg(neighbours_total as u128, methodologies_total),
+        "share_of_keyword_results_that_are_edge_neighbours": if kw_results_total == 0 { Value::Null } else { json!(((also_by_keywords as f64 / kw_results_total as f64) * 1000.0).round() / 1000.0) },
+        "avg_micros_keyword_search": avg(kw_ns / 1000, kw_n),
+        "avg_micros_read_edges": avg(graph_ns / 1000, graph_n),
+        "note": "REACH and speed only: how many related methodologies keyword search from a methodology's own keywords misses but an edge reaches, and what each path costs. It does not say an answer is better; every candidate still passes the relevance filter.",
+    });
+    crate::durable_write::replace(std::path::Path::new(&data_dir()).join("retrieval_reach_report.json"), serde_json::to_string_pretty(&report).unwrap_or_default().into_bytes());
+}
+
+/// Confetti rows the pipelines caught (kept whole in `model_calls/confetti_catch.jsonl`) → open items for the meta loop. A cursor file records how
+/// many rows were queued; the catch file is never edited and no row is dropped. Returns the number of NEW rows queued.
+pub fn review_confetti_catches_once(data_dir: &str) -> usize {
+    let dir = std::path::Path::new(data_dir);
+    let Ok(text) = std::fs::read_to_string(dir.join("model_calls").join("confetti_catch.jsonl")) else { return 0 };
+    let cursor_path = dir.join("confetti_review_cursor.json");
+    let seen: usize = std::fs::read_to_string(&cursor_path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["rows_queued"].as_u64()).unwrap_or(0) as usize;
+    let rows: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if rows.len() <= seen {
+        return 0;
+    }
+    let mut queued = 0usize;
+    for (i, line) in rows.iter().enumerate().skip(seen) {
+        let item = match serde_json::from_str::<Value>(line) {
+            Ok(v) => json!({
+                "queued_row": i, "ts": v["ts"], "site": v["site"], "attempt": v["attempt"], "trace_id": v["trace_id"], "raw_chars": v["raw_chars"],
+                "raw_hash": blake3::hash(v["raw"].as_str().unwrap_or("").as_bytes()).to_hex().to_string()[..32].to_string(),
+                "status": "open", "source": "model_calls/confetti_catch.jsonl",
+            }),
+            // an unreadable row is still queued, never skipped
+            Err(_) => json!({ "queued_row": i, "status": "open", "unreadable": true, "source": "model_calls/confetti_catch.jsonl" }),
+        };
+        crate::durable_write::append(dir.join("confetti_review_queue.jsonl"), item.to_string());
+        queued += 1;
+    }
+    crate::durable_write::replace(cursor_path, json!({ "rows_queued": rows.len() }).to_string().into_bytes());
+    tracing::info!(queued, "confetti: caught rows queued for the meta loop's review");
+    queued
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> Vec<(u64, String)> {
+        vec![
+            (1, "Local First Then Sync to the EU".into()),
+            (2, "Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back".into()),
+            (3, "Data Analysis Methodology".into()),
+            (4, "Short".into()),
+        ]
+    }
+
+    #[test]
+    fn a_full_methodology_name_in_a_rule_is_a_reference() {
+        let text = "IF data on the EU is changed THEN save before-copies; for a change to live data follow 'Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back'";
+        assert_eq!(find_references(&names(), 1, text), vec![2]);
+    }
+
+    #[test]
+    fn self_short_names_and_partial_words_never_match() {
+        // the text names methodology 1 itself, a too-short name and a name embedded in a longer word
+        let text = "local first then sync to the eu; short; xData Analysis Methodologyx";
+        assert!(find_references(&names(), 1, text).is_empty());
+        assert_eq!(find_references(&names(), 9, "Local First Then Sync to the EU is cited"), vec![1]);
+    }
+
+    #[test]
+    fn confetti_rows_are_queued_once_and_never_dropped() {
+        let d = std::env::temp_dir().join(format!("confetti_q_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(d.join("model_calls")).unwrap();
+        std::fs::write(d.join("model_calls/confetti_catch.jsonl"), "{\"ts\":\"t1\",\"site\":\"a\",\"attempt\":2,\"raw\":\"x\",\"raw_chars\":1}\nnot json\n").unwrap();
+        assert_eq!(review_confetti_catches_once(d.to_str().unwrap()), 2, "a readable row and an unreadable row are both queued");
+        // durable_write is asynchronous: wait for the queue file and the cursor
+        for _ in 0..50 {
+            if d.join("confetti_review_cursor.json").exists() && d.join("confetti_review_queue.jsonl").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        assert_eq!(review_confetti_catches_once(d.to_str().unwrap()), 0, "a second run queues nothing new");
+        let q = std::fs::read_to_string(d.join("confetti_review_queue.jsonl")).unwrap();
+        assert_eq!(q.lines().count(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

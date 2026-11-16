@@ -269,14 +269,18 @@ pub fn run_once() -> Option<(usize, usize)> {
 }
 
 /// Record that a source was (re-)checked. Append-only; refuses an unknown result or an empty scope/key. Returns the row written.
-pub fn record_review(data_dir: &str, scope: &str, key: &str, result: &str, by: &str, note: &str) -> Result<Value, String> {
+pub fn record_review(data_dir: &str, scope: &str, key: &str, result: &str, by: &str, note: &str, graph_container_id: Option<u64>) -> Result<Value, String> {
     if scope.trim().is_empty() || key.trim().is_empty() {
         return Err("a review record needs `scope` and `key` (as listed in the queue)".into());
     }
     if !RESULTS.contains(&result) {
         return Err(format!("result must be one of {}", RESULTS.join(", ")));
     }
-    let row = json!({ "at_ms": now_ms(), "scope": scope.trim().to_lowercase(), "key": key.trim(), "result": result, "by": by, "note": note.chars().take(2000).collect::<String>() });
+    let mut row = json!({ "at_ms": now_ms(), "scope": scope.trim().to_lowercase(), "key": key.trim(), "result": result, "by": by, "note": note.chars().take(2000).collect::<String>() });
+    if let Some(g) = graph_container_id {
+        // the text graph the check captured: the meta loop links the scope's rule set to it (method_graph::wire_legal_text_links_once)
+        row["graph_container_id"] = json!(g);
+    }
     crate::durable_write::append(Path::new(data_dir).join(LOG_FILE), row.to_string());
     Ok(row)
 }
@@ -335,7 +339,7 @@ mod tests {
         let later = build_queue(&dirs, data.to_str().unwrap(), now + 200 * 86_400_000, 90);
         assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "requirement:k1" && i["reasons"] == json!(["overdue"])));
         // a recorded check removes the never-checked reason (the DO rule is otherwise complete)
-        record_review(data.to_str().unwrap(), "do", "https://example.gob.do/l.pdf", "unchanged", "test", "").unwrap();
+        record_review(data.to_str().unwrap(), "do", "https://example.gob.do/l.pdf", "unchanged", "test", "", None).unwrap();
         // durable_write is asynchronous: write the row directly for the deterministic test
         std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": now, "scope":"do","key":"https://example.gob.do/l.pdf","result":"unchanged"}))).unwrap();
         let q2 = build_queue(&dirs, data.to_str().unwrap(), now, 90);
@@ -379,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_record_needs_scope_key_and_a_known_result() {
-        assert!(record_review("/nonexistent-ozone-test", "", "k", "unchanged", "t", "").is_err());
-        assert!(record_review("/nonexistent-ozone-test", "do", "k", "made up", "t", "").is_err());
+        assert!(record_review("/nonexistent-ozone-test", "", "k", "unchanged", "t", "", None).is_err());
+        assert!(record_review("/nonexistent-ozone-test", "do", "k", "made up", "t", "", None).is_err());
     }
 }

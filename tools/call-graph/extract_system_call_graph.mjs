@@ -211,6 +211,39 @@ for (const s of sites.values()) {
     siteFns.get(s.fn).push(s.label);
   }
 }
+// ── gate calls through the decision-review wrapper (pipeline 39) ───────────────────────────────────────────────────────────────────────────
+// The consciousness gate and both jurisdiction gates do not call the model themselves: they hand a review to the decision-review wrapper
+// (`execute(39, …)`), which runs strength-N votes through `inner.execute(9, …)` at the call sites it routes by name (`call_site_model("…")`).
+// The patterns above cannot follow that hand-off, so these gates (the heaviest model users in the walk) showed no model call at all
+// (operator 2026-11-16). Register the wrapper's own sites, then attach each caller of `execute(39` to the site its action selects.
+{
+  const dr = parsed.find((p) => p.rel === "src/orchestrator/decision_review.rs");
+  const wrapperSites = new Map();
+  if (dr) {
+    dr.lines.forEach((l, i) => {
+      const m = l.match(/call_site_model\("([a-z_]+)"\)/);
+      if (m && !wrapperSites.has(m[1])) {
+        const fnd = enclosing(dr, i + 1);
+        wrapperSites.set(m[1], { label: m[1], kind: "model_call", file: dr.rel, line: i + 1, fn: fnd ? fnd.name : null });
+      }
+    });
+  }
+  for (const [label, st] of wrapperSites) if (!sites.has(label)) sites.set(label, { ...st, wrapper: true });
+  for (const pf of parsed) {
+    if (pf.rel === "src/orchestrator/decision_review.rs" || /(^|\/)tests?\b/.test(pf.rel)) continue;
+    pf.lines.forEach((l, i) => {
+      if (!/\.execute\(\s*39\b/.test(l)) return;
+      const fnd = enclosing(pf, i + 1);
+      if (!fnd) return;
+      const lo = Math.max(0, i - 60), hi = Math.min(pf.lines.length, i + 60);
+      const ctx = pf.lines.slice(lo, hi).join("\n");
+      const label = /JurisdictionReview/.test(ctx) ? "jurisdiction_review" : "decision_review";
+      if (!sites.has(label)) return;
+      if (!siteFns.has(fnd.name)) siteFns.set(fnd.name, []);
+      if (!siteFns.get(fnd.name).includes(label)) siteFns.get(fnd.name).push(label);
+    });
+  }
+}
 
 const registryText = fs.existsSync(path.join(ROOT, "docs/ZERO_SHOT_CALL_REGISTRY.md")) ? read(path.join(ROOT, "docs/ZERO_SHOT_CALL_REGISTRY.md")) : "";
 const inRegistry = (label) => registryText.includes(label);
@@ -301,6 +334,9 @@ for (const s of [...sites.values()].filter((x) => x.kind === "loop_call").sort((
       ["review_methodology_requests_once", "sufficiency review of queued requests", true],
       ["audit_methodology_quality_once", "methodology quality audit", false],
       ["report_graph_coverage_once", "graph coverage report (relationships vs keyword-only)", false],
+      ["wire_methodology_references_once", "methodology reference edges (graph wiring)", false],
+      ["report_retrieval_reach_once", "retrieval reach: graph vs keywords", false],
+      ["review_confetti_catches_once", "confetti catches queued for review", false],
       ["summarize_refinement_candidates", "refinement report", false],
       ["legal_review::run_once", "legal knowledge review queue", false],
       ["act_on_refinement_candidates", "refinement action", true],

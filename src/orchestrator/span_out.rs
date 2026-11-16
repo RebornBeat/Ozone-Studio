@@ -109,7 +109,7 @@ fn relation_weight(rel: &str) -> f32 {
         "Continues" => 0.95,
         "Contains" | "PartOf" | "ChildOf" | "ParentOf" => 0.9,
         "Renders" | "Supports" | "DerivedFrom" | "DependsOn" | "Calls" | "Imports" | "Implements" => 0.85,
-        "RelatedTo" | "SimilarTo" | "Locates" | "DepictsSameEntity" | "References" | "Mentions" => 0.8,
+        "RelatedTo" | "SimilarTo" | "Locates" | "DepictsSameEntity" | "References" | "ReferencedBy" | "Mentions" => 0.8,
         other => super::graph_fanout::classify(other).weight(),
     }
 }

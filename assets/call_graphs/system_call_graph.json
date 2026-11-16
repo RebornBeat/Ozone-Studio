@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "022041f6ee20ffed14e1dc534fee76b36f0dffadf6d88ac2d14b9ed9473d98b6",
+  "inputs_sha256": "fe574ea9b24494c9a3adb8f2ecc4d5d08c2addf21d7f31ffba75c8ae083ba8be",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
-    "31 function name(s) are defined more than once and take no part in reachability.",
+    "33 function name(s) are defined more than once and take no part in reachability.",
     "An edge is present (found in the source) or absent. Nothing here is scored.",
     "call_site.in_registry = the label appears in docs/ZERO_SHOT_CALL_REGISTRY.md (a call site with no row there is unregistered)."
   ],
@@ -22,26 +22,41 @@
           "line": 370
         },
         {
+          "id": "fn:resolve_jurisdiction_review",
+          "kind": "fn",
+          "label": "resolve_jurisdiction_review",
+          "file": "src/orchestrator/jurisdiction.rs",
+          "line": 1039
+        },
+        {
+          "id": "site:jurisdiction_review",
+          "kind": "call_site",
+          "label": "jurisdiction_review",
+          "file": "src/orchestrator/decision_review.rs",
+          "line": 659,
+          "in_registry": true
+        },
+        {
           "id": "stage:prompt_normalization",
           "kind": "stage",
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2270
+          "line": 2272
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2270
+          "line": 2272
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2520,
+          "line": 2522,
           "in_registry": true
         },
         {
@@ -50,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2576
+          "line": 2578
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5081
+          "line": 5088
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5087
+          "line": 5094
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2576
+          "line": 2578
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2689
+          "line": 2691
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -161,14 +176,14 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5066
+          "line": 5073
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5072
+          "line": 5079
         },
         {
           "id": "stage:stage_3_validated",
@@ -284,6 +299,21 @@
           "line": 2791
         },
         {
+          "id": "fn:stage_5_consciousness_gate",
+          "kind": "fn",
+          "label": "stage_5_consciousness_gate",
+          "file": "src/orchestrator/stages.rs",
+          "line": 2791
+        },
+        {
+          "id": "site:decision_review",
+          "kind": "call_site",
+          "label": "decision_review",
+          "file": "src/orchestrator/decision_review.rs",
+          "line": 429,
+          "in_registry": true
+        },
+        {
           "id": "stage:stage_jurisdiction_full_gate",
           "kind": "stage",
           "label": "stage_jurisdiction_full_gate",
@@ -357,14 +387,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5198
+          "line": 5205
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5259,
+          "line": 5266,
           "in_registry": true
         },
         {
@@ -450,6 +480,20 @@
         }
       ],
       "edges": [
+        {
+          "from": "stage:stage_jurisdiction_gate",
+          "to": "fn:resolve_jurisdiction_review",
+          "kind": "reaches",
+          "via": [
+            "stage_jurisdiction_gate",
+            "resolve_jurisdiction_review"
+          ]
+        },
+        {
+          "from": "fn:resolve_jurisdiction_review",
+          "to": "site:jurisdiction_review",
+          "kind": "calls_model"
+        },
         {
           "from": "stage:stage_jurisdiction_gate",
           "to": "stage:prompt_normalization",
@@ -685,8 +729,30 @@
         },
         {
           "from": "stage:stage_5_consciousness_gate",
+          "to": "fn:stage_5_consciousness_gate",
+          "kind": "reaches",
+          "via": [
+            "stage_5_consciousness_gate"
+          ]
+        },
+        {
+          "from": "fn:stage_5_consciousness_gate",
+          "to": "site:decision_review",
+          "kind": "calls_model"
+        },
+        {
+          "from": "stage:stage_5_consciousness_gate",
           "to": "stage:stage_jurisdiction_full_gate",
           "kind": "order"
+        },
+        {
+          "from": "stage:stage_jurisdiction_full_gate",
+          "to": "fn:resolve_jurisdiction_review",
+          "kind": "reaches",
+          "via": [
+            "stage_jurisdiction_full_gate",
+            "resolve_jurisdiction_review"
+          ]
         },
         {
           "from": "stage:stage_jurisdiction_full_gate",
@@ -817,6 +883,17 @@
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:resolve_jurisdiction_review",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "stage_jurisdiction_full_gate",
+            "resolve_jurisdiction_review"
+          ]
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
           "to": "fn:stage_4_zero_shot_simulation",
           "kind": "reaches",
           "via": [
@@ -936,7 +1013,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1214,
+          "line": 1227,
           "in_registry": true
         },
         {
@@ -944,7 +1021,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 912,
+          "line": 925,
           "in_registry": true
         },
         {
@@ -952,7 +1029,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 774,
+          "line": 787,
           "in_registry": true
         },
         {
@@ -960,7 +1037,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 507,
+          "line": 520,
           "in_registry": true
         },
         {
@@ -968,7 +1045,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 338,
+          "line": 351,
           "in_registry": true
         },
         {
@@ -996,11 +1073,35 @@
           "model_call": false
         },
         {
+          "id": "pass:wire_methodology_references_once",
+          "kind": "pass",
+          "label": "methodology reference edges (graph wiring)",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 92,
+          "model_call": false
+        },
+        {
+          "id": "pass:report_retrieval_reach_once",
+          "kind": "pass",
+          "label": "retrieval reach: graph vs keywords",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 95,
+          "model_call": false
+        },
+        {
+          "id": "pass:review_confetti_catches_once",
+          "kind": "pass",
+          "label": "confetti catches queued for review",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 97,
+          "model_call": false
+        },
+        {
           "id": "pass:summarize_refinement_candidates",
           "kind": "pass",
           "label": "refinement report",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 90,
+          "line": 103,
           "model_call": false
         },
         {
@@ -1008,7 +1109,7 @@
           "kind": "pass",
           "label": "legal knowledge review queue",
           "file": "src/orchestrator/jurisdiction/legal_review.rs",
-          "line": 93,
+          "line": 106,
           "model_call": false
         },
         {
@@ -1016,7 +1117,7 @@
           "kind": "pass",
           "label": "refinement action",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 98,
+          "line": 111,
           "model_call": true
         },
         {
@@ -1024,7 +1125,7 @@
           "kind": "pass",
           "label": "gap review and drafting",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 99,
+          "line": 112,
           "model_call": true
         }
       ],
@@ -1096,6 +1197,21 @@
         },
         {
           "from": "pass:report_graph_coverage_once",
+          "to": "pass:wire_methodology_references_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:wire_methodology_references_once",
+          "to": "pass:report_retrieval_reach_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:report_retrieval_reach_once",
+          "to": "pass:review_confetti_catches_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:review_confetti_catches_once",
           "to": "pass:summarize_refinement_candidates",
           "kind": "then"
         },

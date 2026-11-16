@@ -2095,7 +2095,7 @@ async fn get_jurisdiction_review_queue() -> Json<serde_json::Value> {
 /// POST /jurisdiction/review/record {scope, key, result, note, by} — record that a queued source was (re-)checked. Append-only; never edits a law.
 async fn post_jurisdiction_review_record(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
     let g = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    match crate::orchestrator::jurisdiction::legal_review::record_review(&crate::orchestrator::jurisdiction::policy::data_dir(), &g("scope"), &g("key"), &g("result"), &jx_by(&body), &g("note")) {
+    match crate::orchestrator::jurisdiction::legal_review::record_review(&crate::orchestrator::jurisdiction::policy::data_dir(), &g("scope"), &g("key"), &g("result"), &jx_by(&body), &g("note"), body.get("graph_container_id").and_then(|v| v.as_u64())) {
         Ok(row) => Json(serde_json::json!({ "success": true, "recorded": row })),
         Err(e) => jx_err(e),
     }

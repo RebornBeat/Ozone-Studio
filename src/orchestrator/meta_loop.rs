@@ -86,6 +86,19 @@ pub async fn run_methodology_meta_loop(
                 audit_methodology_quality_once(&store, &mut stats).await;
                 // 1b') GRAPH COVERAGE (deterministic): relationships / child nodes vs keyword-only reach, per knowledge container type
                 report_graph_coverage_once(&store).await;
+                // 1b'') GRAPH WIRING (deterministic, additive): methodologies that name each other become graph neighbours; captured law text links to
+                // its scope; the evidence for graph-vs-keyword reach; caught confetti becomes open items for review (#528)
+                {
+                    let rep = crate::orchestrator::method_graph::wire_methodology_references_once(&store).await;
+                    stats.notes.push(format!("methodology graph: {} reference(s) found, {} edge(s) added", rep.references_found, rep.edges_added));
+                    let _ = crate::orchestrator::method_graph::wire_legal_text_links_once(&store).await;
+                    crate::orchestrator::method_graph::report_retrieval_reach_once(&store).await;
+                    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                    let queued = crate::orchestrator::method_graph::review_confetti_catches_once(&data_dir);
+                    if queued > 0 {
+                        stats.notes.push(format!("confetti: {} caught row(s) queued for review", queued));
+                    }
+                }
                 // 1c) REFINEMENT REPORT (E26, deterministic): aggregates what the rule gate recorded — no model call, nothing changed
                 summarize_refinement_candidates();
                 // 1c') LEGAL KNOWLEDGE REVIEW (deterministic, no model call): which of the instance's laws / U.N. sources / requirements need a

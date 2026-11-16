@@ -19,7 +19,7 @@ A content file holds `rules[]` (`scope`, `condition` 1-3 lowercase words, `actio
 3. Add rules to the content file (`condition`, `source` with the URL, `retrieved_snippet` = the quoted text, `official_source`, `reviewed` = today, action `Log`). Regenerate the registry (`python3 tools/generate_jurisdiction_registry.py`). BUILT (manual edit + script).
 4. A requirement a law imposes on the operator goes into `requirements[]` with its scope in `applies`, never instance-wide unless it truly covers every call (see §4). BUILT.
 5. Anything stronger than Log is proposed in `elevation-queue/` and decided by the operator. BUILT.
-6. Record the check: `POST /jurisdiction/review/record {scope, key, result, note}`. BUILT.
+6. Record the check: `POST /jurisdiction/review/record {scope, key, result, note, graph_container_id?}`. When the check's walk created a text graph, pass its id as `graph_container_id`: the meta loop then links the scope's rule set to that graph (`References` / `ReferencedBy`), so the captured law text is reachable from its scope. BUILT.
 **Not built:** indexing the full source text as linked text graphs with parent/scope edges (U.N. → regional → national, `RelationType::JurisdictionScope`) — plan J1 (#548). Today the captured text lives in the walk's text graph and in `retrieved_snippet`; the review reads the rule files.
 
 ## 3. Regular review in the meta loop (BUILT this wave)

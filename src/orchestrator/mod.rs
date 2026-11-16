@@ -49,6 +49,8 @@ pub async fn resume_link_passes(
 ) {
     graphs::resume_link_passes(store, task_manager).await
 }
+pub mod window_chunk; // an oversize prompt is read in window-sized parts, never sent whole to a model that cannot hold it (2026-11-16)
+pub mod method_graph; // methodology reference edges, legal-text links, retrieval-reach evidence, confetti review queue: deterministic meta-loop passes (2026-11-16)
 pub mod meta_loop;
 pub mod amt_loop;
 pub mod dispatch;
@@ -4172,6 +4174,11 @@ impl PromptOrchestrator {
                 Some(spec) => {
                     crate::orchestrator::lane_split::run_candidate(executor, pipeline_id, &input, &spec, profile.context_length as u64)
                         .await
+                }
+                // a prompt this model's window cannot hold is read in window-sized parts (window_chunk), never sent whole
+                None if input.get("prompt").is_some() && !crate::orchestrator::window_chunk::fits(&input, profile.context_length as u64) => {
+                    tracing::info!(model = %profile.identifier, window = profile.context_length, "window-fit: the prompt does not fit this model's window — reading it in parts");
+                    crate::orchestrator::window_chunk::run_chunked(executor, pipeline_id, &input, profile.context_length as u64).await
                 }
                 None => executor.execute(pipeline_id, input.clone()).await,
             };

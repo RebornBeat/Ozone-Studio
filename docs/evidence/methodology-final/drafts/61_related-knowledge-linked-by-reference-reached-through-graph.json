@@ -1,0 +1,101 @@
+{
+ "slug": "related-knowledge-linked-by-reference-reached-through-graph",
+ "kind": "create",
+ "status": "ready",
+ "target_name": null,
+ "target_hint": null,
+ "source_quotes": [
+  "should we be focusing so much on keywords where we should be focusing more on graphed data",
+  "as long as we have more than 1 container with relationships fan out can happen",
+  "we depend more on graphed data vs keywords and confirm it is better and more accurate and faster"
+ ],
+ "overlap_check": "'Link Captures the Structure First, the Walk Adds Intelligence on One Shared State' covers file graphs; 'Keyword Capture Validated and Hit Driven' covers keywords. Neither says that related knowledge (methodologies, laws, captured texts) is linked by explicit reference and that retrieval follows those edges before leaning on keywords; this one does and keeps keywords as the seed and fallback.",
+ "memory_links": "feedback_keyword_hits_ml_doctrine, feedback_no_self_reported_confidence, project_methodology_tools_marketplace_direction",
+ "evidence": [
+  "docs/FANOUT_CALLSITES_TIME_STATE_2026-11-16.md",
+  "src/orchestrator/method_graph.rs",
+  "retrieval_reach_report.json (zsei_data)",
+  "graph_coverage_report.json (zsei_data)"
+ ],
+ "payload": {
+  "action": "Create",
+  "name": "Related Knowledge Is Linked by Explicit Reference and Reached Through the Graph, Keywords Seed It",
+  "category_id": 0,
+  "description": "A methodology, law, tool or captured text that names another is linked to it by a reference edge at once, so a walk that reaches one reaches the other through the span-out. Keywords seed the first reach and remain the fallback; as edges exist, retrieval leans on them. The coverage and reach are measured, not assumed.",
+  "principles": [
+   {
+    "name": "A reference is a fact, so it is an edge",
+    "description": "When the text of one item names another by its full name, the link exists. It is present or absent; nothing is scored. Edges are only added, never changed or removed by the wiring.",
+    "priority": 5
+   },
+   {
+    "name": "Keywords seed, edges carry",
+    "description": "Before much is captured, keywords find the first containers; once two containers are linked, fan-out follows the relationships. Keyword search is not removed; it is the seed and the fallback.",
+    "priority": 5
+   },
+   {
+    "name": "Measure the graph against keywords",
+    "description": "Coverage (how many containers have edges) and reach (what an edge finds that keyword search from the same item misses, and what each costs) are reported by the meta loop, so the shift to the graph is shown, not assumed.",
+    "priority": 4
+   }
+  ],
+  "heuristics": [
+   {
+    "condition": "a new methodology, law text or tool is created",
+    "action": "link it at creation or in the next meta-loop pass from what its own text names; never wait for a keyword hit to find its neighbours"
+   },
+   {
+    "condition": "a captured law text exists for a jurisdiction scope",
+    "action": "link the scope's rule set to that text graph so the text is reachable from the scope"
+   },
+   {
+    "condition": "confetti is caught",
+    "action": "queue every caught row for the meta loop's review; never drop it and never pick one candidate"
+   }
+  ],
+  "decision_rules": [
+   {
+    "name": "Link by full-name reference",
+    "condition": "an item's text names another item by its full name",
+    "outcome": "add a References edge to it and a ReferencedBy edge back, once; keep every existing edge as it is",
+    "requires": []
+   },
+   {
+    "name": "Reach through edges first",
+    "condition": "retrieval or span-out has a seed container",
+    "outcome": "follow its relationship edges before widening by keywords; keywords remain the fallback when no edge exists",
+    "requires": []
+   },
+   {
+    "name": "Report coverage and reach",
+    "condition": "the meta loop runs a pass",
+    "outcome": "write the graph coverage report (containers with relationships or child nodes versus keyword-only) and the retrieval reach report (what edges reach that keywords miss, and the time of each path); no model call",
+    "requires": []
+   },
+   {
+    "name": "Judge what the graph adds",
+    "condition": "a related item is reached by an edge",
+    "outcome": "it passes the same relevance filter as any candidate; the graph widens the candidates, it does not decide relevance",
+    "requires": []
+   }
+  ],
+  "keywords": [
+   "graph",
+   "relationships",
+   "fan-out",
+   "span-out",
+   "references",
+   "keyword search",
+   "coverage"
+  ],
+  "topics": [
+   "graph retrieval",
+   "fan-out",
+   "meta loop"
+  ]
+ },
+ "final": {
+  "version": "v1",
+  "decision": "keep"
+ }
+}
