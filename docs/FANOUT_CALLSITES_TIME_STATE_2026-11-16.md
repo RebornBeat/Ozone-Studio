@@ -32,3 +32,6 @@ Operator asks this answers: "capture the full state of call sites vs statics and
 
 ## 5. Call graph views (what the operator asked to see)
 The host materialises the asset's graphs as graph containers at boot and serves `GET /callgraph/system`; the UI's CallGraphView has a tab per graph (walk, loops, routes renderers; any other key, including the new `pipelines`, uses the generic fallback) and a live overlay of what a walk ran. A standalone animated page of the same graphs was also published for viewing (see the session reply for its link).
+
+## 6. Viewer (added)
+`tools/call-graph/viewer_template.html` is the page template (placeholder `__DATA__` = the asset JSON); `docs/evidence/call-graphs/call_graphs_viewer_2026-11-16.html` is the rendered, self-contained page (open it in a browser: tabs per graph, Play / step, click any node). It was also published as a private page for the operator. Rebuild: replace `__DATA__` with `assets/call_graphs/system_call_graph.json` (minified, `</` escaped).

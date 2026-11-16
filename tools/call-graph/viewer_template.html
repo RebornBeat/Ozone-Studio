@@ -1,0 +1,181 @@
+<title>Ozone Call Graphs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: a calm instrument panel. Header, tab strip, transport controls, then the graph (scrolls on its own) beside a detail panel that narrates the active step. */
+:root{
+  --bg:#edf1f3; --surface:#ffffff; --ink:#14212b; --muted:#5a6a77; --line:#cdd7dd;
+  --stage:#2b5d8a; --fn:#66788a; --site:#0e8a7c; --vote:#7656a8; --accent:#d98400; --bad:#c0392b;
+  --font-display:"Space Grotesk",system-ui,sans-serif; --font-body:"Inter",system-ui,sans-serif; --font-mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d151b; --surface:#15212a; --ink:#e3ecf1; --muted:#90a3b1; --line:#2a3b47;
+  --stage:#6aa7dd; --fn:#8fa1ae; --site:#38c2b0; --vote:#b79bea; --accent:#ffb02e; --bad:#ff7a6b; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d151b; --surface:#15212a; --ink:#e3ecf1; --muted:#90a3b1; --line:#2a3b47;
+  --stage:#6aa7dd; --fn:#8fa1ae; --site:#38c2b0; --vote:#b79bea; --accent:#ffb02e; --bad:#ff7a6b; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:14px;line-height:1.45;
+  padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1{font-family:var(--font-display);font-weight:600;font-size:clamp(24px,4vw,34px);letter-spacing:-.01em;margin:0;text-wrap:balance}
+.sub{color:var(--muted);margin:2px 0 0;max-width:72ch}
+.stats{display:flex;flex-wrap:wrap;gap:6px 18px;font-family:var(--font-mono);font-size:12px;color:var(--muted)}
+.stats b{color:var(--ink);font-weight:500}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tab,.btn{font:inherit;font-weight:500;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+.tab[aria-selected="true"]{border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab small{color:var(--muted);font-family:var(--font-mono);font-size:11px;margin-left:6px}
+.btn:hover,.tab:hover{border-color:var(--muted)} .btn:focus-visible,.tab:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bar .grow{flex:1;min-width:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:11.5px;color:var(--muted)}
+.dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+select{font:inherit;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
+@media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.canvas{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:70vh}
+.side{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.side h2{font-family:var(--font-display);font-size:16px;margin:0;text-wrap:balance}
+.side .k{font-family:var(--font-mono);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.side ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.side li{font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere}
+.side li span{color:var(--muted)}
+.ok{color:var(--site)} .no{color:var(--bad)}
+svg text{font-family:var(--font-mono);font-size:11.5px;fill:var(--ink);pointer-events:none}
+.node rect{fill:var(--surface);stroke-width:1.4;rx:6}
+.node.stage rect{stroke:var(--stage)} .node.fn rect{stroke:var(--fn)} .node.call_site rect{stroke:var(--site)} .node.vote_site rect{stroke:var(--vote)}
+.node.loop rect,.node.pipeline rect,.node.route rect{stroke:var(--stage)} .node.pass rect{stroke:var(--fn)} .node.guardrail rect{stroke:var(--vote)}
+.node.unreg rect{stroke:var(--bad);stroke-dasharray:4 3}
+.node{cursor:pointer;transition:opacity .25s}
+.node.dim{opacity:.22} .node.on rect{fill:color-mix(in srgb,var(--accent) 16%,var(--surface));stroke:var(--accent);stroke-width:2.2}
+.node.cur rect{fill:color-mix(in srgb,var(--accent) 34%,var(--surface));stroke:var(--accent);stroke-width:2.6}
+.edge{fill:none;stroke:var(--line);stroke-width:1.3;transition:opacity .25s}
+.edge.dim{opacity:.12} .edge.on{stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4;animation:flow 1s linear infinite}
+.edge.seq{stroke:var(--stage)}
+@keyframes flow{to{stroke-dashoffset:-20}}
+@media (prefers-reduced-motion:reduce){.edge.on{animation:none;stroke-dasharray:none}.node,.edge{transition:none}}
+.note{color:var(--muted);font-size:12.5px;max-width:90ch}
+.note code{font-family:var(--font-mono);font-size:12px}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Ozone Call Graphs</h1>
+    <p class="sub">The system's own call graphs, read from the source and registries: the orchestration walk, the background loops and their passes, every pipeline's model calls, and the call routes with their guardrails. Press Play to walk each graph step by step.</p>
+  </header>
+  <div class="stats" id="stats"></div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="bar">
+    <button class="btn" id="play" type="button">Play</button>
+    <button class="btn" id="prev" type="button" aria-label="Previous step">&#8592;</button>
+    <button class="btn" id="next" type="button" aria-label="Next step">&#8594;</button>
+    <label class="chip" for="speed">Speed <select id="speed"><option value="2200">slow</option><option value="1300" selected>normal</option><option value="600">fast</option></select></label>
+    <span class="grow"></span>
+    <span class="chip"><i class="dot" style="background:var(--stage)"></i>stage / loop / pipeline / route</span>
+    <span class="chip"><i class="dot" style="background:var(--fn)"></i>function / pass</span>
+    <span class="chip"><i class="dot" style="background:var(--site)"></i>model call site</span>
+    <span class="chip"><i class="dot" style="background:var(--vote)"></i>vote site / guardrail</span>
+  </div>
+  <div class="main">
+    <div class="canvas" id="canvas"><svg id="svg" role="img" aria-label="Call graph"></svg></div>
+    <aside class="side" id="side"></aside>
+  </div>
+  <p class="note" id="note"></p>
+</div>
+<script id="graphdata" type="application/json">__DATA__</script>
+<script>
+(function(){
+  var DATA = JSON.parse(document.getElementById('graphdata').textContent);
+  var G = {}; DATA.graphs.forEach(function(g){ G[g.key]=g; });
+  var TITLES = {walk:'Walk', loops:'Loops and passes', pipelines:'Pipelines', routes:'Routes'};
+  var ORDER = ['walk','loops','pipelines','routes'].filter(function(k){return G[k];});
+  var cfg = {
+    walk:      {cols:[['stage'],['fn'],['call_site','vote_site']], track:'stage', seq:'order', skip:{order:1}},
+    loops:     {cols:[['loop'],['pass'],['call_site']], track:'loop', seq:'then', skip:{}},
+    pipelines: {cols:[['pipeline'],['call_site']], track:'pipeline', skip:{}},
+    routes:    {cols:[['route'],['guardrail']], track:'route', skip:{}}
+  };
+  var NS='http://www.w3.org/2000/svg', ROW=30, W=210, H=22, GAP=150, PADX=14, PADY=14;
+  var cur='walk', step=-1, timer=null, S=null;
+  var $=function(id){return document.getElementById(id);};
+  function el(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+
+  function allSites(){var n=0,reg=0;DATA.graphs.forEach(function(g){g.nodes.forEach(function(x){if(x.kind==='call_site'){n++;if(x.in_registry!==false)reg++;}});});return [n,reg];}
+  var as=allSites();
+  $('stats').innerHTML='<span><b>'+DATA.graphs.length+'</b> graphs</span><span><b>'+as[0]+'</b> model call sites</span><span><b class="'+(as[0]===as[1]?'ok':'no')+'">'+as[1]+'</b> with a registry row</span><span>generated from the source, no timestamps</span>';
+
+  function build(key){
+    var g=G[key], c=cfg[key], nodes={}, out={}, inn={};
+    g.nodes.forEach(function(n){nodes[n.id]=n;out[n.id]=[];inn[n.id]=[];});
+    g.edges.forEach(function(e){ if(nodes[e.from]&&nodes[e.to]){out[e.from].push(e);inn[e.to].push(e);} });
+    var cols=c.cols.map(function(kinds){return g.nodes.filter(function(n){return kinds.indexOf(n.kind)>=0;});});
+    // column 0 keeps its natural order (stages in walk order); later columns follow the mean row of what points at them
+    if(key==='walk'){ var first=g.nodes.filter(function(n){return n.kind==='stage';}); var nxt={}; g.edges.forEach(function(e){if(e.kind==='order')nxt[e.from]=e.to;}); var hasIn={}; g.edges.forEach(function(e){if(e.kind==='order')hasIn[e.to]=1;}); var start=first.filter(function(n){return !hasIn[n.id];})[0], seq=[]; for(var s=start;s;s=nodes[nxt[s.id]])seq.push(s); cols[0]=seq.concat(first.filter(function(n){return seq.indexOf(n)<0;})); }
+    var row={}; cols[0].forEach(function(n,i){row[n.id]=i;});
+    for(var ci=1;ci<cols.length;ci++){
+      cols[ci].forEach(function(n,i){var ps=inn[n.id].map(function(e){return row[e.from];}).filter(function(v){return v!==undefined;}); n._bar=ps.length?ps.reduce(function(a,b){return a+b;},0)/ps.length:1e6+i;});
+      cols[ci].sort(function(a,b){return a._bar-b._bar;});
+      cols[ci].forEach(function(n,i){row[n.id]=i;});
+    }
+    var pos={}, maxRows=0;
+    cols.forEach(function(col,ci){maxRows=Math.max(maxRows,col.length);col.forEach(function(n,i){pos[n.id]={x:PADX+ci*(W+GAP),y:PADY+i*ROW};});});
+    var track=(key==='walk')?cols[0]:cols[0];
+    return {g:g,c:c,nodes:nodes,out:out,inn:inn,cols:cols,pos:pos,track:track,w:PADX*2+cols.length*W+(cols.length-1)*GAP,h:PADY*2+maxRows*ROW};
+  }
+  function reach(from){ // what a track node touches: follow edges that are not pure sequence edges
+    var seen={}, edges={}, q=[from], skip=S.c.skip, seqk=S.c.seq;
+    seen[from]=1;
+    while(q.length){var id=q.shift();S.out[id].forEach(function(e){ if(skip[e.kind])return; if(e.kind===seqk){ if(id!==from&&S.nodes[id].kind!=='pass'&&S.nodes[id].kind!=='loop')return; } edges[e.from+'>'+e.to+':'+e.kind]=1; if(!seen[e.to]){seen[e.to]=1;q.push(e.to);} });}
+    return {nodes:seen,edges:edges};
+  }
+  function trunc(s,n){s=String(s);return s.length>n?s.slice(0,n-1)+'…':s;}
+  function draw(){
+    var svg=$('svg'); svg.innerHTML=''; svg.setAttribute('width',S.w); svg.setAttribute('height',S.h); svg.setAttribute('viewBox','0 0 '+S.w+' '+S.h);
+    var eg=el('g',{},svg), ng=el('g',{},svg); S.edgeEls=[]; S.nodeEls={};
+    S.g.edges.forEach(function(e){var a=S.pos[e.from],b=S.pos[e.to]; if(!a||!b)return; var sameCol=a.x===b.x; var x1=a.x+W,y1=a.y+H/2,x2=b.x,y2=b.y+H/2;
+      var d=sameCol?('M'+(a.x+W/2)+','+(a.y+H)+' L'+(b.x+W/2)+','+b.y):('M'+x1+','+y1+' C'+(x1+GAP/2)+','+y1+' '+(x2-GAP/2)+','+y2+' '+x2+','+y2);
+      var p=el('path',{d:d,'class':'edge'+((e.kind==='order'||e.kind==='then'||e.kind==='pass_order')?' seq':'')},eg); p._k=e.from+'>'+e.to+':'+e.kind; p._e=e; S.edgeEls.push(p);});
+    S.g.nodes.forEach(function(n){var p=S.pos[n.id]; if(!p)return; var unreg=(n.kind==='call_site'&&n.in_registry===false);
+      var gg=el('g',{'class':'node '+n.kind+(unreg?' unreg':''),transform:'translate('+p.x+','+p.y+')',tabindex:0,role:'button','aria-label':n.label},ng);
+      el('rect',{width:W,height:H},gg); var t=el('text',{x:8,y:15},gg); t.textContent=trunc(n.label,31);
+      var ti=el('title',{},gg); ti.textContent=n.label+(n.file?'  ('+n.file+(n.line?':'+n.line:'')+')':'');
+      gg.addEventListener('click',function(){select(n.id);}); gg.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();select(n.id);}});
+      S.nodeEls[n.id]=gg;});
+  }
+  function paint(id,reachSet){
+    var on=reachSet?reachSet.nodes:null, eon=reachSet?reachSet.edges:null;
+    Object.keys(S.nodeEls).forEach(function(k){var e=S.nodeEls[k].classList; e.remove('on','cur','dim'); if(on){ if(k===id)e.add('cur'); else if(on[k])e.add('on'); else e.add('dim'); }});
+    S.edgeEls.forEach(function(p){p.classList.remove('on','dim'); if(eon){ if(eon[p._k])p.classList.add('on'); else p.classList.add('dim'); }});
+  }
+  function select(id){ var r=reach(id); paint(id,r); detail(id,r); var n=S.nodeEls[id]; var cv=$('canvas'),p=S.pos[id]; if(p){ var top=p.y-cv.clientHeight/3; if(top<0)top=0; cv.scrollTo({top:top,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}); } }
+  function detail(id,r){
+    var n=S.nodes[id], sites=Object.keys(r.nodes).filter(function(k){return k!==id&&(S.nodes[k].kind==='call_site'||S.nodes[k].kind==='vote_site');}).map(function(k){return S.nodes[k];});
+    var fns=Object.keys(r.nodes).filter(function(k){return k!==id&&(S.nodes[k].kind==='fn'||S.nodes[k].kind==='pass'||S.nodes[k].kind==='guardrail');}).map(function(k){return S.nodes[k];});
+    var h='<div class="k">'+n.kind.replace('_',' ')+'</div><h2>'+esc(n.label)+'</h2>';
+    if(n.file)h+='<div class="chip">'+esc(n.file)+(n.line?':'+n.line:'')+'</div>';
+    if(n.detail)h+='<div>'+esc(n.detail)+'</div>';
+    if(n.kind==='pass')h+='<div class="chip">'+(n.model_call?'makes a model call':'deterministic: no model call')+'</div>';
+    if(n.kind==='call_site')h+='<div class="chip '+(n.in_registry===false?'no':'ok')+'">'+(n.in_registry===false?'no registry row':'has a registry row')+'</div>';
+    if(fns.length){h+='<div class="k">touches</div><ul>'+fns.map(function(f){return '<li>'+esc(f.label)+'</li>';}).join('')+'</ul>';}
+    if(sites.length){h+='<div class="k">model calls reached ('+sites.length+')</div><ul>'+sites.map(function(f){return '<li>'+esc(f.label)+' <span>'+esc((f.file||'').split('/').slice(-1)[0])+(f.line?':'+f.line:'')+'</span></li>';}).join('')+'</ul>';}
+    else if(n.kind==='stage'||n.kind==='loop'||n.kind==='pipeline'||n.kind==='route')h+='<div class="chip">no model call is reached from here</div>';
+    $('side').innerHTML=h;
+  }
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function show(key){ stop(); cur=key; step=-1; S=build(key); draw(); paint(null,null);
+    $('tabs').querySelectorAll('.tab').forEach(function(b){b.setAttribute('aria-selected',b.dataset.k===key?'true':'false');});
+    var g=G[key]; $('note').innerHTML='<b>'+esc(g.title)+'.</b> '+g.nodes.length+' nodes, '+g.edges.length+' edges. '+(DATA.notes||[]).map(esc).join(' ')+' Regenerate: <code>node tools/call-graph/extract_system_call_graph.mjs</code>.';
+    $('side').innerHTML='<div class="k">'+esc(TITLES[key])+'</div><h2>Choose a step</h2><div>Press Play, use the arrows, or select any node to see what it reaches.</div>';
+  }
+  function go(i){ var n=S.track.length; if(!n)return; step=((i%n)+n)%n; select(S.track[step].id); }
+  function stop(){ if(timer){clearInterval(timer);timer=null;} $('play').textContent='Play'; }
+  function start(){ if(timer)return; $('play').textContent='Pause'; go(step+1); timer=setInterval(function(){go(step+1);},Number($('speed').value)); }
+  $('play').addEventListener('click',function(){ timer?stop():start(); });
+  $('next').addEventListener('click',function(){ stop(); go(step+1); });
+  $('prev').addEventListener('click',function(){ stop(); go(step<=0?S.track.length-1:step-1); });
+  $('speed').addEventListener('change',function(){ if(timer){stop();start();} });
+  ORDER.forEach(function(k){ var b=document.createElement('button'); b.type='button'; b.className='tab'; b.dataset.k=k; b.setAttribute('role','tab'); var sites=G[k].nodes.filter(function(n){return n.kind==='call_site';}).length; b.innerHTML=esc(TITLES[k])+'<small>'+G[k].nodes.length+(sites?' · '+sites+' calls':'')+'</small>'; b.addEventListener('click',function(){show(k);}); $('tabs').appendChild(b); });
+  show(ORDER[0]);
+})();
+</script>
