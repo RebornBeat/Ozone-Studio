@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "ce1f1018c362a3491d71343f8d4d2871ad14e0289d81d141e04577c35e5924e0",
+  "inputs_sha256": "022041f6ee20ffed14e1dc534fee76b36f0dffadf6d88ac2d14b9ed9473d98b6",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
     "31 function name(s) are defined more than once and take no part in reachability.",
@@ -900,7 +900,7 @@
           "kind": "call_site",
           "label": "i_loop_reflection",
           "file": "src/orchestrator/i_loop.rs",
-          "line": 373,
+          "line": 374,
           "in_registry": true
         },
         {
@@ -936,7 +936,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1170,
+          "line": 1214,
           "in_registry": true
         },
         {
@@ -944,7 +944,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 868,
+          "line": 912,
           "in_registry": true
         },
         {
@@ -952,7 +952,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 730,
+          "line": 774,
           "in_registry": true
         },
         {
@@ -960,7 +960,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 504,
+          "line": 507,
           "in_registry": true
         },
         {
@@ -968,7 +968,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 335,
+          "line": 338,
           "in_registry": true
         },
         {
@@ -976,7 +976,7 @@
           "kind": "pass",
           "label": "sufficiency review of queued requests",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 80,
+          "line": 81,
           "model_call": true
         },
         {
@@ -984,7 +984,15 @@
           "kind": "pass",
           "label": "methodology quality audit",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 85,
+          "line": 86,
+          "model_call": false
+        },
+        {
+          "id": "pass:report_graph_coverage_once",
+          "kind": "pass",
+          "label": "graph coverage report (relationships vs keyword-only)",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 88,
           "model_call": false
         },
         {
@@ -992,7 +1000,7 @@
           "kind": "pass",
           "label": "refinement report",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 87,
+          "line": 90,
           "model_call": false
         },
         {
@@ -1000,7 +1008,7 @@
           "kind": "pass",
           "label": "legal knowledge review queue",
           "file": "src/orchestrator/jurisdiction/legal_review.rs",
-          "line": 90,
+          "line": 93,
           "model_call": false
         },
         {
@@ -1008,7 +1016,7 @@
           "kind": "pass",
           "label": "refinement action",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 95,
+          "line": 98,
           "model_call": true
         },
         {
@@ -1016,7 +1024,7 @@
           "kind": "pass",
           "label": "gap review and drafting",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 96,
+          "line": 99,
           "model_call": true
         }
       ],
@@ -1083,6 +1091,11 @@
         },
         {
           "from": "pass:audit_methodology_quality_once",
+          "to": "pass:report_graph_coverage_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:report_graph_coverage_once",
           "to": "pass:summarize_refinement_candidates",
           "kind": "then"
         },
