@@ -3493,6 +3493,23 @@ Return ONLY valid JSON with a single one-word answer:
         captured_any
     }
 
+    /// The id of a methodology whose NAME equals `name` (case-insensitive, trimmed), if any. Retired methodologies are skipped.
+    pub(crate) async fn methodology_id_by_name(&self, name: &str) -> Option<u64> {
+        let want = name.trim().to_lowercase();
+        if want.is_empty() {
+            return None;
+        }
+        let ids = self.store.list_ids(Some("Methodology")).await.ok()?;
+        for id in ids {
+            let Ok(Some(c)) = self.store.get_container(id).await else { continue };
+            let n = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()).unwrap_or("").trim().to_lowercase();
+            if n == want && !n.starts_with("[retired]") {
+                return Some(id);
+            }
+        }
+        None
+    }
+
     async fn enrich_with_zsei_knowledge(
         &self,
         state: &mut OrchestrationState,
@@ -4129,11 +4146,19 @@ Return ONLY valid JSON with a single one-word answer:
 
         for domain in &required_domains {
             // Search ZSEI for existing methodology matching this domain
-            let existing = self
+            let mut existing = self
                 .store
                 .search_by_keywords(&[domain.clone()], Some("Methodology"))
                 .await
                 .unwrap_or_default();
+            // EXACT NAME (2026-11-16): a domain name is rarely one of a methodology's KEYWORDS, so the keyword search above never found the
+            // methodology this very step synthesized for that domain on an earlier walk, and every walk created another copy (six
+            // "Version Control and History"). A methodology that already carries the domain's name is the existing one.
+            if existing.is_empty() {
+                if let Some(id) = self.methodology_id_by_name(domain).await {
+                    existing.push(id);
+                }
+            }
 
             if let Some(&existing_id) = existing.first() {
                 if !state.methodologies.contains(&existing_id) {

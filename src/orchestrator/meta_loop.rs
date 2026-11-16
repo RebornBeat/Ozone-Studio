@@ -92,6 +92,8 @@ pub async fn run_methodology_meta_loop(
                     let _ = crate::orchestrator::method_graph::repair_same_name_reference_edges_once(&store).await;
                     let rep = crate::orchestrator::method_graph::wire_methodology_references_once(&store).await;
                     stats.notes.push(format!("methodology graph: {} reference(s) found, {} edge(s) added", rep.references_found, rep.edges_added));
+                    let _ = crate::orchestrator::method_graph::wire_duplicate_and_category_edges_once(&store).await;
+                    let _ = crate::orchestrator::method_graph::refresh_adjacency_once(&store).await;
                     let _ = crate::orchestrator::method_graph::wire_legal_text_links_once(&store).await;
                     crate::orchestrator::method_graph::report_retrieval_reach_once(&store).await;
                     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

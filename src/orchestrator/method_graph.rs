@@ -195,6 +195,120 @@ pub async fn repair_same_name_reference_edges_once(store: &Arc<dyn StoreAccess>)
     removed_total
 }
 
+// ── adjacency index + graph reach for the Stage 3 gather ────────────────────────────────────────────────────────────────────────────────────
+
+/// In-memory edge index over the methodologies: id -> (neighbour id, relation type). Rebuilt each meta pass (and on demand when empty); a lookup is
+/// ~0.3 µs against ~93 µs to read the stored container and ~10 ms for a keyword search (retrieval_reach_report.json).
+static ADJACENCY: std::sync::LazyLock<std::sync::RwLock<BTreeMap<u64, Vec<(u64, String)>>>> = std::sync::LazyLock::new(|| std::sync::RwLock::new(BTreeMap::new()));
+
+/// Rebuild the index from the store. Only `References` / `ReferencedBy` edges between methodologies are expansion edges.
+pub async fn refresh_adjacency_once(store: &Arc<dyn StoreAccess>) -> usize {
+    let Ok(ids) = store.list_ids(Some("Methodology")).await else { return 0 };
+    let set: BTreeSet<u64> = ids.iter().copied().collect();
+    let mut map: BTreeMap<u64, Vec<(u64, String)>> = BTreeMap::new();
+    for id in &ids {
+        let Ok(Some(c)) = store.get_container(*id).await else { continue };
+        let edges: Vec<(u64, String)> = c
+            .pointer("/local_state/context/relationships")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter(|r| matches!(r["relation_type"].as_str(), Some("References") | Some("ReferencedBy")))
+                    .filter_map(|r| Some((r["target_id"].as_u64()?, r["relation_type"].as_str()?.to_string())))
+                    .filter(|(t, _)| set.contains(t))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !edges.is_empty() {
+            map.insert(*id, edges);
+        }
+    }
+    let n = map.len();
+    if let Ok(mut w) = ADJACENCY.write() {
+        *w = map;
+    }
+    n
+}
+
+/// Methodologies the seeds reach through reference edges that are not seeds themselves: (added id, the seed it came from, edge type). The
+/// graph WIDENS the candidates; the relevance filter that follows judges the union exactly as it judges keyword hits.
+pub fn expand_by_edges(seeds: &[u64]) -> Vec<(u64, u64, String)> {
+    let seen: BTreeSet<u64> = seeds.iter().copied().collect();
+    let mut out: Vec<(u64, u64, String)> = Vec::new();
+    let mut added: BTreeSet<u64> = BTreeSet::new();
+    if let Ok(r) = ADJACENCY.read() {
+        for seed in seeds {
+            for (t, kind) in r.get(seed).into_iter().flatten() {
+                if !seen.contains(t) && added.insert(*t) {
+                    out.push((*t, *seed, kind.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `SimilarTo` between methodologies that carry the same name (auto-synthesized duplicates) and `PartOf` / `Contains` between a methodology and the
+/// Category whose name equals one of its topics. Additive, idempotent. Duplicate and category edges are structure for dedupe, refinement and later
+/// retrieval; they are not used to widen the Stage 3 candidates (a category would pull in everything that shares a topic).
+pub async fn wire_duplicate_and_category_edges_once(store: &Arc<dyn StoreAccess>) -> usize {
+    if !enabled() {
+        return 0;
+    }
+    let Ok(ids) = store.list_ids(Some("Methodology")).await else { return 0 };
+    let mut by_name: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut topics_of: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+    for id in &ids {
+        let Ok(Some(c)) = store.get_container(*id).await else { continue };
+        if let Some(n) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
+            by_name.entry(n.trim().to_lowercase()).or_default().push(*id);
+        }
+        let t: Vec<String> = c.pointer("/local_state/context/topics").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        topics_of.insert(*id, t.into_iter().map(|x| x.trim().to_lowercase()).collect());
+    }
+    let mut wanted: BTreeMap<u64, Vec<(String, u64)>> = BTreeMap::new();
+    for (_n, group) in by_name.iter().filter(|(_, g)| g.len() > 1) {
+        for a in group {
+            for b in group.iter().filter(|b| *b != a) {
+                wanted.entry(*a).or_default().push(("SimilarTo".into(), *b));
+            }
+        }
+    }
+    if let Ok(cats) = store.list_ids(Some("Category")).await {
+        let mut cat_by_name: BTreeMap<String, u64> = BTreeMap::new();
+        for cid in cats {
+            if let Ok(Some(c)) = store.get_container(cid).await {
+                if let Some(n) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
+                    cat_by_name.entry(n.trim().to_lowercase()).or_insert(cid);
+                }
+            }
+        }
+        for (id, topics) in &topics_of {
+            for t in topics {
+                if let Some(cid) = cat_by_name.get(t) {
+                    wanted.entry(*id).or_default().push(("PartOf".into(), *cid));
+                    wanted.entry(*cid).or_default().push(("Contains".into(), *id));
+                }
+            }
+        }
+    }
+    let mut added = 0usize;
+    for (id, edges) in wanted {
+        let Ok(Some(c)) = store.get_container(id).await else { continue };
+        let have = existing_targets(&c);
+        let mut seen: BTreeSet<(u64, String)> = BTreeSet::new();
+        let new: Vec<Value> = edges.iter().filter(|(k, t)| !have.contains(&(*t, k.clone())) && seen.insert((*t, k.clone()))).map(|(k, t)| relation(*t, k, "TextAnalysis")).collect();
+        let n = new.len();
+        if add_edges(store, id, &c, new).await.is_ok() {
+            added += n;
+        }
+    }
+    if added > 0 {
+        tracing::info!(added, "methodology graph: duplicate (SimilarTo) and category (PartOf/Contains) edges wired");
+    }
+    added
+}
+
 /// Link each scope's `JurisdictionRuleSet` to the text graph a legal-review record says it captured. Idempotent.
 pub async fn wire_legal_text_links_once(store: &Arc<dyn StoreAccess>) -> usize {
     if !enabled() {
@@ -334,6 +448,22 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
 pub fn review_confetti_catches_once(data_dir: &str) -> usize {
     let dir = std::path::Path::new(data_dir);
     let Ok(text) = std::fs::read_to_string(dir.join("model_calls").join("confetti_catch.jsonl")) else { return 0 };
+    // the report the meta loop reads first: where confetti happens (a site that keeps producing it is a missing judgment there), per site
+    {
+        let mut by_site: BTreeMap<String, (u64, String, String)> = BTreeMap::new();
+        for l in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+            let site = v["site"].as_str().unwrap_or("?").to_string();
+            let ts = v["ts"].as_str().unwrap_or("").to_string();
+            let e = by_site.entry(site).or_insert((0, ts.clone(), ts.clone()));
+            e.0 += 1;
+            if ts < e.1 { e.1 = ts.clone(); }
+            if ts > e.2 { e.2 = ts; }
+        }
+        let rep = json!({ "by_site": by_site.iter().map(|(k, (n, first, last))| json!({ "site": k, "caught": n, "first": first, "last": last })).collect::<Vec<_>>(),
+            "note": "confetti = more than one parseable JSON candidate in one model answer; every row is kept whole in model_calls/confetti_catch.jsonl and queued in confetti_review_queue.jsonl" });
+        crate::durable_write::replace(dir.join("confetti_report.json"), serde_json::to_string_pretty(&rep).unwrap_or_default().into_bytes());
+    }
     let cursor_path = dir.join("confetti_review_cursor.json");
     let seen: usize = std::fs::read_to_string(&cursor_path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["rows_queued"].as_u64()).unwrap_or(0) as usize;
     let rows: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -376,6 +506,22 @@ mod tests {
     fn a_full_methodology_name_in_a_rule_is_a_reference() {
         let text = "IF data on the EU is changed THEN save before-copies; for a change to live data follow 'Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back'";
         assert_eq!(find_references(&names(), 1, text), vec![2]);
+    }
+
+    #[test]
+    fn expansion_adds_only_non_seed_neighbours_once() {
+        {
+            let mut w = ADJACENCY.write().unwrap();
+            w.clear();
+            w.insert(1, vec![(2, "References".to_string()), (3, "References".to_string())]);
+            w.insert(4, vec![(2, "ReferencedBy".to_string()), (1, "References".to_string())]);
+        }
+        let got = expand_by_edges(&[1, 4]);
+        let ids: Vec<u64> = got.iter().map(|g| g.0).collect();
+        assert_eq!(ids, vec![2, 3], "2 once (reached from two seeds), 3 once; seeds 1 and 4 are never 'added'");
+        assert_eq!(got[0].1, 1, "provenance names the seed that reached it first");
+        ADJACENCY.write().unwrap().clear();
+        assert!(expand_by_edges(&[1]).is_empty(), "an empty index adds nothing");
     }
 
     #[test]

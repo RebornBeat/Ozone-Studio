@@ -288,31 +288,37 @@ pub async fn run_amt_reexpansion_loop(
         "AMT re-expansion loop starting"
     );
 
+    let mut previous_pass_end: u64 = 0; // unix seconds; 0 = first pass since the host started
     loop {
         // Event-driven with interval fallback: a graph-ripple candidate
         // wakes the loop instantly; the interval guarantees periodic review
         // even when nothing rippled.
         let interval = tokio::time::sleep(std::time::Duration::from_secs(config.interval_secs));
+        let mut trigger = "Interval";
         tokio::select! {
             _ = interval => {},
             _ = wake().notified() => {
+                trigger = "GraphRipple";
                 tracing::info!("AMT re-expansion loop: woken by graph ripple");
             }
         }
 
         tracing::info!("AMT re-expansion loop: starting review pass");
-        if let Err(e) = review_amt_candidates_once(
+        // TICK (2026-11-16): the prompts of this pass say what woke it and how long since the previous pass ended (run_spans::now_line).
+        let tick = crate::orchestrator::run_spans::TickInfo { loop_name: "amt_loop", trigger: trigger.to_string(), previous_pass_end_secs: previous_pass_end };
+        if let Err(e) = crate::orchestrator::run_spans::with_tick(tick, review_amt_candidates_once(
             &executor,
             &store,
             &available_models,
             &meta_fallback,
             &tasks,
-        )
+        ))
         .await
         {
             tracing::warn!(error = %e, "AMT re-expansion loop review pass failed");
         }
         tracing::info!("AMT re-expansion loop: review pass complete");
+        previous_pass_end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     }
 }
 

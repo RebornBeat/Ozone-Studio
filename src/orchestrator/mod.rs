@@ -2652,6 +2652,25 @@ impl PromptOrchestrator {
                 }
             }
         }
+        // GRAPH REACH (2026-11-16; operator: keyword search ON TOP of graph reach): methodologies that the gathered ones cite, or are cited by, join the
+        // candidates through relationship edges (in-memory index, ~0.3 µs a lookup) — provenance recorded per candidate. The relevance filter below
+        // judges the union exactly as it judges keyword hits, so the graph widens the candidates and never decides relevance. An empty index
+        // (no edges yet) adds nothing.
+        let keyword_gathered: usize = state.methodologies.len();
+        let edge_added: Vec<(u64, u64, String)> = {
+            if crate::orchestrator::method_graph::enabled() {
+                crate::orchestrator::method_graph::expand_by_edges(&state.methodologies)
+            } else {
+                Vec::new()
+            }
+        };
+        for (id, via, kind) in &edge_added {
+            state.methodologies.push(*id);
+            crate::keyword_program::record_event("gathered", *id, &state.keywords, serde_json::json!({"via": format!("edge:{kind} from {via}")}));
+        }
+        if !edge_added.is_empty() {
+            tracing::info!(stage = 3, keyword = keyword_gathered, edge_added = edge_added.len(), "methodology gather: graph reach added candidates (provenance recorded)");
+        }
         // METHODOLOGY RELEVANCE FILTER (E13, 2026-11-07; operator: "tighten our conditions"). Keyword overlap alone gathers anything that
         // shares a word with the request. Each gathered methodology is judged once: "does this methodology clearly NOT apply to this
         // request?" — DROPPING is the assured action, so it needs `configured_strength()` consecutive YES (the first NO keeps it and
@@ -2712,6 +2731,25 @@ impl PromptOrchestrator {
                 tracing::info!(stage = 3, kept = keep.len(), dropped = dropped.len(), "methodology relevance filter: dropped clearly-irrelevant methodologies (strength-N)");
                 state.methodologies = keep;
             }
+        }
+        // A/B EVIDENCE (2026-11-16): per walk, how many candidates keyword search gathered, how many the graph added, and how many of each survived
+        // the relevance filter — the numbers "graph reach is more accurate" has to be judged on (retrieval_ab.jsonl, append-only).
+        {
+            let kept_total = state.methodologies.len();
+            let kept_edge = edge_added.iter().filter(|(id, _, _)| state.methodologies.contains(id)).count();
+            let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+            crate::durable_write::append_json(
+                std::path::Path::new(&data_dir).join("retrieval_ab.jsonl"),
+                &serde_json::json!({
+                    "ts_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+                    "trace_id": state.trace_id,
+                    "keyword_gathered": keyword_gathered,
+                    "edge_added": edge_added.len(),
+                    "kept_after_filter": kept_total,
+                    "edge_added_and_kept": kept_edge,
+                    "floor_used": state.floor_used,
+                }),
+            );
         }
         if state.methodologies.is_empty() {
             // RUNTIME CREATION POINT (operator, 2026-10-01: methodologies have
@@ -3685,6 +3723,28 @@ impl PromptOrchestrator {
         if input.get("model_override_config").map(|v| v.is_null()).unwrap_or(true) {
             if let Some(mc) = decision_review::call_site_model(call_site) {
                 input["model_override_config"] = mc;
+            }
+        }
+        // TIME (operator 2026-11-16): every host call site of a walk knows today's UTC DATE (date-level on purpose: stored answers and cached judgments
+        // are keyed on prompt content, so a clock minute would defeat reuse and break resumed walks). Added once, here, to the system prompt.
+        {
+            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let line = format!("Today's date (UTC): {today}.");
+            let sys = input.get("system_prompt").and_then(|v| v.as_str()).unwrap_or("");
+            if !sys.contains("Today's date (UTC)") {
+                input["system_prompt"] = serde_json::Value::String(if sys.is_empty() { line } else { format!("{sys} {line}") });
+            }
+        }
+        // PER-WALK MODEL, explicit (2026-11-16): the walk's own model (e.g. the agent as a subscription-class MCP model) is carried on the request,
+        // so a labelled call does not depend on the trace task-local, which a spawned task loses (found live: blueprint_assignment ran
+        // openrouter/free in a walk submitted with model=claude-code, then fell to the 4K local model).
+        if input.get("model_override_config").map(|v| v.is_null()).unwrap_or(true) {
+            if let Some(mc) = state.request.model_config.as_ref() {
+                if mc.api_endpoint.is_some() || mc.model_type.is_some() {
+                    if let Ok(v) = serde_json::to_value(mc) {
+                        input["model_override_config"] = v;
+                    }
+                }
             }
         }
         // Token-aware derivation (see derive_output_budget): callers mark
