@@ -862,7 +862,8 @@ pub async fn run_assistant_loop(
         let ctx = crate::trace::TraceCtx::new_root("loop-pass");
         let _own_pass = crate::orchestrator::ripple_class::pass_guard(&ctx.trace_id);
         let mut stats = PassStats::default();
-        let persisted = crate::trace::with_trace(
+        let tick = run_spans::TickInfo { loop_name: "assistant", trigger: format!("{:?}", trigger), previous_pass_end_secs: gate.last_pass_end_secs() };
+        let persisted = run_spans::with_tick(tick, crate::trace::with_trace(
             ctx.clone(),
             run_one_check_up(
                 &executor,
@@ -873,7 +874,7 @@ pub async fn run_assistant_loop(
                 &mut last_fire,
                 &mut stats,
             ),
-        )
+        ))
         .await;
         if let Some(id) = persisted {
             stats.notes.push(format!("insight container {}", id));

@@ -237,6 +237,10 @@ impl LoopGate {
         self.last_wake.store(now_secs(), Ordering::SeqCst);
         self.notify.notify_one();
     }
+    /// Unix seconds when the previous pass ended (0 = none since the host started).
+    pub fn last_pass_end_secs(&self) -> u64 {
+        self.last_pass_end.load(Ordering::SeqCst)
+    }
     /// Call when a pass finishes — starts the minimum-gap clock.
     pub fn pass_finished(&self) {
         self.passes.fetch_add(1, Ordering::SeqCst);

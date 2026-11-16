@@ -73,7 +73,8 @@ pub async fn run_methodology_meta_loop(
         let ctx = crate::trace::TraceCtx::new_root("loop-pass");
         let _own_pass = crate::orchestrator::ripple_class::pass_guard(&ctx.trace_id);
         let mut stats = PassStats::default();
-        let outcome = crate::trace::with_trace(
+        let tick = run_spans::TickInfo { loop_name: "meta_loop", trigger: format!("{:?}", trigger), previous_pass_end_secs: gate.last_pass_end_secs() };
+        let outcome = run_spans::with_tick(tick, crate::trace::with_trace(
             ctx.clone(),
             crate::keyword_program::with_origin(crate::keyword_program::Origin::actor("meta-loop"), async {
                 // 1) SUFFICIENCY REVIEW of queued requests → raises "new"/"modify" gaps; 2) act on every open gap.
@@ -83,6 +84,8 @@ pub async fn run_methodology_meta_loop(
                 }
                 // 1b) QUALITY AUDIT (E18): thin methodologies raise `modify` gaps that the drafting pass below acts on.
                 audit_methodology_quality_once(&store, &mut stats).await;
+                // 1b') GRAPH COVERAGE (deterministic): relationships / child nodes vs keyword-only reach, per knowledge container type
+                report_graph_coverage_once(&store).await;
                 // 1c) REFINEMENT REPORT (E26, deterministic): aggregates what the rule gate recorded — no model call, nothing changed
                 summarize_refinement_candidates();
                 // 1c') LEGAL KNOWLEDGE REVIEW (deterministic, no model call): which of the instance's laws / U.N. sources / requirements need a
@@ -98,7 +101,7 @@ pub async fn run_methodology_meta_loop(
                 //  to run here and starved this pass for hours: no pass completed after 07:23 UTC on 2026-11-08.)
                 gaps_result
             }),
-        )
+        ))
         .await;
         if let Err(e) = outcome {
             tracing::warn!(error = %e, "Methodology meta-loop review pass failed");
@@ -552,6 +555,47 @@ pub(crate) fn record_uncovered_rules(rule_refs: &[String], request_terms: &[Stri
     })
     .to_string();
     crate::durable_write::append(path, line);
+}
+
+/// GRAPH COVERAGE REPORT (operator 2026-11-16: "should we be focusing so much on keywords where we should be focusing more on graphed data … fan out
+/// relationships"). Deterministic, no model call, read-only: for each knowledge container type, how many containers have at least one
+/// relationship, how many have child nodes, and how many are reachable only by keywords. Fan-out needs edges; a methodology with no relationship
+/// and no child is found only by keyword search. The report is the evidence the graphing work (methodology bodies as nodes, relationships between
+/// methodologies, legal laws as linked text graphs) is measured against. Rewritten whole each pass (`graph_coverage_report.json`).
+async fn report_graph_coverage_once(store: &Arc<dyn StoreAccess>) {
+    let mut by_type = serde_json::Map::new();
+    for ty in ["Methodology", "Blueprint", "JurisdictionRuleSet", "Category", "Pipeline"] {
+        let Ok(ids) = store.list_ids(Some(ty)).await else { continue };
+        let (mut total, mut with_rel, mut rel_entries, mut with_children, mut keyword_only) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        for id in ids {
+            let Ok(Some(c)) = store.get_container(id).await else { continue };
+            total += 1;
+            let rels = c.pointer("/local_state/context/relationships").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0) as u64;
+            let kids = c.pointer("/global_state/child_ids").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            let kws = c.pointer("/local_state/context/keywords").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            rel_entries += rels;
+            if rels > 0 {
+                with_rel += 1;
+            }
+            if kids > 0 {
+                with_children += 1;
+            }
+            if rels == 0 && kids == 0 && kws > 0 {
+                keyword_only += 1;
+            }
+        }
+        by_type.insert(ty.to_string(), serde_json::json!({
+            "containers": total, "with_relationships": with_rel, "relationship_entries": rel_entries,
+            "with_child_nodes": with_children, "reachable_only_by_keywords": keyword_only,
+        }));
+    }
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let report = serde_json::json!({
+        "generated_at_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "by_type": by_type,
+        "note": "evidence only. relationships = entries in context.relationships; child nodes = global_state.child_ids; keyword-only = neither, but keywords present",
+    });
+    crate::durable_write::replace(format!("{}/graph_coverage_report.json", data_dir), serde_json::to_string_pretty(&report).unwrap_or_default().into_bytes());
 }
 
 /// METHODOLOGY QUALITY AUDIT (E18, 2026-11-07). Deterministic, no model call: a methodology with fewer than 3 usable keywords (after

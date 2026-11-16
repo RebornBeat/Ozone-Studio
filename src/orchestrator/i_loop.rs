@@ -99,13 +99,14 @@ pub async fn run_i_loop(
         let ctx = crate::trace::TraceCtx::new_root("loop-pass");
         let _own_pass = crate::orchestrator::ripple_class::pass_guard(&ctx.trace_id);
         let mut stats = PassStats::default();
-        let outcome = crate::trace::with_trace(
+        let tick = run_spans::TickInfo { loop_name: "i_loop", trigger: format!("{:?}", trigger), previous_pass_end_secs: gate.last_pass_end_secs() };
+        let outcome = run_spans::with_tick(tick, crate::trace::with_trace(
             ctx.clone(),
             crate::keyword_program::with_origin(
                 crate::keyword_program::Origin::actor("i-loop"),
                 run_one_reflection(&executor, &store, &available_models, &meta_fallback, &mut stats),
             ),
-        )
+        ))
         .await;
         if let Err(e) = outcome {
             tracing::warn!(error = %e, "I-Loop reflection pass failed");

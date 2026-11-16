@@ -135,6 +135,11 @@ const voteFns = new Map(); // fn name -> {file,line}
 const SITE_RES = [
   { kind: "model_call", re: /metered_execute_resilient(?:_raw)?\s*\(\s*[^;"]*?,\s*"([A-Za-z0-9_:.\-]+)"\s*\)/g },
   { kind: "loop_call", re: /capture_loop_model_call(?:_with)?\s*\(\s*"([A-Za-z0-9_:.\-]+)"/g },
+  // the AMT branch-discovery wrapper takes the call-site label as a string argument followed by the stage label (found 2026-11-16: the ledger
+  // showed amt_branch_graph_native / amt_branch_generation, which the two patterns above cannot see)
+  { kind: "model_call", re: /methodology_branch_discovery_parallel\s*\([^;]*?"([a-z][a-z0-9_]+)"\s*,\s*"[^"]*"\s*,/g },
+  // a site that is only NAMED in its failure log (`site = "amt_intent_extraction"`): its call goes through the fallback-chain walker
+  { kind: "named_site", re: /\bsite\s*=\s*"([a-z][a-z0-9_]+)"/g },
 ];
 for (const pf of parsed) {
   const text = pf.lines.join("\n");
@@ -265,6 +270,11 @@ for (const s of [...sites.values()].filter((x) => x.kind === "model_call").sort(
   if (!nodeIds.has(sid)) addNode(nodesWalk, { id: sid, kind: "call_site", label: s.label, file: s.file, line: s.line, in_registry: inRegistry(s.label), attached: false, fn: s.fn });
 }
 
+for (const s of [...sites.values()].filter((x) => x.kind === "named_site").sort((a, b) => a.label.localeCompare(b.label))) {
+  const sid = `site:${s.label}`;
+  if (!nodeIds.has(sid)) addNode(nodesWalk, { id: sid, kind: "call_site", label: s.label, file: s.file, line: s.line, in_registry: inRegistry(s.label), attached: false, fn: s.fn, via: "named in its failure log; the call goes through the fallback-chain walker" });
+}
+
 // ── loops graph ─────────────────────────────────────────────────────────────────────────────────────────────────
 const nodesLoops = [];
 const edgesLoops = [];
@@ -279,6 +289,76 @@ for (const s of [...sites.values()].filter((x) => x.kind === "loop_call").sort((
     nodesLoops.push({ id: sid, kind: "call_site", label: s.label, file: s.file, line: s.line, in_registry: inRegistry(s.label) });
   }
   edgesLoops.push({ from: lid, to: sid, kind: "calls_model" });
+}
+
+// deterministic passes of the methodology meta loop (no model call): they run inside the same pass as the labelled sites above
+{
+  const ml = path.join(ROOT, "src/orchestrator/meta_loop.rs");
+  if (fs.existsSync(ml)) {
+    const lines = read(ml).split("\n");
+    const start = lines.findIndex((l) => /pub async fn run_methodology_meta_loop/.test(l));
+    const PASSES = [
+      ["review_methodology_requests_once", "sufficiency review of queued requests", true],
+      ["audit_methodology_quality_once", "methodology quality audit", false],
+      ["report_graph_coverage_once", "graph coverage report (relationships vs keyword-only)", false],
+      ["summarize_refinement_candidates", "refinement report", false],
+      ["legal_review::run_once", "legal knowledge review queue", false],
+      ["act_on_refinement_candidates", "refinement action", true],
+      ["review_methodology_gaps_once", "gap review and drafting", true],
+    ];
+    if (start >= 0) {
+      const lid = "loop:meta_loop";
+      if (!loopNodeIds.has(lid)) { loopNodeIds.add(lid); nodesLoops.push({ id: lid, kind: "loop", label: "meta_loop", file: "src/orchestrator/meta_loop.rs" }); }
+      let prev = null;
+      for (const [fn, label, model] of PASSES) {
+        const off = lines.slice(start).findIndex((l) => l.includes(fn + "("));
+        if (off < 0) continue;
+        const nid = `pass:${fn}`;
+        nodesLoops.push({ id: nid, kind: "pass", label, file: fn.includes("::") ? "src/orchestrator/jurisdiction/legal_review.rs" : "src/orchestrator/meta_loop.rs", line: start + off + 1, model_call: model });
+        edgesLoops.push({ from: prev ?? lid, to: nid, kind: prev ? "then" : "pass_order" });
+        prev = nid;
+      }
+    }
+  }
+}
+
+// ── pipelines graph: every model call a modality / general pipeline makes, by the site name it carries in the pipeline ledger ───────────────────
+const nodesPipes = [];
+const edgesPipes = [];
+{
+  const pipeRoot = path.join(ROOT, "assets/pipelines");
+  const mains = [];
+  const walkDir = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walkDir(f); else if (e.name === "main.rs") mains.push(f); } };
+  if (fs.existsSync(pipeRoot)) walkDir(pipeRoot);
+  const PIPE_RES = [
+    /llm_execute_at\s*\(\s*"([a-z][a-z0-9_]+)"/g,
+    /llm_execute_task\s*\(\s*"([a-z][a-z0-9_]+)"/g,
+    /capture_zero_shot_call\s*\(\s*"([a-z0-9_]+)"\s*,\s*"([a-z][a-z0-9_]+)"/g,
+  ];
+  for (const f of mains.sort()) {
+    const name = path.basename(path.dirname(f));
+    const text = read(f);
+    const lines = text.split("\n");
+    const found = new Map(); // label -> {line}
+    PIPE_RES.forEach((re, k) => {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(text))) {
+        const label = k === 2 ? m[2] : m[1];
+        if (k === 2 && (label === "site" || label === "call_site")) continue; // the helper's own pass-through parameter
+        if (!found.has(label)) found.set(label, { line: text.slice(0, m.index).split("\n").length });
+      }
+    });
+    if (found.size === 0) continue;
+    const fnAt = (line) => { for (let i = line - 1; i >= 0; i--) { const mm = lines[i].match(/^\s*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/); if (mm) return mm[1]; } return null; };
+    const pid = `pipeline:${name}`;
+    nodesPipes.push({ id: pid, kind: "pipeline", label: name, file: rel(f) });
+    for (const [label, { line }] of [...found.entries()].sort()) {
+      const sid = `psite:${name}/${label}`;
+      nodesPipes.push({ id: sid, kind: "call_site", label, pipeline: name, file: rel(f), line, fn: fnAt(line), in_registry: inRegistry(label) });
+      edgesPipes.push({ from: pid, to: sid, kind: "calls_model" });
+    }
+  }
 }
 
 // ── routes graph (docs/CALL_ROUTE_REGISTRY.md) ─────────────────────────────────────────────────────────────────
@@ -330,6 +410,7 @@ const doc = {
   graphs: [
     { key: "walk", title: "Orchestration walk — stages, the functions that make model calls, and the call sites", nodes: nodesWalk, edges: edgesWalk },
     { key: "loops", title: "Background loops — labelled model-call sites per loop", nodes: nodesLoops, edges: edgesLoops },
+    { key: "pipelines", title: "Pipeline (modality) model calls — each site by the name it carries in the pipeline ledger", nodes: nodesPipes, edges: edgesPipes },
     { key: "routes", title: "Call routes and the guardrail layers on each (docs/CALL_ROUTE_REGISTRY.md)", nodes: nodesRoutes, edges: edgesRoutes },
   ],
 };

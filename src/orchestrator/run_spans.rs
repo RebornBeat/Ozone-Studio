@@ -404,10 +404,43 @@ mod tests {
 // Data is never clipped for this; it is only dated.
 // ---------------------------------------------------------------------------------------------
 
-/// "CURRENT TIME (UTC): 2026-11-04 06:42 (unix 1793774520)" — first line of every loop prompt.
+/// What woke the current loop pass and how long it had been since the previous pass ended (operator 2026-11-16: "time between ticks should be
+/// fed in"). Set by the gated loops around one pass; `now_line()` appends it, so every prompt the pass builds with `now_line()` carries it.
+#[derive(Clone, Debug)]
+pub struct TickInfo {
+    pub loop_name: &'static str,
+    /// `Startup` | `MetaRipple` | `Heartbeat`
+    pub trigger: String,
+    /// Unix seconds when the previous pass of this loop ended; 0 = this is the first pass since the host started.
+    pub previous_pass_end_secs: u64,
+}
+
+tokio::task_local! {
+    static TICK: TickInfo;
+}
+
+/// Run one loop pass with its tick context visible to `now_line()`.
+pub async fn with_tick<F: std::future::Future>(t: TickInfo, f: F) -> F::Output {
+    TICK.scope(t, f).await
+}
+
+/// " | TICK (meta_loop): woken by MetaRipple; previous pass ended 2026-11-16 03:10 UTC, 1h 2m ago" — empty outside a loop pass.
+fn tick_suffix() -> String {
+    TICK.try_with(|t| {
+        if t.previous_pass_end_secs == 0 {
+            format!(" | TICK ({}): woken by {}; first pass since this host started", t.loop_name, t.trigger)
+        } else {
+            format!(" | TICK ({}): woken by {}; previous pass ended {}", t.loop_name, t.trigger, when(t.previous_pass_end_secs as i64))
+        }
+    })
+    .unwrap_or_default()
+}
+
+/// "CURRENT TIME (UTC): 2026-11-04 06:42 (unix 1793774520)" — first line of every loop prompt. Inside a gated loop pass it also says what
+/// woke the pass and how long since the previous one (see `TickInfo`).
 pub fn now_line() -> String {
     let now = chrono::Utc::now();
-    format!("CURRENT TIME (UTC): {} (unix {})", now.format("%Y-%m-%d %H:%M"), now.timestamp())
+    format!("CURRENT TIME (UTC): {} (unix {}){}", now.format("%Y-%m-%d %H:%M"), now.timestamp(), tick_suffix())
 }
 
 /// "2026-10-14 03:11 UTC, 21d 4h ago" for a unix-seconds timestamp ("in 3h" for the future; "undated" for 0).
@@ -441,6 +474,18 @@ pub fn when(ts_secs: i64) -> String {
 #[cfg(test)]
 mod time_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn now_line_carries_the_tick_only_inside_a_loop_pass() {
+        assert!(!now_line().contains("TICK"));
+        let first = with_tick(TickInfo { loop_name: "meta_loop", trigger: "Startup".into(), previous_pass_end_secs: 0 }, async { now_line() }).await;
+        assert!(first.contains("TICK (meta_loop): woken by Startup; first pass since this host started"), "{first}");
+        let ended = (chrono::Utc::now().timestamp() - 3 * 3600) as u64;
+        let later = with_tick(TickInfo { loop_name: "i_loop", trigger: "Heartbeat".into(), previous_pass_end_secs: ended }, async { now_line() }).await;
+        assert!(later.contains("woken by Heartbeat; previous pass ended") && later.contains("3h"), "{later}");
+        assert!(!now_line().contains("TICK"), "the context does not leak out of the pass");
+    }
+
     #[test]
     fn when_dates_and_ages_signals() {
         let now = chrono::Utc::now().timestamp();

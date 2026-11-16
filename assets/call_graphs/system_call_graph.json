@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "e32e4cd39183a3f686a27a179b3c9f0780714152ca065b636ecb62fe405ed1ee",
+  "inputs_sha256": "ce1f1018c362a3491d71343f8d4d2871ad14e0289d81d141e04577c35e5924e0",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
     "31 function name(s) are defined more than once and take no part in reachability.",
@@ -19,7 +19,7 @@
           "label": "stage_jurisdiction_gate",
           "order": 1,
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 369
+          "line": 370
         },
         {
           "id": "stage:prompt_normalization",
@@ -27,21 +27,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2262
+          "line": 2270
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2262
+          "line": 2270
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2512,
+          "line": 2520,
           "in_registry": true
         },
         {
@@ -50,35 +50,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2568
+          "line": 2576
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5066
+          "line": 5081
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5072
+          "line": 5087
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2568
+          "line": 2576
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2681
+          "line": 2689
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -119,6 +119,14 @@
           "line": 702
         },
         {
+          "id": "site:amt_branch_graph_native",
+          "kind": "call_site",
+          "label": "amt_branch_graph_native",
+          "file": "src/orchestrator/amt.rs",
+          "line": 1181,
+          "in_registry": true
+        },
+        {
           "id": "vote:build_amt_from_graphs",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in build_amt_from_graphs",
@@ -141,18 +149,26 @@
           "in_registry": true
         },
         {
+          "id": "site:amt_branch_generation",
+          "kind": "call_site",
+          "label": "amt_branch_generation",
+          "file": "src/orchestrator/amt.rs",
+          "line": 1714,
+          "in_registry": true
+        },
+        {
           "id": "fn:confirm_yes_no_orch",
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5051
+          "line": 5066
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5057
+          "line": 5072
         },
         {
           "id": "stage:stage_3_validated",
@@ -273,7 +289,7 @@
           "label": "stage_jurisdiction_full_gate",
           "order": 10,
           "file": "src/orchestrator/jurisdiction.rs",
-          "line": 654
+          "line": 655
         },
         {
           "id": "stage:stage_6_to_8_execute_steps",
@@ -341,14 +357,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5183
+          "line": 5198
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5244,
+          "line": 5259,
           "in_registry": true
         },
         {
@@ -395,7 +411,7 @@
           "kind": "call_site",
           "label": "methodology_domain_id",
           "file": "src/orchestrator/amt.rs",
-          "line": 4092,
+          "line": 4103,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -405,10 +421,32 @@
           "kind": "call_site",
           "label": "methodology_synthesis",
           "file": "src/orchestrator/amt.rs",
-          "line": 4157,
+          "line": 4168,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
+        },
+        {
+          "id": "site:amt_cross_ref",
+          "kind": "call_site",
+          "label": "amt_cross_ref",
+          "file": "src/orchestrator/amt.rs",
+          "line": 2279,
+          "in_registry": true,
+          "attached": false,
+          "fn": "build_amt_layer_by_layer",
+          "via": "named in its failure log; the call goes through the fallback-chain walker"
+        },
+        {
+          "id": "site:amt_intent_extraction",
+          "kind": "call_site",
+          "label": "amt_intent_extraction",
+          "file": "src/orchestrator/amt.rs",
+          "line": 1555,
+          "in_registry": true,
+          "attached": false,
+          "fn": "build_amt_layer_by_layer",
+          "via": "named in its failure log; the call goes through the fallback-chain walker"
         }
       ],
       "edges": [
@@ -496,6 +534,11 @@
         },
         {
           "from": "fn:build_amt_from_graphs",
+          "to": "site:amt_branch_graph_native",
+          "kind": "calls_model"
+        },
+        {
+          "from": "fn:build_amt_from_graphs",
           "to": "vote:build_amt_from_graphs",
           "kind": "calls_vote"
         },
@@ -511,6 +554,11 @@
         {
           "from": "fn:build_amt_layer_by_layer",
           "to": "site:amt_detail_extraction",
+          "kind": "calls_model"
+        },
+        {
+          "from": "fn:build_amt_layer_by_layer",
+          "to": "site:amt_branch_generation",
           "kind": "calls_model"
         },
         {
@@ -888,7 +936,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1165,
+          "line": 1170,
           "in_registry": true
         },
         {
@@ -896,7 +944,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 863,
+          "line": 868,
           "in_registry": true
         },
         {
@@ -904,7 +952,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 725,
+          "line": 730,
           "in_registry": true
         },
         {
@@ -912,7 +960,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 499,
+          "line": 504,
           "in_registry": true
         },
         {
@@ -920,8 +968,56 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 330,
+          "line": 335,
           "in_registry": true
+        },
+        {
+          "id": "pass:review_methodology_requests_once",
+          "kind": "pass",
+          "label": "sufficiency review of queued requests",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 80,
+          "model_call": true
+        },
+        {
+          "id": "pass:audit_methodology_quality_once",
+          "kind": "pass",
+          "label": "methodology quality audit",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 85,
+          "model_call": false
+        },
+        {
+          "id": "pass:summarize_refinement_candidates",
+          "kind": "pass",
+          "label": "refinement report",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 87,
+          "model_call": false
+        },
+        {
+          "id": "pass:legal_review::run_once",
+          "kind": "pass",
+          "label": "legal knowledge review queue",
+          "file": "src/orchestrator/jurisdiction/legal_review.rs",
+          "line": 90,
+          "model_call": false
+        },
+        {
+          "id": "pass:act_on_refinement_candidates",
+          "kind": "pass",
+          "label": "refinement action",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 95,
+          "model_call": true
+        },
+        {
+          "id": "pass:review_methodology_gaps_once",
+          "kind": "pass",
+          "label": "gap review and drafting",
+          "file": "src/orchestrator/meta_loop.rs",
+          "line": 96,
+          "model_call": true
         }
       ],
       "edges": [
@@ -973,6 +1069,674 @@
         {
           "from": "loop:meta_loop",
           "to": "site:meta_loop_refinement_vote",
+          "kind": "calls_model"
+        },
+        {
+          "from": "loop:meta_loop",
+          "to": "pass:review_methodology_requests_once",
+          "kind": "pass_order"
+        },
+        {
+          "from": "pass:review_methodology_requests_once",
+          "to": "pass:audit_methodology_quality_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:audit_methodology_quality_once",
+          "to": "pass:summarize_refinement_candidates",
+          "kind": "then"
+        },
+        {
+          "from": "pass:summarize_refinement_candidates",
+          "to": "pass:legal_review::run_once",
+          "kind": "then"
+        },
+        {
+          "from": "pass:legal_review::run_once",
+          "to": "pass:act_on_refinement_candidates",
+          "kind": "then"
+        },
+        {
+          "from": "pass:act_on_refinement_candidates",
+          "to": "pass:review_methodology_gaps_once",
+          "kind": "then"
+        }
+      ]
+    },
+    {
+      "key": "pipelines",
+      "title": "Pipeline (modality) model calls — each site by the name it carries in the pipeline ledger",
+      "nodes": [
+        {
+          "id": "pipeline:3D",
+          "kind": "pipeline",
+          "label": "3D",
+          "file": "assets/pipelines/modalities/3D/main.rs"
+        },
+        {
+          "id": "psite:3D/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "3D",
+          "file": "assets/pipelines/modalities/3D/main.rs",
+          "line": 1491,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:BCI",
+          "kind": "pipeline",
+          "label": "BCI",
+          "file": "assets/pipelines/modalities/BCI/main.rs"
+        },
+        {
+          "id": "psite:BCI/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "BCI",
+          "file": "assets/pipelines/modalities/BCI/main.rs",
+          "line": 1015,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:CAD",
+          "kind": "pipeline",
+          "label": "CAD",
+          "file": "assets/pipelines/modalities/CAD/main.rs"
+        },
+        {
+          "id": "psite:CAD/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "CAD",
+          "file": "assets/pipelines/modalities/CAD/main.rs",
+          "line": 1012,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:IMU",
+          "kind": "pipeline",
+          "label": "IMU",
+          "file": "assets/pipelines/modalities/IMU/main.rs"
+        },
+        {
+          "id": "psite:IMU/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "IMU",
+          "file": "assets/pipelines/modalities/IMU/main.rs",
+          "line": 914,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:biology",
+          "kind": "pipeline",
+          "label": "biology",
+          "file": "assets/pipelines/modalities/biology/main.rs"
+        },
+        {
+          "id": "psite:biology/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "biology",
+          "file": "assets/pipelines/modalities/biology/main.rs",
+          "line": 1126,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:control",
+          "kind": "pipeline",
+          "label": "control",
+          "file": "assets/pipelines/modalities/control/main.rs"
+        },
+        {
+          "id": "psite:control/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "control",
+          "file": "assets/pipelines/modalities/control/main.rs",
+          "line": 1137,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:depth",
+          "kind": "pipeline",
+          "label": "depth",
+          "file": "assets/pipelines/modalities/depth/main.rs"
+        },
+        {
+          "id": "psite:depth/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "depth",
+          "file": "assets/pipelines/modalities/depth/main.rs",
+          "line": 847,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:electromagnetic",
+          "kind": "pipeline",
+          "label": "electromagnetic",
+          "file": "assets/pipelines/modalities/electromagnetic/main.rs"
+        },
+        {
+          "id": "psite:electromagnetic/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "electromagnetic",
+          "file": "assets/pipelines/modalities/electromagnetic/main.rs",
+          "line": 851,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:geospatial",
+          "kind": "pipeline",
+          "label": "geospatial",
+          "file": "assets/pipelines/modalities/geospatial/main.rs"
+        },
+        {
+          "id": "psite:geospatial/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "geospatial",
+          "file": "assets/pipelines/modalities/geospatial/main.rs",
+          "line": 1014,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:haptic",
+          "kind": "pipeline",
+          "label": "haptic",
+          "file": "assets/pipelines/modalities/haptic/main.rs"
+        },
+        {
+          "id": "psite:haptic/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "haptic",
+          "file": "assets/pipelines/modalities/haptic/main.rs",
+          "line": 993,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:hyperspectral",
+          "kind": "pipeline",
+          "label": "hyperspectral",
+          "file": "assets/pipelines/modalities/hyperspectral/main.rs"
+        },
+        {
+          "id": "psite:hyperspectral/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "hyperspectral",
+          "file": "assets/pipelines/modalities/hyperspectral/main.rs",
+          "line": 915,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:kinematics",
+          "kind": "pipeline",
+          "label": "kinematics",
+          "file": "assets/pipelines/modalities/kinematics/main.rs"
+        },
+        {
+          "id": "psite:kinematics/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "kinematics",
+          "file": "assets/pipelines/modalities/kinematics/main.rs",
+          "line": 1028,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:math",
+          "kind": "pipeline",
+          "label": "math",
+          "file": "assets/pipelines/modalities/math/main.rs"
+        },
+        {
+          "id": "psite:math/resolve_implicit_step_references",
+          "kind": "call_site",
+          "label": "resolve_implicit_step_references",
+          "pipeline": "math",
+          "file": "assets/pipelines/modalities/math/main.rs",
+          "line": 1969,
+          "fn": "resolve_implicit_step_references",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:network",
+          "kind": "pipeline",
+          "label": "network",
+          "file": "assets/pipelines/modalities/network/main.rs"
+        },
+        {
+          "id": "psite:network/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "network",
+          "file": "assets/pipelines/modalities/network/main.rs",
+          "line": 975,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:proteomics",
+          "kind": "pipeline",
+          "label": "proteomics",
+          "file": "assets/pipelines/modalities/proteomics/main.rs"
+        },
+        {
+          "id": "psite:proteomics/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "proteomics",
+          "file": "assets/pipelines/modalities/proteomics/main.rs",
+          "line": 1235,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:radar",
+          "kind": "pipeline",
+          "label": "radar",
+          "file": "assets/pipelines/modalities/radar/main.rs"
+        },
+        {
+          "id": "psite:radar/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "radar",
+          "file": "assets/pipelines/modalities/radar/main.rs",
+          "line": 1020,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:sonar",
+          "kind": "pipeline",
+          "label": "sonar",
+          "file": "assets/pipelines/modalities/sonar/main.rs"
+        },
+        {
+          "id": "psite:sonar/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "sonar",
+          "file": "assets/pipelines/modalities/sonar/main.rs",
+          "line": 881,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:sound",
+          "kind": "pipeline",
+          "label": "sound",
+          "file": "assets/pipelines/modalities/sound/main.rs"
+        },
+        {
+          "id": "psite:sound/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "sound",
+          "file": "assets/pipelines/modalities/sound/main.rs",
+          "line": 950,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:text",
+          "kind": "pipeline",
+          "label": "text",
+          "file": "assets/pipelines/modalities/text/main.rs"
+        },
+        {
+          "id": "psite:text/text_clean_chunk",
+          "kind": "call_site",
+          "label": "text_clean_chunk",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4188,
+          "fn": "clean_chunk",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_embedded_modality",
+          "kind": "call_site",
+          "label": "text_embedded_modality",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 3830,
+          "fn": "extract_next_modality",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_entities",
+          "kind": "call_site",
+          "label": "text_entities",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4431,
+          "fn": "extract_entities_from_text",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_grammar_extraction",
+          "kind": "call_site",
+          "label": "text_grammar_extraction",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 5930,
+          "fn": "grammar_extraction_task",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_grammar_relationships",
+          "kind": "call_site",
+          "label": "text_grammar_relationships",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4082,
+          "fn": "extract_grammar_relationships_from_text",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_keywords",
+          "kind": "call_site",
+          "label": "text_keywords",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4375,
+          "fn": "extract_keywords_attempt",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_next_sentence",
+          "kind": "call_site",
+          "label": "text_next_sentence",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 2826,
+          "fn": "extract_next_sentence",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_omex_parser",
+          "kind": "call_site",
+          "label": "text_omex_parser",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 6560,
+          "fn": "process_chunk_omex",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_paragraph",
+          "kind": "call_site",
+          "label": "text_paragraph",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 3568,
+          "fn": "extract_next_paragraph",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_section_event",
+          "kind": "call_site",
+          "label": "text_section_event",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 3284,
+          "fn": "extract_next_section_event",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_sentence_list",
+          "kind": "call_site",
+          "label": "text_sentence_list",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 5660,
+          "fn": "list_sentences_for_paragraph",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_sentence_relationships",
+          "kind": "call_site",
+          "label": "text_sentence_relationships",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 6387,
+          "fn": "extract_grammar_from_graphs",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_sentiment",
+          "kind": "call_site",
+          "label": "text_sentiment",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 6904,
+          "fn": "analyze_sentiment",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_topics",
+          "kind": "call_site",
+          "label": "text_topics",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 4524,
+          "fn": "extract_topics_attempt",
+          "in_registry": true
+        },
+        {
+          "id": "psite:text/text_yes_no_vote",
+          "kind": "call_site",
+          "label": "text_yes_no_vote",
+          "pipeline": "text",
+          "file": "assets/pipelines/modalities/text/main.rs",
+          "line": 2729,
+          "fn": "ask_yes_no",
+          "in_registry": true
+        },
+        {
+          "id": "pipeline:thermal",
+          "kind": "pipeline",
+          "label": "thermal",
+          "file": "assets/pipelines/modalities/thermal/main.rs"
+        },
+        {
+          "id": "psite:thermal/llm_zero_shot",
+          "kind": "call_site",
+          "label": "llm_zero_shot",
+          "pipeline": "thermal",
+          "file": "assets/pipelines/modalities/thermal/main.rs",
+          "line": 847,
+          "fn": "llm_zero_shot",
+          "in_registry": true
+        }
+      ],
+      "edges": [
+        {
+          "from": "pipeline:3D",
+          "to": "psite:3D/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:BCI",
+          "to": "psite:BCI/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:CAD",
+          "to": "psite:CAD/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:IMU",
+          "to": "psite:IMU/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:biology",
+          "to": "psite:biology/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:control",
+          "to": "psite:control/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:depth",
+          "to": "psite:depth/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:electromagnetic",
+          "to": "psite:electromagnetic/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:geospatial",
+          "to": "psite:geospatial/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:haptic",
+          "to": "psite:haptic/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:hyperspectral",
+          "to": "psite:hyperspectral/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:kinematics",
+          "to": "psite:kinematics/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:math",
+          "to": "psite:math/resolve_implicit_step_references",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:network",
+          "to": "psite:network/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:proteomics",
+          "to": "psite:proteomics/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:radar",
+          "to": "psite:radar/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:sonar",
+          "to": "psite:sonar/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:sound",
+          "to": "psite:sound/llm_zero_shot",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_clean_chunk",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_embedded_modality",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_entities",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_grammar_extraction",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_grammar_relationships",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_keywords",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_next_sentence",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_omex_parser",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_paragraph",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_section_event",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_sentence_list",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_sentence_relationships",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_sentiment",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_topics",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:text",
+          "to": "psite:text/text_yes_no_vote",
+          "kind": "calls_model"
+        },
+        {
+          "from": "pipeline:thermal",
+          "to": "psite:thermal/llm_zero_shot",
           "kind": "calls_model"
         }
       ]
