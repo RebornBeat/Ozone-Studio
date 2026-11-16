@@ -1030,6 +1030,19 @@ export function setJurisdictionAgreement(key: string, accepted: boolean, by = "o
 export function fetchJurisdictionDecisions(since = 0) {
   return hostGet<{ success: boolean; count: number; decisions: JurisdictionDecision[] }>(`/jurisdiction/decisions?since=${since}`);
 }
+/** One source (a rule's citation or a declared requirement) the meta loop wants (re-)checked. `how` = the walk prompt that captures it as text. */
+export interface LegalReviewItem {
+  scope: string; kind: "rule_source" | "requirement" | string; key: string; source: string; topics: string[]; reasons: string[];
+  last_checked_day: string | null; how: string;
+}
+export interface LegalReviewQueue {
+  success: boolean; enabled: boolean; generated_at_ms: number; interval_days: number; scopes: string[];
+  total_sources: number; queued: number; items: LegalReviewItem[]; note?: string;
+}
+/** GET /jurisdiction/review_queue — the instance's laws / U.N. sources / requirements that need a (re-)check, and why. Read-only. */
+export function fetchLegalReviewQueue() {
+  return hostGet<LegalReviewQueue>("/jurisdiction/review_queue");
+}
 export function decideOutboundTransfer(scope: "content" | "region", key: string, approve: boolean, awaitId?: string, by = "operator") {
   return hostPost<{ success: boolean; error?: string }>("/jurisdiction/outbound/approve", { scope, key, approve, await_id: awaitId, by });
 }

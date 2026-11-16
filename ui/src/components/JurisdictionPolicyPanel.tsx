@@ -18,6 +18,8 @@ import {
   exportJurisdictionPolicy,
   fetchJurisdictionDecisions,
   fetchJurisdictionPolicy,
+  fetchLegalReviewQueue,
+  LegalReviewQueue,
   planErasure,
   saveJurisdictionPolicy,
   setJurisdictionAgreement,
@@ -38,6 +40,7 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [decisions, setDecisions] = useState<JurisdictionDecision[]>([]);
+  const [reviewQ, setReviewQ] = useState<LegalReviewQueue | null>(null);
   const [needle, setNeedle] = useState("");
   const [plan, setPlan] = useState<ErasurePlanResponse | null>(null);
   const [confirm, setConfirm] = useState("");
@@ -54,6 +57,8 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
       if (!compact) {
         const dec = await fetchJurisdictionDecisions(0);
         setDecisions([...dec.decisions].sort((a, b) => b.at - a.at));
+        // The legal review queue is optional: an older host without the route must not break the panel.
+        fetchLegalReviewQueue().then(setReviewQ).catch(() => setReviewQ(null));
       }
     } catch (e: any) {
       setErr(String(e?.message ?? e));
@@ -273,6 +278,29 @@ export const JurisdictionPolicyPanel: React.FC<{ compact?: boolean; pollMs?: num
               </div>
             )}
           </div>
+
+          {reviewQ && (
+            <div style={card}>
+              <div className="omono" style={{ fontWeight: 600, marginBottom: 6 }}>
+                Legal knowledge review — {reviewQ.queued} of {reviewQ.total_sources} sources need a check (interval {reviewQ.interval_days} days{reviewQ.enabled ? "" : ", review switched off"})
+              </div>
+              <div style={{ fontSize: 12, color: "#8fa7bf", marginBottom: 8 }}>
+                {["never_re_checked", "overdue", "official_source_unconfirmed", "no_retrieved_snippet"].map((r) => `${r.replace(/_/g, " ")}: ${reviewQ.items.filter((i) => i.reasons.includes(r)).length}`).join(" · ")}
+                {" — "}U.N./global, national, local and EU sources and requirements. The meta loop rebuilds this each pass; it never changes a law. A check is a walk using the prompt shown; record the result with POST /jurisdiction/review/record.
+              </div>
+              <div style={{ maxHeight: 260, overflow: "auto" }}>
+                {reviewQ.items.slice(0, 200).map((i, n) => (
+                  <details key={n} style={{ marginBottom: 4 }}>
+                    <summary className="omono" style={{ fontSize: 11.5, color: "#b7c8da", cursor: "pointer" }}>
+                      {i.scope.toUpperCase()} · {i.kind === "requirement" ? i.key.replace("requirement:", "requirement ") : i.key.slice(0, 90)} · {i.reasons.join(", ")}
+                    </summary>
+                    <div style={{ fontSize: 11.5, color: "#7f94ab", margin: "3px 0 3px 14px" }}>{i.how}</div>
+                  </details>
+                ))}
+                {reviewQ.items.length > 200 && <div style={{ fontSize: 11.5, color: "#7f94ab" }}>showing the first 200 of {reviewQ.items.length}; the full list is GET /jurisdiction/review_queue</div>}
+              </div>
+            </div>
+          )}
 
           <div style={card}>
             <div className="omono" style={{ fontWeight: 600, marginBottom: 6 }}>Decision log ({decisions.length}) — append-only, never rotated, no content</div>
