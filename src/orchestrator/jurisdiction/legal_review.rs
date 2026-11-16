@@ -58,8 +58,21 @@ fn iso_days(s: &str) -> Option<i64> {
 fn url_of(source: &str) -> Option<String> {
     let i = source.find("http://").or_else(|| source.find("https://"))?;
     let rest = &source[i..];
-    let end = rest.find(|c: char| c.is_whitespace() || c == ')' || c == '"' || c == '<').unwrap_or(rest.len());
-    Some(rest[..end].trim_end_matches(&['.', ',', ';'][..]).to_string())
+    // A published URL may itself contain spaces (government PDFs often do: ".../Otras Leyes de Interés/53-07.pdf"), so the URL ends at a
+    // separator the source text uses, not at the first space.
+    let mut end = rest.len();
+    for sep in [")", "\"", "<", ";", " (", " — ", " - ", " and http", " https://", " http://", " or http"] {
+        if let Some(j) = rest.find(sep) {
+            end = end.min(j);
+        }
+    }
+    let u = rest[..end].trim().trim_end_matches(&['.', ',', ';'][..]);
+    if u.is_empty() { None } else { Some(u.to_string()) }
+}
+
+/// The URL as a browser opens it (spaces percent-encoded). The queue's `key` keeps the URL exactly as cited.
+fn openable(url: &str) -> String {
+    url.replace(' ', "%20")
 }
 
 /// `<label>` -> the content file to read (data-dir copy first, then the shipped copy), like `requirements::files_for`.
@@ -183,7 +196,8 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
         }
         let how = match url_of(&a.source) {
             Some(u) => format!(
-                "Use the browser tool to open {u} and quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. Say plainly if the page cannot be read.",
+                "Use the browser tool to open {} and quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. Say plainly if the page cannot be read.",
+                openable(&u),
                 a.topics.join("; "),
                 a.scope.to_uppercase()
             ),
@@ -256,6 +270,11 @@ mod tests {
         assert_eq!(iso_days("not a date"), None);
         assert_eq!(url_of("Ley 172-13 — https://example.gob.do/a/b.pdf)."), Some("https://example.gob.do/a/b.pdf".to_string()));
         assert_eq!(url_of("UDHR Article 12"), None);
+        // a published URL with spaces is kept whole; a second URL after "and" is not swallowed; a parenthesised note ends it
+        assert_eq!(url_of("Ley 53-07 — https://dgii.gov.do/x/Otras Leyes de Interés/53-07.pdf"), Some("https://dgii.gov.do/x/Otras Leyes de Interés/53-07.pdf".to_string()));
+        assert_eq!(url_of("A https://a.org/1.pdf and https://b.org/2.pdf"), Some("https://a.org/1.pdf".to_string()));
+        assert_eq!(url_of("ICCPR Art 17 — https://ohchr.org/x (OHCHR material: https://y.org/z.pdf)"), Some("https://ohchr.org/x".to_string()));
+        assert_eq!(openable("https://a/b c.pdf"), "https://a/b%20c.pdf");
     }
 
     #[test]
