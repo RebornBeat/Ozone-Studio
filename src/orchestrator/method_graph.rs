@@ -248,6 +248,7 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
     // breadth: how many methodologies keyword search returns for one methodology's own keywords, against how many neighbours its edges name
     let (mut kw_results_total, mut neighbours_total, mut methodologies_total) = (0u64, 0u64, 0u64);
     let mut graph_only_examples: Vec<Value> = Vec::new();
+    let mut adjacency: std::collections::HashMap<u64, Vec<u64>> = std::collections::HashMap::new(); // an in-memory edge index, built from the same reads
     let mut detail: Vec<Value> = Vec::new(); // per methodology: what keyword search returned and what its edges name, so every figure can be checked by hand
     for id in ids {
         let t0 = std::time::Instant::now();
@@ -259,6 +260,7 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
             .unwrap_or_default();
         graph_ns += t0.elapsed().as_nanos();
         graph_n += 1;
+        adjacency.insert(id, rels.clone());
         if rels.is_empty() {
             continue;
         }
@@ -291,6 +293,22 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
             }
         }
     }
+    // an INDEXED lookup: the same edges read from an in-memory map instead of the stored container (what a cached adjacency index would cost)
+    let (mut idx_ns, mut idx_n, mut idx_sink) = (0u128, 0u64, 0usize);
+    if !adjacency.is_empty() {
+        let keys: Vec<u64> = adjacency.keys().copied().collect();
+        let t = std::time::Instant::now();
+        for round in 0..2000u64 {
+            for k in &keys {
+                if let Some(v) = adjacency.get(&(k ^ (round & 0))) {
+                    idx_sink += v.len();
+                }
+                idx_n += 1;
+            }
+        }
+        idx_ns = t.elapsed().as_nanos();
+        std::hint::black_box(idx_sink);
+    }
     let avg = |ns: u128, n: u64| if n == 0 { Value::Null } else { json!((ns / n as u128) as u64) };
     let report = json!({
         "generated_at_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
@@ -305,6 +323,7 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
         "share_of_keyword_results_that_are_edge_neighbours": if kw_results_total == 0 { Value::Null } else { json!(((also_by_keywords as f64 / kw_results_total as f64) * 1000.0).round() / 1000.0) },
         "avg_micros_keyword_search": avg(kw_ns / 1000, kw_n),
         "avg_micros_read_edges": avg(graph_ns / 1000, graph_n),
+        "avg_nanos_indexed_edge_lookup": avg(idx_ns, idx_n),
         "note": "REACH and speed only: how many related methodologies keyword search from a methodology's own keywords misses but an edge reaches, and what each path costs. It does not say an answer is better; every candidate still passes the relevance filter.",
     });
     crate::durable_write::replace(std::path::Path::new(&data_dir()).join("retrieval_reach_report.json"), serde_json::to_string_pretty(&report).unwrap_or_default().into_bytes());

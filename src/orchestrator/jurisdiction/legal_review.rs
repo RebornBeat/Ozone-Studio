@@ -101,17 +101,24 @@ fn content_files(dirs: &[PathBuf]) -> BTreeMap<String, PathBuf> {
     out
 }
 
-/// Latest recorded check (ms) per `scope|key`, from the append-only log.
-fn last_checks(data_dir: &str) -> BTreeMap<String, u64> {
-    let mut m: BTreeMap<String, u64> = BTreeMap::new();
-    let Ok(t) = std::fs::read_to_string(Path::new(data_dir).join(LOG_FILE)) else { return m };
+/// Latest REVIEW (ms) per `scope|key` and the number of recorded attempts. A source counts as reviewed only when the record names the text
+/// graph the check captured (`graph_container_id`: operator 2026-11-16 "sites are marked reviewed only until it is graphed"); a record without one
+/// (an unreachable page, a capture that was not graphed) is an attempt and does not clear the source.
+fn last_checks(data_dir: &str) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+    let mut reviewed: BTreeMap<String, u64> = BTreeMap::new();
+    let mut attempts: BTreeMap<String, u64> = BTreeMap::new();
+    let Ok(t) = std::fs::read_to_string(Path::new(data_dir).join(LOG_FILE)) else { return (reviewed, attempts) };
     for l in t.lines() {
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
         let (Some(s), Some(k), Some(at)) = (v["scope"].as_str(), v["key"].as_str(), v["at_ms"].as_u64()) else { continue };
-        let e = m.entry(format!("{s}|{k}")).or_insert(0);
-        *e = (*e).max(at);
+        let key = format!("{s}|{k}");
+        *attempts.entry(key.clone()).or_insert(0) += 1;
+        if v["graph_container_id"].as_u64().is_some() {
+            let e = reviewed.entry(key).or_insert(0);
+            *e = (*e).max(at);
+        }
     }
-    m
+    (reviewed, attempts)
 }
 
 struct Acc {
@@ -131,7 +138,7 @@ struct Acc {
 /// The queue as of `now_ms`: every source whose knowledge needs a (re-)check, with the reasons.
 pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interval_days: u64) -> Value {
     let files = content_files(content_dirs);
-    let checks = last_checks(data_dir);
+    let (checks, attempts) = last_checks(data_dir);
     let today = (now_ms / 86_400_000) as i64;
     let mut accs: BTreeMap<String, Acc> = BTreeMap::new();
     let mut total_sources = 0usize;
@@ -238,7 +245,7 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
         };
         items.push(json!({
             "scope": a.scope, "kind": a.kind, "key": a.key, "source": a.source, "topics": a.topics, "reasons": reasons,
-            "last_checked_day": last.map(|d| d.to_string()), "how": how,
+            "last_checked_day": last.map(|d| d.to_string()), "attempts_recorded": attempts.get(k).copied().unwrap_or(0), "how": how,
         }));
     }
     json!({
@@ -268,18 +275,52 @@ pub fn run_once() -> Option<(usize, usize)> {
     Some((queued, total))
 }
 
-/// Record that a source was (re-)checked. Append-only; refuses an unknown result or an empty scope/key. Returns the row written.
-pub fn record_review(data_dir: &str, scope: &str, key: &str, result: &str, by: &str, note: &str, graph_container_id: Option<u64>) -> Result<Value, String> {
+/// How a source was captured as text. A check is graphed whichever of these it used; `both` = the page and its PDF.
+const CAPTURED_AS: &[&str] = &["page", "pdf", "document", "both", "other_text"];
+
+/// Record a check of a source. A result that says the source was READ (`unchanged`, `changed`, `source_replaced`, `proposal_opened`) is recorded
+/// as a REVIEW only with the text graph it captured (`graph_container_id`) and how it was captured (`captured_as`); without them the call is
+/// refused, because a source is reviewed only once its text is graphed. `source_unreachable` records an attempt and needs neither.
+/// `support_urls` are the extra official URLs found that support the source (http/https only). Append-only; returns the row written.
+pub fn record_review(
+    data_dir: &str,
+    scope: &str,
+    key: &str,
+    result: &str,
+    by: &str,
+    note: &str,
+    graph_container_id: Option<u64>,
+    captured_as: Option<&str>,
+    support_urls: &[String],
+) -> Result<Value, String> {
     if scope.trim().is_empty() || key.trim().is_empty() {
         return Err("a review record needs `scope` and `key` (as listed in the queue)".into());
     }
     if !RESULTS.contains(&result) {
         return Err(format!("result must be one of {}", RESULTS.join(", ")));
     }
+    if result != "source_unreachable" {
+        if graph_container_id.is_none() {
+            return Err("a source is reviewed only once its text is graphed: pass `graph_container_id` (the text graph the check captured); use result `source_unreachable` to record an attempt".into());
+        }
+        match captured_as {
+            Some(c) if CAPTURED_AS.contains(&c) => {}
+            _ => return Err(format!("`captured_as` must be one of {} (how the text was captured)", CAPTURED_AS.join(", "))),
+        }
+    }
+    if let Some(bad) = support_urls.iter().find(|u| !(u.starts_with("https://") || u.starts_with("http://")) || u.len() > 2000) {
+        return Err(format!("support_urls must be http(s) URLs (got {:.80})", bad));
+    }
     let mut row = json!({ "at_ms": now_ms(), "scope": scope.trim().to_lowercase(), "key": key.trim(), "result": result, "by": by, "note": note.chars().take(2000).collect::<String>() });
     if let Some(g) = graph_container_id {
         // the text graph the check captured: the meta loop links the scope's rule set to it (method_graph::wire_legal_text_links_once)
         row["graph_container_id"] = json!(g);
+    }
+    if let Some(c) = captured_as {
+        row["captured_as"] = json!(c);
+    }
+    if !support_urls.is_empty() {
+        row["support_urls"] = json!(support_urls);
     }
     crate::durable_write::append(Path::new(data_dir).join(LOG_FILE), row.to_string());
     Ok(row)
@@ -339,9 +380,9 @@ mod tests {
         let later = build_queue(&dirs, data.to_str().unwrap(), now + 200 * 86_400_000, 90);
         assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "requirement:k1" && i["reasons"] == json!(["overdue"])));
         // a recorded check removes the never-checked reason (the DO rule is otherwise complete)
-        record_review(data.to_str().unwrap(), "do", "https://example.gob.do/l.pdf", "unchanged", "test", "", None).unwrap();
+        record_review(data.to_str().unwrap(), "do", "https://example.gob.do/l.pdf", "unchanged", "test", "", Some(7), Some("pdf"), &[]).unwrap();
         // durable_write is asynchronous: write the row directly for the deterministic test
-        std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": now, "scope":"do","key":"https://example.gob.do/l.pdf","result":"unchanged"}))).unwrap();
+        std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": now, "scope":"do","key":"https://example.gob.do/l.pdf","result":"unchanged","graph_container_id":7}))).unwrap();
         let q2 = build_queue(&dirs, data.to_str().unwrap(), now, 90);
         assert!(!q2["items"].as_array().unwrap().iter().any(|i| i["scope"] == "do"), "{q2}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -362,7 +403,7 @@ mod tests {
         .unwrap();
         let data = tmp("datesd");
         let day = |d: &str| iso_days(d).unwrap() as u64 * 86_400_000;
-        let line = |k: &str| format!("{}\n", json!({"at_ms": day("2026-01-01"), "scope":"global","key":k,"result":"unchanged"}));
+        let line = |k: &str| format!("{}\n", json!({"at_ms": day("2026-01-01"), "scope":"global","key":k,"result":"unchanged","graph_container_id":1}));
         std::fs::write(data.join(LOG_FILE), [line("https://x.org/a.pdf"), line("https://x.org/b.pdf"), line("https://x.org/c.pdf")].concat()).unwrap();
         let dirs = vec![dir.clone()];
         // 400 days after the check: the plain law is overdue by interval; the dated law is NOT (its own dates have not reached); the ended law is due by its end date
@@ -374,7 +415,7 @@ mod tests {
         // once its review date has passed, the dated law is due; once a check is recorded after the date, it clears
         let later = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
         assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf" && i["reasons"] == json!(["review_date_reached"])));
-        std::fs::write(data.join(LOG_FILE), format!("{}{}", line("https://x.org/b.pdf"), format!("{}\n", json!({"at_ms": day("2027-06-15"), "scope":"global","key":"https://x.org/b.pdf","result":"unchanged"})))).unwrap();
+        std::fs::write(data.join(LOG_FILE), format!("{}{}", line("https://x.org/b.pdf"), format!("{}\n", json!({"at_ms": day("2027-06-15"), "scope":"global","key":"https://x.org/b.pdf","result":"unchanged","graph_container_id":1})))).unwrap();
         let cleared = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
         assert!(!cleared["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -382,8 +423,37 @@ mod tests {
     }
 
     #[test]
+    fn a_source_is_reviewed_only_when_its_text_is_graphed() {
+        let d = "/nonexistent-ozone-test";
+        // a read result without the graph it captured is refused
+        assert!(record_review(d, "do", "k", "unchanged", "t", "", None, Some("pdf"), &[]).unwrap_err().contains("graphed"));
+        // ... and so is one that does not say how the text was captured
+        assert!(record_review(d, "do", "k", "unchanged", "t", "", Some(5), None, &[]).is_err());
+        assert!(record_review(d, "do", "k", "unchanged", "t", "", Some(5), Some("screenshot"), &[]).is_err());
+        // an unreachable source is an attempt: no graph needed
+        assert!(record_review(d, "do", "k", "source_unreachable", "t", "", None, None, &[]).is_ok());
+        // support URLs must be http(s)
+        assert!(record_review(d, "do", "k", "unchanged", "t", "", Some(5), Some("both"), &["javascript:alert(1)".to_string()]).is_err());
+    }
+
+    #[test]
+    fn an_attempt_without_a_graph_does_not_clear_a_source() {
+        let dir = tmp("att");
+        std::fs::write(dir.join("national/do.json"), r#"{"rules":[{"scope":{"National":"DO"},"condition":"x","action":"Log","source":"Law https://e.gob.do/l.pdf","official_source":true,"retrieved_snippet":"s"}]}"#).unwrap();
+        let data = tmp("attd");
+        let day = |d: &str| iso_days(d).unwrap() as u64 * 86_400_000;
+        std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": day("2026-11-10"), "scope":"do","key":"https://e.gob.do/l.pdf","result":"source_unreachable"}))).unwrap();
+        let q = build_queue(&[dir.clone()], data.to_str().unwrap(), day("2026-11-12"), 90);
+        let it = &q["items"].as_array().unwrap()[0];
+        assert_eq!(it["reasons"], json!(["never_re_checked"]), "an unreachable attempt leaves the source unreviewed");
+        assert_eq!(it["attempts_recorded"], 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_record_needs_scope_key_and_a_known_result() {
-        assert!(record_review("/nonexistent-ozone-test", "", "k", "unchanged", "t", "", None).is_err());
-        assert!(record_review("/nonexistent-ozone-test", "do", "k", "made up", "t", "", None).is_err());
+        assert!(record_review("/nonexistent-ozone-test", "", "k", "unchanged", "t", "", None, None, &[]).is_err());
+        assert!(record_review("/nonexistent-ozone-test", "do", "k", "made up", "t", "", None, None, &[]).is_err());
     }
 }

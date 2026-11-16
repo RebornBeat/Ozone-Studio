@@ -77,6 +77,11 @@ pub struct McpTool {
     /// never desync into a half-on state.
     #[serde(default)]
     pub auto_start: bool,
+    /// What an AGENT provider declares about itself (model id, thinking effort, billing class, context window it knows). DECLARED, never
+    /// discovered or verified by the host: a model cannot prove its own billing, and the host cannot read a window off an MCP agent. Shown as
+    /// "declared by the agent" and never used to change routing. Only whitelisted keys are kept (see `grpc::clean_declared`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<serde_json::Value>,
 }
 
 fn now_secs() -> u64 {
@@ -829,6 +834,7 @@ mod tests {
                 server_version: None,
                 registered_at: 0,
                 auto_start: false,
+                declared: None,
             })
             .await;
         let usage = UsageLedger::new();
@@ -898,6 +904,7 @@ mod global_tests {
                 server_version: None,
                 registered_at: 0,
                 auto_start: false,
+                declared: None,
             })
             .await;
 

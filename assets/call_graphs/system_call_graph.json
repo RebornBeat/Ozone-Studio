@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "fe574ea9b24494c9a3adb8f2ecc4d5d08c2addf21d7f31ffba75c8ae083ba8be",
+  "inputs_sha256": "3f12c2ba1063af09f515b80dfe901b11cf928721ea3370fb27818be36d7786cb",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
     "33 function name(s) are defined more than once and take no part in reachability.",
@@ -42,21 +42,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2272
+          "line": 2273
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2272
+          "line": 2273
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2522,
+          "line": 2523,
           "in_registry": true
         },
         {
@@ -65,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2578
+          "line": 2579
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5088
+          "line": 5089
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5094
+          "line": 5095
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2578
+          "line": 2579
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2691
+          "line": 2692
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -176,14 +176,14 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5073
+          "line": 5074
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5079
+          "line": 5080
         },
         {
           "id": "stage:stage_3_validated",
@@ -387,14 +387,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5205
+          "line": 5206
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5266,
+          "line": 5267,
           "in_registry": true
         },
         {
@@ -1013,7 +1013,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1227,
+          "line": 1238,
           "in_registry": true
         },
         {
@@ -1021,7 +1021,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 925,
+          "line": 936,
           "in_registry": true
         },
         {
@@ -1029,7 +1029,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 787,
+          "line": 798,
           "in_registry": true
         },
         {
@@ -1037,7 +1037,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 520,
+          "line": 521,
           "in_registry": true
         },
         {
@@ -1045,7 +1045,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 351,
+          "line": 352,
           "in_registry": true
         },
         {
@@ -1077,7 +1077,7 @@
           "kind": "pass",
           "label": "methodology reference edges (graph wiring)",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 92,
+          "line": 93,
           "model_call": false
         },
         {
@@ -1085,7 +1085,7 @@
           "kind": "pass",
           "label": "retrieval reach: graph vs keywords",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 95,
+          "line": 96,
           "model_call": false
         },
         {
@@ -1093,7 +1093,7 @@
           "kind": "pass",
           "label": "confetti catches queued for review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 97,
+          "line": 98,
           "model_call": false
         },
         {
@@ -1101,7 +1101,7 @@
           "kind": "pass",
           "label": "refinement report",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 103,
+          "line": 104,
           "model_call": false
         },
         {
@@ -1109,7 +1109,7 @@
           "kind": "pass",
           "label": "legal knowledge review queue",
           "file": "src/orchestrator/jurisdiction/legal_review.rs",
-          "line": 106,
+          "line": 107,
           "model_call": false
         },
         {
@@ -1117,7 +1117,7 @@
           "kind": "pass",
           "label": "refinement action",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 111,
+          "line": 112,
           "model_call": true
         },
         {
@@ -1125,7 +1125,7 @@
           "kind": "pass",
           "label": "gap review and drafting",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 112,
+          "line": 113,
           "model_call": true
         }
       ],

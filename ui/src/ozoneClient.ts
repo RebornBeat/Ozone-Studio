@@ -66,6 +66,9 @@ export interface McpToolInfo {
   capabilities: string[];
   server_version?: string | null;
   registered_at: number;
+  /** An agent provider's self-declaration (model id, thinking effort, billing class, window it knows). DECLARED by the agent, never verified or
+   * used for routing by the host. Absent for every other tool. */
+  declared?: { model_id?: string; thinking_effort?: string; billing_class?: string; context_window_tokens?: number; notes?: string; source?: string; declared_by?: string; declared_at?: number } | null;
   /** Operator-controlled (2026-10-18, src/mcp.rs): persisted, default false
    * for every tool. Toggling this on ANY tool sharing the same (transport,
    * endpoint) flips the whole group — see `affected` on setMcpAutoStart's

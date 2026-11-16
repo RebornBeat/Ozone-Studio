@@ -49,6 +49,7 @@ pub async fn resume_link_passes(
 ) {
     graphs::resume_link_passes(store, task_manager).await
 }
+pub mod p2p_legal; // legal connection check for a P2P peer: what we hold, what must be accepted, global-first sync plan (2026-11-16)
 pub mod window_chunk; // an oversize prompt is read in window-sized parts, never sent whole to a model that cannot hold it (2026-11-16)
 pub mod method_graph; // methodology reference edges, legal-text links, retrieval-reach evidence, confetti review queue: deterministic meta-loop passes (2026-11-16)
 pub mod meta_loop;

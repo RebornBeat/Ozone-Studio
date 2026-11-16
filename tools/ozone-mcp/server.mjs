@@ -346,7 +346,7 @@ const TOOLS = [
   { name: "ozone_walk_mine", description: "READ. The walks this agent participates in (as caller or named participant), newest first, from the host's record.", inputSchema: obj() },
   { name: "ozone_agent_requests", description: "READ. Walk steps handed to THIS agent that await its report (agent-provider steps addressed to it, or to agent:* in a walk it participates in). Each has an id, the step's request text, and the walk's task/trace.", inputSchema: obj() },
   { name: "ozone_agent_report", description: "MUTATING. Report the result of an agent-provider request (id from ozone_agent_requests). The report COMPLETES the awaiting step; completed is final (a second report is refused). result is any JSON; include success:false and error to report a failure honestly. Records a note (hashes only).", inputSchema: obj({ id: { type: "string" }, result: { type: ["object", "string", "array", "number", "boolean"] } }, ["id", "result"]) },
-  { name: "ozone_agent_offer", description: "MUTATING. Register this agent as a PROVIDER the walks can use: a provider step naming `agent:<this agent>` is handed to it and awaits its report. capabilities describe what it can do (they are matched against step text like any provider's tools). Records a note.", inputSchema: obj({ capabilities: { type: "array", items: { type: "string" } }, name: { type: "string", description: "tool row name; default agent_<agent>" } }, ["capabilities"]) },
+  { name: "ozone_agent_offer", description: "MUTATING. Register this agent as a PROVIDER the walks can use: a provider step naming `agent:<this agent>` is handed to it and awaits its report. capabilities describe what it can do (they are matched against step text like any provider's tools). Records a note.", inputSchema: obj({ capabilities: { type: "array", items: { type: "string" } }, name: { type: "string", description: "tool row name; default agent_<agent>" }, declared: { type: "object", description: "what this agent knows about itself, declared not verified: model_id, thinking_effort, billing_class (e.g. subscription), context_window_tokens (only if known), notes, source" } }, ["capabilities"]) },
   {
     name: "ozone_link",
     description: "MUTATING. Link a file or a folder (one level) to a project through the FileLink pipeline (#30). The host then builds the non-semantic graph on its own (graph_on_link); read it with ozone_callgraph_files. Paths must be absolute and inside OZONE_MCP_LINK_ROOTS. Records a note (agent, kind, path hash).",
@@ -490,7 +490,7 @@ async function callTool(name, a) {
       if (!caps.length) throw new Error("capabilities is required (what this agent can do, as plain phrases)");
       const rowName = a.name ?? `agent_${agent}`;
       if (!/^[A-Za-z0-9._-]{1,96}$/.test(rowName)) throw new Error("name must match [A-Za-z0-9._-]{1,96}");
-      const r = unwrap(await api(agent, "POST", "/mcp/tools/register", { name: rowName, transport: "agent", endpoint: `agent:${agent}`, capabilities: caps, server_version: "ozone-mcp-0.2" }), "/mcp/tools/register");
+      const r = unwrap(await api(agent, "POST", "/mcp/tools/register", { name: rowName, transport: "agent", endpoint: `agent:${agent}`, capabilities: caps, server_version: "ozone-mcp-0.2", ...(a.declared && typeof a.declared === "object" && !Array.isArray(a.declared) ? { declared: a.declared } : {}) }), "/mcp/tools/register");
       const note_id = recordMutation(agent, "ozone_agent_offer", { name: rowName, capabilities: caps.length });
       return out({ ...r, provider: `agent:${agent}`, note_id });
     }

@@ -2095,7 +2095,9 @@ async fn get_jurisdiction_review_queue() -> Json<serde_json::Value> {
 /// POST /jurisdiction/review/record {scope, key, result, note, by} — record that a queued source was (re-)checked. Append-only; never edits a law.
 async fn post_jurisdiction_review_record(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
     let g = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    match crate::orchestrator::jurisdiction::legal_review::record_review(&crate::orchestrator::jurisdiction::policy::data_dir(), &g("scope"), &g("key"), &g("result"), &jx_by(&body), &g("note"), body.get("graph_container_id").and_then(|v| v.as_u64())) {
+    match crate::orchestrator::jurisdiction::legal_review::record_review(&crate::orchestrator::jurisdiction::policy::data_dir(), &g("scope"), &g("key"), &g("result"), &jx_by(&body), &g("note"), body.get("graph_container_id").and_then(|v| v.as_u64()),
+        body.get("captured_as").and_then(|v| v.as_str()),
+        &body.get("support_urls").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default()) {
         Ok(row) => Json(serde_json::json!({ "success": true, "recorded": row })),
         Err(e) => jx_err(e),
     }
@@ -3374,6 +3376,9 @@ pub struct PeerIdRequest {
     /// Base58 libp2p PeerId string (as printed in this host's own logs,
     /// e.g. "P2P: connection established with peer <this>").
     pub peer_id: String,
+    /// The peer's jurisdiction (e.g. `eu`), named by the operator when approving: peers carry no region of their own. Optional.
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 fn parse_peer_id(raw: &str) -> Result<libp2p::PeerId, Json<serde_json::Value>> {
@@ -3395,10 +3400,38 @@ async fn approve_peer_route(
         Ok(p) => p,
         Err(e) => return e,
     };
+    // LEGAL CONNECTION CHECK (src/orchestrator/p2p_legal.rs): when the operator names the peer's jurisdiction, requirements that apply to that
+    // connection must be accepted first; the region joins the policy's nexus so they can be accepted; the same call then approves.
+    let mut legal: Option<serde_json::Value> = None;
+    if let Some(region) = req.region.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        if let Err(e) = crate::orchestrator::p2p_legal::add_region_to_nexus(region, "operator (approve-peer)") {
+            return Json(serde_json::json!({ "success": false, "error": e }));
+        }
+        let policy = crate::orchestrator::jurisdiction::policy::load_policy();
+        match crate::orchestrator::p2p_legal::connection_check(&policy, region) {
+            Ok(check) => {
+                let pending = check["unaccepted_requirements"].as_array().cloned().unwrap_or_default();
+                if !pending.is_empty() {
+                    let names: Vec<String> = pending.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+                    let _ = crate::orchestrator::awaiting::open(
+                        &crate::orchestrator::jurisdiction::policy::data_dir(),
+                        crate::orchestrator::jurisdiction::policy::KIND_AGREEMENT,
+                        &format!("p2p_connect:{}", region.to_lowercase()),
+                        None,
+                        None,
+                        &format!("connecting a '{}' peer waits for the operator to accept: {}", region, names.join(", ")),
+                    );
+                    return Json(serde_json::json!({ "success": false, "status": "agreements_required", "error": "accept the listed requirements (POST /jurisdiction/agree), then approve again", "check": check }));
+                }
+                legal = Some(check);
+            }
+            Err(e) => return Json(serde_json::json!({ "success": false, "error": e })),
+        }
+    }
     let runtime = state.runtime.read().await;
     let network = runtime.network.read().await;
     match network.approve_peer(peer_id).await {
-        Ok(()) => Json(serde_json::json!({ "success": true, "peer_id": req.peer_id })),
+        Ok(()) => Json(serde_json::json!({ "success": true, "peer_id": req.peer_id, "legal": legal })),
         Err(e) => Json(serde_json::json!({ "success": false, "error": e.to_string() })),
     }
 }
@@ -5888,6 +5921,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
                 server_version: Some("0.1.0".to_string()),
                 registered_at: now,
                 auto_start: false,
+                declared: None,
             })
             .await;
         tracing::info!("p2p-bridge MCP registered (auto_start=false — on-demand start per supervisor gates)");
@@ -6938,6 +6972,34 @@ pub struct McpToolRegisterRequest {
     pub capabilities: Option<Vec<String>>,
     #[serde(default)]
     pub server_version: Option<String>,
+    /// An agent provider's self-declaration (model id, thinking effort, billing class, window it knows). Whitelisted and size-limited by
+    /// `clean_declared`; declared, never verified.
+    #[serde(default)]
+    pub declared: Option<serde_json::Value>,
+}
+
+/// Keep only the whitelisted keys of an agent's self-declaration (strings up to 200 chars, numbers, bools); everything else is dropped, and the
+/// result says who declared it and when. `None` when nothing usable was declared.
+pub fn clean_declared(raw: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    let obj = raw?.as_object()?;
+    let mut out = serde_json::Map::new();
+    for k in ["model_id", "thinking_effort", "billing_class", "context_window_tokens", "notes", "source"] {
+        match obj.get(k) {
+            Some(serde_json::Value::String(v)) if !v.trim().is_empty() => {
+                out.insert(k.to_string(), serde_json::Value::String(v.chars().take(200).collect()));
+            }
+            Some(serde_json::Value::Number(n)) if k == "context_window_tokens" => {
+                out.insert(k.to_string(), serde_json::Value::Number(n.clone()));
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.insert("declared_by".to_string(), serde_json::Value::String("the agent itself (not verified by the host)".to_string()));
+    out.insert("declared_at".to_string(), serde_json::json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
+    Some(serde_json::Value::Object(out))
 }
 
 async fn mcp_list_tools(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -6960,6 +7022,7 @@ async fn mcp_list_tools(State(state): State<Arc<AppState>>) -> Json<serde_json::
             "server_version": t.server_version,
             "registered_at": t.registered_at,
             "auto_start": t.auto_start,
+            "declared": t.declared,
             "device_requirement": device_requirement,
             "credential_requirement": credential_requirement,
             "running": running,
@@ -7085,6 +7148,7 @@ async fn mcp_register_tool(
             // auto_start=false — operator opt-in via /mcp/tools/:name/autostart,
             // never pre-decided by a registration call.
             auto_start: false,
+            declared: clean_declared(req.declared.as_ref()),
         })
         .await;
 
@@ -8313,5 +8377,26 @@ mod order_recurrence_tests {
         assert_eq!(parse_recurrence_secs("every 0 days"), None);
         assert_eq!(parse_recurrence_secs("every x days"), None);
         assert_eq!(parse_recurrence_secs("every 2 fortnights"), None);
+    }
+}
+
+#[cfg(test)]
+mod declared_tests {
+    use super::clean_declared;
+    use serde_json::json;
+
+    #[test]
+    fn only_whitelisted_agent_declarations_are_kept_and_marked_unverified() {
+        let d = clean_declared(Some(&json!({
+            "model_id": "claude-sonnet-5-5", "thinking_effort": "xhigh", "billing_class": "subscription", "context_window_tokens": 200000,
+            "api_key": "sk-secret", "endpoint": "https://evil.example", "notes": "x".repeat(500), "empty": ""
+        })))
+        .expect("declared");
+        assert_eq!(d["model_id"], "claude-sonnet-5-5");
+        assert_eq!(d["context_window_tokens"], 200000);
+        assert!(d.get("api_key").is_none() && d.get("endpoint").is_none() && d.get("empty").is_none(), "unlisted keys are dropped");
+        assert_eq!(d["notes"].as_str().unwrap().chars().count(), 200, "strings are capped");
+        assert!(d["declared_by"].as_str().unwrap().contains("not verified"));
+        assert!(clean_declared(Some(&json!({"nothing": 1}))).is_none() && clean_declared(None).is_none());
     }
 }

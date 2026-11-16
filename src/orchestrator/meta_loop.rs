@@ -581,6 +581,9 @@ async fn report_graph_coverage_once(store: &Arc<dyn StoreAccess>) {
     for ty in ["Methodology", "Blueprint", "JurisdictionRuleSet", "Category", "Pipeline"] {
         let Ok(ids) = store.list_ids(Some(ty)).await else { continue };
         let (mut total, mut with_rel, mut rel_entries, mut with_children, mut keyword_only) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        // the keyword hit funnel per container type, summed from each container's own `keyword_meta[*].hits` (what keyword search returned, what the
+        // relevance filter kept, what was packed into a prompt, what a plan applied): the labelled data a hybrid ranker would learn from
+        let mut funnel: std::collections::BTreeMap<&str, u64> = [("returned", 0u64), ("kept", 0), ("packed", 0), ("applied", 0), ("dropped", 0)].into_iter().collect();
         for id in ids {
             let Ok(Some(c)) = store.get_container(id).await else { continue };
             total += 1;
@@ -588,6 +591,13 @@ async fn report_graph_coverage_once(store: &Arc<dyn StoreAccess>) {
             let kids = c.pointer("/global_state/child_ids").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
             let kws = c.pointer("/local_state/context/keywords").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
             rel_entries += rels;
+            if let Some(km) = c.pointer("/local_state/context/keyword_meta").and_then(|v| v.as_object()) {
+                for (_kw, meta) in km {
+                    for (k, tot) in funnel.iter_mut() {
+                        *tot += meta.pointer(&format!("/hits/{k}")).and_then(|v| v.as_u64()).unwrap_or(0);
+                    }
+                }
+            }
             if rels > 0 {
                 with_rel += 1;
             }
@@ -600,7 +610,7 @@ async fn report_graph_coverage_once(store: &Arc<dyn StoreAccess>) {
         }
         by_type.insert(ty.to_string(), serde_json::json!({
             "containers": total, "with_relationships": with_rel, "relationship_entries": rel_entries,
-            "with_child_nodes": with_children, "reachable_only_by_keywords": keyword_only,
+            "with_child_nodes": with_children, "reachable_only_by_keywords": keyword_only, "keyword_hit_funnel": funnel,
         }));
     }
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

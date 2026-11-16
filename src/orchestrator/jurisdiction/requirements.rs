@@ -57,6 +57,13 @@ fn content_dirs() -> Vec<PathBuf> {
 }
 
 /// Every content file that may declare requirements for `label`, data-dir copy first, shipped copy second.
+/// (rules, declared requirements) of the content this instance holds for `label`, or `None` when there is no content file for it.
+pub fn content_summary(label: &str) -> Option<(usize, usize)> {
+    let path = files_for(&label.to_lowercase()).into_iter().next()?;
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    Some((v["rules"].as_array().map_or(0, |a| a.len()), v["requirements"].as_array().map_or(0, |a| a.len())))
+}
+
 fn files_for(label: &str) -> Vec<PathBuf> {
     let l = label.to_lowercase();
     if !valid_label(&l) {

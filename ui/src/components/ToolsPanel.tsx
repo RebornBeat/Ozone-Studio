@@ -211,6 +211,16 @@ export const ToolsPanel: React.FC<{ pollMs?: number }> = ({
                       {reqLabel}
                     </span>
                   )}
+                  {lead.declared && (
+                    <span
+                      className="ochip"
+                      title={`Declared by the agent itself, not verified by the host. ${lead.declared.notes ?? ""}${lead.declared.source ? ` Source: ${lead.declared.source}.` : ""}`}
+                    >
+                      {[lead.declared.model_id, lead.declared.thinking_effort ? `thinking ${lead.declared.thinking_effort}` : "", lead.declared.billing_class,
+                        lead.declared.context_window_tokens ? `${lead.declared.context_window_tokens} ctx` : "context not declared"]
+                        .filter(Boolean).join(" · ")}{" (agent-declared)"}
+                    </span>
+                  )}
                   <span style={{ flex: 1 }} />
                   <label
                     style={{

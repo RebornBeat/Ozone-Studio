@@ -269,6 +269,7 @@ pub fn registry_row(spec: &ToolSpec) -> crate::mcp::McpTool {
         server_version: Some("created-0.1".to_string()),
         registered_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         auto_start: false,
+        declared: None,
     }
 }
 
