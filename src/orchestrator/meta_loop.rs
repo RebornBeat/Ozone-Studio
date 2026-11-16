@@ -89,6 +89,7 @@ pub async fn run_methodology_meta_loop(
                 // 1b'') GRAPH WIRING (deterministic, additive): methodologies that name each other become graph neighbours; captured law text links to
                 // its scope; the evidence for graph-vs-keyword reach; caught confetti becomes open items for review (#528)
                 {
+                    let _ = crate::orchestrator::method_graph::repair_same_name_reference_edges_once(&store).await;
                     let rep = crate::orchestrator::method_graph::wire_methodology_references_once(&store).await;
                     stats.notes.push(format!("methodology graph: {} reference(s) found, {} edge(s) added", rep.references_found, rep.edges_added));
                     let _ = crate::orchestrator::method_graph::wire_legal_text_links_once(&store).await;

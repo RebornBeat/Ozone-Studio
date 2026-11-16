@@ -37,11 +37,17 @@ pub fn find_references(names: &[(u64, String)], self_id: u64, text: &str) -> Vec
     const MIN_NAME_CHARS: usize = 12;
     let hay = text.to_lowercase();
     let mut out = BTreeSet::new();
+    // a methodology never "references" one that carries ITS OWN name: auto-synthesized duplicates (e.g. six "Version Control and History")
+    // describe themselves by that name, so every copy would otherwise link to every other copy (found live 2026-11-16: 120 of 122 edges)
+    let own = names.iter().find(|(i, _)| *i == self_id).map(|(_, n)| n.trim().to_lowercase());
     for (id, name) in names {
         if *id == self_id {
             continue;
         }
         let n = name.trim().to_lowercase();
+        if own.as_deref() == Some(n.as_str()) {
+            continue;
+        }
         if n.chars().count() < MIN_NAME_CHARS {
             continue;
         }
@@ -142,6 +148,53 @@ pub async fn wire_methodology_references_once(store: &Arc<dyn StoreAccess>) -> W
     rep
 }
 
+/// Remove the `References` / `ReferencedBy` edges this module wrote between two methodologies that carry the SAME name (the duplicate-name bug above).
+/// Only edges between same-named containers, only of those two types written by `TextAnalysis`; the removed edges are written to
+/// `method_graph_repair_ledger.jsonl` BEFORE the container is updated, so each removal can be put back. Idempotent: nothing left to remove = no write.
+pub async fn repair_same_name_reference_edges_once(store: &Arc<dyn StoreAccess>) -> usize {
+    if !enabled() {
+        return 0;
+    }
+    let Ok(ids) = store.list_ids(Some("Methodology")).await else { return 0 };
+    let mut name_of: BTreeMap<u64, String> = BTreeMap::new();
+    for id in &ids {
+        if let Ok(Some(c)) = store.get_container(*id).await {
+            if let Some(n) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
+                name_of.insert(*id, n.trim().to_lowercase());
+            }
+        }
+    }
+    let mut removed_total = 0usize;
+    for id in &ids {
+        let Some(own) = name_of.get(id) else { continue };
+        let Ok(Some(c)) = store.get_container(*id).await else { continue };
+        let Some(rels) = c.pointer("/local_state/context/relationships").and_then(|r| r.as_array()) else { continue };
+        let is_bad = |r: &Value| {
+            matches!(r["relation_type"].as_str(), Some("References") | Some("ReferencedBy"))
+                && r["discovered_via"] == "TextAnalysis"
+                && r["target_id"].as_u64().and_then(|t| name_of.get(&t)).map_or(false, |n| n == own)
+        };
+        let (bad, keep): (Vec<Value>, Vec<Value>) = rels.iter().cloned().partition(|r| is_bad(r));
+        if bad.is_empty() {
+            continue;
+        }
+        crate::durable_write::append(
+            std::path::Path::new(&data_dir()).join("method_graph_repair_ledger.jsonl"),
+            json!({ "container_id": id, "removed_edges": bad, "reason": "same-name reference edges written by method_graph before the duplicate-name fix" }).to_string(),
+        );
+        let Some(mut ctx) = c.pointer("/local_state/context").cloned() else { continue };
+        ctx["relationships"] = Value::Array(keep);
+        match store.update_container(*id, json!({ "context": ctx })).await {
+            Ok(()) => removed_total += bad.len(),
+            Err(e) => tracing::warn!(container = id, error = %e, "methodology graph: could not remove same-name reference edges"),
+        }
+    }
+    if removed_total > 0 {
+        tracing::info!(removed = removed_total, "methodology graph: same-name reference edges removed (ledger: method_graph_repair_ledger.jsonl)");
+    }
+    removed_total
+}
+
 /// Link each scope's `JurisdictionRuleSet` to the text graph a legal-review record says it captured. Idempotent.
 pub async fn wire_legal_text_links_once(store: &Arc<dyn StoreAccess>) -> usize {
     if !enabled() {
@@ -195,6 +248,7 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
     // breadth: how many methodologies keyword search returns for one methodology's own keywords, against how many neighbours its edges name
     let (mut kw_results_total, mut neighbours_total, mut methodologies_total) = (0u64, 0u64, 0u64);
     let mut graph_only_examples: Vec<Value> = Vec::new();
+    let mut detail: Vec<Value> = Vec::new(); // per methodology: what keyword search returned and what its edges name, so every figure can be checked by hand
     for id in ids {
         let t0 = std::time::Instant::now();
         let Ok(Some(c)) = store.get_container(id).await else { continue };
@@ -219,6 +273,12 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
         kw_results_total += found.len() as u64;
         neighbours_total += rels.len() as u64;
         methodologies_total = kw_n;
+        detail.push(json!({
+            "id": id,
+            "keyword_results": found.iter().collect::<Vec<_>>(),
+            "edge_targets": rels.iter().collect::<BTreeSet<_>>(),
+            "edge_targets_not_in_keyword_results": rels.iter().filter(|r| !found.contains(r)).collect::<BTreeSet<_>>(),
+        }));
         for r in rels {
             edges += 1;
             if found.contains(&r) {
@@ -238,6 +298,7 @@ pub async fn report_retrieval_reach_once(store: &Arc<dyn StoreAccess>) {
         "also_found_by_keyword_search_from_the_same_methodology": also_by_keywords,
         "reached_only_through_the_graph": graph_only,
         "graph_only_examples": graph_only_examples,
+        "per_methodology": detail,
         "methodologies_with_edges_and_keywords": methodologies_total,
         "avg_methodologies_returned_by_keyword_search": avg(kw_results_total as u128, methodologies_total),
         "avg_methodologies_named_by_edges": avg(neighbours_total as u128, methodologies_total),
@@ -296,6 +357,13 @@ mod tests {
     fn a_full_methodology_name_in_a_rule_is_a_reference() {
         let text = "IF data on the EU is changed THEN save before-copies; for a change to live data follow 'Changing Live Data: Look, Copy, Check, Apply One, Verify, Keep a Way Back'";
         assert_eq!(find_references(&names(), 1, text), vec![2]);
+    }
+
+    #[test]
+    fn a_duplicate_named_methodology_is_never_a_reference() {
+        let n = vec![(1, "Version Control and History".to_string()), (2, "Version Control and History".to_string()), (3, "Data Integrity and Verification".to_string())];
+        let text = "Auto-synthesized methodology for: Version Control and History; relies on Data Integrity and Verification";
+        assert_eq!(find_references(&n, 1, text), vec![3], "the same-named copy (2) is not a reference, the different methodology (3) is");
     }
 
     #[test]
