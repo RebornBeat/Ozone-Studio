@@ -5,7 +5,11 @@
 //! shared), `national/<code>.json`, `local/<code>.json` (incl. `eu`) — rules AND declared requirements. It builds a durable QUEUE of the sources
 //! that need a (re-)check and why:
 //!   * `never_re_checked`            no check was ever recorded (no `reviewed` date on the content, no row in `legal_review_log.jsonl`)
-//!   * `overdue`                     the last recorded check is older than the review interval (`OZONE_LEGAL_REVIEW_DAYS`, default 90)
+//!   * `overdue`                     the last recorded check is older than the review interval (`OZONE_LEGAL_REVIEW_DAYS`, default 90) — ONLY for
+//!                                   a source that declares no dates of its own
+//!   * `review_date_reached` / `now_in_force` / `end_date_reached`   the law's OWN dates (optional `review_by`, `effective_from`, `effective_until`
+//!                                   or `repealed_on` on a rule or requirement, ISO `YYYY-MM-DD`) have passed since the last check. A law stays active until
+//!                                   its own end date; nothing is trimmed by age. An interval is only the default for sources that carry no dates.
 //!   * `official_source_unconfirmed` a rule of that source has `official_source` not true
 //!   * `no_retrieved_snippet`        a rule of that source carries no `retrieved_snippet`
 //! Each queue item carries `how`: the exact walk prompt that captures the source as TEXT (browser tool for a page/PDF, document tool for a file) so
@@ -119,6 +123,9 @@ struct Acc {
     official_unconfirmed: bool,
     no_snippet: bool,
     reviewed_days: Option<i64>,
+    review_by: Option<i64>,
+    eff_from: Option<i64>,
+    eff_until: Option<i64>,
 }
 
 /// The queue as of `now_ms`: every source whose knowledge needs a (re-)check, with the reasons.
@@ -137,7 +144,7 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
             let key = format!("{label}|{sid}");
             let a = accs.entry(key).or_insert_with(|| {
                 total_sources += 1;
-                Acc { scope: label.clone(), kind: "rule_source", key: sid.clone(), source: source.to_string(), topics: Vec::new(), official_unconfirmed: false, no_snippet: false, reviewed_days: None }
+                Acc { scope: label.clone(), kind: "rule_source", key: sid.clone(), source: source.to_string(), topics: Vec::new(), official_unconfirmed: false, no_snippet: false, reviewed_days: None, review_by: None, eff_from: None, eff_until: None }
             });
             if let Some(t) = r["condition"].as_str() {
                 if !a.topics.iter().any(|x| x == t) {
@@ -153,6 +160,11 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
             if let Some(d) = r["reviewed"].as_str().and_then(iso_days) {
                 a.reviewed_days = Some(a.reviewed_days.map_or(d, |x| x.max(d)));
             }
+            // the law's own dates: the EARLIEST date of each kind across the source's rules is the one that falls due first
+            let earliest = |cur: Option<i64>, v: Option<i64>| match (cur, v) { (Some(x), Some(y)) => Some(x.min(y)), (x, y) => x.or(y) };
+            a.review_by = earliest(a.review_by, r["review_by"].as_str().and_then(iso_days));
+            a.eff_from = earliest(a.eff_from, r["effective_from"].as_str().and_then(iso_days));
+            a.eff_until = earliest(a.eff_until, r["effective_until"].as_str().or_else(|| r["repealed_on"].as_str()).and_then(iso_days));
         }
         for r in v["requirements"].as_array().into_iter().flatten() {
             let Some(rk) = r["key"].as_str() else { continue };
@@ -168,6 +180,9 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
                     official_unconfirmed: false,
                     no_snippet: false,
                     reviewed_days: r["reviewed"].as_str().and_then(iso_days),
+                    review_by: r["review_by"].as_str().and_then(iso_days),
+                    eff_from: r["effective_from"].as_str().and_then(iso_days),
+                    eff_until: r["effective_until"].as_str().or_else(|| r["repealed_on"].as_str()).and_then(iso_days),
                 },
             );
         }
@@ -180,10 +195,23 @@ pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interv
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
         };
+        let dated = a.review_by.is_some() || a.eff_from.is_some() || a.eff_until.is_some();
         match last {
             None => reasons.push("never_re_checked"),
-            Some(d) if today - d > interval_days as i64 => reasons.push("overdue"),
+            // a source with its own dates is scheduled by those dates, never by age
+            Some(d) if !dated && today - d > interval_days as i64 => reasons.push("overdue"),
             _ => {}
+        }
+        // a date counts once it has passed and no check has been recorded since that date
+        let passed = |due: Option<i64>| due.map_or(false, |x| x <= today && last.map_or(true, |l| l < x));
+        if passed(a.review_by) {
+            reasons.push("review_date_reached");
+        }
+        if passed(a.eff_from) {
+            reasons.push("now_in_force");
+        }
+        if passed(a.eff_until) {
+            reasons.push("end_date_reached");
         }
         if a.official_unconfirmed {
             reasons.push("official_source_unconfirmed");
@@ -312,6 +340,39 @@ mod tests {
         std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": now, "scope":"do","key":"https://example.gob.do/l.pdf","result":"unchanged"}))).unwrap();
         let q2 = build_queue(&dirs, data.to_str().unwrap(), now, 90);
         assert!(!q2["items"].as_array().unwrap().iter().any(|i| i["scope"] == "do"), "{q2}");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_law_is_reviewed_by_its_own_dates_not_by_age() {
+        let dir = tmp("dates");
+        // checked 2026-01-01; three laws: no dates (interval applies), one with a future review date, one whose end date has passed
+        std::fs::write(
+            dir.join("global.json"),
+            r#"{"rules":[
+              {"scope":"Global","condition":"a","action":"Log","source":"Plain law https://x.org/a.pdf","official_source":true,"retrieved_snippet":"s"},
+              {"scope":"Global","condition":"b","action":"Log","source":"Dated law https://x.org/b.pdf","official_source":true,"retrieved_snippet":"s","review_by":"2027-06-01","effective_from":"2025-01-01"},
+              {"scope":"Global","condition":"c","action":"Log","source":"Ended law https://x.org/c.pdf","official_source":true,"retrieved_snippet":"s","repealed_on":"2026-06-01"}]}"#,
+        )
+        .unwrap();
+        let data = tmp("datesd");
+        let day = |d: &str| iso_days(d).unwrap() as u64 * 86_400_000;
+        let line = |k: &str| format!("{}\n", json!({"at_ms": day("2026-01-01"), "scope":"global","key":k,"result":"unchanged"}));
+        std::fs::write(data.join(LOG_FILE), [line("https://x.org/a.pdf"), line("https://x.org/b.pdf"), line("https://x.org/c.pdf")].concat()).unwrap();
+        let dirs = vec![dir.clone()];
+        // 400 days after the check: the plain law is overdue by interval; the dated law is NOT (its own dates have not reached); the ended law is due by its end date
+        let q = build_queue(&dirs, data.to_str().unwrap(), day("2027-02-05"), 90);
+        let reasons = |key: &str| q["items"].as_array().unwrap().iter().find(|i| i["key"] == key).map(|i| i["reasons"].clone());
+        assert_eq!(reasons("https://x.org/a.pdf"), Some(json!(["overdue"])));
+        assert_eq!(reasons("https://x.org/b.pdf"), None, "a law with its own future review date is not trimmed by age: {q}");
+        assert_eq!(reasons("https://x.org/c.pdf"), Some(json!(["end_date_reached"])));
+        // once its review date has passed, the dated law is due; once a check is recorded after the date, it clears
+        let later = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
+        assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf" && i["reasons"] == json!(["review_date_reached"])));
+        std::fs::write(data.join(LOG_FILE), format!("{}{}", line("https://x.org/b.pdf"), format!("{}\n", json!({"at_ms": day("2027-06-15"), "scope":"global","key":"https://x.org/b.pdf","result":"unchanged"})))).unwrap();
+        let cleared = build_queue(&dirs, data.to_str().unwrap(), day("2027-07-01"), 90);
+        assert!(!cleared["items"].as_array().unwrap().iter().any(|i| i["key"] == "https://x.org/b.pdf"));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&data);
     }

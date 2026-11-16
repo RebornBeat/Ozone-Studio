@@ -8258,14 +8258,22 @@ impl PipelineExecutor for SubprocessExecutor {
             // surface it so capture records the cause and the retry loop
             // can actually react.
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            // The prompt binary reports an execution error as JSON on STDOUT ({"error": …, "success": false}) and exits 1 with an empty
+            // stderr, so reading only stderr dropped the real cause ("exit Some(1): " with nothing after it — found live 2026-11-16 across
+            // 90+ failed text calls). Carry the reported error along so the capture row and the retry loop can see why.
+            let reported = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                .ok()
+                .and_then(|v| v.get("error").map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string())))
+                .unwrap_or_default();
             eprintln!(
-                "SubprocessExecutor: internal prompt pipeline exited non-zero: {}",
-                stderr
+                "SubprocessExecutor: internal prompt pipeline exited non-zero: {} {}",
+                stderr, reported
             );
             return Err(format!(
-                "internal prompt pipeline failed (exit {:?}): {}",
+                "internal prompt pipeline failed (exit {:?}): {}{}",
                 output.status.code(),
-                stderr.trim()
+                stderr.trim(),
+                if reported.is_empty() { String::new() } else { format!(" [prompt pipeline reported: {}]", reported) }
             ));
         }
 
