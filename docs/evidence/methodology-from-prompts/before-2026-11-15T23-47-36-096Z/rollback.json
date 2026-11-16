@@ -1,0 +1,11 @@
+{
+ "created": [
+  {
+   "slug": "legal-knowledge-sourced-captured-as-text-scoped-reviewed",
+   "id": 40891,
+   "version": 1
+  }
+ ],
+ "updated": [],
+ "how": "created: pipeline 12 {action:'Delete', methodology_id} or DeleteContainer; updated: point the container's storage.object_store_path back at body_<id>.json's original path (before copy in this folder)"
+}

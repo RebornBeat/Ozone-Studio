@@ -1,0 +1,305 @@
+//! LEGAL KNOWLEDGE REVIEW (operator 2026-11-15: "each instance reviews in meta loop regularly its laws and U.N. laws … a guide on creating or
+//! capturing new laws … in meta loops").
+//!
+//! What it is: a DETERMINISTIC pass of the methodology meta loop (no model call) over the instance's OWN legal knowledge — `global.json` (U.N.-level,
+//! shared), `national/<code>.json`, `local/<code>.json` (incl. `eu`) — rules AND declared requirements. It builds a durable QUEUE of the sources
+//! that need a (re-)check and why:
+//!   * `never_re_checked`            no check was ever recorded (no `reviewed` date on the content, no row in `legal_review_log.jsonl`)
+//!   * `overdue`                     the last recorded check is older than the review interval (`OZONE_LEGAL_REVIEW_DAYS`, default 90)
+//!   * `official_source_unconfirmed` a rule of that source has `official_source` not true
+//!   * `no_retrieved_snippet`        a rule of that source carries no `retrieved_snippet`
+//! Each queue item carries `how`: the exact walk prompt that captures the source as TEXT (browser tool for a page/PDF, document tool for a file) so
+//! it is graphed in the text modality. The check itself is a normal Ozone walk, gated and graphed like any other; a result is RECORDED with
+//! `record_review` (append-only log: scope, source, result, by, note).
+//!
+//! What it never does: change a law. A changed source becomes a proposal in `assets/jurisdiction/elevation-queue/` for the operator (national
+//! content is Log-only unless the operator elevates it, docs/JURISDICTION_SETUP.md). Nothing is dropped: the queue is rewritten whole each pass
+//! from the content and the log, so it is always consistent with both. Kill switch: `OZONE_LEGAL_REVIEW=off`.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const QUEUE_FILE: &str = "legal_review_queue.json";
+pub const LOG_FILE: &str = "legal_review_log.jsonl";
+const DEFAULT_INTERVAL_DAYS: u64 = 90;
+const RESULTS: &[&str] = &["unchanged", "changed", "source_unreachable", "source_replaced", "proposal_opened"];
+
+pub fn enabled() -> bool {
+    !matches!(std::env::var("OZONE_LEGAL_REVIEW").ok().as_deref().map(str::trim), Some("off") | Some("0") | Some("false"))
+}
+
+pub fn interval_days() -> u64 {
+    std::env::var("OZONE_LEGAL_REVIEW_DAYS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|d| *d > 0).unwrap_or(DEFAULT_INTERVAL_DAYS)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Days since 1970-01-01 of an ISO `YYYY-MM-DD` (leading date of any longer ISO string); `None` when it is not a date.
+fn iso_days(s: &str) -> Option<i64> {
+    let d = s.trim().get(0..10)?;
+    let (y, rest) = d.split_once('-')?;
+    let (m, day) = rest.split_once('-')?;
+    let (y, m, day): (i64, i64, i64) = (y.parse().ok()?, m.parse().ok()?, day.parse().ok()?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // civil-from-days inverse (Howard Hinnant)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+fn url_of(source: &str) -> Option<String> {
+    let i = source.find("http://").or_else(|| source.find("https://"))?;
+    let rest = &source[i..];
+    let end = rest.find(|c: char| c.is_whitespace() || c == ')' || c == '"' || c == '<').unwrap_or(rest.len());
+    Some(rest[..end].trim_end_matches(&['.', ',', ';'][..]).to_string())
+}
+
+/// `<label>` -> the content file to read (data-dir copy first, then the shipped copy), like `requirements::files_for`.
+fn content_files(dirs: &[PathBuf]) -> BTreeMap<String, PathBuf> {
+    let mut out: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for d in dirs {
+        let g = d.join("global.json");
+        if g.is_file() {
+            out.entry("global".to_string()).or_insert(g);
+        }
+        for sub in ["national", "local"] {
+            let Ok(rd) = std::fs::read_dir(d.join(sub)) else { continue };
+            let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map_or(false, |x| x == "json")).collect();
+            files.sort();
+            for p in files {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    out.entry(stem.to_lowercase()).or_insert(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Latest recorded check (ms) per `scope|key`, from the append-only log.
+fn last_checks(data_dir: &str) -> BTreeMap<String, u64> {
+    let mut m: BTreeMap<String, u64> = BTreeMap::new();
+    let Ok(t) = std::fs::read_to_string(Path::new(data_dir).join(LOG_FILE)) else { return m };
+    for l in t.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        let (Some(s), Some(k), Some(at)) = (v["scope"].as_str(), v["key"].as_str(), v["at_ms"].as_u64()) else { continue };
+        let e = m.entry(format!("{s}|{k}")).or_insert(0);
+        *e = (*e).max(at);
+    }
+    m
+}
+
+struct Acc {
+    scope: String,
+    kind: &'static str,
+    key: String,
+    source: String,
+    topics: Vec<String>,
+    official_unconfirmed: bool,
+    no_snippet: bool,
+    reviewed_days: Option<i64>,
+}
+
+/// The queue as of `now_ms`: every source whose knowledge needs a (re-)check, with the reasons.
+pub fn build_queue(content_dirs: &[PathBuf], data_dir: &str, now_ms: u64, interval_days: u64) -> Value {
+    let files = content_files(content_dirs);
+    let checks = last_checks(data_dir);
+    let today = (now_ms / 86_400_000) as i64;
+    let mut accs: BTreeMap<String, Acc> = BTreeMap::new();
+    let mut total_sources = 0usize;
+    for (label, path) in &files {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        for r in v["rules"].as_array().into_iter().flatten() {
+            let Some(source) = r["source"].as_str().filter(|s| !s.trim().is_empty()) else { continue };
+            let sid = url_of(source).unwrap_or_else(|| source.chars().take(120).collect());
+            let key = format!("{label}|{sid}");
+            let a = accs.entry(key).or_insert_with(|| {
+                total_sources += 1;
+                Acc { scope: label.clone(), kind: "rule_source", key: sid.clone(), source: source.to_string(), topics: Vec::new(), official_unconfirmed: false, no_snippet: false, reviewed_days: None }
+            });
+            if let Some(t) = r["condition"].as_str() {
+                if !a.topics.iter().any(|x| x == t) {
+                    a.topics.push(t.to_string());
+                }
+            }
+            if r["official_source"].as_bool() != Some(true) {
+                a.official_unconfirmed = true;
+            }
+            if r["retrieved_snippet"].as_str().map_or(true, |s| s.trim().is_empty()) {
+                a.no_snippet = true;
+            }
+            if let Some(d) = r["reviewed"].as_str().and_then(iso_days) {
+                a.reviewed_days = Some(a.reviewed_days.map_or(d, |x| x.max(d)));
+            }
+        }
+        for r in v["requirements"].as_array().into_iter().flatten() {
+            let Some(rk) = r["key"].as_str() else { continue };
+            total_sources += 1;
+            accs.insert(
+                format!("{label}|requirement:{rk}"),
+                Acc {
+                    scope: label.clone(),
+                    kind: "requirement",
+                    key: format!("requirement:{rk}"),
+                    source: r["source"].as_str().unwrap_or("").to_string(),
+                    topics: vec![r["title"].as_str().unwrap_or(rk).to_string()],
+                    official_unconfirmed: false,
+                    no_snippet: false,
+                    reviewed_days: r["reviewed"].as_str().and_then(iso_days),
+                },
+            );
+        }
+    }
+    let mut items = Vec::new();
+    for (k, a) in &accs {
+        let mut reasons: Vec<&str> = Vec::new();
+        let logged_days = checks.get(k).map(|ms| (*ms / 86_400_000) as i64);
+        let last = match (a.reviewed_days, logged_days) {
+            (Some(x), Some(y)) => Some(x.max(y)),
+            (x, y) => x.or(y),
+        };
+        match last {
+            None => reasons.push("never_re_checked"),
+            Some(d) if today - d > interval_days as i64 => reasons.push("overdue"),
+            _ => {}
+        }
+        if a.official_unconfirmed {
+            reasons.push("official_source_unconfirmed");
+        }
+        if a.no_snippet {
+            reasons.push("no_retrieved_snippet");
+        }
+        if reasons.is_empty() {
+            continue;
+        }
+        let how = match url_of(&a.source) {
+            Some(u) => format!(
+                "Use the browser tool to open {u} and quote verbatim, with article numbers, the text that supports: {}. Capture the quoted text as text so it can be graphed as legal text for the {} jurisdiction. Say plainly if the page cannot be read.",
+                a.topics.join("; "),
+                a.scope.to_uppercase()
+            ),
+            None => format!(
+                "Find the official published text of: {}. Quote verbatim, with article numbers, the text that supports: {}. Capture it as text so it can be graphed as legal text for the {} jurisdiction. Name the source you used.",
+                a.source,
+                a.topics.join("; "),
+                a.scope.to_uppercase()
+            ),
+        };
+        items.push(json!({
+            "scope": a.scope, "kind": a.kind, "key": a.key, "source": a.source, "topics": a.topics, "reasons": reasons,
+            "last_checked_day": last.map(|d| d.to_string()), "how": how,
+        }));
+    }
+    json!({
+        "generated_at_ms": now_ms, "interval_days": interval_days, "scopes": files.keys().collect::<Vec<_>>(),
+        "total_sources": total_sources, "queued": items.len(), "items": items,
+        "note": "evidence for review only — no law is changed by this queue; a changed source becomes a proposal for the operator (elevation queue)",
+    })
+}
+
+fn default_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from(super::policy::data_dir()).join("jurisdiction"), crate::bootstrap::BootstrapManager::resolve_assets_dir().join("jurisdiction")]
+}
+
+/// The queue now (used by the route; nothing is written).
+pub fn queue_now() -> Value {
+    build_queue(&default_dirs(), &super::policy::data_dir(), now_ms(), interval_days())
+}
+
+/// One meta-loop pass: rebuild the queue and persist it (durable replace). `None` when the kill switch is off.
+pub fn run_once() -> Option<(usize, usize)> {
+    if !enabled() {
+        return None;
+    }
+    let q = queue_now();
+    let (queued, total) = (q["queued"].as_u64().unwrap_or(0) as usize, q["total_sources"].as_u64().unwrap_or(0) as usize);
+    crate::durable_write::replace(Path::new(&super::policy::data_dir()).join(QUEUE_FILE), serde_json::to_string_pretty(&q).unwrap_or_default().into_bytes());
+    Some((queued, total))
+}
+
+/// Record that a source was (re-)checked. Append-only; refuses an unknown result or an empty scope/key. Returns the row written.
+pub fn record_review(data_dir: &str, scope: &str, key: &str, result: &str, by: &str, note: &str) -> Result<Value, String> {
+    if scope.trim().is_empty() || key.trim().is_empty() {
+        return Err("a review record needs `scope` and `key` (as listed in the queue)".into());
+    }
+    if !RESULTS.contains(&result) {
+        return Err(format!("result must be one of {}", RESULTS.join(", ")));
+    }
+    let row = json!({ "at_ms": now_ms(), "scope": scope.trim().to_lowercase(), "key": key.trim(), "result": result, "by": by, "note": note.chars().take(2000).collect::<String>() });
+    crate::durable_write::append(Path::new(data_dir).join(LOG_FILE), row.to_string());
+    Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("legal_review_{name}_{}_{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(p.join("national")).unwrap();
+        p
+    }
+
+    #[test]
+    fn dates_parse_and_urls_are_found() {
+        assert_eq!(iso_days("1970-01-02"), Some(1));
+        assert_eq!(iso_days("2026-11-15 (texts drafted)").map(|d| d > 20000), Some(true));
+        assert_eq!(iso_days("not a date"), None);
+        assert_eq!(url_of("Ley 172-13 — https://example.gob.do/a/b.pdf)."), Some("https://example.gob.do/a/b.pdf".to_string()));
+        assert_eq!(url_of("UDHR Article 12"), None);
+    }
+
+    #[test]
+    fn queue_lists_unchecked_sources_and_a_recorded_check_clears_them_until_overdue() {
+        let dir = tmp("q");
+        std::fs::write(
+            dir.join("global.json"),
+            r#"{"rules":[{"scope":"Global","condition":"personal data","action":"Warn","source":"UDHR Article 12 (right to privacy)"}],
+                "requirements":[{"key":"k1","title":"T","text":"x","source":"GDPR Art. 1","reviewed":"2026-11-15"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("national/do.json"),
+            r#"{"rules":[{"scope":{"National":"DO"},"condition":"personal data","action":"Log","source":"Ley 172-13 — https://example.gob.do/l.pdf","official_source":true,"retrieved_snippet":"s"}]}"#,
+        )
+        .unwrap();
+        let data = tmp("d");
+        let dirs = vec![dir.clone()];
+        let now = iso_days("2026-11-20").unwrap() as u64 * 86_400_000;
+        let q = build_queue(&dirs, data.to_str().unwrap(), now, 90);
+        let keys: Vec<String> = q["items"].as_array().unwrap().iter().map(|i| format!("{}|{}", i["scope"].as_str().unwrap(), i["key"].as_str().unwrap())).collect();
+        // the UDHR rule has no review, no official flag, no snippet; the DO rule is official + snippet but never re-checked; the requirement was reviewed 5 days ago
+        assert!(keys.iter().any(|k| k.starts_with("global|UDHR")), "{keys:?}");
+        assert!(keys.iter().any(|k| k == "do|https://example.gob.do/l.pdf"), "{keys:?}");
+        assert!(!keys.iter().any(|k| k.contains("requirement:k1")), "a requirement reviewed 5 days ago is not due: {keys:?}");
+        let do_item = q["items"].as_array().unwrap().iter().find(|i| i["scope"] == "do").unwrap();
+        assert_eq!(do_item["reasons"], json!(["never_re_checked"]));
+        assert!(do_item["how"].as_str().unwrap().contains("Use the browser tool to open https://example.gob.do/l.pdf"));
+        // far in the future the requirement is overdue
+        let later = build_queue(&dirs, data.to_str().unwrap(), now + 200 * 86_400_000, 90);
+        assert!(later["items"].as_array().unwrap().iter().any(|i| i["key"] == "requirement:k1" && i["reasons"] == json!(["overdue"])));
+        // a recorded check removes the never-checked reason (the DO rule is otherwise complete)
+        record_review(data.to_str().unwrap(), "do", "https://example.gob.do/l.pdf", "unchanged", "test", "").unwrap();
+        // durable_write is asynchronous: write the row directly for the deterministic test
+        std::fs::write(data.join(LOG_FILE), format!("{}\n", json!({"at_ms": now, "scope":"do","key":"https://example.gob.do/l.pdf","result":"unchanged"}))).unwrap();
+        let q2 = build_queue(&dirs, data.to_str().unwrap(), now, 90);
+        assert!(!q2["items"].as_array().unwrap().iter().any(|i| i["scope"] == "do"), "{q2}");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_record_needs_scope_key_and_a_known_result() {
+        assert!(record_review("/nonexistent-ozone-test", "", "k", "unchanged", "t", "").is_err());
+        assert!(record_review("/nonexistent-ozone-test", "do", "k", "made up", "t", "").is_err());
+    }
+}

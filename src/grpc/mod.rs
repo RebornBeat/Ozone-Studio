@@ -2083,6 +2083,24 @@ async fn post_jurisdiction_agree(Json(body): Json<serde_json::Value>) -> Json<se
     }
 }
 
+/// GET /jurisdiction/review_queue — the instance's legal knowledge (U.N./global, national, local, EU rules and requirements) that needs a
+/// (re-)check, with the reasons and the walk prompt that captures each source as text. Read-only; built fresh from the content and the review log.
+async fn get_jurisdiction_review_queue() -> Json<serde_json::Value> {
+    let mut q = crate::orchestrator::jurisdiction::legal_review::queue_now();
+    q["success"] = serde_json::Value::Bool(true);
+    q["enabled"] = serde_json::Value::Bool(crate::orchestrator::jurisdiction::legal_review::enabled());
+    Json(q)
+}
+
+/// POST /jurisdiction/review/record {scope, key, result, note, by} — record that a queued source was (re-)checked. Append-only; never edits a law.
+async fn post_jurisdiction_review_record(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let g = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match crate::orchestrator::jurisdiction::legal_review::record_review(&crate::orchestrator::jurisdiction::policy::data_dir(), &g("scope"), &g("key"), &g("result"), &jx_by(&body), &g("note")) {
+        Ok(row) => Json(serde_json::json!({ "success": true, "recorded": row })),
+        Err(e) => jx_err(e),
+    }
+}
+
 /// GET /jurisdiction/decisions?since=<ms> — the append-only decision log (hashes and rule vocabulary only; never content).
 async fn get_jurisdiction_decisions(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> Json<serde_json::Value> {
     let since = q.get("since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
@@ -5984,6 +6002,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/jurisdiction/policy/export", get(get_jurisdiction_policy_export))
         .route("/jurisdiction/policy/share", post(post_jurisdiction_policy_share))
         .route("/jurisdiction/agree", post(post_jurisdiction_agree))
+        .route("/jurisdiction/review_queue", get(get_jurisdiction_review_queue))
+        .route("/jurisdiction/review/record", post(post_jurisdiction_review_record))
         .route("/jurisdiction/decisions", get(get_jurisdiction_decisions))
         .route("/jurisdiction/outbound/check", post(post_jurisdiction_outbound_check))
         .route("/jurisdiction/outbound/approve", post(post_jurisdiction_outbound_approve))

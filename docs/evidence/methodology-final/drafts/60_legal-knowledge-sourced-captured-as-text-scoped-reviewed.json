@@ -1,0 +1,101 @@
+{
+ "slug": "legal-knowledge-sourced-captured-as-text-scoped-reviewed",
+ "kind": "create",
+ "status": "ready",
+ "target_name": null,
+ "target_hint": null,
+ "source_quotes": [
+  "we should have a guide on creating or capturing new laws and this should be in meta loops",
+  "each instance reviews in meta loop regularly its laws and U.N. laws; U.N. laws are global, can be shared and per jurisdiction",
+  "we can obtain the file pdf doc or even from graph and graph it, all on text modality",
+  "in DO it wouldn't appear unless connecting to an EU peer"
+ ],
+ "overlap_check": "'Jurisdiction Is a Per-Instance Policy With a Durable Record' covers the policy, agreements and the decision log; 'Peer Marketplace Notifies and Gates' covers sharing and gates. Neither says how a law is sourced and captured as text, how a requirement is scoped, or that the meta loop reviews the instance's laws on a schedule; this one does and cross-references both.",
+ "memory_links": "feedback_ozone_does_the_work_native, project_p2p_notify_and_gate, feedback_use_ozone_path_no_credential_scripts",
+ "evidence": [
+  "docs/LEGAL_KNOWLEDGE_GUIDE.md",
+  "docs/evidence/live-surgery/JURISDICTION_AGREEMENTS_SCOPE_2026-11-15.md",
+  "src/orchestrator/jurisdiction/legal_review.rs"
+ ],
+ "payload": {
+  "action": "Create",
+  "name": "Legal Knowledge Is Sourced From the Official Text, Captured as Text, Scoped and Reviewed on a Schedule",
+  "category_id": 0,
+  "description": "A law, treaty or requirement enters the instance from its official published text, found by search and captured as text through Ozone (browser or document tool, text modality), never written from memory. Each requirement carries its own scope. The meta loop reviews every law and U.N. source the instance holds on a schedule and queues what was never re-checked, is overdue, lacks an official source or a snippet. Review never changes a law: a change is a proposal the operator decides.",
+  "principles": [
+   {
+    "name": "The official text, found and cited, not remembered",
+    "description": "A rule's source is a real, current publication with its URL; the quoted text is kept with the rule so anyone can check it.",
+    "priority": 5
+   },
+   {
+    "name": "Scope is part of the requirement",
+    "description": "A requirement says what it covers (outbound, personal data, walk entry, p2p, one destination) and which jurisdiction declared it. A DO instance does not carry an EU requirement unless an EU nexus is declared.",
+    "priority": 5
+   },
+   {
+    "name": "Knowledge ages, so it is reviewed",
+    "description": "Every source has a last-checked date. The meta loop queues what was never checked or is overdue and says why; nothing is silently trusted because it was once right.",
+    "priority": 4
+   }
+  ],
+  "heuristics": [
+   {
+    "condition": "a source cannot be read (page refused, PDF unreadable)",
+    "action": "record it as unreachable in the review log and keep the rule as it is; never invent the text and never drop the rule"
+   },
+   {
+    "condition": "a U.N. or global source is shared with a peer",
+    "action": "share it as a rule-set manifest through the marketplace; a received file is staged and the operator decides"
+   },
+   {
+    "condition": "a check finds the law changed",
+    "action": "open a proposal in the elevation queue with the new text and its source; the shipped content changes only by the operator's act"
+   }
+  ],
+  "decision_rules": [
+   {
+    "name": "Capture from the official text",
+    "condition": "a law, treaty or requirement is added or changed",
+    "outcome": "find the official text by search, record its URL, capture it as text through a walk (browser or document tool), keep the quoted text as the rule's snippet, and set its reviewed date",
+    "requires": []
+   },
+   {
+    "name": "Give every requirement its scope",
+    "condition": "a requirement is declared",
+    "outcome": "declare it in the content of the jurisdiction it comes from with its applies scope; instance-wide only when it truly covers every outbound call",
+    "requires": []
+   },
+   {
+    "name": "The meta loop reviews the instance's laws",
+    "condition": "the meta loop runs a pass",
+    "outcome": "rebuild the legal review queue from the U.N./global, national, local and declared-requirement content: never re-checked, overdue, official source unconfirmed, no snippet; the check is a walk and its result is recorded in the append-only review log",
+    "requires": []
+   },
+   {
+    "name": "Review proposes, the operator decides",
+    "condition": "a re-check finds a changed or stronger rule",
+    "outcome": "write a proposal to the elevation queue; do not change shipped content, and do not raise any action above Log without the operator's act",
+    "requires": []
+   }
+  ],
+  "keywords": [
+   "legal knowledge",
+   "jurisdiction",
+   "law capture",
+   "official source",
+   "review queue",
+   "text modality",
+   "U.N. law"
+  ],
+  "topics": [
+   "jurisdiction",
+   "legal knowledge",
+   "meta loop"
+  ]
+ },
+ "final": {
+  "version": "v1",
+  "decision": "keep"
+ }
+}

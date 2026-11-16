@@ -85,6 +85,11 @@ pub async fn run_methodology_meta_loop(
                 audit_methodology_quality_once(&store, &mut stats).await;
                 // 1c) REFINEMENT REPORT (E26, deterministic): aggregates what the rule gate recorded — no model call, nothing changed
                 summarize_refinement_candidates();
+                // 1c') LEGAL KNOWLEDGE REVIEW (deterministic, no model call): which of the instance's laws / U.N. sources / requirements need a
+                // (re-)check, with the walk prompt that captures each as text. Never changes a law. Kill switch OZONE_LEGAL_REVIEW=off.
+                if let Some((queued, total)) = crate::orchestrator::jurisdiction::legal_review::run_once() {
+                    tracing::info!(queued, total, "Methodology meta-loop: legal knowledge review queue rebuilt");
+                }
                 // 1d) REFINEMENT ACTION (operator 2026-11-10: "yes we want to refine, take action"): a rule that does not belong to its
                 // methodology's own concern is split out into a focused methodology (create-only; nothing is edited or deleted)
                 act_on_refinement_candidates(&executor, &store, &available_models, &meta_fallback, &mut stats).await;

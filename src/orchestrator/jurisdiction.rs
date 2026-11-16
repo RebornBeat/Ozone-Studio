@@ -20,6 +20,7 @@
 use super::*;
 
 /// Per-instance jurisdiction POLICY surface (outbound gate, agreements, decision log, erasure) — see jurisdiction/policy.rs.
+pub(crate) mod legal_review;
 pub(crate) mod policy;
 /// Per-jurisdiction requirements (declared in jurisdiction content files) — see jurisdiction/requirements.rs.
 pub(crate) mod requirements;
