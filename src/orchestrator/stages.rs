@@ -1795,7 +1795,9 @@ capability is captured and turned into a methodology + a tool request; never pap
 STEP TYPES: every step is "pipeline" (default — runs the listed pipeline_id) or "provider" — a step that calls an MCP
 PROVIDER: {{"step_type": "provider", "provider": "<provider id from the list above>", "tool": null, "args": null,
 "rule_refs": ["m<id>:r<n>"], "pipeline_id": 0, ...}}. Which of the provider's tools runs is decided at call time from the
-step text unless you pin "tool"; "args" are structured arguments only when the request fixes them (e.g. {{"time": "10:10"}}).
+step text unless you pin "tool"; "args" are structured arguments only when the request fixes them (e.g. {{"time": "10:10"}}). An arg value
+may be "$step[N].key" to take a field from the result of an EARLIER provider step N (e.g. the "path" of a file a download step wrote, for a text
+extraction step); a session handle a provider step returned is carried to that provider's later steps automatically.
 Use ONLY provider ids from the list above or REGISTERED CAPABILITIES — an unknown provider is dropped to an ordinary
 model step and recorded as missing.
 rule_refs: the refs — exactly as written in square brackets in APPLICABLE METHODOLOGIES, e.g. "m12:r0" — of the methodology rules this step carries out ([] if none). A ref that is not listed there is removed.
@@ -3495,6 +3497,9 @@ Return JSON:
                 serde_json::Value::Object(o)
             }
         };
+        // `$step[N].key` arguments take a field of an earlier provider step's result (browser_download → document_extract)
+        let args_eff = super::tool_routing::resolve_step_refs(&args_eff, &state.step_outputs)
+            .map_err(|e| format!("provider step {} ({}) could not run: {}", step.step_index, provider, e))?;
         let mut attempt = super::tool_routing::call_provider_for_step(
             &step.description,
             &provider,

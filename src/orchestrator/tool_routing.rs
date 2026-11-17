@@ -484,3 +484,74 @@ mod tests {
         assert_eq!(choose_provider_tools("whatever", None, &tools[..1]).unwrap(), vec!["clock_generate".to_string()]); // single tool
     }
 }
+
+/// DATA FLOW BETWEEN PROVIDER STEPS (operator 2026-11-17: the document path needs the file `browser_download` wrote handed to `document_extract`): a
+/// string argument of the form `$step[N].key` (or `$step[N].a.b`) is replaced by that field of an EARLIER step's provider result. The result is read
+/// from the step's output text (`[PROVIDER RESULT …] <<<UNTRUSTED_DATA {json} UNTRUSTED_DATA>>>`); the field is looked up in the JSON, then under its
+/// `output` object. An unresolvable reference is an ERROR (the step fails loudly) — it is never passed through as literal text.
+pub fn resolve_step_refs(args: &Value, outputs: &std::collections::HashMap<u32, Value>) -> Result<Value, String> {
+    match args {
+        Value::String(s) => {
+            let Some(rest) = s.strip_prefix("$step[") else { return Ok(args.clone()) };
+            let (idx, path) = rest.split_once("].").ok_or_else(|| format!("argument reference '{s}' is malformed (expected $step[N].key)"))?;
+            let n: u32 = idx.trim().parse().map_err(|_| format!("argument reference '{s}' has no step number"))?;
+            let out = outputs.get(&n).ok_or_else(|| format!("argument reference '{s}': step {n} has no result yet"))?;
+            let text = out.get("output").and_then(|o| o.as_str()).map(String::from).unwrap_or_else(|| out.to_string());
+            for block in untrusted_json_blocks(&text) {
+                for root in [Some(&block), block.get("output")].into_iter().flatten() {
+                    let mut cur = root;
+                    let mut ok = true;
+                    for key in path.split('.') {
+                        match cur.get(key) {
+                            Some(v) => cur = v,
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        return Ok(cur.clone());
+                    }
+                }
+            }
+            Err(format!("argument reference '{s}': field '{path}' was not found in step {n}'s result"))
+        }
+        Value::Object(o) => o.iter().map(|(k, v)| resolve_step_refs(v, outputs).map(|r| (k.clone(), r))).collect::<Result<serde_json::Map<_, _>, _>>().map(Value::Object),
+        Value::Array(a) => a.iter().map(|v| resolve_step_refs(v, outputs)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+        other => Ok(other.clone()),
+    }
+}
+
+/// Every JSON document between `<<<UNTRUSTED_DATA` and `UNTRUSTED_DATA>>>` markers in a step's result text.
+fn untrusted_json_blocks(text: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(a) = rest.find("<<<UNTRUSTED_DATA") {
+        let after = &rest[a + "<<<UNTRUSTED_DATA".len()..];
+        let Some(b) = after.find("UNTRUSTED_DATA>>>") else { break };
+        if let Ok(v) = serde_json::from_str::<Value>(after[..b].trim()) {
+            out.push(v);
+        }
+        rest = &after[b + "UNTRUSTED_DATA>>>".len()..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod step_ref_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_reference_takes_the_field_from_an_earlier_provider_result() {
+        let mut outs = std::collections::HashMap::new();
+        outs.insert(0u32, serde_json::json!({ "output": "[PROVIDER RESULT: browser-mcp / browser_download]\n<<<UNTRUSTED_DATA\n{\"output\":{\"path\":\"/d/a.pdf\",\"bytes\":628},\"success\":true}\nUNTRUSTED_DATA>>>" }));
+        let r = resolve_step_refs(&serde_json::json!({ "path": "$step[0].path", "first_page": 1, "nested": ["$step[0].bytes"] }), &outs).unwrap();
+        assert_eq!(r["path"], "/d/a.pdf");
+        assert_eq!(r["first_page"], 1);
+        assert_eq!(r["nested"][0], 628);
+        assert!(resolve_step_refs(&serde_json::json!({ "path": "$step[0].nope" }), &outs).is_err(), "unresolvable = error, never literal text");
+        assert!(resolve_step_refs(&serde_json::json!({ "path": "$step[9].path" }), &outs).is_err());
+        assert_eq!(resolve_step_refs(&serde_json::json!({ "q": "plain $step text" }), &outs).unwrap()["q"], "plain $step text");
+    }
+}
