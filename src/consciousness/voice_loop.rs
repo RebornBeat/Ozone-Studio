@@ -207,9 +207,19 @@ struct Candidate {
     provenance: Vec<String>,
 }
 
+/// A profile container's parameters. The stored body is wrapped (`{"description", "storage": {…numbers…}}` — found live 2026-11-17: the wrapper
+/// reached the model and the chosen profile's numbers read as empty), so the `storage` object is unwrapped; a bare numeric body is accepted too.
 async fn profile_params(store: &Arc<dyn StoreAccess>, id: u64) -> Option<Value> {
     let c = store.get_container(id).await.ok()??;
-    crate::orchestrator::tool_binding::read_methodology_body_value(&c)
+    let body = crate::orchestrator::tool_binding::read_methodology_body_value(&c)?;
+    Some(unwrap_profile_body(body))
+}
+
+fn unwrap_profile_body(body: Value) -> Value {
+    match body.get("storage") {
+        Some(inner) if inner.is_object() => inner.clone(),
+        _ => body,
+    }
 }
 
 fn state_words(emotion: &Value) -> Vec<String> {
@@ -588,6 +598,14 @@ mod tests {
     fn state_words_follow_the_real_state() {
         let w = state_words(&json!({"primary": "Satisfaction", "valence": 0.8, "arousal": 0.0, "dominance": 0.0}));
         assert_eq!(w, vec!["satisfaction", "positive", "calm"]);
+    }
+
+    #[test]
+    fn a_wrapped_profile_body_is_unwrapped_to_its_numbers() {
+        let wrapped = json!({"description": "Voice profile x", "storage": {"f0_hz": 120.0, "rate": 0.85}});
+        assert_eq!(clamp_params(&unwrap_profile_body(wrapped))["rate"], json!(0.85));
+        let bare = json!({"f0_hz": 130.0});
+        assert_eq!(clamp_params(&unwrap_profile_body(bare))["f0_hz"], json!(130.0));
     }
 
     #[test]
