@@ -147,6 +147,17 @@ pub enum AudioAction {
         audio_data: AudioData,
         event_types: Vec<AudioEventType>,
     },
+
+    /// IDENTIFY SOUNDS (the Ears): time-localised sound-class detection — "YOLO for sound" (speech, music, animals, vehicles, tools, environment …) with a
+    /// bootstrap detector run as a TOOL (`OZONE_EARS_PYTHON` + `OZONE_EARS_SCRIPT`, user-space install). Only local files; the result is presence spans per class.
+    /// (`DetectEvents` above is a signal-QUALITY detector — clipping, dropout, noise spikes — not a sound classifier.)
+    Identify {
+        audio_data: AudioData,
+        #[serde(default)]
+        hop_s: Option<f32>,
+        #[serde(default)]
+        top_k: Option<u32>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -172,7 +183,17 @@ pub enum AudioResult {
     Hook(HookResult),
     Segment(SegmentResult),
     Events(Vec<AudioEvent>),
+    /// sound-class spans from the Ears
+    Sounds(Vec<SoundSpan>),
     Empty,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SoundSpan {
+    pub label: String,
+    pub start_time: f32,
+    pub end_time: f32,
+    pub detector: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1048,6 +1069,11 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 notes.push(format!("unsupported event type: {}", u));
             }
             ("DetectEvents", AudioResult::Events(events))
+        }
+
+        AudioAction::Identify { audio_data, hop_s, top_k } => {
+            let spans = identify_sounds(&audio_data, hop_s, top_k).await?;
+            ("Identify", AudioResult::Sounds(spans))
         }
     };
 
@@ -2778,6 +2804,36 @@ async fn detect_events(
     let default = [AudioEventType::Clipping, AudioEventType::Dropout, AudioEventType::NoiseSpike];
     let types: &[AudioEventType] = if event_types.is_empty() { &default } else { event_types };
     Ok(detect_signal_events(&pcm, &feats, types))
+}
+
+/// THE EARS: run the bootstrap sound-event detector over a LOCAL audio file and return presence spans per class. The detector is a tool in a user-space venv
+/// (`OZONE_EARS_PYTHON`, `OZONE_EARS_SCRIPT`); when it is not configured the error says so — nothing is guessed.
+async fn identify_sounds(audio_data: &AudioData, hop_s: Option<f32>, top_k: Option<u32>) -> Result<Vec<SoundSpan>, String> {
+    let AudioData::FilePath(path) = audio_data else {
+        return Err("Identify reads a local audio file (AudioData::FilePath)".to_string());
+    };
+    let py = env::var("OZONE_EARS_PYTHON").ok().filter(|v| !v.trim().is_empty()).ok_or("the Ears are not configured: set [ears] python and script (OZONE_EARS_PYTHON / OZONE_EARS_SCRIPT)")?;
+    let script = env::var("OZONE_EARS_SCRIPT").ok().filter(|v| !v.trim().is_empty()).ok_or("the Ears are not configured: set [ears] script (OZONE_EARS_SCRIPT)")?;
+    let mut cmd = std::process::Command::new(&py);
+    cmd.arg(&script).arg(path);
+    if let Some(h) = hop_s {
+        cmd.arg("--hop").arg(h.to_string());
+    }
+    if let Some(k) = top_k {
+        cmd.arg("--top").arg(k.to_string());
+    }
+    let out = tokio::task::spawn_blocking(move || cmd.output()).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not start the detector: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // the detector prints one JSON line (runtime log lines may precede it)
+    let line = text.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or_else(|| format!("the detector printed no result: {}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>()))?;
+    let v: serde_json::Value = serde_json::from_str(line).map_err(|e| format!("unreadable detector output: {e}"))?;
+    if v.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("the detector failed").to_string());
+    }
+    let det = v.get("detector").and_then(|d| d.as_str()).unwrap_or("detector").to_string();
+    Ok(v.get("events").and_then(|e| e.as_array()).map(|a| {
+        a.iter().filter_map(|e| Some(SoundSpan { label: e.get("label")?.as_str()?.to_string(), start_time: e.get("start_s")?.as_f64()? as f32, end_time: e.get("end_s")?.as_f64()? as f32, detector: det.clone() })).collect()
+    }).unwrap_or_default())
 }
 
 fn generate_graph_id() -> u64 {

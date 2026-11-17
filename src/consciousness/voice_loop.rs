@@ -556,6 +556,45 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
         Ok(v) => (v["success"].as_bool().unwrap_or(false), v["error"].as_str().map(String::from), v["played_locally"].as_bool()),
         Err(e) => (false, Some(e.clone()), None),
     };
+    // SELF-HEARING (guide §4 / V4, first step): the Ears listen to what was just rendered. The audio modality's `Identify` classifies the rendered WAV; each detection is
+    // recorded as SoundEvent/SoundClass entities (source `self-hearing`) and the heard labels are kept on the spoken row. Off when the Ears are not configured.
+    let mut self_heard: Vec<String> = Vec::new();
+    let mut self_heard_note: Option<String> = None;
+    if ok {
+        if let Some(b64) = rendered.as_ref().ok().and_then(|v| v["audio_base64"].as_str()) {
+            use base64::Engine;
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                let dir = voice_dir().join("self_heard");
+                let _ = std::fs::create_dir_all(&dir);
+                let wav = dir.join(format!("{}.wav", now_secs()));
+                if std::fs::write(&wav, &bytes).is_ok() {
+                    let path = wav.to_string_lossy().to_string();
+                    match executor.execute(103, json!({ "action": { "type": "Identify", "audio_data": { "FilePath": path } } })).await {
+                        Ok(out) => {
+                            let r = out.get("result").cloned().unwrap_or(out.clone());
+                            if r.get("success").and_then(|s| s.as_bool()) == Some(false) {
+                                self_heard_note = Some(r.get("error").and_then(|e| e.as_str()).unwrap_or("identify failed").to_string());
+                            } else {
+                                let spans = crate::ears::spans_from_result(r.get("result").unwrap_or(&Value::Null));
+                                self_heard = spans.iter().map(|s| s.label.clone()).collect();
+                                crate::ears::record_identification(store, &spans, &path, "self-hearing").await;
+                            }
+                        }
+                        Err(e) => self_heard_note = Some(e),
+                    }
+                    // keep the 50 most recent self-heard renders; older ones are removed (the SoundEvents keep their metadata)
+                    if let Ok(rd) = std::fs::read_dir(&dir) {
+                        let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+                        files.sort();
+                        let excess = files.len().saturating_sub(50);
+                        for f in files.into_iter().take(excess) {
+                            let _ = std::fs::remove_file(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let utt = match profile_id {
         Some(pid) if ok => record_utterance(store, &record, &choice.profile, pid).await,
         _ => None,
@@ -563,7 +602,7 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
     append_spoken(&json!({
         "at": now_secs(), "outcome": if ok { "spoken" } else { "render-failed" }, "source": record["source"], "record_at": record["at"], "emotion": record["emotion"],
         "scopes": record["scopes"], "profile": choice.profile, "new_profile": choice.new_profile, "adjustments": Value::Object(choice.params.clone()), "reason": choice.reason,
-        "played_locally": played, "error": note, "utterance_container": utt, "response_container": record["container_id"],
+        "played_locally": played, "self_heard": self_heard, "self_heard_note": self_heard_note, "error": note, "utterance_container": utt, "response_container": record["container_id"],
     }));
     if ok {
         cur.last_spoken_at = now_secs();

@@ -70,6 +70,7 @@ pub mod mcp;
 
 /// Agent provider: walk steps handed to participating MCP agents, answered by their report.
 pub mod agent_requests;
+pub mod ears; // the Ears: sound identification results as SoundEvent / SoundClass graph entities, hit-tracked — the natural-learning store (2026-11-17)
 pub mod lexicon; // the native, graphed Lexicon of the text modality: shards per language, Lexeme containers on hit, hits, new captures (2026-11-17)
 pub mod vault; // the Ozone Vault: encrypted operator secrets, leases, audit (2026-11-17)
 
@@ -342,6 +343,10 @@ impl OzoneRuntime {
         // environment — export the configured voice settings once at boot
         // (and again on gRPC voice updates) so spawned children inherit them.
         for (k, v) in config.voice.to_pipeline_env() {
+            std::env::set_var(&k, &v);
+        }
+        // The Ears (audio modality `Identify`) read OZONE_EARS_* from the inherited environment.
+        for (k, v) in config.ears.to_pipeline_env() {
             std::env::set_var(&k, &v);
         }
         // Prompt pipeline (#9) reads OZONE_MODEL_* / OZONE_WIRE_PROTOCOL the

@@ -51,6 +51,10 @@ pub struct OzoneConfig {
     #[serde(default)]
     pub voice: VoiceConfig,
 
+    /// The Ears (sound identification; docs/LEXICON_AND_EARS_ARCHITECTURE_2026-11-17.md §3).
+    #[serde(default)]
+    pub ears: EarsConfig,
+
     /// K-ALGORITHM default presets (src/k_registry.rs). Only convergence and
     /// pairwise are exposed — validation/ordered_loop/search have no live
     /// consumer yet, so a config knob for them would control nothing.
@@ -309,6 +313,7 @@ impl Default for OzoneConfig {
             consciousness: ConsciousnessConfig::default(),
             models: ModelConfig::default(),
             voice: VoiceConfig::default(),
+            ears: EarsConfig::default(),
             k_algorithms: KAlgorithmConfig::default(),
             optimization: OptimizationConfig::default(),
             jurisdiction: JurisdictionConfig::default(),
@@ -1075,6 +1080,41 @@ impl AvailableModel {
 
 fn default_context_length() -> usize {
     8192
+}
+
+/// The Ears — sound-event detection run as a TOOL by the audio modality (`Identify`). Unset = the Ears are off (the action says so).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EarsConfig {
+    /// the user-space Python that has the detector's runtime (e.g. ~/ozone-models/ears/ears-venv/bin/python)
+    #[serde(default)]
+    pub python: Option<String>,
+    /// the detector script (tools/ears/yamnet_detect.py)
+    #[serde(default)]
+    pub script: Option<String>,
+    /// optional model / class-map paths for the detector (defaults live beside the script's venv)
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub classes: Option<String>,
+}
+
+impl EarsConfig {
+    pub fn to_pipeline_env(&self) -> Vec<(String, String)> {
+        let mut v = Vec::new();
+        if let Some(p) = &self.python {
+            v.push(("OZONE_EARS_PYTHON".to_string(), p.clone()));
+        }
+        if let Some(p) = &self.script {
+            v.push(("OZONE_EARS_SCRIPT".to_string(), p.clone()));
+        }
+        if let Some(p) = &self.model {
+            v.push(("OZONE_EARS_MODEL".to_string(), p.clone()));
+        }
+        if let Some(p) = &self.classes {
+            v.push(("OZONE_EARS_CLASSES".to_string(), p.clone()));
+        }
+        v
+    }
 }
 
 /// Voice configuration for speech input

@@ -601,6 +601,11 @@ pub enum ContainerType {
     /// One per WORD-FORM of a language, materialised the first time it is used (spoken / seen / heard): pronunciations, class, usage hits, edges to the text
     /// nodes where it occurred and to audio exemplars. The bulk dictionary lives in a per-language shard (`lexicon.rs`), not in containers.
     Lexeme = 110,
+    /// One per IDENTIFIED SOUND (the Ears): audio reference + time span + labels with provenance (detector / human / consciousness). The natural-learning store:
+    /// every listened interaction becomes training data for the system's own detector. Local only — never announced to peers.
+    SoundEvent = 111,
+    /// One per sound CLASS the system has heard (speech, a dog bark, an engine, a species call …); materialised on first hearing, hit-tracked; events link to it.
+    SoundClass = 112,
 
     // ── Chat persistence (2026-11-02): scoped conversation containers ────────
     /// One per chat scope (global / workspace / project); parent of its turns.
@@ -731,6 +736,8 @@ impl ContainerType {
             Self::McpProvider => "McpProvider",
             Self::VoiceProfile => "VoiceProfile",
             Self::Lexeme => "Lexeme",
+            Self::SoundEvent => "SoundEvent",
+            Self::SoundClass => "SoundClass",
             Self::ChatSession => "ChatSession",
             Self::ChatTurn => "ChatTurn",
             Self::VoiceIdentity => "VoiceIdentity",

@@ -728,6 +728,8 @@ async fn session_gate(
         "/vault/",
         // The native Lexicon (src/lexicon.rs): pipelines (voice front-end, text modality) resolve words through it with the internal token.
         "/lexicon/",
+        // The Ears: identify sounds in a local audio file and record them in the graph (operator session or internal token).
+        "/ears/",
         // The native history store: /history/restore overwrites a file or container with an older version — an operator action.
         "/history/",
         // Usage limits are an operator setting (opt-in; none established by default).
@@ -6120,6 +6122,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/pairing/status", get(pairing_status))
         .route("/pairing/approve", post(approve_pairing))
         .route("/devices", get(list_devices))
+        .route("/ears/identify", post(ears_identify))
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
@@ -6958,6 +6961,51 @@ async fn device_key_operator_ok(state: &Arc<AppState>, headers: &axum::http::Hea
 // ============================================================================
 // OZONE VAULT routes (src/vault.rs). Operator session only (the host's internal token is NOT enough, except /vault/redeem which is internal-only).
 // ============================================================================
+
+/// POST /ears/identify {path, hop_s?, top_k?} — run the audio modality's `Identify` (sound-event detection) on a LOCAL file and record every detection as SoundEvent /
+/// SoundClass graph entities (the natural-learning store). Operator session or internal token. The path must be an existing local file.
+async fn ears_identify(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session or the host's internal token only (listening records sounds, which may include voices)");
+    }
+    let Some(path) = body.get("path").and_then(|v| v.as_str()) else { return jx_err("body needs `path` (a local audio file)") };
+    if !std::path::Path::new(path).is_file() {
+        return jx_err("`path` is not an existing local file");
+    }
+    let mut action = serde_json::json!({ "type": "Identify", "audio_data": { "FilePath": path } });
+    if let Some(h) = body.get("hop_s") {
+        action["hop_s"] = h.clone();
+    }
+    if let Some(k) = body.get("top_k") {
+        action["top_k"] = k.clone();
+    }
+    let runtime = state.runtime.read().await;
+    let registry = runtime.pipeline_registry.read().await;
+    let input = crate::types::pipeline::PipelineInput {
+        data: vec![("action".to_string(), json_to_typed_value(action))].into_iter().collect(),
+        context: crate::types::pipeline::ExecutionContext {
+            user_id: 0,
+            device_id: 0,
+            workspace_id: None,
+            project_id: None,
+            task_context_id: None,
+            metadata: [("source".to_string(), "ears-identify".to_string())].into_iter().collect(),
+        },
+    };
+    let out = match crate::orchestrator::entry_gate::gated(103u64, registry.execute(103, input, None)).await {
+        Ok(o) => o,
+        Err(e) => return jx_err(format!("the audio pipeline failed: {e}")),
+    };
+    let output = out.data.get("result").cloned().unwrap_or_else(|| serde_json::to_value(&out.data).unwrap_or(serde_json::Value::Null));
+    if output.get("success").and_then(|s| s.as_bool()) == Some(false) {
+        return Json(serde_json::json!({ "success": false, "error": output.get("error").cloned().unwrap_or(serde_json::json!("identify failed")) }));
+    }
+    let spans = crate::ears::spans_from_result(output.get("result").unwrap_or(&serde_json::Value::Null));
+    let store: Arc<dyn crate::orchestrator::StoreAccess> = Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() });
+    let source = body.get("source").and_then(|v| v.as_str()).unwrap_or("ears:identify").to_string();
+    let events = crate::ears::record_identification(&store, &spans, path, &source).await;
+    Json(serde_json::json!({ "success": true, "spans": spans, "event_containers": events }))
+}
 
 /// POST /lexicon/resolve {language, words:[…], context?} — resolve words through the native Lexicon (pronunciation, class, Lexeme container, hit, new-capture
 /// record for unknown words). Callers: spawned pipelines with the internal token (the Voice Box front-end), operator sessions.
