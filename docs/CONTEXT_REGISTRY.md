@@ -303,3 +303,14 @@ New per-walk context state: `OrchestrationState.keywords_extracted` / `floor_use
 | applicable rule corpus (global + region) + retrieved candidates | `jurisdiction_review` law evidence | `gather_laws` (same topic / same instrument / global shared word) then the rest of the corpus | ✅ compiled · live |
 | full law text (PDF/DOCX/pages indexed as text-modality graphs) | law evidence | span-out over the legal index | ❌ J1 not built (evidence = rule snippet + citation) |
 | content↔JurisdictionRuleSet edges (registration-time, 2026-09-22) | span-out seeds | existing RelatedTo edges | ❌ J3b not wired |
+
+## 2026-11-17 — provider identity + yes/no replies + I-Loop routing (zero-shot call site #22 `capability_provider_match`, ZERO_SHOT_CALL_REGISTRY §33)
+| source | consumer | carrier | status |
+|---|---|---|---|
+| tool registry (providers with stable ids, tools, capabilities) | `capability_provider_match` pick + `capability_closure_draft` | `provider_graph::provider_menu` (enumerated `provider_id` lines; the model selects, an id not in the registry is discarded) | ✅ compiled · live (walk run-1794889309…: `browser` → `browser-mcp`) |
+| request + plan steps + the missing requirement text | `capability_provider_match` pick and per-pick confirmation (strength-N) | `match_registered_provider` (whole request and whole plan, never a cut) | ✅ compiled · live |
+| requirement text → provider id resolution | every later name→provider lookup (`find_provider`, `reconcile_tool_bindings`, simulation provider check) | `zsei_data/provider_graph.json` read by `provider_graph::resolve_provider_id` | ✅ compiled · live |
+| methodology rule `requires` → `McpProvider` container | span-out / gap detection | `DependsOn` + `ReferencedBy` edges written by `wire_provider_edges_once` (meta-loop pass) | ✅ compiled · live (30 edges written on first pass) |
+| agent yes/no reply | strength-N vote parser | `parse_yes_no` accepts the JSON object and a bare YES/NO (the prompt pipeline's reply reader unwraps `{"answer":…}` to its text) | ✅ compiled · tested · live |
+| I-Loop reflection model | I-Loop | meta fallback order, first available free model; falls to local BitNet when the free API has no key (model ledger rows `i_loop_reflection` → `bitnet:…ggml-model-i2_s.gguf`) — NOT the walk's MCP agent | observed 2026-11-17; operator may route loops elsewhere |
+| walk start vs a running I-Loop reflection | walk entry | standard path: wait (bounded by the watchdog ceiling); optimized route `[optimization] background_i_loop` / `profile = "high_end"`: the reflection runs beside the walk | ✅ compiled · not yet live-observed |

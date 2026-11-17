@@ -97,6 +97,11 @@ pub struct OptimizationConfig {
     /// reasoning on one-word votes; measured ~1,000 tokens/vote today). Effect on vote ACCURACY is unmeasured — flip after an A/B.
     #[serde(default = "default_vote_reasoning")]
     pub vote_reasoning: String,
+    /// Walk start does NOT wait for a running I-Loop reflection (it runs in the background beside the walk; the entry gate still admits
+    /// User > Lane > Loop, so the walk's calls keep priority). Standard path (default): one model prompt at a time — a walk waits for a
+    /// running reflection. Defaults on under `profile = "high_end"`.
+    #[serde(default)]
+    pub background_i_loop: Option<bool>,
 }
 
 fn default_vote_reasoning() -> String {
@@ -109,7 +114,7 @@ fn default_opt_profile() -> String {
 
 impl Default for OptimizationConfig {
     fn default() -> Self {
-        Self { profile: default_opt_profile(), concurrent_votes: None, vote_reasoning: default_vote_reasoning() }
+        Self { profile: default_opt_profile(), concurrent_votes: None, vote_reasoning: default_vote_reasoning(), background_i_loop: None }
     }
 }
 
@@ -122,12 +127,19 @@ impl OptimizationConfig {
         self.concurrent_votes.unwrap_or_else(|| self.high_end())
     }
 
+    pub fn background_i_loop_enabled(&self) -> bool {
+        self.background_i_loop.unwrap_or_else(|| self.high_end())
+    }
+
     /// Env for pipeline subprocesses (set once at boot; a pre-set env var wins).
     pub fn to_pipeline_env(&self) -> Vec<(String, String)> {
         let mut v = vec![
             ("OZONE_OPT_PROFILE".to_string(), self.profile.clone()),
             ("OZONE_OPT_VOTE_REASONING".to_string(), self.vote_reasoning.clone()),
         ];
+        if std::env::var_os("OZONE_OPT_BACKGROUND_I_LOOP").is_none() {
+            v.push(("OZONE_OPT_BACKGROUND_I_LOOP".to_string(), if self.background_i_loop_enabled() { "1" } else { "0" }.to_string()));
+        }
         if std::env::var_os("OZONE_OPT_CONCURRENT_VOTES").is_none() {
             v.push(("OZONE_OPT_CONCURRENT_VOTES".to_string(), if self.concurrent_votes_enabled() { "1" } else { "0" }.to_string()));
         }

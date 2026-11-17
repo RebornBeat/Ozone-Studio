@@ -113,3 +113,10 @@ enabled = false
 backend = "whisper_rs"
 whisper_cpp_path = "/usr/local/bin/whisper-cli"
 ffmpeg_path = "ffmpeg"
+
+# [optimization] — optimized routes; the standard (sequential, one model prompt at a time) path is the default.
+# profile = "high_end" turns on every optimized route below unless a key is set explicitly to false.
+# [optimization]
+# profile = "standard"
+# concurrent_votes = false      # votes after the first run concurrently (same all-N-must-agree rule)
+# background_i_loop = false     # an I-Loop reflection runs in the background; a walk does not wait for it

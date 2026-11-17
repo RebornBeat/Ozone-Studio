@@ -5552,6 +5552,13 @@ impl PromptOrchestrator {
         // A reflection is ONE model call and can run for many minutes on a slow model; a walk that FAILED after 30 s because of it never started
         // (found live 2026-11-17: two capture walks lost to it). The wait is therefore bounded by the same hard ceiling as the stall watchdogs
         // (OZONE_WATCHDOG_HARD_SECS, 4 h), not by 30 s, and logs while it waits. Only a reflection that outlives the ceiling is an error.
+        // OPTIMIZED ROUTE (config [optimization] background_i_loop / profile high_end): the reflection runs in the background beside the walk.
+        if std::env::var("OZONE_OPT_BACKGROUND_I_LOOP").map(|v| v == "1").unwrap_or(false) {
+            if crate::consciousness::store::i_loop_busy() {
+                tracing::info!("walk start: optimized route — an I-Loop reflection is running in the background; the walk does not wait for it");
+            }
+            return Ok(());
+        }
         let hard_ms = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(14400) * 1000;
         let mut waited_ms = 0u64;
         while crate::consciousness::store::i_loop_busy() {
