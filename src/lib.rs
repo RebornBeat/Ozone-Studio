@@ -1380,6 +1380,24 @@ impl OzoneRuntime {
                 runtime.read().await.config.models.meta_fallback.clone(),
             )));
 
+            // VOICE LOOP (2026-11-17): the consciousness speaks its OWN responses (assistant check-ups, I-Loop reflections) through the Voice Box;
+            // the voice is chosen per response by the zero-shot call site `voice_profile_select` over the VoiceProfile graph. Off unless
+            // `[voice] consciousness_speech = "local"`.
+            {
+                let (vmode, vgap) = {
+                    let rt = runtime.read().await;
+                    (rt.config.voice.consciousness_speech.clone(), rt.config.voice.consciousness_gap_secs)
+                };
+                tokio::spawn(crate::pipeline::gate::with_priority(crate::pipeline::gate::CallPriority::Loop, crate::consciousness::voice_loop::run_voice_loop(
+                    executor_adapter.clone(),
+                    store_adapter.clone(),
+                    vmode,
+                    vgap,
+                    runtime.read().await.config.models.available_models.clone(),
+                    runtime.read().await.config.models.meta_fallback.clone(),
+                )));
+            }
+
             // PER-STEP JURISDICTION GATE (2026-11-02): tool_routing's process-global
             // step gate was never installed, so per-step tool calls relied only on
             // the stage-0/8b passes. Install it from the SAME rule loader the other

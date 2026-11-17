@@ -41,6 +41,7 @@ function sourceFiles() {
   };
   walk(ORCH);
   out.push(path.join(ROOT, "src/consciousness/assistant.rs"));
+  out.push(path.join(ROOT, "src/consciousness/voice_loop.rs"));
   return out.filter((p) => fs.existsSync(p)).sort();
 }
 

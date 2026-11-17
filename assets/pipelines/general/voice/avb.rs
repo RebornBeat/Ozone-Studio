@@ -1,0 +1,606 @@
+//! THE ARTIFICIAL VOICE BOX — owned renderer, first slice (docs/VOICE_BOX_GUIDE.md §3/§4, CONSCIOUSNESS_RESPONSE_INTEGRATION.md §5 V2/V3).
+//!
+//! Why this exists (operator 2026-11-17): the Voice Box is OUR capability, not a wrapper around a system speech engine or Whisper. piper /
+//! espeak-ng / a neural vocoder are optional RENDERERS that can plug in beside it; this one needs no external binary, no model file and no root —
+//! it is pure computation, so the Voice Box works anywhere the pipeline runs. Whisper (ASR) is an optional INPUT plug-in and is never required.
+//!
+//! Two representations, kept apart on purpose (guide §3):
+//!   * CONTROL  — `plan()`: text → `Vec<Frame>` = VOICE_STATE(t) sampled every 5 ms (F0(t), F1..F3(t), amplitude, voicing, noise colour, nasality).
+//!   * ACOUSTIC — `render()`: frames + `Profile` → 16-bit mono WAV through a source–filter model (glottal source + three formant resonators +
+//!                a shaped-noise path), the classic Klatt-style structure.
+//! A `Profile` is the identity-manifold's first dimensions (guide §4): a REGION of parameters, not a single voice. Built-in profiles ship in
+//! code; CUSTOM profiles are JSON files in `<data_dir>/voice/profiles/*.json`, every field optional and clamped to a safe range.
+//!
+//! HONEST LIMITS: the text→sound rules are a small letter-to-sound table (English-ish), so the speech is robotic and approximate. That is the
+//! floor engine; quality climbs by replacing `plan()`'s unit rules (a real G2P) and `render()`'s source (a neural vocoder) without touching the
+//! callers. Nothing here pretends to be a neural voice.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const SAMPLE_RATE: u32 = 22_050;
+const FRAME_MS: f32 = 5.0;
+
+/// A voice region: how the Voice Box chooses to sound. Every field is a clamped number so a custom profile can never break the renderer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// Base pitch, Hz (60..400).
+    pub f0_hz: f32,
+    /// Intonation depth multiplier (0..2): 0 = monotone, 1 = natural accents/declination.
+    pub intonation: f32,
+    /// Speaking rate multiplier (0.4..2.5).
+    pub rate: f32,
+    /// Vocal-tract scale (0.7..1.4): < 1 = longer tract / deeper timbre, > 1 = shorter / brighter.
+    pub tract: f32,
+    /// Aspiration noise mixed into the voiced source (0..1).
+    pub breathiness: f32,
+    /// Pitch/amplitude irregularity (0..1).
+    pub roughness: f32,
+    /// Spectral tilt: 0 = dark, 1 = bright (0..1).
+    pub brightness: f32,
+    /// Output level (0.1..1).
+    pub intensity: f32,
+    /// 0 = fully voiced speech, 1 = whisper (no glottal source at all).
+    pub whisper: f32,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Profile { name: "ozone-default".into(), f0_hz: 130.0, intonation: 1.0, rate: 1.0, tract: 1.0, breathiness: 0.08, roughness: 0.04, brightness: 0.5, intensity: 0.8, whisper: 0.0 }
+    }
+}
+
+impl Profile {
+    fn clamped(mut self) -> Profile {
+        let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { lo };
+        self.f0_hz = c(self.f0_hz, 60.0, 400.0);
+        self.intonation = c(self.intonation, 0.0, 2.0);
+        self.rate = c(self.rate, 0.4, 2.5);
+        self.tract = c(self.tract, 0.7, 1.4);
+        self.breathiness = c(self.breathiness, 0.0, 1.0);
+        self.roughness = c(self.roughness, 0.0, 1.0);
+        self.brightness = c(self.brightness, 0.0, 1.0);
+        self.intensity = c(self.intensity, 0.1, 1.0);
+        self.whisper = c(self.whisper, 0.0, 1.0);
+        self.name = self.name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').take(48).collect();
+        if self.name.is_empty() {
+            self.name = "custom".into();
+        }
+        self
+    }
+}
+
+/// The profiles that ship in code.
+pub fn builtin_profiles() -> Vec<Profile> {
+    let d = Profile::default();
+    vec![
+        d.clone(),
+        Profile { name: "ozone-deep".into(), f0_hz: 95.0, tract: 0.85, brightness: 0.35, rate: 0.92, ..d.clone() },
+        Profile { name: "ozone-bright".into(), f0_hz: 190.0, tract: 1.15, brightness: 0.7, rate: 1.05, ..d.clone() },
+        Profile { name: "ozone-calm".into(), f0_hz: 120.0, intonation: 0.6, rate: 0.85, breathiness: 0.15, intensity: 0.65, ..d.clone() },
+        Profile { name: "ozone-whisper".into(), whisper: 1.0, breathiness: 0.5, intensity: 0.6, ..d.clone() },
+        Profile { name: "ozone-flat".into(), intonation: 0.0, roughness: 0.0, breathiness: 0.0, ..d },
+    ]
+}
+
+/// Custom profiles from `<data_dir>/voice/profiles/*.json` (a malformed file is skipped and named in the second return value, never silently).
+pub fn load_custom_profiles(data_dir: &Path) -> (Vec<Profile>, Vec<String>) {
+    let dir = data_dir.join("voice").join("profiles");
+    let (mut ok, mut bad) = (Vec::new(), Vec::new());
+    let Ok(rd) = std::fs::read_dir(&dir) else { return (ok, bad) };
+    let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "json").unwrap_or(false)).collect();
+    files.sort();
+    for f in files {
+        match std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Profile>(&t).ok()) {
+            Some(mut p) => {
+                if p.name == Profile::default().name {
+                    p.name = f.file_stem().and_then(|s| s.to_str()).unwrap_or("custom").to_string();
+                }
+                ok.push(p.clamped());
+            }
+            None => bad.push(f.display().to_string()),
+        }
+    }
+    (ok, bad)
+}
+
+/// Resolve a profile by name (built-in, then custom), then apply inline overrides (a JSON object of Profile fields).
+pub fn resolve_profile(name: Option<&str>, overrides: Option<&serde_json::Value>, data_dir: &Path) -> Profile {
+    let want = name.unwrap_or("ozone-default").trim().trim_start_matches("avb:").to_lowercase();
+    let want = if want.is_empty() || want == "avb" || want == "default" { "ozone-default".to_string() } else { want };
+    let mut p = builtin_profiles()
+        .into_iter()
+        .chain(load_custom_profiles(data_dir).0)
+        .find(|p| p.name.to_lowercase() == want)
+        .unwrap_or_default();
+    if let Some(o) = overrides.and_then(|v| v.as_object()) {
+        let mut v = serde_json::to_value(&p).unwrap_or_default();
+        if let Some(m) = v.as_object_mut() {
+            for (k, val) in o {
+                if m.contains_key(k) && k != "name" {
+                    m.insert(k.clone(), val.clone());
+                }
+            }
+        }
+        if let Ok(q) = serde_json::from_value::<Profile>(v) {
+            p = q;
+        }
+    }
+    p.clamped()
+}
+
+/// The consciousness's emotional state as the ConsciousnessStore reports it (never invented): valence -1..1, arousal/dominance/stability 0..1.
+/// `stability` of exactly 0.0 means the store has not computed one — it is then ignored, not treated as "very unstable".
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Emotion {
+    pub primary: String,
+    pub valence: f32,
+    pub arousal: f32,
+    pub dominance: f32,
+    pub stability: f32,
+}
+
+/// VOICE POLICY (guide §4: "the Voice Box says I can produce this; the Voice Policy says I choose to sound like this"): the identity's profile is
+/// the REGION; the emotion moves the voice INSIDE it by at most `variation` (0 = locked to the profile, 1 = the full modulation below). Deterministic
+/// and bounded — the same state always yields the same voice, and the snapshot returned says exactly which parameter moved from what to what.
+pub fn modulate(base: &Profile, e: &Emotion, variation: f32) -> (Profile, serde_json::Value) {
+    let v = if variation.is_finite() { variation.clamp(0.0, 1.0) } else { 0.0 };
+    let (val, aro, dom) = (e.valence.clamp(-1.0, 1.0), (e.arousal.clamp(0.0, 1.0) - 0.5) * 2.0, (e.dominance.clamp(0.0, 1.0) - 0.5) * 2.0);
+    let st = |s: f32| 2f32.powf(s / 12.0);
+    let mut p = base.clone();
+    p.rate = base.rate * (1.0 + 0.30 * aro * v); // aroused → faster, calm → slower
+    p.f0_hz = base.f0_hz * st(3.0 * aro * v + 1.5 * val * v); // aroused/positive → higher
+    p.intensity = base.intensity * (1.0 + 0.25 * aro * v);
+    p.intonation = base.intonation * (1.0 + 0.4 * val * v); // positive → more animated, negative → flatter
+    p.brightness = base.brightness + 0.3 * val * v;
+    p.breathiness = base.breathiness + 0.15 * (-val).max(0.0) * v; // negative → breathier
+    p.tract = base.tract * (1.0 - 0.06 * dom * v); // dominant → a touch deeper
+    if e.stability > 0.0 {
+        p.roughness = base.roughness + 0.3 * (1.0 - e.stability.clamp(0.0, 1.0)) * v;
+    }
+    let p = p.clamped();
+    let mut moved = serde_json::Map::new();
+    let pairs: [(&str, f32, f32); 8] = [
+        ("rate", base.rate, p.rate), ("f0_hz", base.f0_hz, p.f0_hz), ("intensity", base.intensity, p.intensity), ("intonation", base.intonation, p.intonation),
+        ("brightness", base.brightness, p.brightness), ("breathiness", base.breathiness, p.breathiness), ("tract", base.tract, p.tract), ("roughness", base.roughness, p.roughness),
+    ];
+    for (k, a, b) in pairs {
+        if (a - b).abs() > 1e-4 {
+            moved.insert(k.to_string(), serde_json::json!({ "from": (a * 1000.0).round() / 1000.0, "to": (b * 1000.0).round() / 1000.0 }));
+        }
+    }
+    let snap = serde_json::json!({ "profile": base.name, "allowed_variation": v, "emotion": e, "moved": moved });
+    (p, snap)
+}
+
+/// VOICE_STATE(t) at one instant (guide §3: every parameter is a function of time).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub f0: f32,
+    pub f1: f32,
+    pub f2: f32,
+    pub f3: f32,
+    /// 0..1 overall amplitude (0 = silence).
+    pub amp: f32,
+    /// 0..1 glottal-source share (0 = noise only).
+    pub voicing: f32,
+    /// frication noise: centre Hz and level 0..1.
+    pub noise_hz: f32,
+    pub noise_amp: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Unit {
+    /// target formants (Hz); amp; voicing; noise (centre, level); duration (ms) at rate 1.0
+    f: [f32; 3],
+    amp: f32,
+    voicing: f32,
+    noise: (f32, f32),
+    ms: f32,
+    accent: bool,
+}
+
+const SIL: Unit = Unit { f: [500.0, 1500.0, 2500.0], amp: 0.0, voicing: 0.0, noise: (0.0, 0.0), ms: 70.0, accent: false };
+
+fn vowel(f1: f32, f2: f32, f3: f32, ms: f32) -> Unit {
+    Unit { f: [f1, f2, f3], amp: 1.0, voicing: 1.0, noise: (0.0, 0.0), ms, accent: true }
+}
+fn cons_voiced(f: [f32; 3], amp: f32, ms: f32) -> Unit {
+    Unit { f, amp, voicing: 1.0, noise: (0.0, 0.0), ms, accent: false }
+}
+fn fric(center: f32, level: f32, voiced: bool, ms: f32) -> Unit {
+    Unit { f: [400.0, 1600.0, 2600.0], amp: if voiced { 0.35 } else { 0.0 }, voicing: if voiced { 0.7 } else { 0.0 }, noise: (center, level), ms, accent: false }
+}
+fn burst(center: f32, voiced: bool) -> [Unit; 2] {
+    // closure (silence, or a voiced murmur) then a short burst of noise
+    [Unit { f: [300.0, 1400.0, 2500.0], amp: if voiced { 0.15 } else { 0.0 }, voicing: if voiced { 1.0 } else { 0.0 }, noise: (0.0, 0.0), ms: 45.0, accent: false }, Unit { f: [500.0, 1500.0, 2500.0], amp: 0.1, voicing: 0.0, noise: (center, 0.8), ms: 22.0, accent: false }]
+}
+
+/// Letter-to-sound units for one lower-cased word (English-ish rules; digraphs first). A small honest table, not a full G2P.
+fn word_units(w: &[char], out: &mut Vec<Unit>) {
+    let mut i = 0;
+    let at = |k: usize| w.get(k).copied().unwrap_or('\0');
+    let mut first_vowel = true;
+    while i < w.len() {
+        let (c, n) = (w[i], at(i + 1));
+        let mut push_v = |u: Unit, out: &mut Vec<Unit>| {
+            let mut u = u;
+            u.accent = first_vowel;
+            first_vowel = false;
+            out.push(u);
+        };
+        // digraphs
+        match (c, n) {
+            ('t', 'h') => { out.push(fric(1800.0, 0.45, false, 85.0)); i += 2; continue; }
+            ('s', 'h') | ('c', 'h') => { out.push(fric(3200.0, 0.7, false, 100.0)); i += 2; continue; }
+            ('n', 'g') => { out.push(cons_voiced([250.0, 1500.0, 2500.0], 0.5, 80.0)); i += 2; continue; }
+            ('p', 'h') => { out.push(fric(1300.0, 0.4, false, 85.0)); i += 2; continue; }
+            ('e', 'e') | ('e', 'a') => { push_v(vowel(280.0, 2250.0, 3000.0, 150.0), out); i += 2; continue; }
+            ('o', 'o') => { push_v(vowel(320.0, 900.0, 2250.0, 150.0), out); i += 2; continue; }
+            ('o', 'u') | ('o', 'w') => { push_v(vowel(700.0, 1100.0, 2400.0, 90.0), out); push_v(vowel(350.0, 900.0, 2250.0, 90.0), out); i += 2; continue; }
+            ('a', 'i') | ('a', 'y') => { push_v(vowel(660.0, 1700.0, 2400.0, 90.0), out); push_v(vowel(390.0, 2000.0, 2550.0, 90.0), out); i += 2; continue; }
+            ('o', 'i') | ('o', 'y') => { push_v(vowel(570.0, 850.0, 2400.0, 90.0), out); push_v(vowel(390.0, 2000.0, 2550.0, 90.0), out); i += 2; continue; }
+            ('q', 'u') => { out.push(cons_voiced([300.0, 800.0, 2200.0], 0.5, 50.0)); i += 2; continue; }
+            (a, b) if a == b && !"aeiou".contains(a) => { i += 1; continue; } // doubled consonant sounds once
+            _ => {}
+        }
+        match c {
+            'a' => push_v(vowel(660.0, 1720.0, 2410.0, 115.0), out),
+            'e' => {
+                // a final silent e adds nothing
+                if !(i + 1 == w.len() && w.len() > 2) {
+                    push_v(vowel(530.0, 1840.0, 2480.0, 105.0), out)
+                }
+            }
+            'i' | 'y' if !(c == 'y' && i == 0) => push_v(vowel(390.0, 1990.0, 2550.0, 105.0), out),
+            'o' => push_v(vowel(570.0, 840.0, 2410.0, 115.0), out),
+            'u' => push_v(vowel(440.0, 1020.0, 2240.0, 110.0), out),
+            'y' => out.push(cons_voiced([280.0, 2200.0, 3000.0], 0.55, 60.0)),
+            'w' => out.push(cons_voiced([300.0, 800.0, 2200.0], 0.55, 65.0)),
+            'l' => out.push(cons_voiced([360.0, 1300.0, 2500.0], 0.7, 70.0)),
+            'r' => out.push(cons_voiced([310.0, 1060.0, 1380.0], 0.7, 70.0)),
+            'm' => out.push(cons_voiced([250.0, 1100.0, 2200.0], 0.5, 80.0)),
+            'n' => out.push(cons_voiced([250.0, 1500.0, 2500.0], 0.5, 75.0)),
+            'v' => out.push(fric(1200.0, 0.3, true, 75.0)),
+            'z' => out.push(fric(5200.0, 0.4, true, 85.0)),
+            'j' | 'g' if c == 'j' || !matches!(n, 'e' | 'i' | 'y') => {
+                if c == 'j' {
+                    out.extend(burst(3000.0, true));
+                    out.push(fric(3200.0, 0.5, true, 60.0));
+                } else {
+                    out.extend(burst(1800.0, true));
+                }
+            }
+            'g' => {
+                out.extend(burst(3000.0, true));
+                out.push(fric(3200.0, 0.5, true, 60.0));
+            }
+            'b' => out.extend(burst(800.0, true)),
+            'd' => out.extend(burst(3500.0, true)),
+            'p' => out.extend(burst(800.0, false)),
+            't' => out.extend(burst(4000.0, false)),
+            'k' | 'c' | 'q' if !(c == 'c' && matches!(n, 'e' | 'i' | 'y')) => out.extend(burst(2000.0, false)),
+            'c' => out.push(fric(5500.0, 0.55, false, 90.0)),
+            'x' => {
+                out.extend(burst(2000.0, false));
+                out.push(fric(5500.0, 0.55, false, 85.0));
+            }
+            'f' => out.push(fric(1300.0, 0.4, false, 85.0)),
+            's' => out.push(fric(5500.0, 0.55, false, 90.0)),
+            'h' => out.push(Unit { f: [500.0, 1500.0, 2500.0], amp: 0.0, voicing: 0.0, noise: (1500.0, 0.3), ms: 60.0, accent: false }),
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// text → control frames. Intonation = declination across the utterance + a small lift on each word's first vowel; a final `?` rises.
+pub fn plan(text: &str, profile: &Profile) -> Vec<Frame> {
+    #[derive(Clone, Copy)]
+    struct Placed {
+        u: Unit,
+        t0: f32,
+        t1: f32,
+        pause: bool,
+    }
+    let mut units: Vec<(Unit, bool)> = Vec::new(); // (unit, is_pause)
+    let question = text.trim_end().ends_with('?');
+    let mut word: Vec<char> = Vec::new();
+    let flush = |word: &mut Vec<char>, units: &mut Vec<(Unit, bool)>| {
+        if !word.is_empty() {
+            let mut us = Vec::new();
+            word_units(word, &mut us);
+            units.extend(us.into_iter().map(|u| (u, false)));
+            word.clear();
+        }
+    };
+    for ch in text.chars() {
+        if ch.is_alphabetic() {
+            word.extend(ch.to_lowercase());
+        } else {
+            flush(&mut word, &mut units);
+            let ms = match ch {
+                ',' | ';' | ':' => Some(170.0),
+                '.' | '!' | '?' | '\n' => Some(320.0),
+                c if c.is_whitespace() => Some(35.0),
+                _ => None,
+            };
+            if let Some(ms) = ms {
+                units.push((Unit { ms, ..SIL }, true));
+            }
+        }
+    }
+    flush(&mut word, &mut units);
+    if units.is_empty() {
+        return Vec::new();
+    }
+    let rate = profile.rate;
+    let mut placed: Vec<Placed> = Vec::with_capacity(units.len());
+    let mut t = 0.0f32;
+    for (u, pause) in &units {
+        let dur = (u.ms / rate).max(FRAME_MS * 2.0);
+        placed.push(Placed { u: *u, t0: t, t1: t + dur, pause: *pause });
+        t += dur;
+    }
+    let total = t.max(1.0);
+    let n_frames = (total / FRAME_MS).ceil() as usize;
+    let semis = |s: f32| 2f32.powf(s / 12.0);
+    let mut frames = Vec::with_capacity(n_frames);
+    let coart = 18.0 / rate.max(0.5); // ms of cross-fade between neighbouring units
+    for fi in 0..n_frames {
+        let ms = fi as f32 * FRAME_MS + FRAME_MS * 0.5;
+        let idx = placed.iter().position(|p| ms >= p.t0 && ms < p.t1).unwrap_or(placed.len() - 1);
+        let cur = placed[idx];
+        let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
+        // cross-fade toward the neighbour near the boundary
+        let (mut f, mut amp, mut voi, mut nz) = (cur.u.f, cur.u.amp, cur.u.voicing, cur.u.noise);
+        let into = ms - cur.t0;
+        if idx > 0 && into < coart && !cur.pause && !placed[idx - 1].pause {
+            let k = 0.5 + 0.5 * (into / coart);
+            let p = placed[idx - 1].u;
+            for j in 0..3 {
+                f[j] = blend(p.f[j], f[j], k);
+            }
+            amp = blend(p.amp, amp, k);
+            voi = blend(p.voicing, voi, k);
+            nz = (blend(p.noise.0, nz.0, k), blend(p.noise.1, nz.1, k));
+        }
+        let outof = cur.t1 - ms;
+        if idx + 1 < placed.len() && outof < coart && !cur.pause && !placed[idx + 1].pause {
+            let k = 0.5 * (1.0 - outof / coart);
+            let nx = placed[idx + 1].u;
+            for j in 0..3 {
+                f[j] = blend(f[j], nx.f[j], k);
+            }
+            amp = blend(amp, nx.amp, k);
+            voi = blend(voi, nx.voicing, k);
+            nz = (blend(nz.0, nx.noise.0, k), blend(nz.1, nx.noise.1, k));
+        }
+        // F0(t): declination + word accent + question rise
+        let pos = ms / total;
+        let mut st = -3.5 * pos;
+        if cur.u.accent {
+            let w = (cur.t1 - cur.t0).max(1.0);
+            st += 2.2 * (std::f32::consts::PI * ((ms - cur.t0) / w).clamp(0.0, 1.0)).sin();
+        }
+        if question && pos > 0.8 {
+            st += 5.0 * (pos - 0.8) / 0.2;
+        }
+        let f0 = profile.f0_hz * semis(st * profile.intonation);
+        frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1 });
+    }
+    frames
+}
+
+struct Resonator {
+    a1: f32,
+    a2: f32,
+    gain: f32,
+    y1: f32,
+    y2: f32,
+}
+
+impl Resonator {
+    fn new() -> Self {
+        Resonator { a1: 0.0, a2: 0.0, gain: 1.0, y1: 0.0, y2: 0.0 }
+    }
+    fn set(&mut self, freq: f32, bw: f32) {
+        let fs = SAMPLE_RATE as f32;
+        let f = freq.clamp(80.0, fs * 0.45);
+        let r = (-std::f32::consts::PI * bw / fs).exp();
+        let theta = 2.0 * std::f32::consts::PI * f / fs;
+        self.a1 = 2.0 * r * theta.cos();
+        self.a2 = -r * r;
+        self.gain = 1.0 - self.a1 - self.a2;
+    }
+    fn tick(&mut self, x: f32) -> f32 {
+        let y = self.gain * x + self.a1 * self.y1 + self.a2 * self.y2;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+}
+
+/// Small deterministic xorshift (no dependency; the same text + profile always renders the same audio).
+struct Rng(u32);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+}
+
+/// frames + profile → samples (i16, mono, SAMPLE_RATE).
+pub fn render(frames: &[Frame], profile: &Profile) -> Vec<i16> {
+    let fs = SAMPLE_RATE as f32;
+    let hop = (fs * FRAME_MS / 1000.0) as usize;
+    let mut out: Vec<f32> = Vec::with_capacity(frames.len() * hop + 2000);
+    let (mut r1, mut r2, mut r3, mut rn) = (Resonator::new(), Resonator::new(), Resonator::new(), Resonator::new());
+    let mut rng = Rng(0x9E37_79B9);
+    let mut phase = 0.0f32;
+    let mut tilt = 0.0f32;
+    let tilt_a = 0.15 + 0.8 * (1.0 - profile.brightness); // larger = darker (one-pole low-pass on the source)
+    let mut prev_pulse = 0.0f32;
+    for fr in frames {
+        r1.set(fr.f1, 70.0 + 0.04 * fr.f1);
+        r2.set(fr.f2, 90.0 + 0.04 * fr.f2);
+        r3.set(fr.f3, 130.0);
+        rn.set(fr.noise_hz.max(300.0), (fr.noise_hz * 0.45).max(300.0));
+        for _ in 0..hop {
+            let jitter = 1.0 + profile.roughness * 0.03 * rng.next();
+            phase += fr.f0 * jitter / fs;
+            if phase >= 1.0 {
+                phase -= 1.0;
+            }
+            // glottal pulse (raised-cosine open phase, differentiated → the usual -6 dB/oct source slope)
+            let pulse = if phase < 0.55 { 0.5 * (1.0 - (std::f32::consts::PI * phase / 0.55).cos()) } else { 0.0 };
+            let dpulse = (pulse - prev_pulse) * 18.0;
+            prev_pulse = pulse;
+            let breath = profile.breathiness * rng.next() * 0.5;
+            let voiced_src = (1.0 - profile.whisper) * (dpulse + breath);
+            let whisper_src = profile.whisper * 0.5 * rng.next();
+            let mut src = (voiced_src + whisper_src) * fr.voicing.max(profile.whisper * fr.amp.min(1.0));
+            tilt += tilt_a * (src - tilt);
+            src = tilt * (1.0 + 2.0 * profile.brightness);
+            let shaped = r3.tick(r2.tick(r1.tick(src)));
+            let noise = rn.tick(rng.next()) * fr.noise_amp * 2.2;
+            let amp_wob = 1.0 + profile.roughness * 0.08 * rng.next();
+            out.push((shaped * fr.amp * amp_wob * 3.0 + noise) * profile.intensity);
+        }
+    }
+    // normalise the loudest sample to the profile's intensity (a quiet profile stays quiet; nothing clips)
+    let peak = out.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-6);
+    let g = profile.intensity * 0.9 / peak;
+    out.iter().map(|v| (v * g * 32000.0).clamp(-32000.0, 32000.0) as i16).collect()
+}
+
+/// 16-bit PCM mono WAV bytes.
+pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut b = Vec::with_capacity(44 + samples.len() * 2);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    b.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+/// text + profile → WAV. `Err` only when there is nothing speakable.
+pub fn synthesize(text: &str, profile: &Profile) -> Result<Vec<u8>, String> {
+    let frames = plan(text, profile);
+    if frames.is_empty() {
+        return Err("avb: nothing speakable in the text".to_string());
+    }
+    Ok(wav_bytes(&render(&frames, profile)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pitch_hz(samples: &[i16]) -> f32 {
+        // autocorrelation over 60..400 Hz on the loudest 0.3 s
+        let n = (SAMPLE_RATE as f32 * 0.3) as usize;
+        let start = samples.len().saturating_sub(n) / 2;
+        let seg: Vec<f32> = samples[start..(start + n).min(samples.len())].iter().map(|v| *v as f32).collect();
+        let (mut best, mut best_lag) = (f32::MIN, 0usize);
+        for lag in (SAMPLE_RATE as usize / 400)..(SAMPLE_RATE as usize / 60) {
+            let s: f32 = (0..seg.len() - lag).map(|i| seg[i] * seg[i + lag]).sum();
+            if s > best {
+                best = s;
+                best_lag = lag;
+            }
+        }
+        SAMPLE_RATE as f32 / best_lag.max(1) as f32
+    }
+
+    #[test]
+    fn wav_is_valid_and_audible() {
+        let wav = synthesize("Hello world. This is the voice box.", &Profile::default()).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        let samples: Vec<i16> = wav[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        assert!(samples.len() > SAMPLE_RATE as usize / 2, "at least half a second");
+        assert!(samples.iter().map(|s| s.unsigned_abs()).max().unwrap() > 3000, "audible peak");
+        assert!(samples.iter().all(|s| *s != i16::MIN));
+    }
+
+    #[test]
+    fn rate_changes_duration_and_profile_changes_pitch() {
+        let slow = Profile { rate: 0.7, ..Profile::default() };
+        let fast = Profile { rate: 1.4, ..Profile::default() };
+        let a = plan("hello there friend", &slow).len();
+        let b = plan("hello there friend", &fast).len();
+        assert!(a as f32 > b as f32 * 1.6, "rate 0.7 vs 1.4: {a} vs {b}");
+        let low = Profile { f0_hz: 100.0, intonation: 0.0, ..Profile::default() };
+        let high = Profile { f0_hz: 220.0, intonation: 0.0, ..Profile::default() };
+        let pl = pitch_hz(&render(&plan("aaaaaaaa", &low), &low));
+        let ph = pitch_hz(&render(&plan("aaaaaaaa", &high), &high));
+        assert!(ph > pl * 1.7, "pitch follows the profile: {pl} Hz vs {ph} Hz");
+    }
+
+    #[test]
+    fn whisper_has_no_periodic_source_and_custom_profile_is_clamped() {
+        let w = Profile { whisper: 1.0, intonation: 0.0, ..Profile::default() };
+        let v = Profile { intonation: 0.0, ..Profile::default() };
+        let corr = |p: &Profile| {
+            let s = render(&plan("aaaaaaaa", p), p);
+            let f = pitch_hz(&s);
+            let n = SAMPLE_RATE as usize / 8;
+            let seg: Vec<f32> = s[s.len() / 3..s.len() / 3 + n.min(s.len() / 3)].iter().map(|x| *x as f32).collect();
+            let lag = (SAMPLE_RATE as f32 / f) as usize;
+            let (mut ab, mut aa) = (0.0f32, 0.0f32);
+            for i in 0..seg.len().saturating_sub(lag) {
+                ab += seg[i] * seg[i + lag];
+                aa += seg[i] * seg[i];
+            }
+            ab / aa.max(1.0)
+        };
+        assert!(corr(&v) > corr(&w) + 0.2, "voiced is more periodic than whisper");
+        let dir = std::env::temp_dir().join(format!("avb-prof-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("voice/profiles")).unwrap();
+        std::fs::write(dir.join("voice/profiles/wild.json"), r#"{"f0_hz": 9999, "rate": -3, "tract": "x"}"#).unwrap();
+        std::fs::write(dir.join("voice/profiles/ok.json"), r#"{"name":"mine","f0_hz": 150}"#).unwrap();
+        let (ok, bad) = load_custom_profiles(&dir);
+        assert_eq!(ok.len(), 1, "the malformed file is skipped");
+        assert_eq!(bad.len(), 1, "and named");
+        let p = resolve_profile(Some("avb:mine"), Some(&serde_json::json!({"f0_hz": 9999, "rate": 0.0})), &dir);
+        assert_eq!(p.f0_hz, 400.0);
+        assert_eq!(p.rate, 0.4);
+    }
+
+    #[test]
+    fn emotion_moves_the_voice_inside_the_allowed_variation_only() {
+        let base = Profile::default();
+        let excited = Emotion { primary: "excitement".into(), valence: 0.9, arousal: 1.0, dominance: 0.9, stability: 0.0 };
+        let (full, snap) = modulate(&base, &excited, 1.0);
+        assert!(full.rate > base.rate && full.f0_hz > base.f0_hz && full.brightness > base.brightness);
+        let (locked, snap0) = modulate(&base, &excited, 0.0);
+        assert_eq!(locked, base, "variation 0 = the profile exactly");
+        assert!(snap0["moved"].as_object().unwrap().is_empty());
+        assert!(snap["moved"]["rate"]["to"].as_f64().unwrap() > snap["moved"]["rate"]["from"].as_f64().unwrap());
+        let sad = Emotion { primary: "sadness".into(), valence: -0.8, arousal: 0.0, dominance: 0.2, stability: 0.0 };
+        let (low, _) = modulate(&base, &sad, 1.0);
+        assert!(low.rate < base.rate && low.f0_hz < base.f0_hz && low.breathiness > base.breathiness);
+        assert_eq!(low.roughness, base.roughness, "a stability the store never computed (0.0) is ignored");
+        let (a, _) = modulate(&base, &sad, 0.7);
+        let (b, _) = modulate(&base, &sad, 0.7);
+        assert_eq!(a, b, "deterministic");
+    }
+}

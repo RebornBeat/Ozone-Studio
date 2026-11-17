@@ -314,3 +314,12 @@ New per-walk context state: `OrchestrationState.keywords_extracted` / `floor_use
 | agent yes/no reply | strength-N vote parser | `parse_yes_no` accepts the JSON object and a bare YES/NO (the prompt pipeline's reply reader unwraps `{"answer":…}` to its text) | ✅ compiled · tested · live |
 | I-Loop reflection model | I-Loop | meta fallback order, first available free model; falls to local BitNet when the free API has no key (model ledger rows `i_loop_reflection` → `bitnet:…ggml-model-i2_s.gguf`) — NOT the walk's MCP agent | observed 2026-11-17; operator may route loops elsewhere |
 | walk start vs a running I-Loop reflection | walk entry | standard path: wait (bounded by the watchdog ceiling); optimized route `[optimization] background_i_loop` / `profile = "high_end"`: the reflection runs beside the walk | ✅ compiled · not yet live-observed |
+
+## 2026-11-17 — consciousness voice (call site #23 `voice_profile_select`, ZERO_SHOT_CALL_REGISTRY §34)
+| source | consumer | carrier | status |
+|---|---|---|---|
+| CONSCIOUSNESS_RESPONSE record (content, emotion, source, container id) | `voice_profile_select` + confirmation votes | whole record in the prompt (never cut) | ✅ compiled · not yet live-observed |
+| emotional state + triggers (`emotional_state.json`), recent experiences (`experiences.json`) | `voice_profile_select` | read-only file reads of the consciousness store's own durable files | ✅ compiled · not yet live-observed |
+| voice history (`voice/spoken.jsonl`, utterance `Experience` containers → `VoiceProfile` edges) | candidate gathering (graph reach) + selection prompt | `search_ranked` + container edges | ✅ compiled · not yet live-observed |
+| `VoiceProfile` containers (keywords from parameters) | candidate gathering (index) | `search_ranked` | ✅ compiled · not yet live-observed |
+| chosen parameters | Voice Box `Speak` (`voice:"avb"`, `profile_params`) | pipeline 10 | ✅ built + tested directly; loop not yet live-observed |

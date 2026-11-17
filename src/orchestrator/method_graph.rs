@@ -67,11 +67,11 @@ pub fn find_references(names: &[(u64, String)], self_id: u64, text: &str) -> Vec
     out.into_iter().collect()
 }
 
-fn relation(target: u64, kind: &str, via: &str) -> Value {
+pub(crate) fn relation(target: u64, kind: &str, via: &str) -> Value {
     json!({ "target_id": target, "relation_type": kind, "discovered_via": via, "graph_hops": null })
 }
 
-fn existing_targets(container: &Value) -> BTreeSet<(u64, String)> {
+pub(crate) fn existing_targets(container: &Value) -> BTreeSet<(u64, String)> {
     container
         .pointer("/local_state/context/relationships")
         .and_then(|v| v.as_array())
@@ -80,7 +80,7 @@ fn existing_targets(container: &Value) -> BTreeSet<(u64, String)> {
 }
 
 /// Append `new` edges to a container's context and store it. Existing edges are kept exactly as they are.
-async fn add_edges(store: &Arc<dyn StoreAccess>, id: u64, container: &Value, new: Vec<Value>) -> Result<(), String> {
+pub(crate) async fn add_edges(store: &Arc<dyn StoreAccess>, id: u64, container: &Value, new: Vec<Value>) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
     }

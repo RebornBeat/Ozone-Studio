@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "1dea96e17e19cdc89f9d5bceaafa56e9a1813dbfbba620f3c0d77d10f3c803eb",
+  "inputs_sha256": "c0cf262b23dab9463622c1c4a5759444ab35a3900e3c25cadc83157068031402",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
-    "34 function name(s) are defined more than once and take no part in reachability.",
+    "37 function name(s) are defined more than once and take no part in reachability.",
     "An edge is present (found in the source) or absent. Nothing here is scored.",
     "call_site.in_registry = the label appears in docs/ZERO_SHOT_CALL_REGISTRY.md (a call site with no row there is unregistered)."
   ],
@@ -1106,6 +1106,20 @@
           "in_registry": true
         },
         {
+          "id": "loop:voice_loop",
+          "kind": "loop",
+          "label": "voice_loop",
+          "file": "src/consciousness/voice_loop.rs"
+        },
+        {
+          "id": "site:voice_profile_select",
+          "kind": "call_site",
+          "label": "voice_profile_select",
+          "file": "src/consciousness/voice_loop.rs",
+          "line": 369,
+          "in_registry": false
+        },
+        {
           "id": "pass:review_methodology_requests_once",
           "kind": "pass",
           "label": "sufficiency review of queued requests",
@@ -1235,6 +1249,11 @@
         {
           "from": "loop:meta_loop",
           "to": "site:meta_loop_refinement_vote",
+          "kind": "calls_model"
+        },
+        {
+          "from": "loop:voice_loop",
+          "to": "site:voice_profile_select",
           "kind": "calls_model"
         },
         {

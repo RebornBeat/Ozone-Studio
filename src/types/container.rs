@@ -595,6 +595,9 @@ pub enum ContainerType {
     /// A methodology rule that requires a provider is linked to this container (DependsOn), so a requirement is an edge to an id, never a name
     /// compared as text. Local registry fact: never announced to peers.
     McpProvider = 97,
+    /// One per VOICE PROFILE (an acoustic identity region of the Voice Box: pitch, rate, tract, breathiness … — see consciousness/voice_loop.rs).
+    /// Keywords + edges make it searchable and traversable like every other knowledge entity; utterances link to the profile they used.
+    VoiceProfile = 98,
 
     // ── Chat persistence (2026-11-02): scoped conversation containers ────────
     /// One per chat scope (global / workspace / project); parent of its turns.
@@ -723,6 +726,7 @@ impl ContainerType {
             Self::McpResult => "McpResult",
             Self::McpEntity => "McpEntity",
             Self::McpProvider => "McpProvider",
+            Self::VoiceProfile => "VoiceProfile",
             Self::ChatSession => "ChatSession",
             Self::ChatTurn => "ChatTurn",
             Self::VoiceIdentity => "VoiceIdentity",

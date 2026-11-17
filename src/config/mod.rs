@@ -1082,6 +1082,15 @@ fn default_context_length() -> usize {
 pub struct VoiceConfig {
     pub enabled: bool,
 
+    /// The consciousness speaks its own responses (assistant check-ups, I-Loop reflections) through the Voice Box: "off" (default) | "local"
+    /// (rendered, then played on THIS machine with a user-level player). The VOICE itself is chosen by a zero-shot call site per response
+    /// (`voice_profile_select`) from the graph of voice profiles — never a fixed setting.
+    #[serde(default = "default_consciousness_speech")]
+    pub consciousness_speech: String,
+    /// Minimum seconds between two spoken responses (the rest are recorded as superseded, never silently dropped).
+    #[serde(default = "default_consciousness_gap_secs")]
+    pub consciousness_gap_secs: u64,
+
     /// Voice backend: "whisper_rs" (integrated), "whisper_cpp" (standalone), "api"
     pub backend: String,
 
@@ -1170,8 +1179,18 @@ impl Default for VoiceConfig {
             api_key: None,
             language: None,
             ffmpeg_path: default_ffmpeg_path(),
+            consciousness_speech: default_consciousness_speech(),
+            consciousness_gap_secs: default_consciousness_gap_secs(),
         }
     }
+}
+
+fn default_consciousness_speech() -> String {
+    "off".to_string()
+}
+
+fn default_consciousness_gap_secs() -> u64 {
+    120
 }
 
 // GRAPH_TEST_PLAN.md T-J3 (half): explicit config value always wins over
