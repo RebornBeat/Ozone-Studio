@@ -151,3 +151,7 @@ rendering). The new thing is the architecture around them.
 - **GetVoices** still returns a static two-entry list, not an engine probe (follow-up).
 - **UI**: capture/playback logic is extracted to `ui/src/hooks/useVoiceIO.ts` (MetaPortion not yet switched over; project chat can adopt it). It surfaces `voiceError` for failed STT/TTS.
 - **Record shape** written today: `{type:"CONSCIOUSNESS_RESPONSE", schema, at, source, channel, emotion{primary,valence,arousal,dominance}, content, container_id, findings, trace_id}`. The richer design fields (`audio_ref`, `voice_identity_id`, `voice_policy`, `graph_context`, `self_heard`) are not written yet and are deliberately absent rather than faked.
+
+
+## 9. Live state and tests (2026-11-17) — see `docs/evidence/live-surgery/VOICE_BOX_STATE_2026-11-17.md`
+Speakers verified (the operator heard `spd-say`). `Speak` through the real pipeline fails loudly: no engine installed (VB1 pass, VB2 blocked on `sudo apt install espeak-ng`); ASR binary missing and voice disabled (VB3 blocked). CONSCIOUSNESS_RESPONSE records are written live by the assistant check-up and the I-Loop reflection (VB4 pass) with the store's emotion — but that emotion has not changed since 2026-11-15 (the emotional system receives no triggers from failures/stalls/pauses): open build item. The loops, now routed to the agent, feed the I-Loop its own transport events: open build item. The AVB proper (§3/§4) is not built.
