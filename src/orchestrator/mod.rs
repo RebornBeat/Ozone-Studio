@@ -543,7 +543,7 @@ pub struct BranchQuality {
     pub methodology_score: f32, // 0.0–1.0 based on methodology support
     pub modal_coverage: f32,    // 0.0–1.0 fraction of active modalities it touches
     pub total_score: f32,       // weighted sum
-    pub should_prune: bool,     // true if total_score < 0.2
+    pub should_prune: bool,     // true if total_score < 0.15 AND no methodology sourced the branch (amt.rs — the constant is the code's; this comment said 0.2, reconciled 2026-11-17; see CALL_SITE_EXPANSION_REVIEW #4)
 }
 
 /// Orchestrator-level step lifecycle. Distinct from types::task::StepStatus.
