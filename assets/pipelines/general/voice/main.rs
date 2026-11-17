@@ -45,6 +45,9 @@ pub enum VoiceInput {
     GetVoices,
     /// Every voice profile the Voice Box knows (built-in + custom files), as full parameter objects — the host seeds its VoiceProfile graph from this.
     GetProfiles,
+    /// How a mood/stress state would move ANY voice (relative deltas: rate ×, pitch in semitones, intonation ×, brightness +, breathiness +, tract ×, intensity ×). `emotion` = the store's
+    /// {primary, valence, arousal, dominance, stability}; `variation` 0..1 (default 1). Returned in `profiles`.
+    Modulate { emotion: serde_json::Value, #[serde(default)] variation: Option<f32> },
     /// Get voice settings
     GetSettings,
     /// Update voice settings
@@ -319,6 +322,11 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
         }
         VoiceInput::StopSpeaking => {
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
+        }
+        VoiceInput::Modulate { emotion, variation } => {
+            let e: avb::Emotion = serde_json::from_value(emotion).unwrap_or_default();
+            let d = avb::deltas(&e, variation.unwrap_or(1.0));
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: serde_json::to_value(&d).ok(), engine: None })
         }
         VoiceInput::GetProfiles => {
             let data_dir = std::path::PathBuf::from(std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string()));

@@ -324,3 +324,5 @@ New per-walk context state: `OrchestrationState.keywords_extracted` / `floor_use
 | `VoiceProfile` containers (keywords from parameters) | candidate gathering (index) | `search_ranked` | ✅ compiled · not yet live-observed |
 | chosen parameters | Voice Box `Speak` (`voice:"avb"`, `profile_params`) | pipeline 10 | ✅ built + tested directly; loop not yet live-observed |
 | linguistic Voice Identity (pipeline 46 `GetVoice`: tone/style/vocabulary) | `voice_profile_select` | direct pipeline call per selection | ✅ compiled · not yet live-observed |
+| mood/stress policy (pipeline 10 `Modulate`: deltas from emotion valence/arousal/dominance/stability) | `voice_profile_select` | direct pipeline call per selection | ✅ compiled · tested · not yet live-observed |
+| native Lexicon (`/lexicon/resolve`: phones, class, Lexeme container, hit, new capture) | voice front-end (`Speak`) | internal-token POST from the pipeline | ✅ compiled · live (shard imported, 69 Lexemes materialised, utterance spoken) |

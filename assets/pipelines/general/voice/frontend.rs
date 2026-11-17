@@ -243,12 +243,17 @@ fn expand_token(tok: &str) -> Vec<String> {
         }
     }
     // words, hyphenated words are split; underscores and dots inside identifiers split into words
-    lower
+    let pieces: Vec<String> = lower
         .split(|c: char| c == '-' || c == '_' || c == '.' || c == '/')
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_matches('\'').to_string())
         .filter(|s| !s.is_empty())
-        .collect()
+        .collect();
+    if pieces.len() > 1 {
+        // a hyphenated / dotted token: each piece is expanded on its own (dates like 2026-11-15 become words, not three unknown "words")
+        return pieces.iter().flat_map(|p| if p.chars().any(|c| c.is_ascii_digit()) { expand_token(p) } else { vec![p.clone()] }).collect();
+    }
+    pieces
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -354,10 +359,48 @@ fn reduce(phones: &mut [Ph]) {
     }
 }
 
+/// ARPAbet for the NAME of a letter (used to spell acronyms).
+fn letter_name(c: char) -> &'static str {
+    match c.to_ascii_lowercase() {
+        'a' => "EY", 'b' => "B IY", 'c' => "S IY", 'd' => "D IY", 'e' => "IY", 'f' => "EH F", 'g' => "JH IY", 'h' => "EY CH", 'i' => "AY", 'j' => "JH EY", 'k' => "K EY",
+        'l' => "EH L", 'm' => "EH M", 'n' => "EH N", 'o' => "OW", 'p' => "P IY", 'q' => "K Y UW", 'r' => "AA R", 's' => "EH S", 't' => "T IY", 'u' => "Y UW", 'v' => "V IY",
+        'w' => "D AH B AH L Y UW", 'x' => "EH K S", 'y' => "W AY", 'z' => "Z IY", _ => "",
+    }
+}
+
+/// An acronym is SPELLED: each letter by name, the last letter carrying the primary stress.
+fn spell_phones(w: &str) -> Vec<Ph> {
+    let letters: Vec<char> = w.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    let mut out = Vec::new();
+    for (i, c) in letters.iter().enumerate() {
+        let last = i + 1 == letters.len();
+        let mut first_vowel_done = false;
+        for sym in letter_name(*c).split_whitespace() {
+            let vowel = matches!(sym, "IY" | "IH" | "EH" | "AE" | "AA" | "AO" | "UH" | "UW" | "AH" | "ER" | "EY" | "AY" | "AW" | "OW" | "OY");
+            let stress = if vowel && !first_vowel_done { if last { 1 } else { 2 } } else { 0 };
+            if vowel {
+                first_vowel_done = true;
+            }
+            out.push(Ph { sym: sym.to_string(), stress });
+        }
+    }
+    out
+}
+
+fn has_vowel_letter(w: &str) -> bool {
+    w.chars().any(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y'))
+}
+
 fn make_word(raw: &str, dict: &Dict) -> Word {
+    make_word_ex(raw, dict, false)
+}
+
+fn make_word_ex(raw: &str, dict: &Dict, acronym: bool) -> Word {
     let lw = raw.to_lowercase();
     let (mut phones, oov, func) = match dict.get(&lw) {
         Some(e) => (parse_phones(&e.phones), false, e.function),
+        // not in the Lexicon: an ALL-CAPS token or a vowel-less one (amt, mcp) is an acronym and is spelled; anything else uses the letter-to-sound fallback
+        None if acronym || (!has_vowel_letter(&lw) && lw.chars().all(|c| c.is_ascii_alphabetic()) && lw.len() >= 2) => (spell_phones(&lw), true, false),
         None => (oov_phones(&lw), true, false),
     };
     if func {
@@ -423,8 +466,9 @@ pub fn analyze(text: &str, hints: &Hints, dict: &Dict) -> Vec<Phrase> {
         } else {
             None
         };
+        let acro = tok.trim_matches(|c: char| !c.is_alphanumeric()).len() >= 2 && tok.trim_matches(|c: char| !c.is_alphanumeric()).chars().all(|c| c.is_ascii_uppercase());
         for w in expand_token(&tok) {
-            let mut word = make_word(&w, dict);
+            let mut word = make_word_ex(&w, dict, acro);
             if hints.focus_words.contains(&word_index) {
                 word.focus = true;
             }
@@ -511,5 +555,18 @@ mod tests {
         let p = analyze("quiet voice here", &h, &Dict::new());
         assert_eq!(p.len(), 2, "a boundary after word 0");
         assert!(p[1].words[0].accent == 2, "the focused word carries the nuclear accent");
+    }
+
+    #[test]
+    fn dates_are_spoken_as_numbers_and_acronyms_are_spelled() {
+        assert_eq!(normalized_words("2026-11-15").join(" "), "twenty six eleven fifteen", "the lookup list is unique, in reading order");
+        let spoken = analyze("2026-11-15", &Hints::default(), &Dict::new()).iter().flat_map(|p| p.words.iter().map(|w| w.text.clone())).collect::<Vec<_>>().join(" ");
+        assert_eq!(spoken, "twenty twenty six eleven fifteen", "the spoken sequence is complete");
+        let p = analyze("the AMT and mcp", &Hints::default(), &dict(&[("the", "DH AH0", true), ("and", "AE1 N D", true)]));
+        let amt = p[0].words.iter().find(|w| w.text == "amt").unwrap();
+        assert_eq!(amt.phones.iter().filter(|x| x.stress > 0).count(), 3, "three spelled letters, each with a vowel");
+        assert_eq!(amt.phones.last().map(|x| x.sym.as_str()), Some("IY"), "A-M-T ends on the name of T");
+        let mcp = p[0].words.iter().find(|w| w.text == "mcp").unwrap();
+        assert!(mcp.oov && mcp.phones.len() >= 6, "a vowel-less word is spelled too");
     }
 }

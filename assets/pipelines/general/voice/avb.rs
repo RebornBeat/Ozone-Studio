@@ -146,21 +146,47 @@ pub struct Emotion {
 /// VOICE POLICY (guide §4: "the Voice Box says I can produce this; the Voice Policy says I choose to sound like this"): the identity's profile is
 /// the REGION; the emotion moves the voice INSIDE it by at most `variation` (0 = locked to the profile, 1 = the full modulation below). Deterministic
 /// and bounded — the same state always yields the same voice, and the snapshot returned says exactly which parameter moved from what to what.
-pub fn modulate(base: &Profile, e: &Emotion, variation: f32) -> (Profile, serde_json::Value) {
+/// How a mood/stress state would move ANY voice, as relative changes (independent of the profile it is applied to). The same numbers [`modulate`] applies; exposed so the
+/// consciousness's voice-selection judgment can see them as EVIDENCE and decide how much to amplify (deeper / softer / whisper-ier from its chosen profile).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Deltas {
+    pub rate_mult: f32,
+    pub f0_semitones: f32,
+    pub intensity_mult: f32,
+    pub intonation_mult: f32,
+    pub brightness_add: f32,
+    pub breathiness_add: f32,
+    pub tract_mult: f32,
+    pub roughness_add: f32,
+}
+
+pub fn deltas(e: &Emotion, variation: f32) -> Deltas {
     let v = if variation.is_finite() { variation.clamp(0.0, 1.0) } else { 0.0 };
     let (val, aro, dom) = (e.valence.clamp(-1.0, 1.0), (e.arousal.clamp(0.0, 1.0) - 0.5) * 2.0, (e.dominance.clamp(0.0, 1.0) - 0.5) * 2.0);
-    let st = |s: f32| 2f32.powf(s / 12.0);
-    let mut p = base.clone();
-    p.rate = base.rate * (1.0 + 0.30 * aro * v); // aroused → faster, calm → slower
-    p.f0_hz = base.f0_hz * st(3.0 * aro * v + 1.5 * val * v); // aroused/positive → higher
-    p.intensity = base.intensity * (1.0 + 0.25 * aro * v);
-    p.intonation = base.intonation * (1.0 + 0.4 * val * v); // positive → more animated, negative → flatter
-    p.brightness = base.brightness + 0.3 * val * v;
-    p.breathiness = base.breathiness + 0.15 * (-val).max(0.0) * v; // negative → breathier
-    p.tract = base.tract * (1.0 - 0.06 * dom * v); // dominant → a touch deeper
-    if e.stability > 0.0 {
-        p.roughness = base.roughness + 0.3 * (1.0 - e.stability.clamp(0.0, 1.0)) * v;
+    Deltas {
+        rate_mult: 1.0 + 0.30 * aro * v,                         // aroused → faster, calm → slower
+        f0_semitones: 3.0 * aro * v + 1.5 * val * v,              // aroused/positive → higher
+        intensity_mult: 1.0 + 0.25 * aro * v,
+        intonation_mult: 1.0 + 0.4 * val * v,                     // positive → more animated, negative → flatter
+        brightness_add: 0.3 * val * v,
+        breathiness_add: 0.15 * (-val).max(0.0) * v,              // negative → breathier
+        tract_mult: 1.0 - 0.06 * dom * v,                         // dominant → a touch deeper
+        roughness_add: if e.stability > 0.0 { 0.3 * (1.0 - e.stability.clamp(0.0, 1.0)) * v } else { 0.0 }, // a stability the store never computed (0.0) is ignored
     }
+}
+
+pub fn modulate(base: &Profile, e: &Emotion, variation: f32) -> (Profile, serde_json::Value) {
+    let v = if variation.is_finite() { variation.clamp(0.0, 1.0) } else { 0.0 };
+    let d = deltas(e, variation);
+    let mut p = base.clone();
+    p.rate = base.rate * d.rate_mult;
+    p.f0_hz = base.f0_hz * 2f32.powf(d.f0_semitones / 12.0);
+    p.intensity = base.intensity * d.intensity_mult;
+    p.intonation = base.intonation * d.intonation_mult;
+    p.brightness = base.brightness + d.brightness_add;
+    p.breathiness = base.breathiness + d.breathiness_add;
+    p.tract = base.tract * d.tract_mult;
+    p.roughness = base.roughness + d.roughness_add;
     let p = p.clamped();
     let mut moved = serde_json::Map::new();
     let pairs: [(&str, f32, f32); 8] = [
@@ -175,7 +201,6 @@ pub fn modulate(base: &Profile, e: &Emotion, variation: f32) -> (Profile, serde_
     let snap = serde_json::json!({ "profile": base.name, "allowed_variation": v, "emotion": e, "moved": moved });
     (p, snap)
 }
-
 
 /// How a [`Profile`] drives a NEURAL renderer (Piper). The profile stays the CONTROL layer (guide §3/§4); a neural renderer is a plug-in that
 /// realises as much of it as the model allows: rate → `length_scale`; intonation → `noise_scale` (prosodic variation); roughness/breathiness →

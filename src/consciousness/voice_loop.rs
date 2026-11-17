@@ -355,6 +355,12 @@ async fn select_voice(
         Ok(v) => v.get("voice").map(|x| x.to_string()).unwrap_or_else(|| "(the consciousness has no voice identity recorded yet)".to_string()),
         Err(e) => format!("(unavailable: {e})"),
     };
+    // MOOD / STRESS POLICY (bounded, deterministic — the Voice Box's own emotion→voice mapping as a TOOL): how this state would move ANY voice. Evidence for the
+    // choice, not the choice: the judgment decides how much of it to apply to its profile (deeper / softer / whisper-ier from there, either way).
+    let mood_policy = match executor.execute(VOICE_PIPELINE_ID, json!({ "action": "Modulate", "emotion": emotion, "variation": 1.0 })).await {
+        Ok(v) => v.get("profiles").map(|x| x.to_string()).unwrap_or_else(|| "(none)".to_string()),
+        Err(e) => format!("(unavailable: {e})"),
+    };
     let spoken: Vec<String> = recent_spoken(5)
         .iter()
         .map(|r| format!("- {} | source {} | emotion {} | profile {} | adjustments {}", r["at"], r["source"].as_str().unwrap_or("?"), r["emotion"]["primary"].as_str().unwrap_or("?"), r["profile"].as_str().unwrap_or("?"), r["adjustments"]))
@@ -367,6 +373,7 @@ async fn select_voice(
         "{now}\n\nThis is the consciousness choosing HOW IT SOUNDS — its voice — for one of its own responses. The voice is its expression, not a reading of text: choose the voice that fits what it is expressing and the state it is in.\n\n\
 THE RESPONSE IT IS ABOUT TO SPEAK (source: {source}):\n{content}\n\n\
 ITS EMOTIONAL STATE (from the consciousness store; a stability of 0.0 means the store never computed one):\n{emotion}\nTRIGGERS BEHIND IT:\n{triggers}\n\n\
+MOOD/STRESS POLICY (a bounded deterministic baseline from the Voice Box: how this mood and stress would move ANY voice — rate ×, pitch in semitones, intonation ×, brightness +, breathiness +, tract ×, intensity ×; at full strength. It is evidence, not the answer: decide how much to apply to your chosen profile, and in which direction, e.g. deeper or softer or whisper-ier):\n{mood_policy}\n\n\
 ITS LINGUISTIC VOICE IDENTITY (how it words things — tone, style; the way it sounds should be consistent with who it is):\n{linguistic}\n\n\
 RECENT EXPERIENCES:\n{experiences}\n\n\
 WHAT IT SOUNDED LIKE RECENTLY:\n{spoken}\n\n\
@@ -378,6 +385,7 @@ Return ONLY valid JSON: {{\"profile_id\": \"<id from the list>\", \"adjust\": {{
         content = record["content"].as_str().unwrap_or(""),
         emotion = emotion,
         linguistic = linguistic,
+        mood_policy = mood_policy,
         triggers = if triggers.is_empty() { "(none recorded)".to_string() } else { triggers.join("\n") },
         experiences = { let e = recent_experiences(5); if e.is_empty() { "(none)".to_string() } else { e.join("\n") } },
         spoken = if spoken.is_empty() { "(nothing spoken yet)".to_string() } else { spoken.join("\n") },
