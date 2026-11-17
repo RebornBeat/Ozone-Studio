@@ -5549,10 +5549,20 @@ impl PromptOrchestrator {
     /// action and answered "Parse error: missing field `action`" (found in the 2026-11-03
     /// E2E once the crate became linkable) — a dead round trip on every walk start.
     async fn wait_for_i_loop(&self) -> Result<(), String> {
-        let max_wait_ms = 30000u64;
-        crate::consciousness::store::wait_for_i_loop_completion(max_wait_ms).await;
-        if crate::consciousness::store::i_loop_busy() {
-            return Err("Timeout waiting for I-Loop".to_string());
+        // A reflection is ONE model call and can run for many minutes on a slow model; a walk that FAILED after 30 s because of it never started
+        // (found live 2026-11-17: two capture walks lost to it). The wait is therefore bounded by the same hard ceiling as the stall watchdogs
+        // (OZONE_WATCHDOG_HARD_SECS, 4 h), not by 30 s, and logs while it waits. Only a reflection that outlives the ceiling is an error.
+        let hard_ms = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(14400) * 1000;
+        let mut waited_ms = 0u64;
+        while crate::consciousness::store::i_loop_busy() {
+            if waited_ms >= hard_ms {
+                return Err(format!("the I-Loop reflection was still running after {} s — the walk was not started", hard_ms / 1000));
+            }
+            if waited_ms % 60_000 == 0 {
+                tracing::info!(waited_secs = waited_ms / 1000, "walk start: waiting for a running I-Loop reflection to finish");
+            }
+            crate::consciousness::store::wait_for_i_loop_completion(10_000).await;
+            waited_ms += 10_000;
         }
         Ok(())
     }
