@@ -245,7 +245,11 @@ pub fn pending_for(agent: &str) -> Vec<Value> {
 pub fn has_pending() -> bool {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     ensure_loaded(&mut s);
-    s.by_id.values().any(|e| e.row["status"] == "pending")
+    // A request older than the watchdogs' hard ceiling no longer counts: the walk that asked it was almost certainly killed (a restart), and an
+    // orphan must not keep every other call's stall watchdog off forever.
+    let hard: u64 = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(14400);
+    let now = now_secs();
+    s.by_id.values().any(|e| e.row["status"] == "pending" && now.saturating_sub(e.row["at"].as_u64().unwrap_or(0)) < hard)
 }
 
 /// EVERY open (pending) request, oldest first — the operator's view ("which walk steps are waiting on which agent"), unlike `pending_for`

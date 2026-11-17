@@ -132,7 +132,16 @@ fn find_provider(b: &Binding, registry: &[RegistryRow]) -> Option<ProviderHit> {
     let providers = providers_of(registry);
     let hit = |id: &str| providers.get(id).map(|tools| ProviderHit { provider: id.to_string(), tools: tools.clone() });
     match b.kind.as_str() {
-        "provider" => providers.keys().find(|k| k.eq_ignore_ascii_case(&b.name)).and_then(|k| hit(k)),
+        // A provider id is the server's directory (`browser-mcp`); a methodology often names it without the `-mcp` suffix (`browser`), or with
+        // it where the id has none. Exact spellings only — no fuzzy matching (found live 2026-11-16: "browser" was reported missing).
+        "provider" => {
+            let bare = |x: &str| x.to_lowercase().trim_end_matches("-mcp").to_string();
+            providers
+                .keys()
+                .find(|k| k.eq_ignore_ascii_case(&b.name))
+                .or_else(|| providers.keys().find(|k| bare(k) == bare(&b.name)))
+                .and_then(|k| hit(k))
+        }
         // a tool name resolves to the provider that backs it
         "mcp" | "tool" => registry
             .iter()
@@ -559,6 +568,14 @@ mod tests {
             ("cad_clock_generate".into(), vec!["cad".into()], "http://127.0.0.1:3250/call".into()),
             ("mesh_analyze".into(), vec!["mesh".into()], "http://127.0.0.1:3276/call".into()),
         ]
+    }
+
+    #[test]
+    fn provider_name_without_the_mcp_suffix_resolves_exact_only() {
+        let e = evaluate(&[b("provider", "threed"), b("provider", "mesh-mcp"), b("provider", "thre")], &reg());
+        assert_eq!(e.manifest[0]["provider"], "threed-mcp");
+        assert_eq!(e.manifest[1]["provider"], "mesh-mcp");
+        assert_eq!(e.manifest[2]["status"], "missing"); // a prefix is not a name
     }
 
     #[test]
