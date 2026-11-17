@@ -63,6 +63,9 @@ tree-sitter-go = "0.21"
 blake3 = "1.5"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
+chacha20poly1305 = "0.10"   # vault: XChaCha20-Poly1305 (src/vault.rs)
+argon2 = "0.5"              # vault: Argon2id key derivation
+zeroize = "1"               # vault: key/secret wiped on lock/drop
 
 # Memory mapping
 memmap2 = "0.9"

@@ -33,7 +33,11 @@ function internalToken() {
     path.join(repo, "target", "release", "zsei_data", ".internal_token"),
     path.join(repo, "zsei_data", ".internal_token"),
   ].filter(Boolean);
-  for (const f of files) {
+  // An explicit env path wins. Among the DEFAULT locations the NEWEST file wins: a stale copy left in a build dir (found live 2026-11-17: an Oct 28
+  // target/release/zsei_data token shadowed the running host's) must never beat the live one.
+  const explicit = files.slice(0, (process.env.OZONE_INTERNAL_TOKEN_FILE ? 1 : 0) + (process.env.OZONE_DATA_DIR ? 1 : 0));
+  const defaults = files.slice(explicit.length).map((f) => { try { return { f, t: fs.statSync(f).mtimeMs }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.t - a.t).map((x) => x.f);
+  for (const f of [...explicit, ...defaults]) {
     try {
       const v = fs.readFileSync(f, "utf8").trim();
       if (v) return (cachedToken = v);

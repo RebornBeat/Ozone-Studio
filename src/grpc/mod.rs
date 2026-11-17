@@ -723,6 +723,9 @@ async fn session_gate(
         // runs erasure — operator actions that must not be open on a strict host. EXCEPT the read-only outbound CHECK below, which the
         // prompt pipeline (a spawned child with no session) calls before every provider request.
         "/jurisdiction/",
+        // The Ozone Vault (src/vault.rs): operator secrets. Session-gated here; each handler additionally demands an OPERATOR SESSION (not the
+        // internal token) except /vault/redeem, which demands the internal token.
+        "/vault/",
         // The native history store: /history/restore overwrites a file or container with an older version — an operator action.
         "/history/",
         // Usage limits are an operator setting (opt-in; none established by default).
@@ -6103,6 +6106,16 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/pairing/status", get(pairing_status))
         .route("/pairing/approve", post(approve_pairing))
         .route("/devices", get(list_devices))
+        .route("/vault/status", get(vault_status))
+        .route("/vault/init", post(vault_init))
+        .route("/vault/unlock", post(vault_unlock))
+        .route("/vault/lock", post(vault_lock))
+        .route("/vault/set", post(vault_set))
+        .route("/vault/list", get(vault_list))
+        .route("/vault/lease", post(vault_lease))
+        .route("/vault/redeem", post(vault_redeem))
+        .route("/vault/reveal", post(vault_reveal_refused))
+        .route("/vault/audit", get(vault_audit))
         .route("/devices/keys", get(list_device_keys))
         .route("/devices/keys/decide", post(decide_device_key))
         // MCP TOOLS — external tool registration (the 90+ tool surface).
@@ -6923,6 +6936,114 @@ async fn device_key_operator_ok(state: &Arc<AppState>, headers: &axum::http::Hea
     let runtime = state.runtime.read().await;
     let auth = runtime.auth.read().await;
     auth.session_is_operator(&hex::decode(&token).unwrap_or_default()).await
+}
+
+// ============================================================================
+// OZONE VAULT routes (src/vault.rs). Operator session only (the host's internal token is NOT enough, except /vault/redeem which is internal-only).
+// ============================================================================
+
+async fn vault_operator_session_ok(state: &Arc<AppState>, headers: &axum::http::HeaderMap) -> bool {
+    let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let bearer = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ").map(|t| t.to_string()));
+    let token = bearer.unwrap_or_else(|| hv("x-oz-session"));
+    if token.is_empty() {
+        return false;
+    }
+    let runtime = state.runtime.read().await;
+    let auth = runtime.auth.read().await;
+    auth.session_is_operator(&hex::decode(&token).unwrap_or_default()).await
+}
+
+fn vault_internal_ok(headers: &axum::http::HeaderMap) -> bool {
+    let internal = headers.get("x-oz-internal").and_then(|v| v.to_str().ok()).unwrap_or("");
+    !internal.is_empty() && INTERNAL_TOKEN.get().map_or(false, |t| t == internal)
+}
+
+macro_rules! vault_operator_only {
+    ($state:expr, $headers:expr) => {
+        if !vault_operator_session_ok(&$state, &$headers).await {
+            return jx_err("operator session only: the vault is not reachable with the host's internal token");
+        }
+    };
+}
+
+async fn vault_status(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    let v = crate::vault::global();
+    Json(serde_json::json!({ "success": true, "exists": v.exists(), "unlocked": v.is_unlocked(), "max_lease_secs": crate::vault::MAX_LEASE_SECS, "kinds": crate::vault::KINDS }))
+}
+
+async fn vault_init(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    match crate::vault::global().init(body.get("passphrase").and_then(|v| v.as_str()).unwrap_or(""), "operator-session") {
+        Ok(()) => Json(serde_json::json!({ "success": true })),
+        Err(e) => jx_err(e),
+    }
+}
+
+async fn vault_unlock(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    match crate::vault::global().unlock(body.get("passphrase").and_then(|v| v.as_str()).unwrap_or(""), "operator-session") {
+        Ok(()) => Json(serde_json::json!({ "success": true })),
+        Err(e) => jx_err(e),
+    }
+}
+
+async fn vault_lock(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    crate::vault::global().lock("operator-session");
+    Json(serde_json::json!({ "success": true }))
+}
+
+async fn vault_set(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    let g = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match crate::vault::global().set(&g("kind"), &g("label"), &g("secret"), body.get("meta").cloned().unwrap_or(serde_json::json!({})), "operator-session") {
+        Ok(id) => Json(serde_json::json!({ "success": true, "id": id })),
+        Err(e) => jx_err(e),
+    }
+}
+
+async fn vault_list(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    match crate::vault::global().list() {
+        Ok(items) => Json(serde_json::json!({ "success": true, "items": items })),
+        Err(e) => jx_err(e),
+    }
+}
+
+/// POST /vault/lease {label, ttl_secs, purpose} → {lease_token, expires_at}: a single-use token, never the secret.
+async fn vault_lease(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    let label = body.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let ttl = body.get("ttl_secs").and_then(|v| v.as_u64()).unwrap_or(60);
+    let purpose = body.get("purpose").and_then(|v| v.as_str()).unwrap_or("");
+    match crate::vault::global().lease(label, ttl, purpose, "operator-session") {
+        Ok((tok, until)) => Json(serde_json::json!({ "success": true, "lease_token": tok, "expires_at": until })),
+        Err(e) => jx_err(e),
+    }
+}
+
+/// POST /vault/redeem {lease_token} — INTERNAL TOKEN ONLY (a consuming tool server exchanging its lease at call time). Single use.
+async fn vault_redeem(headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) {
+        return jx_err("this route accepts only the host's internal token (a tool server exchanging a lease)");
+    }
+    match crate::vault::global().redeem(body.get("lease_token").and_then(|v| v.as_str()).unwrap_or(""), "tool") {
+        Ok((label, secret)) => Json(serde_json::json!({ "success": true, "label": label, "secret": secret })),
+        Err(e) => jx_err(e),
+    }
+}
+
+/// There is deliberately NO plaintext reveal over HTTP: the operator re-enters the master passphrase at the CLI (`ozone-studio vault reveal`).
+async fn vault_reveal_refused() -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    crate::vault::global().audit("reveal", "", "http", "refused: reveal exists only at the CLI");
+    (axum::http::StatusCode::FORBIDDEN, Json(serde_json::json!({ "success": false, "error": "plaintext reveal is human-only: run `ozone-studio vault reveal <label>` at a terminal" })))
+}
+
+async fn vault_audit(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    vault_operator_only!(state, headers);
+    Json(serde_json::json!({ "success": true, "rows": crate::vault::global().audit_tail(200) }))
 }
 
 /// GET /devices/keys — every device key the host knows: approved, PENDING (signed correctly, awaiting the operator) and revoked.

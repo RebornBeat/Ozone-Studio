@@ -38,6 +38,8 @@ pub enum Command {
         base: String,
         action: McpAction,
     },
+    /// Operator vault commands (init | set | list | reveal | delete | audit) — act on the vault files directly, secrets typed at the terminal.
+    Vault { args: Vec<String> },
     Help,
 }
 
@@ -108,6 +110,7 @@ pub fn parse(args: &[String]) -> Command {
             }
             Command::Doctor { config_path }
         }
+        "vault" => Command::Vault { args: args[1..].to_vec() },
         "mcp" if args.len() >= 2 => {
             let mut base =
                 std::env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
@@ -200,6 +203,7 @@ USAGE:
     --data-dir <dir>                    Data directory override
   ozone-studio version                  Print version
   ozone-studio doctor [--config <f>]    Real environment checks (config, data dir, pipelines, port)
+  ozone-studio vault <init|set|list|reveal|delete|audit>   Ozone Vault (secrets typed at the terminal; works on the files, no host needed)
   ozone-studio mcp list                 List registered MCP tools (from a RUNNING host)
   ozone-studio mcp autostart <tool> <on|off>
   ozone-studio mcp start <tool>         Start a tool's backing process now
@@ -235,6 +239,10 @@ pub async fn run(cmd: Command) -> Result<bool, String> {
         }
         Command::Mcp { base, action } => {
             mcp_client(&base, action).await?;
+            Ok(true)
+        }
+        Command::Vault { args } => {
+            vault_cli(&args)?;
             Ok(true)
         }
         Command::Help => {
@@ -438,6 +446,85 @@ async fn mcp_client(base: &str, action: McpAction) -> Result<(), String> {
                 std::process::exit(1);
             }
         }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// VAULT CLI — `ozone-studio vault <init|set|list|reveal|delete|audit> [--data-dir DIR]`
+// Secrets and the master passphrase are typed at the terminal (echo off, read from /dev/tty); they are never argv, never env, never logged.
+// ============================================================================
+
+fn read_secret_tty(prompt: &str) -> Result<String, String> {
+    use std::io::{BufRead, Write};
+    let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").map_err(|e| format!("no terminal to read the secret from: {e}"))?;
+    write!(tty, "{prompt}").map_err(|e| e.to_string())?;
+    tty.flush().ok();
+    let _ = std::process::Command::new("stty").arg("-echo").stdin(std::fs::File::open("/dev/tty").map_err(|e| e.to_string())?).status();
+    let mut line = String::new();
+    let r = std::io::BufReader::new(tty.try_clone().map_err(|e| e.to_string())?).read_line(&mut line);
+    let _ = std::process::Command::new("stty").arg("echo").stdin(std::fs::File::open("/dev/tty").map_err(|e| e.to_string())?).status();
+    writeln!(tty).ok();
+    r.map_err(|e| e.to_string())?;
+    Ok(line.trim_end_matches(['\n', '\r']).to_string())
+}
+
+fn vault_cli(args: &[String]) -> Result<(), String> {
+    let mut data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--data-dir" {
+            if let Some(v) = args.get(i + 1) {
+                data_dir = v.clone();
+            }
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let v = ozone_studio::vault::Vault::new(std::path::Path::new(&data_dir));
+    match rest.first().map(String::as_str) {
+        Some("init") => {
+            let a = read_secret_tty("New master passphrase (min 12 chars): ")?;
+            let b = read_secret_tty("Repeat it: ")?;
+            if a != b {
+                return Err("the two passphrases differ — nothing was created".to_string());
+            }
+            v.init(&a, "operator-cli")?;
+            println!("vault created at {}/vault (encrypted; the passphrase is not stored anywhere)", data_dir);
+        }
+        Some("set") => {
+            let (kind, label) = (rest.get(1).ok_or("usage: vault set <ApiKey|Credential|Token|Note> <label>")?, rest.get(2).ok_or("usage: vault set <kind> <label>")?);
+            v.unlock(&read_secret_tty("Master passphrase: ")?, "operator-cli")?;
+            let secret = read_secret_tty("Secret value: ")?;
+            let id = v.set(kind, label, &secret, serde_json::json!({}), "operator-cli")?;
+            println!("stored {label} ({kind}) id {id}");
+        }
+        Some("list") => {
+            v.unlock(&read_secret_tty("Master passphrase: ")?, "operator-cli")?;
+            for it in v.list()? {
+                println!("{:<10} {:<32} id {}  created {}{}", it.kind, it.label, it.id, it.created_at, it.rotated_at.map(|r| format!("  rotated {r}")).unwrap_or_default());
+            }
+        }
+        Some("reveal") => {
+            let label = rest.get(1).ok_or("usage: vault reveal <label>")?;
+            let secret = v.reveal_with_passphrase(label, &read_secret_tty("Master passphrase: ")?)?;
+            println!("{secret}");
+        }
+        Some("delete") => {
+            let label = rest.get(1).ok_or("usage: vault delete <label>")?;
+            v.unlock(&read_secret_tty("Master passphrase: ")?, "operator-cli")?;
+            v.delete(label, "operator-cli")?;
+            println!("deleted {label}");
+        }
+        Some("audit") => {
+            for row in v.audit_tail(50) {
+                println!("{row}");
+            }
+        }
+        _ => println!("usage: ozone-studio vault <init | set <kind> <label> | list | reveal <label> | delete <label> | audit> [--data-dir DIR]"),
     }
     Ok(())
 }

@@ -70,6 +70,7 @@ pub mod mcp;
 
 /// Agent provider: walk steps handed to participating MCP agents, answered by their report.
 pub mod agent_requests;
+pub mod vault; // the Ozone Vault: encrypted operator secrets, leases, audit (2026-11-17)
 
 /// Walk feed + participants: what the agents taking part in a walk read about it.
 pub mod walk_feed;

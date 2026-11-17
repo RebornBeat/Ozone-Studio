@@ -157,6 +157,8 @@ a project with none shows none; capture pillar matches CaptureChip numbers exact
 
 ## 5. Vault — SPECIFIED (the Ozone Vault; replaces Browser-Farm's plaintext vault pattern)
 
+> **STATUS 2026-11-17 — PHASE 1 BUILT (operator: "there should be nothing in the designed-not-built registry, so yes, build ozone-vault").** `src/vault.rs` (Argon2id + XChaCha20-Poly1305, `vault.bin` 0600 atomic writes, in-memory unlock with idle expiry, single-use leases ≤300 s, append-only `audit.jsonl` with no secret bytes, init never overwrites, wrong-passphrase throttle), HTTP routes `/vault/{status,init,unlock,lock,set,list,lease,redeem,audit}` (operator SESSION only — the internal token is refused — except `redeem`, which is internal-token only), `/vault/reveal` answers 403 by design, CLI `ozone-studio vault <init|set|list|reveal|delete|audit>` (secrets typed on the terminal, never argv/env). 3 unit tests (roundtrip, wrong passphrase, ciphertext-only on disk, audit-no-secret, single-use, expiry, ttl clamp, rotation, short-passphrase refusal, 0600). REMAINING (still to build, not deferred by design): (a) `tools/vault-mcp` broker (`vault_status`, `vault_lease`); (b) moving the OpenRouter keys out of `config.toml` (two plaintext copies today) — needs a post-unlock env-injection step because the vault is locked at an unattended boot; (c) Browser-Farm lease integration; (d) UI panel. The host's INTERNAL TOKEN stays a 0600 machine file by design (boot is unattended); the guard now prefers the NEWEST token file among the default locations.
+
 **Doctrine (fixed, from the FULL-STATE capture):** secrets never in graph containers, never
 in prompts/LLM context, never in logs/ledger rows; access via short-lived broker leases;
 plaintext reveal is human-only and audit-noisy.
