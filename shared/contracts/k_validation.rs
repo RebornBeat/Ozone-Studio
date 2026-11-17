@@ -80,6 +80,15 @@ pub fn yes_no_input(question: &str) -> Value {
 /// Parse a YES/NO response body. None = unparseable (treated as non-affirming).
 pub fn parse_yes_no(raw: &str) -> Option<bool> {
     let trimmed = raw.trim();
+    // A reply that is exactly YES or NO (an agent's `{"answer":"YES"}` reaches the host unwrapped to its `answer` text by the prompt pipeline's
+    // reply reader — found live 2026-11-16: every such vote was read as "no answer"). Exactly the word, nothing around it: prose is still not a vote.
+    let bare = trimmed.trim_matches(|c: char| c == '"' || c == '\'' || c == '.' || c.is_whitespace());
+    if bare.eq_ignore_ascii_case("YES") {
+        return Some(true);
+    }
+    if bare.eq_ignore_ascii_case("NO") {
+        return Some(false);
+    }
     let start = trimmed.find('{')?;
     let end = trimmed.rfind('}')?;
     if end < start {
@@ -150,6 +159,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_yes_or_no_is_a_vote_but_prose_is_not() {
+        assert_eq!(parse_yes_no("YES"), Some(true));
+        assert_eq!(parse_yes_no(" \"no\". "), Some(false));
+        assert_eq!(parse_yes_no("{\"answer\": \"YES\"}"), Some(true));
+        assert_eq!(parse_yes_no("Yes, it does provide that"), None);
+        assert_eq!(parse_yes_no("maybe"), None);
+    }
 
     #[tokio::test]
     async fn one_primitive_both_routes_same_decision_and_first_vote_gates() {
