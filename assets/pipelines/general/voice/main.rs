@@ -17,6 +17,7 @@
 
 mod audio;
 mod avb;
+mod frontend;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ pub enum VoiceInput {
     /// `voice`: "avb" / "avb:<profile>" selects the owned Voice Box renderer; anything else tries piper → espeak-ng → festival first, and the
     /// owned renderer is the always-available floor. `profile_params`: inline overrides of the profile's numeric fields. `play_locally`: also play
     /// the result on THIS machine with a user-level player (aplay / paplay / pw-play — no root).
-    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool>, #[serde(default)] renderer: Option<String> },
+    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool>, #[serde(default)] renderer: Option<String>, #[serde(default)] language: Option<String> },
     /// Stop speaking
     StopSpeaking,
     /// Get available voices
@@ -241,7 +242,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     error: Some(e), played_locally: None, profiles: None, engine: None }),
             }
         }
-        VoiceInput::Speak { text, voice, speed, profile_params, play_locally, renderer } => {
+        VoiceInput::Speak { text, voice, speed, profile_params, play_locally, renderer, language } => {
             let settings = load_voice_settings(&storage_path);
             
             // Archive assistant response if enabled
@@ -265,25 +266,32 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
             // RENDERER CHAIN for the Voice Box (guide: the control layer drives whichever renderer is best available): "auto" (default) = the NEURAL
             // renderer (Piper, user-space install, configured by [voice] piper_path/piper_model) when it is ready and the profile is not a whisper,
             // else the owned formant engine (always available, no install, no root); "neural" / "formant" force one.
+            // The host's NATIVE Lexicon supplies pronunciations + word classes (graphed text-modality data; the front-end embeds no dictionary). An unreachable
+            // Lexicon or an uninstalled language is reported in `error`; the formant engine then uses its letter-to-sound fallback and says so.
+            let lang = language.clone().or_else(|| voice_env("OZONE_VOICE_LANGUAGE")).unwrap_or_else(|| "en".to_string());
+            let (dict, dict_note) = match fetch_lexicon(&lang, &frontend::normalized_words(&text)).await {
+                Ok(d) => (d, None),
+                Err(e) => (frontend::Dict::new(), Some(format!("Lexicon unavailable ({e}) — letter-to-sound fallback used"))),
+            };
             let renderer_pref = renderer.clone().or_else(|| voice_env("OZONE_VOICE_RENDERER")).unwrap_or_else(|| "auto".to_string()).to_lowercase();
             let (audio, err, engine) = if want_avb {
                 let try_neural = renderer_pref != "formant" && (renderer_pref == "neural" || profile.whisper < 0.5) && neural_ready();
                 if try_neural {
                     match neural_audio_b64(&text, &profile) {
                         Ok(a) => (Some(a), None, "neural"),
-                        Err(e) => match avb_audio_b64(&text, &profile) {
+                        Err(e) => match avb_audio_b64(&text, &profile, &dict) {
                             Ok(a) => (Some(a), Some(format!("neural renderer failed ({e}) — rendered by the formant engine instead")), "formant"),
                             Err(e2) => (None, Some(format!("neural: {e}; formant: {e2}")), "none"),
                         },
                     }
                 } else {
                     let note = if renderer_pref == "neural" { Some("neural renderer is not configured (set [voice] piper_path and piper_model) — formant engine used".to_string()) } else { None };
-                    match avb_audio_b64(&text, &profile) { Ok(a) => (Some(a), note, "formant"), Err(e) => (None, Some(e), "formant") }
+                    match avb_audio_b64(&text, &profile, &dict) { Ok(a) => (Some(a), note, "formant"), Err(e) => (None, Some(e), "formant") }
                 }
             } else {
                 match generate_tts(&text, voice.as_deref(), speed).await {
                     Ok(a) => (Some(a), None, "external"),
-                    Err(e) => match avb_audio_b64(&text, &profile) {
+                    Err(e) => match avb_audio_b64(&text, &profile, &dict) {
                         Ok(a) => (Some(a), Some(format!("{e} — rendered by the owned Voice Box (avb) instead")), "avb"),
                         Err(e2) => (None, Some(format!("{e}; avb: {e2}")), "none"),
                     },
@@ -296,6 +304,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 }
             }
             let engine_used = engine.to_string();
+            let err = match (err, dict_note) { (Some(a), Some(b)) => Some(format!("{a}; {b}")), (a, b) => a.or(b) };
             Ok(VoiceOutput {
                 success: audio.is_some(),
                 transcription: Some(text), // Text transcript always available
@@ -849,9 +858,9 @@ fn play_wav_b64_locally(b64: &str) -> Result<(), String> {
     Err(last)
 }
 
-fn avb_audio_b64(text: &str, profile: &avb::Profile) -> Result<String, String> {
+fn avb_audio_b64(text: &str, profile: &avb::Profile, dict: &frontend::Dict) -> Result<String, String> {
     use base64::Engine;
-    avb::synthesize(text, profile).map(|w| base64::engine::general_purpose::STANDARD.encode(&w))
+    avb::synthesize_with(text, profile, &frontend::Hints::default(), dict).map(|w| base64::engine::general_purpose::STANDARD.encode(&w))
 }
 
 /// What can actually speak here: the owned Voice Box profiles (built-in + custom), piper models, espeak-ng voices. Real probes — nothing invented. Empty = none, with the reason.
@@ -937,4 +946,31 @@ fn neural_audio_b64(text: &str, profile: &avb::Profile) -> Result<String, String
 fn piper_sample_rate(model: &str) -> Option<u32> {
     let t = std::fs::read_to_string(format!("{model}.json")).ok()?;
     serde_json::from_str::<serde_json::Value>(&t).ok()?.pointer("/audio/sample_rate")?.as_u64().map(|v| v as u32)
+}
+
+
+/// Resolve words through the host's native Lexicon (`POST /lexicon/resolve`, internal token — the same pattern the text modality uses to reach the host).
+async fn fetch_lexicon(language: &str, words: &[String]) -> Result<frontend::Dict, String> {
+    if words.is_empty() {
+        return Ok(frontend::Dict::new());
+    }
+    let host = voice_env("OZONE_HOST").unwrap_or_else(|| "http://127.0.0.1:50051".to_string());
+    let mut req = reqwest::Client::new().post(format!("{host}/lexicon/resolve")).json(&serde_json::json!({ "language": language, "words": words, "context": "voice:speak" }));
+    if let Some(tok) = voice_env("OZONE_INTERNAL_TOKEN") {
+        req = req.header("x-oz-internal", tok);
+    }
+    let resp = req.timeout(std::time::Duration::from_secs(20)).send().await.map_err(|e| format!("host unreachable: {e}"))?;
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("bad reply: {e}"))?;
+    if v.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("the Lexicon refused").to_string());
+    }
+    let mut d = frontend::Dict::new();
+    if let Some(m) = v.get("words").and_then(|w| w.as_object()) {
+        for (w, r) in m {
+            if let Some(ph) = r.get("phones").and_then(|p| p.as_str()) {
+                d.insert(w.clone(), frontend::DictEntry { phones: ph.to_string(), function: r.get("class").and_then(|c| c.as_str()) == Some("function") });
+            }
+        }
+    }
+    Ok(d)
 }

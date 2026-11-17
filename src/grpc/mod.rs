@@ -726,6 +726,8 @@ async fn session_gate(
         // The Ozone Vault (src/vault.rs): operator secrets. Session-gated here; each handler additionally demands an OPERATOR SESSION (not the
         // internal token) except /vault/redeem, which demands the internal token.
         "/vault/",
+        // The native Lexicon (src/lexicon.rs): pipelines (voice front-end, text modality) resolve words through it with the internal token.
+        "/lexicon/",
         // The native history store: /history/restore overwrites a file or container with an older version — an operator action.
         "/history/",
         // Usage limits are an operator setting (opt-in; none established by default).
@@ -6118,6 +6120,9 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/pairing/status", get(pairing_status))
         .route("/pairing/approve", post(approve_pairing))
         .route("/devices", get(list_devices))
+        .route("/lexicon/resolve", post(lexicon_resolve))
+        .route("/lexicon/languages", get(lexicon_languages))
+        .route("/lexicon/learn", post(lexicon_learn))
         .route("/vault/status", get(vault_status))
         .route("/vault/init", post(vault_init))
         .route("/vault/unlock", post(vault_unlock))
@@ -6953,6 +6958,49 @@ async fn device_key_operator_ok(state: &Arc<AppState>, headers: &axum::http::Hea
 // ============================================================================
 // OZONE VAULT routes (src/vault.rs). Operator session only (the host's internal token is NOT enough, except /vault/redeem which is internal-only).
 // ============================================================================
+
+/// POST /lexicon/resolve {language, words:[…], context?} — resolve words through the native Lexicon (pronunciation, class, Lexeme container, hit, new-capture
+/// record for unknown words). Callers: spawned pipelines with the internal token (the Voice Box front-end), operator sessions.
+async fn lexicon_resolve(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("the Lexicon is reachable with the host's internal token (pipelines) or an operator session");
+    }
+    let lang = body.get("language").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+    let words: Vec<String> = body.get("words").and_then(|w| w.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    if words.len() > 2000 {
+        return jx_err("at most 2000 words per request");
+    }
+    if !crate::lexicon::languages().contains(&lang.to_lowercase()) && crate::lexicon::lookup(&lang, "the").is_none() {
+        return Json(serde_json::json!({ "success": false, "error": format!("no lexicon installed for language '{lang}' (installed: {:?})", crate::lexicon::languages()), "installed": crate::lexicon::languages() }));
+    }
+    let store: Arc<dyn crate::orchestrator::StoreAccess> = {
+        let runtime = state.runtime.read().await;
+        Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() })
+    };
+    let ctx = body.get("context").and_then(|v| v.as_str()).unwrap_or("api").to_string();
+    let resolved = crate::lexicon::resolve_words(&store, &lang, &words, &ctx).await;
+    Json(serde_json::json!({ "success": true, "language": lang, "words": resolved }))
+}
+
+async fn lexicon_languages(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("the Lexicon is reachable with the host's internal token (pipelines) or an operator session");
+    }
+    Json(serde_json::json!({ "success": true, "installed": crate::lexicon::languages() }))
+}
+
+/// POST /lexicon/learn {language, word, phones, notation?, source} — a corrected / heard / proposed pronunciation (operator session or internal token).
+async fn lexicon_learn(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session or the host's internal token only");
+    }
+    let g = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (notation, source) = (if g("notation").is_empty() { "arpabet".to_string() } else { g("notation") }, if g("source").is_empty() { "operator".to_string() } else { g("source") });
+    match crate::lexicon::record_learned(&g("language"), &g("word"), &g("phones"), &notation, &source) {
+        Ok(()) => Json(serde_json::json!({ "success": true })),
+        Err(e) => jx_err(e),
+    }
+}
 
 async fn vault_operator_session_ok(state: &Arc<AppState>, headers: &axum::http::HeaderMap) -> bool {
     let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();

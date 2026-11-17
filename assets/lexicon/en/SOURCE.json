@@ -1,0 +1,1 @@
+{"language":"en","dictionary":"cmudict.dict","origin":"https://github.com/cmusphinx/cmudict","notation":"arpabet","license_file":"CMUDICT_LICENSE.txt","note":"Carnegie Mellon University Pronouncing Dictionary — BSD-style licence, redistribution with notice. Imported into zsei_data/lexicon/en/ on first use by src/lexicon.rs; function_words.txt is language data (class function)."}

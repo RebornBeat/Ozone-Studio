@@ -598,6 +598,9 @@ pub enum ContainerType {
     /// One per VOICE PROFILE (an acoustic identity region of the Voice Box: pitch, rate, tract, breathiness … — see consciousness/voice_loop.rs).
     /// Keywords + edges make it searchable and traversable like every other knowledge entity; utterances link to the profile they used.
     VoiceProfile = 98,
+    /// One per WORD-FORM of a language, materialised the first time it is used (spoken / seen / heard): pronunciations, class, usage hits, edges to the text
+    /// nodes where it occurred and to audio exemplars. The bulk dictionary lives in a per-language shard (`lexicon.rs`), not in containers.
+    Lexeme = 110,
 
     // ── Chat persistence (2026-11-02): scoped conversation containers ────────
     /// One per chat scope (global / workspace / project); parent of its turns.
@@ -727,6 +730,7 @@ impl ContainerType {
             Self::McpEntity => "McpEntity",
             Self::McpProvider => "McpProvider",
             Self::VoiceProfile => "VoiceProfile",
+            Self::Lexeme => "Lexeme",
             Self::ChatSession => "ChatSession",
             Self::ChatTurn => "ChatTurn",
             Self::VoiceIdentity => "VoiceIdentity",

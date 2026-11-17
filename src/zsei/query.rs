@@ -414,7 +414,7 @@ impl QueryProcessor {
             let ty = format!("{:?}", container.local_state.metadata.container_type);
             let global_knowledge = matches!(
                 ty.as_str(),
-                "Methodology" | "Blueprint" | "Pipeline" | "McpEntity" | "McpProvider" | "VoiceProfile" | "JurisdictionRuleSet" | "Category" | "Modality" | "Project" | "Workspace"
+                "Methodology" | "Blueprint" | "Pipeline" | "McpEntity" | "McpProvider" | "VoiceProfile" | "Lexeme" | "JurisdictionRuleSet" | "Category" | "Modality" | "Project" | "Workspace"
             ) || ty.ends_with("Root");
             if !global_knowledge {
                 if let Some(o) = crate::keyword_program::current_origin() {

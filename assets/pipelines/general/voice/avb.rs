@@ -248,148 +248,166 @@ fn burst(center: f32, voiced: bool) -> [Unit; 2] {
     [Unit { f: [300.0, 1400.0, 2500.0], amp: if voiced { 0.15 } else { 0.0 }, voicing: if voiced { 1.0 } else { 0.0 }, noise: (0.0, 0.0), ms: 45.0, accent: false }, Unit { f: [500.0, 1500.0, 2500.0], amp: 0.1, voicing: 0.0, noise: (center, 0.8), ms: 22.0, accent: false }]
 }
 
-/// Letter-to-sound units for one lower-cased word (English-ish rules; digraphs first). A small honest table, not a full G2P.
-fn word_units(w: &[char], out: &mut Vec<Unit>) {
-    let mut i = 0;
-    let at = |k: usize| w.get(k).copied().unwrap_or('\0');
-    let mut first_vowel = true;
-    while i < w.len() {
-        let (c, n) = (w[i], at(i + 1));
-        let mut push_v = |u: Unit, out: &mut Vec<Unit>| {
-            let mut u = u;
-            u.accent = first_vowel;
-            first_vowel = false;
-            out.push(u);
-        };
-        // digraphs
-        match (c, n) {
-            ('t', 'h') => { out.push(fric(1800.0, 0.45, false, 85.0)); i += 2; continue; }
-            ('s', 'h') | ('c', 'h') => { out.push(fric(3200.0, 0.7, false, 100.0)); i += 2; continue; }
-            ('n', 'g') => { out.push(cons_voiced([250.0, 1500.0, 2500.0], 0.5, 80.0)); i += 2; continue; }
-            ('p', 'h') => { out.push(fric(1300.0, 0.4, false, 85.0)); i += 2; continue; }
-            ('e', 'e') | ('e', 'a') => { push_v(vowel(280.0, 2250.0, 3000.0, 150.0), out); i += 2; continue; }
-            ('o', 'o') => { push_v(vowel(320.0, 900.0, 2250.0, 150.0), out); i += 2; continue; }
-            ('o', 'u') | ('o', 'w') => { push_v(vowel(700.0, 1100.0, 2400.0, 90.0), out); push_v(vowel(350.0, 900.0, 2250.0, 90.0), out); i += 2; continue; }
-            ('a', 'i') | ('a', 'y') => { push_v(vowel(660.0, 1700.0, 2400.0, 90.0), out); push_v(vowel(390.0, 2000.0, 2550.0, 90.0), out); i += 2; continue; }
-            ('o', 'i') | ('o', 'y') => { push_v(vowel(570.0, 850.0, 2400.0, 90.0), out); push_v(vowel(390.0, 2000.0, 2550.0, 90.0), out); i += 2; continue; }
-            ('q', 'u') => { out.push(cons_voiced([300.0, 800.0, 2200.0], 0.5, 50.0)); i += 2; continue; }
-            (a, b) if a == b && !"aeiou".contains(a) => { i += 1; continue; } // doubled consonant sounds once
-            _ => {}
+fn is_vowel(sym: &str) -> bool {
+    matches!(sym, "IY" | "IH" | "EH" | "AE" | "AA" | "AO" | "UH" | "UW" | "AH" | "ER" | "EY" | "AY" | "AW" | "OW" | "OY")
+}
+
+/// ARPAbet phoneme (from the front-end) → acoustic target units (formants, voicing, noise, duration). Klatt-style targets; diphthongs are two glide targets;
+/// stops are closure + burst; affricates are stop + fricative.
+fn phone_units(sym: &str, stress: u8, out: &mut Vec<Unit>) {
+    match sym {
+        "IY" => out.push(vowel(270.0, 2290.0, 3010.0, 130.0)),
+        "IH" => out.push(vowel(390.0, 1990.0, 2550.0, 95.0)),
+        "EH" => out.push(vowel(530.0, 1840.0, 2480.0, 110.0)),
+        "AE" => out.push(vowel(660.0, 1720.0, 2410.0, 140.0)),
+        "AA" => out.push(vowel(730.0, 1090.0, 2440.0, 140.0)),
+        "AO" => out.push(vowel(570.0, 840.0, 2410.0, 140.0)),
+        "UH" => out.push(vowel(440.0, 1020.0, 2240.0, 95.0)),
+        "UW" => out.push(vowel(300.0, 870.0, 2240.0, 130.0)),
+        "AH" => {
+            if stress == 0 {
+                out.push(vowel(500.0, 1500.0, 2500.0, 65.0))
+            } else {
+                out.push(vowel(640.0, 1190.0, 2390.0, 95.0))
+            }
         }
-        match c {
-            'a' => push_v(vowel(660.0, 1720.0, 2410.0, 115.0), out),
-            'e' => {
-                // a final silent e adds nothing
-                if !(i + 1 == w.len() && w.len() > 2) {
-                    push_v(vowel(530.0, 1840.0, 2480.0, 105.0), out)
-                }
-            }
-            'i' | 'y' if !(c == 'y' && i == 0) => push_v(vowel(390.0, 1990.0, 2550.0, 105.0), out),
-            'o' => push_v(vowel(570.0, 840.0, 2410.0, 115.0), out),
-            'u' => push_v(vowel(440.0, 1020.0, 2240.0, 110.0), out),
-            'y' => out.push(cons_voiced([280.0, 2200.0, 3000.0], 0.55, 60.0)),
-            'w' => out.push(cons_voiced([300.0, 800.0, 2200.0], 0.55, 65.0)),
-            'l' => out.push(cons_voiced([360.0, 1300.0, 2500.0], 0.7, 70.0)),
-            'r' => out.push(cons_voiced([310.0, 1060.0, 1380.0], 0.7, 70.0)),
-            'm' => out.push(cons_voiced([250.0, 1100.0, 2200.0], 0.5, 80.0)),
-            'n' => out.push(cons_voiced([250.0, 1500.0, 2500.0], 0.5, 75.0)),
-            'v' => out.push(fric(1200.0, 0.3, true, 75.0)),
-            'z' => out.push(fric(5200.0, 0.4, true, 85.0)),
-            'j' | 'g' if c == 'j' || !matches!(n, 'e' | 'i' | 'y') => {
-                if c == 'j' {
-                    out.extend(burst(3000.0, true));
-                    out.push(fric(3200.0, 0.5, true, 60.0));
-                } else {
-                    out.extend(burst(1800.0, true));
-                }
-            }
-            'g' => {
-                out.extend(burst(3000.0, true));
-                out.push(fric(3200.0, 0.5, true, 60.0));
-            }
-            'b' => out.extend(burst(800.0, true)),
-            'd' => out.extend(burst(3500.0, true)),
-            'p' => out.extend(burst(800.0, false)),
-            't' => out.extend(burst(4000.0, false)),
-            'k' | 'c' | 'q' if !(c == 'c' && matches!(n, 'e' | 'i' | 'y')) => out.extend(burst(2000.0, false)),
-            'c' => out.push(fric(5500.0, 0.55, false, 90.0)),
-            'x' => {
-                out.extend(burst(2000.0, false));
-                out.push(fric(5500.0, 0.55, false, 85.0));
-            }
-            'f' => out.push(fric(1300.0, 0.4, false, 85.0)),
-            's' => out.push(fric(5500.0, 0.55, false, 90.0)),
-            'h' => out.push(Unit { f: [500.0, 1500.0, 2500.0], amp: 0.0, voicing: 0.0, noise: (1500.0, 0.3), ms: 60.0, accent: false }),
-            _ => {}
+        "ER" => out.push(vowel(490.0, 1350.0, 1690.0, 130.0)),
+        "EY" => {
+            out.push(vowel(530.0, 1840.0, 2480.0, 85.0));
+            out.push(vowel(390.0, 1990.0, 2550.0, 70.0));
         }
-        i += 1;
+        "AY" => {
+            out.push(vowel(730.0, 1090.0, 2440.0, 95.0));
+            out.push(vowel(390.0, 1990.0, 2550.0, 70.0));
+        }
+        "AW" => {
+            out.push(vowel(730.0, 1090.0, 2440.0, 95.0));
+            out.push(vowel(440.0, 1020.0, 2240.0, 70.0));
+        }
+        "OW" => {
+            out.push(vowel(570.0, 840.0, 2410.0, 95.0));
+            out.push(vowel(440.0, 1020.0, 2240.0, 70.0));
+        }
+        "OY" => {
+            out.push(vowel(570.0, 840.0, 2410.0, 95.0));
+            out.push(vowel(390.0, 1990.0, 2550.0, 70.0));
+        }
+        "M" => out.push(cons_voiced([250.0, 1100.0, 2200.0], 0.5, 80.0)),
+        "N" => out.push(cons_voiced([250.0, 1500.0, 2500.0], 0.5, 75.0)),
+        "NG" => out.push(cons_voiced([250.0, 2000.0, 2700.0], 0.5, 85.0)),
+        "L" => out.push(cons_voiced([360.0, 1300.0, 2500.0], 0.7, 70.0)),
+        "R" => out.push(cons_voiced([310.0, 1060.0, 1380.0], 0.7, 70.0)),
+        "W" => out.push(cons_voiced([300.0, 610.0, 2200.0], 0.55, 65.0)),
+        "Y" => out.push(cons_voiced([280.0, 2200.0, 3000.0], 0.55, 60.0)),
+        "HH" => out.push(Unit { f: [500.0, 1500.0, 2500.0], amp: 0.0, voicing: 0.0, noise: (1500.0, 0.3), ms: 60.0, accent: false }),
+        "F" => out.push(fric(1300.0, 0.4, false, 85.0)),
+        "V" => out.push(fric(1200.0, 0.3, true, 75.0)),
+        "TH" => out.push(fric(1800.0, 0.45, false, 85.0)),
+        "DH" => out.push(fric(1800.0, 0.3, true, 60.0)),
+        "S" => out.push(fric(5500.0, 0.55, false, 90.0)),
+        "Z" => out.push(fric(5200.0, 0.4, true, 85.0)),
+        "SH" => out.push(fric(3200.0, 0.7, false, 100.0)),
+        "ZH" => out.push(fric(3200.0, 0.5, true, 90.0)),
+        "CH" => {
+            out.extend(burst(3500.0, false));
+            out.push(fric(3200.0, 0.7, false, 70.0));
+        }
+        "JH" => {
+            out.extend(burst(3000.0, true));
+            out.push(fric(3200.0, 0.5, true, 60.0));
+        }
+        "P" => out.extend(burst(800.0, false)),
+        "B" => out.extend(burst(800.0, true)),
+        "T" => out.extend(burst(4000.0, false)),
+        "D" => out.extend(burst(3500.0, true)),
+        "K" => out.extend(burst(2000.0, false)),
+        "G" => out.extend(burst(1800.0, true)),
+        _ => {}
     }
 }
 
-/// text → control frames. Intonation = declination across the utterance + a small lift on each word's first vowel; a final `?` rises.
+#[derive(Clone, Copy)]
+struct Seg {
+    u: Unit,
+    /// 0 none, 1 pitch accent, 2 nuclear accent (on the primary-stressed vowel of the word)
+    accent: u8,
+    phrase: usize,
+    pause: bool,
+}
+
+/// text → control frames with NO dictionary (letter-to-sound fallback for every word, flagged inside the front-end). Used by tests and when the host's Lexicon is
+/// unreachable; the real path is [`plan_with_dict`].
 pub fn plan(text: &str, profile: &Profile) -> Vec<Frame> {
-    #[derive(Clone, Copy)]
-    struct Placed {
-        u: Unit,
-        t0: f32,
-        t1: f32,
-        pause: bool,
-    }
-    let mut units: Vec<(Unit, bool)> = Vec::new(); // (unit, is_pause)
-    let question = text.trim_end().ends_with('?');
-    let mut word: Vec<char> = Vec::new();
-    let flush = |word: &mut Vec<char>, units: &mut Vec<(Unit, bool)>| {
-        if !word.is_empty() {
-            let mut us = Vec::new();
-            word_units(word, &mut us);
-            units.extend(us.into_iter().map(|u| (u, false)));
-            word.clear();
-        }
-    };
-    for ch in text.chars() {
-        if ch.is_alphabetic() {
-            word.extend(ch.to_lowercase());
-        } else {
-            flush(&mut word, &mut units);
-            let ms = match ch {
-                ',' | ';' | ':' => Some(170.0),
-                '.' | '!' | '?' | '\n' => Some(320.0),
-                c if c.is_whitespace() => Some(35.0),
-                _ => None,
-            };
-            if let Some(ms) = ms {
-                units.push((Unit { ms, ..SIL }, true));
+    plan_with_dict(text, profile, &crate::frontend::Hints::default(), &crate::frontend::Dict::new())
+}
+
+/// text → control frames through the FRONT-END (`frontend.rs`: normalisation, the host Lexicon's phonemes/stress/classes, phrasing). Prosody: per-phrase
+/// declination, pitch accents on primary-stressed vowels of content words, a stronger nuclear accent on the last content word of each phrase, phrase-final
+/// lengthening, and a typed phrase end (statement falls, question rises, continuation lifts). `profile.intonation` scales every pitch movement.
+pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hints, dict: &crate::frontend::Dict) -> Vec<Frame> {
+    use crate::frontend::PhraseEnd;
+    let phrases = crate::frontend::analyze(text, hints, dict);
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut ends: Vec<PhraseEnd> = Vec::new();
+    for (pi, ph) in phrases.iter().enumerate() {
+        ends.push(ph.end);
+        let first = segs.len();
+        for w in &ph.words {
+            let primary = w.phones.iter().position(|p| p.stress == 1).or_else(|| w.phones.iter().position(|p| is_vowel(&p.sym)));
+            for (i, p) in w.phones.iter().enumerate() {
+                let mut us = Vec::new();
+                phone_units(&p.sym, p.stress, &mut us);
+                let v = is_vowel(&p.sym);
+                for mut u in us {
+                    if v {
+                        u.ms *= if !w.content { 0.8 } else if p.stress == 1 { 1.15 } else if p.stress == 0 { 0.75 } else { 0.95 };
+                    }
+                    segs.push(Seg { u, accent: if v && Some(i) == primary && w.accent > 0 { w.accent } else { 0 }, phrase: pi, pause: false });
+                }
             }
         }
+        if let Some(k) = (first..segs.len()).rev().find(|&k| segs[k].u.amp >= 1.0) {
+            segs[k].u.ms *= 1.45; // phrase-final lengthening
+        }
+        if ph.pause_ms > 0.0 {
+            segs.push(Seg { u: Unit { ms: ph.pause_ms, ..SIL }, accent: 0, phrase: pi, pause: true });
+        }
     }
-    flush(&mut word, &mut units);
-    if units.is_empty() {
+    if segs.is_empty() {
         return Vec::new();
     }
     let rate = profile.rate;
-    let mut placed: Vec<Placed> = Vec::with_capacity(units.len());
     let mut t = 0.0f32;
-    for (u, pause) in &units {
-        let dur = (u.ms / rate).max(FRAME_MS * 2.0);
-        placed.push(Placed { u: *u, t0: t, t1: t + dur, pause: *pause });
+    let mut spans: Vec<(f32, f32)> = Vec::with_capacity(segs.len());
+    for sg in &segs {
+        let dur = (sg.u.ms / rate).max(FRAME_MS * 2.0);
+        spans.push((t, t + dur));
         t += dur;
     }
     let total = t.max(1.0);
+    let mut pt0 = vec![f32::MAX; phrases.len()];
+    let mut pt1 = vec![0.0f32; phrases.len()];
+    for (k, sg) in segs.iter().enumerate() {
+        if !sg.pause {
+            pt0[sg.phrase] = pt0[sg.phrase].min(spans[k].0);
+            pt1[sg.phrase] = pt1[sg.phrase].max(spans[k].1);
+        }
+    }
     let n_frames = (total / FRAME_MS).ceil() as usize;
     let semis = |s: f32| 2f32.powf(s / 12.0);
+    let coart = 18.0 / rate.max(0.5);
+    let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
     let mut frames = Vec::with_capacity(n_frames);
-    let coart = 18.0 / rate.max(0.5); // ms of cross-fade between neighbouring units
     for fi in 0..n_frames {
         let ms = fi as f32 * FRAME_MS + FRAME_MS * 0.5;
-        let idx = placed.iter().position(|p| ms >= p.t0 && ms < p.t1).unwrap_or(placed.len() - 1);
-        let cur = placed[idx];
-        let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
-        // cross-fade toward the neighbour near the boundary
+        let idx = spans.iter().position(|(a, b)| ms >= *a && ms < *b).unwrap_or(segs.len() - 1);
+        let cur = segs[idx];
+        let (t0, t1) = spans[idx];
         let (mut f, mut amp, mut voi, mut nz) = (cur.u.f, cur.u.amp, cur.u.voicing, cur.u.noise);
-        let into = ms - cur.t0;
-        if idx > 0 && into < coart && !cur.pause && !placed[idx - 1].pause {
+        let into = ms - t0;
+        if idx > 0 && into < coart && !cur.pause && !segs[idx - 1].pause {
             let k = 0.5 + 0.5 * (into / coart);
-            let p = placed[idx - 1].u;
+            let p = segs[idx - 1].u;
             for j in 0..3 {
                 f[j] = blend(p.f[j], f[j], k);
             }
@@ -397,10 +415,10 @@ pub fn plan(text: &str, profile: &Profile) -> Vec<Frame> {
             voi = blend(p.voicing, voi, k);
             nz = (blend(p.noise.0, nz.0, k), blend(p.noise.1, nz.1, k));
         }
-        let outof = cur.t1 - ms;
-        if idx + 1 < placed.len() && outof < coart && !cur.pause && !placed[idx + 1].pause {
+        let outof = t1 - ms;
+        if idx + 1 < segs.len() && outof < coart && !cur.pause && !segs[idx + 1].pause {
             let k = 0.5 * (1.0 - outof / coart);
-            let nx = placed[idx + 1].u;
+            let nx = segs[idx + 1].u;
             for j in 0..3 {
                 f[j] = blend(f[j], nx.f[j], k);
             }
@@ -408,15 +426,28 @@ pub fn plan(text: &str, profile: &Profile) -> Vec<Frame> {
             voi = blend(voi, nx.voicing, k);
             nz = (blend(nz.0, nx.noise.0, k), blend(nz.1, nx.noise.1, k));
         }
-        // F0(t): declination + word accent + question rise
-        let pos = ms / total;
-        let mut st = -3.5 * pos;
-        if cur.u.accent {
-            let w = (cur.t1 - cur.t0).max(1.0);
-            st += 2.2 * (std::f32::consts::PI * ((ms - cur.t0) / w).clamp(0.0, 1.0)).sin();
+        let pi = cur.phrase;
+        let (ps, pe) = (pt0[pi].min(pt1[pi]), pt1[pi].max(pt0[pi] + 1.0));
+        let pos = ((ms - ps) / (pe - ps).max(1.0)).clamp(0.0, 1.0);
+        let end = ends[pi];
+        let mut st = match end {
+            PhraseEnd::Continuation => -1.5 * pos,
+            _ => -3.0 * pos,
+        };
+        if pi > 0 {
+            st -= 0.4 * pi.min(4) as f32;
         }
-        if question && pos > 0.8 {
-            st += 5.0 * (pos - 0.8) / 0.2;
+        if cur.accent > 0 {
+            let w = (t1 - t0).max(1.0);
+            let bump = if cur.accent == 2 { 3.6 } else { 2.0 };
+            st += bump * (std::f32::consts::PI * ((ms - t0) / w).clamp(0.0, 1.0)).sin();
+        }
+        match end {
+            PhraseEnd::Question if pos > 0.75 => st += 5.0 * (pos - 0.75) / 0.25,
+            PhraseEnd::Continuation if pos > 0.8 => st += 2.0 * (pos - 0.8) / 0.2,
+            PhraseEnd::Statement | PhraseEnd::Open if pos > 0.85 => st -= 2.0 * (pos - 0.85) / 0.15,
+            PhraseEnd::Exclamation if pos > 0.7 => st += 2.5 * ((pos - 0.7) / 0.3).min(1.0) - 4.0 * ((pos - 0.9) / 0.1).clamp(0.0, 1.0),
+            _ => {}
         }
         let f0 = profile.f0_hz * semis(st * profile.intonation);
         frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1 });
@@ -532,7 +563,12 @@ pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
 
 /// text + profile → WAV. `Err` only when there is nothing speakable.
 pub fn synthesize(text: &str, profile: &Profile) -> Result<Vec<u8>, String> {
-    let frames = plan(text, profile);
+    synthesize_with(text, profile, &crate::frontend::Hints::default(), &crate::frontend::Dict::new())
+}
+
+/// text + profile + the host Lexicon's words → WAV.
+pub fn synthesize_with(text: &str, profile: &Profile, hints: &crate::frontend::Hints, dict: &crate::frontend::Dict) -> Result<Vec<u8>, String> {
+    let frames = plan_with_dict(text, profile, hints, dict);
     if frames.is_empty() {
         return Err("avb: nothing speakable in the text".to_string());
     }
