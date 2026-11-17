@@ -176,6 +176,35 @@ pub fn modulate(base: &Profile, e: &Emotion, variation: f32) -> (Profile, serde_
     (p, snap)
 }
 
+
+/// How a [`Profile`] drives a NEURAL renderer (Piper). The profile stays the CONTROL layer (guide §3/§4); a neural renderer is a plug-in that
+/// realises as much of it as the model allows: rate → `length_scale`; intonation → `noise_scale` (prosodic variation); roughness/breathiness →
+/// `noise_w` (timing variation); pitch (`f0_hz` relative to the default profile's 130 Hz) → a post-render resample+tempo shift; brightness → a
+/// treble shelf; intensity → volume. Not realisable by a single-voice neural model (so ignored there, documented): `tract`, true breathiness
+/// timbre, and `whisper` (a whispering profile is rendered by the formant engine instead).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeuralParams {
+    pub length_scale: f32,
+    pub noise_scale: f32,
+    pub noise_w: f32,
+    /// pitch ratio vs the base voice (1.0 = unchanged), clamped to a range that stays natural
+    pub pitch_ratio: f32,
+    pub treble_db: f32,
+    pub volume: f32,
+}
+
+pub fn neural_params(p: &Profile) -> NeuralParams {
+    let c = |v: f32, lo: f32, hi: f32| v.clamp(lo, hi);
+    NeuralParams {
+        length_scale: c(1.0 / p.rate.max(0.1), 0.45, 2.2),
+        noise_scale: c(0.667 * p.intonation.max(0.05), 0.2, 1.3),
+        noise_w: c(0.8 * (1.0 + 0.5 * p.roughness + 0.3 * p.breathiness), 0.4, 1.4),
+        pitch_ratio: c(p.f0_hz / 130.0, 0.75, 1.35),
+        treble_db: c((p.brightness - 0.5) * 12.0, -6.0, 6.0),
+        volume: c(p.intensity / 0.8, 0.3, 1.25),
+    }
+}
+
 /// VOICE_STATE(t) at one instant (guide §3: every parameter is a function of time).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frame {
@@ -602,5 +631,18 @@ mod tests {
         let (a, _) = modulate(&base, &sad, 0.7);
         let (b, _) = modulate(&base, &sad, 0.7);
         assert_eq!(a, b, "deterministic");
+    }
+
+    #[test]
+    fn a_profile_maps_onto_a_neural_renderers_controls() {
+        let d = neural_params(&Profile::default());
+        assert!((d.length_scale - 1.0).abs() < 1e-3 && (d.pitch_ratio - 1.0).abs() < 1e-3 && d.treble_db.abs() < 1e-3);
+        let deep = neural_params(&builtin_profiles().into_iter().find(|p| p.name == "ozone-deep").unwrap());
+        let bright = neural_params(&builtin_profiles().into_iter().find(|p| p.name == "ozone-bright").unwrap());
+        assert!(deep.pitch_ratio < 0.8 && bright.pitch_ratio > 1.2, "pitch follows f0: {} {}", deep.pitch_ratio, bright.pitch_ratio);
+        assert!(deep.length_scale > d.length_scale, "slower profile = longer phonemes");
+        assert!(bright.treble_db > deep.treble_db);
+        let flat = neural_params(&Profile { intonation: 0.0, ..Profile::default() });
+        assert!(flat.noise_scale <= 0.2 + 1e-4, "a flat profile still stays in the model's stable range");
     }
 }

@@ -1090,6 +1090,16 @@ pub struct VoiceConfig {
     /// Minimum seconds between two spoken responses (the rest are recorded as superseded, never silently dropped).
     #[serde(default = "default_consciousness_gap_secs")]
     pub consciousness_gap_secs: u64,
+    /// OPTIONAL neural renderer plug-in (Piper, installed in user space): path to the `piper` executable and its `.onnx` voice model. Unset = the
+    /// owned formant engine renders (always available). This is an INTERIM renderer behind the Voice Box's control layer (docs/VOICE_BOX_GUIDE.md §8
+    /// chain), not the Voice Box itself.
+    #[serde(default)]
+    pub piper_path: Option<String>,
+    #[serde(default)]
+    pub piper_model: Option<String>,
+    /// "auto" (neural when configured and the profile is not a whisper, else formant) | "neural" | "formant"
+    #[serde(default = "default_voice_renderer")]
+    pub renderer: String,
 
     /// Voice backend: "whisper_rs" (integrated), "whisper_cpp" (standalone), "api"
     pub backend: String,
@@ -1163,6 +1173,13 @@ impl VoiceConfig {
         if let Some(l) = &self.language {
             env.push(("OZONE_VOICE_LANGUAGE".to_string(), l.clone()));
         }
+        if let Some(p) = &self.piper_path {
+            env.push(("OZONE_VOICE_PIPER_PATH".to_string(), p.clone()));
+        }
+        if let Some(m) = &self.piper_model {
+            env.push(("OZONE_VOICE_PIPER_MODEL".to_string(), m.clone()));
+        }
+        env.push(("OZONE_VOICE_RENDERER".to_string(), self.renderer.clone()));
         env
     }
 }
@@ -1181,6 +1198,9 @@ impl Default for VoiceConfig {
             ffmpeg_path: default_ffmpeg_path(),
             consciousness_speech: default_consciousness_speech(),
             consciousness_gap_secs: default_consciousness_gap_secs(),
+            piper_path: None,
+            piper_model: None,
+            renderer: default_voice_renderer(),
         }
     }
 }
@@ -1191,6 +1211,10 @@ fn default_consciousness_speech() -> String {
 
 fn default_consciousness_gap_secs() -> u64 {
     120
+}
+
+fn default_voice_renderer() -> String {
+    "auto".to_string()
 }
 
 // GRAPH_TEST_PLAN.md T-J3 (half): explicit config value always wins over

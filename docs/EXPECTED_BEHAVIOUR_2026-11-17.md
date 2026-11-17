@@ -20,6 +20,7 @@ Status legend: **BUILT+LIVE** observed on the real host · **BUILT** compiled/te
 3. UI: the Meta portion / project chat showing consciousness responses with a play affordance (`useVoiceIO`): **OPEN**.
 
 ## D. The consciousness's voice
+> CORRECTION 2026-11-17: Piper is only the guide's interim chain entry; the Voice Box proper (VOICE_STATE(t) control layer → vocoder; linguistic Voice Identity as policy input; self-hearing via the audio modality) is NOT built — see `evidence/live-surgery/VOICE_BOX_REQUIREMENTS_SWEEP_2026-11-17.md` for the gap analysis and ordered plan; the renderer direction needs the operator's decision.
 Native, not static: VoiceProfile graph + zero-shot choice + confirmation; owned renderer; no root; Whisper optional. **BUILT+LIVE** (spoken on the operator's PC). See `VOICE_BOX_GUIDE.md` §10 and `evidence/live-surgery/VOICE_BOX_STATE_2026-11-17.md`.
 Quality: the operator finds the audio only just understandable — MAJOR renderer improvement is planned AFTER everything else is captured (G2P for real phonemes, better source model, optional neural/piper renderers, self-hearing loop). **OPEN (scheduled later)**.
 Emotion: stale since 2026-11-15 (no triggers from failures/stalls/pauses/chat): **OPEN**.

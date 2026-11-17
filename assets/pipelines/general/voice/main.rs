@@ -37,7 +37,7 @@ pub enum VoiceInput {
     /// `voice`: "avb" / "avb:<profile>" selects the owned Voice Box renderer; anything else tries piper → espeak-ng → festival first, and the
     /// owned renderer is the always-available floor. `profile_params`: inline overrides of the profile's numeric fields. `play_locally`: also play
     /// the result on THIS machine with a user-level player (aplay / paplay / pw-play — no root).
-    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool> },
+    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool>, #[serde(default)] renderer: Option<String> },
     /// Stop speaking
     StopSpeaking,
     /// Get available voices
@@ -121,6 +121,9 @@ pub struct VoiceOutput {
     pub played_locally: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<serde_json::Value>,
+    /// which renderer produced the audio: neural | formant | external (piper/espeak/festival chain)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 impl Default for VoiceSettings {
@@ -150,10 +153,10 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
     
     match input {
         VoiceInput::StartListening { language } => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: false, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: false, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::StopListening => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::ProcessAudio { audio_base64, format } => {
             // Load settings to check if local Whisper or API
@@ -188,7 +191,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                         settings: None,
                         transcripts: None,
                         archived: None,
-                        error: None, played_locally: None, profiles: None })
+                        error: None, played_locally: None, profiles: None, engine: None })
                 }
                 Err(e) => Ok(VoiceOutput {
                     success: false,
@@ -200,7 +203,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: Some(e), played_locally: None, profiles: None }),
+                    error: Some(e), played_locally: None, profiles: None, engine: None }),
             }
         }
         VoiceInput::TranscribeFile { file_path, use_api } => {
@@ -224,7 +227,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: None, played_locally: None, profiles: None }),
+                    error: None, played_locally: None, profiles: None, engine: None }),
                 Err(e) => Ok(VoiceOutput {
                     success: false,
                     transcription: None,
@@ -235,10 +238,10 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: Some(e), played_locally: None, profiles: None }),
+                    error: Some(e), played_locally: None, profiles: None, engine: None }),
             }
         }
-        VoiceInput::Speak { text, voice, speed, profile_params, play_locally } => {
+        VoiceInput::Speak { text, voice, speed, profile_params, play_locally, renderer } => {
             let settings = load_voice_settings(&storage_path);
             
             // Archive assistant response if enabled
@@ -259,8 +262,24 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 profile.rate = (profile.rate * sp).clamp(0.4, 2.5);
             }
             // The owned Voice Box renders when asked for (or forced), and is the always-available floor when no other engine produced audio.
+            // RENDERER CHAIN for the Voice Box (guide: the control layer drives whichever renderer is best available): "auto" (default) = the NEURAL
+            // renderer (Piper, user-space install, configured by [voice] piper_path/piper_model) when it is ready and the profile is not a whisper,
+            // else the owned formant engine (always available, no install, no root); "neural" / "formant" force one.
+            let renderer_pref = renderer.clone().or_else(|| voice_env("OZONE_VOICE_RENDERER")).unwrap_or_else(|| "auto".to_string()).to_lowercase();
             let (audio, err, engine) = if want_avb {
-                match avb_audio_b64(&text, &profile) { Ok(a) => (Some(a), None, "avb"), Err(e) => (None, Some(e), "avb") }
+                let try_neural = renderer_pref != "formant" && (renderer_pref == "neural" || profile.whisper < 0.5) && neural_ready();
+                if try_neural {
+                    match neural_audio_b64(&text, &profile) {
+                        Ok(a) => (Some(a), None, "neural"),
+                        Err(e) => match avb_audio_b64(&text, &profile) {
+                            Ok(a) => (Some(a), Some(format!("neural renderer failed ({e}) — rendered by the formant engine instead")), "formant"),
+                            Err(e2) => (None, Some(format!("neural: {e}; formant: {e2}")), "none"),
+                        },
+                    }
+                } else {
+                    let note = if renderer_pref == "neural" { Some("neural renderer is not configured (set [voice] piper_path and piper_model) — formant engine used".to_string()) } else { None };
+                    match avb_audio_b64(&text, &profile) { Ok(a) => (Some(a), note, "formant"), Err(e) => (None, Some(e), "formant") }
+                }
             } else {
                 match generate_tts(&text, voice.as_deref(), speed).await {
                     Ok(a) => (Some(a), None, "external"),
@@ -276,7 +295,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     played = Some(play_wav_b64_locally(a));
                 }
             }
-            let _ = engine;
+            let engine_used = engine.to_string();
             Ok(VoiceOutput {
                 success: audio.is_some(),
                 transcription: Some(text), // Text transcript always available
@@ -287,41 +306,41 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 settings: None,
                 transcripts: None,
                 archived: None,
-                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: None })
+                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: None, engine: Some(engine_used.clone()) })
         }
         VoiceInput::StopSpeaking => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::GetProfiles => {
             let data_dir = std::path::PathBuf::from(std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string()));
             let (custom, bad) = avb::load_custom_profiles(&data_dir);
             let mut all = avb::builtin_profiles();
             all.extend(custom);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: if bad.is_empty() { None } else { Some(format!("skipped malformed profile files: {}", bad.join(", "))) }, played_locally: None, profiles: serde_json::to_value(&all).ok() })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: if bad.is_empty() { None } else { Some(format!("skipped malformed profile files: {}", bad.join(", "))) }, played_locally: None, profiles: serde_json::to_value(&all).ok(), engine: None })
         }
         VoiceInput::GetVoices => {
             let (voices, note) = probe_voices();
-            Ok(VoiceOutput { success: !voices.is_empty(), transcription: None, confidence: None, is_final: true, audio_base64: None, voices: Some(voices), settings: None, transcripts: None, archived: None, error: note, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: !voices.is_empty(), transcription: None, confidence: None, is_final: true, audio_base64: None, voices: Some(voices), settings: None, transcripts: None, archived: None, error: note, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::GetSettings => {
             let settings = load_voice_settings(&storage_path);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::UpdateSettings { settings } => {
             save_voice_settings(&storage_path, &settings);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::GetTranscripts { limit } => {
             let transcripts = load_transcripts(&storage_path, limit.unwrap_or(50) as usize);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: Some(transcripts), archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: Some(transcripts), archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::ArchiveInteraction { interaction_id } => {
             // Archive a specific interaction for review
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::GetArchived { limit } => {
             let archived = load_archived_interactions(&storage_path, limit.unwrap_or(50) as usize);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: Some(archived), error: None, played_locally: None, profiles: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: Some(archived), error: None, played_locally: None, profiles: None, engine: None })
         }
     }
 }
@@ -856,4 +875,66 @@ fn probe_voices() -> (Vec<VoiceInfo>, Option<String>) {
     }
     let note = if v.is_empty() { Some("no TTS engine or speech-dispatcher voice found on this machine".to_string()) } else { None };
     (v, note)
+}
+
+
+/// Is the neural renderer (Piper) configured and present? (`OZONE_VOICE_PIPER_PATH` + `OZONE_VOICE_PIPER_MODEL`, set from `[voice] piper_path/piper_model`.)
+fn neural_ready() -> bool {
+    match (voice_env("OZONE_VOICE_PIPER_PATH"), voice_env("OZONE_VOICE_PIPER_MODEL")) {
+        (Some(bin), Some(model)) => Path::new(&bin).exists() && Path::new(&model).exists(),
+        _ => false,
+    }
+}
+
+/// NEURAL render under profile control: Piper synthesises with the profile's rate / variation parameters, then ffmpeg (user-level, already a voice
+/// dependency) applies the profile's pitch shift, brightness and level. Returns base64 WAV. Never a placeholder: any failing step is an Err.
+fn neural_audio_b64(text: &str, profile: &avb::Profile) -> Result<String, String> {
+    let bin = voice_env("OZONE_VOICE_PIPER_PATH").ok_or("OZONE_VOICE_PIPER_PATH is not set")?;
+    let model = voice_env("OZONE_VOICE_PIPER_MODEL").ok_or("OZONE_VOICE_PIPER_MODEL is not set")?;
+    let np = avb::neural_params(profile);
+    let raw = tts_temp_wav();
+    let mut cmd = Command::new(&bin);
+    cmd.arg("--model").arg(&model).arg("--output_file").arg(&raw)
+        .arg("--length_scale").arg(format!("{:.3}", np.length_scale))
+        .arg("--noise_scale").arg(format!("{:.3}", np.noise_scale))
+        .arg("--noise_w_scale").arg(format!("{:.3}", np.noise_w));
+    tts_run_with_stdin(cmd, text).map_err(|e| format!("piper: {e}"))?;
+    if !raw.exists() {
+        return Err("piper exited 0 but wrote no file".to_string());
+    }
+    // pitch/brightness/level post-processing only when the profile actually asks for a change
+    let needs_fx = (np.pitch_ratio - 1.0).abs() > 0.02 || np.treble_db.abs() > 0.3 || (np.volume - 1.0).abs() > 0.03;
+    let final_wav = if needs_fx {
+        let ffmpeg = voice_env("OZONE_VOICE_FFMPEG").unwrap_or_else(|| "ffmpeg".to_string());
+        let sr = piper_sample_rate(&model).unwrap_or(22050) as f32;
+        let out = tts_temp_wav();
+        let mut filters: Vec<String> = Vec::new();
+        if (np.pitch_ratio - 1.0).abs() > 0.02 {
+            filters.push(format!("asetrate={:.0}", sr * np.pitch_ratio));
+            filters.push(format!("aresample={:.0}", sr));
+            filters.push(format!("atempo={:.4}", 1.0 / np.pitch_ratio));
+        }
+        if np.treble_db.abs() > 0.3 {
+            filters.push(format!("treble=g={:.1}:f=3000", np.treble_db));
+        }
+        if (np.volume - 1.0).abs() > 0.03 {
+            filters.push(format!("volume={:.3}", np.volume));
+        }
+        let status = Command::new(&ffmpeg).args(["-y", "-loglevel", "error", "-i"]).arg(&raw).arg("-af").arg(filters.join(",")).arg(&out).status();
+        let _ = std::fs::remove_file(&raw);
+        match status {
+            Ok(s) if s.success() && out.exists() => out,
+            Ok(s) => return Err(format!("ffmpeg exited {s}")),
+            Err(e) => return Err(format!("ffmpeg: {e}")),
+        }
+    } else {
+        raw
+    };
+    read_wav_b64(&final_wav, "neural")
+}
+
+/// The voice model's native sample rate from its `.onnx.json` (audio.sample_rate).
+fn piper_sample_rate(model: &str) -> Option<u32> {
+    let t = std::fs::read_to_string(format!("{model}.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&t).ok()?.pointer("/audio/sample_rate")?.as_u64().map(|v| v as u32)
 }
