@@ -15,6 +15,8 @@ Source of truth for intent: `docs/VOICE_BOX_GUIDE.md` (read in full 2026-11-17).
 | VB7 | output disabled → no audio call | not run (needs `[voice]` wiring test) | — |
 | VB8 | RAM floor with TTS + whisper and no walk | not run | — |
 
+| VB2' (built + tested 2026-11-17) | real pipeline `Speak`, no payload engine → speech-dispatcher local playback; `GetVoices` real probe | **PASS**: `GetVoices` → 39 real voices (speech-dispatcher), no error; `Speak` → `success:true, played_locally:true`, `error` still reports the engines that failed ("… — spoken locally via speech-dispatcher instead"), transcript returned; `OZONE_VOICE_LOCAL_PLAYBACK=off` disables it | direct run of the rebuilt `target/pipelines/release/voice` |
+
 ## Findings (open, each to be built — nothing is design-only)
 1. **No TTS engine installed.** Fix on the operator's side: `sudo apt install espeak-ng` (CLI + the data already present). Then VB2 re-runs through the real pipeline (`Speak` → WAV → playback).
 2. **No ASR binary at the configured path**, voice disabled in config. Needs `whisper-cli` (whisper.cpp build) at `whisper_cpp_path` and `[voice] enabled = true` — operator setup, then VB3.
@@ -24,7 +26,7 @@ Source of truth for intent: `docs/VOICE_BOX_GUIDE.md` (read in full 2026-11-17).
 6. **The AVB itself (VOICE_STATE(t), parameter engine, neural vocoder, identity manifold, self-hearing) is NOT built** — guide §3/§4/§6 "Then". A `VoiceIdentity` struct and container persistence exist (`orchestrator/voice.rs`), but nothing renders sound from it.
 
 ## Next builds (ordered, each with its test row)
-1. engine probe for `GetVoices` + a local-playback path that uses `spd-say` when the pipeline engines are absent (so Speak is audible on this PC without root) — VB2'.
+1. ~~engine probe for `GetVoices` + local playback via `spd-say`~~ — BUILT and tested 2026-11-17 (VB2'). Remaining on that line: the UI reads `played_locally` (types in `ozoneClient.ts` / `useVoiceIO` do not know the field yet).
 2. emotional-trigger wiring for failures/stalls/pauses (finding 3) — VB4 with a changed emotion.
 3. span-out exclusion of model-call transport events (finding 4).
 4. `MetaPortion` → `useVoiceIO`; consciousness-response display with the differentiation record in chat (guide §6 "Next").

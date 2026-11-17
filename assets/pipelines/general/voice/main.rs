@@ -110,6 +110,9 @@ pub struct VoiceOutput {
     pub transcripts: Option<Vec<TranscriptEntry>>,
     pub archived: Option<Vec<ArchivedInteraction>>,
     pub error: Option<String>,
+    /// true = the text was spoken on THIS machine's speakers through speech-dispatcher (no audio payload returned). Never set when audio_base64 is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played_locally: Option<bool>,
 }
 
 impl Default for VoiceSettings {
@@ -139,10 +142,10 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
     
     match input {
         VoiceInput::StartListening { language } => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: false, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: false, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::StopListening => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::ProcessAudio { audio_base64, format } => {
             // Load settings to check if local Whisper or API
@@ -177,8 +180,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                         settings: None,
                         transcripts: None,
                         archived: None,
-                        error: None,
-                    })
+                        error: None, played_locally: None })
                 }
                 Err(e) => Ok(VoiceOutput {
                     success: false,
@@ -190,8 +192,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: Some(e),
-                }),
+                    error: Some(e), played_locally: None }),
             }
         }
         VoiceInput::TranscribeFile { file_path, use_api } => {
@@ -215,8 +216,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: None,
-                }),
+                    error: None, played_locally: None }),
                 Err(e) => Ok(VoiceOutput {
                     success: false,
                     transcription: None,
@@ -227,8 +227,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     settings: None,
                     transcripts: None,
                     archived: None,
-                    error: Some(e),
-                }),
+                    error: Some(e), played_locally: None }),
             }
         }
         VoiceInput::Speak { text, voice, speed } => {
@@ -248,6 +247,25 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 Ok(a) => (Some(a), None),
                 Err(e) => (None, Some(e)),
             };
+            // No engine produced audio: speak it on THIS machine through speech-dispatcher when it is installed (it plays directly, so there is no
+            // payload to return). Honest: success + played_locally, with the engines that failed still reported. Off with OZONE_VOICE_LOCAL_PLAYBACK=off.
+            if audio.is_none() {
+                if let Some(note) = speak_locally_spd(&text, speed) {
+                    return Ok(VoiceOutput {
+                        success: note.is_ok(),
+                        transcription: Some(text),
+                        confidence: None,
+                        is_final: true,
+                        audio_base64: None,
+                        voices: None,
+                        settings: None,
+                        transcripts: None,
+                        archived: None,
+                        error: match note { Ok(()) => err.map(|e| format!("{e} — spoken locally via speech-dispatcher instead")), Err(e2) => Some(format!("{} — and local playback failed: {e2}", err.unwrap_or_default())) },
+                        played_locally: Some(true),
+                    });
+                }
+            }
 
             Ok(VoiceOutput {
                 success: audio.is_some(),
@@ -259,38 +277,34 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 settings: None,
                 transcripts: None,
                 archived: None,
-                error: err,
-            })
+                error: err, played_locally: None })
         }
         VoiceInput::StopSpeaking => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::GetVoices => {
-            let voices = vec![
-                VoiceInfo { voice_id: "en-us-1".into(), name: "English US".into(), language: "en-US".into(), gender: "female".into() },
-                VoiceInfo { voice_id: "en-gb-1".into(), name: "English UK".into(), language: "en-GB".into(), gender: "male".into() },
-            ];
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: Some(voices), settings: None, transcripts: None, archived: None, error: None })
+            let (voices, note) = probe_voices();
+            Ok(VoiceOutput { success: !voices.is_empty(), transcription: None, confidence: None, is_final: true, audio_base64: None, voices: Some(voices), settings: None, transcripts: None, archived: None, error: note, played_locally: None })
         }
         VoiceInput::GetSettings => {
             let settings = load_voice_settings(&storage_path);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::UpdateSettings { settings } => {
             save_voice_settings(&storage_path, &settings);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::GetTranscripts { limit } => {
             let transcripts = load_transcripts(&storage_path, limit.unwrap_or(50) as usize);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: Some(transcripts), archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: Some(transcripts), archived: None, error: None, played_locally: None })
         }
         VoiceInput::ArchiveInteraction { interaction_id } => {
             // Archive a specific interaction for review
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None })
         }
         VoiceInput::GetArchived { limit } => {
             let archived = load_archived_interactions(&storage_path, limit.unwrap_or(50) as usize);
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: Some(archived), error: None })
+            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: Some(archived), error: None, played_locally: None })
         }
     }
 }
@@ -773,4 +787,54 @@ fn main() {
         Ok(o) => println!("{}", serde_json::to_string(&o).unwrap()),
         Err(e) => { println!("{}", serde_json::json!({"success": false, "error": e})); std::process::exit(1); }
     }
+}
+
+
+/// Speak through speech-dispatcher (`spd-say`) on this machine. `None` = not applicable (switched off or not installed); `Some(Ok)` = spoken.
+fn speak_locally_spd(text: &str, speed: Option<f32>) -> Option<Result<(), String>> {
+    if voice_env("OZONE_VOICE_LOCAL_PLAYBACK").map(|v| v.eq_ignore_ascii_case("off")).unwrap_or(false) {
+        return None;
+    }
+    if !tts_bin_available("spd-say", "--version") {
+        return None;
+    }
+    let rate = (((speed.filter(|s| *s > 0.0).unwrap_or(1.0) - 1.0) * 100.0).round() as i32).clamp(-100, 100);
+    let status = Command::new("spd-say").arg("-w").arg("-r").arg(rate.to_string()).arg("--").arg(text).status();
+    Some(match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("spd-say exited {s}")),
+        Err(e) => Err(format!("spd-say: {e}")),
+    })
+}
+
+/// What can actually speak here: piper models, espeak-ng voices, speech-dispatcher voices. Real probes — nothing invented. Empty = none, with the reason.
+fn probe_voices() -> (Vec<VoiceInfo>, Option<String>) {
+    let mut v: Vec<VoiceInfo> = Vec::new();
+    if let Some(m) = voice_env("OZONE_VOICE_PIPER_MODEL") {
+        if Path::new(&m).exists() {
+            v.push(VoiceInfo { voice_id: m.clone(), name: format!("piper: {}", Path::new(&m).file_stem().and_then(|s| s.to_str()).unwrap_or("model")), language: "".into(), gender: "".into() });
+        }
+    }
+    if tts_bin_available("espeak-ng", "--version") {
+        if let Ok(o) = Command::new("espeak-ng").arg("--voices").output() {
+            for line in String::from_utf8_lossy(&o.stdout).lines().skip(1).take(60) {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                if f.len() >= 4 {
+                    v.push(VoiceInfo { voice_id: f[3].to_string(), name: format!("espeak-ng: {}", f[3]), language: f[1].to_string(), gender: f[2].to_string() });
+                }
+            }
+        }
+    }
+    if tts_bin_available("spd-say", "--version") {
+        if let Ok(o) = Command::new("spd-say").arg("-L").output() {
+            for line in String::from_utf8_lossy(&o.stdout).lines().skip(1).take(40) {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                if f.len() >= 3 {
+                    v.push(VoiceInfo { voice_id: format!("spd:{}", f[f.len() - 2]), name: format!("speech-dispatcher: {}", f[0]), language: f[f.len() - 2].to_string(), gender: "".into() });
+                }
+            }
+        }
+    }
+    let note = if v.is_empty() { Some("no TTS engine or speech-dispatcher voice found on this machine".to_string()) } else { None };
+    (v, note)
 }
