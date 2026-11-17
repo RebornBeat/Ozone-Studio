@@ -6117,7 +6117,7 @@ async fn progress_bounded<F: std::future::Future>(stall_secs: u64, fut: F) -> Re
             _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
                 let elapsed = started.elapsed().as_secs();
                 if elapsed >= stall_secs {
-                    let working = crate::model_ledger::model_activity_within(300) || crate::model_ledger::pipeline_activity_within(300);
+                    let working = crate::model_ledger::model_activity_within(300) || crate::model_ledger::pipeline_activity_within(300) || crate::agent_requests::has_pending();
                     if !working || elapsed >= hard {
                         return Err(());
                     }

@@ -254,7 +254,7 @@ fn run_child_bounded(
                 .unwrap_or(0);
             let child_idle_s = now_ms.saturating_sub(activity.load(Ordering::Relaxed)) / 1000;
             let hard: u64 = std::env::var("OZONE_CHILD_HARD_CEILING_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(14400);
-            let working = child_idle_s < 300 || crate::model_ledger::model_activity_within(300);
+            let working = child_idle_s < 300 || crate::model_ledger::model_activity_within(300) || crate::agent_requests::has_pending();
             !working || (std::time::Instant::now() - spawn_time).as_secs() > hard
         } {
             Some(format!("ceiling ({}s soft, no progress for 300s or hard limit)", ABS_CEILING.as_secs()))

@@ -238,6 +238,16 @@ pub fn pending_for(agent: &str) -> Vec<Value> {
     out
 }
 
+/// Whether any agent-provider request is waiting for its agent's answer. A call that is waiting on an agent is WORKING, not stalled: the stall
+/// watchdogs (`progress_bounded`, the adapter backstop, the child watchdog) count it as progress, so such a call never falls to the fallback chain
+/// just because the agent is still answering (operator 2026-11-16: "as long as it is working it shouldn't fall back"; found live: a `keyword_reask`
+/// routed to the agent was killed at exactly 300 s and moved to the chain). The hard ceiling (`OZONE_WATCHDOG_HARD_SECS`, 4 h) still applies.
+pub fn has_pending() -> bool {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    ensure_loaded(&mut s);
+    s.by_id.values().any(|e| e.row["status"] == "pending")
+}
+
 /// EVERY open (pending) request, oldest first — the operator's view ("which walk steps are waiting on which agent"), unlike `pending_for`
 /// which is one agent's inbox. Each row carries `age_secs`. There is no timeout: a pending request stays pending until its agent reports.
 pub fn open_requests() -> Vec<Value> {

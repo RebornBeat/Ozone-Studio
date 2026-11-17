@@ -184,7 +184,7 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
                     _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
                         let elapsed = started.elapsed().as_secs();
                         if elapsed >= watchdog_secs {
-                            let working = crate::model_ledger::model_activity_within(300);
+                            let working = crate::model_ledger::model_activity_within(300) || crate::agent_requests::has_pending();
                             if !working || elapsed >= hard {
                                 tracing::error!(
                                     pipeline_id,
