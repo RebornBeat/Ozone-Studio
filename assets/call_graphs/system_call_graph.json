@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "3f12c2ba1063af09f515b80dfe901b11cf928721ea3370fb27818be36d7786cb",
+  "inputs_sha256": "1dea96e17e19cdc89f9d5bceaafa56e9a1813dbfbba620f3c0d77d10f3c803eb",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
-    "33 function name(s) are defined more than once and take no part in reachability.",
+    "34 function name(s) are defined more than once and take no part in reachability.",
     "An edge is present (found in the source) or absent. Nothing here is scored.",
     "call_site.in_registry = the label appears in docs/ZERO_SHOT_CALL_REGISTRY.md (a call site with no row there is unregistered)."
   ],
@@ -42,21 +42,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2273
+          "line": 2274
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2273
+          "line": 2274
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2523,
+          "line": 2524,
           "in_registry": true
         },
         {
@@ -65,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2579
+          "line": 2580
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5089
+          "line": 5150
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5095
+          "line": 5156
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2579
+          "line": 2580
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2692
+          "line": 2712
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -176,14 +176,14 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5074
+          "line": 5135
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5080
+          "line": 5141
         },
         {
           "id": "stage:stage_3_validated",
@@ -191,21 +191,21 @@
           "label": "stage_3_validated",
           "order": 6,
           "file": "src/orchestrator/stages.rs",
-          "line": 1402
+          "line": 1498
         },
         {
           "id": "fn:stage_3_blueprint_assignment",
           "kind": "fn",
           "label": "stage_3_blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1411
+          "line": 1507
         },
         {
           "id": "site:blueprint_assignment",
           "kind": "call_site",
           "label": "blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1776,
+          "line": 1872,
           "in_registry": true
         },
         {
@@ -214,35 +214,35 @@
           "label": "close_capability_gaps",
           "order": 7,
           "file": "src/orchestrator/stages.rs",
-          "line": 1080
+          "line": 1093
         },
         {
           "id": "fn:close_capability_gaps",
           "kind": "fn",
           "label": "close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1080
+          "line": 1093
         },
         {
           "id": "vote:close_capability_gaps",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1115
+          "line": 1151
         },
         {
           "id": "fn:create_tool_for_capability",
           "kind": "fn",
           "label": "create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1177
+          "line": 1213
         },
         {
           "id": "site:capability_tool_draft",
           "kind": "call_site",
           "label": "capability_tool_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1217,
+          "line": 1253,
           "in_registry": true
         },
         {
@@ -250,22 +250,44 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1248
+          "line": 1284
         },
         {
           "id": "fn:draft_methodology_for_capability",
           "kind": "fn",
           "label": "draft_methodology_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1290
+          "line": 1393
         },
         {
           "id": "site:capability_closure_draft",
           "kind": "call_site",
           "label": "capability_closure_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1313,
+          "line": 1409,
           "in_registry": true
+        },
+        {
+          "id": "fn:match_registered_provider",
+          "kind": "fn",
+          "label": "match_registered_provider",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1328
+        },
+        {
+          "id": "site:capability_provider_match",
+          "kind": "call_site",
+          "label": "capability_provider_match",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1350,
+          "in_registry": true
+        },
+        {
+          "id": "vote:match_registered_provider",
+          "kind": "vote_site",
+          "label": "strength-N yes/no votes in match_registered_provider",
+          "file": "src/orchestrator/stages.rs",
+          "line": 1376
         },
         {
           "id": "stage:stage_4_zero_shot_simulation",
@@ -273,21 +295,21 @@
           "label": "stage_4_zero_shot_simulation",
           "order": 8,
           "file": "src/orchestrator/stages.rs",
-          "line": 2307
+          "line": 2403
         },
         {
           "id": "fn:stage_4_zero_shot_simulation",
           "kind": "fn",
           "label": "stage_4_zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2307
+          "line": 2403
         },
         {
           "id": "site:zero_shot_simulation",
           "kind": "call_site",
           "label": "zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2625,
+          "line": 2721,
           "in_registry": true
         },
         {
@@ -296,14 +318,14 @@
           "label": "stage_5_consciousness_gate",
           "order": 9,
           "file": "src/orchestrator/stages.rs",
-          "line": 2791
+          "line": 2887
         },
         {
           "id": "fn:stage_5_consciousness_gate",
           "kind": "fn",
           "label": "stage_5_consciousness_gate",
           "file": "src/orchestrator/stages.rs",
-          "line": 2791
+          "line": 2887
         },
         {
           "id": "site:decision_review",
@@ -327,21 +349,21 @@
           "label": "stage_6_to_8_execute_steps",
           "order": 11,
           "file": "src/orchestrator/stages.rs",
-          "line": 3035
+          "line": 3131
         },
         {
           "id": "fn:execute_provider_step",
           "kind": "fn",
           "label": "execute_provider_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3379
+          "line": 3475
         },
         {
           "id": "site:provider_tool_choice",
           "kind": "call_site",
           "label": "provider_tool_choice",
           "file": "src/orchestrator/stages.rs",
-          "line": 3418,
+          "line": 3514,
           "in_registry": true
         },
         {
@@ -349,14 +371,14 @@
           "kind": "fn",
           "label": "execute_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3563
+          "line": 3659
         },
         {
           "id": "site:context_compaction",
           "kind": "call_site",
           "label": "context_compaction",
           "file": "src/orchestrator/stages.rs",
-          "line": 3839,
+          "line": 3935,
           "in_registry": true
         },
         {
@@ -364,7 +386,7 @@
           "kind": "call_site",
           "label": "methodology_compliance_check",
           "file": "src/orchestrator/stages.rs",
-          "line": 4218,
+          "line": 4314,
           "in_registry": true
         },
         {
@@ -372,14 +394,14 @@
           "kind": "fn",
           "label": "execute_web_search_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3474
+          "line": 3570
         },
         {
           "id": "site:web_search_decompose",
           "kind": "call_site",
           "label": "web_search_decompose",
           "file": "src/orchestrator/stages.rs",
-          "line": 3507,
+          "line": 3603,
           "in_registry": true
         },
         {
@@ -387,14 +409,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5206
+          "line": 5267
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5267,
+          "line": 5328,
           "in_registry": true
         },
         {
@@ -403,7 +425,7 @@
           "label": "stage_9_result_collection",
           "order": 12,
           "file": "src/orchestrator/stages.rs",
-          "line": 4311
+          "line": 4407
         },
         {
           "id": "stage:stage_10_post_execution",
@@ -411,7 +433,7 @@
           "label": "stage_10_post_execution",
           "order": 13,
           "file": "src/orchestrator/stages.rs",
-          "line": 4419
+          "line": 4515
         },
         {
           "id": "stage:deliver_then_link",
@@ -441,7 +463,7 @@
           "kind": "call_site",
           "label": "methodology_domain_id",
           "file": "src/orchestrator/amt.rs",
-          "line": 4103,
+          "line": 4120,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -451,7 +473,7 @@
           "kind": "call_site",
           "label": "methodology_synthesis",
           "file": "src/orchestrator/amt.rs",
-          "line": 4168,
+          "line": 4193,
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
@@ -706,6 +728,25 @@
         },
         {
           "from": "stage:close_capability_gaps",
+          "to": "fn:match_registered_provider",
+          "kind": "reaches",
+          "via": [
+            "close_capability_gaps",
+            "match_registered_provider"
+          ]
+        },
+        {
+          "from": "fn:match_registered_provider",
+          "to": "site:capability_provider_match",
+          "kind": "calls_model"
+        },
+        {
+          "from": "fn:match_registered_provider",
+          "to": "vote:match_registered_provider",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:close_capability_gaps",
           "to": "stage:stage_4_zero_shot_simulation",
           "kind": "order"
         },
@@ -868,6 +909,22 @@
         },
         {
           "from": "stage:stage_6_to_8_execute_steps",
+          "to": "fn:match_registered_provider",
+          "kind": "reaches",
+          "via": [
+            "stage_6_to_8_execute_steps",
+            "expand_walk",
+            "close_capability_gaps",
+            "match_registered_provider"
+          ]
+        },
+        {
+          "from": "fn:match_registered_provider",
+          "to": "vote:match_registered_provider",
+          "kind": "calls_vote"
+        },
+        {
+          "from": "stage:stage_6_to_8_execute_steps",
           "to": "fn:on_step_complete",
           "kind": "reaches",
           "via": [
@@ -949,7 +1006,7 @@
           "kind": "call_site",
           "label": "amt_reexpansion",
           "file": "src/orchestrator/amt_loop.rs",
-          "line": 836,
+          "line": 842,
           "in_registry": true
         },
         {
@@ -1013,7 +1070,7 @@
           "kind": "call_site",
           "label": "meta_loop_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 1238,
+          "line": 1244,
           "in_registry": true
         },
         {
@@ -1021,7 +1078,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_modify",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 936,
+          "line": 942,
           "in_registry": true
         },
         {
@@ -1029,7 +1086,7 @@
           "kind": "call_site",
           "label": "meta_loop_methodology_review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 798,
+          "line": 804,
           "in_registry": true
         },
         {
@@ -1037,7 +1094,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_draft",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 521,
+          "line": 527,
           "in_registry": true
         },
         {
@@ -1045,7 +1102,7 @@
           "kind": "call_site",
           "label": "meta_loop_refinement_vote",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 352,
+          "line": 358,
           "in_registry": true
         },
         {
@@ -1085,7 +1142,7 @@
           "kind": "pass",
           "label": "retrieval reach: graph vs keywords",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 96,
+          "line": 102,
           "model_call": false
         },
         {
@@ -1093,7 +1150,7 @@
           "kind": "pass",
           "label": "confetti catches queued for review",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 98,
+          "line": 104,
           "model_call": false
         },
         {
@@ -1101,7 +1158,7 @@
           "kind": "pass",
           "label": "refinement report",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 104,
+          "line": 110,
           "model_call": false
         },
         {
@@ -1109,7 +1166,7 @@
           "kind": "pass",
           "label": "legal knowledge review queue",
           "file": "src/orchestrator/jurisdiction/legal_review.rs",
-          "line": 107,
+          "line": 113,
           "model_call": false
         },
         {
@@ -1117,7 +1174,7 @@
           "kind": "pass",
           "label": "refinement action",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 112,
+          "line": 118,
           "model_call": true
         },
         {
@@ -1125,7 +1182,7 @@
           "kind": "pass",
           "label": "gap review and drafting",
           "file": "src/orchestrator/meta_loop.rs",
-          "line": 113,
+          "line": 119,
           "model_call": true
         }
       ],

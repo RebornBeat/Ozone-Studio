@@ -40,23 +40,15 @@ impl PromptOrchestrator {
                 continue;
             }
             let wanted = step.provider.clone().unwrap_or_default();
-            // A model that names a registered TOOL (`browser_open`, as the prompt's REGISTERED CAPABILITIES list shows them) means the provider
-            // that backs it: resolve it the way `tool_binding::find_provider` resolves a tool binding, and pin the tool. Found live 2026-11-16:
-            // such steps were demoted to ordinary model steps and the registered browser was reported as a MISSING capability.
-            let by_tool: Option<(String, String)> = if providers.keys().any(|k| k.eq_ignore_ascii_case(&wanted)) {
-                None
-            } else {
-                registry_entries
-                    .iter()
-                    .find(|t| t.name.eq_ignore_ascii_case(&wanted))
-                    .map(|t| (crate::mcp_supervisor::provider_for_endpoint(&t.endpoint), t.name.clone()))
-            };
-            if let Some((pid, tool_name)) = by_tool {
+            // A model that names a registered TOOL (`browser_open`) or a provider the ledger already resolved means the provider behind it: ONE resolver
+            // (`provider_graph::resolve_provider_id`: exact id, exact tool name, recorded resolution) — never a spelling comparison.
+            let rows_for_resolve: Vec<RegistryRow> = registry_entries.iter().map(|t| (t.name.clone(), t.capabilities.clone(), t.endpoint.clone())).collect();
+            if let Some(pid) = super::provider_graph::resolve_provider_id(&wanted, &rows_for_resolve) {
                 if providers.contains_key(&pid) {
-                    step.provider = Some(pid);
-                    if step.tool.is_none() {
-                        step.tool = Some(tool_name);
+                    if step.tool.is_none() && !providers.keys().any(|k| k.eq_ignore_ascii_case(&wanted)) {
+                        step.tool = registry_entries.iter().find(|t| t.name.eq_ignore_ascii_case(&wanted)).map(|t| t.name.clone());
                     }
+                    step.provider = Some(pid);
                     step.pipeline_id = 0;
                     continue;
                 }
@@ -1122,6 +1114,29 @@ impl PromptOrchestrator {
             .map(|st| format!("{}. {} — {}", st.step_index, st.action, st.description))
             .collect::<Vec<_>>()
             .join("\n");
+        // FIRST: is it really missing? A requirement that names a REGISTERED provider in other words ("browser" for `browser-mcp`) is resolved to that
+        // provider's id — chosen from the enumerated registry, confirmed by strength-N votes, recorded once in provider_graph.json — before any
+        // methodology or tool is drafted for it. Identity, not spelling (operator 2026-11-16).
+        let mut pending = pending;
+        {
+            let rows: Vec<super::tool_binding::RegistryRow> =
+                crate::mcp::registry_entries().await.unwrap_or_default().iter().map(|t| (t.name.clone(), t.capabilities.clone(), t.endpoint.clone())).collect();
+            let mut still: Vec<String> = Vec::new();
+            for name in pending {
+                match self.match_registered_provider(state, &name, &plan, &rows).await? {
+                    Some(pid) => {
+                        super::tool_binding::set_gap_status(&name, "resolved_to_provider", &format!("resolved to registered provider {pid} (zero-shot pick from the registry + strength-N confirmation)"), "capability-closure");
+                        state.missing_capabilities.retain(|m| m["name"].as_str().map(|n| !n.eq_ignore_ascii_case(&name)).unwrap_or(true));
+                        tracing::info!(capability = %name, provider = %pid, "capability closure: the capability is a REGISTERED provider — resolved by id, nothing drafted");
+                    }
+                    None => still.push(name),
+                }
+            }
+            pending = still;
+        }
+        if pending.is_empty() {
+            return Ok((0, 0));
+        }
         let mut needed: Vec<String> = Vec::new();
         // the necessity judgments are INDEPENDENT of each other → prompts first, votes concurrently, results applied in order
         let mut judge: Vec<(String, String)> = Vec::new(); // (capability name, prompt)
@@ -1305,22 +1320,82 @@ impl PromptOrchestrator {
         Ok(created)
     }
 
+    /// Is `name` (a requirement the plan or a methodology worded its own way) already served by a REGISTERED provider? One zero-shot call
+    /// (`capability_provider_match`) picks provider ids from the ENUMERATED registry (an id that is not in the registry is discarded, so nothing can
+    /// be invented), each pick is confirmed by strength-N yes/no votes, and a confirmed pick is recorded (`provider_graph::record_resolution`) so it is
+    /// asked once and every later lookup is by id. `Ok(None)` = no registered provider serves it (a real gap); `Err` = the call failed (the walk
+    /// pauses and retries — no skip).
+    async fn match_registered_provider(
+        &self,
+        state: &mut OrchestrationState,
+        name: &str,
+        plan: &str,
+        rows: &[super::tool_binding::RegistryRow],
+    ) -> Result<Option<String>, String> {
+        let providers = super::tool_binding::providers_of(rows);
+        if providers.is_empty() {
+            return Ok(None);
+        }
+        if let Some(id) = super::provider_graph::resolve_provider_id(name, rows) {
+            return Ok(Some(id)); // exact id / tool name / an earlier recorded resolution: no call needed
+        }
+        let request = state.request.prompt.clone();
+        let menu = super::provider_graph::provider_menu(rows);
+        let prompt = format!(
+            "{}\n\nREQUEST (the user's request, whole):\n{request}\n\nTHE PLAN'S STEPS:\n{plan}\n\nCAPABILITY the plan reports as MISSING: \"{name}\"\n\nREGISTERED PROVIDERS (select by provider_id; only these exist):\n{menu}\n\nQUESTION: Which of the registered providers above, if any, already provides this capability for this request? Return ONLY JSON: {{\"provider_ids\": [ids copied exactly from the list]}} — an empty list when none does.",
+            crate::orchestrator::run_spans::now_line()
+        );
+        let input = serde_json::json!({ "prompt": prompt, "max_tokens": 200, "temperature": 0.0, "system_prompt": "Select only from the list. Return only valid JSON." });
+        let result = self
+            .metered_execute_resilient(state, input, "capability_provider_match")
+            .await
+            .map_err(|e| format!("provider match call for '{name}' failed: {e}"))?;
+        let text = self.extract_output_text(&result);
+        let parsed: serde_json::Value = serde_json::from_str(Self::extract_json_object_shared(&text).trim()).unwrap_or(serde_json::json!({}));
+        let picks: Vec<String> = parsed
+            .get("provider_ids")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str()).filter_map(|x| providers.keys().find(|k| k.eq_ignore_ascii_case(x.trim())).cloned()).collect())
+            .unwrap_or_default();
+        let mut picks = picks;
+        picks.sort();
+        picks.dedup();
+        if picks.is_empty() {
+            return Ok(None);
+        }
+        let strength = crate::shared_contracts::k_validation::configured_strength();
+        let confirm: Vec<String> = picks
+            .iter()
+            .map(|id| {
+                format!(
+                    "REQUEST (the user's request, whole):\n{request}\n\nTHE PLAN'S STEPS:\n{plan}\n\nCAPABILITY: \"{name}\"\n\nREGISTERED PROVIDER: {id} — tools: {}\n\nQUESTION: Do this provider's tools provide the capability above for this request, so the capability is NOT missing? Answer YES only if they genuinely do; NO if they do not or you are unsure.",
+                    providers.get(id).map(|t| t.join(", ")).unwrap_or_default()
+                )
+            })
+            .collect();
+        let verdicts = self.confirm_yes_no_batch(state, confirm, strength).await;
+        let mut chosen: Option<String> = None;
+        for (id, yes) in picks.iter().zip(verdicts.into_iter()) {
+            crate::keyword_program::record_judgment("capability_provider_match", None, &format!("{name} -> {id}"), &request, "does this registered provider provide the capability?", yes, strength);
+            if yes && chosen.is_none() {
+                chosen = Some(id.clone());
+            }
+        }
+        if let Some(id) = &chosen {
+            super::provider_graph::record_resolution(name, id, "model-vote", &format!("zero-shot pick from the registry, confirmed by {strength} consecutive YES votes"))?;
+        }
+        Ok(chosen)
+    }
+
     /// Draft ONE real methodology that achieves `capability` for this request using the registered providers/tools and ordinary model
     /// reasoning (placeholders rejected), and persist it through pipeline 12 `Create` (decision rules carry their `requires` providers, so a
     /// provider that truly does not exist is still recorded as wanted). Returns the new methodology id.
     async fn draft_methodology_for_capability(&self, state: &mut OrchestrationState, capability: &str) -> Result<u64, String> {
-        let tool_lines = state
-            .applicable_tools
-            .iter()
-            .filter_map(|t| {
-                let name = t.get("name").and_then(|n| n.as_str())?;
-                let caps = t.get("capabilities").map(|c| c.to_string()).unwrap_or_default();
-                Some(format!("- {name} {caps}"))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        // The model SELECTS a provider id from the registry (enumerated, with its tools) — it does not recall a name.
+        let menu_rows: Vec<super::tool_binding::RegistryRow> = crate::mcp::registry_entries().await.unwrap_or_default().iter().map(|t| (t.name.clone(), t.capabilities.clone(), t.endpoint.clone())).collect();
+        let tool_lines = super::provider_graph::provider_menu(&menu_rows);
         let prompt = format!(
-            "{}\n\nA plan for the request below needs the capability \"{capability}\", which is not installed.\n\nREQUEST (whole):\n{}\n\nREGISTERED PROVIDERS / TOOLS:\n{tool_lines}\n\nDraft ONE real methodology: concrete, actionable guidance for achieving this capability for requests like this one using ONLY the registered providers/tools above and ordinary model reasoning. A decision rule that needs a provider must declare it under \"requires\" (kind \"provider\", name, purpose). If it truly cannot be achieved without installing something not listed, include a rule whose requires names that provider.\n\nKEYWORD RULES (the \"keywords\" you give are validated one by one before they are stored): {}\n\nReturn ONLY valid JSON: {{\"name\": \"...\", \"description\": \"...\", \"principles\": [{{\"name\": \"...\", \"description\": \"...\", \"priority\": 5}}], \"heuristics\": [{{\"condition\": \"...\", \"action\": \"...\"}}], \"decision_rules\": [{{\"name\": \"...\", \"condition\": \"...\", \"outcome\": \"...\", \"requires\": []}}], \"keywords\": [\"...\"], \"topics\": [\"...\"]}}",
+            "{}\n\nA plan for the request below needs the capability \"{capability}\", which is not installed.\n\nREQUEST (whole):\n{}\n\nREGISTERED PROVIDERS / TOOLS:\n{tool_lines}\n\nDraft ONE real methodology: concrete, actionable guidance for achieving this capability for requests like this one using ONLY the registered providers/tools above and ordinary model reasoning. A decision rule that needs a provider must declare it under \"requires\" (kind \"provider\", name = the provider_id copied EXACTLY from the list above, purpose). If it truly cannot be achieved without installing something not listed, include a rule whose requires names that provider.\n\nKEYWORD RULES (the \"keywords\" you give are validated one by one before they are stored): {}\n\nReturn ONLY valid JSON: {{\"name\": \"...\", \"description\": \"...\", \"principles\": [{{\"name\": \"...\", \"description\": \"...\", \"priority\": 5}}], \"heuristics\": [{{\"condition\": \"...\", \"action\": \"...\"}}], \"decision_rules\": [{{\"name\": \"...\", \"condition\": \"...\", \"outcome\": \"...\", \"requires\": []}}], \"keywords\": [\"...\"], \"topics\": [\"...\"]}}",
             crate::orchestrator::run_spans::now_line(),
             state.request.prompt,
             crate::shared_contracts::keyword_model::KEYWORD_RULES
@@ -2503,7 +2578,7 @@ steps this AMT's branch count above actually requires, not necessarily two):
             let mut gap_inputs: Vec<GapInput> = Vec::new();
             for st in state.blueprint_steps.iter().filter(|s| s.is_provider_step()) {
                 let wanted = st.provider.clone().unwrap_or_default();
-                let found = providers.keys().find(|k| k.eq_ignore_ascii_case(&wanted)).cloned();
+                let found = super::provider_graph::resolve_provider_id(&wanted, &rows).filter(|id| providers.contains_key(id));
                 let status = match &found {
                     None => "missing",
                     Some(k) if degraded(k) => "degraded",

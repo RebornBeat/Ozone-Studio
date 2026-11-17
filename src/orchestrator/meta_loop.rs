@@ -95,6 +95,10 @@ pub async fn run_methodology_meta_loop(
                     let _ = crate::orchestrator::method_graph::wire_duplicate_and_category_edges_once(&store).await;
                     let _ = crate::orchestrator::method_graph::refresh_adjacency_once(&store).await;
                     let _ = crate::orchestrator::method_graph::wire_legal_text_links_once(&store).await;
+                    {
+                        let prep = crate::orchestrator::provider_graph::wire_provider_edges_once(&store).await;
+                        stats.notes.push(format!("provider graph: {} provider(s), {} requirement(s) resolved, {} unresolved, {} edge(s) added", prep.providers, prep.requirements_resolved, prep.requirements_unresolved, prep.edges_added));
+                    }
                     crate::orchestrator::method_graph::report_retrieval_reach_once(&store).await;
                     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
                     let queued = crate::orchestrator::method_graph::review_confetti_catches_once(&data_dir);

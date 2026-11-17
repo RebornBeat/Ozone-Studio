@@ -591,6 +591,10 @@ pub enum ContainerType {
     // ── MCP graph persistence (tool outputs as real graph entities) ───────────
     McpResult = 90,
     McpEntity = 91,
+    /// One per REGISTERED PROVIDER (the MCP server process behind one or more registered tools; its id is the stable provider id, e.g. `browser-mcp`).
+    /// A methodology rule that requires a provider is linked to this container (DependsOn), so a requirement is an edge to an id, never a name
+    /// compared as text. Local registry fact: never announced to peers.
+    McpProvider = 97,
 
     // ── Chat persistence (2026-11-02): scoped conversation containers ────────
     /// One per chat scope (global / workspace / project); parent of its turns.
@@ -718,6 +722,7 @@ impl ContainerType {
             Self::PackageReference => "PackageReference",
             Self::McpResult => "McpResult",
             Self::McpEntity => "McpEntity",
+            Self::McpProvider => "McpProvider",
             Self::ChatSession => "ChatSession",
             Self::ChatTurn => "ChatTurn",
             Self::VoiceIdentity => "VoiceIdentity",
