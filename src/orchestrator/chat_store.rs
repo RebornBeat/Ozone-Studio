@@ -220,6 +220,16 @@ impl PromptOrchestrator {
             project_id: state.request.project_id,
             workspace_id: state.request.workspace_id,
         };
+        // The consciousness sees every chat turn (meta / workspace / project chat): a signal + a meta ripple (consciousness/chat_signal.rs).
+        crate::consciousness::chat_signal::append(
+            scope.project_id,
+            scope.workspace_id,
+            response.task_id,
+            &state.request.prompt,
+            response.success,
+            response.needs_clarification,
+            response.error.as_deref(),
+        );
         let ts = chrono::Utc::now();
         let turn_key = format!(
             "{}-{}",

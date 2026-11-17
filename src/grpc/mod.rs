@@ -863,6 +863,8 @@ async fn get_chat_turns(
 #[derive(serde::Deserialize)]
 struct ConsciousnessResponsesQuery {
     limit: Option<usize>,
+    /// `proj:N` | `ws:N` | `scope:global` — only responses fed by that chat scope (`scope:global` also includes responses not triggered by any chat).
+    scope: Option<String>,
 }
 
 async fn get_consciousness_responses(
@@ -876,6 +878,16 @@ async fn get_consciousness_responses(
                 .collect()
         })
         .unwrap_or_default();
+    let rows: Vec<serde_json::Value> = match q.scope.as_deref() {
+        None => rows,
+        Some(sc) => rows
+            .into_iter()
+            .filter(|r| {
+                let scopes: Vec<&str> = r["scopes"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+                scopes.contains(&sc) || (sc == "scope:global" && scopes.is_empty())
+            })
+            .collect(),
+    };
     let total = rows.len();
     let limit = q.limit.unwrap_or(100).max(1);
     let skip = total.saturating_sub(limit);

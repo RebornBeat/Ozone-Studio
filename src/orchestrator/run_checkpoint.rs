@@ -339,6 +339,17 @@ impl PromptOrchestrator {
             "resuming failure-paused task from its checkpoint"
         );
 
+        // FAILURE-AWARE RE-SIMULATION (operator 2026-11-17: "if a step failed we go back to simulation, take into account what failed, and continue where it
+        // left off if nothing prior is needed — or redo what is"): before the paused run continues, ONE zero-shot call (`resume_resimulation`, registry §35)
+        // sees the plan, every completed step's output, the failed step and its error, and decides: continue / redo from an earlier step / adjust the
+        // remaining steps. The failure is always carried into the retried step's context. A failed call re-pauses the task (no skip).
+        if let (Some(failed), Some(err)) = (cp.paused_at_step, cp.pause_error.clone()) {
+            if let Err(e) = self.resimulate_after_failure(&mut state, failed, &err).await {
+                let _ = self.pause_on_step_error(&state, failed, &format!("resume re-simulation failed: {e}")).await;
+                return self.build_error_response(&mut state, format!("resume re-simulation failed: {e} — the task stays paused; resume it again"));
+            }
+        }
+
         let result = self.execute_resumed_stages(&mut state).await;
         let response = match result {
             Ok(_) => self.build_success_response(&state),
@@ -346,5 +357,96 @@ impl PromptOrchestrator {
         };
         let _ = self.persist_chat_turn(&state, &response).await;
         response
+    }
+}
+
+
+impl PromptOrchestrator {
+    /// One zero-shot judgment (`resume_resimulation`) on how to continue a failure-paused run. Applies its answer within hard bounds:
+    /// `redo_from_step` must be a COMPLETED step at or before the failed one (its output and every later output are dropped, so those steps run again);
+    /// `adjustments` may change only the `description` and `args` of steps that have no output (never the pipeline/provider/tool); the failure note is
+    /// appended to the failed step's description whatever the answer is.
+    pub(crate) async fn resimulate_after_failure(&self, state: &mut OrchestrationState, failed_step: u32, error: &str) -> Result<(), String> {
+        let steps: Vec<String> = state
+            .blueprint_steps
+            .iter()
+            .map(|st| {
+                let done = if state.step_outputs.contains_key(&st.step_index) { "DONE" } else if st.step_index == failed_step { "FAILED" } else { "pending" };
+                format!(
+                    "step {} [{}] {} — {} (depends on {:?}{})",
+                    st.step_index,
+                    done,
+                    st.action,
+                    st.description,
+                    st.depends_on,
+                    st.provider.as_ref().map(|p| format!(", provider {p}")).unwrap_or_default()
+                )
+            })
+            .collect();
+        let outputs: Vec<String> = state
+            .blueprint_steps
+            .iter()
+            .filter_map(|st| state.step_outputs.get(&st.step_index).map(|o| format!("--- output of step {} ---\n{}", st.step_index, o["output"].as_str().map(String::from).unwrap_or_else(|| o.to_string()))))
+            .collect();
+        let prompt = format!(
+            "{now}\n\nA walk paused because a step failed. Decide how it should CONTINUE, taking into account exactly what failed.\n\nREQUEST:\n{request}\n\nTHE PLAN:\n{steps}\n\nOUTPUTS OF THE COMPLETED STEPS:\n{outputs}\n\nTHE FAILURE (step {failed}):\n{error}\n\nQUESTION: What should happen next? Choose ONE action: \"continue\" (re-run the failed step as it is, with the failure now known, and carry on — nothing before it needs redoing), \"redo_from\" (a completed step at or before the failure produced something wrong or missing that the failed step depended on: name its step index, and it and everything after it will run again), or \"adjust\" (the remaining steps need a changed description or arguments: list them). Be conservative: prefer \"continue\" unless the failure shows an earlier step's output was unusable.\n\nReturn ONLY valid JSON: {{\"action\": \"continue|redo_from|adjust\", \"redo_from_step\": null, \"adjustments\": [{{\"step_index\": 0, \"description\": \"...\", \"args\": null}}], \"reason\": \"one sentence\"}}",
+            now = crate::orchestrator::run_spans::now_line(),
+            request = state.request.prompt,
+            steps = steps.join("\n"),
+            outputs = if outputs.is_empty() { "(none)".to_string() } else { outputs.join("\n\n") },
+            failed = failed_step,
+            error = error,
+        );
+        let input = serde_json::json!({ "prompt": prompt, "max_tokens": 600, "temperature": 0.2, "system_prompt": "Decide how a paused plan continues. Return only valid JSON." });
+        let result = self.metered_execute_resilient(state, input, "resume_resimulation").await.map_err(|e| format!("the re-simulation call failed: {e}"))?;
+        let text = self.extract_output_text(&result);
+        let parsed: serde_json::Value = serde_json::from_str(Self::extract_json_object_shared(&text).trim()).map_err(|e| format!("the re-simulation answer was not valid JSON: {e}"))?;
+        let action = parsed.get("action").and_then(|a| a.as_str()).unwrap_or("continue").to_lowercase();
+        let reason = parsed.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+        let mut applied = serde_json::json!({ "action": action, "reason": reason });
+        if action == "redo_from" {
+            if let Some(n) = parsed.get("redo_from_step").and_then(|n| n.as_u64()).map(|n| n as u32) {
+                let valid = n <= failed_step && state.blueprint_steps.iter().any(|st| st.step_index == n) && state.step_outputs.contains_key(&n);
+                if valid {
+                    let drop: Vec<u32> = state.blueprint_steps.iter().map(|st| st.step_index).filter(|i| *i >= n).collect();
+                    for i in &drop {
+                        state.step_outputs.remove(i);
+                    }
+                    state.step_results.retain(|r| r.step_index < n);
+                    state.provider_session.clear(); // a re-run opens its own handles
+                    applied["redo_from_step"] = serde_json::json!(n);
+                } else {
+                    applied["ignored"] = serde_json::json!(format!("redo_from_step {n} is not a completed step at or before the failed step"));
+                }
+            }
+        }
+        if action == "adjust" {
+            let mut changed: Vec<u32> = Vec::new();
+            for a in parsed.get("adjustments").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
+                let Some(i) = a.get("step_index").and_then(|i| i.as_u64()).map(|i| i as u32) else { continue };
+                if state.step_outputs.contains_key(&i) {
+                    continue; // a completed step is not rewritten
+                }
+                if let Some(st) = state.blueprint_steps.iter_mut().find(|st| st.step_index == i) {
+                    if let Some(d) = a.get("description").and_then(|d| d.as_str()).filter(|d| !d.trim().is_empty()) {
+                        st.description = d.to_string();
+                    }
+                    if let Some(args) = a.get("args").filter(|v| v.is_object()) {
+                        st.args = args.clone();
+                    }
+                    changed.push(i);
+                }
+            }
+            applied["adjusted_steps"] = serde_json::json!(changed);
+        }
+        // the failure is ALWAYS carried into the retried step
+        if let Some(st) = state.blueprint_steps.iter_mut().find(|st| st.step_index == failed_step) {
+            if !st.description.contains("[RETRY NOTE") {
+                st.description = format!("{}\n[RETRY NOTE: the previous attempt of this step failed: {error}. Account for this; do not repeat the same failing action.]", st.description);
+            }
+        }
+        super::amt::record_intent_event(state, "resume_resimulated", applied.clone());
+        tracing::info!(failed_step, applied = %applied, "resume: failure-aware re-simulation applied");
+        Ok(())
     }
 }

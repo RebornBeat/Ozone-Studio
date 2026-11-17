@@ -19,6 +19,7 @@
 //! ```
 
 pub mod assistant;
+pub mod chat_signal; // chat turns (meta / workspace / project chat) feed the consciousness: signals the I-Loop reflects on (2026-11-17)
 pub mod voice_loop; // the consciousness speaks its own responses: voice chosen per response by a zero-shot call site over the VoiceProfile graph (2026-11-17)
 pub mod proposals;
 pub mod review;

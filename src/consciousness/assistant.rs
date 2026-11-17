@@ -753,6 +753,7 @@ async fn run_one_check_up(
                 container_id: Some(id),
                 findings: findings.len(),
                 trace_id: crate::trace::current_trace().map(|t| t.trace_id.to_string()),
+                scopes: Vec::new(),
             }) {
                 tracing::warn!(error = %e, "assistant: CONSCIOUSNESS_RESPONSE record write failed");
             }

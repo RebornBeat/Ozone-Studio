@@ -40,6 +40,8 @@ pub struct ResponseRecord<'a> {
     pub findings: usize,
     /// Trace correlation, when a trace was active.
     pub trace_id: Option<String>,
+    /// Chat/project scopes whose prompts fed this response (`proj:N` / `ws:N` / `scope:global`); empty = not triggered by a chat.
+    pub scopes: Vec<String>,
 }
 
 /// Build the JSON value (pure — unit-testable without I/O).
@@ -60,6 +62,7 @@ pub fn to_json(r: &ResponseRecord<'_>, at: u64) -> serde_json::Value {
         "container_id": r.container_id,
         "findings": r.findings,
         "trace_id": r.trace_id,
+        "scopes": r.scopes,
     })
 }
 
@@ -100,8 +103,10 @@ mod tests {
             container_id: Some(7),
             findings: 2,
             trace_id: None,
+            scopes: vec!["proj:3".to_string()],
         };
         let v = to_json(&r, 100);
+        assert_eq!(v["scopes"][0], "proj:3");
         assert_eq!(v["type"], "CONSCIOUSNESS_RESPONSE");
         assert_eq!(v["emotion"]["primary"], "calm");
         assert_eq!(v["container_id"], 7);

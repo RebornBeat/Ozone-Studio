@@ -546,7 +546,7 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
     };
     append_spoken(&json!({
         "at": now_secs(), "outcome": if ok { "spoken" } else { "render-failed" }, "source": record["source"], "record_at": record["at"], "emotion": record["emotion"],
-        "profile": choice.profile, "new_profile": choice.new_profile, "adjustments": Value::Object(choice.params.clone()), "reason": choice.reason,
+        "scopes": record["scopes"], "profile": choice.profile, "new_profile": choice.new_profile, "adjustments": Value::Object(choice.params.clone()), "reason": choice.reason,
         "played_locally": played, "error": note, "utterance_container": utt, "response_container": record["container_id"],
     }));
     if ok {

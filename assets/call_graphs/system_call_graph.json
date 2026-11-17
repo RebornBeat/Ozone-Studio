@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "c0cf262b23dab9463622c1c4a5759444ab35a3900e3c25cadc83157068031402",
+  "inputs_sha256": "1a26a8a0008f3c078a01450c56387c6e18f9d7f7b149ed52f034d231b7f58042",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
     "37 function name(s) are defined more than once and take no part in reachability.",
@@ -42,21 +42,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2274
+          "line": 2278
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2274
+          "line": 2278
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2524,
+          "line": 2528,
           "in_registry": true
         },
         {
@@ -65,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2580
+          "line": 2584
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5150
+          "line": 5154
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5156
+          "line": 5160
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2580
+          "line": 2584
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2712
+          "line": 2716
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -176,14 +176,14 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5135
+          "line": 5139
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5141
+          "line": 5145
         },
         {
           "id": "stage:stage_3_validated",
@@ -363,7 +363,7 @@
           "kind": "call_site",
           "label": "provider_tool_choice",
           "file": "src/orchestrator/stages.rs",
-          "line": 3514,
+          "line": 3528,
           "in_registry": true
         },
         {
@@ -371,14 +371,14 @@
           "kind": "fn",
           "label": "execute_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3659
+          "line": 3692
         },
         {
           "id": "site:context_compaction",
           "kind": "call_site",
           "label": "context_compaction",
           "file": "src/orchestrator/stages.rs",
-          "line": 3935,
+          "line": 3968,
           "in_registry": true
         },
         {
@@ -386,7 +386,7 @@
           "kind": "call_site",
           "label": "methodology_compliance_check",
           "file": "src/orchestrator/stages.rs",
-          "line": 4314,
+          "line": 4347,
           "in_registry": true
         },
         {
@@ -394,14 +394,14 @@
           "kind": "fn",
           "label": "execute_web_search_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3570
+          "line": 3603
         },
         {
           "id": "site:web_search_decompose",
           "kind": "call_site",
           "label": "web_search_decompose",
           "file": "src/orchestrator/stages.rs",
-          "line": 3603,
+          "line": 3636,
           "in_registry": true
         },
         {
@@ -409,14 +409,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5267
+          "line": 5271
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5328,
+          "line": 5332,
           "in_registry": true
         },
         {
@@ -425,7 +425,7 @@
           "label": "stage_9_result_collection",
           "order": 12,
           "file": "src/orchestrator/stages.rs",
-          "line": 4407
+          "line": 4440
         },
         {
           "id": "stage:stage_10_post_execution",
@@ -433,7 +433,7 @@
           "label": "stage_10_post_execution",
           "order": 13,
           "file": "src/orchestrator/stages.rs",
-          "line": 4515
+          "line": 4548
         },
         {
           "id": "stage:deliver_then_link",
@@ -477,6 +477,16 @@
           "in_registry": true,
           "attached": false,
           "fn": "cross_reference_methodologies_for_layer"
+        },
+        {
+          "id": "site:resume_resimulation",
+          "kind": "call_site",
+          "label": "resume_resimulation",
+          "file": "src/orchestrator/run_checkpoint.rs",
+          "line": 401,
+          "in_registry": false,
+          "attached": false,
+          "fn": "resimulate_after_failure"
         },
         {
           "id": "site:amt_cross_ref",
@@ -1034,7 +1044,7 @@
           "kind": "call_site",
           "label": "i_loop_reflection",
           "file": "src/orchestrator/i_loop.rs",
-          "line": 374,
+          "line": 383,
           "in_registry": true
         },
         {
@@ -1116,8 +1126,8 @@
           "kind": "call_site",
           "label": "voice_profile_select",
           "file": "src/consciousness/voice_loop.rs",
-          "line": 369,
-          "in_registry": false
+          "line": 384,
+          "in_registry": true
         },
         {
           "id": "pass:review_methodology_requests_once",

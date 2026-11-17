@@ -186,7 +186,16 @@ async fn run_one_reflection(
             Some((format!("({}) {}", ts, src), format!("({}) {}", run_spans::when(ts), src)))
         })
         .collect();
-    let handled_lines = recent_handled_outcomes();
+    let mut handled_lines = recent_handled_outcomes();
+    // CHAT TURNS are signals too (consciousness/chat_signal.rs): what the operator just asked in the meta / workspace / project chat.
+    let chat_unhandled = crate::consciousness::chat_signal::unhandled();
+    let chat_count_at_read = crate::consciousness::chat_signal::count();
+    let mut chat_scopes: Vec<String> = chat_unhandled.iter().map(|c| c.2.clone()).collect();
+    chat_scopes.sort();
+    chat_scopes.dedup();
+    let mut unhandled_lines = unhandled_lines;
+    unhandled_lines.extend(chat_unhandled.into_iter().map(|(k, t, _)| (k, t)));
+    handled_lines.extend(crate::consciousness::chat_signal::recent_handled(5));
     stats.candidates_consumed = (unhandled_lines.len() + handled_lines.len()) as u64;
 
     // IDLE SKIP (efficiency sweep Tier 2 #4 — assistant.rs is the native
@@ -399,6 +408,8 @@ async fn run_one_reflection(
     stats.successes += 1;
     let persisted = persist_reflection(store, &reflection, &stats.candidate_container_ids).await;
     if persisted.is_ok() {
+        // the chat signals this reflection was composed from are handled now (never before a reflection was persisted)
+        crate::consciousness::chat_signal::mark_handled(chat_count_at_read);
         // Structured CONSCIOUSNESS_RESPONSE record for the I-Loop too (typed
         // fields; every value real or absent). Loud but non-fatal.
         let emotion = crate::consciousness::store::get_current_emotional_state();
@@ -414,6 +425,7 @@ async fn run_one_reflection(
                 container_id: None,
                 findings: stats.candidate_container_ids.len(),
                 trace_id: crate::trace::current_trace().map(|t| t.trace_id.to_string()),
+                scopes: chat_scopes.clone(),
             },
         ) {
             tracing::warn!(error = %e, "I-Loop: CONSCIOUSNESS_RESPONSE record write failed");
