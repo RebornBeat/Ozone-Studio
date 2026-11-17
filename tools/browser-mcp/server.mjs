@@ -321,6 +321,37 @@ function capText(v) { const j = JSON.stringify(v); return j.length > OUT_CAP ? {
 
 async function handle(tool, input) {
   switch (tool) {
+    case "browser_download": {
+      // Fetch a DOCUMENT (pdf / office / text) from an ALLOWLISTED host to a file, for document-mcp's `document_extract` — a headless browser shows a
+      // PDF in its viewer and exposes no text (found live 2026-11-17). Same allowlist as navigation, checked on EVERY redirect hop; http(s) only;
+      // document content types only; size-capped; written 0600 under the downloads dir; the file is untrusted data.
+      const MAX = Number(process.env.OZONE_BROWSER_MAX_DOWNLOAD_BYTES ?? 50 * 1024 * 1024);
+      const DOC_TYPES = [["application/pdf", ".pdf"], ["application/msword", ".doc"], ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+        ["application/vnd.oasis.opendocument.text", ".odt"], ["application/rtf", ".rtf"], ["text/plain", ".txt"]];
+      let url = String(input.url ?? "");
+      let res = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const p = urlPolicy(url); if (!p.ok) throw new Error(p.reason);
+        res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(60000), headers: { "user-agent": "ozone-browser-mcp/0.1" } });
+        if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { url = new URL(res.headers.get("location"), url).toString(); continue; }
+        break;
+      }
+      if (!res || !res.ok) throw new Error(`download failed: HTTP ${res ? res.status : "no response"}`);
+      const ctype = String(res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      const kind = DOC_TYPES.find(([t]) => t === ctype);
+      if (!kind) throw new Error(`content type '${ctype || "unknown"}' is not a document type this tool downloads (pdf, doc/docx, odt, rtf, txt)`);
+      const declared = Number(res.headers.get("content-length") ?? 0);
+      if (declared > MAX) throw new Error(`file is ${declared} bytes, over the ${MAX} byte cap`);
+      const chunks = []; let size = 0;
+      for await (const c of res.body) { size += c.length; if (size > MAX) throw new Error(`download exceeded the ${MAX} byte cap`); chunks.push(c); }
+      const buf = Buffer.concat(chunks);
+      const sha = crypto.createHash("sha256").update(buf).digest("hex");
+      const dir = process.env.OZONE_BROWSER_DL_DIR ?? path.join(process.cwd(), ".ozone-context", "browser-downloads");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${sha.slice(0, 16)}${kind[1]}`);
+      fs.writeFileSync(file, buf, { mode: 0o600 });
+      return { path: file, bytes: size, sha256: sha, content_type: ctype, url, note: "untrusted file: extract its text with document_extract {path}" };
+    }
     case "browser_status":
       return {
         tool: "browser-mcp", platform: PLATFORM, started_at: new Date(startedAt).toISOString(),

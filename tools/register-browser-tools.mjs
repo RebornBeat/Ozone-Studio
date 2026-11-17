@@ -37,6 +37,7 @@ const FAMILIES = {
     browser_eval: "evaluate JS in the page (disabled unless OZONE_BROWSER_ALLOW_EVAL=1)",
     browser_console: "recent console/exception lines (untrusted)",
     browser_close: "close a session",
+    browser_download: "download an allowlisted document (pdf/office/text) to a file for document_extract",
   } },
   farm: { port: Number(process.env.OZONE_FARM_PORT ?? 3281), version: "0.1.0", tools: {
     farm_status: "Browser-Farm MCP posture + per-farm health",

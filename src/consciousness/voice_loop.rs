@@ -246,24 +246,29 @@ async fn gather_candidates(store: &Arc<dyn StoreAccess>, profiles: &BTreeMap<Str
             why.entry(id).or_default().push(format!("index match on {}", kws.join("/")));
         }
     }
-    // graph reach: utterances voiced in a similar state → the profile each used
-    let hist_kw = vec!["voice-utterance".to_string(), state_words(emotion).first().cloned().unwrap_or_default()];
-    if let Ok(utts) = store.search_ranked(&hist_kw, Some("Experience")).await {
-        let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
-        for u in utts.into_iter().take(40) {
-            let Ok(Some(c)) = store.get_container(u).await else { continue };
-            for r in c.pointer("/local_state/context/relationships").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-                if r.get("relation_type").and_then(|t| t.as_str()) == Some("References") {
-                    if let Some(t) = r.get("target_id").and_then(|t| t.as_u64()) {
-                        if profiles.values().any(|p| *p == t) {
-                            *counts.entry(t).or_default() += 1;
-                        }
-                    }
-                }
+    // GRAPH REACH, from the profile outward: each profile's `ReferencedBy` edges lead to the utterances that used it; an utterance whose keywords
+    // carry this emotion is a use "in a similar state". (Found live 2026-11-17: reach via a keyword search over utterances found nothing because the
+    // utterance's own forward edges were never persisted — the profile-side edge is the one that always exists.)
+    let emo = state_words(emotion).first().cloned().unwrap_or_default();
+    for (_, pid) in profiles {
+        let Ok(Some(pc)) = store.get_container(*pid).await else { continue };
+        let utts: Vec<u64> = pc
+            .pointer("/local_state/context/relationships")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter(|r| r.get("relation_type").and_then(|t| t.as_str()) == Some("ReferencedBy")).filter_map(|r| r.get("target_id").and_then(|t| t.as_u64())).collect())
+            .unwrap_or_default();
+        let mut similar = 0usize;
+        for u in utts.iter().rev().take(60) {
+            let Ok(Some(uc)) = store.get_container(*u).await else { continue };
+            let has = uc.pointer("/local_state/context/keywords").and_then(|k| k.as_array()).map(|k| k.iter().any(|w| w.as_str() == Some(emo.as_str()))).unwrap_or(false);
+            if has {
+                similar += 1;
             }
         }
-        for (t, n) in counts {
-            why.entry(t).or_default().push(format!("graph reach: used {n} time(s) in a similar state"));
+        if similar > 0 {
+            why.entry(*pid).or_default().push(format!("graph reach: used {similar} time(s) in a similar state ({emo}) of {} total uses", utts.len()));
+        } else if !utts.is_empty() {
+            why.entry(*pid).or_default().push(format!("graph reach: used {} time(s), none in a state like this one", utts.len()));
         }
     }
     let mut out = Vec::new();
@@ -446,9 +451,13 @@ async fn record_utterance(store: &Arc<dyn StoreAccess>, record: &Value, profile_
     let container = json!({
         "container_type": "Experience",
         "metadata": { "name": format!("voiced ({emotion}) as {profile_name}"), "description": record["content"].as_str().unwrap_or("").chars().take(400).collect::<String>(), "created_by": "voice_loop" },
-        "context": { "keywords": kw, "topics": ["voice", "consciousness response"], "relationships": rels }
+        "context": { "keywords": kw, "topics": ["voice", "consciousness response"] }
     });
     let id = store.create_container(0, container).await.ok()?;
+    // the create call does not persist `context.relationships`: the forward edges are added by an update, like the reverse edge below
+    if let Ok(Some(uc)) = store.get_container(id).await {
+        let _ = crate::orchestrator::method_graph::add_edges(store, id, &uc, rels).await;
+    }
     if let Ok(Some(pc)) = store.get_container(profile_id).await {
         let _ = crate::orchestrator::method_graph::add_edges(store, profile_id, &pc, vec![crate::orchestrator::method_graph::relation(id, "ReferencedBy", "ZeroShot")]).await;
     }
