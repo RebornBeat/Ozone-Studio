@@ -39,6 +39,19 @@ pub fn spans_from_result(result: &serde_json::Value) -> Vec<Span> {
     result.as_array().map(|a| a.iter().filter_map(|v| serde_json::from_value::<Span>(v.clone()).ok()).collect()).unwrap_or_default()
 }
 
+/// The audio pipeline's `Identify` OUTPUT in either shape the executor hands back — the output map itself `{success, action, result:[spans]}`, or that map under a
+/// `result` key. `Err` = the pipeline reported a failure (its own message); `Ok(vec![])` = it listened and heard no class.
+pub fn spans_from_pipeline_output(out: &serde_json::Value) -> Result<Vec<Span>, String> {
+    let root = match out.get("result") {
+        Some(r) if r.is_object() => r,
+        _ => out,
+    };
+    if root.get("success").and_then(|s| s.as_bool()) == Some(false) {
+        return Err(root.get("error").and_then(|e| e.as_str()).unwrap_or("identify failed").to_string());
+    }
+    Ok(spans_from_result(root.get("result").unwrap_or(&serde_json::Value::Null)))
+}
+
 fn clean_label(l: &str) -> String {
     l.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect::<String>().trim().to_string()
 }
@@ -105,6 +118,18 @@ pub async fn record_identification(store: &Arc<dyn StoreAccess>, spans: &[Span],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_executor_output_shapes_are_read_and_failures_surface() {
+        let spans = json!([{ "label": "Speech", "start_time": 0.0, "end_time": 2.0, "detector": "yamnet" }]);
+        let flat = json!({ "success": true, "action": "Identify", "result": spans });
+        let nested = json!({ "result": { "success": true, "action": "Identify", "result": spans } });
+        assert_eq!(spans_from_pipeline_output(&flat).unwrap().len(), 1);
+        assert_eq!(spans_from_pipeline_output(&nested).unwrap().len(), 1);
+        let failed = json!({ "success": false, "error": "the Ears are not configured" });
+        assert_eq!(spans_from_pipeline_output(&failed).unwrap_err(), "the Ears are not configured");
+        assert!(spans_from_pipeline_output(&json!({ "success": true, "result": [] })).unwrap().is_empty());
+    }
 
     #[test]
     fn spans_parse_from_the_audio_result_and_labels_are_cleaned() {

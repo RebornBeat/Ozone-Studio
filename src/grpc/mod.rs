@@ -6996,11 +6996,11 @@ async fn ears_identify(State(state): State<Arc<AppState>>, headers: axum::http::
         Ok(o) => o,
         Err(e) => return jx_err(format!("the audio pipeline failed: {e}")),
     };
-    let output = out.data.get("result").cloned().unwrap_or_else(|| serde_json::to_value(&out.data).unwrap_or(serde_json::Value::Null));
-    if output.get("success").and_then(|s| s.as_bool()) == Some(false) {
-        return Json(serde_json::json!({ "success": false, "error": output.get("error").cloned().unwrap_or(serde_json::json!("identify failed")) }));
-    }
-    let spans = crate::ears::spans_from_result(output.get("result").unwrap_or(&serde_json::Value::Null));
+    let output = serde_json::to_value(&out.data).unwrap_or(serde_json::Value::Null);
+    let spans = match crate::ears::spans_from_pipeline_output(&output) {
+        Ok(s) => s,
+        Err(e) => return Json(serde_json::json!({ "success": false, "error": e })),
+    };
     let store: Arc<dyn crate::orchestrator::StoreAccess> = Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() });
     let source = body.get("source").and_then(|v| v.as_str()).unwrap_or("ears:identify").to_string();
     let events = crate::ears::record_identification(&store, &spans, path, &source).await;

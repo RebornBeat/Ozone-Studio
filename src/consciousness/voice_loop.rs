@@ -570,16 +570,13 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
                 if std::fs::write(&wav, &bytes).is_ok() {
                     let path = wav.to_string_lossy().to_string();
                     match executor.execute(103, json!({ "action": { "type": "Identify", "audio_data": { "FilePath": path } } })).await {
-                        Ok(out) => {
-                            let r = out.get("result").cloned().unwrap_or(out.clone());
-                            if r.get("success").and_then(|s| s.as_bool()) == Some(false) {
-                                self_heard_note = Some(r.get("error").and_then(|e| e.as_str()).unwrap_or("identify failed").to_string());
-                            } else {
-                                let spans = crate::ears::spans_from_result(r.get("result").unwrap_or(&Value::Null));
+                        Ok(out) => match crate::ears::spans_from_pipeline_output(&out) {
+                            Ok(spans) => {
                                 self_heard = spans.iter().map(|s| s.label.clone()).collect();
                                 crate::ears::record_identification(store, &spans, &path, "self-hearing").await;
                             }
-                        }
+                            Err(e) => self_heard_note = Some(e),
+                        },
                         Err(e) => self_heard_note = Some(e),
                     }
                     // keep the 50 most recent self-heard renders; older ones are removed (the SoundEvents keep their metadata)
