@@ -349,6 +349,12 @@ async fn select_voice(
         .take(8)
         .map(|t| format!("- {} from {} (intensity {})", t["trigger_type"].as_str().unwrap_or("?"), t["source"].as_str().unwrap_or("?"), t["intensity"]))
         .collect();
+    // The LINGUISTIC Voice Identity (spec §45: tone/style/vocabulary — how it WORDS things; the same `GetVoice` the response renderer uses) is an input to
+    // the acoustic policy: guide §4 "self-model → Voice Policy → Voice Box". Absence is stated, never invented.
+    let linguistic = match executor.execute(46, json!({ "action": "GetVoice" })).await {
+        Ok(v) => v.get("voice").map(|x| x.to_string()).unwrap_or_else(|| "(the consciousness has no voice identity recorded yet)".to_string()),
+        Err(e) => format!("(unavailable: {e})"),
+    };
     let spoken: Vec<String> = recent_spoken(5)
         .iter()
         .map(|r| format!("- {} | source {} | emotion {} | profile {} | adjustments {}", r["at"], r["source"].as_str().unwrap_or("?"), r["emotion"]["primary"].as_str().unwrap_or("?"), r["profile"].as_str().unwrap_or("?"), r["adjustments"]))
@@ -361,6 +367,7 @@ async fn select_voice(
         "{now}\n\nThis is the consciousness choosing HOW IT SOUNDS — its voice — for one of its own responses. The voice is its expression, not a reading of text: choose the voice that fits what it is expressing and the state it is in.\n\n\
 THE RESPONSE IT IS ABOUT TO SPEAK (source: {source}):\n{content}\n\n\
 ITS EMOTIONAL STATE (from the consciousness store; a stability of 0.0 means the store never computed one):\n{emotion}\nTRIGGERS BEHIND IT:\n{triggers}\n\n\
+ITS LINGUISTIC VOICE IDENTITY (how it words things — tone, style; the way it sounds should be consistent with who it is):\n{linguistic}\n\n\
 RECENT EXPERIENCES:\n{experiences}\n\n\
 WHAT IT SOUNDED LIKE RECENTLY:\n{spoken}\n\n\
 VOICE PROFILES IN THE GRAPH (select by profile_id; each shows why the index/graph surfaced it):\n{menu}\n\n\
@@ -370,6 +377,7 @@ Return ONLY valid JSON: {{\"profile_id\": \"<id from the list>\", \"adjust\": {{
         source = record["source"].as_str().unwrap_or("?"),
         content = record["content"].as_str().unwrap_or(""),
         emotion = emotion,
+        linguistic = linguistic,
         triggers = if triggers.is_empty() { "(none recorded)".to_string() } else { triggers.join("\n") },
         experiences = { let e = recent_experiences(5); if e.is_empty() { "(none)".to_string() } else { e.join("\n") } },
         spoken = if spoken.is_empty() { "(nothing spoken yet)".to_string() } else { spoken.join("\n") },

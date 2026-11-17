@@ -1,0 +1,35 @@
+# Voice Box vs Whisper vs Piper vs the "standard" robotic voice — how each works, how they differ, how they combine (2026-11-17)
+
+## 1. What each one IS
+| | Direction | How it works | Takes as input | Controls you get | Sounds like |
+|---|---|---|---|---|---|
+| **Whisper** | sound → text (ASR) | encoder–decoder transformer trained on ~680 k hours; input is a log-mel spectrogram | audio | none over sound (it produces no sound) | n/a — it HEARS |
+| **"Standard" PC voice** (speech-dispatcher → **espeak-ng**) | text → sound | rule-based text→phoneme (dictionary + letter rules) → **formant synthesis** (Klatt-style source–filter): a buzz/noise source through resonators with a fixed target per phoneme and rule-based prosody | text | speed, pitch, voice variant | robotic: static phoneme targets, mechanical prosody, no learned naturalness |
+| **Piper** (VITS) | text → sound | espeak-ng phonemiser → one end-to-end neural model (text encoder + flow + GAN decoder) trained on hours of ONE speaker's recordings → waveform | phonemes (+ a speaker id) | length_scale (speed), noise_scale (prosody variation), noise_w (duration variation) — three scalars | natural, but always THAT speaker; pitch/formants/emotion not controllable |
+| **My formant floor** (`avb.rs`, today) | intent → sound | same family as espeak (source–filter) but with my own crude letter rules, 5 ms VOICE_STATE frames, profile parameters | text + Profile | f0, intonation, rate, tract, breathiness, roughness, brightness, intensity, whisper | robotic (worse front-end than espeak) — a floor, not the goal |
+| **The Voice Box (guide)** | **intent / state → sound** | Intent Interpreter → Source Generator → Physical/Acoustic Parameter Engine → Temporal Dynamics → Resonance/Filter → Nonlinear/Noise → **Neural Vocoder** → Spatial output → Parallel Voice Manager; the CONTROL representation VOICE_STATE(t) is kept apart from the ACOUSTIC one | the consciousness's expression + emotion + experience + identity policy | everything in §3 below | whatever the renderer under it can achieve — natural speech, whisper, laugh, song, or non-voice sound |
+
+## 2. Why the three off-the-shelf ones are NOT the Voice Box
+They are all **text-in** systems. The guide's Voice Box is "not a text-to-sound-to-say": its input is a state/intent, its representation is **trajectories over time**, and it generalises past speech (footsteps, glass, rain, music). Piper/espeak are black boxes at the control level: you cannot say "F0 rises 4 semitones over the last 300 ms, tract 6 % longer, breath noise up".
+
+## 3. What the Voice Box takes that the others do NOT (the control surface)
+VOICE_STATE(t), every parameter a function of time: **F0(t)** (contour, range, jitter) · **formants F1–F5(t) and bandwidths** (tract shape/length) · **glottal source** (open quotient, spectral tilt, pressed/breathy/creaky) · **amplitude/subglottal pressure(t)** · **voicing(t)** (voiced↔unvoiced mix) · **noise colour and level(t)** (frication, aspiration) · **nasality(t)** · **articulation timing / coarticulation / rhythm** · **expression** (emotion → all of the above) · **identity manifold** (anatomical baseline, allowed variation, identity strength, adaptation policy) · **source type** (human vocal, mechanical, impact, environmental, musical — i.e. pitch intervals/scales for song or tones) · **spatial position** · **N parallel instances**. Whisper takes audio only; espeak takes text + pitch/speed; Piper takes phonemes + 3 scalars.
+
+## 4. What the others have that the Voice Box LACKS today (what they are "built around")
+1. **A linguistic front-end**: text normalisation, pronunciation lexicon / grapheme-to-phoneme, stress and phrase-prosody prediction. The guide assumes an Intent Interpreter that yields a "phonetic/prosodic plan"; mine is a 40-line letter table. (Fix: use a real front-end TOOL — espeak-ng's phonemiser or a vendored CMUdict — under the Voice Box.)
+2. **Learned naturalness**: Piper's quality comes from hours of recorded speech. A from-scratch source–filter cannot match natural timbre by rules alone; the Voice Box needs a learned or analysis-derived component in its **Neural Vocoder** slot that accepts OUR trajectories (F0, spectral envelope, aperiodicity/energy) — e.g. a WORLD-style vocoder or a HiFi-GAN-class model — not a text-in TTS.
+3. **Ears for evaluation**: ASR/audio analysis to check intelligibility and similarity to intent (self-hearing). Present in the system (audio modality `Analyze`, Whisper) but not wired.
+
+## 5. How each of the other three works ON TOP OF / AROUND the Voice Box
+- **Whisper** = the ear: input semantic layer (mic speech → text) and the self-hearing check ("did what I rendered transcribe as what I intended?").
+- **espeak-ng (phonemiser) / CMUdict** = the linguistic front-end tool the Intent Interpreter calls to turn words into phonemes + stress; its formant synthesiser can also stay as the always-available floor renderer.
+- **Piper / VITS** = (a) a quality baseline and interim whole-utterance renderer (what runs today when configured), (b) a **teacher**: analyse its outputs (audio modality / WORLD analysis) to harvest per-phoneme F0/spectral/aperiodicity templates and coarticulation patterns for the Voice Box's own plan generator — natural timbre learned from real speech, control kept ours.
+All three plug in AROUND the AVB through its renderer/vocoder/front-end/ear slots — "the new thing is the architecture around them" (guide §5).
+
+## 6. Can the Voice Box work alone, fully, and better than all three?
+- **Alone**: yes — the floor engine already needs no binary and no root. To also be NATURAL alone it needs its own front-end data (vendored lexicon) and a bundled vocoder/template bank (assets shipped with the system, not a system install).
+- **Better**: on the dimensions the others cannot touch — controllability (F0(t), formants, source, tilt, nasality), expression tied to emotion, identity/policy, parallel voices, non-voice sound, self-hearing — it is simply a different kind of thing. On raw naturalness of plain read speech, Piper-class timbre is the benchmark; matching it needs the learned/analysis-derived vocoder component (4.2); with it, the Voice Box keeps its control advantages AND reaches that timbre.
+- **Customisable**: every item in §3, per utterance and over time; profiles are regions of that space, a consciousness can propose new ones, custom JSON profiles load from `<data_dir>/voice/profiles/`.
+
+## 7. Where the system is vs this (honest)
+Built: Profile region + graph (VoiceProfile containers), zero-shot selection (#23) with emotion/experience/history/linguistic Voice Identity as context, owned formant floor, optional Piper plug-in, spoken history. NOT built: the real Parameter Engine, a proper front-end, VOICE_STATE(t) Plan/Render split exposed and persisted, the Neural Vocoder slot, self-hearing, parallel/universal sources, spatial output. Ordered plan and the renderer decision: `evidence/live-surgery/VOICE_BOX_REQUIREMENTS_SWEEP_2026-11-17.md` §5.

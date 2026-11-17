@@ -323,3 +323,4 @@ New per-walk context state: `OrchestrationState.keywords_extracted` / `floor_use
 | voice history (`voice/spoken.jsonl`, utterance `Experience` containers → `VoiceProfile` edges) | candidate gathering (graph reach) + selection prompt | `search_ranked` + container edges | ✅ compiled · not yet live-observed |
 | `VoiceProfile` containers (keywords from parameters) | candidate gathering (index) | `search_ranked` | ✅ compiled · not yet live-observed |
 | chosen parameters | Voice Box `Speak` (`voice:"avb"`, `profile_params`) | pipeline 10 | ✅ built + tested directly; loop not yet live-observed |
+| linguistic Voice Identity (pipeline 46 `GetVoice`: tone/style/vocabulary) | `voice_profile_select` | direct pipeline call per selection | ✅ compiled · not yet live-observed |
