@@ -40,6 +40,27 @@ impl PromptOrchestrator {
                 continue;
             }
             let wanted = step.provider.clone().unwrap_or_default();
+            // A model that names a registered TOOL (`browser_open`, as the prompt's REGISTERED CAPABILITIES list shows them) means the provider
+            // that backs it: resolve it the way `tool_binding::find_provider` resolves a tool binding, and pin the tool. Found live 2026-11-16:
+            // such steps were demoted to ordinary model steps and the registered browser was reported as a MISSING capability.
+            let by_tool: Option<(String, String)> = if providers.keys().any(|k| k.eq_ignore_ascii_case(&wanted)) {
+                None
+            } else {
+                registry_entries
+                    .iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(&wanted))
+                    .map(|t| (crate::mcp_supervisor::provider_for_endpoint(&t.endpoint), t.name.clone()))
+            };
+            if let Some((pid, tool_name)) = by_tool {
+                if providers.contains_key(&pid) {
+                    step.provider = Some(pid);
+                    if step.tool.is_none() {
+                        step.tool = Some(tool_name);
+                    }
+                    step.pipeline_id = 0;
+                    continue;
+                }
+            }
             match providers.keys().find(|k| k.eq_ignore_ascii_case(&wanted)).cloned() {
                 Some(id) => {
                     // a pinned tool must belong to the provider, else it is chosen at call time
