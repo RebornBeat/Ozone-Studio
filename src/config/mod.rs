@@ -1140,6 +1140,12 @@ pub struct VoiceConfig {
     /// "auto" (neural when configured and the profile is not a whisper, else formant) | "neural" | "formant"
     #[serde(default = "default_voice_renderer")]
     pub renderer: String,
+    /// Which consciousness responses are spoken, by SOURCE: `i-loop-reflection`, `assistant-check-up` (and any later loop). Empty (default) = all of them.
+    #[serde(default)]
+    pub consciousness_sources: Vec<String>,
+    /// Speak the consciousness's responses that were triggered by a CHAT prompt (meta chat / project chat — records carrying chat `scopes`). Default true.
+    #[serde(default = "default_true_voice")]
+    pub speak_chat_replies: bool,
 
     /// Voice backend: "whisper_rs" (integrated), "whisper_cpp" (standalone), "api"
     pub backend: String,
@@ -1220,6 +1226,8 @@ impl VoiceConfig {
             env.push(("OZONE_VOICE_PIPER_MODEL".to_string(), m.clone()));
         }
         env.push(("OZONE_VOICE_RENDERER".to_string(), self.renderer.clone()));
+        env.push(("OZONE_VOICE_SOURCES".to_string(), self.consciousness_sources.join(",")));
+        env.push(("OZONE_VOICE_SPEAK_CHAT".to_string(), if self.speak_chat_replies { "1" } else { "0" }.to_string()));
         env
     }
 }
@@ -1241,6 +1249,8 @@ impl Default for VoiceConfig {
             piper_path: None,
             piper_model: None,
             renderer: default_voice_renderer(),
+            consciousness_sources: Vec::new(),
+            speak_chat_replies: true,
         }
     }
 }
@@ -1251,6 +1261,10 @@ fn default_consciousness_speech() -> String {
 
 fn default_consciousness_gap_secs() -> u64 {
     120
+}
+
+fn default_true_voice() -> bool {
+    true
 }
 
 fn default_voice_renderer() -> String {

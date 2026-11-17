@@ -1,0 +1,181 @@
+// Ozone-Studio Ears MCP — sound identification as a TOOL stacked on the audio/sound modality (operator 2026-11-17: "ears should be a tool/MCP, per device, with settings
+// per tool, a mic button / background mode like the camera YOLO, and trainable on top").
+//
+// The pattern is visual-mcp's and document-mcp's: the audio modality reports what the bytes decide (spectrogram, pitch …) and says that SOUND IDENTIFICATION is this tool's
+// surface; this tool runs a detector, the modality/host persists the result as graph entities (SoundEvent / SoundClass, src/ears.rs). Every call goes through the host's
+// metered, jurisdiction-gated /mcp/call. The command lines below are FIXED — nothing caller-supplied is ever executed.
+//
+// Tools (input is {input:{…}}):
+//   ears_status    {}                       → this device's settings, detector availability, microphone presence (honest probe)
+//   ears_detectors {}                       → detectors this device can run: the bootstrap YAMNet and any TRAINED detectors in <data>/ears/models/<id>/manifest.json
+//   ears_identify  {path, hop_s?, top_k?}   → time-localised sound classes in a LOCAL audio file (presence spans per class)
+//   ears_listen    {seconds?}               → record from this device's microphone (fixed arecord command), identify, delete the audio unless settings keep it.
+//                                             REFUSED unless settings.listen is "push" or "background" AND settings.consent_acknowledged is true (default: off).
+//
+// PER-DEVICE SETTINGS: <data_dir>/tool_settings/ears-mcp.json (the data dir is per device; the host's /mcp/tools/settings route edits it, the UI panel uses that route):
+//   { listen: "off"|"push"|"background", consent_acknowledged: false, device: "default", max_seconds: 10, window_s: 30, listen_s: 5,
+//     keep_audio: false, detector: "yamnet", record_to_graph: true }
+// "push"       = a person presses the microphone button in the UI (the UI calls ears_listen);   "background" = this server listens on its own every window_s seconds while the
+// setting stays on (like the image tool's camera mode) and reports detections to the host (/ears/record) so they become graph entities. Off by default. A human voice is
+// personal/biometric data: nothing is recorded without the operator's explicit consent flag, audio is deleted after identification unless keep_audio, nothing leaves the host.
+//
+// Env: OZONE_EARS_PORT (default 3283), OZONE_EARS_PYTHON / OZONE_EARS_SCRIPT / OZONE_EARS_MODEL / OZONE_EARS_CLASSES (the detector runtime; defaults: ~/ozone-models/ears/…),
+// OZONE_ZSEI_DATA_DIR (the per-device data dir), OZONE_HOST (default http://127.0.0.1:50051).
+
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import crypto from "node:crypto";
+import { guardOk, internalTokenValue } from "../shared/guard.mjs";
+
+const PORT = Number(process.env.OZONE_EARS_PORT ?? 3283);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zsei_data");
+const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
+const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
+const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen"];
+const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
+const MAX_BYTES = Number(process.env.OZONE_EARS_MAX_BYTES ?? 200 * 1024 * 1024);
+const startedAt = Date.now();
+
+const DEFAULTS = { listen: "off", consent_acknowledged: false, device: "default", max_seconds: 10, window_s: 30, listen_s: 5, keep_audio: false, detector: "yamnet", record_to_graph: true };
+
+function settings() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(DATA, "tool_settings", "ears-mcp.json"), "utf8"));
+    return { ...DEFAULTS, ...raw };
+  } catch { return { ...DEFAULTS }; }
+}
+
+function run(cmd, args, { timeout = 120000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+      if (err && err.code === "ENOENT") resolve({ ok: false, missing: true, error: `${cmd} not installed` });
+      else if (err) resolve({ ok: false, error: String(stderr || err.message).trim().slice(0, 400), stdout });
+      else resolve({ ok: true, stdout, stderr });
+    });
+  });
+}
+
+function checkAudioPath(p) {
+  const abs = path.resolve(String(p ?? ""));
+  if (!p || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing local audio file");
+  const ext = path.extname(abs).slice(1).toLowerCase();
+  if (!AUDIO_EXT.has(ext)) throw new Error(`'.${ext}' is not an audio type this tool reads (${[...AUDIO_EXT].join(", ")})`);
+  if (fs.statSync(abs).size > MAX_BYTES) throw new Error("audio file is over the size cap");
+  return abs;
+}
+
+async function micProbe() {
+  const r = await run("arecord", ["-l"], { timeout: 8000 });
+  if (r.missing) return { present: false, reason: "arecord (alsa-utils) is not installed" };
+  const cards = String(r.stdout ?? "").split("\n").filter((l) => /^card \d+:/.test(l));
+  return cards.length ? { present: true, devices: cards.map((c) => c.trim()) } : { present: false, reason: "no capture device listed by `arecord -l`" };
+}
+
+function trainedDetectors() {
+  const dir = path.join(DATA, "ears", "models");
+  try {
+    return fs.readdirSync(dir).map((id) => {
+      try { return { id, ...JSON.parse(fs.readFileSync(path.join(dir, id, "manifest.json"), "utf8")) }; } catch { return null; }
+    }).filter(Boolean);
+  } catch { return []; }
+}
+
+async function identify(file, { hop_s, top_k } = {}) {
+  const args = [SCRIPT, file];
+  if (hop_s) args.push("--hop", String(Number(hop_s)));
+  if (top_k) args.push("--top", String(Number(top_k)));
+  const r = await run(PY, args, { timeout: 300000 });
+  if (r.missing) return { success: false, error: `the detector runtime is not installed (${PY})` };
+  const line = String(r.stdout ?? "").split("\n").reverse().find((l) => l.trim().startsWith("{"));
+  if (!line) return { success: false, error: `the detector printed no result: ${String(r.error ?? "").slice(0, 300)}` };
+  let v; try { v = JSON.parse(line); } catch { return { success: false, error: "unreadable detector output" }; }
+  if (!v.success) return { success: false, error: v.error ?? "the detector failed" };
+  return { success: true, output: { detector: v.detector, windows: v.windows, events: v.events } };
+}
+
+async function postHost(route, body) {
+  const tok = internalTokenValue();
+  if (!tok) return { ok: false, error: "no internal token available" };
+  try {
+    const res = await fetch(`${HOST}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+    return { ok: res.ok, body: await res.json().catch(() => ({})) };
+  } catch (e) { return { ok: false, error: String(e) }; }
+}
+
+async function listen(seconds, source) {
+  const s = settings();
+  if (!["push", "background"].includes(s.listen)) return { success: false, error: "listening is OFF for this device (tool setting `listen` = off) — enable push-to-talk or background in the tool's settings" };
+  if (s.consent_acknowledged !== true) return { success: false, error: "listening needs the operator's explicit consent: set `consent_acknowledged` in this tool's settings (a voice is personal data)" };
+  const mic = await micProbe();
+  if (!mic.present) return { success: false, error: `no microphone available: ${mic.reason}` };
+  const dev = String(s.device ?? "default");
+  if (!/^[A-Za-z0-9:_,.\-]+$/.test(dev)) return { success: false, error: "settings.device has characters that are not allowed" };
+  const secs = Math.max(1, Math.min(Number(seconds ?? s.listen_s ?? 5), Number(s.max_seconds ?? 10)));
+  const dir = path.join(DATA, "ears", "listen");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${Date.now()}-${crypto.randomBytes(3).toString("hex")}.wav`);
+  const rec = await run("arecord", ["-q", "-D", dev, "-f", "S16_LE", "-r", "16000", "-c", "1", "-d", String(secs), file], { timeout: (secs + 10) * 1000 });
+  if (!rec.ok) return { success: false, error: `recording failed: ${rec.error}` };
+  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  const id = await identify(file);
+  if (s.record_to_graph !== false && id.success) {
+    await postHost("/ears/record", { path: file, spans: (id.output.events ?? []).map((e) => ({ label: e.label, start_time: e.start_s, end_time: e.end_s, detector: id.output.detector })), source: `ears-mcp:${source}` });
+  }
+  if (!s.keep_audio) { try { fs.unlinkSync(file); } catch { /* ignore */ } }
+  if (!id.success) return id;
+  return { success: true, output: { seconds: secs, source, kept_audio: s.keep_audio ? file : null, detector: id.output.detector, events: id.output.events } };
+}
+
+// BACKGROUND MODE: while settings.listen === "background" (and consent is acknowledged) listen every window_s seconds. Settings are re-read every tick, so switching it
+// off (or withdrawing consent) stops it within a few seconds. Never overlaps itself.
+let bgBusy = false;
+let lastBg = 0;
+setInterval(async () => {
+  const s = settings();
+  if (bgBusy || s.listen !== "background" || s.consent_acknowledged !== true) return;
+  if (Date.now() - lastBg < Math.max(5, Number(s.window_s ?? 30)) * 1000) return;
+  bgBusy = true;
+  lastBg = Date.now();
+  try { await listen(s.listen_s, "background"); } catch { /* a failed cycle is retried next window */ } finally { bgBusy = false; }
+}, 3000).unref();
+
+async function handle(tool, input) {
+  switch (tool) {
+    case "ears_status": {
+      const s = settings();
+      return { success: true, output: { tool: "ears-mcp", started_at: new Date(startedAt).toISOString(), settings: s, detector_runtime: { python: PY, present: fs.existsSync(PY), script: SCRIPT, script_present: fs.existsSync(SCRIPT) }, microphone: await micProbe(), listening_now: s.listen === "background" && s.consent_acknowledged === true } };
+    }
+    case "ears_detectors":
+      return { success: true, output: { bootstrap: [{ id: "yamnet", classes: 521, source: "Google YAMNet (Apache-2.0), run as a tool" }], trained: trainedDetectors() } };
+    case "ears_identify":
+      return identify(checkAudioPath(input.path), { hop_s: input.hop_s, top_k: input.top_k });
+    case "ears_listen":
+      return listen(input.seconds, "push");
+    default:
+      return { success: false, error: `unknown ears tool '${tool}' (${TOOLS.join(", ")})` };
+  }
+}
+
+function reply(res, code, body) { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); }
+
+const server = createServer((req, res) => {
+  if (!guardOk(req, res)) return; // loopback guard (tools/shared/guard.mjs)
+  if (req.method === "GET" && (req.url ?? "").startsWith("/status")) { handle("ears_status", {}).then((o) => reply(res, 200, o)); return; }
+  if (req.method !== "POST" || !(req.url ?? "").startsWith("/call")) { reply(res, 404, { error: "POST /call or GET /status" }); return; }
+  const chunks = []; let size = 0;
+  req.on("data", (c) => { size += c.length; if (size > 4 * 1024 * 1024) { if (!res.headersSent) reply(res, 413, { success: false, error: "body too large" }); req.destroy(); return; } chunks.push(c); });
+  req.on("end", async () => {
+    let tool = "", input = {};
+    try { const b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); tool = String(b?.tool ?? ""); input = b?.input ?? {}; } catch { reply(res, 400, { success: false, error: "invalid JSON body" }); return; }
+    try { reply(res, 200, await handle(tool, input)); } catch (e) { reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) }); }
+  });
+});
+
+server.on("error", (err) => { if (err.code === "EADDRINUSE") { console.error(`[ears-mcp] :${PORT} in use — skipping`); return; } console.error("[ears-mcp] server error:", err); });
+server.listen(PORT, "127.0.0.1", () => { console.error(`[ears-mcp] /call on 127.0.0.1:${PORT} — ${TOOLS.join(", ")} (listen: ${settings().listen})`); });

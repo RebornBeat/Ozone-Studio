@@ -6123,6 +6123,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/pairing/approve", post(approve_pairing))
         .route("/devices", get(list_devices))
         .route("/ears/identify", post(ears_identify))
+        .route("/ears/record", post(ears_record))
+        .route("/mcp/tools/settings", get(mcp_tool_settings_get).post(mcp_tool_settings_set))
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
@@ -6961,6 +6963,72 @@ async fn device_key_operator_ok(state: &Arc<AppState>, headers: &axum::http::Hea
 // ============================================================================
 // OZONE VAULT routes (src/vault.rs). Operator session only (the host's internal token is NOT enough, except /vault/redeem which is internal-only).
 // ============================================================================
+
+/// POST /ears/record {path, spans:[{label,start_time,end_time,detector}], source} — the Ears tool (ears-mcp, background/push listening) reports what it heard; recorded as
+/// SoundEvent / SoundClass entities. Internal token (the tool) or operator session.
+async fn ears_record(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session or the host's internal token only");
+    }
+    let path = body.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let source = body.get("source").and_then(|v| v.as_str()).unwrap_or("ears").to_string();
+    let spans: Vec<crate::ears::Span> = body.get("spans").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
+    let store: Arc<dyn crate::orchestrator::StoreAccess> = {
+        let runtime = state.runtime.read().await;
+        Arc::new(crate::orchestrator::ZseiStoreAdapter { zsei: runtime.zsei.clone() })
+    };
+    let events = crate::ears::record_identification(&store, &spans, &path, &source).await;
+    Json(serde_json::json!({ "success": true, "event_containers": events }))
+}
+
+fn tool_settings_path(name: &str) -> Option<std::path::PathBuf> {
+    let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ok {
+        return None;
+    }
+    let base = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    Some(std::path::PathBuf::from(base).join("tool_settings").join(format!("{name}.json")))
+}
+
+#[derive(serde::Deserialize)]
+struct ToolSettingsQuery {
+    name: String,
+}
+
+/// GET /mcp/tools/settings?name=<tool> — this DEVICE's settings for a tool/MCP (per-device: the file lives in this host's data dir). Operator session only.
+async fn mcp_tool_settings_get(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, axum::extract::Query(q): axum::extract::Query<ToolSettingsQuery>) -> Json<serde_json::Value> {
+    if !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session only");
+    }
+    let Some(p) = tool_settings_path(&q.name) else { return jx_err("tool name must be 1..64 letters, digits, '-' or '_'") };
+    let settings = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    Json(serde_json::json!({ "success": true, "name": q.name, "settings": settings, "device_scoped": true }))
+}
+
+/// POST /mcp/tools/settings {name, settings:{…}} — save this device's settings for a tool (a JSON object ≤ 16 KB; the tool validates its own keys). Operator session only:
+/// consent flags such as the Ears' `consent_acknowledged` are an OPERATOR action and can never be set by a tool or a pipeline.
+async fn mcp_tool_settings_set(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session only (consent and device settings are an operator action)");
+    }
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let Some(p) = tool_settings_path(name) else { return jx_err("tool name must be 1..64 letters, digits, '-' or '_'") };
+    let Some(settings) = body.get("settings").filter(|v| v.is_object()) else { return jx_err("`settings` must be a JSON object") };
+    let text = serde_json::to_string_pretty(settings).unwrap_or_default();
+    if text.len() > 16 * 1024 {
+        return jx_err("settings are over the 16 KB limit");
+    }
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match std::fs::write(&p, text) {
+        Ok(()) => {
+            tracing::info!(tool = %name, "tool settings saved for this device (operator)");
+            Json(serde_json::json!({ "success": true, "name": name }))
+        }
+        Err(e) => jx_err(format!("could not save: {e}")),
+    }
+}
 
 /// POST /ears/identify {path, hop_s?, top_k?} — run the audio modality's `Identify` (sound-event detection) on a LOCAL file and record every detection as SoundEvent /
 /// SoundClass graph entities (the natural-learning store). Operator session or internal token. The path must be an existing local file.

@@ -153,6 +153,8 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         3281 => Some(facts("browser-farm-mcp", "server.mjs", "OZONE_FARM_PORT")),
         // document-mcp (2026-11-02): PDF/Office text extraction tool the text modality calls onto.
         3282 => Some(facts("document-mcp", "server.mjs", "OZONE_DOCUMENT_PORT")),
+        // ears-mcp (2026-11-17): sound identification as a TOOL stacked on the audio modality (per-device settings, consent-gated listening, optional background mode).
+        3283 => Some(facts("ears-mcp", "server.mjs", "OZONE_EARS_PORT")),
         _ => None,
     }
 }

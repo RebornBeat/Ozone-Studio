@@ -1072,7 +1072,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         }
 
         AudioAction::Identify { audio_data, hop_s, top_k } => {
-            let spans = identify_sounds(&audio_data, hop_s, top_k).await?;
+            let (spans, via) = identify_sounds(&audio_data, hop_s, top_k).await?;
+            notes.push(format!("identify ran via {via}"));
             ("Identify", AudioResult::Sounds(spans))
         }
     };
@@ -2808,7 +2809,59 @@ async fn detect_events(
 
 /// THE EARS: run the bootstrap sound-event detector over a LOCAL audio file and return presence spans per class. The detector is a tool in a user-space venv
 /// (`OZONE_EARS_PYTHON`, `OZONE_EARS_SCRIPT`); when it is not configured the error says so — nothing is guessed.
-async fn identify_sounds(audio_data: &AudioData, hop_s: Option<f32>, top_k: Option<u32>) -> Result<Vec<SoundSpan>, String> {
+async fn identify_sounds(audio_data: &AudioData, hop_s: Option<f32>, top_k: Option<u32>) -> Result<(Vec<SoundSpan>, &'static str), String> {
+    // THE TOOL FIRST (operator 2026-11-17: the Ears are a tool/MCP stacked on this modality, like document-mcp for text and visual-mcp for images): the metered, gated
+    // host /mcp/call → ears-mcp `ears_identify`. When the tool is not registered/running the DIRECT detector path below is used and the result SAYS so (`via`), never silently.
+    let AudioData::FilePath(path) = audio_data else {
+        return Err("Identify reads a local audio file (AudioData::FilePath)".to_string());
+    };
+    match identify_via_mcp(path, hop_s, top_k).await {
+        Ok(spans) => Ok((spans, "ears-mcp")),
+        Err(mcp_err) => match identify_sounds_direct(audio_data, hop_s, top_k).await {
+            Ok(spans) => Ok((spans, "the direct detector path (ears-mcp unavailable)")),
+            Err(direct_err) => Err(format!("ears-mcp: {mcp_err}; direct path: {direct_err}")),
+        },
+    }
+}
+
+/// `ears_identify` through the host's metered `/mcp/call` (internal token, the same pattern the text modality uses for document_extract).
+async fn identify_via_mcp(path: &str, hop_s: Option<f32>, top_k: Option<u32>) -> Result<Vec<SoundSpan>, String> {
+    let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let mut req = reqwest::Client::new().post(format!("{host}/mcp/call"));
+    if let Ok(tok) = env::var("OZONE_INTERNAL_TOKEN") {
+        if !tok.is_empty() {
+            req = req.header("x-oz-internal", tok);
+        }
+    }
+    let mut input = serde_json::json!({ "path": path });
+    if let Some(h) = hop_s {
+        input["hop_s"] = serde_json::json!(h);
+    }
+    if let Some(k) = top_k {
+        input["top_k"] = serde_json::json!(k);
+    }
+    let resp = req
+        .json(&serde_json::json!({ "tool": "ears_identify", "agent": "pipeline:audio", "input": input, "context": { "source": "audio-modality" }, "session_token": "" }))
+        .timeout(std::time::Duration::from_secs(330))
+        .send()
+        .await
+        .map_err(|e| format!("host unreachable: {e}"))?;
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("bad reply: {e}"))?;
+    if body.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        return Err(body.get("error").and_then(|e| e.as_str()).unwrap_or("ears_identify failed (is ears-mcp registered and running?)").to_string());
+    }
+    // the tool's own envelope: {success, output:{events:[…]}} possibly nested under the host's `output`
+    let out = body.get("output").map(|o| o.get("output").unwrap_or(o)).ok_or("no output")?;
+    if out.get("success").and_then(|s| s.as_bool()) == Some(false) {
+        return Err(out.get("error").and_then(|e| e.as_str()).unwrap_or("ears_identify failed").to_string());
+    }
+    let det = out.get("detector").and_then(|d| d.as_str()).unwrap_or("detector").to_string();
+    Ok(out.get("events").and_then(|e| e.as_array()).map(|a| {
+        a.iter().filter_map(|e| Some(SoundSpan { label: e.get("label")?.as_str()?.to_string(), start_time: e.get("start_s")?.as_f64()? as f32, end_time: e.get("end_s")?.as_f64()? as f32, detector: det.clone() })).collect()
+    }).unwrap_or_default())
+}
+
+async fn identify_sounds_direct(audio_data: &AudioData, hop_s: Option<f32>, top_k: Option<u32>) -> Result<Vec<SoundSpan>, String> {
     let AudioData::FilePath(path) = audio_data else {
         return Err("Identify reads a local audio file (AudioData::FilePath)".to_string());
     };

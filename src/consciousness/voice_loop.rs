@@ -505,6 +505,26 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
     for (_, old) in pending.iter().rev().skip(1) {
         append_spoken(&json!({ "at": now_secs(), "outcome": "superseded", "source": old["source"], "record_at": old["at"], "reason": "a newer consciousness response arrived before the minimum gap elapsed" }));
     }
+    // SOURCE SELECTION ([voice] consciousness_sources / speak_chat_replies): which responses are spoken. A response that is not selected is recorded as such, never silently dropped.
+    {
+        let allowed: Vec<String> = std::env::var("OZONE_VOICE_SOURCES").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let src = record["source"].as_str().unwrap_or("");
+        let chat_triggered = record["scopes"].as_array().map(|a| !a.is_empty()).unwrap_or(false);
+        let speak_chat = std::env::var("OZONE_VOICE_SPEAK_CHAT").map(|v| v != "0").unwrap_or(true);
+        let why = if !allowed.is_empty() && !allowed.iter().any(|a| a == src) {
+            Some(format!("source '{src}' is not in [voice] consciousness_sources"))
+        } else if chat_triggered && !speak_chat {
+            Some("chat-triggered replies are switched off ([voice] speak_chat_replies = false)".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = why {
+            append_spoken(&json!({ "at": now_secs(), "outcome": "not-selected", "source": record["source"], "record_at": record["at"], "scopes": record["scopes"], "reason": reason }));
+            cur.lines = handled_to;
+            write_cursor(&cur);
+            return false;
+        }
+    }
     let profiles = ensure_profiles(executor, store).await;
     if profiles.is_empty() {
         tracing::warn!("voice loop: no voice profiles in the graph — nothing can be chosen (the response stays unhandled)");

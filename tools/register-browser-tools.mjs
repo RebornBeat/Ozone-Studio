@@ -63,6 +63,12 @@ const FAMILIES = {
     document_images: "list embedded images in a PDF (pdfimages) for image-modality hand-off",
     document_formats: "which document backends are installed on this host (honest capability probe)",
   } },
+  ears: { port: Number(process.env.OZONE_EARS_PORT ?? 3283), version: "0.1.0", tools: {
+    ears_status: "this device's ears settings, detector availability and microphone presence (honest probe)",
+    ears_detectors: "sound detectors this device can run: bootstrap YAMNet + any trained detectors",
+    ears_identify: "identify sound classes (time-localised) in a LOCAL audio file — 'YOLO for sound'",
+    ears_listen: "record from this device's microphone and identify (refused unless the device setting is on AND consent is acknowledged)",
+  } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",
     clock_generate: "3D analog clock via headless Blender -> GLB + STL + PNG render {time:'HH:MM', radius_m?, output_dir?}",
