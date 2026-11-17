@@ -4457,6 +4457,7 @@ mod tests {
             chunk_graph_ids: Vec::new(),
             cross_modal_linked: std::collections::HashSet::new(),
             closure_attempted: std::collections::HashSet::new(),
+            provider_session: std::collections::HashMap::new(),
             walk_expansion: Vec::new(),
             keywords_extracted: 0,
             floor_used: false,
