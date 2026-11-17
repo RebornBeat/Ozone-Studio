@@ -296,6 +296,12 @@ impl PromptOrchestrator {
         state.attached_file_contents = cp.attached_file_contents.clone();
         state.tokens_used_so_far = cp.tokens_used_so_far;
         for st in &cp.completed_steps {
+            // a provider step's handles (browser `session`) are rebuilt so a resumed run can continue with them
+            if let (Some(pv), Some(h)) = (st.output.get("provider").and_then(|p| p.as_str()), st.output.get("provider_state").and_then(|h| h.as_object())) {
+                if !h.is_empty() {
+                    state.provider_session.entry(pv.to_string()).or_default().extend(h.clone());
+                }
+            }
             let text = self.extract_output_text(&st.output);
             state
                 .step_outputs

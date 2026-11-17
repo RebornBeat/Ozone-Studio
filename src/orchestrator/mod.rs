@@ -1320,6 +1320,9 @@ pub(crate) struct OrchestrationState {
     /// Capability gaps already JUDGED by the in-walk closure step this walk (lower-cased names) — each gap is judged once, which also
     /// guarantees the closure/re-plan loop terminates.
     pub closure_attempted: std::collections::HashSet<String>,
+    /// HANDLES a provider step returned that later steps of the SAME provider need (`session` from browser_open → browser_snapshot/click/close).
+    /// Carried into those steps' arguments when they do not set them; rebuilt from the completed steps' outputs on resume.
+    pub provider_session: std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
     /// AMT branches a step's alignment review discovered WHILE the task is open, not yet expanded into steps (`walk_expansion.rs`): one JSON
     /// object each `{branch, node_id, step, closed?, methodology_ids?}`. Persisted in the run checkpoint, so a pause never loses a discovered branch.
     pub walk_expansion: Vec<serde_json::Value>,
@@ -2072,6 +2075,7 @@ impl PromptOrchestrator {
             chunk_graph_ids: Vec::new(),
             cross_modal_linked: std::collections::HashSet::new(),
             closure_attempted: std::collections::HashSet::new(),
+            provider_session: std::collections::HashMap::new(),
             walk_expansion: Vec::new(),
             keywords_extracted: 0,
             floor_used: false,

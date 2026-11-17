@@ -3481,11 +3481,25 @@ Return JSON:
             .provider
             .clone()
             .ok_or_else(|| format!("provider step {} names no provider", step.step_index))?;
+        // PROVIDER HANDLES (found live 2026-11-17: browser_open succeeded, browser_snapshot then failed "unknown session ''" because nothing carried the
+        // session id forward): a handle an earlier step of this provider returned is merged into this step's arguments unless the step sets it itself.
+        let args_eff = {
+            let carried = state.provider_session.get(&provider).cloned().unwrap_or_default();
+            if carried.is_empty() {
+                step.args.clone()
+            } else {
+                let mut o = step.args.as_object().cloned().unwrap_or_default();
+                for (k, v) in carried {
+                    o.entry(k).or_insert(v);
+                }
+                serde_json::Value::Object(o)
+            }
+        };
         let mut attempt = super::tool_routing::call_provider_for_step(
             &step.description,
             &provider,
             step.tool.as_deref(),
-            &step.args,
+            &args_eff,
             &step.rule_refs,
             step.step_index,
             state.task_id,
@@ -3517,7 +3531,7 @@ Return JSON:
                     if let Some(tool) = picked {
                         tracing::info!(step = step.step_index, provider = %provider, tool = %tool, "provider tool chosen by the model (word overlap matched nothing)");
                         attempt = super::tool_routing::call_provider_for_step(
-                            &step.description, &provider, Some(&tool), &step.args, &step.rule_refs, step.step_index, state.task_id,
+                            &step.description, &provider, Some(&tool), &args_eff, &step.rule_refs, step.step_index, state.task_id,
                         )
                         .await;
                     }
@@ -3545,12 +3559,31 @@ Return JSON:
             }
             return Err(format!("provider step {} ({}) failed: {}", step.step_index, provider, why));
         }
+        // remember the handles this step returned (and forget one a close/end step returned as closed)
+        let mut handles = serde_json::Map::new();
+        for o in outcomes.iter().filter(|o| o.success) {
+            if let Some(out) = o.output.as_ref().and_then(|v| v.get("output").or(Some(v))) {
+                for k in ["session", "session_id", "handle"] {
+                    if let Some(val) = out.get(k).and_then(|x| x.as_str()) {
+                        handles.insert(k.to_string(), serde_json::Value::String(val.to_string()));
+                    }
+                }
+                if out.get("closed").is_some() {
+                    state.provider_session.remove(&provider);
+                    handles.clear();
+                }
+            }
+        }
+        if !handles.is_empty() {
+            state.provider_session.entry(provider.clone()).or_default().extend(handles.clone());
+        }
         Ok(serde_json::json!({
             "response": outcomes.iter().map(|o| o.text.clone()).collect::<Vec<_>>().join("\n"),
             "success": true,
             "provider": provider,
             "tools": outcomes.iter().map(|o| o.tool.clone()).collect::<Vec<_>>(),
             "rule_refs": step.rule_refs,
+            "provider_state": serde_json::Value::Object(handles),
         }))
     }
 
