@@ -182,6 +182,65 @@ class T(unittest.TestCase):
         # the assertion is a sanity floor, not a claim of accuracy
         self.assertGreaterEqual(hit, 4, f"PySceneDetect cuts {theirs} vs mine {mine}")
 
+    def test_text_flesch_discourse_definition_and_citations_on_known_sentences(self):
+        import text
+        p = tempfile.mktemp(suffix=".txt")
+        open(p, "w").write("The cat sat on the mat.")
+        r = text.extract(p); valid(r); d = r["nodes"][0]["properties"]
+        self.assertAlmostEqual(d["flesch_reading_ease"], 206.835 - 1.015 * 6 - 84.6 * 1, 2)      # 6 words, 6 syllables, 1 sentence = 116.145
+        self.assertAlmostEqual(d["flesch_kincaid_grade"], 0.39 * 6 + 11.8 * 1 - 15.59, 2)
+        open(p, "w").write("It rained all day. However, we went out. Therefore, we got wet. A noun is a word that names something, as argued by (Smith et al., 2019) and in [3].")
+        r = text.extract(p); valid(r)
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        rel = [(e["edge_type"], name[e["from_node"]][:12], name[e["to_node"]][:12]) for e in r["edges"] if e["edge_type"] in ("Contrasts", "Causes")]
+        self.assertEqual(rel, [("Contrasts", "However, we ", "It rained al"), ("Causes", "Therefore, w", "However, we ")], rel)
+        self.assertEqual(types(r)["Definition"], 1); self.assertEqual(types(r)["Citation"], 2)
+
+    @unittest.skipUnless(os.path.exists(f"{REAL}/alice.txt"), "real Gutenberg text not downloaded")
+    def test_real_alice_in_wonderland_has_its_twelve_chapters_and_alice_is_the_top_entity(self):
+        import re, text
+        r = text.extract(f"{REAL}/alice.txt"); valid(r)
+        truth = len(re.findall(r"^CHAPTER [IVX]+\.", open(f"{REAL}/alice.txt", encoding="utf8").read(), re.M))
+        chapters = [n for n in r["nodes"] if n["node_type"] == "Section" and n["name"].upper().startswith("CHAPTER")]
+        self.assertEqual(len(chapters), truth, (truth, [c["name"] for c in chapters][:14]))
+        ent = sorted((n for n in r["nodes"] if n["node_type"] == "Entity"), key=lambda n: -n["properties"]["mentions"])
+        self.assertEqual(ent[0]["name"], "Alice", [(e["name"], e["properties"]["mentions"]) for e in ent[:5]])
+        self.assertGreater(ent[0]["properties"]["mentions"], 100)
+        fre = r["nodes"][0]["properties"]["flesch_reading_ease"]; self.assertTrue(60 < fre < 100, fre)   # a children's book reads easy
+
+    def test_code_complexity_calls_tests_and_dead_candidates(self):
+        import codegraph
+        d = tempfile.mkdtemp(); src = os.path.join(d, "m.py")
+        open(src, "w").write("def helper(x):\n    return x + 1\n\ndef f(a, b):\n    if a and b:\n        return helper(a)\n    elif a:\n        return 2\n    for i in range(3):\n        pass\n    return 0\n\ndef never_called():\n    return 1\n\ndef test_f():\n    assert f(1, 2) == 2\n")
+        r = codegraph.extract(d); valid(r)
+        fn = {n["name"]: n["properties"] for n in r["nodes"] if n["node_type"] == "Function"}
+        self.assertEqual(fn["f"]["cyclomatic_complexity"], 5, "1 + if + and + elif + for")
+        self.assertEqual(fn["helper"]["cyclomatic_complexity"], 1)
+        self.assertTrue(fn["never_called"].get("dead_candidate")); self.assertFalse(fn["helper"].get("dead_candidate")); self.assertFalse(fn["test_f"].get("dead_candidate"))
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        self.assertIn(("f", "helper"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Calls"])
+        self.assertIn(("test_f", "f"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Tests"])
+
+    def test_code_on_this_repos_own_extractors_finds_real_structure(self):
+        import codegraph
+        r = codegraph.extract(os.path.join(HERE, "..", "extractors")); valid(r)
+        fn = {n["name"] for n in r["nodes"] if n["node_type"] == "Function"}
+        self.assertTrue({"extract", "orfs", "syll", "readability"} <= fn)
+        self.assertGreater(types(r)["Module"], 10)
+
+    def test_math_equations_derivatives_and_theorem_dependencies(self):
+        import mathdoc
+        p = tempfile.mktemp(suffix=".math")
+        open(p, "w").write("x**2 - 1 = 0\nsin(x)**2 + cos(x)**2\ndiff: x**3 wrt x\nDefinition 1: a prime is an integer greater than 1 with no divisors other than 1 and itself\nTheorem 2: there are infinitely many primes, by Definition 1\n")
+        r = mathdoc.extract(p); valid(r)
+        eq = {n["name"]: n["properties"] for n in r["nodes"] if n["node_type"] == "Equation"}
+        self.assertEqual(sorted(eq["x**2 - 1 = 0"]["solutions"]), ["-1", "1"])
+        self.assertEqual(eq["sin(x)**2 + cos(x)**2"]["simplified"], "1")
+        self.assertIn("3*x**2", [v["simplified"] for v in eq.values()])
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        self.assertIn(("Theorem 2", "Definition 1"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Requires"])
+        self.assertGreater(etypes(r)["RelatesTo"], 0, "equations sharing the symbol x are related")
+
     # ---- real datasets assembled by the real-data fork (~/ozone-data/real, manifest.tsv): independent ground truth ----
     RD = os.path.expanduser("~/ozone-data/real")
 
