@@ -17,7 +17,12 @@ def study_sketch(sk):
         k = "geometric" if c.Type in GEOMETRIC else "dimensional" if c.Type in DIMENSIONAL else "other"
         kinds[k] += 1
     solve = sk.solve()
-    return {"name": sk.Name, "geometry": sk.GeometryCount, "constraints": kinds, "fully_constrained": bool(getattr(sk, "FullyConstrained", False)),
+    free = None
+    try:                                              # REAL-DATA ADDITION: how much of an under-constrained sketch is still free (FreeCAD: geometry points whose parameters no constraint determines)
+        free = len(sk.getGeometryWithDependentParameters())
+    except Exception:
+        pass
+    return {"free_geometry_points": free, "name": sk.Name, "geometry": sk.GeometryCount, "constraints": kinds, "fully_constrained": bool(getattr(sk, "FullyConstrained", False)),
             "solver_status": solve, "conflicting": list(getattr(sk, "ConflictingConstraints", []) or []), "redundant": list(getattr(sk, "RedundantConstraints", []) or [])}
 
 def study_shape(name, shape):
@@ -25,9 +30,11 @@ def study_shape(name, shape):
     for f in shape.Faces:
         t = type(f.Surface).__name__
         types["planar" if t == "Plane" else "cylindrical" if t == "Cylinder" else "other"] += 1
+    # REAL-DATA ADDITION (608ZZ ball bearing, FreeCAD library, 2026-11-18): holes and bosses were only COUNTED; their radii make them checkable (bore 8 mm = radius 4, outer 22 mm = radius 11)
+    radii = sorted({round(float(f.Surface.Radius), 4) for f in shape.Faces if type(f.Surface).__name__ == "Cylinder"})
     bb = shape.BoundBox
     return {"name": name, "valid": bool(shape.isValid()), "solids": len(shape.Solids), "volume": round(shape.Volume, 4), "area": round(shape.Area, 4),
-            "faces": len(shape.Faces), "edges": len(shape.Edges), "face_types": types,
+            "faces": len(shape.Faces), "edges": len(shape.Edges), "face_types": types, "cylinder_radii_mm": radii,
             "bbox": [round(bb.XLength, 4), round(bb.YLength, 4), round(bb.ZLength, 4)],
             "closed_shell": all(s.isClosed() for s in shape.Shells) if shape.Shells else False}
 
@@ -41,7 +48,11 @@ def study_file(path):
             if o.TypeId == "Sketcher::SketchObject":
                 out["sketches"].append(study_sketch(o))
             elif hasattr(o, "Shape") and not o.Shape.isNull() and o.Shape.Solids and not o.getParentGeoFeatureGroup():
-                out["solids"].append(study_shape(o.Label, o.Shape))
+                st = study_shape(o.Label, o.Shape)
+                # REAL-DATA ADDITION: a FreeCAD file keeps every feature's shape (Revolution -> Chamfer ...); only the one nothing else consumes is the FINAL part
+                consumers = [d.Name for d in o.InList if d.TypeId not in ("PartDesign::Body", "App::Part", "App::DocumentObjectGroup") and hasattr(d, "Shape")]
+                st["feature_type"] = o.TypeId; st["is_final_part"] = not consumers; st["consumed_by"] = consumers
+                out["solids"].append(st)
             elif hasattr(o, "Shape") and not o.Shape.isNull() and o.Shape.Solids and o.TypeId in ("PartDesign::Body",):
                 out["solids"].append(study_shape(o.Label, o.Shape))
         FreeCAD.closeDocument(doc.Name)
