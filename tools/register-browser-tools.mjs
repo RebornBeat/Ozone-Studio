@@ -106,11 +106,12 @@ const FAMILIES = {
   } },
   affinity: { port: Number(process.env.OZONE_AFFINITY_PORT ?? 3287), version: "0.1.0", tools: {
     affinity_status: "the affinity runner's settings, the table's registered tools, processed-file count and what a folder scan would run",
-    affinity_run: "run the tools assigned to a file's modality (from the affinity table) on one file now, through the host's metered, reviewed /mcp/call",
+    affinity_run: "start a background job running the tools assigned to a file's modality (from the affinity table) on one file, through the host's metered, reviewed /mcp/call; returns a job id",
+    affinity_job: "state and per-tool results of an affinity_run job",
   } },
   craft: { port: Number(process.env.OZONE_CRAFT_PORT ?? 3288), version: "0.1.0", tools: {
     craft_modalities: "which modalities the craft-study tool can study and the file types each accepts",
-    craft_study: "guide-derived study of a local file for video, geospatial (GeoJSON/GPX), dna (FASTA), kinematics (DH JSON/URDF), control (transfer function), network (edge list), thermal (temperature matrix) and later modalities; recorded to the graph",
+    craft_study: "guide-derived study of a local file: video, geospatial (GeoJSON/GPX), dna (FASTA), proteomics (protein FASTA), chemistry (XYZ), kinematics (DH JSON/URDF), control (transfer function JSON), network (edge list), thermal (temperature CSV/NPY), depth (metre matrix), hyperspectral (NPZ cube), radar (FMCW NPZ), sonar (NPZ), imu (CSV/NPZ), eeg (CSV/NPZ), haptic (NPZ), electromagnetic (antenna pattern CSV), tolerance (stack-up JSON); recorded to the graph",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",
