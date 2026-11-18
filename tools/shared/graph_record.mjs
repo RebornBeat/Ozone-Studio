@@ -75,7 +75,9 @@ export async function recordGraph(g) {
     const rel = `graphs/${g.modality}_${id}.json`;
     const abs = path.join(dataDir(), rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    const entry = g.entry_points ?? (() => { const inb = new Set(edges.filter((e) => ["Contains", "PartOf"].includes(e.edge_type)).map((e) => e.to_node)); return nodes.filter((n) => !inb.has(n.node_id)).map((n) => n.node_id).slice(0, 8); })();
+    // entry points: explicit when the extractor gave them, else the ROOTS of the structure edges — a node is NOT a root when something Contains it (inbound Contains) or when it is the
+    // child of a PartOf edge (PartOf points child -> parent; found 2026-11-18 when every peptide of a protein graph was reported as an entry)
+    const entry = g.entry_points ?? (() => { const inb = new Set([...edges.filter((e) => e.edge_type === "Contains").map((e) => e.to_node), ...edges.filter((e) => e.edge_type === "PartOf").map((e) => e.from_node)]); return nodes.filter((n) => !inb.has(n.node_id)).map((n) => n.node_id).slice(0, 8); })();
     fs.writeFileSync(abs, JSON.stringify({ graph_id: id, modality: g.modality, kind: g.kind, subject, nodes, edges, analysis: { entry_points: entry, subject, kind: g.kind, ...(g.analysis ?? {}) } }));
     const upd = await zq({ UpdateContainer: { container_id: id, updates: { storage: { db_shard_id: null, vector_index_ref: null, object_store_path: rel, compression_type: "None" } } } });
     const linked = { subject_files: [], sibling_graphs: [], study: null };

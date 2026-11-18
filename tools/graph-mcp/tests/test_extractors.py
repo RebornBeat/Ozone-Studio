@@ -1,0 +1,228 @@
+import json, math, os, sys, tempfile, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..")); sys.path.insert(0, os.path.join(HERE, "..", "extractors"))
+from collections import Counter
+REAL = os.path.expanduser("~/ozone-data/real/graphfork")
+SCRATCH = os.environ.get("OZONE_TEST_SCRATCH", "")
+
+def types(r): return Counter(n["node_type"] for n in r["nodes"])
+def etypes(r): return Counter(e["edge_type"] for e in r["edges"])
+def valid(r):
+    ids = {n["node_id"] for n in r["nodes"]}
+    assert len(ids) == len(r["nodes"]), "unique node ids"
+    assert all(e["from_node"] in ids and e["to_node"] in ids for e in r["edges"]), "edges point at real nodes"
+
+class T(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists(f"{REAL}/phix174.fasta"), "real phiX174 genome not downloaded")
+    def test_phix174_real_genome_genes_are_found_at_their_annotated_coordinates(self):
+        import dna
+        r = dna.extract(f"{REAL}/phix174.fasta"); valid(r)
+        orfs = {(n["properties"]["start"], n["properties"]["end"], n["properties"]["strand"]) for n in r["nodes"] if n["node_type"] == "ORF"}
+        # NC_001422.1 annotation (NCBI): F 1001..2284, G 2395..2922, H 2931..3917, D 390..848, E 568..843, J 848..964 (+ strand, ATG start, stop included)
+        for gene, span in {"F": (1001, 2284), "G": (2395, 2922), "H": (2931, 3917), "D": (390, 848), "E": (568, 843)}.items():
+            self.assertIn((span[0], span[1], "+"), orfs, f"gene {gene} {span} not found; ORFs: {sorted(orfs)[:12]}")
+        self.assertGreater(etypes(r)["Overlaps"], 0, "E is nested inside D: overlapping ORFs are related")
+        self.assertEqual(types(r)["Sequence"], 1)
+        self.assertEqual(r["nodes"][0]["properties"]["length"], 5386)
+        self.assertEqual(sum(1 for e in r["edges"] if e["edge_type"] == "TranslatesTo"), types(r)["ORF"])
+
+    @unittest.skipUnless(os.path.exists(f"{REAL}/ubiquitin.fasta"), "real ubiquitin sequence not downloaded")
+    def test_ubiquitin_real_sequence_tryptic_peptides_and_masses(self):
+        import protein
+        r = protein.extract(f"{REAL}/ubiquitin.fasta"); valid(r)
+        pep = {n["name"]: n["properties"]["monoisotopic_mass"] for n in r["nodes"] if n["node_type"] == "Peptide"}
+        lif = [n for n in r["nodes"] if n["node_type"] == "Peptide" and n["content"] == "LIFAGK"][0]
+        tls = [n for n in r["nodes"] if n["node_type"] == "Peptide" and n["content"] == "TLSDYNIQK"][0]
+        self.assertAlmostEqual(lif["properties"]["monoisotopic_mass"], 647.4006, 3)    # [M+H]+ 648.408, the textbook ubiquitin tryptic peptide
+        self.assertAlmostEqual(tls["properties"]["monoisotopic_mass"], 1080.5451, 3)   # residue sum + water; [M+H]+ = 1081.5524
+        self.assertEqual(etypes(r)["PartOf"], types(r)["Peptide"])
+        self.assertEqual(etypes(r)["Follows"], types(r)["Chunk"] - 1 + types(r)["Peptide"] - 1)
+
+    def test_benzene_has_twelve_atoms_twelve_bonds_and_one_six_ring(self):
+        import chem
+        lines = ["12", "benzene"]
+        for k in range(6):
+            a = math.radians(60 * k); lines.append(f"C {1.39 * math.cos(a):.5f} {1.39 * math.sin(a):.5f} 0.0")
+        for k in range(6):
+            a = math.radians(60 * k); lines.append(f"H {2.48 * math.cos(a):.5f} {2.48 * math.sin(a):.5f} 0.0")
+        p = tempfile.mktemp(suffix=".xyz"); open(p, "w").write("\n".join(lines))
+        r = chem.extract(p); valid(r)
+        self.assertEqual(types(r)["Atom"], 12); self.assertEqual(etypes(r)["BondedTo"], 12)
+        rings = [n for n in r["nodes"] if n["node_type"] == "Ring"]
+        self.assertEqual(len(rings), 1); self.assertEqual(rings[0]["properties"]["size"], 6)
+
+    def test_petersen_graph(self):
+        import net
+        edges = [(i, (i + 1) % 5) for i in range(5)] + [(i, i + 5) for i in range(5)] + [(5 + i, 5 + (i + 2) % 5) for i in range(5)]
+        p = tempfile.mktemp(suffix=".csv"); open(p, "w").write("\n".join(f"{a},{b}" for a, b in edges))
+        r = net.extract(p); valid(r)
+        self.assertEqual(types(r)["Node"], 10); self.assertEqual(etypes(r)["ConnectedTo"], 15); self.assertEqual(types(r)["Component"], 1)
+        self.assertTrue(all(n["properties"]["degree"] == 3 for n in r["nodes"] if n["node_type"] == "Node"))
+
+    def test_urdf_two_link_arm(self):
+        import kin
+        u = '<robot name="arm"><link name="base"/><link name="l1"/><link name="l2"/><joint name="j1" type="revolute"><parent link="base"/><child link="l1"/><axis xyz="0 0 1"/><limit lower="-1.5" upper="1.5"/></joint><joint name="j2" type="revolute"><parent link="l1"/><child link="l2"/><axis xyz="0 0 1"/><limit lower="-2" upper="2"/></joint></robot>'
+        p = tempfile.mktemp(suffix=".urdf"); open(p, "w").write(u)
+        r = kin.extract(p); valid(r)
+        self.assertEqual(types(r)["Link"], 3); self.assertEqual(types(r)["Joint"], 2); self.assertEqual(etypes(r)["FollowedByJoint"], 1); self.assertEqual(etypes(r)["JointConstrains"], 2)
+
+    def test_geojson_containment_and_nearest(self):
+        import geo
+        gj = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": "square"}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}},
+            {"type": "Feature", "properties": {"name": "inside"}, "geometry": {"type": "Point", "coordinates": [5, 5]}},
+            {"type": "Feature", "properties": {"name": "outside"}, "geometry": {"type": "Point", "coordinates": [20, 20]}}]}
+        p = tempfile.mktemp(suffix=".geojson"); json.dump(gj, open(p, "w"))
+        r = geo.extract(p); valid(r)
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        within = [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Within"]
+        self.assertEqual(within, [("inside", "square")], within)
+        self.assertEqual(etypes(r)["NearTo"], 3)
+
+    def test_mesh_poles_regions_and_symmetry_on_a_cube(self):
+        import mesh
+        v = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]]
+        f = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[1,2,6,5],[3,0,4,7]]
+        p = tempfile.mktemp(suffix=".obj")
+        open(p, "w").write("\n".join([f"v {a} {b} {c}" for a, b, c in v] + ["f " + " ".join(str(i + 1) for i in q) for q in f]))
+        r = mesh.extract(p); valid(r)
+        self.assertEqual(types(r)["Region"], 6, "six planar faces"); self.assertEqual(types(r)["Pole"], 8, "eight valence-3 corners"); self.assertGreaterEqual(etypes(r)["AdjacentTo"], 12)
+        self.assertGreater(etypes(r)["SimilarTo"], 0, "opposite faces mirror each other")
+
+    @unittest.skipUnless(SCRATCH and os.path.exists(f"{SCRATCH}/m3d/sphere.obj"), "Blender sphere not available")
+    def test_blender_uv_sphere_has_exactly_its_two_poles(self):
+        import mesh
+        r = mesh.extract(f"{SCRATCH}/m3d/sphere.obj"); valid(r)
+        poles = [n for n in r["nodes"] if n["node_type"] == "Pole"]
+        self.assertEqual(sorted(p["properties"]["valence"] for p in poles), [32, 32])
+
+    def test_pcb_known_board(self):
+        import pcb
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "ee-mcp"))
+        import test_pcb_study
+        p = tempfile.mktemp(suffix=".kicad_pcb"); open(p, "w").write(test_pcb_study.BOARD)
+        r = pcb.extract(p); valid(r)
+        self.assertEqual(types(r)["Component"], 4); self.assertEqual(types(r)["Net"], 2)
+        dec = [e for e in r["edges"] if e["edge_type"] == "Supports"]
+        self.assertEqual(sorted(e["properties"]["distance_mm"] for e in dec), [2.0, 15.0], "C1 pad (102,100) is 2 mm from U1 pad (100,100); C2 pad (115,100) is 15 mm")
+        self.assertGreaterEqual(etypes(r)["ConnectedTo"], 6)
+
+    def test_planted_alpha_in_channel_two_is_the_alpha_peak_in_every_window(self):
+        import numpy as np, sigseries as sg
+        fs = 250; t = np.arange(fs * 6) / fs; rng = np.random.default_rng(1)
+        data = 0.1 * rng.standard_normal((3, len(t))); data[1] += 5 * np.sin(2 * np.pi * 10 * t)
+        p = tempfile.mktemp(suffix=".npz"); np.savez(p, data=data, fs=fs, names=np.array(["Fz", "Cz", "Pz"]))
+        r = sg.extract(p); valid(r)
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        alpha = [name[e["to_node"]] for e in r["edges"] if e["edge_type"] == "DetectedAt" and e["properties"]["band"] == "alpha"]
+        self.assertEqual(alpha, ["Cz"] * 6, alpha)
+        self.assertEqual(types(r)["Window"], 6); self.assertEqual(etypes(r)["Precedes"], 5)
+
+    @unittest.skipUnless(os.path.exists(os.path.expanduser("~/ozone-data/real/eeg/karaone_mm05_start_120s.npz")), "real KaraOne EEG not available")
+    def test_real_karaone_eeg_62_channels_120_windows(self):
+        import sigseries as sg
+        r = sg.extract(os.path.expanduser("~/ozone-data/real/eeg/karaone_mm05_start_120s.npz")); valid(r)
+        self.assertEqual(types(r)["Channel"], 62); self.assertEqual(types(r)["Window"], 120); self.assertEqual(types(r)["Band"], 5)
+        self.assertGreater(etypes(r)["DetectedAt"], 300); self.assertGreater(etypes(r)["CorrelatesWith"], 0)
+
+    @unittest.skipUnless(os.path.exists(os.path.expanduser("~/Projects/Ozone-Studio/tools/cerebrix-mcp/data/sentdex_extracted/model_data/data/none")), "real Sentdex BCI data not available")
+    def test_real_sentdex_bci_spectral_frames(self):
+        import glob, sigseries as sg
+        f = sorted(glob.glob(os.path.expanduser("~/Projects/Ozone-Studio/tools/cerebrix-mcp/data/sentdex_extracted/model_data/data/none/*.npy")))[0]
+        import numpy as np
+        frames = np.load(f, mmap_mode="r").shape[0]      # real files vary: 250, 375, 500 or 750 frames (the Cerebrix docs say 250) — found with this test
+        r = sg.extract(f); valid(r)
+        self.assertEqual(types(r)["Channel"], 16); self.assertEqual(types(r)["Window"], frames // 25, "one window per second at 25 frames/s"); self.assertEqual(types(r)["Band"], 0, "spectral frames carry no time-domain band analysis")
+
+    def test_grid_two_plateaus_make_two_zones_with_the_right_relation(self):
+        import numpy as np, grid
+        a = np.zeros((64, 64)); a[:, 32:] = 10.0
+        p = tempfile.mktemp(suffix=".npy"); np.save(p, a)
+        r = grid.extract(p); valid(r)
+        zs = [n for n in r["nodes"] if n["node_type"] == "Zone"]
+        self.assertEqual(len(zs), 2, [z["content"] for z in zs]); self.assertTrue(all(abs(z["properties"]["area_share"] - 0.5) < 0.02 for z in zs))
+        self.assertEqual(etypes(r)["AdjacentTo"], 1); self.assertTrue(etypes(r)["LeftOf"] + etypes(r)["RightOf"] == 1)
+        self.assertEqual(len(r["analysis"]["tile_classes"]), 32 * 32, "the raw tile class map is kept")
+
+    def test_audio_a_major_arpeggio_chords_and_timeline(self):
+        import numpy as np, wave, audio
+        sr = 22050; f = [440.0, 554.37, 659.25]; x = []
+        for rep in range(8):
+            for fr in f:
+                t = np.arange(int(0.5 * sr)) / sr; x.append(0.3 * np.sin(2 * np.pi * fr * t) * np.exp(-2 * t))
+        x = np.concatenate(x); p = tempfile.mktemp(suffix=".wav")
+        w = wave.open(p, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((x * 32767).astype("<i2").tobytes()); w.close()
+        r = audio.extract(p); valid(r)
+        chords = [n["properties"]["chord"] for n in r["nodes"] if n["node_type"] == "Chord"]
+        self.assertIn("A", chords, chords); self.assertEqual(types(r)["Track"], 1); self.assertGreater(etypes(r)["Precedes"], 2)
+
+    def test_video_two_scenes_cut_at_the_known_frame(self):
+        import subprocess, video
+        p = tempfile.mktemp(suffix=".mp4")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x203060:s=160x90:r=25:d=2", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=2", "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-pix_fmt", "yuv420p", "-y", p], check=True)
+        r = video.extract(p); valid(r)
+        self.assertEqual(types(r)["Shot"], 2, types(r)); self.assertEqual(types(r)["Cut"], 1); self.assertEqual(etypes(r)["Precedes"], 2)
+        cut = [n for n in r["nodes"] if n["node_type"] == "Cut"][0]
+        self.assertEqual(cut["properties"]["at_frame"], 50, "the scenes join at frame 50 (2 s at 25 fps)")
+
+    def test_text_flesch_discourse_definition_and_citations_on_known_sentences(self):
+        import text
+        p = tempfile.mktemp(suffix=".txt")
+        open(p, "w").write("The cat sat on the mat.")
+        r = text.extract(p); valid(r); d = r["nodes"][0]["properties"]
+        self.assertAlmostEqual(d["flesch_reading_ease"], 206.835 - 1.015 * 6 - 84.6 * 1, 2)      # 6 words, 6 syllables, 1 sentence = 116.145
+        self.assertAlmostEqual(d["flesch_kincaid_grade"], 0.39 * 6 + 11.8 * 1 - 15.59, 2)
+        open(p, "w").write("It rained all day. However, we went out. Therefore, we got wet. A noun is a word that names something, as argued by (Smith et al., 2019) and in [3].")
+        r = text.extract(p); valid(r)
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        rel = [(e["edge_type"], name[e["from_node"]][:12], name[e["to_node"]][:12]) for e in r["edges"] if e["edge_type"] in ("Contrasts", "Causes")]
+        self.assertEqual(rel, [("Contrasts", "However, we ", "It rained al"), ("Causes", "Therefore, w", "However, we ")], rel)
+        self.assertEqual(types(r)["Definition"], 1); self.assertEqual(types(r)["Citation"], 2)
+
+    @unittest.skipUnless(os.path.exists(f"{REAL}/alice.txt"), "real Gutenberg text not downloaded")
+    def test_real_alice_in_wonderland_has_its_twelve_chapters_and_alice_is_the_top_entity(self):
+        import re, text
+        r = text.extract(f"{REAL}/alice.txt"); valid(r)
+        truth = len(re.findall(r"^CHAPTER [IVX]+\.", open(f"{REAL}/alice.txt", encoding="utf8").read(), re.M))
+        chapters = [n for n in r["nodes"] if n["node_type"] == "Section" and n["name"].upper().startswith("CHAPTER")]
+        self.assertEqual(len(chapters), truth, (truth, [c["name"] for c in chapters][:14]))
+        ent = sorted((n for n in r["nodes"] if n["node_type"] == "Entity"), key=lambda n: -n["properties"]["mentions"])
+        self.assertEqual(ent[0]["name"], "Alice", [(e["name"], e["properties"]["mentions"]) for e in ent[:5]])
+        self.assertGreater(ent[0]["properties"]["mentions"], 100)
+        fre = r["nodes"][0]["properties"]["flesch_reading_ease"]; self.assertTrue(60 < fre < 100, fre)   # a children's book reads easy
+
+    def test_code_complexity_calls_tests_and_dead_candidates(self):
+        import codegraph
+        d = tempfile.mkdtemp(); src = os.path.join(d, "m.py")
+        open(src, "w").write("def helper(x):\n    return x + 1\n\ndef f(a, b):\n    if a and b:\n        return helper(a)\n    elif a:\n        return 2\n    for i in range(3):\n        pass\n    return 0\n\ndef never_called():\n    return 1\n\ndef test_f():\n    assert f(1, 2) == 2\n")
+        r = codegraph.extract(d); valid(r)
+        fn = {n["name"]: n["properties"] for n in r["nodes"] if n["node_type"] == "Function"}
+        self.assertEqual(fn["f"]["cyclomatic_complexity"], 5, "1 + if + and + elif + for")
+        self.assertEqual(fn["helper"]["cyclomatic_complexity"], 1)
+        self.assertTrue(fn["never_called"].get("dead_candidate")); self.assertFalse(fn["helper"].get("dead_candidate")); self.assertFalse(fn["test_f"].get("dead_candidate"))
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        self.assertIn(("f", "helper"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Calls"])
+        self.assertIn(("test_f", "f"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Tests"])
+
+    def test_code_on_this_repos_own_extractors_finds_real_structure(self):
+        import codegraph
+        r = codegraph.extract(os.path.join(HERE, "..", "extractors")); valid(r)
+        fn = {n["name"] for n in r["nodes"] if n["node_type"] == "Function"}
+        self.assertTrue({"extract", "orfs", "syll", "readability"} <= fn)
+        self.assertGreater(types(r)["Module"], 10)
+
+    def test_math_equations_derivatives_and_theorem_dependencies(self):
+        import mathdoc
+        p = tempfile.mktemp(suffix=".math")
+        open(p, "w").write("x**2 - 1 = 0\nsin(x)**2 + cos(x)**2\ndiff: x**3 wrt x\nDefinition 1: a prime is an integer greater than 1 with no divisors other than 1 and itself\nTheorem 2: there are infinitely many primes, by Definition 1\n")
+        r = mathdoc.extract(p); valid(r)
+        eq = {n["name"]: n["properties"] for n in r["nodes"] if n["node_type"] == "Equation"}
+        self.assertEqual(sorted(eq["x**2 - 1 = 0"]["solutions"]), ["-1", "1"])
+        self.assertEqual(eq["sin(x)**2 + cos(x)**2"]["simplified"], "1")
+        self.assertIn("3*x**2", [v["simplified"] for v in eq.values()])
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        self.assertIn(("Theorem 2", "Definition 1"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Requires"])
+        self.assertGreater(etypes(r)["RelatesTo"], 0, "equations sharing the symbol x are related")
+
+if __name__ == "__main__":
+    unittest.main()

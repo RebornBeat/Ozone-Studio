@@ -376,6 +376,25 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Opt-in (OZONE_GRAPH_FILES=path1,path2): the host's own digest over REAL tool-written graph files (tools/shared/graph_record.mjs) — proves span-out/fan-out reads them
+    /// (entries found, sequence built, edges classified, node names shown) instead of flat-rendering. Skipped when the variable is unset.
+    #[test]
+    fn real_tool_written_graph_files_are_fanned_out() {
+        let Ok(list) = std::env::var("OZONE_GRAPH_FILES") else { return };
+        for path in list.split(',').filter(|p| !p.is_empty()) {
+            let text = std::fs::read_to_string(path).expect("graph file");
+            let g: serde_json::Value = serde_json::from_str(&text).expect("json");
+            let d = digest_graph(&g, "structured").expect("a digest");
+            let nodes = g["nodes"].as_array().unwrap().len();
+            assert_eq!(d.nodes, nodes, "{path}");
+            assert!(!d.entries.is_empty(), "{path}: entries");
+            assert!(!d.lines.is_empty(), "{path}: lines");
+            assert!(d.class_counts.values().sum::<usize>() > 0, "{path}: classified edges");
+            let sample: Vec<&str> = d.lines.iter().take(3).map(|l| l.text.as_str()).collect();
+            println!("FANOUT {path}: nodes {} edges {} entries {:?} classes {:?} sequence_head {:?} first lines {:?}", d.nodes, d.edges, d.entries, d.class_counts, d.sequence.iter().take(3).collect::<Vec<_>>(), sample);
+        }
+    }
+
     #[test]
     fn node_label_uses_name_then_label_then_type_and_id() {
         assert_eq!(node_label(&json!({"node_id": 7, "node_type": "Region", "name": "n", "label": "l"})), "n");

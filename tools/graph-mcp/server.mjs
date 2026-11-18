@@ -1,0 +1,65 @@
+// Ozone-Studio graph MCP — turns a modality's RAW (or near-raw) file, traversed in chunks, into a real GRAPH (nodes + typed relationships) the host fans out (operator doctrine 2026-11-18).
+// READ-ONLY on the input; fixed argv (python extractor in the Ears venv); the graph is recorded with tools/shared/graph_record.mjs (graphs/<modality>_<id>.json + a ModalityGraph container
+// + edges to the subject's File container / sibling graphs). Extractors live in tools/graph-mcp/extractors/*.py (each header says what is built and what is not).
+//   graph_modalities {}                 → modalities this tool can graph and the file types each accepts
+//   graph_build {modality, path, record?}  → extract + record; returns node/edge counts, the container id, the summary. modality is inferred from the extension when omitted and unambiguous.
+// Env: OZONE_GRAPH_PORT (3289), OZONE_GRAPH_PYTHON (default ~/ozone-models/ears/ears-venv/bin/python).
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { guardOk } from "../shared/guard.mjs";
+import { recordGraph } from "../shared/graph_record.mjs";
+
+const PORT = Number(process.env.OZONE_GRAPH_PORT ?? 3289);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TOOLS_PY = path.join(os.homedir(), "ozone-models", "tools-venv", "bin", "python");   // numpy + sympy + shapely + trimesh + biopython + rdkit + opencv + scenedetect + tree-sitter (user-level venv)
+const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY : path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python"));
+const MODS = {
+  mesh: { ext: [".obj", ".stl"], graph: "3d" }, pcb: { ext: [".kicad_pcb"], graph: "structured" }, dna: { ext: [".fa", ".fasta", ".fna"], graph: "structured" }, protein: { ext: [".faa", ".fasta"], graph: "structured" },
+  chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" }, network: { ext: [".csv", ".json"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },
+  signal: { ext: [".npz", ".npy", ".csv"], graph: "structured" }, grid: { ext: [".npy", ".csv"], graph: "image" }, audio: { ext: [".wav", ".mp3", ".flac", ".ogg", ".m4a"], graph: "audio" }, video: { ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], graph: "video" },
+  text: { ext: [".txt", ".md"], graph: "text" }, code: { ext: [".py", ".rs", ".js", ".mjs", ".ts"], graph: "code" }, math: { ext: [".math", ".txt"], graph: "structured" },
+};
+const TOOLS = ["graph_modalities", "graph_build"];
+const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
+
+async function handle(tool, input) {
+  if (tool === "graph_modalities") return { success: true, output: Object.fromEntries(Object.entries(MODS).map(([k, v]) => [k, v.ext])) };
+  if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
+  const abs = path.resolve(String(input.path ?? ""));
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
+  if (fs.statSync(abs).size > 512 * 1024 * 1024) throw new Error("file is over the 512 MB cap");
+  const ext = path.extname(abs).toLowerCase();
+  let mod = input.modality;
+  if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext)).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }
+  if (!MODS[mod]) throw new Error(`unknown modality '${mod}' (${Object.keys(MODS).join(", ")})`);
+  if (!MODS[mod].ext.includes(ext)) throw new Error(`${mod} accepts ${MODS[mod].ext.join(" ")}, not ${ext}`);
+  const r = await run([path.join(HERE, "graph_extract.py"), mod, abs], 600000);
+  const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
+  if (!line) return { success: false, error: `extractor produced no result: ${r.err}` };
+  const g = JSON.parse(line);
+  const out = { modality: mod, nodes: g.nodes.length, edges: g.edges.length, summary: g.summary, node_types: Object.fromEntries(g.nodes.reduce((m, n) => m.set(n.node_type, (m.get(n.node_type) ?? 0) + 1), new Map())) };
+  if (input.record !== false) {
+    const rec = await recordGraph({ modality: MODS[mod].graph, kind: mod, subject: path.basename(abs), nodes: g.nodes, edges: g.edges, summary: g.summary, analysis: g.analysis, entry_points: g.analysis?.entry_points });
+    out.recorded_container_id = rec.id; out.graph_file = rec.file ?? null; out.linked = rec.linked ?? null; if (!rec.id) out.record_note = rec.reason;
+  }
+  return { success: true, output: out };
+}
+const reply = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+const server = createServer((req, res) => {
+  if (!guardOk(req, res)) return;
+  if (req.method === "GET" && (req.url ?? "").startsWith("/status")) { handle("graph_modalities", {}).then((o) => reply(res, 200, o)); return; }
+  if (req.method !== "POST" || !(req.url ?? "").startsWith("/call")) { reply(res, 404, { error: "POST /call or GET /status" }); return; }
+  const chunks = []; let size = 0;
+  req.on("data", (c) => { size += c.length; if (size > 1024 * 1024) { req.destroy(); return; } chunks.push(c); });
+  req.on("end", async () => {
+    let tool = "", input = {};
+    try { const b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); tool = String(b?.tool ?? ""); input = b?.input ?? {}; } catch { reply(res, 400, { success: false, error: "invalid JSON body" }); return; }
+    try { reply(res, 200, await handle(tool, input)); } catch (e) { reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) }); }
+  });
+});
+server.on("error", (e) => console.error(e.code === "EADDRINUSE" ? `[graph-mcp] :${PORT} in use` : e));
+server.listen(PORT, "127.0.0.1", () => console.error(`[graph-mcp] /call on 127.0.0.1:${PORT} — ${TOOLS.join(", ")}`));
