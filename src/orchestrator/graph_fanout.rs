@@ -228,7 +228,10 @@ pub struct GraphDigest {
 }
 
 fn node_label(n: &serde_json::Value) -> String {
-    let name = n.get("name").and_then(|x| x.as_str()).unwrap_or("");
+    // `name` first, then `label` (image / tool-written graphs carry `label`; found 2026-11-18: image value zones showed as "Region#7" in the digest), then the content's first words
+    let name = n.get("name").and_then(|x| x.as_str()).filter(|s| !s.is_empty())
+        .or_else(|| n.get("label").and_then(|x| x.as_str()).filter(|s| !s.is_empty()))
+        .unwrap_or("");
     let ty = n.get("node_type").and_then(|x| x.as_str()).unwrap_or("Node");
     let id = n.get("node_id").and_then(|x| x.as_u64()).unwrap_or(0);
     if name.is_empty() {
@@ -372,6 +375,13 @@ pub fn digest_graph(graph: &serde_json::Value, modality: &str) -> Option<GraphDi
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn node_label_uses_name_then_label_then_type_and_id() {
+        assert_eq!(node_label(&json!({"node_id": 7, "node_type": "Region", "name": "n", "label": "l"})), "n");
+        assert_eq!(node_label(&json!({"node_id": 7, "node_type": "Region", "label": "ValueZone:dark"})), "ValueZone:dark");
+        assert_eq!(node_label(&json!({"node_id": 7, "node_type": "Region"})), "Region#7");
+    }
 
     #[test]
     fn classifies_edges_of_every_modality_family() {

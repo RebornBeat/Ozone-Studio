@@ -46,6 +46,7 @@ async function addEdges(id, edges) {
   const j = await zq({ UpdateContainer: { container_id: id, updates: { context: ctx } } });
   return j?.success === true;
 }
+export { zq, getContainer, addEdges };
 const edge = (target, kind) => ({ target_id: target, relation_type: kind, discovered_via: "ToolOutput", graph_hops: null });
 
 /** Link a freshly recorded study to (1) the subject's own FileReference container, when the file is already in the graph ("File: <path>" ending in the basename), and
@@ -133,3 +134,5 @@ export const summaries = {
     return [`${kind}: ${o.violations} violations${o.unconnected_items != null ? `, ${o.unconnected_items} unconnected items` : ""}.`, ...Object.entries(o.by_type ?? {}).slice(0, 6).map(([k, n]) => `${n} x ${k}`)];
   },
 };
+
+export { edge };
