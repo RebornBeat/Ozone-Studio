@@ -2,7 +2,8 @@
 // It reads the modality -> tool AFFINITY table (host GET /modality/affinity) and runs the tools assigned to a modality ON a file, each call going through the host's
 // /mcp/call (metered, jurisdiction-reviewed) — it never executes anything itself. The tools record their own studies into the graph (tools/shared/study_record.mjs).
 //   affinity_status {}                         → settings, table summary (which tools are registered), runner state, what the scan would run
-//   affinity_run    {path, modality?, tools?}  → run the row's tools on ONE file now (operator/explicit): modality is inferred from the extension when omitted; `tools` limits which
+//   affinity_run    {path, modality?, tools?}  → start a BACKGROUND job running the row's tools on ONE file (modality inferred from the extension when omitted; `tools` limits which); returns a job id
+//   affinity_job    {job_id}                   → job state: running | done | failed, per-tool results, progress lines
 //   (background scan)                          → ONLY when <data_dir>/tool_settings/affinity-runner.json has enabled:true AND a row/tool has autostart:"scan": for each watch dir
 //                                                {dir, modality?} new files (path+mtime+size not seen before) are run through the `scan` tools, at most `max_per_tick` per tick,
 //                                                `spacing_s` seconds between tool calls (quota protection). Defaults: enabled false, every table row autostart "none" — nothing runs unasked.
@@ -25,6 +26,7 @@ const statePath = path.join(DATA, "affinity_runner_state.json");
 const settings = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(path.join(DATA, "tool_settings", "affinity-runner.json"), "utf8")) }; } catch { return { ...DEFAULTS }; } };
 const loadState = () => { try { return JSON.parse(fs.readFileSync(statePath, "utf8")); } catch { return { done: {} }; } };
 const saveState = (s) => { try { fs.mkdirSync(path.dirname(statePath), { recursive: true }); fs.writeFileSync(statePath, JSON.stringify(s)); } catch { /* best effort */ } };
+const jobs = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function hostJson(route, body) {
@@ -48,7 +50,7 @@ function fill(template, file) {
   }
   return out;
 }
-async function runTools(file, row, { only, scanOnly }) {
+async function runTools(file, row, { only, scanOnly, job }) {
   const results = [];
   for (const t of row.tools ?? []) {
     if (only && !only.includes(t.tool)) continue;
@@ -57,6 +59,8 @@ async function runTools(file, row, { only, scanOnly }) {
     if (!t.registered) { results.push({ tool: t.tool, skipped: "not registered on this installation" }); continue; }
     if (t.extensions && !t.extensions.includes(extOf(file))) { results.push({ tool: t.tool, skipped: `does not take .${extOf(file)} files` }); continue; }
     try {
+      if (job) job.progress.push(`${new Date().toISOString()} calling ${t.tool}`);
+      console.error(`[affinity-runner] calling ${t.tool} on ${path.basename(file)}`);
       const r = await hostJson("/mcp/call", { tool: t.tool, agent: "affinity-runner", input: fill(t.input, file), context: { source: "affinity-runner", modality: row.modality }, session_token: "" });
       const out = r?.output ?? r;
       results.push({ tool: t.tool, success: r?.success !== false && !r?.error, recorded_container_id: out?.recorded_container_id ?? out?.output?.recorded_container_id ?? null, error: r?.error ?? out?.error ?? null });
@@ -74,15 +78,33 @@ async function handle(tool, input) {
     return { success: true, output: { settings: s, processed_files: Object.keys(st.done).length, scan_tools: scan, would_scan: s.enabled && scan.length > 0 && s.watch.length > 0, rows: (tbl.rows ?? []).map((r) => ({ modality: r.modality, tools: r.tools.map((t) => `${t.tool}${t.registered ? "" : " (not registered)"}${t.autostart === "scan" ? " [scan]" : ""}`) })), table_error: tbl.error ?? null } };
   }
   if (tool === "affinity_run") {
+    // ASYNCHRONOUS: each tool call goes through the host's jurisdiction review and can take minutes; the host's tool-call timeout would otherwise cut the caller off (found live:
+    // the first synchronous version timed out while the inner calls waited). Returns a job id at once; poll `affinity_job`.
     const file = path.resolve(String(input.path ?? ""));
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error("`path` must be an existing file");
     const tbl = await table();
     const row = rowFor(tbl, file, input.modality);
     if (!row) return { success: false, error: `no affinity row for ${input.modality ?? "." + extOf(file)} (extensions are listed per row in /modality/affinity)` };
-    const results = await runTools(file, row, { only: Array.isArray(input.tools) ? input.tools : null, scanOnly: false });
-    return { success: true, output: { modality: row.modality, file: path.basename(file), results } };
+    const id = `aj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const job = { id, modality: row.modality, file: path.basename(file), state: "running", started_at: Date.now(), results: [], progress: [] };
+    jobs.set(id, job);
+    if (jobs.size > 50) jobs.delete(jobs.keys().next().value);
+    (async () => {
+      try {
+        job.results = await runTools(file, row, { only: Array.isArray(input.tools) ? input.tools : null, scanOnly: false, job });
+        job.state = "done";
+      } catch (e) { job.state = "failed"; job.error = String(e?.message ?? e).slice(0, 200); }
+      job.finished_at = Date.now();
+      console.error(`[affinity-runner] job ${id} ${job.state}`);
+    })();
+    return { success: true, output: { job_id: id, modality: row.modality, file: job.file, note: "running in the background — poll affinity_job {job_id}; each tool call is metered and jurisdiction-reviewed" } };
   }
-  return { success: false, error: "unknown affinity tool (affinity_status, affinity_run)" };
+  if (tool === "affinity_job") {
+    const job = jobs.get(String(input.job_id ?? ""));
+    if (!job) return { success: false, error: "unknown job_id (jobs are kept in memory, the last 50)" };
+    return { success: true, output: job };
+  }
+  return { success: false, error: "unknown affinity tool (affinity_status, affinity_run, affinity_job)" };
 }
 
 let busy = false;

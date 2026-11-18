@@ -49,10 +49,15 @@ import path from "node:path";
 import { recordStudy, summaries } from "../shared/study_record.mjs";
 
 const PORT = Number(process.env.OZONE_VISUAL_PORT ?? 3220);
+// PRODUCTION-PATH DOCTRINE (docs/DESIGNED_NOT_BUILT_REGISTRY.md §8): runtime paths resolve against the INSTALL ROOT, never the build machine. This file used two absolute
+// /home/... paths, so the supervised visual-mcp could not find the image pipeline (found 2026-11-18 when the affinity runner reported "spawn … ENOENT"). Now: env override, then
+// candidates relative to this file's install root, first one that exists.
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
+const firstExisting = (cands) => cands.find((c) => fs.existsSync(c)) ?? cands[0];
 const IMAGE_PIPELINE = process.env.OZONE_IMAGE_PIPELINE
-  ?? "/home/rebornbeat/Projects/Ozone-Studio/assets/pipelines/modalities/image/target/release/image";
+  ?? firstExisting([path.join(ROOT, "target", "pipelines", "release", "image"), path.join(ROOT, "target", "release", "image"), path.join(ROOT, "assets", "pipelines", "modalities", "image", "target", "release", "image")]);
 const ZSEI_DATA_DIR = process.env.OZONE_ZSEI_DATA_DIR
-  ?? "/home/rebornbeat/Projects/Ozone-Studio/target/release/zsei_data";
+  ?? firstExisting([path.join(ROOT, "zsei_data"), path.join(ROOT, "target", "release", "zsei_data")]);
 const PROJECT_ID = Number(process.env.OZONE_VISUAL_PROJECT ?? 3);
 const startedAt = Date.now();
 
