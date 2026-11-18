@@ -7598,6 +7598,28 @@ fn mcp_call_scope(
 /// RequireConfirmation model review `/orchestrate` Stage 0 uses, built from a real cheap `PromptOrchestrator`. `/mcp/call` and
 /// `/pipeline/execute` both call this, so neither path is Block-only any more — Warn / Log matches surface as cited warnings and a
 /// RequireConfirmation match gets its yes/no review. The haystack is the tool/pipeline name, the agent and the WHOLE call input.
+/// JURISDICTION REVIEW INPUT: large BINARY payloads (base64 image/audio bytes inside a tool call's input) are replaced, for the review only, by an explicit marker with their
+/// size and blake3 hash. Found 2026-11-18 when the affinity runner called an image tool: the review context was "CALL INPUT (whole)", so the whole base64 image (up to 20 MB) was
+/// chunked and sent to the reviewing model — which cannot judge base64 text — and because every file differs the per-chunk verdict cache never hit, so one call cost many votes.
+/// The marker says plainly that the bytes are not shown (nothing is hidden silently); text, paths, names and every other field are shown exactly as before. The call itself is
+/// NOT altered — only the copy handed to the review and to the keyword retrieval.
+fn redact_binary_for_review(v: &serde_json::Value) -> serde_json::Value {
+    match v {
+        serde_json::Value::String(s) if s.len() > 4096 => {
+            let b64 = s.bytes().filter(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/' || *b == b'=' || *b == b'\n' || *b == b'\r').count();
+            if b64 * 100 / s.len() >= 97 {
+                let h = blake3::hash(s.as_bytes()).to_hex().to_string();
+                serde_json::Value::String(format!("<binary payload, about {} bytes (base64 text of {} characters), blake3 {}…; the bytes are NOT shown to the reviewer — only their size and hash>", s.len() / 4 * 3, s.len(), &h[..16]))
+            } else {
+                v.clone()
+            }
+        }
+        serde_json::Value::Array(a) => serde_json::Value::Array(a.iter().map(redact_binary_for_review).collect()),
+        serde_json::Value::Object(o) => serde_json::Value::Object(o.iter().map(|(k, x)| (k.clone(), redact_binary_for_review(x))).collect()),
+        _ => v.clone(),
+    }
+}
+
 async fn jurisdiction_review_for_call(
     runtime: &crate::OzoneRuntime,
     tool: &str,
@@ -7638,7 +7660,8 @@ async fn jurisdiction_review_for_call(
         None
     };
     let rules = orchestrator.load_jurisdiction_rules(region.as_deref()).await;
-    let haystack = format!("{} {} {}", tool, agent, serde_json::to_string(input).unwrap_or_default()).to_lowercase();
+    let review_input = redact_binary_for_review(input);
+    let haystack = format!("{} {} {}", tool, agent, serde_json::to_string(&review_input).unwrap_or_default()).to_lowercase();
     let mut jr = crate::orchestrator::jurisdiction::JurisdictionGateResult {
         rules_loaded: rules.len(),
         ..Default::default()
@@ -7655,7 +7678,7 @@ async fn jurisdiction_review_for_call(
             &rules,
             &candidates,
             &format!("call: {} by {} ({})", tool, agent, context_note),
-            &format!("CALL INPUT (whole):\n{}\n\n{}", serde_json::to_string_pretty(input).unwrap_or_default(), context_note),
+            &format!("CALL INPUT (whole; large binary payloads appear as a size + hash marker, never as bytes):\n{}\n\n{}", serde_json::to_string_pretty(&review_input).unwrap_or_default(), context_note),
             0,
             0,
             &mut jr,
@@ -8746,5 +8769,32 @@ mod declared_tests {
         assert_eq!(d["notes"].as_str().unwrap().chars().count(), 200, "strings are capped");
         assert!(d["declared_by"].as_str().unwrap().contains("not verified"));
         assert!(clean_declared(Some(&json!({"nothing": 1}))).is_none() && clean_declared(None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod review_input_redaction_tests {
+    use super::redact_binary_for_review;
+    use serde_json::json;
+
+    #[test]
+    fn large_base64_becomes_a_marker_with_size_and_hash_and_is_stable() {
+        let big = "QUJD".repeat(5000); // 20 000 base64 characters
+        let v = json!({ "image_base64": big, "subject": "left_warm.png", "nested": { "also": big } });
+        let r = redact_binary_for_review(&v);
+        let m = r["image_base64"].as_str().unwrap();
+        assert!(m.contains("NOT shown to the reviewer") && m.contains("blake3") && m.len() < 400, "{m}");
+        assert_eq!(r["subject"], "left_warm.png", "ordinary fields are untouched");
+        assert!(r["nested"]["also"].as_str().unwrap().contains("blake3"), "nested payloads are covered");
+        assert_eq!(redact_binary_for_review(&v), r, "deterministic, so the verdict cache can hit");
+        assert_ne!(redact_binary_for_review(&json!({ "b": "ZZZZ".repeat(5000) })), redact_binary_for_review(&json!({ "b": big })), "different bytes, different marker");
+    }
+
+    #[test]
+    fn long_text_paths_and_short_strings_are_shown_as_before() {
+        let text = "The quick brown fox, jumps over the lazy dog. ".repeat(300); // > 4096 chars of prose, not base64
+        let v = json!({ "text": text, "path": "/tmp/a.png", "short": "QUJD" });
+        let r = redact_binary_for_review(&v);
+        assert_eq!(r, v, "prose longer than 4096 characters is real content for the reviewer and stays");
     }
 }
