@@ -121,3 +121,16 @@ capabilities register as tools.
    with provenance
 6. Mobile connector template (Android first: frida + mitmproxy +
    apktool), then iOS
+
+## 8. Target profiles — software, games, phones, cars, TVs, other devices (captured design, 2026-11-18; not built)
+One profile (a graph container beside the RETarget of §7 item 1) per thing studied, whatever its kind:
+| field | meaning |
+|---|---|
+| kind | software / game client / mobile app / phone / car / TV / other device |
+| openness | open source (read the code → code-modality graphs), closed (observe wire/visual/audio/behaviour only), partial (open core, closed parts) |
+| ownership & scope | what is declared in scope, whose device it is, owner's approval reference |
+| legal basis | jurisdiction rule sets loaded by the operator; interoperability / security-research purpose; copyright / anti-circumvention / game-terms flags |
+| surfaces | the observation surfaces actually available (§2): code, wire, visual, audio, filesystem, sensors, device interfaces |
+| allowed probes | the explicit list; anything else refused at the gate |
+| outputs | graph candidates → graduation path → registered tool with provenance |
+Open code gets read; closed targets get only observation inside the legal envelope; **devices** (phone, car, TV, anything with an interface — USB, BLE, Wi-Fi, CAN/OBD, HDMI-CEC, ADB, IR) only when owned and approved, passive observation first. Games add a game-terms container (automation policy, anti-cheat present) that defaults to observe-and-advise. Worked examples to study (open code, nothing circumvented): Cordial (Android-on-Linux layer), open-sober, Eclipse, Vinegar. The gate (§6) checks every call against the target's profile. See docs/ROBLOX_AND_GAME_RUNTIME_ARCHITECTURE_2026-11-18.md.
