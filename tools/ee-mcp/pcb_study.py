@@ -92,6 +92,32 @@ def stackup(tree):
     return []
 
 
+def all_net_names(tree, nets):
+    """REAL-DATA FIX (KiCad demo boards, 2026-11-18): KiCad 10 files (version 20260206) have NO numbered top-level net list — every pad / track / zone carries (net "NAME") — so counting only
+    top-level (net N "name") entries gave 0 nets. Names are collected from both generations."""
+    names = set(nets.values())
+    stack = [tree]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, list):
+            if len(n) == 2 and n[0] == "net" and isinstance(n[1], str) and n[1] and not n[1].lstrip("-").isdigit():
+                names.add(n[1])
+            stack.extend(x for x in n if isinstance(x, list))
+    names.discard("")
+    return names
+
+
+def zone_net_name(z, nets):
+    nm = find(z, "net_name")
+    if nm and len(nm[0]) > 1:
+        return nm[0][1]
+    zn = find(z, "net")
+    if zn and len(zn[0]) > 1:
+        v = zn[0][1]
+        return nets.get(int(v)) if v.lstrip("-").isdigit() else v
+    return None
+
+
 def study(path):
     with open(path, encoding="utf8") as fh:
         tree = parse(fh.read())
@@ -132,9 +158,9 @@ def study(path):
     zones = find(tree, "zone")
     gnd_zones = []
     for z in zones:
-        nm = find(z, "net_name")
-        if nm and re.search(r"gnd|ground|vss", nm[0][1], re.I):
-            gnd_zones.append({"net": nm[0][1], "layer": (find(z, "layer") or [[None, None]])[0][1] if find(z, "layer") else None})
+        zname = zone_net_name(z, nets)
+        if zname and re.search(r"gnd|ground|vss", zname, re.I):
+            gnd_zones.append({"net": zname, "layer": (find(z, "layer") or [[None, None]])[0][1] if find(z, "layer") else None})
     # footprints: reference, value, position, pads (absolute, net)
     fps = []
     for f in find(tree, "footprint"):
@@ -202,7 +228,7 @@ def study(path):
     return {
         "file": path.split("/")[-1],
         "copper_layers": len(copper), "copper_layer_names": copper,
-        "footprints": len(fps), "footprints_by_prefix": by_prefix, "nets": len(nets),
+        "footprints": len(fps), "footprints_by_prefix": by_prefix, "nets": len(all_net_names(tree, nets)),
         "pad_extent_mm": [round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)],
         "tracks": len(segs), "track_width_histogram_mm": dict(sorted(wh.items())), "vias": len(vias),
         "corners": {"right_angle": right, "forty_five": diag, "other": other},
