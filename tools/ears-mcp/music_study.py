@@ -108,8 +108,123 @@ def study_samples(left, right=None, stereo=False):
         m, sd = (left + right) / 2, (left - right) / 2
         corr = float(np.corrcoef(left, right)[0, 1]) if np.std(left) > 0 and np.std(right) > 0 else 1.0
         out["stereo"] = {"side_to_mid_db": round(db(math.sqrt(float(np.mean(sd ** 2)))) - db(math.sqrt(float(np.mean(m ** 2)))), 2), "lr_correlation": round(corr, 3)}
-    out["not_computed"] = ["LUFS / loudness range (K-weighting, ITU-R BS.1770)", "chords", "meter", "form / sections", "timbre beyond centroid and balance", "masking"]
+    out["not_computed"] = ["chord extensions / inversions (triads only)", "meter beyond 3-vs-4 grouping", "section LABELS (only boundaries)", "timbre beyond centroid and balance", "masking"]
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+# ADDED 2026-11-18 (review pass): LUFS per ITU-R BS.1770, chords, meter, sections. Each has a known-answer test in test_music_study.py. Sources for these are still the same teaching pages (they name
+# loudness, chords, meter and form as vocabulary but give NO algorithm); the algorithms are the published standards / textbook methods, stated here, not guide-derived.
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+K1_B = np.array([1.53512485958697, -2.69169618940638, 1.19839281085285]); K1_A = np.array([1.0, -1.69065929318241, 0.73248077421585])   # BS.1770 stage 1 (shelf), 48 kHz
+K2_B = np.array([1.0, -2.0, 1.0]); K2_A = np.array([1.0, -1.99004745483398, 0.99007225036621])                                      # BS.1770 stage 2 (high-pass), 48 kHz
+
+
+def biquad(b, a, x):
+    y = np.zeros_like(x); z1 = z2 = 0.0
+    for i, v in enumerate(x):   # direct form II transposed
+        o = b[0] * v + z1
+        z1 = b[1] * v - a[1] * o + z2
+        z2 = b[2] * v - a[2] * o
+        y[i] = o
+    return y
+
+
+def lufs(channels, fs=48000):
+    """integrated loudness (BS.1770-4: K-weighting, 400 ms blocks with 75 % overlap, absolute gate -70 LUFS, relative gate -10 LU) and loudness range (EBU 3342-style, 3 s blocks, relative gate -20 LU, 10th-95th percentile).
+    channels: list of float arrays at 48 kHz (L, R). Only valid at 48 kHz (the stage coefficients are 48 kHz)."""
+    assert fs == 48000, "BS.1770 coefficients are for 48 kHz"
+    w = [biquad(K2_B, K2_A, biquad(K1_B, K1_A, np.asarray(c, float))) for c in channels]
+    def blocks(sec, overlap):
+        n, step = int(sec * fs), int(sec * fs * (1 - overlap)); out = []
+        for s0 in range(0, len(w[0]) - n + 1, step): out.append(sum(float(np.mean(ch[s0:s0 + n] ** 2)) for ch in w))
+        return np.array(out)
+    def l(z): return -0.691 + 10 * np.log10(np.maximum(z, 1e-12))
+    z = blocks(0.4, 0.75)
+    if z.size == 0: return {"integrated_lufs": None, "loudness_range_lu": None}
+    g1 = z[l(z) > -70]
+    if g1.size == 0: return {"integrated_lufs": None, "loudness_range_lu": None}
+    rel = l(g1.mean()) - 10
+    g2 = g1[l(g1) > rel]
+    integrated = float(l(g2.mean()))
+    st = blocks(3.0, 2 / 3)
+    lra = None
+    if st.size:
+        s1 = st[l(st) > -70]
+        if s1.size:
+            s2 = s1[l(s1) > l(s1.mean()) - 20]
+            if s2.size > 1: lra = float(np.percentile(l(s2), 95) - np.percentile(l(s2), 10))
+    return {"integrated_lufs": round(integrated, 2), "loudness_range_lu": round(lra, 2) if lra is not None else None}
+
+
+def lufs_ffmpeg(path):
+    """integrated loudness and LRA through ffmpeg's `ebur128` filter (an independent BS.1770 / EBU R128 implementation; fast on real files). test_music_study.py cross-checks `lufs()` against it."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True, timeout=300)
+    import re
+    i = re.search(r"\n\s*I:\s+(-?[0-9.]+)\s+LUFS", r.stderr); l = re.search(r"LRA:\s+(-?[0-9.]+)\s+LU", r.stderr)
+    return {"integrated_lufs": float(i.group(1)) if i else None, "loudness_range_lu": float(l.group(1)) if l else None, "source": "ffmpeg ebur128"}
+
+
+def chroma_series(mono, N=4096, H=2048):
+    win = np.hanning(N); freqs = np.fft.rfftfreq(N, 1 / SR); sel = (freqs >= 55) & (freqs <= 2000)
+    pc = (np.round(12 * np.log2(freqs[sel] / 440.0)).astype(int) + 9) % 12
+    out = []
+    for s0 in range(0, max(1, len(mono) - N), H):
+        seg = mono[s0:s0 + N]
+        if len(seg) < N: seg = np.pad(seg, (0, N - len(seg)))
+        c = np.zeros(12); np.add.at(c, pc, np.abs(np.fft.rfft(seg * win))[sel]); out.append(c)
+    return np.array(out), H / SR
+
+
+def chords(mono, seg_s=0.5):
+    ch, hop = chroma_series(mono)
+    per = max(1, int(seg_s / hop)); res = []
+    tmpl = {}
+    for root in range(12):
+        for q, iv in (("maj", (0, 4, 7)), ("min", (0, 3, 7))):
+            t = np.zeros(12); t[[(root + i) % 12 for i in iv]] = 1.0; tmpl[f"{NAMES[root]}{'' if q == 'maj' else 'm'}"] = t
+    for i in range(0, len(ch), per):
+        c = ch[i:i + per].sum(0)
+        if c.sum() <= 0: lab = "N"
+        else:
+            sc = {k: float(np.corrcoef(c, t)[0, 1]) for k, t in tmpl.items()}
+            k = max(sc, key=sc.get); lab = k if sc[k] > 0.6 else "N"
+        res.append((i * hop, lab))
+    out = []
+    for t0, lab in res:
+        if out and out[-1]["chord"] == lab: out[-1]["end_s"] = round(t0 + seg_s, 2)
+        else: out.append({"start_s": round(t0, 2), "end_s": round(t0 + seg_s, 2), "chord": lab})
+    return out
+
+
+def meter(flux, fps, bpm_candidates):
+    """bar length from the onset envelope: compare autocorrelation at 3 and 4 beats (and 6 / 8) for each tempo candidate; reports the better-supported grouping or 'ambiguous'."""
+    f = np.asarray(flux, float) - np.mean(flux); ac = np.correlate(f, f, "full")[len(f) - 1:]
+    best = None
+    for bpm in bpm_candidates:
+        beat = 60.0 * fps / bpm
+        def at(k):
+            i = int(round(k * beat)); return float(ac[i]) if i < len(ac) else 0.0
+        s3, s4 = at(3), at(4)
+        sc = max(s3, s4)
+        if best is None or sc > best[0]: best = (sc, bpm, s3, s4)
+    if best is None or best[0] <= 0: return {"grouping": "unknown"}
+    _, bpm, s3, s4 = best
+    g = "3 beats per bar" if s3 > 1.1 * s4 else "4 beats per bar" if s4 > 1.1 * s3 else "ambiguous (3 vs 4 within 10 %)"
+    return {"grouping": g, "assumed_bpm": round(bpm, 1), "autocorr_3_beats": round(s3, 1), "autocorr_4_beats": round(s4, 1)}
+
+
+def sections(mono, win_s=4.0):
+    ch, hop = chroma_series(mono)
+    k = max(2, int(win_s / hop)); nov = np.zeros(len(ch))
+    for i in range(k, len(ch) - k):
+        a, b = ch[i - k:i].mean(0), ch[i:i + k].mean(0)
+        nov[i] = 1 - float(np.corrcoef(a, b)[0, 1]) if a.std() > 0 and b.std() > 0 else 0.0
+    peaks = [i for i in range(1, len(nov) - 1) if nov[i] > 0.25 and nov[i] >= nov[i - 1] and nov[i] >= nov[i + 1]]
+    out = []
+    for i in sorted(peaks, key=lambda i: -nov[i]):
+        if all(abs(i - j) > k for j in out): out.append(i)
+    return {"boundaries_s": sorted(round(i * hop, 2) for i in out), "method": "chroma novelty, 4 s windows, threshold 0.25 (project choice)"}
 
 
 def study(path):
@@ -118,6 +233,10 @@ def study(path):
     r = study_samples(a[0], a[1] if stereo else None, stereo)
     r["file"] = os.path.basename(path)
     r["source_was_stereo"] = bool(stereo)
+    mono = (a[0] + a[1]) / 2
+    r["chords"] = chords(mono)[:200]
+    r["sections"] = sections(mono)
+    r["loudness"] = lufs_ffmpeg(path)   # fast independent implementation; the in-repo lufs() is verified against it in the tests
     return r
 
 

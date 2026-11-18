@@ -46,5 +46,63 @@ class T(unittest.TestCase):
         mono = M.study_samples(0.3 * np.sin(2 * np.pi * 300 * t), 0.3 * np.sin(2 * np.pi * 300 * t), True)
         self.assertGreater(wide["stereo"]["side_to_mid_db"], mono["stereo"]["side_to_mid_db"] + 20)
 
+
+class Review(unittest.TestCase):
+    def test_lufs_matches_ffmpeg_ebur128_on_varying_programme(self):
+        import wave, tempfile, os
+        fs = 48000; t = np.arange(fs * 5) / fs
+        env = np.where(t < 2.5, 0.25, 0.04)                                              # loud half, quiet half
+        l = env * np.sin(2 * np.pi * 220 * t) + 0.5 * env * np.sin(2 * np.pi * 3300 * t); r = 0.7 * env * np.sin(2 * np.pi * 440 * t)
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.wav")
+            with wave.open(p, "wb") as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(fs)
+                w.writeframes((np.stack([l, r], 1) * 32767).astype("<i2").tobytes())
+            ref = M.lufs_ffmpeg(p)["integrated_lufs"]
+        mine = M.lufs([l, r])["integrated_lufs"]
+        self.assertAlmostEqual(mine, ref, delta=0.3)
+    def test_lufs_ebu_calibration(self):
+        fs = 48000; t = np.arange(fs * 4) / fs
+        a = 10 ** (-23 / 20) * np.sin(2 * np.pi * 1000 * t)
+        self.assertAlmostEqual(M.lufs([a, a])["integrated_lufs"], -23.0, delta=0.1)            # EBU Tech 3341: stereo 1 kHz at -23 dBFS reads -23.0 LUFS
+        self.assertAlmostEqual(M.lufs([a])["integrated_lufs"], -26.0, delta=0.1)                # one channel: -3 LU
+        padded = np.concatenate([a, np.zeros(fs * 4)])                                         # silence is gated out, but blocks straddling the tone/silence boundary still count (ffmpeg ebur128 also reads -23.2)
+        self.assertAlmostEqual(M.lufs([padded, padded])["integrated_lufs"], -23.2, delta=0.1)
+    def test_chord_sequence(self):
+        def triad(root_midi, dur, q):
+            iv = (0, 4, 7) if q == "maj" else (0, 3, 7)
+            tt = np.arange(int(dur * M.SR)) / M.SR
+            return sum(0.2 * np.sin(2 * np.pi * 440 * 2 ** ((root_midi + i - 69) / 12) * tt) for i in iv)
+        x = np.concatenate([triad(60, 2, "maj"), triad(67, 2, "maj"), triad(69, 2, "min")])   # C, G, Am
+        out = [c["chord"] for c in M.chords(x)]
+        seq = [c for i, c in enumerate(out) if c != "N" and (i == 0 or c != out[i - 1])]   # a segment straddling a change mixes two chords and honestly reads N
+        seq = [c for i, c in enumerate(seq) if i == 0 or c != seq[i - 1]]
+        self.assertEqual(seq, ["C", "G", "Am"], out)
+    def test_meter_three_vs_four(self):
+        def clicks(group, bpm=120, beats=64):
+            beat = 60 / bpm; x = np.zeros(int(M.SR * beat * beats))
+            for k in range(beats):
+                i = int(k * beat * M.SR); amp = 1.0 if k % group == 0 else 0.4; tt = np.arange(int(0.05 * M.SR)) / M.SR
+                x[i:i + len(tt)] += amp * np.sin(2 * np.pi * 800 * tt) * np.exp(-60 * tt)
+            return x
+        for group, want in ((3, "3 beats per bar"), (4, "4 beats per bar")):
+            r = M.study_samples(clicks(group)); fl = None
+            # recompute the flux the same way study_samples does (fine hop) via its tempo output candidates
+            bpms = [r["tempo"]["bpm"]] + r["tempo"]["alternatives_double_or_half"]
+            # onset envelope at 512 hop
+            n2, h2 = 2048, 512; win = np.hanning(n2); x = clicks(group); prev = None; flux = []
+            for s0 in range(0, len(x) - n2, h2):
+                mg = np.abs(np.fft.rfft(x[s0:s0 + n2] * win))
+                if prev is not None: flux.append(float(np.sum(np.maximum(mg - prev, 0))))
+                prev = mg
+            self.assertEqual(M.meter(flux, M.SR / h2, bpms)["grouping"], want, (group, bpms))
+    def test_section_boundary(self):
+        def arp(freqs, dur):
+            tt = np.arange(int(dur * M.SR)) / M.SR
+            return sum(0.2 * np.sin(2 * np.pi * f * tt) for f in freqs)
+        x = np.concatenate([arp([440.0, 554.37, 659.25], 12), arp([369.99, 440.0, 554.37], 12)])    # A major then F# minor: a harmonic change at 12 s
+        b = M.sections(x)["boundaries_s"]
+        self.assertTrue(any(abs(v - 12) < 1.5 for v in b), b)
+
 if __name__ == "__main__":
     unittest.main()
