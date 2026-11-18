@@ -46,6 +46,7 @@ import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { recordStudy, summaries } from "../shared/study_record.mjs";
 
 const PORT = Number(process.env.OZONE_VISUAL_PORT ?? 3220);
 const IMAGE_PIPELINE = process.env.OZONE_IMAGE_PIPELINE
@@ -775,7 +776,8 @@ const server = createServer((req, res) => {
         const pngPath = input.image_base64 ? ingestBase64(String(input.image_base64)) : await captureScreen();
         const out = await runImagePipeline({ action: { type: "ArtStudy", image_data: { FilePath: pngPath } } });
         if (!out.success) { reply(res, 200, { success: false, error: out.error ?? "ArtStudy failed" }); return; }
-        reply(res, 200, { success: true, output: out.result });
+        const rec = input.record === false ? null : await recordStudy({ modality: "image", kind: "art_study", subject: input.subject ?? (input.image_base64 ? "ingested image" : "screen capture"), summary: summaries.art(out.result), metrics: out.result });
+        reply(res, 200, { success: true, output: out.result, recorded_container_id: rec?.id ?? null, ...(rec && !rec.id ? { record_note: rec.reason } : {}) });
         return;
       }
       if (tool === "camera_capture") {

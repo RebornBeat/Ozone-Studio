@@ -10,10 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
+import { recordStudy, summaries } from "../shared/study_record.mjs";
+import { execFile } from "node:child_process";
 
 const PORT = Number(process.env.OZONE_CAD_PORT ?? 3286);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TOOLS = ["cad_status", "cad_study"];
+const TOOLS = ["cad_status", "cad_study", "mesh_study"];
+const MESH_EXT = [".obj", ".stl", ".ply", ".gltf", ".glb"];
+const THREED = process.env.OZONE_THREED_PIPELINE ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "3D");
 const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep"];
 function freecad() {
   if (process.env.OZONE_FREECAD_APPIMAGE) return process.env.OZONE_FREECAD_APPIMAGE;
@@ -31,6 +35,19 @@ function runFreecad(app, env) {
 async function handle(tool, input) {
   const app = freecad();
   if (tool === "cad_status") return { success: true, output: { freecad: app, note: app ? "FreeCAD runs headless through its AppImage; startup is slow" : "no FreeCAD AppImage found in ~/Apps (set OZONE_FREECAD_APPIMAGE)" } };
+  if (tool === "mesh_study") {
+    // 3D modality (pipeline 109) StudyMesh on a mesh file — read-only; the pipeline reads the file itself
+    const abs = path.resolve(String(input.path ?? ""));
+    if (!MESH_EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing mesh file (${MESH_EXT.join(" ")})`);
+    if (!fs.existsSync(THREED)) return { success: false, error: `the 3D pipeline binary is missing (${THREED})` };
+    const stdout = await new Promise((resolve, reject) => execFile(THREED, ["--input", JSON.stringify({ type: "StudyMesh", data: { FromFile: { file_path: abs, object_name: null } } })], { timeout: 120000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" }, (e, so) => (so ? resolve(so) : reject(e ?? new Error("no output")))));
+    const r = JSON.parse(stdout);
+    if (!r.success) return { success: false, error: r.error ?? "StudyMesh failed" };
+    const studies = r.query_result;
+    const ids = [];
+    if (input.record !== false) for (const m of studies) ids.push((await recordStudy({ modality: "3d", kind: "mesh_study", subject: `${path.basename(abs)} / ${m.name}`, summary: summaries.mesh(m), metrics: m })).id);
+    return { success: true, output: { studies }, recorded_container_ids: ids };
+  }
   if (tool !== "cad_study") return { success: false, error: `unknown cad tool '${tool}' (${TOOLS.join(", ")})` };
   if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };
   const abs = path.resolve(String(input.path ?? ""));
@@ -42,7 +59,9 @@ async function handle(tool, input) {
     const out = path.join(dir, "out.json");
     await runFreecad(app, { OZONE_CAD_FILE: dst, OZONE_CAD_OUT: out, HOME: process.env.HOME });
     if (!fs.existsSync(out)) return { success: false, error: "FreeCAD produced no result (timed out or crashed)" };
-    return JSON.parse(fs.readFileSync(out, "utf8"));
+    const r = JSON.parse(fs.readFileSync(out, "utf8"));
+    if (r.success && input.record !== false) { const rec = await recordStudy({ modality: "cad", kind: "cad_study", subject: path.basename(abs), summary: summaries.cad(r.output), metrics: r.output }); r.recorded_container_id = rec.id ?? null; }
+    return r;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 const reply = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };

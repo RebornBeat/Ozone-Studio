@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
+import { recordStudy, summaries } from "../shared/study_record.mjs";
 
 const PORT = Number(process.env.OZONE_EE_PORT ?? 3285);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,17 +58,23 @@ async function handle(tool, input) {
         if (erc) {
           const v = (rep.sheets ?? []).flatMap((s) => s.violations ?? []);
           const by = {}; for (const x of v) by[x.type] = (by[x.type] ?? 0) + 1;
-          return { success: true, output: { violations: v.length, by_type: by, sample: v.slice(0, 10).map((x) => ({ type: x.type, severity: x.severity, text: x.description })) } };
+          const o = { violations: v.length, by_type: by, sample: v.slice(0, 10).map((x) => ({ type: x.type, severity: x.severity, text: x.description })) };
+          const rec = input.record === false ? null : await recordStudy({ modality: "electronics", kind: "erc", subject: path.basename(abs), summary: summaries.rules("ERC", o), metrics: { violations: o.violations, by_type: by } });
+          return { success: true, output: o, recorded_container_id: rec?.id ?? null };
         }
         const v = rep.violations ?? []; const by = {}; for (const x of v) by[x.type] = (by[x.type] ?? 0) + 1;
-        return { success: true, output: { violations: v.length, by_type: by, unconnected_items: (rep.unconnected_items ?? []).length, schematic_parity: (rep.schematic_parity ?? []).length, sample: v.slice(0, 10).map((x) => ({ type: x.type, severity: x.severity, text: x.description })) } };
+        const o = { violations: v.length, by_type: by, unconnected_items: (rep.unconnected_items ?? []).length, schematic_parity: (rep.schematic_parity ?? []).length, sample: v.slice(0, 10).map((x) => ({ type: x.type, severity: x.severity, text: x.description })) };
+        const rec = input.record === false ? null : await recordStudy({ modality: "electronics", kind: "drc", subject: path.basename(abs), summary: summaries.rules("DRC", o), metrics: { violations: o.violations, by_type: by, unconnected_items: o.unconnected_items } });
+        return { success: true, output: o, recorded_container_id: rec?.id ?? null };
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
     case "ee_pcb_study": {
       const abs = checkFile(input.path, ".kicad_pcb");
       const r = await run("python3", ["-I", path.join(HERE, "pcb_study.py"), abs], 60000);
       if (!r.ok) return { success: false, error: r.err || "pcb_study failed" };
-      return { success: true, output: JSON.parse(r.out) };
+      const o = JSON.parse(r.out);
+      const rec = input.record === false ? null : await recordStudy({ modality: "electronics", kind: "pcb_study", subject: path.basename(abs), summary: summaries.pcb(o), metrics: o });
+      return { success: true, output: o, recorded_container_id: rec?.id ?? null };
     }
     default: return { success: false, error: `unknown ee tool '${tool}' (${TOOLS.join(", ")})` };
   }
