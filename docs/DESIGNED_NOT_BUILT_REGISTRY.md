@@ -283,6 +283,8 @@ tools run on top of each modality? Should launch AUTO-RUN per-modality tools (li
 - **Acceptance**: new row (X11): drop a PNG into a project → the image affinity auto-runs
   yolo_graph → detections land as graph nodes/edges + ripple (the X1/X7 chain, hands-free).
 
+> **STATE ADDENDUM 2026-11-18 (additive):** §7's affinity TABLE (read side) is now BUILT — `assets/modality_affinity/default.json` + `GET/POST /modality/affinity` (tools marked `registered` against the live registry; every row `autostart: none`). The AUTO-RUN pass (`scan`) is still NOT built. New tools since: ears-mcp, visual-mcp camera/art_study, ee-mcp, cad-mcp, roblox-mcp. Full state + viewer/stacking design: docs/MODALITY_ENGINES_STACKING_AND_VIEWERS_2026-11-18.md.
+
 ## 8. Production-path doctrine — CAPTURED (operator: "what users experience upon downloading")
 
 The EU ingest debugging surfaced the rule the codebase now follows: **runtime paths resolve against

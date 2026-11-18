@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "doctrine": "content arrives -> the MODALITY runs itself on it first (its pipeline -> the base graph) -> tools/MCPs run ON TOP as guests and extend the same graph (every addition ripples into graph-native expansion). Per-installation, operator-editable (<data_dir>/modality_affinity.json overrides this seed). autostart: none | scan. EVERYTHING defaults to none: a scan costs tool calls, every call is metered and jurisdiction-gated, and sources that can show people (camera, microphone) are never auto-run.",
+  "rows": [
+    { "modality": "image", "pipeline": 102, "owning_run": "Analyze / ArtStudy / CreateGraph", "tools": [
+      { "mcp": "visual-mcp", "tool": "art_study", "autostart": "none", "note": "drawing/painting fundamentals measured from pixels (also an owning-modality action: ArtStudy)" },
+      { "mcp": "visual-mcp", "tool": "yolo_graph", "autostart": "none", "note": "object detection -> graph nodes/edges; the documented acceptance chain (drop a PNG -> detections as graph)" },
+      { "mcp": "visual-mcp", "tool": "yolo_detect", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "yolo_segment", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "pose_detect", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "depth_graph", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "depth_estimate", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "scene_graph", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "shape_detect", "autostart": "none" },
+      { "mcp": "visual-mcp", "tool": "visual_describe", "autostart": "none" }
+    ], "sources_never_auto": ["camera_capture"] },
+    { "modality": "audio", "pipeline": 103, "owning_run": "Analyze / Identify (tool first, direct path fallback)", "tools": [
+      { "mcp": "ears-mcp", "tool": "ears_identify", "autostart": "none", "note": "sound identification on a local audio file; the audio modality calls it through /mcp/call" }
+    ], "sources_never_auto": ["ears_listen"] },
+    { "modality": "text", "pipeline": 100, "owning_run": "Analyze / CreateGraph", "tools": [
+      { "mcp": "document-mcp", "tool": "document_extract", "autostart": "none", "note": "PDF/Office -> text, then the text modality graphs it" },
+      { "mcp": "document-mcp", "tool": "document_info", "autostart": "none" },
+      { "mcp": "document-mcp", "tool": "document_images", "autostart": "none", "note": "embedded images -> image modality (cross-modal chain)" }
+    ] },
+    { "modality": "3D", "pipeline": 109, "owning_run": "AnalyzeMesh / StudyMesh / AnalyzeScene", "tools": [
+      { "mcp": "bridges", "tool": "blender_create_object", "autostart": "none", "note": "Blender bridge (:3210) — registered only when the farm bridge runs" },
+      { "mcp": "threed-mcp", "tool": "threed", "autostart": "none", "note": "family :3250 — registered only when running" }
+    ], "chains": ["Blender render -> image modality (ArtStudy)", "glTF/OBJ/STL file -> StudyMesh"] },
+    { "modality": "CAD", "pipeline": null, "owning_run": "CAD pipeline (parametric / assembly)", "tools": [
+      { "mcp": "cad-mcp", "tool": "cad_study", "autostart": "none", "note": "FreeCAD headless: sketch constraint state + solid properties (slow startup)" }
+    ], "chains": ["STEP/FCStd -> mesh -> 3D StudyMesh", "CAD drawing/screenshot -> image modality"] },
+    { "modality": "electronics", "pipeline": null, "owning_run": "(no owning pipeline yet — KiCad files are read by the tool)", "tools": [
+      { "mcp": "ee-mcp", "tool": "ee_erc", "autostart": "none" },
+      { "mcp": "ee-mcp", "tool": "ee_drc", "autostart": "none" },
+      { "mcp": "ee-mcp", "tool": "ee_pcb_study", "autostart": "none" }
+    ], "chains": ["PCB outline/3D model -> CAD/3D"] }
+  ],
+  "chains_note": "cross-modality stacking: one source feeding several modality graphs (video -> frames -> image; Blender render -> image; CAD -> mesh -> 3D; camera frame -> image), each graph kept per modality with typed relationships between them (LinkToModality) so span-out and graph search can fan across."
+}

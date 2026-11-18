@@ -6125,6 +6125,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/ears/identify", post(ears_identify))
         .route("/ears/record", post(ears_record))
         .route("/mcp/tools/settings", get(mcp_tool_settings_get).post(mcp_tool_settings_set))
+        .route("/modality/affinity", get(modality_affinity_get).post(modality_affinity_set))
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
@@ -6979,6 +6980,56 @@ async fn ears_record(State(state): State<Arc<AppState>>, headers: axum::http::He
     };
     let events = crate::ears::record_identification(&store, &spans, &path, &source).await;
     Json(serde_json::json!({ "success": true, "event_containers": events }))
+}
+
+/// GET /modality/affinity — the modality -> tool AFFINITY table (docs/DESIGNED_NOT_BUILT_REGISTRY.md §7, docs/MODALITY_TOOL_AFFINITY_GUIDE.md): which tools can run ON TOP of each
+/// modality, with each tool marked `registered` against the live tool registry (so the table never claims a tool that is not there). Source = `<data_dir>/modality_affinity.json`
+/// when the operator saved one, else the seeded default. READ-ONLY here; the auto-run pass that acts on `autostart: scan` rows is NOT built (every row ships `none`).
+async fn modality_affinity_get(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session or the host's internal token only");
+    }
+    let data_dir = { state.runtime.read().await.config.general.data_dir.clone() };
+    let (mut table, source) = match std::fs::read_to_string(format!("{data_dir}/modality_affinity.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        Some(v) => (v, "data_dir"),
+        None => (serde_json::from_str::<serde_json::Value>(include_str!("../../assets/modality_affinity/default.json")).unwrap_or_default(), "default"),
+    };
+    let registered: std::collections::HashSet<String> = std::fs::read_to_string(format!("{data_dir}/mcp_tool_registry.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_array().cloned())
+        .map(|a| a.iter().filter_map(|r| r.get("name").and_then(|n| n.as_str()).map(|n| n.to_string())).collect())
+        .unwrap_or_default();
+    if let Some(rows) = table.get_mut("rows").and_then(|r| r.as_array_mut()) {
+        for row in rows {
+            if let Some(tools) = row.get_mut("tools").and_then(|t| t.as_array_mut()) {
+                for t in tools {
+                    let name = t.get("tool").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                    t["registered"] = serde_json::json!(registered.contains(&name));
+                }
+            }
+        }
+    }
+    Json(serde_json::json!({ "success": true, "source": source, "table": table }))
+}
+
+/// POST /modality/affinity {table:{rows:[…]}} — save this installation's table (operator session only; ≤ 64 KB; must contain a `rows` array of {modality, tools[]}).
+async fn modality_affinity_set(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("operator session only (assigning tools to modalities is an operator action)");
+    }
+    let Some(table) = body.get("table").filter(|t| t.get("rows").and_then(|r| r.as_array()).map_or(false, |rows| rows.iter().all(|r| r.get("modality").and_then(|m| m.as_str()).is_some() && r.get("tools").map_or(true, |t| t.is_array())))) else {
+        return jx_err("`table.rows` must be an array of {modality, tools[]}");
+    };
+    let text = serde_json::to_string_pretty(table).unwrap_or_default();
+    if text.len() > 64 * 1024 {
+        return jx_err("table is over the 64 KB limit");
+    }
+    let data_dir = { state.runtime.read().await.config.general.data_dir.clone() };
+    match std::fs::write(format!("{data_dir}/modality_affinity.json"), text) {
+        Ok(()) => Json(serde_json::json!({ "success": true })),
+        Err(e) => jx_err(format!("could not save: {e}")),
+    }
 }
 
 fn tool_settings_path(name: &str) -> Option<std::path::PathBuf> {
