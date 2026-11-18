@@ -24,6 +24,47 @@ def calls(fn):
             if isinstance(f, ast.Name): out.add(f.id)
             elif isinstance(f, ast.Attribute): out.add(f.attr)
     return out
+_TS = {}
+def _treesitter(fp, text):
+    """Exact function list + cyclomatic complexity for Rust / JS / TS with tree-sitter (tools-venv). Returns [(name, line, lines, complexity, called names, owner)] or None when unavailable."""
+    ext = os.path.splitext(fp)[1]
+    try:
+        import tree_sitter as T
+        if ext == ".rs": import tree_sitter_rust as L; lang = "rust"
+        elif ext in (".js", ".mjs"): import tree_sitter_javascript as L; lang = "js"
+        else: return None
+    except Exception:
+        return None
+    if lang not in _TS: _TS[lang] = T.Parser(T.Language(L.language()))
+    src = text.encode("utf8"); tree = _TS[lang].parse(src)
+    FN = {"rust": ("function_item",), "js": ("function_declaration", "method_definition", "generator_function_declaration")}[lang]
+    DEC = {"rust": {"if_expression", "for_expression", "while_expression", "loop_expression", "match_arm", "try_expression"}, "js": {"if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "catch_clause", "switch_case", "ternary_expression"}}[lang]
+    out = []
+    def walk(n, owner):
+        if n.type in FN:
+            nm = n.child_by_field_name("name"); body = n.child_by_field_name("body")
+            if nm is not None and body is not None:
+                cx, cs = 1, set(); stack = [body]
+                while stack:
+                    x = stack.pop()
+                    if x.type in FN and x is not n: continue          # nested fn items are their own functions
+                    if x.type in DEC: cx += 1
+                    elif x.type == "binary_expression" and any(c.type in ("&&", "||", "??") for c in x.children): cx += 1
+                    elif x.type == "macro_invocation":      # macro arguments are a token tree (assert_eq!(f(1), 2)): scan them for `name(` — real Rust tests call the code under test inside macros
+                        cs.update(re.findall(r"\b([A-Za-z_]\w*)\s*\(", x.text.decode("utf8", "ignore")))
+                    elif x.type == "call_expression":
+                        f = x.child_by_field_name("function")
+                        if f is not None:
+                            t = f.text.decode("utf8", "ignore"); cs.add(re.split(r"[.:]+", t)[-1])
+                    stack.extend(x.children)
+                prev = n.prev_named_sibling
+                is_test = bool(prev is not None and prev.type == "attribute_item" and re.search(rb"\btest\b", prev.text)) or nm.text.decode("utf8", "ignore").startswith("test")
+                out.append((nm.text.decode("utf8", "ignore"), n.start_point[0] + 1, n.end_point[0] - n.start_point[0] + 1, cx, cs, owner, is_test))
+        for c in n.children:
+            walk(c, (c.child_by_field_name("type").text.decode("utf8", "ignore") if lang == "rust" and c.type == "impl_item" and c.child_by_field_name("type") is not None else owner))
+    walk(tree.root_node, None)
+    return out
+
 def files_of(path):
     if os.path.isfile(path): return [path]
     out = []
@@ -58,11 +99,17 @@ def extract(path):
                         g.edge(parent, fnn, "Contains"); funcs.setdefault(node.name, []).append((fnn, calls(node), node))
                         if node.name.startswith("test"): tests.append((fnn, calls(node)))
         else:
-            n_approx += 1
-            for mm in re.finditer(r"^\s*(?:pub\s+)?(?:async\s+)?(?:fn|function)\s+(\w+)|^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s*(?:export\s+)?const\s+(\w+)\s*=\s*(?:async\s*)?\(", text, re.M):
-                nm = next(x for x in mm.groups() if x); body = text[mm.end():mm.end() + 3000]
-                cx = 1 + len(re.findall(r"\b(?:if|for|while|match|case|catch)\b|&&|\|\||\?\s", body.split("\n\n")[0]))
-                fnn = g.node("Function", nm, f"function {nm}", module=rel, cyclomatic_complexity=cx, approximate=True); g.edge(m, fnn, "Contains"); funcs.setdefault(nm, []).append((fnn, set(re.findall(r"\b(\w+)\(", body[:1500])), None))
+            ts = _treesitter(fp, text)
+            if ts is None:
+                n_approx += 1
+                for mm in re.finditer(r"^\s*(?:pub\s+)?(?:async\s+)?(?:fn|function)\s+(\w+)|^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)", text, re.M):
+                    nm = next(x for x in mm.groups() if x); fnn = g.node("Function", nm, f"function {nm}", module=rel, approximate=True); g.edge(m, fnn, "Contains"); funcs.setdefault(nm, []).append((fnn, set(), None))
+            else:
+                for nm, line, lines_, cx, cs, owner, is_test in ts:
+                    parent = m
+                    fnn = g.node("Function", nm, f"fn {nm}", module=rel, line=line, lines=lines_, cyclomatic_complexity=cx, parser="tree-sitter", **({"owner": owner} if owner else {}))
+                    g.edge(parent, fnn, "Contains"); funcs.setdefault(nm, []).append((fnn, cs, None))
+                    if is_test: tests.append((fnn, cs)); g.nodes[fnn - 1]["properties"]["is_test"] = True
     called = set()
     for name, lst in funcs.items():
         for fnn, cs, _ in lst:
@@ -80,7 +127,7 @@ def extract(path):
     dead = 0
     for name, lst in funcs.items():
         for fnn, _, node in lst:
-            if name not in called and not name.startswith(("test", "__")) and name != "main" and not (node is not None and node.decorator_list):
+            if name not in called and not name.startswith(("test", "__")) and name != "main" and not g.nodes[fnn - 1]["properties"].get("is_test") and not (node is not None and node.decorator_list):
                 g.nodes[fnn - 1]["properties"]["dead_candidate"] = True; dead += 1
     hi = sum(1 for lst in funcs.values() for fnn, _, _ in lst if g.nodes[fnn - 1]["properties"]["cyclomatic_complexity"] > 10)
     return g.out([f"Code {os.path.basename(path.rstrip('/'))}: {len(mods)} modules, {sum(len(v) for v in funcs.values())} functions ({hi} above complexity 10), {len(tests)} tests, {dead} dead-code candidates."],

@@ -241,6 +241,21 @@ class T(unittest.TestCase):
         self.assertIn(("Theorem 2", "Definition 1"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Requires"])
         self.assertGreater(etypes(r)["RelatesTo"], 0, "equations sharing the symbol x are related")
 
+
+    def test_rust_and_js_use_tree_sitter_exact_functions_complexity_and_tests(self):
+        import codegraph
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "a.rs"), "w").write("fn helper(x: i32) -> i32 { x + 1 }\nfn f(a: bool, b: bool) -> i32 {\n    if a && b { return helper(1); }\n    match a { true => 1, false => 2 }\n}\n#[test]\nfn checks_f() { assert_eq!(f(true, true), 2); }\n")
+        open(os.path.join(d, "b.js"), "w").write("function g(a, b) {\n  if (a || b) { return 1; }\n  for (const x of [1]) { }\n  return a ? 2 : 3;\n}\nfunction caller() { return g(1, 2); }\n")
+        r = codegraph.extract(d); valid(r)
+        fn = {n["name"]: n["properties"] for n in r["nodes"] if n["node_type"] == "Function"}
+        self.assertEqual(fn["f"]["cyclomatic_complexity"], 5, "1 + if + && + 2 match arms")
+        self.assertEqual(fn["g"]["cyclomatic_complexity"], 5, "1 + if + || + for + ternary")
+        self.assertTrue(all(v.get("parser") == "tree-sitter" for v in fn.values()))
+        name = {n["node_id"]: n["name"] for n in r["nodes"]}
+        self.assertIn(("checks_f", "f"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Tests"], "a Rust #[test] function is a test")
+        self.assertIn(("caller", "g"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Calls"])
+
     # ---- real datasets assembled by the real-data fork (~/ozone-data/real, manifest.tsv): independent ground truth ----
     RD = os.path.expanduser("~/ozone-data/real")
 
