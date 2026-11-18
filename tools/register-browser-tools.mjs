@@ -83,6 +83,10 @@ const FAMILIES = {
   } },
   security: { port: Number(process.env.OZONE_SECURITY_PORT ?? 3240), version: "0.2.0", tools: {
     exposure_report: "listeners split loopback/external, risky ports flagged", security_status: "security-mcp self posture (privileged?, tools)",
+    net_connections: "active TCP/UDP connections (ss -tunap), read-only",
+    listening_ports: "listening sockets only (ss -tulnp), read-only",
+    firewall_status: "nft/iptables firewall state, or an honest permission-denied report; never changes rules",
+    process_top: "top processes by cpu|mem, live snapshot",
   } },
 };
 const argv = process.argv.slice(2);
