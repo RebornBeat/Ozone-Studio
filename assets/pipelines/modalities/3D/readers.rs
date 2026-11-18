@@ -162,6 +162,9 @@ pub struct Mesh {
     pub faces: Vec<Vec<u32>>,
     pub has_uvs: bool,
     pub uv_count: usize,
+    /// UV coordinates and per-face UV indices (OBJ only so far; empty when the file has none — added for the UV study, 2026-11-18). face_uvs[i] is empty when face i has no UVs.
+    pub uv_coords: Vec<[f64; 2]>,
+    pub face_uvs: Vec<Vec<u32>>,
     pub has_normals: bool,
     /// When vertex data could not be read (e.g. missing external glTF buffer)
     /// these come from declared accessor min/max / counts instead.
@@ -312,6 +315,9 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
     let mut pos: Vec<V3> = Vec::new();
     let mut vt_count = 0usize;
     let mut vn_count = 0usize;
+    let mut vt: Vec<[f64; 2]> = Vec::new();
+    // face UV indices (global), parallel to each group's faces
+    let mut group_uvs: Vec<Vec<Vec<usize>>> = vec![Vec::new()];
     // (name, faces as global vertex indices, saw_uv, saw_normal)
     let mut groups: Vec<(String, Vec<Vec<usize>>, bool, bool)> = vec![("obj".to_string(), Vec::new(), false, false)];
     for raw in text.lines() {
@@ -328,7 +334,11 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
                     pos.push([c[0], c[1], c[2]]);
                 }
             }
-            "vt" => vt_count += 1,
+            "vt" => {
+                vt_count += 1;
+                let c: Vec<f64> = it.take(2).filter_map(|t| t.parse::<f64>().ok()).collect();
+                vt.push(if c.len() == 2 { [c[0], c[1]] } else { [0.0, 0.0] });
+            }
             "vn" => vn_count += 1,
             "o" | "g" => {
                 let name = it.collect::<Vec<_>>().join(" ");
@@ -340,10 +350,13 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
                     }
                 } else {
                     groups.push((name, Vec::new(), false, false));
+                    group_uvs.push(Vec::new());
                 }
             }
             "f" => {
                 let mut face: Vec<usize> = Vec::new();
+                let mut face_uv: Vec<usize> = Vec::new();
+                let mut uv_ok = true;
                 let mut ok = true;
                 let mut saw_uv = false;
                 let mut saw_n = false;
@@ -354,6 +367,13 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
                     let ni = parts.next();
                     if ti.map_or(false, |t| !t.is_empty()) {
                         saw_uv = true;
+                        match ti.unwrap_or("").parse::<i64>() {
+                            Ok(t) if t > 0 && (t as usize) <= vt.len() => face_uv.push((t - 1) as usize),
+                            Ok(t) if t < 0 && (-t) as usize <= vt.len() => face_uv.push(vt.len() - (-t) as usize),
+                            _ => uv_ok = false,
+                        }
+                    } else {
+                        uv_ok = false;
                     }
                     if ni.map_or(false, |t| !t.is_empty()) {
                         saw_n = true;
@@ -372,6 +392,9 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
                         g.1.push(face);
                         g.2 |= saw_uv;
                         g.3 |= saw_n;
+                        if let Some(gu) = group_uvs.last_mut() {
+                            gu.push(if uv_ok { face_uv } else { Vec::new() });
+                        }
                     }
                 }
             }
@@ -379,10 +402,11 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
         }
     }
     let mut out = Vec::new();
-    for (name, faces, saw_uv, saw_n) in groups {
+    for (gi_idx, (name, faces, saw_uv, saw_n)) in groups.into_iter().enumerate() {
         if faces.is_empty() {
             continue;
         }
+        let guv = group_uvs.get(gi_idx).cloned().unwrap_or_default();
         let mut remap: HashMap<usize, u32> = HashMap::new();
         let mut positions: Vec<V3> = Vec::new();
         let mut local_faces: Vec<Vec<u32>> = Vec::with_capacity(faces.len());
@@ -403,6 +427,8 @@ pub fn parse_obj(text: &str) -> Result<Vec<Mesh>, String> {
             faces: local_faces,
             has_uvs: saw_uv,
             uv_count: if saw_uv { vt_count } else { 0 },
+            uv_coords: if saw_uv { vt.clone() } else { Vec::new() },
+            face_uvs: if saw_uv { guv.iter().map(|f| f.iter().map(|&i| i as u32).collect()).collect() } else { Vec::new() },
             has_normals: saw_n || vn_count > 0 && saw_n,
             ..Default::default()
         });

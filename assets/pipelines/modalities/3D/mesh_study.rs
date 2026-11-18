@@ -15,14 +15,32 @@
 //!   symmetry (modelling half, mirroring)    -> per-axis share of vertices with a mirror partner across the bounding-box centre plane
 //!   proportions                             -> bounding-box dimensions, sorted ratios, longest axis
 //!   watertight / manifold / normals         -> from readers::metrics: closed, oriented (consistent winding), boundary + non-manifold edges, volume
-//! NOT computed: edge flow along features (needs curvature), UV distortion / texel density (needs UV coordinates, only counts are kept), silhouette, polycount budgets.
+//!   UV unwrapping (distortion, density, seams)  -> [ADDED in the review pass; OBJ only: the reader now keeps UV coordinates] per-triangle UV/3D area ratio = TEXEL DENSITY (mean + coefficient of variation: uniform density = low CV),
+//!                                                  STRETCH = ratio of the singular values of the 2-D UV->surface Jacobian (1 = conformal/undistorted), FLIPPED triangles (UV winding opposite to the dominant one), share outside the 0-1 square
+//! NOT computed: edge flow along features (needs curvature), UV OVERLAP and seam placement, silhouette, polycount budgets; UVs from glTF / PLY (their readers do not keep UV coordinates yet).
 
 use crate::readers::{self, Mesh};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct UvStudy {
+    pub faces_with_uv: usize,
+    pub faces_without_uv: usize,
+    /// UV area / surface area per triangle: mean and coefficient of variation (std / mean)
+    pub texel_density_mean: f64,
+    pub texel_density_cv: f64,
+    /// sigma_max / sigma_min of the UV->surface Jacobian per triangle: mean and max (1 = no distortion)
+    pub stretch_mean: f64,
+    pub stretch_max: f64,
+    pub flipped_share: f64,
+    pub out_of_unit_square_share: f64,
+    pub uv_area_total: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeshStudyResult {
+    pub uv: Option<UvStudy>,
     pub name: String,
     pub vertices: usize,
     pub faces: usize,
@@ -62,6 +80,53 @@ fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * 
 fn angle_deg(a: V3, b: V3) -> f64 {
     let d = (len(a) * len(b)).max(1e-300);
     (dot(a, b) / d).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+fn uv_study(mesh: &Mesh) -> Option<UvStudy> {
+    if mesh.uv_coords.is_empty() || mesh.face_uvs.len() != mesh.faces.len() { return None; }
+    let p = &mesh.positions;
+    let (mut with, mut without) = (0usize, 0usize);
+    let (mut dens, mut stretch): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+    let mut signed: Vec<f64> = vec![];
+    let (mut out_faces, mut uv_area) = (0usize, 0f64);
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let fu = &mesh.face_uvs[fi];
+        if fu.len() != f.len() || f.len() < 3 || fu.iter().any(|&i| (i as usize) >= mesh.uv_coords.len()) || f.iter().any(|&i| (i as usize) >= p.len()) { without += 1; continue; }
+        with += 1;
+        if fu.iter().any(|&i| { let c = mesh.uv_coords[i as usize]; !(0.0..=1.0).contains(&c[0]) || !(0.0..=1.0).contains(&c[1]) }) { out_faces += 1; }
+        for k in 1..f.len() - 1 {
+            let (a, b, c) = (p[f[0] as usize], p[f[k] as usize], p[f[k + 1] as usize]);
+            let (ua, ub, uc) = (mesh.uv_coords[fu[0] as usize], mesh.uv_coords[fu[k] as usize], mesh.uv_coords[fu[k + 1] as usize]);
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let n = cross(e1, e2); let a3 = len(n) / 2.0;
+            let a2 = 0.5 * ((ub[0] - ua[0]) * (uc[1] - ua[1]) - (uc[0] - ua[0]) * (ub[1] - ua[1]));
+            uv_area += a2.abs();
+            if a3 < 1e-12 { continue; }
+            signed.push(a2);
+            dens.push(a2.abs() / a3);
+            // local orthonormal frame of the triangle: b1 along e1, b2 in-plane perpendicular
+            let l1 = len(e1); let b1 = [e1[0] / l1, e1[1] / l1, e1[2] / l1];
+            let nb = cross(n, b1); let lb = len(nb); let b2 = [nb[0] / lb, nb[1] / lb, nb[2] / lb];
+            let (x2, y2) = (dot(e2, b1), dot(e2, b2));
+            let (u1, u2) = ([ub[0] - ua[0], ub[1] - ua[1]], [uc[0] - ua[0], uc[1] - ua[1]]);
+            let inv = 1.0 / (l1 * y2);
+            let (ja, jb, jc, jd) = (u1[0] * y2 * inv, (-u1[0] * x2 + u2[0] * l1) * inv, u1[1] * y2 * inv, (-u1[1] * x2 + u2[1] * l1) * inv);
+            let pp = ja * ja + jb * jb + jc * jc + jd * jd; let q = (ja * jd - jb * jc).powi(2);
+            let disc = (pp * pp - 4.0 * q).max(0.0).sqrt();
+            let (s1, s2) = (((pp + disc) / 2.0).sqrt(), ((pp - disc) / 2.0).max(0.0).sqrt());
+            if s2 > 1e-12 { stretch.push(s1 / s2); }
+        }
+    }
+    if dens.is_empty() { return Some(UvStudy { faces_with_uv: with, faces_without_uv: without, texel_density_mean: 0.0, texel_density_cv: 0.0, stretch_mean: 0.0, stretch_max: 0.0, flipped_share: 0.0, out_of_unit_square_share: 0.0, uv_area_total: uv_area }); }
+    let dm = dens.iter().sum::<f64>() / dens.len() as f64;
+    let dv = dens.iter().map(|d| (d - dm) * (d - dm)).sum::<f64>() / dens.len() as f64;
+    let dominant = if signed.iter().sum::<f64>() >= 0.0 { 1.0 } else { -1.0 };
+    let flipped = signed.iter().filter(|a| **a * dominant < 0.0).count() as f64 / signed.len() as f64;
+    Some(UvStudy {
+        faces_with_uv: with, faces_without_uv: without, texel_density_mean: dm, texel_density_cv: if dm > 0.0 { dv.sqrt() / dm } else { 0.0 },
+        stretch_mean: if stretch.is_empty() { 0.0 } else { stretch.iter().sum::<f64>() / stretch.len() as f64 }, stretch_max: stretch.iter().cloned().fold(0.0, f64::max),
+        flipped_share: flipped, out_of_unit_square_share: if with > 0 { out_faces as f64 / with as f64 } else { 0.0 }, uv_area_total: uv_area,
+    })
 }
 
 pub fn study(mesh: &Mesh) -> MeshStudyResult {
@@ -158,6 +223,7 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
 
     let m = readers::metrics(mesh);
     MeshStudyResult {
+        uv: uv_study(mesh),
         name: mesh.name.clone(),
         vertices: p.len(),
         faces: faces.len(),
@@ -185,7 +251,7 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         volume: m.volume,
         not_computed: vec![
             "edge flow along features (needs curvature)".into(),
-            "UV distortion / texel density (UV coordinates are not stored, only counts)".into(),
+            "UV overlap and seam placement; UVs from glTF / PLY (readers do not keep UV coordinates yet)".into(),
             "silhouette and polygon-budget judgement (budgets are project-specific)".into(),
         ],
     }
@@ -235,6 +301,24 @@ mod tests {
         assert_eq!(r.regular_valence, 6);
         assert!(r.boundary_edges > 0 && !r.closed, "an open grid is not watertight");
         assert!(r.tri_min_angle_mean_deg.unwrap() > 40.0);
+    }
+
+    fn quad_with_uv(uvs: Vec<[f64; 2]>) -> Mesh {
+        Mesh { name: "q".into(), positions: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]], faces: vec![vec![0, 1, 2, 3]], uv_coords: uvs, face_uvs: vec![vec![0, 1, 2, 3]], has_uvs: true, ..Default::default() }
+    }
+
+    #[test]
+    fn uv_density_stretch_flip_and_bounds() {
+        let ok = study(&quad_with_uv(vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]])).uv.unwrap();
+        assert!((ok.texel_density_mean - 1.0).abs() < 1e-9 && (ok.stretch_mean - 1.0).abs() < 1e-9 && ok.flipped_share == 0.0 && ok.out_of_unit_square_share == 0.0, "{:?}", ok);
+        let wide = study(&quad_with_uv(vec![[0., 0.], [2., 0.], [2., 1.], [0., 1.]])).uv.unwrap();      // U doubled: density 2, stretch 2, and outside the unit square
+        assert!((wide.texel_density_mean - 2.0).abs() < 1e-9 && (wide.stretch_mean - 2.0).abs() < 1e-9 && wide.out_of_unit_square_share == 1.0, "{:?}", wide);
+        // two quads side by side, the second with mirrored UV winding -> half the triangles flipped
+        let m = Mesh { name: "m".into(), positions: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.], [2., 0., 0.], [2., 1., 0.]], faces: vec![vec![0, 1, 2, 3], vec![1, 4, 5, 2]],
+            uv_coords: vec![[0., 0.], [0.5, 0.], [0.5, 1.], [0., 1.], [1., 0.], [1., 1.]], face_uvs: vec![vec![0, 1, 2, 3], vec![4, 1, 2, 5]], has_uvs: true, ..Default::default() };
+        let r = study(&m).uv.unwrap();
+        assert!(r.flipped_share > 0.4 && r.flipped_share < 0.6, "{:?}", r);
+        assert!(study(&cube(false)).uv.is_none(), "no UVs, no UV study");
     }
 
     #[test]
