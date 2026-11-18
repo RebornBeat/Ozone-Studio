@@ -221,6 +221,9 @@ pub struct ImageAnalysisResult {
     pub metadata: HashMap<String, Value>,
     /// Analysis confidence overall
     pub confidence: f32,
+    /// Drawing/painting fundamentals measured from the pixels, incl. value ZONES found by a tile traversal (art_study.rs); becomes graph nodes + relationships in CreateGraph
+    #[serde(default)]
+    pub art_study: Option<art_study::ArtStudyResult>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1333,6 +1336,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
 
     // ---- layer 2: real decode -----------------------------------------------------
     let mut stats: Option<PixelStats> = None;
+    let mut art: Option<art_study::ArtStudyResult> = None;
     let mut decoded_color: Option<String> = None;
     if matches!(format, "PNG" | "JPEG" | "GIF" | "BMP") {
         if (hdr_w as u64) * (hdr_h as u64) > MAX_DECODE_PIXELS {
@@ -1354,6 +1358,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
                     decoded_color = Some(format!("{:?}", ct));
                     let rgba = img.to_rgba8();
                     stats = Some(pixel_stats(rgba.width(), rgba.height(), rgba.as_raw()));
+                    art = std::panic::catch_unwind(|| art_study::study(&img.to_rgb8())).ok();
                 }
                 Ok(Err(e)) => absent_reasons.push(Value::String(format!("pixel statistics: absent — decode failed: {e}"))),
                 Err(_) => absent_reasons.push(Value::String("pixel statistics: absent — decoder panicked on this file".to_string())),
@@ -1439,6 +1444,7 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
         quality,
         metadata,
         confidence: if stats.is_some() { 1.0 } else { 0.5 },
+        art_study: art,
     })
 }
 
@@ -2011,6 +2017,70 @@ async fn create_graph(
         });
 
         node_id_counter += 1;
+    }
+
+    // ArtStudy -> graph (operator 2026-11-18: images are traversed in chunks like text and become graph RELATIONSHIPS that fan out, not one flat summary).
+    // Value zones (found by the tile traversal) are Region nodes with a real bounding box; touching zones get AdjacentTo + a directional edge (LeftOf / RightOf / Above /
+    // Below); light direction, colour temperature and the value key are Composition nodes related to the zones they describe. Measured values: weight / confidence 1.0
+    // mean "present" (no graded score is invented).
+    if let Some(art) = &analysis.art_study {
+        let (iw, ih) = (analysis.width as f32, analysis.height as f32);
+        let mut zone_node: Vec<u64> = Vec::new();
+        for z in &art.zones {
+            let nid = node_id_counter;
+            let mut props = HashMap::new();
+            props.insert("value_class".to_string(), Value::from(z.value_class.clone()));
+            props.insert("area_share".to_string(), Value::from(z.area_share as f64));
+            props.insert("tiles".to_string(), Value::from(z.tiles as u64));
+            props.insert("mean_luminance".to_string(), Value::from(z.mean_luminance as f64));
+            props.insert("source".to_string(), Value::from("art_study tile traversal"));
+            nodes.push(ImageGraphNode {
+                node_id: nid,
+                node_type: ImageNodeType::Region,
+                label: format!("ValueZone:{}", z.value_class),
+                content: format!("{} value zone (relative to this picture) covering {:.0}% of it (mean luminance {:.2})", z.value_class, z.area_share * 100.0, z.mean_luminance),
+                bounding_box: Some(BoundingBox { x: z.bbox[0] * iw, y: z.bbox[1] * ih, width: (z.bbox[2] - z.bbox[0]) * iw, height: (z.bbox[3] - z.bbox[1]) * ih, rotation: 0.0 }),
+                confidence: 1.0,
+                properties: props,
+                annotations: vec![],
+            });
+            edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: image_node_id, to_node: nid, edge_type: ImageEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            zone_node.push(nid);
+            node_id_counter += 1;
+        }
+        for l in &art.zone_links {
+            let (Some(&a), Some(&b)) = (zone_node.get(l.a), zone_node.get(l.b)) else { continue };
+            let mut props = HashMap::new();
+            props.insert("shared_tile_edges".to_string(), Value::from(l.shared_tile_edges as u64));
+            edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: ImageEdgeType::AdjacentTo, weight: 1.0, properties: props });
+            let dir = match l.a_is.as_str() { "left_of" => Some(ImageEdgeType::LeftOf), "right_of" => Some(ImageEdgeType::RightOf), "above" => Some(ImageEdgeType::Above), "below" => Some(ImageEdgeType::Below), _ => None };
+            if let Some(et) = dir {
+                edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: et, weight: 1.0, properties: HashMap::new() });
+            }
+        }
+        let largest = |class: &str| -> Option<u64> { art.zones.iter().enumerate().filter(|(_, z)| z.value_class == class).max_by(|x, y| x.1.tiles.cmp(&y.1.tiles)).and_then(|(i, _)| zone_node.get(i).copied()) };
+        let mut comp = |label: &str, content: String, props: HashMap<String, Value>, rel: Vec<u64>, nodes: &mut Vec<ImageGraphNode>, edges: &mut Vec<ImageGraphEdge>| {
+            let nid = node_id_counter;
+            nodes.push(ImageGraphNode { node_id: nid, node_type: ImageNodeType::Composition, label: label.to_string(), content, bounding_box: None, confidence: 1.0, properties: props, annotations: vec![] });
+            edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: image_node_id, to_node: nid, edge_type: ImageEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+            for t in rel {
+                edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: nid, to_node: t, edge_type: ImageEdgeType::RelatesTo, weight: 1.0, properties: HashMap::new() });
+            }
+            node_id_counter += 1;
+        };
+        let mut lp = HashMap::new();
+        lp.insert("side".to_string(), Value::from(art.light.side.clone()));
+        lp.insert("directionality".to_string(), Value::from(art.light.directionality as f64));
+        lp.insert("vertical_confounded".to_string(), Value::from(art.light.vertical_confounded));
+        comp("Light", format!("light {}; the full-picture brightness gradient is not reliable vertically (large backgrounds such as ground or sky dominate it)", art.light.side), lp, largest("light").into_iter().collect(), &mut nodes, &mut edges);
+        let mut tp = HashMap::new();
+        tp.insert("in_lights".to_string(), Value::from(art.colour_temperature.in_lights as f64));
+        tp.insert("in_shadows".to_string(), Value::from(art.colour_temperature.in_shadows as f64));
+        comp("ColourTemperature", format!("colour temperature: {}", art.colour_temperature.relationship), tp, largest("light").into_iter().chain(largest("dark")).collect(), &mut nodes, &mut edges);
+        let mut vp = HashMap::new();
+        vp.insert("key".to_string(), Value::from(art.value.key.clone()));
+        vp.insert("notan_dark_share".to_string(), Value::from(art.value.notan_dark_share as f64));
+        comp("ValueKey", format!("{} picture; notan dark share {:.0}%", art.value.key, art.value.notan_dark_share * 100.0), vp, vec![], &mut nodes, &mut edges);
     }
 
     // Create text nodes
@@ -2769,6 +2839,7 @@ mod tests {
             quality: ImageQuality::default(),
             metadata: HashMap::new(),
             confidence: 0.9,
+            art_study: None,
         };
 
         let graph = create_graph(analysis, 1, None).await.unwrap();
@@ -2776,6 +2847,27 @@ mod tests {
         assert_eq!(graph.modality, "image");
         assert!(!graph.nodes.is_empty());
         assert!(!graph.edges.is_empty());
+    }
+
+    #[tokio::test]
+    async fn art_study_becomes_zone_nodes_with_spatial_relationships_in_the_graph() {
+        // dark left half, light right half, warm light / cool shadow
+        let img = image::RgbImage::from_fn(128, 128, |x, _| if x < 64 { image::Rgb([20, 30, 90]) } else { image::Rgb([250, 190, 120]) });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageOutputFormat::Png).unwrap();
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let data = ImageData::Base64 { data: STANDARD.encode(&png), mime_type: "image/png".to_string() };
+        let analysis = analyze_image(&data, AnalysisDepth::Standard, false, false, false, true, true).await.unwrap();
+        assert!(analysis.art_study.as_ref().map_or(false, |a| a.zones.len() >= 2), "the analysis carries the zones");
+        let graph = create_graph(analysis, 1, None).await.unwrap();
+        let zone_nodes: Vec<&ImageGraphNode> = graph.nodes.iter().filter(|n| n.label.starts_with("ValueZone:")).collect();
+        assert!(zone_nodes.len() >= 2, "value zones are nodes");
+        assert!(zone_nodes.iter().all(|n| n.bounding_box.is_some()), "each zone has a real bounding box");
+        assert!(graph.edges.iter().any(|e| e.edge_type == ImageEdgeType::AdjacentTo), "touching zones are related");
+        assert!(graph.edges.iter().any(|e| e.edge_type == ImageEdgeType::LeftOf || e.edge_type == ImageEdgeType::RightOf), "and their relative position is an edge");
+        assert!(graph.nodes.iter().any(|n| n.label == "ColourTemperature" && n.content.contains("warm light / cool shadow")));
+        assert!(graph.nodes.iter().any(|n| n.label == "Light") && graph.nodes.iter().any(|n| n.label == "ValueKey"));
+        assert!(graph.edges.iter().any(|e| e.edge_type == ImageEdgeType::RelatesTo), "light / temperature relate to the zones they describe");
     }
 
     #[test]

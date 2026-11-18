@@ -19,6 +19,16 @@
         },
         {
           "mcp": "visual-mcp",
+          "tool": "visual_graph",
+          "autostart": "none",
+          "input": {
+            "image_base64": "$base64",
+            "project_id": 3
+          },
+          "note": "Analyze + CreateGraph: the image becomes a PERSISTED graph \u2014 root, detected objects, text, colours, and (2026-11-18) value-zone regions with AdjacentTo / LeftOf / RightOf / Above / Below edges plus Light, ColourTemperature and ValueKey nodes"
+        },
+        {
+          "mcp": "visual-mcp",
           "tool": "yolo_graph",
           "autostart": "none",
           "note": "object detection -> graph nodes/edges; the documented acceptance chain (drop a PNG -> detections as graph)",

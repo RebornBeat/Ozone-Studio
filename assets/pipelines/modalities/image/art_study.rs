@@ -97,6 +97,32 @@ pub struct Composition {
     pub mirror_symmetry: f32,
 }
 
+/// A connected patch of one value class, found by traversing the picture in GRID CHUNKS (tiles): each tile gets the value class of its mean luminance, same-class neighbouring
+/// tiles are joined (4-connectivity). This is the picture's tonal STRUCTURE as nodes (what painters call the value shapes / notan shapes) rather than one global number.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ValueZone {
+    /// "dark" | "mid" | "light" — RELATIVE to this picture (the three k-means centres of its own luminance), as painters judge value
+    pub value_class: String,
+    pub tiles: usize,
+    /// share of the whole picture (tiles / all tiles)
+    pub area_share: f32,
+    pub mean_luminance: f32,
+    /// normalised bounding box (0..1 of width / height): x0, y0, x1, y1
+    pub bbox: [f32; 4],
+    pub centroid: [f32; 2],
+}
+
+/// Relationship between two zones (indices into `zones`): they touch (share tile edges) and where `a` lies relative to `b`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ZoneLink {
+    pub a: usize,
+    pub b: usize,
+    /// number of tile edges the two zones share (0 = not touching)
+    pub shared_tile_edges: usize,
+    /// where `a` lies relative to `b`: "left_of" | "right_of" | "above" | "below" (by centroid, dominant axis)
+    pub a_is: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ArtStudyResult {
     pub colour_harmony: ColourHarmony,
@@ -108,7 +134,97 @@ pub struct ArtStudyResult {
     pub lines: LineDirections,
     pub colour_temperature: ColourTemperature,
     pub light: LightDirection,
+    /// value zones found by the tile traversal, largest first (at most 16)
+    #[serde(default)]
+    pub zones: Vec<ValueZone>,
+    /// relationships between zones that touch or are near (at most 48)
+    #[serde(default)]
+    pub zone_links: Vec<ZoneLink>,
     pub not_computed: Vec<String>,
+}
+
+/// Tile traversal -> value zones + links. Grid of up to 32x32 tiles (fewer for tiny images); tile value = mean luminance; class = nearest of the three k-means centres.
+fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZone>, Vec<ZoneLink>) {
+    let (gx, gy) = (32usize.min(w).max(1), 32usize.min(h).max(1));
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&a, &b| centres[a].partial_cmp(&centres[b]).unwrap());
+    let rank = |k: usize| order.iter().position(|&o| o == k).unwrap();
+    let mut tile_val = vec![0f32; gx * gy];
+    let mut tile_n = vec![0f32; gx * gy];
+    for y in 0..h {
+        for x in 0..w {
+            let t = (y * gy / h) * gx + (x * gx / w);
+            tile_val[t] += l[y * w + x];
+            tile_n[t] += 1.0;
+        }
+    }
+    let class: Vec<usize> = (0..gx * gy)
+        .map(|t| {
+            let v = if tile_n[t] > 0.0 { tile_val[t] / tile_n[t] } else { 0.0 };
+            rank((0..3).min_by(|&a, &b| (v - centres[a]).abs().partial_cmp(&(v - centres[b]).abs()).unwrap()).unwrap())
+        })
+        .collect();
+    // connected components (4-neighbour, same class)
+    let mut zone_of = vec![usize::MAX; gx * gy];
+    let mut zones: Vec<(usize, Vec<usize>)> = Vec::new(); // (class, tiles)
+    for start in 0..gx * gy {
+        if zone_of[start] != usize::MAX { continue; }
+        let id = zones.len();
+        let mut stack = vec![start];
+        zone_of[start] = id;
+        let mut tiles = Vec::new();
+        while let Some(t) = stack.pop() {
+            tiles.push(t);
+            let (x, y) = (t % gx, t / gx);
+            let mut nb = Vec::with_capacity(4);
+            if x > 0 { nb.push(t - 1); }
+            if x + 1 < gx { nb.push(t + 1); }
+            if y > 0 { nb.push(t - gx); }
+            if y + 1 < gy { nb.push(t + gx); }
+            for u in nb { if zone_of[u] == usize::MAX && class[u] == class[start] { zone_of[u] = id; stack.push(u); } }
+        }
+        zones.push((class[start], tiles));
+    }
+    // keep the 16 largest zones of at least 0.5% of the picture (5 tiles on a 32x32 grid; found on a real render: 2-tile zones were 0% noise nodes); remember the old -> new index map
+    let min_tiles = ((gx * gy) as f32 * 0.005).ceil().max(2.0) as usize;
+    let mut idx: Vec<usize> = (0..zones.len()).filter(|&i| zones[i].1.len() >= min_tiles).collect();
+    idx.sort_by(|&a, &b| zones[b].1.len().cmp(&zones[a].1.len()));
+    idx.truncate(16);
+    let mut new_of = vec![usize::MAX; zones.len()];
+    for (n, &o) in idx.iter().enumerate() { new_of[o] = n; }
+    let total = (gx * gy) as f32;
+    let names = ["dark", "mid", "light"];
+    let out: Vec<ValueZone> = idx.iter().map(|&o| {
+        let (cl, tiles) = &zones[o];
+        let (mut x0, mut y0, mut x1, mut y1, mut sx, mut sy, mut sv) = (gx, gy, 0usize, 0usize, 0f32, 0f32, 0f32);
+        for &t in tiles {
+            let (x, y) = (t % gx, t / gx);
+            x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x + 1); y1 = y1.max(y + 1);
+            sx += x as f32 + 0.5; sy += y as f32 + 0.5;
+            sv += if tile_n[t] > 0.0 { tile_val[t] / tile_n[t] } else { 0.0 };
+        }
+        let n = tiles.len() as f32;
+        ValueZone { value_class: names[*cl].to_string(), tiles: tiles.len(), area_share: n / total, mean_luminance: sv / n,
+            bbox: [x0 as f32 / gx as f32, y0 as f32 / gy as f32, x1 as f32 / gx as f32, y1 as f32 / gy as f32], centroid: [sx / n / gx as f32, sy / n / gy as f32] }
+    }).collect();
+    // shared tile edges between kept zones
+    let mut shared: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
+    for t in 0..gx * gy {
+        let (x, y) = (t % gx, t / gx);
+        for u in [if x + 1 < gx { Some(t + 1) } else { None }, if y + 1 < gy { Some(t + gx) } else { None }].into_iter().flatten() {
+            let (a, b) = (new_of[zone_of[t]], new_of[zone_of[u]]);
+            if a != usize::MAX && b != usize::MAX && a != b { *shared.entry((a.min(b), a.max(b))).or_insert(0) += 1; }
+        }
+    }
+    let mut links: Vec<ZoneLink> = shared.into_iter().map(|((a, b), n)| {
+        let (ca, cb) = (out[a].centroid, out[b].centroid);
+        let (dx, dy) = (ca[0] - cb[0], ca[1] - cb[1]);
+        let a_is = if dx.abs() >= dy.abs() { if dx < 0.0 { "left_of" } else { "right_of" } } else if dy < 0.0 { "above" } else { "below" };
+        ZoneLink { a, b, shared_tile_edges: n, a_is: a_is.to_string() }
+    }).collect();
+    links.sort_by(|x, y| y.shared_tile_edges.cmp(&x.shared_tile_edges));
+    links.truncate(48);
+    (out, links)
 }
 
 fn luminance(r: u8, g: u8, b: u8) -> f32 {
@@ -372,7 +488,10 @@ pub fn study(rgb: &image::RgbImage) -> ArtStudyResult {
     let nn = n; let cov = sab / nn - (sa / nn) * (sb / nn); let va = saa / nn - (sa / nn).powi(2); let vb = sbb / nn - (sb / nn).powi(2);
     let composition = Composition { focal_point: fp, distance_to_thirds_intersection: dist, on_a_thirds_point: dist < 0.06, balance_left_right: (rm - lm) / ssum, balance_top_bottom: (bm - tm) / ssum2, mirror_symmetry: if va > 1e-9 && vb > 1e-9 { cov / (va * vb).sqrt() } else { 1.0 } };
 
+    let (zones, zone_links) = value_zones(&l, w as usize, h as usize, &c);
     ArtStudyResult {
+        zones,
+        zone_links,
         colour_harmony,
         composition,
         width: ow,
@@ -443,6 +562,19 @@ mod tests {
         let rc = study(&c).composition;
         assert!(!rc.on_a_thirds_point && rc.balance_left_right.abs() < 0.05 && rc.mirror_symmetry > 0.95, "{:?}", rc);
         assert!(r.mirror_symmetry < rc.mirror_symmetry);
+    }
+
+    #[test]
+    fn a_dark_left_and_light_right_give_two_zones_that_touch_with_the_right_relation() {
+        let img = image::RgbImage::from_fn(128, 128, |x, _| if x < 64 { image::Rgb([10, 10, 10]) } else { image::Rgb([240, 240, 240]) });
+        let r = study(&img);
+        let dark = r.zones.iter().position(|z| z.value_class == "dark").expect("a dark zone");
+        let light = r.zones.iter().position(|z| z.value_class == "light").expect("a light zone");
+        assert!((r.zones[dark].area_share - 0.5).abs() < 0.05 && (r.zones[light].area_share - 0.5).abs() < 0.05);
+        let link = r.zone_links.iter().find(|l| (l.a == dark && l.b == light) || (l.a == light && l.b == dark)).expect("the zones touch");
+        assert!(link.shared_tile_edges >= 16, "they share a full column edge: {}", link.shared_tile_edges);
+        let dark_is = if link.a == dark { link.a_is.clone() } else { match link.a_is.as_str() { "left_of" => "right_of".into(), "right_of" => "left_of".into(), "above" => "below".into(), _ => "above".into() } };
+        assert_eq!(dark_is, "left_of", "the dark zone lies to the left of the light one");
     }
 
     #[test]
