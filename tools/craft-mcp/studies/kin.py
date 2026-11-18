@@ -20,7 +20,7 @@ def dh(a, alpha, d, theta):
 
 def rpy(r, p, y):
     cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
-    return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr], [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr], [-sp, cp, cr * cp]])
+    return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr], [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr], [-sp, cp * sr, cp * cr]])   # REAL-DATA FIX: the third row was [-sp, cp, cr*cp] (rpy(0,0,0) was not the identity); found by an independent forward-kinematics check on the real R2D2 URDF
 
 
 def axis_rot(ax, th):
@@ -96,11 +96,33 @@ def parse_urdf(path):
     for j in root.findall("joint"):
         t = j.get("type", "fixed")
         o = j.find("origin"); ax = j.find("axis"); lm = j.find("limit")
-        out.append({"name": j.get("name"), "type": t, "origin_xyz": [float(x) for x in (o.get("xyz", "0 0 0").split() if o is not None else [0, 0, 0])],
+        pa = j.find("parent"); ch = j.find("child")
+        out.append({"name": j.get("name"), "type": t, "parent": pa.get("link") if pa is not None else None, "child": ch.get("link") if ch is not None else None, "origin_xyz": [float(x) for x in (o.get("xyz", "0 0 0").split() if o is not None else [0, 0, 0])],
                     "origin_rpy": [float(x) for x in (o.get("rpy", "0 0 0").split() if o is not None else [0, 0, 0])],
-                    "axis": [float(x) for x in (ax.get("xyz", "0 0 1").split() if ax is not None else [0, 0, 1])],
+                    "axis": [float(x) for x in (ax.get("xyz", "1 0 0").split() if ax is not None else [1, 0, 0])],   # URDF spec: the default axis is (1, 0, 0) (was (0, 0, 1): REAL-DATA FIX)
                     "limits": [float(lm.get("lower", -math.pi)), float(lm.get("upper", math.pi))] if lm is not None and t != "continuous" else None})
     return out
+
+
+def urdf_chains(joints):
+    """REAL-DATA ADDITION: a URDF is a TREE (links joined by parent/child joints), not a serial chain. The first version composed every joint in FILE ORDER, so R2D2's wheels, gripper and head were
+    stacked end to end ("reach 3.3 m" for a 1 m robot, found by running the real urdf_tutorial R2D2 file). Returns (root links, [(leaf link, [joints root->leaf])])."""
+    by_parent, kids = {}, set()
+    for j in joints:
+        if j.get("parent") is None or j.get("child") is None:
+            return [], []
+        by_parent.setdefault(j["parent"], []).append(j); kids.add(j["child"])
+    roots = [l for l in by_parent if l not in kids]
+    chains = []
+    def walk(link, path):
+        nxt = by_parent.get(link, [])
+        if not nxt:
+            chains.append((link, path)); return
+        for j in nxt:
+            walk(j["child"], path + [j])
+    for r in roots:
+        walk(r, [])
+    return roots, chains
 
 
 def study(path):
@@ -108,8 +130,25 @@ def study(path):
         joints = parse_urdf(path); src = "URDF"
     else:
         with open(path, encoding="utf8") as fh: joints = json.load(fh)["joints"]; src = "DH JSON"
-    ch = Chain(joints)
+    roots, chains = urdf_chains(joints) if src == "URDF" else ([], [])
+    tree = None
+    if chains:
+        per = []
+        for leaf, js in chains:
+            c = Chain(js)
+            if not c.movable:
+                per.append({"leaf_link": leaf, "joints": [j["name"] for j in js], "dof": 0}); continue
+            st = study_chain(c, samples=600)
+            per.append({"leaf_link": leaf, "joints": [j["name"] for j in js], "dof": st["dof"], "fk_zero_pose": st["fk_zero_pose"], "reach_max_from_origin": st["reach_max_from_origin"]})
+        main_leaf = max((p_ for p_ in per if p_["dof"] > 0), key=lambda p_: (p_["dof"], len(p_["joints"])), default=None)
+        tree = {"root_links": roots, "leaf_links": [l for l, _ in chains], "chains": per, "main_chain_leaf": main_leaf["leaf_link"] if main_leaf else None,
+                "note": "joints are composed along parent/child links; the top-level fields describe the main (highest-DOF) chain"}
+        js_main = dict(chains)[main_leaf["leaf_link"]] if main_leaf else chains[0][1]
+        ch = Chain(js_main)
+    else:
+        ch = Chain(joints)
     r = study_chain(ch)
+    if tree: r["tree"] = tree
     r["source"] = src; r["joint_types"] = {t: sum(1 for j in joints if j["type"] == t) for t in {j["type"] for j in joints}}
     r["not_computed"] = ["inverse kinematics solutions", "orientation Jacobian", "dynamics", "collision / self-collision", "trajectory feasibility"]
     return r
