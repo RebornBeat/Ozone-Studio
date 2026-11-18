@@ -38,6 +38,8 @@ pub const MODALITY: &str = "image";
 // INPUT/OUTPUT TYPES
 // ============================================================================
 
+mod art_study;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImageModalityInput {
     pub action: ImageAction,
@@ -119,6 +121,10 @@ pub enum ImageAction {
         image_data: ImageData,
         bounding_box: BoundingBox,
     },
+
+    /// What drawing/painting guides teach a person to see, measured from the pixels: value structure (notan, 3 values), edge character, line directions,
+    /// colour temperature in lights vs shadows, direction of light (see art_study.rs for what is and is not computed)
+    ArtStudy { image_data: ImageData },
 }
 
 fn default_true() -> bool {
@@ -145,6 +151,7 @@ pub enum ImageResult {
     Hook(HookResult),
     Comparison(ComparisonResult),
     Region(RegionResult),
+    ArtStudy(art_study::ArtStudyResult),
     Empty,
 }
 
@@ -1208,6 +1215,12 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         } => {
             let result = extract_region(&image_data, &bounding_box).await?;
             ("ExtractRegion", ImageResult::Region(result))
+        }
+
+        ImageAction::ArtStudy { image_data } => {
+            let bytes = load_image_data(&image_data).await?;
+            let img = image::load_from_memory(&bytes).map_err(|e| format!("decode failed: {e}"))?.to_rgb8();
+            ("ArtStudy", ImageResult::ArtStudy(art_study::study(&img)))
         }
     };
 

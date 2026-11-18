@@ -767,6 +767,14 @@ const server = createServer((req, res) => {
         reply(res, 200, { success: true, output: { settings: s, devices: cameraDevices(), ready: s.camera === "push" && s.consent_acknowledged === true, note: "camera is off and unconsented by default; enabling is an operator action" } });
         return;
       }
+      if (tool === "art_study") {
+        // drawing/painting fundamentals measured from the pixels (value/notan, edges, line directions, colour temperature, direction of light) by the image modality's ArtStudy action
+        const pngPath = input.image_base64 ? ingestBase64(String(input.image_base64)) : await captureScreen();
+        const out = await runImagePipeline({ action: { type: "ArtStudy", image_data: { FilePath: pngPath } } });
+        if (!out.success) { reply(res, 200, { success: false, error: out.error ?? "ArtStudy failed" }); return; }
+        reply(res, 200, { success: true, output: out.result });
+        return;
+      }
       if (tool === "camera_capture") {
         const frame = await cameraCapture();
         reply(res, 200, { success: true, output: frame });

@@ -88,6 +88,7 @@ const FAMILIES = {
     depth_graph: "detection + depth graph",
     scene_graph: "objects in 3x3 region cells + geometric relations",
     shape_detect: "lines and contour shapes (OpenCV)",
+    art_study: "drawing/painting fundamentals measured from pixels: value structure (notan, 3 values), edge character, line directions, colour temperature in lights vs shadows, direction of light",
     camera_status: "this device's camera settings, available devices, whether capture is enabled and consented",
     camera_capture: "one frame from this device's camera as image_base64 — refused unless the device setting is on AND consent is acknowledged",
   } },
