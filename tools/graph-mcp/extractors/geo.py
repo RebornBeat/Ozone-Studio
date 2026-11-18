@@ -35,13 +35,31 @@ def extract(path):
         g.edge(root, n, "Contains")
         cen = [sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)] if pts else None
         info.append((n, kind, pts, rings, cen))
+    # bounding boxes for a cheap prefilter (the first version tested every point against every polygon: 54 s for 177 countries)
+    bb = []
+    for (n_, k_, p_, r_, c_) in info:
+        xs = [q[0] for q in p_] or [0]; ys = [q[1] for q in p_] or [0]; bb.append((min(xs), min(ys), max(xs), max(ys)))
+    # shared border vertices: two polygons that share >= 2 identical vertices BORDER each other (country borders in Natural Earth share their vertices)
+    vtx = {}
+    for i, (n_, k_, p_, r_, c_) in enumerate(info):
+        if k_ == "polygon":
+            for q in p_: vtx.setdefault((round(q[0], 6), round(q[1], 6)), set()).add(i)
+    shared = {}
+    for s_ in vtx.values():
+        if 1 < len(s_) <= 8:
+            l = sorted(s_)
+            for x in range(len(l)):
+                for y in range(x + 1, len(l)): shared[(l[x], l[y])] = shared.get((l[x], l[y]), 0) + 1
+    for (i, j), cnt in shared.items():
+        if cnt >= 2: g.edge(info[i][0], info[j][0], "Borders", shared_vertices=cnt)
     for a, (na, ka, pa, ra, ca) in enumerate(info):
         for b, (nb, kb, pb, rb, cb) in enumerate(info):
-            if a == b or not rb: continue
-            if ka in ("point", "line", "polygon") and pa:
-                inside = [any(pip(p, r) for r in rb) for p in pa[:200]]
-                if all(inside) and ka != "polygon": g.edge(na, nb, "Within")
-                elif any(inside) and ka in ("line", "polygon") and ka != "polygon" or (ka == "polygon" and any(inside) and a < b): g.edge(na, nb, "Intersects")
+            if a == b or not rb or not pa: continue
+            if (bb[a][0] > bb[b][2] or bb[a][2] < bb[b][0] or bb[a][1] > bb[b][3] or bb[a][3] < bb[b][1]): continue
+            if ka == "polygon": continue            # polygon-polygon contact is Borders (above); containment of a polygon inside a polygon is not computed
+            inside = [any(pip(p, r) for r in rb) for p in pa[:200]]
+            if all(inside): g.edge(na, nb, "Within")
+            elif any(inside) and ka == "line": g.edge(na, nb, "Intersects")
     for a, (na, _, _, _, ca) in enumerate(info):
         best = None
         for b, (nb, _, _, _, cb) in enumerate(info):

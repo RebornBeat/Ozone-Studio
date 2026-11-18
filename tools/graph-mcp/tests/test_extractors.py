@@ -224,5 +224,54 @@ class T(unittest.TestCase):
         self.assertIn(("Theorem 2", "Definition 1"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Requires"])
         self.assertGreater(etypes(r)["RelatesTo"], 0, "equations sharing the symbol x are related")
 
+    # ---- real datasets assembled by the real-data fork (~/ozone-data/real, manifest.tsv): independent ground truth ----
+    RD = os.path.expanduser("~/ozone-data/real")
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/bio/phix174_NC_001422.gb"), "real GenBank phiX174 not available")
+    def test_real_genbank_annotation_every_simple_cds_found_and_b_wraps_the_origin(self):
+        import re, dna
+        gb = open(f"{self.RD}/bio/phix174_NC_001422.gb").read()
+        cds = [tuple(map(int, m.groups())) for m in re.finditer(r"^\s+CDS\s+(\d+)\.\.(\d+)\s*$", gb, re.M)]
+        r = dna.extract(f"{self.RD}/bio/phix174_NC_001422.fasta"); valid(r)
+        orfs = {(n["properties"]["start"], n["properties"]["end"]) for n in r["nodes"] if n["node_type"] == "ORF" and n["properties"]["strand"] == "+"}
+        self.assertEqual([c for c in cds if c not in orfs], [], "every simple annotated CDS is found at its exact coordinates")
+        self.assertIn((5075, 51), orfs, "gene B crosses the origin of the circular genome: join(5075..5386,1..51)")
+        wraps = [n for n in r["nodes"] if n["node_type"] == "ORF" and n["properties"]["wraps"]]
+        self.assertTrue(any(w["properties"]["end"] == 136 for w in wraps), "gene A wraps too (reported from its first in-frame ATG, 27 bp upstream of the annotated start)")
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/bio/hba_human_P69905.fasta"), "real hemoglobin not available")
+    def test_real_hemoglobin_alpha_tryptic_peptides(self):
+        import protein
+        r = protein.extract(f"{self.RD}/bio/hba_human_P69905.fasta"); valid(r)
+        self.assertEqual([n["content"] for n in r["nodes"] if n["node_type"] == "Peptide"][:6], ["MVLSPADK", "TNVK", "AAWGK", "VGAHAGEYGAEALER", "MFLSFPTTK", "TYFPHFDLSHGSAQVK"])
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/chem/caffeine_cid2519.xyz"), "real caffeine not available")
+    def test_real_caffeine_formula_bonds_and_rings(self):
+        import chem
+        r = chem.extract(f"{self.RD}/chem/caffeine_cid2519.xyz"); valid(r)
+        el = Counter(n["properties"]["element"] for n in r["nodes"] if n["node_type"] == "Atom")
+        self.assertEqual(dict(el), {"C": 8, "H": 10, "N": 4, "O": 2}); self.assertEqual(etypes(r)["BondedTo"], 25)
+        self.assertEqual(sorted(n["properties"]["size"] for n in r["nodes"] if n["node_type"] == "Ring"), [5, 6], "the fused purine rings")
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/robot/r2d2_07-physics.urdf"), "real R2-D2 URDF not available")
+    def test_real_r2d2_urdf_counts_match_the_raw_xml(self):
+        import kin, xml.etree.ElementTree as ET
+        root = ET.parse(f"{self.RD}/robot/r2d2_07-physics.urdf").getroot(); r = kin.extract(f"{self.RD}/robot/r2d2_07-physics.urdf"); valid(r)
+        self.assertEqual((types(r)["Link"], types(r)["Joint"]), (len(root.findall("link")), len(root.findall("joint"))))
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/network/karate.gml"), "real karate club not available")
+    def test_real_zachary_karate_club_is_34_nodes_and_78_links(self):
+        import net
+        r = net.extract(f"{self.RD}/network/karate.gml"); valid(r)
+        self.assertEqual((types(r)["Node"], etypes(r)["ConnectedTo"], types(r)["Component"]), (34, 78, 1))
+
+    @unittest.skipUnless(os.path.exists(f"{RD}/geo/ne_110m_countries.geojson"), "real Natural Earth countries not available")
+    def test_real_natural_earth_germany_borders_its_nine_neighbours(self):
+        import geo
+        r = geo.extract(f"{self.RD}/geo/ne_110m_countries.geojson"); valid(r)
+        name = {n["node_id"]: (n["properties"].get("p_NAME") or n["properties"].get("p_name") or n["name"]) for n in r["nodes"]}
+        nb = {name[e["to_node"]] if name[e["from_node"]] == "Germany" else name[e["from_node"]] for e in r["edges"] if e["edge_type"] == "Borders" and "Germany" in (name[e["from_node"]], name[e["to_node"]])}
+        self.assertEqual(nb, {"Austria", "Belgium", "Czechia", "Denmark", "France", "Luxembourg", "Netherlands", "Poland", "Switzerland"})
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,11 @@ import os
 import numpy as np
 from graph_extract import G
 def extract(path):
-    a = np.load(path) if path.endswith(".npy") else np.genfromtxt(path, delimiter=",")
+    if path.endswith(".mat"):
+        from scipy.io import loadmat      # MATLAB arrays (e.g. the real Indian Pines hyperspectral cube): the first non-metadata array; 3-D cubes are averaged over the last axis
+        d = loadmat(path); k = [k for k in d if not k.startswith("__")][0]; a = np.asarray(d[k], float)
+    else:
+        a = np.load(path) if path.endswith(".npy") else np.genfromtxt(path, delimiter=",")
     a = np.asarray(a, float)
     if a.ndim == 3: a = a.mean(axis=2)
     if a.ndim != 2: raise ValueError("expected a 2-D array (or HxWxC averaged over C)")

@@ -1,9 +1,11 @@
 """Network graph from an edge list (CSV 'a,b' / whitespace / JSON {"edges":[[a,b],...]}): Node nodes with degree, ConnectedTo edges (one per pair), Component nodes (Contains) — capped at 20 000 edges."""
-import json, os
+import json, os, re
 from graph_extract import G
 def extract(path):
     txt = open(path, encoding="utf8", errors="ignore").read()
-    if txt.lstrip().startswith("{"): edges = [tuple(map(str, e[:2])) for e in json.loads(txt)["edges"]]
+    if path.lower().endswith(".gml") or re.search(r"^\s*graph\s*\[", txt, re.M):   # GML: edge [ source A target B ] (found with the real Zachary karate-club file)
+        edges = [(a, b) for a, b in re.findall(r"edge\s*\[\s*source\s+(\S+)\s+target\s+(\S+)", txt)]
+    elif txt.lstrip().startswith("{"): edges = [tuple(map(str, e[:2])) for e in json.loads(txt)["edges"]]
     else:
         edges = []
         for line in txt.splitlines():

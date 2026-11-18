@@ -52,16 +52,34 @@ def extract(path):
             if prev: g.edge(prev, wn, "Precedes")
             prev = wn
         found = orfs(seq); onodes = []
+        # CIRCULAR genomes (header says complete genome / circular / plasmid / chromosome): genes can cross the origin (found on the real phiX174 file: A and B wrap, the linear scan missed them).
+        # Scan the sequence extended by itself (<= 20 kb), keep ORFs that start inside the record and end past its end; their end is reported modulo the length and `wraps` is true.
+        if re.search(r"complete genome|circular|plasmid|chromosome", name, re.I):
+            ext = seq + seq[:min(len(seq), 20000)]; L = len(seq)
+            for o in orfs(ext):
+                if o["start"] <= L < o["end"] and o["strand"] == "+": found.append({**o, "end": o["end"] - L, "wraps": True})
+            found.sort(key=lambda o: o["start"])
         for k, o in enumerate(found):
-            on = g.node("ORF", f"ORF{k + 1} {o['strand']}{o['start']}-{o['end']}", f"{o['codons']} codons, strand {o['strand']}, frame {o['frame']}", start=o["start"], end=o["end"], strand=o["strand"], frame=o["frame"], codons=o["codons"])
+            on = g.node("ORF", f"ORF{k + 1} {o['strand']}{o['start']}-{o['end']}", f"{o['codons']} codons, strand {o['strand']}, frame {o['frame']}", start=o["start"], end=o["end"], strand=o["strand"], frame=o["frame"], codons=o["codons"], wraps=bool(o.get("wraps")))
             pn = g.node("Protein", f"protein of ORF{k + 1}", o["protein"][:200], length=len(o["protein"]), sequence=o["protein"])
             g.edge(sn, on, "Contains"); g.edge(on, pn, "TranslatesTo"); onodes.append((on, o))
         for i in range(len(onodes)):
             for j in range(i + 1, len(onodes)):
                 a, b = onodes[i][1], onodes[j][1]
-                if b["start"] > a["end"]: break
-                if a["start"] <= b["end"] and b["start"] <= a["end"]:
-                    ov = min(a["end"], b["end"]) - max(a["start"], b["start"]) + 1
+                if not a.get("wraps") and not b.get("wraps") and b["start"] > a["end"]: break
+                if a.get("wraps") or b.get("wraps") or (a["start"] <= b["end"] and b["start"] <= a["end"]):
+                    if (a.get("wraps") or b.get("wraps")) and not _wrap_overlap(a, b): continue
+                    ov = max(0, min(a["end"], b["end"]) - max(a["start"], b["start"]) + 1) if not (a.get("wraps") or b.get("wraps")) else _wrap_overlap(a, b)
                     g.edge(onodes[i][0], onodes[j][0], "Overlaps", overlap_bp=ov)
         total_orfs += len(found)
     return g.out([f"DNA {os.path.basename(path)}: {nrec} record(s), {total_orfs} ORFs of >= {MIN_CODONS} codons on both strands."], min_codons=MIN_CODONS, genetic_code="standard", entry_points=seq_nodes)
+
+def _spans(o, L=10**12):
+    """ORF as (start, end) intervals on the circular coordinate line: a wrapping ORF is two pieces (start..L) and (1..end)."""
+    return [(o["start"], L), (1, o["end"])] if o.get("wraps") else [(o["start"], o["end"])]
+
+def _wrap_overlap(a, b):
+    tot = 0
+    for x0, x1 in _spans(a):
+        for y0, y1 in _spans(b): tot += max(0, min(x1, y1) - max(x0, y0) + 1)
+    return tot

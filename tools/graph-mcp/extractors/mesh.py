@@ -46,7 +46,16 @@ def read_stl(path):
     return uniq, f, pedges, [3] * len(f)
 
 def extract(path):
-    v, f, pedges, sizes = read_obj(path) if path.lower().endswith(".obj") else read_stl(path)
+    low = path.lower()
+    if low.endswith((".glb", ".gltf", ".ply")):
+        import trimesh      # tools-venv: glTF / PLY via trimesh (scene meshes concatenated, world transforms applied)
+        m = trimesh.load(path, force="mesh"); v, f = np.asarray(m.vertices, float), np.asarray(m.faces, int)
+        pedges = {}
+        for a_, b_, c_ in f:
+            for u_, w_ in ((a_, b_), (b_, c_), (c_, a_)): pedges[(min(u_, w_), max(u_, w_))] = pedges.get((min(u_, w_), max(u_, w_)), 0) + 1
+        sizes = [3] * len(f)
+    else:
+        v, f, pedges, sizes = read_obj(path) if low.endswith(".obj") else read_stl(path)
     if len(f) > MAX_FACES: raise ValueError(f"{len(f)} faces is over the {MAX_FACES}-face cap of this extractor")
     p0, p1, p2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     cr = np.cross(p1 - p0, p2 - p0); area2 = np.linalg.norm(cr, axis=1)
