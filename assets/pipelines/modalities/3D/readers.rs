@@ -967,6 +967,18 @@ pub fn parse_gltf(bytes: &[u8], base_dir: Option<&std::path::Path>) -> Result<GS
                 mesh.positions.push([c[0], c[1], c[2]]);
             }
             let vcount = p.len() / 3;
+            // REAL-DATA ADDITION (Khronos Duck.glb, 2026-11-18): glTF UVs were flagged (has_uvs) but never read, so the UV study returned nothing for glTF. glTF keeps ONE UV per vertex, so a
+            // face's UV indices equal its vertex indices (shifted to this primitive's UV block); primitives without a readable TEXCOORD_0 give their faces empty UV lists.
+            let mut uv_block: Option<u32> = None;
+            if let Some(ua) = prim["attributes"]["TEXCOORD_0"].as_u64() {
+                if let Ok((uvv, unc)) = read_accessor(&j, &buffers, ua as usize) {
+                    if unc == 2 && uvv.len() / 2 == vcount {
+                        uv_block = Some(mesh.uv_coords.len() as u32);
+                        for c in uvv.chunks(2) { mesh.uv_coords.push([c[0], c[1]]); }
+                    }
+                }
+            }
+            let faces_before = mesh.faces.len();
             let idx: Vec<u32> = match prim["indices"].as_u64() {
                 Some(ia) => match read_accessor(&j, &buffers, ia as usize) {
                     Ok((v, _)) => v.iter().map(|x| *x as u32).collect(),
@@ -996,6 +1008,11 @@ pub fn parse_gltf(bytes: &[u8], base_dir: Option<&std::path::Path>) -> Result<GS
                     }
                 }
                 _ => mesh.absent.push(format!("primitive {} mode {} unsupported", pi, mode)),
+            }
+            while mesh.face_uvs.len() < faces_before { mesh.face_uvs.push(Vec::new()); }
+            for fi in faces_before..mesh.faces.len() {
+                let fu: Vec<u32> = match uv_block { Some(ub) => mesh.faces[fi].iter().map(|&v| v - base + ub).collect(), None => Vec::new() };
+                mesh.face_uvs.push(fu);
             }
         }
         if let (Some(lo), Some(hi)) = (hint_min, hint_max) {

@@ -39,8 +39,49 @@ pub struct UvStudy {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WeldedTopology {
+    pub vertices: usize,
+    /// vertices removed by welding (positions shared by several stored vertices: UV / normal seams, hard edges)
+    pub seam_vertices_merged: usize,
+    pub boundary_edges: usize,
+    pub nonmanifold_edges: usize,
+    pub closed: bool,
+    pub oriented: bool,
+    pub volume: Option<f64>,
+}
+
+/// Weld vertices by position (tolerance 1e-6 of the bounding-box diagonal) and return the welded mesh.
+fn weld(mesh: &Mesh) -> Mesh {
+    let p = &mesh.positions;
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for v in p { for a in 0..3 { lo[a] = lo[a].min(v[a]); hi[a] = hi[a].max(v[a]); } }
+    let diag = if p.is_empty() { 1.0 } else { len([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]).max(1e-12) };
+    let tol = (diag * 1e-6).max(1e-12);
+    let mut map: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut out = Mesh { name: mesh.name.clone(), ..Default::default() };
+    let mut remap = vec![0u32; p.len()];
+    for (i, v) in p.iter().enumerate() {
+        let k = ((v[0] / tol).round() as i64, (v[1] / tol).round() as i64, (v[2] / tol).round() as i64);
+        let id = *map.entry(k).or_insert_with(|| { out.positions.push(*v); (out.positions.len() - 1) as u32 });
+        remap[i] = id;
+    }
+    for f in &mesh.faces {
+        if f.iter().any(|&i| (i as usize) >= p.len()) { continue; }
+        let mut nf: Vec<u32> = Vec::with_capacity(f.len());
+        for &i in f { let r = remap[i as usize]; if nf.last() != Some(&r) { nf.push(r); } }
+        if nf.len() > 1 && nf.first() == nf.last() { nf.pop(); }
+        if nf.len() >= 3 { out.faces.push(nf); }
+    }
+    out
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeshStudyResult {
     pub uv: Option<UvStudy>,
+    /// topology AFTER welding vertices that share a position (REAL-DATA ADDITION: glTF splits vertices at UV / normal seams, so the real Khronos Duck read as OPEN with 576 boundary edges although Blender
+    /// confirms 0 after merging doubles; the as-stored fields above are kept unchanged)
+    #[serde(default)]
+    pub welded: Option<WeldedTopology>,
     pub name: String,
     pub vertices: usize,
     pub faces: usize,
@@ -222,8 +263,14 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
     }
 
     let m = readers::metrics(mesh);
+    let welded = if p.is_empty() { None } else {
+        let w = weld(mesh);
+        let wm = readers::metrics(&w);
+        Some(WeldedTopology { vertices: w.positions.len(), seam_vertices_merged: p.len() - w.positions.len(), boundary_edges: wm.boundary_edges, nonmanifold_edges: wm.nonmanifold_edges, closed: wm.closed, oriented: wm.oriented, volume: wm.volume })
+    };
     MeshStudyResult {
         uv: uv_study(mesh),
+        welded,
         name: mesh.name.clone(),
         vertices: p.len(),
         faces: faces.len(),
@@ -327,5 +374,43 @@ mod tests {
         let r = study(&Mesh { name: "m".into(), positions: p, faces: vec![vec![0,1,2], vec![0,1,4,5,3]], ..Default::default() });
         assert_eq!(r.degenerate_faces, 1);
         assert_eq!(r.ngon_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod real_data_tests {
+    use super::*;
+
+    fn home(rel: &str) -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rel) }
+
+    #[test]
+    fn a_cube_with_split_seam_vertices_is_open_as_stored_but_closed_after_welding() {
+        // 8 corner positions duplicated per face (24 vertices), like a glTF with hard edges / UV seams
+        let corners: [V3; 8] = [[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.],[0.,0.,1.],[1.,0.,1.],[1.,1.,1.],[0.,1.,1.]];
+        let quads = [[0usize,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[1,2,6,5],[3,0,4,7]];
+        let mut m = Mesh { name: "split".into(), ..Default::default() };
+        for q in quads { let b = m.positions.len() as u32; for &i in &q { m.positions.push(corners[i]); } m.faces.push(vec![b, b + 1, b + 2, b + 3]); }
+        let r = study(&m);
+        assert!(!r.closed && r.boundary_edges > 0, "as stored: every face is its own island");
+        let w = r.welded.expect("welded topology");
+        assert_eq!(w.vertices, 8);
+        assert_eq!(w.seam_vertices_merged, 16);
+        assert!(w.closed && w.oriented && w.boundary_edges == 0);
+    }
+
+    #[test]
+    fn real_duck_gltf_is_watertight_after_welding_and_has_uvs() {
+        let p = home("ozone-data/real/mesh/Duck.glb");
+        let Ok(bytes) = std::fs::read(&p) else { return }; // real file absent: skip
+        let sc = readers::parse_gltf(&bytes, None).expect("duck parses");
+        let m = &sc.meshes[0];
+        let r = study(m);
+        // independent truth: Blender import = 2399 stored vertices, 576 boundary edges as stored, 2108 vertices and 0 boundary edges after Merge by Distance
+        assert_eq!((r.vertices, r.boundary_edges), (2399, 576));
+        let w = r.welded.expect("welded");
+        assert_eq!((w.vertices, w.boundary_edges, w.nonmanifold_edges), (2108, 0, 0));
+        assert!(w.closed);
+        let uv = r.uv.expect("glTF UVs are read now");
+        assert_eq!(uv.faces_with_uv, 4212);
     }
 }
