@@ -13,7 +13,10 @@
 import type { MeshModel } from "./meshModel";
 
 export interface MeshReport {
+  /** every `v` in the file (raw) */
   vertexCount: number;
+  /** vertices that no face uses (stray points kept in the raw data, ignored by every measurement below) */
+  unreferencedVertices: number;
   faceCount: number;
   triFaces: number;
   quadFaces: number;
@@ -66,6 +69,10 @@ export function analyzeMesh(m: MeshModel): MeshReport {
   const nv = m.positions.length / 3;
   const nf = m.faceStart.length - 1;
   const P = m.positions;
+  const used = new Uint8Array(nv);
+  for (let k = 0; k < m.faceIndex.length; k++) used[m.faceIndex[k]] = 1;
+  let usedCount = 0;
+  for (let v = 0; v < nv; v++) usedCount += used[v];
   let tri = 0, quad = 0, ngon = 0;
   const ngonList: number[] = [];
   const degenerateList: number[] = [];
@@ -133,8 +140,8 @@ export function analyzeMesh(m: MeshModel): MeshReport {
   // bounding box + proportions
   const mn: [number, number, number] = [Infinity, Infinity, Infinity];
   const mx: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (let v = 0; v < nv; v++) for (let a = 0; a < 3; a++) { const x = P[v * 3 + a]; if (x < mn[a]) mn[a] = x; if (x > mx[a]) mx[a] = x; }
-  if (!nv) { mn.fill(0); mx.fill(0); }
+  for (let v = 0; v < nv; v++) { if (!used[v]) continue; for (let a = 0; a < 3; a++) { const x = P[v * 3 + a]; if (x < mn[a]) mn[a] = x; if (x > mx[a]) mx[a] = x; } }
+  if (!usedCount) { mn.fill(0); mx.fill(0); }
   const dims: [number, number, number] = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
   const diag = Math.hypot(dims[0], dims[1], dims[2]) || 1e-12;
 
@@ -143,13 +150,15 @@ export function analyzeMesh(m: MeshModel): MeshReport {
   const tol = diag * 1e-3;
   const cell = (x: number, y: number, z: number) => ((Math.round(x / tol) + 4000) * 16_000_000) + ((Math.round(y / tol) + 4000) * 8000) + (Math.round(z / tol) + 4000);
   const cells = new Set<number>();
-  for (let v = 0; v < nv; v++) cells.add(cell(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
-  const step = Math.max(1, Math.floor(nv / 20000));
+  for (let v = 0; v < nv; v++) if (used[v]) cells.add(cell(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
+  const step = Math.max(1, Math.floor(usedCount / 20000));
   let sampled = 0;
   for (let a = 0; a < 3; a++) {
     const centre = (mn[a] + mx[a]) / 2;
     let hit = 0; sampled = 0;
-    for (let v = 0; v < nv; v += step) {
+    for (let v = 0, seen = 0; v < nv; v++) {
+      if (!used[v]) continue;
+      if (seen++ % step) continue;
       sampled++;
       const p = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]];
       p[a] = 2 * centre - p[a];
@@ -181,7 +190,7 @@ export function analyzeMesh(m: MeshModel): MeshReport {
 
   const longest = dims[0] >= dims[1] && dims[0] >= dims[2] ? "x" : dims[1] >= dims[2] ? "y" : "z";
   return {
-    vertexCount: nv, faceCount: nf, triFaces: tri, quadFaces: quad, ngonFaces: ngon,
+    vertexCount: nv, unreferencedVertices: nv - usedCount, faceCount: nf, triFaces: tri, quadFaces: quad, ngonFaces: ngon,
     ngonList: Uint32Array.from(ngonList), degenerateFaces: degenerateList.length, degenerateList: Uint32Array.from(degenerateList),
     boundaryEdges: Uint32Array.from(boundary), nonManifoldEdges: Uint32Array.from(nonManifold),
     edgeCount, closed, oriented, regularValence: regular,

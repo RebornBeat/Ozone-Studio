@@ -102,4 +102,30 @@ if (!haveBlender || !fs.existsSync(PIPE)) {
     });
   }
 }
+// ── REAL meshes downloaded by the real-data work (~/ozone-data/real/mesh): same cross-check against the 3D pipeline ──
+const REAL = path.join(os.homedir(), "ozone-data", "real", "mesh");
+if (fs.existsSync(REAL) && fs.existsSync(PIPE)) {
+  for (const name of fs.readdirSync(REAL).filter((n) => /\.(obj|stl|ply|glb|gltf)$/i.test(n))) {
+    t(`REAL ${name}: viewer analysis == 3D pipeline StudyMesh`, () => {
+      const file = path.join(REAL, name);
+      const out = JSON.parse(execFileSync(PIPE, ["--input", JSON.stringify({ type: "StudyMesh", data: { FromFile: { file_path: file, object_name: null } } })], { encoding: "utf8", maxBuffer: 1 << 28 }));
+      if (!out.success) { console.log("   (pipeline could not read it: " + out.error + ")"); return; }
+      const ps = out.query_result as any[];
+      const buf = fs.readFileSync(file);
+      const r = analyzeMesh(parseMeshBuffer(name, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer));
+      const sum = (k: string) => ps.reduce((a, p) => a + p[k], 0);
+      assert.equal(r.faceCount, sum("faces"), "faces");
+      assert.equal(r.vertexCount - r.unreferencedVertices, sum("vertices"), "referenced vertices");
+      assert.equal(r.boundaryEdges.length / 2, sum("boundary_edges"), "boundary edges");
+      assert.equal(r.nonManifoldEdges.length / 2, sum("nonmanifold_edges"), "non-manifold edges");
+      if (ps.length === 1) {
+        const p = ps[0];
+        assert.equal(r.closed, p.closed); assert.equal(r.oriented, p.oriented);
+        assert.ok(Math.abs(r.poleShare - p.pole_share) < 1e-3, `pole share ${r.poleShare} vs ${p.pole_share}`);
+        if (/\.(glb|gltf)$/i.test(name)) console.log(`   (glTF: dimensions NOT compared — the viewer applies node transforms, i.e. scene units: ${r.dimensions.map((x) => x.toPrecision(4)).join(" × ")}; the pipeline's StudyMesh measures the mesh in local space: ${p.dimensions.map((x: number) => x.toPrecision(4)).join(" × ")}. Finding for the 3D pipeline.)`);
+        else for (let a = 0; a < 3; a++) assert.ok(Math.abs(r.dimensions[a] - p.dimensions[a]) < 1e-6, `dimension ${a}: ${r.dimensions[a]} vs ${p.dimensions[a]}`);
+      } else console.log(`   (${ps.length} meshes in the file: totals compared)`);
+    });
+  }
+} else console.log("SKIPPED real-mesh cross-check (no ~/ozone-data/real/mesh or no pipeline)");
 console.log(`\n${passed} passed`);

@@ -110,7 +110,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
   const [shaded, setShaded] = useState(true);
   const [wire, setWire] = useState(false);
   const [bbox, setBbox] = useState(true);
-  const [show, setShow] = useState({ poles: true, boundary: true, nonManifold: true, ngons: true, degenerate: true });
+  const [show, setShow] = useState({ poles: report.poleVertices.length <= 1500, /* thousands of poles on a dense triangle mesh just paint the surface: off by default, select them from the list instead */ boundary: true, nonManifold: true, ngons: true, degenerate: true });
   const [symAxis, setSymAxis] = useState<"off" | "x" | "y" | "z">("off");
   const [picked, setPicked] = useState<number | null>(null);
   const [frames, setFrames] = useState(0);
@@ -193,7 +193,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
             {show.degenerate && report.degenerateList.length > 0 && <mesh geometry={ov.degenerate}><meshBasicMaterial color="#ff5252" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} /></mesh>}
             {show.boundary && report.boundaryEdges.length > 0 && <lineSegments geometry={ov.boundary} renderOrder={5}><lineBasicMaterial color="#ff4081" depthTest={!xray} /></lineSegments>}
             {show.nonManifold && report.nonManifoldEdges.length > 0 && <lineSegments geometry={ov.nonManifold} renderOrder={5}><lineBasicMaterial color="#ffee58" depthTest={!xray} /></lineSegments>}
-            {show.poles && report.poleVertices.length > 0 && <points geometry={ov.poles} renderOrder={6}><pointsMaterial color="#69f0ae" size={0.1} sizeAttenuation depthTest={!xray} /></points>}
+            {show.poles && report.poleVertices.length > 0 && <points geometry={ov.poles} renderOrder={6}><pointsMaterial color="#69f0ae" size={Math.max(0.008, Math.min(0.1, 1.2 / Math.sqrt(report.poleVertices.length || 1)))} sizeAttenuation depthTest={!xray} /></points>}
             {selFaces.length > 0 && <mesh geometry={selGeo}><meshBasicMaterial color="#40c4ff" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} /></mesh>}
             {selVerts.length > 0 && <points geometry={selPts} renderOrder={7}><pointsMaterial color="#40c4ff" size={0.09} sizeAttenuation depthTest={!xray} /></points>}
             {symAxis !== "off" && <mesh rotation={symRot} material={symMat}><planeGeometry args={[2.4, 2.4]} /></mesh>}
@@ -209,7 +209,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
       <div style={{ flex: "0 1 300px", minWidth: 240, fontSize: 12, color: C_TEXT }}>
         <div style={{ fontWeight: 700, marginBottom: 4 }}>Geometry (measured from the raw file)</div>
         <div style={{ color: C_MUTED, lineHeight: 1.5 }}>
-          {report.vertexCount.toLocaleString()} vertices · {report.faceCount.toLocaleString()} faces ({report.quadFaces.toLocaleString()} quads, {report.triFaces.toLocaleString()} tris, {report.ngonFaces.toLocaleString()} n-gons)<br />
+          {report.vertexCount.toLocaleString()} vertices{report.unreferencedVertices ? ` (${report.unreferencedVertices.toLocaleString()} unused by any face — kept, ignored in the measurements)` : ""} · {report.faceCount.toLocaleString()} faces ({report.quadFaces.toLocaleString()} quads, {report.triFaces.toLocaleString()} tris, {report.ngonFaces.toLocaleString()} n-gons)<br />
           {report.closed ? "watertight" : "open"} · {report.oriented ? "consistent winding" : "inconsistent / open winding"}{report.volume != null ? ` · volume ${fmt(report.volume)}` : ""}<br />
           edge length variation {report.edgeLengthCV.toFixed(2)} · symmetry x/y/z {report.symmetry.map((s) => s.toFixed(2)).join(" / ")}{report.symmetrySampled < report.vertexCount ? ` (sampled ${report.symmetrySampled.toLocaleString()})` : ""}<br />
           longest axis {report.longestAxis} · surface area {fmt(report.surfaceArea)}
