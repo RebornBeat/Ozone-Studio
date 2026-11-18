@@ -7,6 +7,8 @@
 //!   line & contour direction                         -> gradient-orientation histogram of edge pixels (weighted by strength): dominant directions, horizontal / vertical / diagonal share
 //!   colour temperature (warm light, cool shadow)     -> warm-cool balance overall, and in the lightest vs the darkest third of the tonal range
 //!   direction of light                               -> least-squares plane through a 16x16 luminance map: direction + how directional it is (or "diffuse")
+//!   colour harmony (hue relationships)               -> 36-bin hue histogram of coloured pixels, dominant hues, harmony class: monochromatic / analogous / complementary / triadic / mixed   [ADDED in the review pass]
+//!   composition (thirds, balance)                    -> focal point = centroid of the strongest edges, distance to the nearest rule-of-thirds intersection, left/right and top/bottom luminance balance, mirror symmetry  [ADDED]
 //! NOT computed here (listed in `not_computed`, never faked): lost-and-found edges, vanishing points / perspective, gesture, proportion, form (3D) — they need
 //! contour tracing / line-segment fitting / object structure that this action does not do yet (the YOLO / depth / pose tools of visual-mcp cover parts of form).
 
@@ -72,7 +74,33 @@ pub struct LightDirection {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ColourHarmony {
+    /// share of pixels that carry colour (saturation > 0.2 and value > 0.15)
+    pub coloured_share: f32,
+    /// up to three dominant hues in degrees (0 = red, 120 = green, 240 = blue), each with its share of the coloured pixels, peaks at least 30 degrees apart
+    pub dominant_hues: Vec<(u32, f32)>,
+    /// "no colour" | "monochromatic" | "analogous" | "complementary" | "triadic" | "mixed"
+    pub harmony: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Composition {
+    /// centroid (x, y in 0..1, origin top-left) of the strongest 5 % of edge pixels — where the detail / contrast concentrates
+    pub focal_point: (f32, f32),
+    /// distance from the focal point to the nearest rule-of-thirds intersection, as a share of the image diagonal
+    pub distance_to_thirds_intersection: f32,
+    pub on_a_thirds_point: bool,
+    /// (right - left) / total luminance mass, in -1..1 (negative = heavier on the left); likewise bottom - top
+    pub balance_left_right: f32,
+    pub balance_top_bottom: f32,
+    /// correlation of the picture with its left-right mirror (1 = symmetric)
+    pub mirror_symmetry: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ArtStudyResult {
+    pub colour_harmony: ColourHarmony,
+    pub composition: Composition,
     pub width: u32,
     pub height: u32,
     pub value: ValueStructure,
@@ -293,7 +321,60 @@ pub fn study(rgb: &image::RgbImage) -> ArtStudyResult {
         LightDirection { from_angle_deg: Some(ang), directionality: strength, description: format!("the picture is lightest toward {}", dir_name), side: side.to_string(), side_strength, vertical_confounded: true }
     };
 
+    // ---- colour harmony (hue histogram over coloured pixels)
+    let mut hue = [0f32; 36];
+    let mut coloured = 0f32;
+    for p in &px {
+        let (r, g, b) = (p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        let mx = r.max(g).max(b); let mn = r.min(g).min(b); let d = mx - mn;
+        if mx < 0.15 || d / mx < 0.2 { continue; }
+        let h = if mx == r { 60.0 * (((g - b) / d).rem_euclid(6.0)) } else if mx == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+        hue[((h.rem_euclid(360.0) / 10.0) as usize).min(35)] += 1.0;
+        coloured += 1.0;
+    }
+    let colour_harmony = if coloured / n < 0.05 {
+        ColourHarmony { coloured_share: coloured / n, dominant_hues: vec![], harmony: "no colour".to_string() }
+    } else {
+        // smooth over +-1 bin (30 degree window) so a hue straddling a bin edge is one peak
+        let sm: Vec<f32> = (0..36).map(|i| hue[(i + 35) % 36] + hue[i] + hue[(i + 1) % 36]).collect();
+        let total: f32 = hue.iter().sum();
+        let mut order: Vec<usize> = (0..36).collect();
+        order.sort_by(|&a, &b| sm[b].partial_cmp(&sm[a]).unwrap());
+        let mut peaks: Vec<usize> = vec![];
+        for i in order {
+            if sm[i] / total < 0.10 { break; }
+            if peaks.iter().all(|&j| { let d = (i as i32 - j as i32).rem_euclid(36); d.min(36 - d) >= 3 }) { peaks.push(i); }
+            if peaks.len() == 3 { break; }
+        }
+        let doms: Vec<(u32, f32)> = peaks.iter().map(|&i| (((i as u32) * 10 + 5), sm[i] / total)).collect();
+        let gap = |a: u32, b: u32| { let d = (a as i32 - b as i32).rem_euclid(360); d.min(360 - d) as u32 };
+        let harmony = if doms.len() <= 1 { "monochromatic" }
+            else if doms.len() == 3 && (0..3).all(|i| { let g = gap(doms[i].0, doms[(i + 1) % 3].0); (100..=140).contains(&g) }) { "triadic" }
+            else if doms.len() >= 2 && (150..=210).contains(&gap(doms[0].0, doms[1].0)) { "complementary" }
+            else if doms.len() >= 2 && gap(doms[0].0, doms[1].0) <= 60 { "analogous" } else { "mixed" };
+        ColourHarmony { coloured_share: coloured / n, dominant_hues: doms, harmony: harmony.to_string() }
+    };
+
+    // ---- composition
+    let mut idx: Vec<usize> = (0..mag.len()).filter(|&i| mag[i] > edge_thr).collect();
+    idx.sort_by(|&a, &b| mag[b].partial_cmp(&mag[a]).unwrap());
+    idx.truncate(((mag.len() as f32 * 0.05) as usize).max(1));
+    let (mut fx, mut fy) = (0f32, 0f32);
+    for &i in &idx { fx += (i % w as usize) as f32 / w as f32; fy += (i / w as usize) as f32 / h as f32; }
+    let fp = if idx.is_empty() { (0.5, 0.5) } else { (fx / idx.len() as f32, fy / idx.len() as f32) };
+    let diag = (2.0f32).sqrt();
+    let dist = [(1.0 / 3.0, 1.0 / 3.0), (2.0 / 3.0, 1.0 / 3.0), (1.0 / 3.0, 2.0 / 3.0), (2.0 / 3.0, 2.0 / 3.0)].iter().map(|&(x, y)| (((fp.0 - x) * (fp.0 - x) + (fp.1 - y) * (fp.1 - y)) as f32).sqrt() / diag).fold(f32::MAX, f32::min);
+    let (mut lm, mut rm, mut tm, mut bm) = (0f32, 0f32, 0f32, 0f32);
+    for y in 0..h as usize { for x in 0..w as usize { let v = l[y * w as usize + x]; if x < w as usize / 2 { lm += v } else { rm += v }; if y < h as usize / 2 { tm += v } else { bm += v } } }
+    let (ssum, ssum2) = ((lm + rm).max(1e-6), (tm + bm).max(1e-6));
+    let (mut sa, mut sb, mut sab, mut saa, mut sbb) = (0f32, 0f32, 0f32, 0f32, 0f32);
+    for y in 0..h as usize { for x in 0..w as usize { let a = l[y * w as usize + x]; let b = l[y * w as usize + (w as usize - 1 - x)]; sa += a; sb += b; sab += a * b; saa += a * a; sbb += b * b; } }
+    let nn = n; let cov = sab / nn - (sa / nn) * (sb / nn); let va = saa / nn - (sa / nn).powi(2); let vb = sbb / nn - (sb / nn).powi(2);
+    let composition = Composition { focal_point: fp, distance_to_thirds_intersection: dist, on_a_thirds_point: dist < 0.06, balance_left_right: (rm - lm) / ssum, balance_top_bottom: (bm - tm) / ssum2, mirror_symmetry: if va > 1e-9 && vb > 1e-9 { cov / (va * vb).sqrt() } else { 1.0 } };
+
     ArtStudyResult {
+        colour_harmony,
+        composition,
         width: ow,
         height: oh,
         value,
@@ -305,6 +386,7 @@ pub fn study(rgb: &image::RgbImage) -> ArtStudyResult {
             "lost-and-found edges (needs contour tracing)".into(),
             "vanishing points / perspective (needs line-segment fitting)".into(),
             "gesture, proportion and form (need object/structure analysis — see yolo / pose / depth tools)".into(),
+            "perceptual colour harmony beyond hue (value / chroma relationships, palettes)".into(),
         ],
     }
 }
@@ -333,6 +415,34 @@ mod tests {
         let img = image::RgbImage::from_fn(128, 128, |x, y| { let v = (y as f32 * 1.4 + (127 - x) as f32 * 0.35).min(255.0) as u8; image::Rgb([v, v, v]) });
         let r = study(&img);
         assert_eq!(r.light.side, "from the left", "got {:?}", r.light);
+    }
+
+    fn two_hue(h1: [u8; 3], h2: [u8; 3]) -> image::RgbImage {
+        image::RgbImage::from_fn(64, 64, |x, _| if x < 32 { image::Rgb(h1) } else { image::Rgb(h2) })
+    }
+
+    #[test]
+    fn hue_relationships_are_classified() {
+        assert_eq!(study(&two_hue([220, 40, 40], [40, 220, 220])).colour_harmony.harmony, "complementary");   // red + cyan, 180 degrees apart
+        assert_eq!(study(&two_hue([220, 60, 40], [220, 190, 40])).colour_harmony.harmony, "analogous");        // orange-red + yellow, ~40 degrees apart
+        let tri = image::RgbImage::from_fn(60, 60, |x, _| if x < 20 { image::Rgb([220, 40, 40]) } else if x < 40 { image::Rgb([40, 220, 40]) } else { image::Rgb([40, 40, 220]) });
+        assert_eq!(study(&tri).colour_harmony.harmony, "triadic");                                              // red, green, blue
+        assert_eq!(study(&image::RgbImage::from_pixel(32, 32, image::Rgb([230, 120, 30]))).colour_harmony.harmony, "monochromatic");
+        assert_eq!(study(&image::RgbImage::from_pixel(32, 32, image::Rgb([120, 120, 120]))).colour_harmony.harmony, "no colour");
+    }
+
+    #[test]
+    fn focal_point_thirds_balance_and_symmetry() {
+        // bright square centred on the upper-left thirds intersection of a dark picture
+        let a = image::RgbImage::from_fn(90, 90, |x, y| if (20..40).contains(&x) && (20..40).contains(&y) { image::Rgb([240, 240, 240]) } else { image::Rgb([20, 20, 20]) });
+        let r = study(&a).composition;
+        assert!((r.focal_point.0 - 30.0 / 90.0).abs() < 0.05 && (r.focal_point.1 - 30.0 / 90.0).abs() < 0.05, "{:?}", r.focal_point);
+        assert!(r.on_a_thirds_point, "{:?}", r);
+        assert!(r.balance_left_right < 0.0 && r.balance_top_bottom < 0.0, "mass sits upper-left: {:?}", r);
+        let c = image::RgbImage::from_fn(90, 90, |x, y| if (35..55).contains(&x) && (35..55).contains(&y) { image::Rgb([240, 240, 240]) } else { image::Rgb([20, 20, 20]) });
+        let rc = study(&c).composition;
+        assert!(!rc.on_a_thirds_point && rc.balance_left_right.abs() < 0.05 && rc.mirror_symmetry > 0.95, "{:?}", rc);
+        assert!(r.mirror_symmetry < rc.mirror_symmetry);
     }
 
     #[test]
