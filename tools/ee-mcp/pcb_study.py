@@ -5,7 +5,9 @@ Sources (web, 2026-11-18; vendor blogs + one book's table of contents, so "pract
 Wevolver PCB design 2025, Hackaday.io beginner rules, Bogatin's practical guide (contents list). They agree on: run ERC on the schematic and DRC on the board; a 100 nF
 bypass capacitor within ~1-3 mm of each IC power pin (one source: a cap 2 cm away is ineffective) and a ~10 uF bulk cap within ~20 mm; a continuous ground plane; trace width
 set by current (IPC-2221; ~10 mil for 0.5 A on 1 oz outer copper at 10 C rise); 45-degree bends rather than right angles; few vias on fast nets; 2-layer start, 4-layer
-for controlled impedance/EMI. NOT computed here (listed in not_computed): impedance, current-vs-width, return-path splits, 3W spacing, stack-up.
+for controlled impedance/EMI. ADDED in the review pass (2026-11-18): IPC-2221 current capacity per track width, 3W spacing between parallel traces, microstrip impedance (IPC-2141) from the board's own stackup. Standard formulas, NOT guide-derived (the guides name the
+rules; the one numeric table quoted — about 10 mil for 0.5 A on 1 oz external copper at a 10 C rise — is MORE conservative than the IPC-2221 formula, which gives about 0.89 A for 10 mil; both are reported, not reconciled).
+Still NOT computed: return-path continuity / plane splits, differential impedance, via inductance, stack-up quality.
 
 measurement -> guide concept:  layers / board size, track-width histogram (width choice), via count, right-angle vs 45-degree corner share (bend practice), ground-plane zones
 (continuous ground), and for every 100 nF-class capacitor the distance from its power pad to the nearest pad of an IC on the same net (decoupling placement).
@@ -37,6 +39,57 @@ def num(x, d=0.0):
         return float(x)
     except Exception:
         return d
+
+
+MIL = 0.0254  # mm
+
+
+def ipc2221_max_current(width_mm, copper_um=35.0, rise_c=10.0, external=True):
+    """IPC-2221: I = k * dT^0.44 * A^0.725, A in mil^2, k = 0.048 external / 0.024 internal."""
+    a = (width_mm / MIL) * (copper_um / 1000.0 / MIL)
+    return (0.048 if external else 0.024) * rise_c ** 0.44 * a ** 0.725
+
+
+def ipc2221_width_for_current(i_a, copper_um=35.0, rise_c=10.0, external=True):
+    k = 0.048 if external else 0.024
+    a = (i_a / (k * rise_c ** 0.44)) ** (1 / 0.725)          # mil^2
+    return a / (copper_um / 1000.0 / MIL) * MIL               # mm
+
+
+def microstrip_z0(w_mm, h_mm, t_mm, er):
+    """IPC-2141 surface microstrip, valid for 0.1 < w/h < 2.0: Z0 = 87/sqrt(er+1.41) * ln(5.98 h / (0.8 w + t))."""
+    return 87.0 / math.sqrt(er + 1.41) * math.log(5.98 * h_mm / (0.8 * w_mm + t_mm))
+
+
+def spacing_3w(segs, max_segs=2000):
+    """pairs of PARALLEL segments of different nets, overlapping along their length, whose centre-to-centre distance is under 3 x the wider width."""
+    S = segs[:max_segs]; bad = []
+    for i in range(len(S)):
+        (a1, a2, wa, na) = S[i]
+        da = (a2[0] - a1[0], a2[1] - a1[1]); la = math.hypot(*da)
+        if la == 0: continue
+        ua = (da[0] / la, da[1] / la)
+        for j in range(i + 1, len(S)):
+            (b1, b2, wb, nb) = S[j]
+            if na == nb: continue
+            db = (b2[0] - b1[0], b2[1] - b1[1]); lb = math.hypot(*db)
+            if lb == 0 or abs(ua[0] * db[1] / lb - ua[1] * db[0] / lb) > 0.05: continue       # not parallel
+            nrm = (-ua[1], ua[0]); dist = abs((b1[0] - a1[0]) * nrm[0] + (b1[1] - a1[1]) * nrm[1])
+            pa = sorted([0.0, la]); pb = sorted([(b1[0] - a1[0]) * ua[0] + (b1[1] - a1[1]) * ua[1], (b2[0] - a1[0]) * ua[0] + (b2[1] - a1[1]) * ua[1]])
+            if min(pa[1], pb[1]) - max(pa[0], pb[0]) <= 0: continue                           # no overlap along the run
+            if dist < 3 * max(wa, wb): bad.append({"nets": [na, nb], "centre_to_centre_mm": round(dist, 3), "three_w_mm": round(3 * max(wa, wb), 3)})
+    return bad
+
+
+def stackup(tree):
+    for setup in find(tree, "setup"):
+        for st in find(setup, "stackup"):
+            layers = []
+            for l in find(st, "layer"):
+                th = find(l, "thickness"); er = find(l, "epsilon_r"); ty = find(l, "type")
+                layers.append({"name": l[1], "type": ty[0][1] if ty else None, "thickness_mm": num(th[0][1]) if th else None, "epsilon_r": num(er[0][1]) if er else None})
+            return layers
+    return []
 
 
 def study(path):
@@ -134,6 +187,16 @@ def study(path):
         if best:
             dec.append({"cap": f["ref"], "ic": best[1], "net": best[2], "distance_mm": round(best[0], 2)})
     dist = sorted(d["distance_mm"] for d in dec)
+    su = stackup(tree)
+    cu = [l for l in su if l["type"] == "copper"]; die = [l for l in su if l["type"] in ("core", "prepreg") and l.get("epsilon_r")]
+    cu_um = (cu[0]["thickness_mm"] * 1000 if cu and cu[0]["thickness_mm"] else 35.0)
+    ipc = {str(w): {"max_current_a_external_10c": round(ipc2221_max_current(w, cu_um), 3), "max_current_a_internal_10c": round(ipc2221_max_current(w, cu_um, external=False), 3)} for w in wh}
+    imp = None
+    if die and cu:
+        h, er = die[0]["thickness_mm"], die[0]["epsilon_r"]
+        imp = {"assumed": {"dielectric_h_mm": h, "epsilon_r": er, "copper_um": cu_um, "source": "board stackup (first dielectric under the top copper)"},
+               "microstrip_ohm": {str(w): {"z0": round(microstrip_z0(w, h, cu_um / 1000, er), 1), "valid_w_over_h_0.1_to_2": bool(0.1 < w / h < 2.0)} for w in wh}}
+    sp = spacing_3w(segs)
     xs = [p[0] for f in fps for p in f["pads"]] or [0]
     ys = [p[1] for f in fps for p in f["pads"]] or [0]
     return {
@@ -145,7 +208,8 @@ def study(path):
         "corners": {"right_angle": right, "forty_five": diag, "other": other},
         "ground_zones": gnd_zones, "has_ground_plane": bool(gnd_zones),
         "decoupling_100n": {"count": len(dec), "within_3mm": sum(1 for d in dist if d <= 3.0), "farther_than_10mm": sum(1 for d in dist if d > 10.0), "median_mm": dist[len(dist) // 2] if dist else None, "worst": dec and max(dec, key=lambda d: d["distance_mm"])},
-        "not_computed": ["impedance control", "trace width vs current (IPC-2221)", "return-path continuity / plane splits", "3W spacing", "stack-up quality"],
+        "ipc2221_by_track_width": ipc, "microstrip_impedance": imp if imp else "no stackup with dielectric epsilon_r in the file — not estimated", "spacing_3w": {"violating_pairs": len(sp), "examples": sp[:5], "note": "parallel segments of different nets only; guide rule: centre-to-centre >= 3 x width"},
+        "not_computed": ["return-path continuity / plane splits", "differential impedance", "via inductance", "stack-up quality", "current per net (the file does not say how much current each net carries)"],
     }
 
 
