@@ -19,8 +19,22 @@ export interface MeshModel {
   /** per-corner UV (same layout as faceIndex, 2 floats per corner) when the source had UVs */
   cornerUV?: Float32Array;
   format: string;
+  /** object / group structure of the file (OBJ `o` / `g`, glTF primitives): RELATIONSHIPS between parts are data — polygon range [faceStart, faceEnd) per group */
+  groups?: MeshGroup[];
+  /** material runs (OBJ `usemtl`): polygons from `faceStart` on use `name` until the next run */
+  materialRuns?: { name: string; faceStart: number }[];
+  /** polylines / line elements (OBJ `l`, glTF line modes) as vertex-index pairs */
+  lineIndex?: Uint32Array;
+  /** point elements (OBJ `p`, glTF points) as vertex indices */
+  pointIndex?: Uint32Array;
   /** honest notes: things the reader could not do or skipped */
   notes: string[];
+}
+
+export interface MeshGroup {
+  name: string;
+  faceStart: number;
+  faceEnd: number;
 }
 
 // ───────────────────────────── growable typed arrays ─────────────────────────────
@@ -54,6 +68,7 @@ class GrowF32 {
 
 // ─────────────────────────────────── OBJ ───────────────────────────────────
 /** Incremental OBJ reader: feed text slices in order, then `finish()`. Lines may be split across slices. */
+/** REFERENCE implementation (string based), kept for the equivalence tests; the viewer uses ObjByteParser (adds groups / materials / lines / points). */
 export class ObjAccumulator {
   private pos = new GrowF64();
   private vt: number[] = [];
@@ -160,6 +175,11 @@ export class ObjByteParser {
   private scratch: number[] = [];
   private uvScratch: number[] = [];
   private p = 0; // cursor used by the number readers
+  private groups: MeshGroup[] = [];
+  private mats: { name: string; faceStart: number }[] = [];
+  private lines = new GrowU32();
+  private points = new GrowU32();
+  private sawNormals = false;
   constructor() { this.fs.push(0); }
 
   push(chunk: Uint8Array) {
@@ -260,8 +280,36 @@ export class ObjByteParser {
       for (let i = 0; i < idx.length; i++) { this.fi.push(idx[i]); this.cuv.push2(uvs[i * 2], uvs[i * 2 + 1]); }
       this.fs.push(this.fi.n);
     } else if ((c0 === 111 || c0 === 103) && c1 === 32) {
-      if (this.name === "obj") { let s2 = ""; for (let i = from + 2; i < to; i++) s2 += String.fromCharCode(b[i]); this.name = s2.trim() || "obj"; }
-    }
+      let s2 = ""; for (let i = from + 2; i < to; i++) s2 += String.fromCharCode(b[i]);
+      const name = s2.trim() || "group" + this.groups.length;
+      if (this.name === "obj") this.name = name;
+      this.groups.push({ name, faceStart: this.fs.n - 1, faceEnd: this.fs.n - 1 });
+    } else if (b[from] === 117 && b[from + 1] === 115 && b[from + 2] === 101 && b[from + 3] === 109 && b[from + 4] === 116 && b[from + 5] === 108) { // usemtl
+      let s2 = ""; for (let i = from + 7; i < to; i++) s2 += String.fromCharCode(b[i]);
+      this.mats.push({ name: s2.trim(), faceStart: this.fs.n - 1 });
+    } else if (c0 === 108 && c1 === 32) { // "l a b c" polyline -> consecutive pairs
+      const vc = this.pos.n / 3;
+      let p = from + 2, prev = -1;
+      while (p < to) {
+        while (p < to && (b[p] === 32 || b[p] === 9)) p++;
+        if (p >= to) break;
+        this.p = p;
+        let v = this.int(b, to);
+        if (v === v) { v = v < 0 ? vc + v : v - 1; if (v >= 0 && v < vc) { if (prev >= 0) { this.lines.push(prev); this.lines.push(v); } prev = v; } }
+        p = this.p; while (p < to && b[p] > 32) p++;
+      }
+    } else if (c0 === 112 && c1 === 32) { // "p a b c" points
+      const vc = this.pos.n / 3;
+      let p = from + 2;
+      while (p < to) {
+        while (p < to && (b[p] === 32 || b[p] === 9)) p++;
+        if (p >= to) break;
+        this.p = p;
+        let v = this.int(b, to);
+        if (v === v) { v = v < 0 ? vc + v : v - 1; if (v >= 0 && v < vc) this.points.push(v); }
+        p = this.p; while (p < to && b[p] > 32) p++;
+      }
+    } else if (c0 === 118 && c1 === 110) { this.sawNormals = true; }
   }
 
   finish(): MeshModel {
@@ -269,7 +317,14 @@ export class ObjByteParser {
     const notes: string[] = [];
     if (this.bad) notes.push(`${this.bad} face line(s) skipped (bad or out-of-range indices)`);
     if (this.sawUV && this.anyNoUV) notes.push("some corners had no UV (stored as 0,0)");
-    return { name: this.name, positions: this.pos.done(), faceStart: this.fs.done(), faceIndex: this.fi.done(), cornerUV: this.sawUV ? this.cuv.done() : undefined, format: "OBJ", notes };
+    if (this.sawNormals) notes.push("the file's vertex normals are not stored by the viewer (shading normals are recomputed from the faces)");
+    const nFaces = this.fs.n - 1;
+    const groups = this.groups.map((g, i) => ({ ...g, faceEnd: i + 1 < this.groups.length ? this.groups[i + 1].faceStart : nFaces })).filter((g) => g.faceEnd > g.faceStart);
+    return {
+      name: this.name, positions: this.pos.done(), faceStart: this.fs.done(), faceIndex: this.fi.done(), cornerUV: this.sawUV ? this.cuv.done() : undefined, format: "OBJ", notes,
+      groups: groups.length ? groups : undefined, materialRuns: this.mats.length ? this.mats : undefined,
+      lineIndex: this.lines.n ? this.lines.done() : undefined, pointIndex: this.points.n ? this.points.done() : undefined,
+    };
   }
 }
 
@@ -535,12 +590,17 @@ export function parseGltf(buf: ArrayBuffer, externalBuffers?: Record<string, Arr
   const fs = new GrowU32();
   fs.push(0);
   let name = "gltf";
-  const emitMesh = (mi: number, world: M4) => {
+  const lines = new GrowU32();
+  const points = new GrowU32();
+  const groups: MeshGroup[] = [];
+  const emitMesh = (mi: number, world: M4, nodeName: string | undefined) => {
     const mesh = json.meshes?.[mi];
     if (!mesh) return;
     if (mesh.name) name = name === "gltf" ? mesh.name : name;
+    let pi = -1;
     for (const prim of mesh.primitives ?? []) {
-      if ((prim.mode ?? 4) !== 4) { notes.push(`primitive mode ${prim.mode} skipped (only triangle lists are read)`); continue; }
+      pi++;
+      const mode = prim.mode ?? 4;
       const p = prim.attributes?.POSITION != null ? readAccessor(prim.attributes.POSITION) : null;
       if (!p) { notes.push("a primitive had unreadable POSITION data"); continue; }
       const base = pos.n / 3;
@@ -550,10 +610,15 @@ export function parseGltf(buf: ArrayBuffer, externalBuffers?: Record<string, Arr
       }
       const ix = prim.indices != null ? readAccessor(prim.indices) : null;
       const count = ix ? ix.n : p.n;
-      for (let i = 0; i + 2 < count; i += 3) {
-        for (let k = 0; k < 3; k++) fi.push(base + (ix ? ix.data[i + k] : i + k));
-        fs.push(fi.n);
-      }
+      const at = (k: number) => base + (ix ? ix.data[k] : k);
+      const faceBefore = fs.n - 1;
+      if (mode === 4) { for (let i = 0; i + 2 < count; i += 3) { fi.push(at(i)); fi.push(at(i + 1)); fi.push(at(i + 2)); fs.push(fi.n); } }
+      else if (mode === 5) { for (let i = 0; i + 2 < count; i++) { const a = at(i), b = at(i + 1), c = at(i + 2); if (i % 2 === 0) { fi.push(a); fi.push(b); fi.push(c); } else { fi.push(b); fi.push(a); fi.push(c); } fs.push(fi.n); } }
+      else if (mode === 6) { for (let i = 1; i + 1 < count; i++) { fi.push(at(0)); fi.push(at(i)); fi.push(at(i + 1)); fs.push(fi.n); } }
+      else if (mode === 1) { for (let i = 0; i + 1 < count; i += 2) { lines.push(at(i)); lines.push(at(i + 1)); } }
+      else if (mode === 2 || mode === 3) { for (let i = 0; i + 1 < count; i++) { lines.push(at(i)); lines.push(at(i + 1)); } if (mode === 2 && count > 2) { lines.push(at(count - 1)); lines.push(at(0)); } }
+      else if (mode === 0) { for (let i = 0; i < count; i++) points.push(at(i)); }
+      if (fs.n - 1 > faceBefore) groups.push({ name: `${nodeName ?? mesh.name ?? "mesh"}#${pi}`, faceStart: faceBefore, faceEnd: fs.n - 1 });
     }
   };
   const I: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -562,13 +627,13 @@ export function parseGltf(buf: ArrayBuffer, externalBuffers?: Record<string, Arr
     if (!n) return;
     const local: M4 = n.matrix ?? trsToMat(n.translation ?? [0, 0, 0], n.rotation ?? [0, 0, 0, 1], n.scale ?? [1, 1, 1]);
     const world = matMul(parent, local);
-    if (n.mesh != null) emitMesh(n.mesh, world);
+    if (n.mesh != null) emitMesh(n.mesh, world, n.name);
     for (const c of n.children ?? []) walk(c, world);
   };
   const scene = json.scenes?.[json.scene ?? 0];
   if (scene?.nodes?.length) for (const ni of scene.nodes) walk(ni, I);
-  else for (let m = 0; m < (json.meshes ?? []).length; m++) emitMesh(m, I);
-  return { name, positions: pos.done(), faceStart: fs.done(), faceIndex: fi.done(), format: glbBin ? "GLB" : "glTF", notes };
+  else for (let m = 0; m < (json.meshes ?? []).length; m++) emitMesh(m, I, undefined);
+  return { name, positions: pos.done(), faceStart: fs.done(), faceIndex: fi.done(), format: glbBin ? "GLB" : "glTF", notes, groups: groups.length ? groups : undefined, lineIndex: lines.n ? lines.done() : undefined, pointIndex: points.n ? points.done() : undefined };
 }
 
 // ───────────────────────────── dispatch by file name ─────────────────────────────

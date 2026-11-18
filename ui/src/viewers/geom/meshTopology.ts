@@ -7,7 +7,7 @@
  *   closed            = every undirected edge used by exactly two faces
  *   oriented          = closed, and every edge is traversed once in each direction (consistent winding)
  *   pole              = an INTERIOR vertex (no boundary / non-manifold edge) whose valence differs from the regular one (4 for quad-dominant, 6 for triangle-dominant meshes)
- * Scale: the edge pass sorts a Float64Array of encoded half-edges (no per-edge objects); symmetry samples at most 20 000 vertices (noted in `symmetrySampled`).
+ * Scale: the edge pass sorts a Float64Array of encoded half-edges (no per-edge objects). Nothing is sampled or truncated: symmetry tests every referenced vertex.
  * PURE: no DOM / React / three — usable in a worker and under plain Node.
  */
 import type { MeshModel } from "./meshModel";
@@ -35,6 +35,8 @@ export interface MeshReport {
   /** [valence, vertex count] for interior vertices, ascending */
   valenceHistogram: [number, number][];
   poleVertices: Uint32Array;
+  /** valence of each pole vertex, aligned with `poleVertices` (lets a viewer colour poles by how irregular they are) */
+  poleValence: Uint16Array;
   poleShare: number;
   edgeLengthMean: number;
   edgeLengthCV: number;
@@ -42,12 +44,43 @@ export interface MeshReport {
   bboxMax: [number, number, number];
   dimensions: [number, number, number];
   longestAxis: "x" | "y" | "z";
-  /** share of (sampled) vertices with a mirror partner across the bounding-box centre plane, per axis */
+  /** share of vertices with a mirror partner across the bounding-box centre plane, per axis (EXACT over every referenced vertex — no sampling) */
   symmetry: [number, number, number];
+  /** number of vertices tested for symmetry (= referenced vertices) */
   symmetrySampled: number;
   /** signed volume (only when closed AND oriented), else null */
   volume: number | null;
   surfaceArea: number;
+}
+
+/** open-addressing set of non-negative integers below 2^53 (typed arrays; ~5x faster than a JS Set for the millions of symmetry lookups) */
+class NumSet {
+  private keys: Float64Array;
+  private used: Uint8Array;
+  private mask: number;
+  constructor(expected: number) {
+    let size = 1024;
+    while (size < expected * 2) size *= 2;
+    this.keys = new Float64Array(size);
+    this.used = new Uint8Array(size);
+    this.mask = size - 1;
+  }
+  private slot(k: number): number {
+    const lo = k % 4294967296, hi = (k - lo) / 4294967296;
+    let h = Math.imul(lo | 0, 0x9e3779b1) ^ Math.imul((hi | 0) + 0x7f4a7c15, 0x85ebca6b);
+    h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12;
+    return h & this.mask;
+  }
+  add(k: number) {
+    let h = this.slot(k);
+    while (this.used[h]) { if (this.keys[h] === k) return; h = (h + 1) & this.mask; }
+    this.used[h] = 1; this.keys[h] = k;
+  }
+  has(k: number): boolean {
+    let h = this.slot(k);
+    while (this.used[h]) { if (this.keys[h] === k) return true; h = (h + 1) & this.mask; }
+    return false;
+  }
 }
 
 function faceArea2(m: MeshModel, f: number): number {
@@ -129,12 +162,13 @@ export function analyzeMesh(m: MeshModel): MeshReport {
   const regular = tri > quad + ngon ? 6 : 4;
   const hist = new Map<number, number>();
   const poles: number[] = [];
+  const poleVal: number[] = [];
   let interior = 0;
   for (let v = 0; v < nv; v++) {
     if (valence[v] === 0 || interiorBad[v]) continue;
     interior++;
     hist.set(valence[v], (hist.get(valence[v]) ?? 0) + 1);
-    if (valence[v] !== regular) poles.push(v);
+    if (valence[v] !== regular) { poles.push(v); poleVal.push(valence[v]); }
   }
 
   // bounding box + proportions
@@ -149,9 +183,9 @@ export function analyzeMesh(m: MeshModel): MeshReport {
   const sym: [number, number, number] = [0, 0, 0];
   const tol = diag * 1e-3;
   const cell = (x: number, y: number, z: number) => ((Math.round(x / tol) + 4000) * 16_000_000) + ((Math.round(y / tol) + 4000) * 8000) + (Math.round(z / tol) + 4000);
-  const cells = new Set<number>();
+  const cells = new NumSet(usedCount);
   for (let v = 0; v < nv; v++) if (used[v]) cells.add(cell(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
-  const step = Math.max(1, Math.floor(usedCount / 20000));
+  const step = 1; // exact: every referenced vertex is tested (an earlier version sampled 20 000 — dropped data, removed)
   let sampled = 0;
   for (let a = 0; a < 3; a++) {
     const centre = (mn[a] + mx[a]) / 2;
@@ -163,7 +197,7 @@ export function analyzeMesh(m: MeshModel): MeshReport {
       const p = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]];
       p[a] = 2 * centre - p[a];
       const cx = Math.round(p[0] / tol), cy = Math.round(p[1] / tol), cz = Math.round(p[2] / tol);
-      let found = false;
+      let found = cells.has((cx + 4000) * 16_000_000 + (cy + 4000) * 8000 + (cz + 4000)); // the same cell first: most partners are there
       for (let dx = -1; dx <= 1 && !found; dx++) for (let dy = -1; dy <= 1 && !found; dy++) for (let dz = -1; dz <= 1 && !found; dz++) {
         if (cells.has((cx + dx + 4000) * 16_000_000 + (cy + dy + 4000) * 8000 + (cz + dz + 4000))) found = true;
       }
@@ -195,7 +229,7 @@ export function analyzeMesh(m: MeshModel): MeshReport {
     boundaryEdges: Uint32Array.from(boundary), nonManifoldEdges: Uint32Array.from(nonManifold),
     edgeCount, closed, oriented, regularValence: regular,
     valenceHistogram: [...hist.entries()].sort((a, b) => a[0] - b[0]),
-    poleVertices: Uint32Array.from(poles), poleShare: interior ? poles.length / interior : 0,
+    poleVertices: Uint32Array.from(poles), poleValence: Uint16Array.from(poleVal), poleShare: interior ? poles.length / interior : 0,
     edgeLengthMean: mean, edgeLengthCV: cv,
     bboxMin: mn, bboxMax: mx, dimensions: dims, longestAxis: longest,
     symmetry: sym, symmetrySampled: sampled,

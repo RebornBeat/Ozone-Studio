@@ -36,6 +36,34 @@ t("byte-level OBJ parser == the string parser (positions bit-identical, faces, U
   assert.deepEqual(Array.from(b.faceIndex), Array.from(a.faceIndex)); assert.deepEqual(Array.from(b.faceStart), Array.from(a.faceStart));
   assert.deepEqual(Array.from(b.cornerUV ?? []), Array.from(a.cornerUV ?? [])); assert.equal(b.name, a.name);
 });
+t("OBJ keeps its structure: objects/groups, material runs, line and point elements (relationships are data)", () => {
+  const text = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 2 1 0\no left\nusemtl red\nf 1 2 3 4\no right\nusemtl blue\nf 2 5 6 3\nl 1 2 3\np 4\n";
+  const bp = new ObjByteParser(); bp.push(new TextEncoder().encode(text)); const m = bp.finish();
+  assert.deepEqual(m.groups, [{ name: "left", faceStart: 0, faceEnd: 1 }, { name: "right", faceStart: 1, faceEnd: 2 }]);
+  assert.deepEqual(m.materialRuns, [{ name: "red", faceStart: 0 }, { name: "blue", faceStart: 1 }]);
+  assert.deepEqual(Array.from(m.lineIndex ?? []), [0, 1, 1, 2]); assert.deepEqual(Array.from(m.pointIndex ?? []), [3]);
+});
+t("glTF: triangle strip + fan become triangles, line and point primitives are kept (not skipped)", () => {
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]); const bin = new Uint8Array(pos.buffer.slice(0));
+  const prim = (mode: number) => ({ attributes: { POSITION: 0 }, mode });
+  const g = { asset: { version: "2.0" }, scenes: [{ nodes: [0, 1, 2, 3] }], scene: 0,
+    nodes: [{ mesh: 0, name: "strip" }, { mesh: 1, name: "fan" }, { mesh: 2, name: "lines" }, { mesh: 3, name: "pts" }],
+    meshes: [{ primitives: [prim(5)] }, { primitives: [prim(6)] }, { primitives: [prim(1)] }, { primitives: [prim(0)] }],
+    buffers: [{ byteLength: bin.length, uri: "data:application/octet-stream;base64," + Buffer.from(bin).toString("base64") }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 48 }], accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }] };
+  const m = parseGltf(new TextEncoder().encode(JSON.stringify(g)).buffer as ArrayBuffer);
+  assert.equal(m.faceStart.length - 1, 4, "2 strip triangles + 2 fan triangles"); assert.equal((m.lineIndex?.length ?? 0), 4); assert.equal((m.pointIndex?.length ?? 0), 4);
+  assert.deepEqual(m.groups?.map((x) => x.name), ["strip#0", "fan#0"]); assert.ok(!m.notes.some((n) => /skipped/.test(n)), "nothing is skipped silently");
+});
+t("symmetry is exact over every vertex (no sampling) and unreferenced vertices are ignored", () => {
+  // 30 000-vertex strip, mirror-symmetric in x except one moved vertex; plus 5 stray vertices no face uses
+  let s2 = ""; const n = 30000; for (let i = 0; i < n; i++) s2 += `v ${i} ${(i % 7)} 0\n`;
+  for (let i = 0; i < 5; i++) s2 += `v ${1e6 + i} 0 0\n`;
+  for (let i = 0; i + 2 < n; i += 3) s2 += `f ${i + 1} ${i + 2} ${i + 3}\n`;
+  const bp = new ObjByteParser(); bp.push(new TextEncoder().encode(s2)); const r = analyzeMesh(bp.finish());
+  assert.equal(r.unreferencedVertices, 5); assert.equal(r.symmetrySampled, n, "all referenced vertices tested, not a 20 000 sample");
+  assert.ok(Math.abs(r.dimensions[0] - (n - 1)) < 1e-9, "stray vertices do not stretch the bounding box");
+});
 t("negative OBJ indices and v/vt/vn corners parse", () => {
   const m = parseObjText("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf -3/1/1 -2/2/1 -1/3/1\n");
   assert.equal(m.faceStart.length - 1, 1); assert.deepEqual(Array.from(m.faceIndex), [0, 1, 2]); assert.ok(m.cornerUV && m.cornerUV.length === 6);

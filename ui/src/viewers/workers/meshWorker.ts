@@ -13,7 +13,9 @@ ctx.onmessage = async (e: MessageEvent<{ file: File }>) => {
     const t2 = performance.now();
     const tr: Transferable[] = [model.positions.buffer, model.faceStart.buffer, model.faceIndex.buffer];
     if (model.cornerUV) tr.push(model.cornerUV.buffer);
-    for (const k of ["ngonList", "degenerateList", "boundaryEdges", "nonManifoldEdges", "poleVertices"] as const) tr.push((report as any)[k].buffer);
+    for (const k of ["ngonList", "degenerateList", "boundaryEdges", "nonManifoldEdges", "poleVertices", "poleValence"] as const) tr.push((report as any)[k].buffer);
+    if (model.lineIndex) tr.push(model.lineIndex.buffer);
+    if (model.pointIndex) tr.push(model.pointIndex.buffer);
     ctx.postMessage({ model, report, timings: { parseMs: t1 - t0, analyzeMs: t2 - t1 } }, tr);
   } catch (err) {
     ctx.postMessage({ error: err instanceof Error ? err.message : String(err) });

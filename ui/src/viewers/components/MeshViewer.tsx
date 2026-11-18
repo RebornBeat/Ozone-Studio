@@ -20,6 +20,9 @@ const C_MUTED = "var(--color-text-muted)";
 const C_BORDER = "var(--color-border-faint)";
 
 interface Built {
+  idx: Uint32Array;
+  /** triangle offset of each polygon (length faces+1) */
+  triOffsets: Uint32Array;
   center: [number, number, number];
   scale: number;
   geometry: THREE.BufferGeometry;
@@ -38,14 +41,16 @@ function buildGeometry(m: MeshModel, r: MeshReport): Built {
   const idx = triangulate(m);
   const nf = m.faceStart.length - 1;
   const triPoly = new Uint32Array(idx.length / 3);
+  const triOffsets = new Uint32Array(nf + 1);
   let t = 0;
-  for (let f = 0; f < nf; f++) { const k = Math.max(0, m.faceStart[f + 1] - m.faceStart[f] - 2); for (let i = 0; i < k; i++) triPoly[t++] = f; }
+  for (let f = 0; f < nf; f++) { triOffsets[f] = t; const k = Math.max(0, m.faceStart[f + 1] - m.faceStart[f] - 2); for (let i = 0; i < k; i++) triPoly[t++] = f; }
+  triOffsets[nf] = t;
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeVertexNormals();
   g.computeBoundingSphere();
-  return { center: c, scale, geometry: g, triPoly, pos };
+  return { idx, triOffsets, center: c, scale, geometry: g, triPoly, pos };
 }
 
 function edgesGeometry(pos: Float32Array, pairs: Uint32Array): THREE.BufferGeometry {
@@ -55,11 +60,23 @@ function edgesGeometry(pos: Float32Array, pairs: Uint32Array): THREE.BufferGeome
   g.setAttribute("position", new THREE.BufferAttribute(out, 3));
   return g;
 }
-function pointsGeometry(pos: Float32Array, verts: ArrayLike<number>): THREE.BufferGeometry {
+/** pole colours: valence below the regular one = warm (yellow → red the lower it is), above = cool (green → blue the higher). Density is shown, not hidden. */
+function poleColors(valence: ArrayLike<number>, regular: number): Float32Array {
+  const out = new Float32Array(valence.length * 3);
+  for (let i = 0; i < valence.length; i++) {
+    const d = valence[i] - regular;
+    let r: number, g: number, b: number;
+    if (d < 0) { const k = Math.min(1, -d / 3); r = 1; g = 0.84 - 0.6 * k; b = 0.3 - 0.2 * k; } else { const k = Math.min(1, d / 6); r = 0.4 - 0.3 * k; g = 0.95 - 0.35 * k; b = 0.55 + 0.45 * k; }
+    out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = b;
+  }
+  return out;
+}
+function pointsGeometry(pos: Float32Array, verts: ArrayLike<number>, colors?: Float32Array): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   const out = new Float32Array(verts.length * 3);
   for (let i = 0; i < verts.length; i++) { out[i * 3] = pos[verts[i] * 3]; out[i * 3 + 1] = pos[verts[i] * 3 + 1]; out[i * 3 + 2] = pos[verts[i] * 3 + 2]; }
   g.setAttribute("position", new THREE.BufferAttribute(out, 3));
+  if (colors) g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   return g;
 }
 /** triangles of the listed polygons only (for n-gon / degenerate / selected-face highlights) */
@@ -110,15 +127,29 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
   const [shaded, setShaded] = useState(true);
   const [wire, setWire] = useState(false);
   const [bbox, setBbox] = useState(true);
-  const [show, setShow] = useState({ poles: report.poleVertices.length <= 1500, /* thousands of poles on a dense triangle mesh just paint the surface: off by default, select them from the list instead */ boundary: true, nonManifold: true, ngons: true, degenerate: true });
-  const [symAxis, setSymAxis] = useState<"off" | "x" | "y" | "z">("off");
+  const [show, setShow] = useState({ poles: true, boundary: true, nonManifold: true, ngons: true, degenerate: true });
+  const bestAxis = report.symmetry[0] >= report.symmetry[1] && report.symmetry[0] >= report.symmetry[2] ? 0 : report.symmetry[1] >= report.symmetry[2] ? 1 : 2;
+  const [symAxis, setSymAxis] = useState<"off" | "x" | "y" | "z">(report.symmetry[bestAxis] >= 0.9 ? (["x", "y", "z"] as const)[bestAxis] : "off"); // shown by default when the mesh really is symmetric
   const [picked, setPicked] = useState<number | null>(null);
+  const groups = model.groups ?? [];
+  const [groupOff, setGroupOff] = useState<Record<number, boolean>>({});
+  const [colourGroups, setColourGroups] = useState(true);
   const [frames, setFrames] = useState(0);
   const [xray, setXray] = useState(true);
   const bus = useViewerSelection();
 
+  // one geometry per group (OBJ object / glTF primitive), sharing the position buffer — parts are RELATIONSHIPS in the file and stay separately toggleable and selectable
+  const groupGeos = useMemo(() => groups.map((g) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", built.geometry.getAttribute("position"));
+    geo.setAttribute("normal", built.geometry.getAttribute("normal"));
+    geo.setIndex(new THREE.BufferAttribute(built.idx.subarray(built.triOffsets[g.faceStart] * 3, built.triOffsets[g.faceEnd] * 3), 1));
+    return { geo, triBase: built.triOffsets[g.faceStart] };
+  }), [groups, built]);
+  const lineGeo = useMemo(() => (model.lineIndex ? edgesGeometry(built.pos, model.lineIndex) : null), [model, built]);
+  const pointGeo = useMemo(() => (model.pointIndex ? pointsGeometry(built.pos, model.pointIndex) : null), [model, built]);
   const ov = useMemo(() => ({
-    poles: pointsGeometry(built.pos, report.poleVertices),
+    poles: pointsGeometry(built.pos, report.poleVertices, poleColors(report.poleValence, report.regularValence)),
     boundary: edgesGeometry(built.pos, report.boundaryEdges),
     nonManifold: edgesGeometry(built.pos, report.nonManifoldEdges),
     ngons: polyTrisGeometry(model, built.pos, report.ngonList),
@@ -151,7 +182,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
   };
   const jump = (kind: string, ids: ArrayLike<number>, label: string) => {
     if (kind === "face") setPicked(ids.length ? ids[0] : null);
-    setViewerSelection({ source: "mesh-viewer", kind, ids: Array.from(ids).slice(0, 5000), label });
+    setViewerSelection({ source: "mesh-viewer", kind, ids: Array.from(ids), label });
   };
 
   const [dx, dy, dz] = report.dimensions;
@@ -178,11 +209,18 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
             <ambientLight intensity={0.55} />
             <directionalLight position={[3, 4, 2]} intensity={1.1} />
             <directionalLight position={[-3, -2, -2]} intensity={0.35} />
-            {shaded && (
+            {shaded && groups.length === 0 && (
               <mesh geometry={built.geometry} onClick={onClick}>
                 <meshStandardMaterial color="#9fb3c8" roughness={0.65} metalness={0.05} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
               </mesh>
             )}
+            {shaded && groups.length > 0 && groupGeos.map((g, i) => !groupOff[i] && (
+              <mesh key={i} geometry={g.geo} onClick={(e) => { if (e.faceIndex == null) return; e.stopPropagation(); const poly = built.triPoly[g.triBase + e.faceIndex]; setPicked(poly); setViewerSelection({ source: "mesh-viewer", kind: "face", ids: [poly], label: `polygon ${poly} in ${groups[i].name}` }); }}>
+                <meshStandardMaterial color={colourGroups ? `hsl(${(i * 137.5) % 360}, 45%, 62%)` : "#9fb3c8"} roughness={0.65} metalness={0.05} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+              </mesh>
+            ))}
+            {lineGeo && <lineSegments geometry={lineGeo}><lineBasicMaterial color="#b0bec5" /></lineSegments>}
+            {pointGeo && <points geometry={pointGeo}><pointsMaterial color="#b0bec5" size={0.02} sizeAttenuation /></points>}
             {wire && (
               <mesh geometry={built.geometry}>
                 <meshBasicMaterial color="#5b6b7c" wireframe />
@@ -193,7 +231,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
             {show.degenerate && report.degenerateList.length > 0 && <mesh geometry={ov.degenerate}><meshBasicMaterial color="#ff5252" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} /></mesh>}
             {show.boundary && report.boundaryEdges.length > 0 && <lineSegments geometry={ov.boundary} renderOrder={5}><lineBasicMaterial color="#ff4081" depthTest={!xray} /></lineSegments>}
             {show.nonManifold && report.nonManifoldEdges.length > 0 && <lineSegments geometry={ov.nonManifold} renderOrder={5}><lineBasicMaterial color="#ffee58" depthTest={!xray} /></lineSegments>}
-            {show.poles && report.poleVertices.length > 0 && <points geometry={ov.poles} renderOrder={6}><pointsMaterial color="#69f0ae" size={Math.max(0.008, Math.min(0.1, 1.2 / Math.sqrt(report.poleVertices.length || 1)))} sizeAttenuation depthTest={!xray} /></points>}
+            {show.poles && report.poleVertices.length > 0 && <points geometry={ov.poles} renderOrder={6}><pointsMaterial vertexColors size={Math.max(0.008, Math.min(0.1, 1.2 / Math.sqrt(report.poleVertices.length || 1)))} sizeAttenuation depthTest={!xray} /></points>}
             {selFaces.length > 0 && <mesh geometry={selGeo}><meshBasicMaterial color="#40c4ff" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} /></mesh>}
             {selVerts.length > 0 && <points geometry={selPts} renderOrder={7}><pointsMaterial color="#40c4ff" size={0.09} sizeAttenuation depthTest={!xray} /></points>}
             {symAxis !== "off" && <mesh rotation={symRot} material={symMat}><planeGeometry args={[2.4, 2.4]} /></mesh>}
@@ -211,7 +249,7 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
         <div style={{ color: C_MUTED, lineHeight: 1.5 }}>
           {report.vertexCount.toLocaleString()} vertices{report.unreferencedVertices ? ` (${report.unreferencedVertices.toLocaleString()} unused by any face — kept, ignored in the measurements)` : ""} · {report.faceCount.toLocaleString()} faces ({report.quadFaces.toLocaleString()} quads, {report.triFaces.toLocaleString()} tris, {report.ngonFaces.toLocaleString()} n-gons)<br />
           {report.closed ? "watertight" : "open"} · {report.oriented ? "consistent winding" : "inconsistent / open winding"}{report.volume != null ? ` · volume ${fmt(report.volume)}` : ""}<br />
-          edge length variation {report.edgeLengthCV.toFixed(2)} · symmetry x/y/z {report.symmetry.map((s) => s.toFixed(2)).join(" / ")}{report.symmetrySampled < report.vertexCount ? ` (sampled ${report.symmetrySampled.toLocaleString()})` : ""}<br />
+          edge length variation {report.edgeLengthCV.toFixed(2)} · symmetry x/y/z {report.symmetry.map((s) => s.toFixed(2)).join(" / ")} (exact, over {report.symmetrySampled.toLocaleString()} referenced vertices)<br />
           longest axis {report.longestAxis} · surface area {fmt(report.surfaceArea)}
         </div>
         <div style={{ fontWeight: 700, margin: "8px 0 2px" }}>Overlays</div>
@@ -233,6 +271,29 @@ export const MeshViewer: React.FC<MeshViewerProps> = ({ model, report, studies, 
         </div>
         {selFaces.length > 0 && <div style={{ marginTop: 6, color: C_MUTED, fontSize: 11 }}>selected: {selFaces.length === 1 ? `polygon ${selFaces[0]} (${model.faceStart[selFaces[0] + 1] - model.faceStart[selFaces[0]]} corners)` : `${selFaces.length} polygons`}{external ? ` — from ${external.source}` : ""}</div>}
 
+        {(groups.length > 0 || model.materialRuns || model.lineIndex || model.pointIndex) && (
+          <>
+            <div style={{ fontWeight: 700, margin: "10px 0 2px" }}>Parts in the file{groups.length ? ` (${groups.length})` : ""}</div>
+            <div style={{ fontSize: 11, color: C_MUTED, marginBottom: 2 }}>
+              {model.materialRuns ? `${model.materialRuns.length} material run(s) · ` : ""}{model.lineIndex ? `${(model.lineIndex.length / 2).toLocaleString()} line segment(s) · ` : ""}{model.pointIndex ? `${model.pointIndex.length.toLocaleString()} point(s)` : ""}
+            </div>
+            {groups.length > 0 && (
+              <>
+                <label style={{ fontSize: 11 }}><input type="checkbox" checked={colourGroups} onChange={() => setColourGroups(!colourGroups)} /> colour by part</label>
+                <div style={{ maxHeight: 150, overflow: "auto", marginTop: 2 }}>
+                  {groups.map((g, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5 }}>
+                      <input type="checkbox" checked={!groupOff[i]} onChange={() => setGroupOff({ ...groupOff, [i]: !groupOff[i] })} />
+                      <span style={{ width: 9, height: 9, background: `hsl(${(i * 137.5) % 360}, 45%, 62%)`, display: "inline-block", borderRadius: 2 }} />
+                      <button onClick={() => jump("face", Array.from({ length: g.faceEnd - g.faceStart }, (_, k) => g.faceStart + k), `part ${g.name}`)} style={{ all: "unset", cursor: "pointer" }} title="select every polygon of this part">{g.name}</button>
+                      <span style={{ color: C_MUTED, marginLeft: "auto" }}>{(g.faceEnd - g.faceStart).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
         <div style={{ fontWeight: 700, margin: "10px 0 2px" }}>In the graph</div>
         {!studies || studies.length === 0 ? (
           <div style={{ color: C_MUTED, fontSize: 11.5 }}>No recorded study for this file name (run <code>mesh_study</code> on it, or the host is not reachable). The numbers above are computed here from the raw file.</div>
