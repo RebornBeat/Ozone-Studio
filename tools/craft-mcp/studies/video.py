@@ -78,9 +78,26 @@ def study_frames(frames, fps):
         shots.append({"start_frame": a, "frames": b - a, "seconds": round((b - a) / fps, 3), "mean_luma": round(float(ls.mean()), 1), "near_black_share": round(float((ls <= 16).mean()), 3), "near_white_share": round(float((ls >= 235).mean()), 3), "warm_minus_cool": round(ws, 3), "motion": motion})
     lens = np.array([s["seconds"] for s in shots])
     jumps = [{"at_frame": c, "luma_jump": round(abs(shots[i]["mean_luma"] - shots[i + 1]["mean_luma"]), 1), "warmth_jump": round(abs(shots[i]["warm_minus_cool"] - shots[i + 1]["warm_minus_cool"]), 3)} for i, c in enumerate(cuts)]
+    # REAL-DATA ADDITION (Sintel trailer, 2026-11-18): on real footage a FADE or DISSOLVE is a run of consecutive "cuts" (every frame differs a little from the last): 166 raw cuts in a 52 s
+    # trailer where ffmpeg's own scene detector finds 6. Consecutive cut frames (gap <= 3) are grouped into ONE transition event and classified: a single frame = hard cut; a run ending
+    # near-black = fade to black; starting from near-black = fade from black; otherwise dissolve / rapid sequence. The raw `cuts` / `shots` stay exactly as before.
+    Lm = L.mean((1, 2)) if n else np.array([])
+    groups = []
+    for c in cuts:
+        if groups and c - groups[-1][-1] <= 3: groups[-1].append(c)
+        else: groups.append([c])
+    transitions = []
+    for g in groups:
+        a, b = g[0], g[-1]
+        before = float(Lm[max(0, a - 1)]); after = float(Lm[min(n - 1, b)])
+        kind = "hard cut" if len(g) == 1 else (("dip through black" if before < 16 and after < 16 else "") or ("fade to black" if after < 16 and before > after + 10 else ("fade from black" if before < 16 and after > before + 10 else "dissolve / rapid sequence")))
+        transitions.append({"kind": kind, "start_s": round(a / fps, 3), "end_s": round(b / fps, 3), "frames": len(g), "luma_before": round(before, 1), "luma_after": round(after, 1)})
+    gradual = sum(1 for t in transitions if t["kind"] != "hard cut")
+    grouped = {"transition_count": len(transitions), "hard_cut_count": len(transitions) - gradual, "gradual_transition_count": gradual, "transitions": transitions,
+               "shot_count_after_grouping": len(transitions) + 1, "average_shot_length_grouped_s": round((n / fps) / (len(transitions) + 1), 3) if n else 0.0}
     return {"frames_analysed": n, "cuts": cuts, "cut_times_s": [round(c / fps, 3) for c in cuts], "shot_count": len(shots),
             "pacing": {"average_shot_length_s": round(float(lens.mean()), 3), "shot_length_cv": round(float(lens.std() / lens.mean()), 3) if lens.mean() > 0 else 0.0, "cuts_per_minute": round(len(cuts) / (n / fps / 60), 2) if n else 0.0},
-            "shots": shots, "cut_consistency": jumps}
+            "shots": shots, "cut_consistency": jumps, **grouped}
 
 
 def study(path):
