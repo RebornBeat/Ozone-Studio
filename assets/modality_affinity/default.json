@@ -135,6 +135,16 @@
           "input": {
             "path": "$path"
           }
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "audio"
+          },
+          "note": "timeline graph: sections, chords, onsets (Precedes / OccursDuring)"
         }
       ],
       "sources_never_auto": [
@@ -178,6 +188,20 @@
           "input": {
             "path": "$path"
           }
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "text"
+          },
+          "note": "Document > Section > Paragraph > Sentence with discourse relations, entities, definitions, citations",
+          "extensions": [
+            "txt",
+            "md"
+          ]
         }
       ],
       "extensions": [
@@ -214,6 +238,39 @@
           "tool": "threed",
           "autostart": "none",
           "note": "family :3250 \u2014 registered only when running"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "mesh"
+          },
+          "note": "planar patches, shells, pole vertices, adjacency and mirror symmetry",
+          "extensions": [
+            "obj",
+            "stl",
+            "glb",
+            "gltf",
+            "ply"
+          ]
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_mesh_check",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "trimesh second opinion: watertight, Euler number, genus, bodies",
+          "extensions": [
+            "obj",
+            "stl",
+            "glb",
+            "gltf",
+            "ply"
+          ]
         }
       ],
       "chains": [
@@ -293,6 +350,19 @@
           "extensions": [
             "kicad_pcb"
           ]
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "pcb"
+          },
+          "note": "components <-> pads <-> nets, track groups, vias, decoupling relationships",
+          "extensions": [
+            "kicad_pcb"
+          ]
         }
       ],
       "chains": [
@@ -301,6 +371,299 @@
       "extensions": [
         "kicad_pcb",
         "kicad_sch"
+      ]
+    },
+    {
+      "modality": "video",
+      "pipeline": null,
+      "owning_run": "(video pipeline; study tools below)",
+      "extensions": [
+        "mp4",
+        "mkv",
+        "webm",
+        "mov",
+        "avi"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "video"
+          },
+          "note": "shots + transitions timeline with keyframe ArtStudy features"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_scenes",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "PySceneDetect scene boundaries (cross-check)"
+        },
+        {
+          "mcp": "craft-mcp",
+          "tool": "craft_study",
+          "autostart": "none",
+          "input": {
+            "modality": "video",
+            "path": "$path"
+          },
+          "note": "editing-guide study (pacing, exposure, camera motion, transitions)"
+        }
+      ]
+    },
+    {
+      "modality": "geospatial",
+      "pipeline": null,
+      "owning_run": "(geospatial pipeline; study tools below)",
+      "extensions": [
+        "geojson",
+        "gpx"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "geospatial"
+          },
+          "note": "features with Within / Intersects / Borders / NearTo; GPX tracks as segment chains"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_geo",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "geodesic areas + validity (shapely / pyproj)",
+          "extensions": [
+            "geojson"
+          ]
+        },
+        {
+          "mcp": "craft-mcp",
+          "tool": "craft_study",
+          "autostart": "none",
+          "input": {
+            "modality": "geospatial",
+            "path": "$path"
+          },
+          "note": "area / distance study"
+        }
+      ]
+    },
+    {
+      "modality": "dna",
+      "pipeline": null,
+      "owning_run": "(dna pipeline; study tools below)",
+      "extensions": [
+        "fa",
+        "fasta",
+        "fna"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "dna"
+          },
+          "note": "sequence windows, ORFs on both strands incl. circular wrap-around, translations, overlaps"
+        },
+        {
+          "mcp": "craft-mcp",
+          "tool": "craft_study",
+          "autostart": "none",
+          "input": {
+            "modality": "dna",
+            "path": "$path"
+          },
+          "note": "GC / ORF study"
+        }
+      ]
+    },
+    {
+      "modality": "proteomics",
+      "pipeline": null,
+      "owning_run": "(proteomics pipeline; study tools below)",
+      "extensions": [
+        "faa"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "protein"
+          },
+          "note": "50-residue chunks + tryptic peptides with monoisotopic masses"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_protein",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "Biopython ProtParam: mass, pI, GRAVY, instability"
+        }
+      ]
+    },
+    {
+      "modality": "chemistry",
+      "pipeline": null,
+      "owning_run": "(chemistry pipeline; study tools below)",
+      "extensions": [
+        "xyz",
+        "sdf",
+        "smi"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "chemistry"
+          },
+          "note": "atoms, bonds, rings from XYZ",
+          "extensions": [
+            "xyz"
+          ]
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_chem",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "RDKit identity, descriptors, functional groups",
+          "extensions": [
+            "sdf",
+            "smi"
+          ]
+        }
+      ]
+    },
+    {
+      "modality": "kinematics",
+      "pipeline": null,
+      "owning_run": "(kinematics pipeline)",
+      "extensions": [
+        "urdf"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "kinematics"
+          },
+          "note": "links, joints, joint order"
+        }
+      ]
+    },
+    {
+      "modality": "network",
+      "pipeline": null,
+      "owning_run": "(network pipeline)",
+      "extensions": [
+        "gml"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "network"
+          },
+          "note": "nodes, links, components",
+          "extensions": [
+            "gml"
+          ]
+        }
+      ]
+    },
+    {
+      "modality": "signal",
+      "pipeline": null,
+      "owning_run": "(eeg / imu / haptic / radar / sonar pipelines)",
+      "extensions": [
+        "npz",
+        "npy"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "signal"
+          },
+          "note": "recording > channels, 1-second windows, bands, channel correlations (EEG / IMU / haptic arrays)"
+        }
+      ]
+    },
+    {
+      "modality": "code",
+      "pipeline": null,
+      "owning_run": "(code pipeline; code-graph-mcp)",
+      "extensions": [
+        "py",
+        "rs",
+        "js",
+        "mjs",
+        "ts"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "code"
+          },
+          "note": "modules, classes, functions with cyclomatic complexity, Calls / Imports / Tests, dead-code candidates (tree-sitter for Rust / JS)"
+        }
+      ]
+    },
+    {
+      "modality": "math",
+      "pipeline": null,
+      "owning_run": "(math pipeline)",
+      "extensions": [
+        "math"
+      ],
+      "tools": [
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "math"
+          },
+          "note": "expression trees, equations with sympy simplification / solutions, theorem dependencies"
+        }
       ]
     }
   ],

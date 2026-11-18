@@ -1,7 +1,7 @@
 // Register browser-mcp + browser-farm-mcp tools into the Ozone host registry
 // (docs/NEW_MCP_GUIDE.md §1.4). Re-registration REPLACES and bumps server_version;
 // the registry persists ({data_dir}/mcp_tool_registry.json), so re-run only when an endpoint changes.
-//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|ee|cad|affinity|all]
+//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|ee|cad|affinity|graph|all]
 //   node tools/register-browser-tools.mjs --prune agent_      (unregister stale rows by name prefix)
 // (domorpher_agent family REMOVED 2026-10-31: fresh start; archived under ~/Projects/_archive)
 // --prune <prefix> asks the host to drop every currently-registered tool whose name starts with
@@ -112,6 +112,15 @@ const FAMILIES = {
   craft: { port: Number(process.env.OZONE_CRAFT_PORT ?? 3288), version: "0.1.0", tools: {
     craft_modalities: "which modalities the craft-study tool can study and the file types each accepts",
     craft_study: "guide-derived study of a local file: video, geospatial (GeoJSON/GPX), dna (FASTA), proteomics (protein FASTA), chemistry (XYZ), kinematics (DH JSON/URDF), control (transfer function JSON), network (edge list), thermal (temperature CSV/NPY), depth (metre matrix), hyperspectral (NPZ cube), radar (FMCW NPZ), sonar (NPZ), imu (CSV/NPZ), eeg (CSV/NPZ), haptic (NPZ), electromagnetic (antenna pattern CSV), tolerance (stack-up JSON); recorded to the graph",
+  } },
+  graph: { port: Number(process.env.OZONE_GRAPH_PORT ?? 3289), version: "0.1.0", tools: {
+    graph_modalities: "modalities the graph builder can turn from raw files into node + relationship graphs, and the file types each accepts",
+    graph_build: "build a REAL graph (nodes + typed relationships, chunk traversal of the raw file) for mesh / pcb / dna / protein / chemistry / kinematics / network / geospatial / signal(EEG, IMU…) / grid / audio / video / text / code / math and record it so the host fans it out and keyword search reaches it",
+    autotool_scenes: "PySceneDetect content + adaptive scene boundaries of a video (independent second opinion for the video transitions)",
+    autotool_mesh_check: "trimesh checks of a mesh: watertight, winding, Euler number, genus, volume, bodies (independent second opinion for the mesh study)",
+    autotool_geo: "shapely + pyproj: per-feature validity and GEODESIC area / perimeter of a GeoJSON",
+    autotool_protein: "Biopython ProtParam of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, instability index, secondary-structure fractions",
+    autotool_chem: "RDKit of an SDF / SMILES file: canonical SMILES, formula, mass, rings, descriptors, functional groups",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",

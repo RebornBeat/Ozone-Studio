@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordGraph } from "../shared/graph_record.mjs";
+import { recordStudy } from "../shared/study_record.mjs";
 
 const PORT = Number(process.env.OZONE_GRAPH_PORT ?? 3289);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -23,11 +24,29 @@ const MODS = {
   signal: { ext: [".npz", ".npy", ".csv"], graph: "structured" }, grid: { ext: [".npy", ".csv", ".mat"], graph: "image" }, audio: { ext: [".wav", ".mp3", ".flac", ".ogg", ".m4a"], graph: "audio" }, video: { ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], graph: "video" },
   text: { ext: [".txt", ".md"], graph: "text" }, code: { ext: [".py", ".rs", ".js", ".mjs", ".ts"], graph: "code" }, math: { ext: [".math", ".txt"], graph: "structured" },
 };
-const TOOLS = ["graph_modalities", "graph_build"];
+const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted extensions + the study modality they record under
+  autotool_scenes: { run: "scenes", ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], modality: "video", say: (r) => [`PySceneDetect: content detector ${r.content.scene_count} scenes, adaptive detector ${r.adaptive.scene_count} scenes at ${r.fps} fps.`] },
+  autotool_mesh_check: { run: "mesh_check", ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], modality: "3d", say: (r) => [`trimesh: ${r.watertight ? "watertight" : "open"}, ${r.winding_consistent ? "consistent" : "inconsistent"} winding, Euler number ${r.euler_number}${r.genus != null ? `, genus ${r.genus}` : ""}, ${r.bodies} bod${r.bodies === 1 ? "y" : "ies"}, ${r.faces} faces.`] },
+  autotool_geo: { run: "geo", ext: [".geojson", ".json"], modality: "geospatial", say: (r) => [`shapely/pyproj: ${r.features.length} features, ${r.invalid} invalid; geodesic areas computed on the WGS84 ellipsoid.`] },
+  autotool_protein: { run: "protein", ext: [".fa", ".fasta", ".faa"], modality: "proteomics", say: (r) => r.proteins.slice(0, 5).map((p) => `Protein ${p.id}: ${p.length} residues, mass ${p.molecular_weight} Da, isoelectric point ${p.isoelectric_point}, GRAVY ${p.gravy}, instability index ${p.instability_index}.`) },
+  autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
+};
+const TOOLS = ["graph_modalities", "graph_build", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
   if (tool === "graph_modalities") return { success: true, output: Object.fromEntries(Object.entries(MODS).map(([k, v]) => [k, v.ext])) };
+  if (AUTO[tool]) {
+    const a = AUTO[tool]; const abs = path.resolve(String(input.path ?? ""));
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
+    if (!a.ext.includes(path.extname(abs).toLowerCase())) throw new Error(`${tool} accepts ${a.ext.join(" ")}`);
+    const r = await run([path.join(HERE, "autotool.py"), a.run, abs], 600000);
+    const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
+    if (!line) return { success: false, error: `${tool} produced no result: ${r.err}` };
+    const out = JSON.parse(line); let rec = null;
+    if (input.record !== false) rec = await recordStudy({ modality: a.modality, kind: tool, subject: path.basename(abs), summary: a.say(out), metrics: out });
+    return { success: true, output: out, recorded_container_id: rec?.id ?? null };
+  }
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
