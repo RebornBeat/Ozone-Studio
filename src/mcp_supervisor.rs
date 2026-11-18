@@ -160,6 +160,8 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         // ee-mcp / cad-mcp (2026-11-18): KiCad (ERC/DRC + PCB study) and FreeCAD (CAD study) as read-only tools on local project files.
         3285 => Some(facts("ee-mcp", "server.mjs", "OZONE_EE_PORT")),
         3286 => Some(facts("cad-mcp", "server.mjs", "OZONE_CAD_PORT")),
+        // affinity-runner (2026-11-18): runs the modality->tool affinity table's tools on a file through /mcp/call; optional folder scan, OFF by default.
+        3287 => Some(facts("affinity-runner", "server.mjs", "OZONE_AFFINITY_PORT")),
         _ => None,
     }
 }
