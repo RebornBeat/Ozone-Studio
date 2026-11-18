@@ -1,6 +1,6 @@
 // Minimal headless-Chromium driver over the DevTools protocol (no dependencies; Node >= 22 global WebSocket).
 // usage: import { withPage } from "./cdp.mjs";  await withPage(async (page) => { await page.goto(url); await page.waitTitle(/READY/); await page.shot(path); const v = await page.eval("1+1"); });
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ export async function withPage(fn, { width = 1300, height = 700, chromium = proc
     `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "about:blank"], { stdio: "ignore" });
   try {
     let targets;
-    for (let i = 0; i < 100; i++) { try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); if (targets.some((t) => t.type === "page")) break; } catch { /* starting */ } await sleep(200); }
+    for (let i = 0; i < 400; i++) { try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); if (targets.some((t) => t.type === "page")) break; } catch { /* starting */ } await sleep(200); }
     const target = targets.find((t) => t.type === "page");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
@@ -24,6 +24,9 @@ export async function withPage(fn, { width = 1300, height = 700, chromium = proc
     await send("Page.enable"); await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     const page = {
+      profile,
+      /** summed resident memory (MB) of every process of THIS browser instance */
+      rssMB() { try { const out = execSync(`ps -eo rss,args`, { encoding: "utf8" }); let kb = 0; for (const l of out.split("\n")) if (l.includes(profile)) kb += parseInt(l.trim().split(/\s+/)[0], 10) || 0; return kb / 1024; } catch { return NaN; } },
       send,
       async goto(url) { await send("Page.navigate", { url }); await sleep(300); },
       async eval(expr) { const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; },

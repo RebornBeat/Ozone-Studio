@@ -140,6 +140,139 @@ export class ObjAccumulator {
   }
 }
 
+/**
+ * Byte-level OBJ reader (no per-line strings, no regex, no split): scans Uint8Array slices, parses numbers in place. Floats use the exact fast path (an integer mantissa of at
+ * most 15 digits divided by an exact power of ten is correctly rounded by IEEE division, i.e. identical to parseFloat); anything outside it falls back to parseFloat on a
+ * small slice. Feed slices in order with `push`, then `finish()`. Produces the SAME MeshModel as ObjAccumulator (checked in ui/tests/viewers/mesh.test.ts).
+ */
+const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
+export class ObjByteParser {
+  private pos = new GrowF64();
+  private vt = new GrowF32();
+  private fs = new GrowU32();
+  private fi = new GrowU32();
+  private cuv = new GrowF32();
+  private carry: Uint8Array = new Uint8Array(0);
+  private sawUV = false;
+  private anyNoUV = false;
+  private bad = 0;
+  private name = "obj";
+  private scratch: number[] = [];
+  private uvScratch: number[] = [];
+  private p = 0; // cursor used by the number readers
+  constructor() { this.fs.push(0); }
+
+  push(chunk: Uint8Array) {
+    let buf = chunk;
+    if (this.carry.length) { buf = new Uint8Array(this.carry.length + chunk.length); buf.set(this.carry, 0); buf.set(chunk, this.carry.length); }
+    let start = 0;
+    for (;;) {
+      const nl = buf.indexOf(10, start);
+      if (nl < 0) break;
+      this.line(buf, start, nl);
+      start = nl + 1;
+    }
+    this.carry = start < buf.length ? buf.slice(start) : new Uint8Array(0);
+  }
+
+  private num(b: Uint8Array, end: number): number {
+    // skips spaces, reads one float starting at this.p, leaves this.p after it; NaN when there is none
+    let p = this.p;
+    while (p < end && (b[p] === 32 || b[p] === 9)) p++;
+    const s0 = p;
+    let neg = false;
+    if (b[p] === 45) { neg = true; p++; } else if (b[p] === 43) p++;
+    let mant = 0, digits = 0, frac = 0, seenDot = false, any = false;
+    for (; p < end; p++) {
+      const c = b[p];
+      if (c >= 48 && c <= 57) { any = true; if (digits < 15) { mant = mant * 10 + (c - 48); digits++; if (seenDot) frac++; } else { digits = 99; } /* more than 15 significant digits: not on the exact fast path */ } else if (c === 46 && !seenDot) seenDot = true; else break;
+    }
+    let exp = 0, hasExp = false;
+    if (p < end && (b[p] === 101 || b[p] === 69)) {
+      hasExp = true; p++;
+      let eneg = false;
+      if (b[p] === 45) { eneg = true; p++; } else if (b[p] === 43) p++;
+      for (; p < end && b[p] >= 48 && b[p] <= 57; p++) exp = exp * 10 + (b[p] - 48);
+      if (eneg) exp = -exp;
+    }
+    this.p = p;
+    if (!any) return NaN;
+    if (digits <= 15 && !hasExp && frac <= 22) { const v = mant / POW10[frac]; return neg ? -v : v; }
+    // outside the exact fast path: let the platform parse the token
+    let q = s0; while (q < end && b[q] > 32) q++;
+    let str = ""; for (let i = s0; i < q; i++) str += String.fromCharCode(b[i]);
+    this.p = q;
+    return parseFloat(str);
+  }
+
+  private int(b: Uint8Array, end: number): number {
+    // reads an optionally signed integer at this.p (no leading spaces expected); returns NaN when none
+    let p = this.p, neg = false;
+    if (b[p] === 45) { neg = true; p++; } else if (b[p] === 43) p++;
+    let v = 0, any = false;
+    for (; p < end && b[p] >= 48 && b[p] <= 57; p++) { v = v * 10 + (b[p] - 48); any = true; }
+    this.p = p;
+    return any ? (neg ? -v : v) : NaN;
+  }
+
+  private line(b: Uint8Array, from: number, to: number) {
+    while (from < to && b[from] <= 32) from++;
+    while (to > from && b[to - 1] <= 32) to--;
+    if (to <= from) return;
+    const c0 = b[from], c1 = b[from + 1];
+    if (c0 === 35) return;
+    if (c0 === 118 && c1 === 32) {
+      this.p = from + 2;
+      const x = this.num(b, to), y = this.num(b, to), z = this.num(b, to);
+      if (x === x && y === y && z === z) this.pos.push3(x, y, z);
+    } else if (c0 === 118 && c1 === 116) {
+      this.p = from + 3;
+      const u = this.num(b, to), v = this.num(b, to);
+      this.vt.push2(u === u ? u : 0, v === v ? v : 0);
+    } else if (c0 === 102 && c1 === 32) {
+      const vc = this.pos.n / 3, tc = this.vt.n / 2;
+      const idx = this.scratch; idx.length = 0;
+      const uvs = this.uvScratch; uvs.length = 0;
+      let p = from + 2, ok = true;
+      while (p < to) {
+        while (p < to && (b[p] === 32 || b[p] === 9)) p++;
+        if (p >= to) break;
+        this.p = p;
+        let v = this.int(b, to);
+        if (v !== v) { ok = false; break; }
+        v = v < 0 ? vc + v : v - 1;
+        if (v < 0 || v >= vc) { ok = false; break; }
+        idx.push(v);
+        let uvDone = false;
+        if (b[this.p] === 47) {
+          this.p++;
+          if (b[this.p] !== 47) {
+            let t = this.int(b, to);
+            if (t === t) { t = t < 0 ? tc + t : t - 1; if (t >= 0 && t < tc) { uvs.push(this.vt.a[t * 2], this.vt.a[t * 2 + 1]); this.sawUV = true; uvDone = true; } }
+          }
+          while (this.p < to && b[this.p] === 47) { this.p++; this.int(b, to); } // skip /vn
+        }
+        if (!uvDone) { uvs.push(0, 0); this.anyNoUV = true; }
+        p = this.p;
+        while (p < to && b[p] > 32) p++;
+      }
+      if (!ok || idx.length < 3) { this.bad++; return; }
+      for (let i = 0; i < idx.length; i++) { this.fi.push(idx[i]); this.cuv.push2(uvs[i * 2], uvs[i * 2 + 1]); }
+      this.fs.push(this.fi.n);
+    } else if ((c0 === 111 || c0 === 103) && c1 === 32) {
+      if (this.name === "obj") { let s2 = ""; for (let i = from + 2; i < to; i++) s2 += String.fromCharCode(b[i]); this.name = s2.trim() || "obj"; }
+    }
+  }
+
+  finish(): MeshModel {
+    if (this.carry.length) { const c = this.carry; this.carry = new Uint8Array(0); this.line(c, 0, c.length); }
+    const notes: string[] = [];
+    if (this.bad) notes.push(`${this.bad} face line(s) skipped (bad or out-of-range indices)`);
+    if (this.sawUV && this.anyNoUV) notes.push("some corners had no UV (stored as 0,0)");
+    return { name: this.name, positions: this.pos.done(), faceStart: this.fs.done(), faceIndex: this.fi.done(), cornerUV: this.sawUV ? this.cuv.done() : undefined, format: "OBJ", notes };
+  }
+}
+
 export function parseObjText(text: string): MeshModel {
   const acc = new ObjAccumulator();
   const SLICE = 8 * 1024 * 1024;
@@ -450,7 +583,7 @@ export function extOf(name: string): string {
 export function parseMeshBuffer(name: string, buf: ArrayBuffer): MeshModel {
   const e = extOf(name);
   let m: MeshModel;
-  if (e === "obj") m = parseObjText(new TextDecoder().decode(buf));
+  if (e === "obj") { const bp = new ObjByteParser(); bp.push(new Uint8Array(buf)); m = bp.finish(); }
   else if (e === "stl") m = parseStl(buf);
   else if (e === "ply") m = parsePly(buf);
   else if (e === "gltf" || e === "glb") m = parseGltf(buf);
@@ -461,12 +594,8 @@ export function parseMeshBuffer(name: string, buf: ArrayBuffer): MeshModel {
 
 /** Streamed OBJ read of a Blob/File in slices (never one giant string). */
 export async function parseObjStream(blob: Blob, sliceBytes = 16 * 1024 * 1024): Promise<MeshModel> {
-  const acc = new ObjAccumulator();
-  const dec = new TextDecoder();
-  for (let o = 0; o < blob.size; o += sliceBytes) {
-    const buf = await blob.slice(o, Math.min(blob.size, o + sliceBytes)).arrayBuffer();
-    acc.push(dec.decode(buf, { stream: o + sliceBytes < blob.size }));
-  }
+  const acc = new ObjByteParser();
+  for (let o = 0; o < blob.size; o += sliceBytes) acc.push(new Uint8Array(await blob.slice(o, Math.min(blob.size, o + sliceBytes)).arrayBuffer()));
   return acc.finish();
 }
 

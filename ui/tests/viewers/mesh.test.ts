@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseMeshBuffer, parseObjText, parseStl, parsePly, parseGltf, ObjAccumulator } from "../../src/viewers/geom/meshModel.ts";
+import { parseMeshBuffer, parseObjText, parseStl, parsePly, parseGltf, ObjAccumulator, ObjByteParser } from "../../src/viewers/geom/meshModel.ts";
 import { analyzeMesh, triangulate } from "../../src/viewers/geom/meshTopology.ts";
 
 let passed = 0;
@@ -24,6 +24,17 @@ t("OBJ streamed in awkward slices equals the whole-string parse (lines split acr
   for (let i = 0; i < CUBE.length; i += 7) acc.push(CUBE.slice(i, i + 7));
   const a = acc.finish(), b = parseObjText(CUBE);
   assert.deepEqual(Array.from(a.faceIndex), Array.from(b.faceIndex)); assert.deepEqual(Array.from(a.positions), Array.from(b.positions));
+});
+t("byte-level OBJ parser == the string parser (positions bit-identical, faces, UVs) on awkward input", () => {
+  const text = "# c\r\nv 1.5 -2.25e1 3\nv 0.1 0.2 0.30000000000000004\nv  -0.0 +4 5.\nv 1e-3 2E+2 1234567890123456789\nvt 0.5 .25\nvt 1 1\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\nf -4 -3 -2 -1\no named\nf 1//1 2//1 3//1\n";
+  const a = parseObjText(text);
+  const bp = new ObjByteParser(); const bytes = new TextEncoder().encode(text);
+  for (let i = 0; i < bytes.length; i += 5) bp.push(bytes.subarray(i, i + 5)); // 5-byte slices: lines split everywhere
+  const b = bp.finish();
+  assert.equal(b.positions.length, a.positions.length);
+  for (let i = 0; i < a.positions.length; i++) assert.ok(Object.is(a.positions[i], b.positions[i]) || (a.positions[i] === b.positions[i]), `position ${i}: ${a.positions[i]} vs ${b.positions[i]}`);
+  assert.deepEqual(Array.from(b.faceIndex), Array.from(a.faceIndex)); assert.deepEqual(Array.from(b.faceStart), Array.from(a.faceStart));
+  assert.deepEqual(Array.from(b.cornerUV ?? []), Array.from(a.cornerUV ?? [])); assert.equal(b.name, a.name);
 });
 t("negative OBJ indices and v/vt/vn corners parse", () => {
   const m = parseObjText("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf -3/1/1 -2/2/1 -1/3/1\n");
