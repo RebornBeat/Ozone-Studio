@@ -43,7 +43,44 @@ def study_channel(x, fs):
             if line is None or r > line["peak_ratio"]: line = {"frequency_hz": lf, "peak_ratio": round(r, 1), "present": bool(r > 10)}
     w = int(fs); ptp = np.array([np.ptp(x[i:i + w]) for i in range(0, len(x) - w + 1, w)]) if len(x) >= w else np.array([np.ptp(x)])
     med = float(np.median(ptp)) or 1e-9
-    return {"bands": bands, "dominant_frequency_hz": dom, "line_noise": line, "flat": bool(x.std() < 1e-6), "saturated_share": round(float(np.mean(np.abs(x) >= np.abs(x).max() * 0.999)) if x.std() > 1e-6 else 0.0, 4),
+    # REAL-DATA ADDITION (KaraOne raw EEG, 2026-11-18): on real recordings `dominant_frequency_hz` is almost always the lowest bin (2-3 Hz) because of the 1/f background and slow drift, so it
+    # says nothing about rhythms. Rhythms are PEAKS ABOVE the aperiodic background: fit a line in log-log over 2-40 Hz EXCLUDING 7-14 Hz (the alpha region), and report the strongest residual
+    # peak in 4-40 Hz when it stands >= 3 dB above the fit; also band shares over 4-40 Hz only (so drift cannot dominate the relative powers).
+    msk = (f >= 2) & (f <= 40)
+    fit = msk & ~((f >= 7) & (f <= 14))
+    peak = None; slope = None; rel440 = None
+    if fit.sum() > 8:
+        co = np.polyfit(np.log(f[fit]), np.log(p[fit] + 1e-30), 1); slope = round(float(co[0]), 3)
+        rm = (f >= 4) & (f <= 40)
+        resid = 10 * np.log10((p[rm] + 1e-30) / np.exp(np.polyval(co, np.log(f[rm]))))
+        k = int(np.argmax(resid))
+        if resid[k] >= 3.0:
+            peak = {"frequency_hz": round(float(f[rm][k]), 2), "prominence_db": round(float(resid[k]), 1)}
+        sel = (f >= 4) & (f <= min(40, fs / 2)); t440 = float(p[sel].sum()) or 1e-30
+        rel440 = {n: round(float(p[(f >= lo) & (f < hi)].sum() / t440), 4) for n, (lo, hi) in (("theta", BANDS["theta"]), ("alpha", BANDS["alpha"]), ("beta", BANDS["beta"]))}
+    # REAL-DATA ADDITION 2 (same KaraOne recording): (a) the recording was LOW-PASSED in hardware (PSD -10 dB at 50 Hz, -27 dB at 60 Hz, about -90 dB beyond 80 Hz), so "gamma 30-100 Hz" is mostly
+    # filter roll-off: report the EFFECTIVE BANDWIDTH (first frequency above 20 Hz where the PSD is >= 20 dB below its 20-40 Hz median level); (b) a NARROWBAND SPIKE at exactly 30 Hz (+8-10 dB over its
+    # neighbours on frontal / occipital channels) that the 50/60 Hz mains check could not see: list spectral spikes (local peaks >= 3x the median of the bins 1.5-4 Hz either side, within
+    # 4 Hz .. the effective bandwidth) so any stimulus/clock/mains line is reported wherever it sits. Broad rhythms (alpha) are not spikes.
+    ref = (f >= 20) & (f <= 40)
+    bw = None
+    if ref.any() and fs / 2 > 45:
+        level = np.median(p[ref]); above = np.where((f > 20) & (p < level * 0.01))[0]
+        bw = round(float(f[above[0]]), 1) if len(above) else round(float(fs / 2), 1)
+    spikes = []
+    hi_edge = min(bw if bw else fs / 2, fs / 2) - 1.0
+    df_ = f[1] - f[0]; lo_k, hi_k = int(round(1.5 / df_)), int(round(4.0 / df_))
+    for k in range(int(round(4.0 / df_)), int(hi_edge / df_)):
+        if k - hi_k < 0 or k + hi_k >= len(p):
+            continue
+        neigh = np.concatenate([p[k - hi_k:k - lo_k + 1], p[k + lo_k:k + hi_k + 1]])
+        # narrowness: a line's shoulders 1 Hz either side fall far below the peak (Hann-windowed sinusoid: ~-30 dB); a broad rhythm such as alpha only ~-3 dB (found by testing: a strong broad alpha bump passed the neighbour test alone)
+        sh = int(round(1.0 / df_))
+        narrow = p[k - sh] < 0.15 * p[k] and p[k + sh] < 0.15 * p[k]
+        if narrow and p[k] == p[max(0, k - 2):k + 3].max() and p[k] > 3.0 * np.median(neigh):
+            spikes.append({"frequency_hz": round(float(f[k]), 2), "ratio_to_neighbours": round(float(p[k] / np.median(neigh)), 1)})
+    spikes = sorted(spikes, key=lambda d_: -d_["ratio_to_neighbours"])[:4]
+    return {"bands": bands, "dominant_frequency_hz": dom, "aperiodic_slope_loglog_2_40": slope, "peak_above_aperiodic": peak, "relative_band_share_4_40": rel440, "effective_bandwidth_hz": bw, "spectral_spikes": spikes, "line_noise": line, "flat": bool(x.std() < 1e-6), "saturated_share": round(float(np.mean(np.abs(x) >= np.abs(x).max() * 0.999)) if x.std() > 1e-6 else 0.0, 4),
             "slow_artifact_window_share": round(float(np.mean(ptp > 5 * med)), 3), "high_frequency_share_30_100": bands["gamma"]["relative"]}
 
 
