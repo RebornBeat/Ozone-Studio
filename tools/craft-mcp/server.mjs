@@ -25,7 +25,7 @@ const MODS = {
   dna: { ext: [".fa", ".fasta", ".fna", ".txt"], graph: "structured" },
   kinematics: { ext: [".urdf", ".json"], graph: "structured" },
   control: { ext: [".json"], graph: "structured" },
-  network: { ext: [".csv", ".json", ".txt"], graph: "structured" },
+  network: { ext: [".csv", ".json", ".txt", ".gml"], graph: "structured" },
   thermal: { ext: [".csv", ".npy"], graph: "image" },
   radar: { ext: [".npz"], graph: "structured" },
   sonar: { ext: [".npz"], graph: "audio" },

@@ -1,3 +1,4 @@
+import re
 """Network-topology study — what network-science primers teach a person to compute, measured from an edge list (CSV 'a,b' per line or JSON {"edges":[[a,b],...]}; undirected; stdlib only).
 Sources (web, 2026-11-18; R package docs, course notes, arXiv 1402.0238, TU Delft, ORNL, CAIDA topostats): DEGREE DISTRIBUTION P(k) = share of nodes with degree k; DIAMETER = largest hop count between any pair
 (the effective diameter is more robust than the plain diameter, which long chains distort); CLUSTERING COEFFICIENT = how likely a node's neighbours are linked (usually reported as the network average);
@@ -11,9 +12,25 @@ from collections import deque, defaultdict
 
 
 def load(path):
+    """edge list from JSON {"edges": [...]}, GML (node/edge blocks), CSV (a,b) or whitespace "a b" lines. REAL-DATA FIXES (Zachary's karate club, 2026-11-18): GML was not readable, and a README
+    full of commas was silently parsed as 4 bogus "edges" — text that does not look like an edge list is now an error, never a result."""
     with open(path, encoding="utf8") as fh: txt = fh.read()
     if txt.lstrip().startswith("{"): return [tuple(e[:2]) for e in json.loads(txt)["edges"]]
-    return [tuple(x.strip() for x in line.split(",")[:2]) for line in txt.splitlines() if "," in line and not line.startswith("#")]
+    if path.lower().endswith(".gml") or re.search(r"^\s*graph\s*\[", txt, re.M):
+        edges = []
+        for blk in re.findall(r"edge\s*\[(.*?)\]", txt, re.S):
+            a = re.search(r"source\s+(\S+)", blk); b = re.search(r"target\s+(\S+)", blk)
+            if a and b: edges.append((a.group(1).strip('"'), b.group(1).strip('"')))
+        if not edges: raise ValueError("GML file has no edge blocks")
+        return edges
+    edges = []
+    for line in txt.splitlines():
+        if not line.strip() or line.startswith("#"): continue
+        parts = [x.strip() for x in line.split(",")] if "," in line else line.split()
+        if len(parts) >= 2: edges.append((parts[0], parts[1]))
+    bad = sum(1 for e in edges if len(e[0].split()) > 2 or len(e[1].split()) > 2 or len(e[0]) > 60 or len(e[1]) > 60)
+    if not edges or bad > 0.3 * len(edges): raise ValueError("this file does not look like an edge list (CSV 'a,b', whitespace 'a b', JSON {edges}, or GML)")
+    return edges
 
 
 def build(edges):
