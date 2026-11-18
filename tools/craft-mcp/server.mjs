@@ -31,6 +31,7 @@ const MODS = {
   sonar: { ext: [".npz"], graph: "audio" },
   imu: { ext: [".csv", ".npz"], graph: "structured" },
   eeg: { ext: [".csv", ".npz"], graph: "structured" },
+  eeg_spectral: { ext: [".npy"], graph: "structured" },
   haptic: { ext: [".npz"], graph: "structured" },
   chemistry: { ext: [".xyz"], graph: "structured" },
   proteomics: { ext: [".fa", ".fasta", ".faa"], graph: "structured" },
