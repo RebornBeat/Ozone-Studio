@@ -2032,6 +2032,7 @@ async fn create_graph(
             props.insert("value_class".to_string(), Value::from(z.value_class.clone()));
             props.insert("area_share".to_string(), Value::from(z.area_share as f64));
             props.insert("tiles".to_string(), Value::from(z.tiles as u64));
+            props.insert("scale".to_string(), Value::from(z.scale.clone()));
             props.insert("mean_luminance".to_string(), Value::from(z.mean_luminance as f64));
             props.insert("source".to_string(), Value::from("art_study tile traversal"));
             nodes.push(ImageGraphNode {
@@ -2047,6 +2048,14 @@ async fn create_graph(
             edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: image_node_id, to_node: nid, edge_type: ImageEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
             zone_node.push(nid);
             node_id_counter += 1;
+        }
+        // detail zones are PartOf the larger zone they touch most (kept, not dropped)
+        for (i, z) in art.zones.iter().enumerate() {
+            if let (Some(p), Some(&child)) = (z.parent, zone_node.get(i)) {
+                if let Some(&parent) = zone_node.get(p) {
+                    edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: child, to_node: parent, edge_type: ImageEdgeType::PartOf, weight: 1.0, properties: HashMap::new() });
+                }
+            }
         }
         for l in &art.zone_links {
             let (Some(&a), Some(&b)) = (zone_node.get(l.a), zone_node.get(l.b)) else { continue };

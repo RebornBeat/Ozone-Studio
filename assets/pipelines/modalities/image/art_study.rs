@@ -104,12 +104,30 @@ pub struct ValueZone {
     /// "dark" | "mid" | "light" — RELATIVE to this picture (the three k-means centres of its own luminance), as painters judge value
     pub value_class: String,
     pub tiles: usize,
+    /// "major" (>= 0.5% of the picture) | "detail" (smaller — kept, never dropped; attached to the zone it touches most through `parent`)
+    #[serde(default)]
+    pub scale: String,
+    /// index into `zones` of the larger zone this detail zone belongs to (None for major zones, and for detail zones touching nothing larger)
+    #[serde(default)]
+    pub parent: Option<usize>,
     /// share of the whole picture (tiles / all tiles)
     pub area_share: f32,
     pub mean_luminance: f32,
     /// normalised bounding box (0..1 of width / height): x0, y0, x1, y1
     pub bbox: [f32; 4],
     pub centroid: [f32; 2],
+}
+
+/// The raw tile class map the zones were built from (near-raw layer): `classes[row * cols + col]` is 0 = dark, 1 = mid, 2 = light (relative to this picture). Nothing the zone
+/// grouping leaves out (single-tile specks, zones past the cap) is lost: it stays recoverable from here.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TileGrid {
+    pub cols: usize,
+    pub rows: usize,
+    pub classes: Vec<u8>,
+    /// tiles that belong to no listed zone (single-tile specks or past the zone cap) and their share of the picture
+    pub unlisted_tiles: usize,
+    pub unlisted_share: f32,
 }
 
 /// Relationship between two zones (indices into `zones`): they touch (share tile edges) and where `a` lies relative to `b`.
@@ -140,11 +158,14 @@ pub struct ArtStudyResult {
     /// relationships between zones that touch or are near (at most 48)
     #[serde(default)]
     pub zone_links: Vec<ZoneLink>,
+    /// the raw tile class map behind the zones (near-raw; see `TileGrid`)
+    #[serde(default)]
+    pub tile_grid: Option<TileGrid>,
     pub not_computed: Vec<String>,
 }
 
 /// Tile traversal -> value zones + links. Grid of up to 32x32 tiles (fewer for tiny images); tile value = mean luminance; class = nearest of the three k-means centres.
-fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZone>, Vec<ZoneLink>) {
+fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZone>, Vec<ZoneLink>, TileGrid) {
     let (gx, gy) = (32usize.min(w).max(1), 32usize.min(h).max(1));
     let mut order = [0usize, 1, 2];
     order.sort_by(|&a, &b| centres[a].partial_cmp(&centres[b]).unwrap());
@@ -185,16 +206,18 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
         }
         zones.push((class[start], tiles));
     }
-    // keep the 16 largest zones of at least 0.5% of the picture (5 tiles on a 32x32 grid; found on a real render: 2-tile zones were 0% noise nodes); remember the old -> new index map
-    let min_tiles = ((gx * gy) as f32 * 0.005).ceil().max(2.0) as usize;
-    let mut idx: Vec<usize> = (0..zones.len()).filter(|&i| zones[i].1.len() >= min_tiles).collect();
+    // keep EVERY zone of at least 2 tiles, up to 64 (largest first) — small zones are real data (a first version dropped everything under 0.5% of the picture; the operator pointed out
+    // that discards actual detail). "major" = >= 0.5% of the picture, the rest are "detail" zones attached to the zone they touch most; single tiles and anything past the cap stay
+    // in the raw `tile_grid`, so nothing is lost. remember the old -> new index map.
+    let major_tiles = ((gx * gy) as f32 * 0.005).ceil().max(2.0) as usize;
+    let mut idx: Vec<usize> = (0..zones.len()).filter(|&i| zones[i].1.len() >= 2).collect();
     idx.sort_by(|&a, &b| zones[b].1.len().cmp(&zones[a].1.len()));
-    idx.truncate(16);
+    idx.truncate(64);
     let mut new_of = vec![usize::MAX; zones.len()];
     for (n, &o) in idx.iter().enumerate() { new_of[o] = n; }
     let total = (gx * gy) as f32;
     let names = ["dark", "mid", "light"];
-    let out: Vec<ValueZone> = idx.iter().map(|&o| {
+    let mut out: Vec<ValueZone> = idx.iter().map(|&o| {
         let (cl, tiles) = &zones[o];
         let (mut x0, mut y0, mut x1, mut y1, mut sx, mut sy, mut sv) = (gx, gy, 0usize, 0usize, 0f32, 0f32, 0f32);
         for &t in tiles {
@@ -204,7 +227,7 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
             sv += if tile_n[t] > 0.0 { tile_val[t] / tile_n[t] } else { 0.0 };
         }
         let n = tiles.len() as f32;
-        ValueZone { value_class: names[*cl].to_string(), tiles: tiles.len(), area_share: n / total, mean_luminance: sv / n,
+        ValueZone { value_class: names[*cl].to_string(), tiles: tiles.len(), scale: if tiles.len() >= major_tiles { "major".to_string() } else { "detail".to_string() }, parent: None, area_share: n / total, mean_luminance: sv / n,
             bbox: [x0 as f32 / gx as f32, y0 as f32 / gy as f32, x1 as f32 / gx as f32, y1 as f32 / gy as f32], centroid: [sx / n / gx as f32, sy / n / gy as f32] }
     }).collect();
     // shared tile edges between kept zones
@@ -216,6 +239,17 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
             if a != usize::MAX && b != usize::MAX && a != b { *shared.entry((a.min(b), a.max(b))).or_insert(0) += 1; }
         }
     }
+    // detail zones: parent = the major zone they share the most tile edges with (else the largest zone they touch)
+    for i in 0..out.len() {
+        if out[i].scale != "detail" { continue; }
+        let mut best: Option<(usize, usize, bool)> = None; // (zone, shared edges, is_major)
+        for (&(a, b), &n) in &shared {
+            let other = if a == i { b } else if b == i { a } else { continue };
+            let is_major = out[other].scale == "major";
+            if best.map_or(true, |(_, bn, bm)| (is_major, n) > (bm, bn)) { best = Some((other, n, is_major)); }
+        }
+        out[i].parent = best.map(|b| b.0);
+    }
     let mut links: Vec<ZoneLink> = shared.into_iter().map(|((a, b), n)| {
         let (ca, cb) = (out[a].centroid, out[b].centroid);
         let (dx, dy) = (ca[0] - cb[0], ca[1] - cb[1]);
@@ -223,8 +257,10 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
         ZoneLink { a, b, shared_tile_edges: n, a_is: a_is.to_string() }
     }).collect();
     links.sort_by(|x, y| y.shared_tile_edges.cmp(&x.shared_tile_edges));
-    links.truncate(48);
-    (out, links)
+    links.truncate(160);
+    let listed: usize = out.iter().map(|z| z.tiles).sum();
+    let grid = TileGrid { cols: gx, rows: gy, classes: class.iter().map(|&c| c as u8).collect(), unlisted_tiles: gx * gy - listed, unlisted_share: (gx * gy - listed) as f32 / total };
+    (out, links, grid)
 }
 
 fn luminance(r: u8, g: u8, b: u8) -> f32 {
@@ -488,10 +524,11 @@ pub fn study(rgb: &image::RgbImage) -> ArtStudyResult {
     let nn = n; let cov = sab / nn - (sa / nn) * (sb / nn); let va = saa / nn - (sa / nn).powi(2); let vb = sbb / nn - (sb / nn).powi(2);
     let composition = Composition { focal_point: fp, distance_to_thirds_intersection: dist, on_a_thirds_point: dist < 0.06, balance_left_right: (rm - lm) / ssum, balance_top_bottom: (bm - tm) / ssum2, mirror_symmetry: if va > 1e-9 && vb > 1e-9 { cov / (va * vb).sqrt() } else { 1.0 } };
 
-    let (zones, zone_links) = value_zones(&l, w as usize, h as usize, &c);
+    let (zones, zone_links, tile_grid) = value_zones(&l, w as usize, h as usize, &c);
     ArtStudyResult {
         zones,
         zone_links,
+        tile_grid: Some(tile_grid),
         colour_harmony,
         composition,
         width: ow,
@@ -575,6 +612,27 @@ mod tests {
         assert!(link.shared_tile_edges >= 16, "they share a full column edge: {}", link.shared_tile_edges);
         let dark_is = if link.a == dark { link.a_is.clone() } else { match link.a_is.as_str() { "left_of" => "right_of".into(), "right_of" => "left_of".into(), "above" => "below".into(), _ => "above".into() } };
         assert_eq!(dark_is, "left_of", "the dark zone lies to the left of the light one");
+    }
+
+    #[test]
+    fn small_zones_are_kept_as_detail_with_a_parent_and_the_raw_grid_keeps_everything() {
+        // a light field with a 2x2-tile dark spot (= 0.39% of a 32x32 grid: below the 0.5% "major" size) and a single-tile speck
+        let img = image::RgbImage::from_fn(320, 320, |x, y| {
+            let (tx, ty) = (x / 10, y / 10);
+            if (10..12).contains(&tx) && (10..12).contains(&ty) { image::Rgb([5, 5, 5]) }
+            else if tx == 25 && ty == 4 { image::Rgb([5, 5, 5]) }
+            else { image::Rgb([240, 240, 240]) }
+        });
+        let r = study(&img);
+        let spot = r.zones.iter().position(|z| z.value_class == "dark" && z.tiles == 4).expect("the small dark zone is kept, not dropped");
+        assert_eq!(r.zones[spot].scale, "detail");
+        let parent = r.zones[spot].parent.expect("it is attached to a zone");
+        assert_eq!(r.zones[parent].value_class, "light");
+        assert_eq!(r.zones[parent].scale, "major");
+        let g = r.tile_grid.expect("raw tile grid");
+        assert_eq!(g.classes.len(), g.cols * g.rows);
+        assert_eq!(g.classes.iter().filter(|&&c| c == 0).count(), 5, "4 spot tiles + 1 speck tile are all still in the raw grid");
+        assert_eq!(g.unlisted_tiles, 1, "the single-tile speck is not a zone but is accounted for");
     }
 
     #[test]
