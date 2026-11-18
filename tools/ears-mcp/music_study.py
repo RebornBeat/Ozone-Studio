@@ -121,6 +121,16 @@ K2_B = np.array([1.0, -2.0, 1.0]); K2_A = np.array([1.0, -1.99004745483398, 0.99
 
 
 def biquad(b, a, x):
+    # REAL-DATA FIX (2026-11-18): the pure-Python loop below took 49 s for 123 s of real audio (23 million iterations); scipy's lfilter is the same difference equation in C. The loop stays as
+    # the fallback when scipy is not installed and as the reference in the tests.
+    try:
+        from scipy.signal import lfilter
+        return lfilter(b, a, x)
+    except ImportError:
+        return biquad_python(b, a, x)
+
+
+def biquad_python(b, a, x):
     y = np.zeros_like(x); z1 = z2 = 0.0
     for i, v in enumerate(x):   # direct form II transposed
         o = b[0] * v + z1

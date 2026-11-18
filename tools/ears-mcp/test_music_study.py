@@ -106,3 +106,23 @@ class Review(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealLoudness(unittest.TestCase):
+    def test_lfilter_biquad_equals_the_python_reference(self):
+        rng = np.random.default_rng(0); x = rng.normal(size=4000)
+        self.assertTrue(np.allclose(M.biquad(M.K1_B, M.K1_A, x), M.biquad_python(M.K1_B, M.K1_A, x), atol=1e-9))
+
+    @unittest.skipUnless(os.path.exists(os.path.expanduser("~/Downloads/Sleepy Hallow - 2055 (Official Video).mp3")), "real track not present")
+    def test_real_master_loudness_matches_ffmpeg_ebur128_and_is_fast(self):
+        import subprocess, tempfile, time
+        t = os.path.expanduser("~/Downloads/Sleepy Hallow - 2055 (Official Video).mp3")
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "x.raw")
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", t, "-f", "f32le", "-acodec", "pcm_f32le", "-ar", "48000", "-ac", "2", "-y", out], check=True)
+            a = np.fromfile(out, dtype="<f4").reshape(-1, 2).T.astype(np.float64)
+        t0 = time.time(); own = M.lufs([a[0], a[1]], 48000); dt = time.time() - t0
+        ref = M.lufs_ffmpeg(t)
+        self.assertAlmostEqual(own["integrated_lufs"], ref["integrated_lufs"], delta=0.15)
+        self.assertAlmostEqual(own["loudness_range_lu"], ref["loudness_range_lu"], delta=0.3)
+        self.assertLess(dt, 20.0, f"{dt:.1f} s for {a.shape[1]/48000:.0f} s of audio")
