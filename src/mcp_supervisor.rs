@@ -162,6 +162,8 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         3286 => Some(facts("cad-mcp", "server.mjs", "OZONE_CAD_PORT")),
         // affinity-runner (2026-11-18): runs the modality->tool affinity table's tools on a file through /mcp/call; optional folder scan, OFF by default.
         3287 => Some(facts("affinity-runner", "server.mjs", "OZONE_AFFINITY_PORT")),
+        // craft-mcp (2026-11-18, craft-research fork): known-answer craft studies for video, geospatial, dna/proteomics/chemistry, kinematics, control, network, thermal, radar, sonar, IMU, EEG, haptic, depth, hyperspectral, antenna, tolerance stack-up.
+        3288 => Some(facts("craft-mcp", "server.mjs", "OZONE_CRAFT_PORT")),
         _ => None,
     }
 }
