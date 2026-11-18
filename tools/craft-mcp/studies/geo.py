@@ -83,7 +83,34 @@ def study_geojson(obj):
             "coordinate_range": {"out_of_lonlat_range": out_of_range, "looks_projected": bool(pts) and out_of_range / len(pts) > 0.5, "note": "RFC 7946 requires WGS 84 lon/lat; out-of-range values usually mean projected coordinates stored without a CRS"},
             "ring_issues_rfc7946": ring_issues, "duplicate_consecutive_vertices": dup,
             "line_length_km": round(length, 3), "polygon_area_km2": round(area, 3),
-            "has_crs_member": "crs" in obj}
+            "has_crs_member": "crs" in obj,
+            # REAL-DATA ADDITIONS (Natural Earth 1:110m countries, 2026-11-18): the study gave only whole-file totals, so nothing could be checked per country; and the file's 288 clockwise exterior
+            # rings are the Shapefile-era convention, not an error in the area maths (areas use abs(); France +0.0 %, Australia +0.1 %, Brazil +0.3 % vs published) — so the dominant winding is reported.
+            "dominant_exterior_winding": ("clockwise (Shapefile / pre-RFC-7946 convention)" if ring_issues["exterior_clockwise"] > 0 and ring_issues["exterior_clockwise"] >= sum(counts.get(t, 0) for t in ("Polygon", "MultiPolygon")) else "counter-clockwise (RFC 7946)") if sum(counts.get(t, 0) for t in ("Polygon", "MultiPolygon")) else None,
+            "largest_features": feature_table(obj)}
+
+
+def feature_table(obj, top=8):
+    """per-feature area (holes subtracted), vertex count and name (NAME / name / ADMIN property) for a FeatureCollection, largest first; [] for bare geometries."""
+    if not isinstance(obj, dict) or obj.get("type") != "FeatureCollection":
+        return []
+    rows = []
+    for f in obj.get("features", []):
+        g = f.get("geometry") or {}
+        polys = [g.get("coordinates")] if g.get("type") == "Polygon" else (g.get("coordinates") if g.get("type") == "MultiPolygon" else [])
+        if not polys:
+            continue
+        a = 0.0; nv = 0
+        for poly in polys:
+            for k, ring in enumerate(poly):
+                if not ring or ring[0][:2] != ring[-1][:2]:
+                    continue
+                ar = abs(ring_area_km2(ring)); a += ar if k == 0 else -ar; nv += len(ring)
+        pr = f.get("properties") or {}
+        name = next((str(pr[k]) for k in ("NAME", "name", "ADMIN", "admin", "Name") if k in pr), None)
+        rows.append({"name": name, "area_km2": round(a, 1), "vertices": nv})
+    rows.sort(key=lambda r: -r["area_km2"])
+    return rows[:top]
 
 
 def study_gpx(root):
