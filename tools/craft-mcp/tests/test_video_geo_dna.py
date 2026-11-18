@@ -5,11 +5,20 @@ from studies import video, geo, dna
 
 def make_video(path):
     rng = np.random.default_rng(3)
-    tex = rng.integers(40, 220, size=(108, 192 + 4 * 80, 3), dtype=np.uint8)   # wide texture to pan over
+    def smooth_tex(h, w):
+        # real footage is spatially smooth; white noise decorrelates under ANY shift, so a cut into noise is indistinguishable from panning over noise (found by testing)
+        n = rng.integers(0, 255, size=(h, w, 3)).astype(float)
+        k = np.ones(15) / 15
+        for ax in (0, 1):
+            n = np.apply_along_axis(lambda v: np.convolve(v, k, mode="same"), ax, n)
+        n = (n - n.min()) / (n.max() - n.min()) * 180 + 40
+        return n.astype(np.uint8)
+    tex = smooth_tex(108, 192 + 4 * 80)    # shot B texture
+    tex2 = smooth_tex(108, 192 + 4 * 80)   # DIFFERENT texture for the panning shot
     frames = []
     for _ in range(50): frames.append(np.full((108, 192, 3), (200, 30, 30), np.uint8))           # shot A: flat red, 2 s
     for _ in range(25): frames.append(tex[:, 0:192].copy())                                      # shot B: static texture, 1 s
-    for i in range(75): frames.append(tex[:, 4 * i:4 * i + 192].copy())                          # shot C: pan 4 px/frame (2 px in the 96-wide analysis), 3 s
+    for i in range(75): frames.append(tex2[:, 4 * i:4 * i + 192].copy())                          # shot C: pan 4 px/frame (2 px in the 96-wide analysis), 3 s
     raw = np.stack(frames).tobytes()
     codec = ["-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p"] if subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout.find("libx264") >= 0 else ["-c:v", "mpeg4", "-q:v", "1"]
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "192x108", "-r", "25", "-i", "-", *codec, "-y", path], input=raw, check=True)

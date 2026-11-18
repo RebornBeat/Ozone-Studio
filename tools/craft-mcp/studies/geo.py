@@ -30,7 +30,7 @@ def ring_area_km2(ring):
     for i in range(len(ring) - 1):
         (lo1, la1), (lo2, la2) = ring[i][:2], ring[i + 1][:2]
         s += math.radians(lo2 - lo1) * (2 + math.sin(math.radians(la1)) + math.sin(math.radians(la2)))
-    return s * R * R / 2.0
+    return -s * R * R / 2.0   # sign fixed by testing: the raw sum is negative for a counter-clockwise ring
 
 
 def geoms(obj):
@@ -112,7 +112,8 @@ def study_gpx(root):
 
 
 def study(path):
-    txt = open(path, encoding="utf8").read()
+    with open(path, encoding="utf8") as fh:
+        txt = fh.read()
     r = study_gpx(ET.fromstring(txt)) if txt.lstrip().startswith("<") else study_geojson(json.loads(txt))
     r["not_computed"] = ["reprojection / datum transformation", "topology (self-intersection, overlaps, gaps)", "raster spatial resolution", "generalisation quality", "map scale"]
     return r

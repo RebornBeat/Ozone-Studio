@@ -61,6 +61,7 @@ def study_seq(name, seq):
 
 
 def study(path):
-    recs = [study_seq(n, s) for n, s in records(open(path, encoding="utf8", errors="replace").read())]
+    with open(path, encoding="utf8", errors="replace") as fh:
+        recs = [study_seq(n, s) for n, s in records(fh.read())]
     return {"records": recs, "record_count": len(recs),
             "not_computed": ["nearest-neighbour Tm", "secondary structure / dimers", "codon-usage bias vs a reference organism", "alignment", "protein translation quality"]}

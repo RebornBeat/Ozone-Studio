@@ -1,7 +1,7 @@
 // Register browser-mcp + browser-farm-mcp tools into the Ozone host registry
 // (docs/NEW_MCP_GUIDE.md §1.4). Re-registration REPLACES and bumps server_version;
 // the registry persists ({data_dir}/mcp_tool_registry.json), so re-run only when an endpoint changes.
-//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|ee|cad|all]
+//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|ee|cad|affinity|all]
 //   node tools/register-browser-tools.mjs --prune agent_      (unregister stale rows by name prefix)
 // (domorpher_agent family REMOVED 2026-10-31: fresh start; archived under ~/Projects/_archive)
 // --prune <prefix> asks the host to drop every currently-registered tool whose name starts with
@@ -103,6 +103,14 @@ const FAMILIES = {
     cad_status: "FreeCAD (open source) availability",
     mesh_study: "3D modality StudyMesh on an .obj/.stl/.ply/.gltf/.glb: face-type shares, poles, edge uniformity, element quality, symmetry, proportions, watertightness",
     cad_study: "CAD guide checks from a .FCStd/.step/.iges/.brep: sketch constraint state (fully constrained?), solid volume/area/faces by surface type/validity/bbox (read-only, slow startup)",
+  } },
+  affinity: { port: Number(process.env.OZONE_AFFINITY_PORT ?? 3287), version: "0.1.0", tools: {
+    affinity_status: "the affinity runner's settings, the table's registered tools, processed-file count and what a folder scan would run",
+    affinity_run: "run the tools assigned to a file's modality (from the affinity table) on one file now, through the host's metered, reviewed /mcp/call",
+  } },
+  craft: { port: Number(process.env.OZONE_CRAFT_PORT ?? 3287), version: "0.1.0", tools: {
+    craft_modalities: "which modalities the craft-study tool can study and the file types each accepts",
+    craft_study: "guide-derived study of a local file for video, geospatial (GeoJSON/GPX), dna (FASTA), kinematics (DH JSON/URDF), control (transfer function), network (edge list), thermal (temperature matrix) and later modalities; recorded to the graph",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",

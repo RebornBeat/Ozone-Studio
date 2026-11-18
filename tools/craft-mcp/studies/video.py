@@ -49,11 +49,17 @@ def study_frames(frames, fps):
     n = len(frames)
     L = np.stack([luma(f) for f in frames])
     d = np.array([np.abs(L[i] - L[i - 1]).mean() for i in range(1, n)]) if n > 1 else np.array([])
-    cuts = []
-    if d.size:
-        med = float(np.median(d)); mad = float(np.median(np.abs(d - med))) + 1e-6
-        thr = max(20.0, med + 8 * mad)
-        cuts = [i + 1 for i, v in enumerate(d) if v > thr]
+    # a cut = a frame pair that stays DIFFERENT after the estimated global shift is undone, relative to the frames' own contrast. Two failed versions came first (found by testing):
+    # a global median/MAD threshold broke on a clip half static / half panning; and raw frame difference cannot separate a cut between two smooth low-contrast shots (6.3) from a pan (3.2).
+    # Motion compensation fixes both: a pan leaves almost no residual, a cut leaves a lot.
+    score = np.zeros(max(0, n - 1))
+    for i in range(1, n):
+        a, b = L[i - 1], L[i]
+        sh = shift(a, b)
+        bb = np.roll(np.roll(b, int(round(sh[1])), axis=0), int(round(sh[0])), axis=1) if sh is not None else b
+        res = float(np.abs(a - bb).mean())
+        score[i - 1] = res / (0.5 * (float(a.std()) + float(b.std())) + 4.0) if res > 2.0 else 0.0
+    cuts = [i + 1 for i, v in enumerate(score) if v > 0.15]
     bounds = [0] + cuts + [n]
     shots = []
     for a, b in zip(bounds[:-1], bounds[1:]):
