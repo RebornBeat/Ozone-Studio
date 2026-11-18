@@ -32,6 +32,12 @@ const MODS = {
   imu: { ext: [".csv", ".npz"], graph: "structured" },
   eeg: { ext: [".csv", ".npz"], graph: "structured" },
   haptic: { ext: [".npz"], graph: "structured" },
+  chemistry: { ext: [".xyz"], graph: "structured" },
+  proteomics: { ext: [".fa", ".fasta", ".faa"], graph: "structured" },
+  depth: { ext: [".csv", ".npy"], graph: "image" },
+  hyperspectral: { ext: [".npz"], graph: "image" },
+  electromagnetic: { ext: [".csv"], graph: "structured" },
+  tolerance: { ext: [".json"], graph: "structured" },
 };
 Object.assign(MODS, JSON.parse(fs.existsSync(path.join(HERE, "modalities.extra.json")) ? fs.readFileSync(path.join(HERE, "modalities.extra.json"), "utf8") : "{}"));
 
