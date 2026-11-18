@@ -1,7 +1,7 @@
 // Register browser-mcp + browser-farm-mcp tools into the Ozone host registry
 // (docs/NEW_MCP_GUIDE.md §1.4). Re-registration REPLACES and bumps server_version;
 // the registry persists ({data_dir}/mcp_tool_registry.json), so re-run only when an endpoint changes.
-//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|all]
+//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|all]
 //   node tools/register-browser-tools.mjs --prune agent_      (unregister stale rows by name prefix)
 // (domorpher_agent family REMOVED 2026-10-31: fresh start; archived under ~/Projects/_archive)
 // --prune <prefix> asks the host to drop every currently-registered tool whose name starts with
@@ -75,6 +75,21 @@ const FAMILIES = {
     roblox_studio_launch: "start Roblox Studio via Vinegar — refused unless the device setting allow_launch is on",
     roblox_player_logs: "tail of the newest Roblox Player log (secrets redacted, read-only)",
     roblox_stop: "stop the running player or Studio app",
+  } },
+  visual: { port: Number(process.env.OZONE_VISUAL_PORT ?? 3220), version: "0.1.0", tools: {
+    visual_describe: "capture the screen (or an ingested image) and analyse it through the image modality",
+    visual_graph: "capture + analyse + create an image graph",
+    visual_ingest: "analyse an already-captured image (base64) through the image modality",
+    yolo_detect: "object detection (YOLO) on the screen, an ingested image or a camera frame",
+    yolo_graph: "object detection + image graph",
+    yolo_segment: "instance segmentation masks (polygons)",
+    pose_detect: "human pose keypoints (COCO-17)",
+    depth_estimate: "monocular relative depth",
+    depth_graph: "detection + depth graph",
+    scene_graph: "objects in 3x3 region cells + geometric relations",
+    shape_detect: "lines and contour shapes (OpenCV)",
+    camera_status: "this device's camera settings, available devices, whether capture is enabled and consented",
+    camera_capture: "one frame from this device's camera as image_base64 — refused unless the device setting is on AND consent is acknowledged",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",

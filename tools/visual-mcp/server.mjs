@@ -55,6 +55,40 @@ const ZSEI_DATA_DIR = process.env.OZONE_ZSEI_DATA_DIR
 const PROJECT_ID = Number(process.env.OZONE_VISUAL_PROJECT ?? 3);
 const startedAt = Date.now();
 
+// CAMERA (operator 2026-11-17/18: the image side of the Ears pattern — a per-device, consent-gated tool). Off by default. A camera frame can show people: nothing is captured
+// unless the OPERATOR (host /mcp/tools/settings, operator session only) sets camera:"push" AND consent_acknowledged:true in <data_dir>/tool_settings/visual-mcp.json.
+// Fixed ffmpeg argv, device name validated, the frame is deleted after it is returned as image_base64 (which every detection tool above already accepts), nothing is kept
+// unless settings.keep_frames. {camera:"off"|"push", consent_acknowledged:false, device:"/dev/video0", width:640, height:480, keep_frames:false}
+const CAMERA_DEFAULTS = { camera: "off", consent_acknowledged: false, device: "/dev/video0", width: 640, height: 480, keep_frames: false };
+function cameraSettings() {
+  try { return { ...CAMERA_DEFAULTS, ...JSON.parse(fs.readFileSync(path.join(ZSEI_DATA_DIR, "tool_settings", "visual-mcp.json"), "utf8")) }; } catch { return { ...CAMERA_DEFAULTS }; }
+}
+function cameraDevices() {
+  try { return fs.readdirSync("/dev").filter((n) => /^video\d{1,2}$/.test(n)).map((n) => `/dev/${n}`).sort(); } catch { return []; }
+}
+function cameraCapture() {
+  const s = cameraSettings();
+  if (s.camera !== "push") return Promise.reject(new Error("the camera is OFF for this device (tool setting `camera`) — the operator enables push capture in the tool's settings"));
+  if (s.consent_acknowledged !== true) return Promise.reject(new Error("the camera needs the operator's explicit consent: set `consent_acknowledged` in this tool's settings (a frame can show people)"));
+  const dev = String(s.device ?? "");
+  if (!/^\/dev\/video\d{1,2}$/.test(dev) || !cameraDevices().includes(dev)) return Promise.reject(new Error(`camera device '${dev}' is not available on this device (found: ${cameraDevices().join(", ") || "none"})`));
+  const w = Math.max(160, Math.min(Number(s.width) || 640, 1920)), h = Math.max(120, Math.min(Number(s.height) || 480, 1080));
+  const dir = path.join(ZSEI_DATA_DIR, "camera");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = path.join(dir, `${Date.now()}.png`);
+  return new Promise((resolve, reject) => {
+    // 5 frames, keep the last: the first frames of a webcam are dark while exposure settles
+    execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "v4l2", "-video_size", `${w}x${h}`, "-i", dev, "-frames:v", "5", "-update", "1", "-y", out], { timeout: 20000 }, (err, _so, se) => {
+      if (err) { try { fs.unlinkSync(out); } catch { /* none */ } reject(new Error(err.code === "ENOENT" ? "ffmpeg is not installed" : `camera capture failed: ${String(se || err.message).trim().slice(0, 240)}`)); return; }
+      try {
+        const b64 = fs.readFileSync(out).toString("base64");
+        if (!s.keep_frames) fs.unlinkSync(out);
+        resolve({ image_base64: b64, width: w, height: h, device: dev, kept: s.keep_frames ? out : null });
+      } catch (e) { reject(e); }
+    });
+  });
+}
+
 function captureScreen() {
   const backend = process.env.OZONE_VISUAL_CAPTURE ?? "auto";
   if (backend === "auto" && (process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland")) {
@@ -728,6 +762,16 @@ const server = createServer((req, res) => {
       return;
     }
     try {
+      if (tool === "camera_status") {
+        const s = cameraSettings();
+        reply(res, 200, { success: true, output: { settings: s, devices: cameraDevices(), ready: s.camera === "push" && s.consent_acknowledged === true, note: "camera is off and unconsented by default; enabling is an operator action" } });
+        return;
+      }
+      if (tool === "camera_capture") {
+        const frame = await cameraCapture();
+        reply(res, 200, { success: true, output: frame });
+        return;
+      }
       if (tool === "visual_ingest") {
         const b64 = String(input.image_base64 ?? "");
         if (!b64) { reply(res, 200, { success: false, error: "image_base64 required" }); return; }
