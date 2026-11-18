@@ -155,6 +155,8 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         3282 => Some(facts("document-mcp", "server.mjs", "OZONE_DOCUMENT_PORT")),
         // ears-mcp (2026-11-17): sound identification as a TOOL stacked on the audio modality (per-device settings, consent-gated listening, optional background mode).
         3283 => Some(facts("ears-mcp", "server.mjs", "OZONE_EARS_PORT")),
+        // roblox-mcp (2026-11-18): Roblox PLAYER (Cordial) + STUDIO (Vinegar) lifecycle on this device; launch is gated by a per-device setting.
+        3284 => Some(facts("roblox-mcp", "server.mjs", "OZONE_ROBLOX_PORT")),
         _ => None,
     }
 }

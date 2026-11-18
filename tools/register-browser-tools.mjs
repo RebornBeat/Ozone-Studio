@@ -1,7 +1,7 @@
 // Register browser-mcp + browser-farm-mcp tools into the Ozone host registry
 // (docs/NEW_MCP_GUIDE.md §1.4). Re-registration REPLACES and bumps server_version;
 // the registry persists ({data_dir}/mcp_tool_registry.json), so re-run only when an endpoint changes.
-//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|all]
+//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|all]
 //   node tools/register-browser-tools.mjs --prune agent_      (unregister stale rows by name prefix)
 // (domorpher_agent family REMOVED 2026-10-31: fresh start; archived under ~/Projects/_archive)
 // --prune <prefix> asks the host to drop every currently-registered tool whose name starts with
@@ -68,6 +68,13 @@ const FAMILIES = {
     ears_detectors: "sound detectors this device can run: bootstrap YAMNet + any trained detectors",
     ears_identify: "identify sound classes (time-localised) in a LOCAL audio file — 'YOLO for sound'",
     ears_listen: "record from this device's microphone and identify (refused unless the device setting is on AND consent is acknowledged)",
+  } },
+  roblox: { port: Number(process.env.OZONE_ROBLOX_PORT ?? 3284), version: "0.1.0", tools: {
+    roblox_status: "what Roblox clients are installed on this device (Cordial player, Vinegar Studio, local forks), versions, running state",
+    roblox_player_launch: "start the Roblox player (Cordial) — refused unless the device setting allow_launch is on",
+    roblox_studio_launch: "start Roblox Studio via Vinegar — refused unless the device setting allow_launch is on",
+    roblox_player_logs: "tail of the newest Roblox Player log (secrets redacted, read-only)",
+    roblox_stop: "stop the running player or Studio app",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",
