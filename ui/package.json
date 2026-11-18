@@ -21,7 +21,9 @@
     "electron": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "electron:build": "vite build && electron-builder",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:harness": "vite build --config vite.harness.config.ts",
+    "test:viewers": "node --experimental-strip-types tests/viewers/mesh.test.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.9.0",

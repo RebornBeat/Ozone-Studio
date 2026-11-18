@@ -18,6 +18,7 @@ import { ThreeDEngine } from "../views/engines/ThreeDEngine";
 import { AudioEngine, VideoEngine } from "../views/engines/TimelineEngine";
 import { GeospatialEngine } from "../views/engines/GeospatialEngine";
 import { CADEngine } from "../views/engines/CADEngine";
+import ViewerWorkbench from "../viewers/components/ViewerWorkbench";
 
 /**
  * Engine registry (2026-10-18, superseding the prior 3-tab hardcoded panel).
@@ -188,5 +189,11 @@ export const ENGINES: PanelTab[] = [
     id: "parametric_cad",
     label: "CAD",
     render: (projectId) => <CADEngine projectId={projectId} />,
+  },
+  {
+    // native viewers that read the RAW file (mesh / PCB / image / audio …) and overlay what the studies recorded in the graph (docs/MODALITY_ENGINES_STACKING_AND_VIEWERS_2026-11-18.md §3, §7)
+    id: "viewers",
+    label: "Viewers",
+    render: () => <ViewerWorkbench />,
   },
 ];

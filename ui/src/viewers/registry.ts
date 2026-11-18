@@ -1,0 +1,25 @@
+/**
+ * Viewer registry — which NATIVE viewer opens which file type / modality. Additive: a new viewer is one entry. Components are lazy so three.js is only loaded when a 3D
+ * viewer is actually opened. Every viewer takes `{ file: File }` (a dropped / chosen file, or text fetched through the Electron files bridge) and reads the RAW data itself.
+ */
+import React from "react";
+
+export interface ViewerEntry {
+  id: string;
+  label: string;
+  modality: string;
+  extensions: string[];
+  component: React.LazyExoticComponent<React.ComponentType<{ file: File }>>;
+  /** honest state of the viewer */
+  status: "built" | "proposed";
+  note?: string;
+}
+
+export const VIEWERS: ViewerEntry[] = [
+  { id: "mesh", label: "3D mesh", modality: "3D", extensions: ["obj", "stl", "ply", "gltf", "glb"], component: React.lazy(() => import("./components/MeshFileViewer")), status: "built" },
+];
+
+export function viewerForFile(name: string): ViewerEntry | null {
+  const e = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  return VIEWERS.find((v) => v.extensions.includes(e)) ?? null;
+}
