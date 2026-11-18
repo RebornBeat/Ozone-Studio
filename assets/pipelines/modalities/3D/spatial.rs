@@ -184,6 +184,9 @@ pub struct Bvh {
     pub nodes: Vec<BvhNode>,
     /// item indices in leaf order
     pub order: Vec<usize>,
+    /// each item's own box, aligned with `order` (so a leaf can filter its items exactly; before this the query returned EVERY item of an overlapping leaf — false positives,
+    /// found 2026-11-18 by the pre-existing failing test `bvh_query_matches_brute_force`)
+    pub item_boxes: Vec<(V3, V3)>,
     pub depth: usize,
     pub leaf_size: usize,
 }
@@ -202,12 +205,13 @@ fn union_box(items: &[Item], idx: &[usize]) -> (V3, V3) {
 
 pub fn build_bvh(items: &[Item], leaf_size: usize) -> Bvh {
     let leaf_size = leaf_size.max(1);
-    let mut bvh = Bvh { nodes: Vec::new(), order: Vec::new(), depth: 0, leaf_size };
+    let mut bvh = Bvh { nodes: Vec::new(), order: Vec::new(), item_boxes: Vec::new(), depth: 0, leaf_size };
     if items.is_empty() {
         return bvh;
     }
     let mut idx: Vec<usize> = (0..items.len()).collect();
     build_rec(items, &mut idx, 0, &mut bvh, 1);
+    bvh.item_boxes = bvh.order.iter().map(|&i| (items[i].min, items[i].max)).collect();
     bvh
 }
 
@@ -270,7 +274,10 @@ impl Bvh {
             }
             if node.left < 0 {
                 for i in node.start..node.start + node.count {
-                    out.push(self.order[i as usize]);
+                    let (bmn, bmx) = self.item_boxes[i as usize];
+                    if boxes_overlap(bmn, bmx, qmin, qmax) {
+                        out.push(self.order[i as usize]);
+                    }
                 }
             } else {
                 stack.push(node.left as usize);
