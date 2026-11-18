@@ -10,6 +10,7 @@
 // Camera/microphone SOURCES are never auto-run (they are not in the table's tools). Per-device settings: { enabled:false, watch:[], interval_s:60, max_per_tick:2, spacing_s:5 }.
 // Env: OZONE_AFFINITY_PORT (3287), OZONE_HOST, OZONE_ZSEI_DATA_DIR.
 import { createServer } from "node:http";
+import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,10 +30,24 @@ const saveState = (s) => { try { fs.mkdirSync(path.dirname(statePath), { recursi
 const jobs = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function hostJson(route, body) {
-  const tok = internalTokenValue();
-  const res = await fetch(`${HOST}${route}`, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", ...(tok ? { "x-oz-internal": tok } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(900000) });
-  return res.json().catch(() => ({}));
+// node:http, not fetch: fetch (undici) cuts a request off after a 5-minute headers timeout, and a reviewed /mcp/call can legitimately wait longer for its jurisdiction
+// review (found live: the second affinity job died with "fetch failed" while the review was pending). 30-minute ceiling.
+function hostJson(route, body) {
+  return new Promise((resolve, reject) => {
+    const tok = internalTokenValue();
+    const url = new URL(route, HOST);
+    const payload = body ? JSON.stringify(body) : null;
+    const req = http.request({ hostname: url.hostname, port: url.port, path: url.pathname, method: body ? "POST" : "GET", timeout: 30 * 60 * 1000,
+      headers: { "content-type": "application/json", ...(payload ? { "content-length": Buffer.byteLength(payload) } : {}), ...(tok ? { "x-oz-internal": tok } : {}) } }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { resolve({}); } });
+    });
+    req.on("timeout", () => { req.destroy(new Error("host call timed out after 30 minutes")); });
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
 }
 async function table() { const j = await hostJson("/modality/affinity"); if (!j?.success) throw new Error(j?.error ?? "could not read /modality/affinity"); return j.table; }
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
