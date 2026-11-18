@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Dispatcher: craft_study.py <modality> <path> -> JSON on the last stdout line. Modalities register in STUDIES."""
+import importlib, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+STUDIES = {"video": "studies.video", "geospatial": "studies.geo", "dna": "studies.dna"}
+if __name__ == "__main__":
+    mod = importlib.import_module(STUDIES[sys.argv[1]])
+    print(json.dumps(mod.study(sys.argv[2])))

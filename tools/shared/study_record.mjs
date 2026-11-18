@@ -27,6 +27,46 @@ function container(name, modality, topics, keywords) {
   };
 }
 
+
+async function zq(query) {
+  const tok = internalTokenValue();
+  const res = await fetch(`${HOST}/zsei/query`, { method: "POST", headers: { "content-type": "application/json", ...(tok ? { "x-oz-internal": tok } : {}) }, body: JSON.stringify({ query, session_token: "" }), signal: AbortSignal.timeout(15000) });
+  return res.json().catch(() => ({}));
+}
+async function getContainer(id) { const j = await zq({ GetContainer: { container_id: id } }); return j?.result?.Container ?? null; }
+/** append edges to a container's context.relationships (existing edges kept; duplicates skipped) */
+async function addEdges(id, edges) {
+  const c = await getContainer(id);
+  const ctx = c?.local_state?.context;
+  if (!ctx || !Array.isArray(ctx.relationships)) return false;
+  const have = new Set(ctx.relationships.map((r) => `${r.target_id}|${r.relation_type}`));
+  const fresh = edges.filter((e) => !have.has(`${e.target_id}|${e.relation_type}`));
+  if (!fresh.length) return true;
+  ctx.relationships.push(...fresh);
+  const j = await zq({ UpdateContainer: { container_id: id, updates: { context: ctx } } });
+  return j?.success === true;
+}
+const edge = (target, kind) => ({ target_id: target, relation_type: kind, discovered_via: "ToolOutput", graph_hops: null });
+
+/** Link a freshly recorded study to (1) the subject's own FileReference container, when the file is already in the graph ("File: <path>" ending in the basename), and
+ *  (2) earlier studies of the same subject. Edges: study -References-> file, file -ReferencedBy-> study, study <-RelatedTo-> sibling study. Returns what was linked. */
+async function linkStudy(id, subject) {
+  const linked = { subject_files: [], sibling_studies: [] };
+  const base = subject.toLowerCase();
+  const found = await zq({ SearchContainersByKeywords: { keywords: [base], limit: 40 } });
+  for (const cid of found?.result?.Containers ?? []) {
+    if (cid === id) continue;
+    const c = await getContainer(cid);
+    const name = c?.local_state?.metadata?.name ?? "";
+    if (name.startsWith("File: ") && name.toLowerCase().endsWith(base)) {
+      if (await addEdges(id, [edge(cid, "References")])) { await addEdges(cid, [edge(id, "ReferencedBy")]); linked.subject_files.push(cid); }
+    } else if (name.startsWith("Study[") && (c?.local_state?.context?.topics ?? []).includes(`subject:${subject}`)) {
+      if (await addEdges(id, [edge(cid, "RelatedTo")])) { await addEdges(cid, [edge(id, "RelatedTo")]); linked.sibling_studies.push(cid); }
+    }
+  }
+  return linked;
+}
+
 /** @param {{modality:string, kind:string, subject:string, summary:string[], metrics?:object}} s */
 export async function recordStudy(s) {
   try {
@@ -48,7 +88,9 @@ export async function recordStudy(s) {
     const j = await res.json().catch(() => ({}));
     const id = j?.result?.ContainerID ?? null;
     if (id) seen.add(dedupe);
-    return id ? { id } : { id: null, reason: j?.error ?? `host answered ${res.status} without a container id` };
+    if (!id) return { id: null, reason: j?.error ?? `host answered ${res.status} without a container id` };
+    const linked = await linkStudy(id, subject).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
+    return { id, linked };
   } catch (e) {
     return { id: null, reason: String(e?.message ?? e).slice(0, 200) };
   }
