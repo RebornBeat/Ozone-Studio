@@ -78,7 +78,10 @@ function cameraCapture() {
   const out = path.join(dir, `${Date.now()}.png`);
   return new Promise((resolve, reject) => {
     // 5 frames, keep the last: the first frames of a webcam are dark while exposure settles
-    execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "v4l2", "-video_size", `${w}x${h}`, "-i", dev, "-frames:v", "5", "-update", "1", "-y", out], { timeout: 20000 }, (err, _so, se) => {
+    // an EXPLICIT input format + frame rate is required: letting ffmpeg negotiate gave all-zero frames on this device's HP HD Camera (found by testing; the same camera worked in other apps)
+    const fmt = ["mjpeg", "yuyv422"].includes(String(s.input_format)) ? String(s.input_format) : "mjpeg";
+    const fps = Math.max(5, Math.min(Number(s.framerate) || 30, 60));
+    execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "v4l2", "-input_format", fmt, "-video_size", `${w}x${h}`, "-framerate", String(fps), "-i", dev, "-frames:v", "5", "-update", "1", "-y", out], { timeout: 20000 }, (err, _so, se) => {
       if (err) { try { fs.unlinkSync(out); } catch { /* none */ } reject(new Error(err.code === "ENOENT" ? "ffmpeg is not installed" : `camera capture failed: ${String(se || err.message).trim().slice(0, 240)}`)); return; }
       try {
         const b64 = fs.readFileSync(out).toString("base64");

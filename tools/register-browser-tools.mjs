@@ -1,7 +1,7 @@
 // Register browser-mcp + browser-farm-mcp tools into the Ozone host registry
 // (docs/NEW_MCP_GUIDE.md §1.4). Re-registration REPLACES and bumps server_version;
 // the registry persists ({data_dir}/mcp_tool_registry.json), so re-run only when an endpoint changes.
-//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|all]
+//   node tools/register-browser-tools.mjs [browser|farm|android|security|document|ears|roblox|visual|ee|cad|all]
 //   node tools/register-browser-tools.mjs --prune agent_      (unregister stale rows by name prefix)
 // (domorpher_agent family REMOVED 2026-10-31: fresh start; archived under ~/Projects/_archive)
 // --prune <prefix> asks the host to drop every currently-registered tool whose name starts with
@@ -91,6 +91,16 @@ const FAMILIES = {
     art_study: "drawing/painting fundamentals measured from pixels: value structure (notan, 3 values), edge character, line directions, colour temperature in lights vs shadows, direction of light",
     camera_status: "this device's camera settings, available devices, whether capture is enabled and consented",
     camera_capture: "one frame from this device's camera as image_base64 — refused unless the device setting is on AND consent is acknowledged",
+  } },
+  ee: { port: Number(process.env.OZONE_EE_PORT ?? 3285), version: "0.1.0", tools: {
+    ee_status: "KiCad (open source) availability and version",
+    ee_erc: "KiCad electrical rules check on a copy of a .kicad_sch (read-only)",
+    ee_drc: "KiCad design rules check on a copy of a .kicad_pcb (read-only)",
+    ee_pcb_study: "PCB guide checks from a .kicad_pcb: layers, track widths, vias, right-angle vs 45 degree corners, ground plane, 100 nF decoupling distances",
+  } },
+  cad: { port: Number(process.env.OZONE_CAD_PORT ?? 3286), version: "0.1.0", tools: {
+    cad_status: "FreeCAD (open source) availability",
+    cad_study: "CAD guide checks from a .FCStd/.step/.iges/.brep: sketch constraint state (fully constrained?), solid volume/area/faces by surface type/validity/bbox (read-only, slow startup)",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",

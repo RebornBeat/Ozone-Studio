@@ -57,6 +57,7 @@ mod ozone_serve;
 // Real readers + geometric relations (modality fork B, 2026-10-31; UNCOMPILED pending the build gate)
 mod glue;
 mod readers;
+mod mesh_study;
 mod spatial;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,6 +70,8 @@ pub enum ThreeDModalityAction {
     // ── ANALYSIS ──
     AnalyzeScene      { data: SceneDataSource,     extract_hierarchy: bool, extract_physics: bool, extract_animation: bool, extract_materials: bool },
     AnalyzeMesh       { data: MeshDataSource,       compute_normals: bool, compute_uv: bool, compute_topology: bool },
+    /// what modeling guides teach a person to check, measured from the mesh: face-type shares, poles, edge-length uniformity, element quality, symmetry, proportions (mesh_study.rs)
+    StudyMesh         { data: MeshDataSource },
     AnalyzeRig        { data: ArmatureDataSource,   extract_constraints: bool, extract_weights: bool },
     AnalyzeAnimation  { data: AnimationDataSource,  extract_fcurves: bool, extract_drivers: bool, extract_nla: bool },
     AnalyzePhysics    { data: PhysicsDataSource,    extract_rigid: bool, extract_soft: bool, extract_fluid: bool, extract_particles: bool },
@@ -2327,6 +2330,39 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             }
             let _ = compute_topology; // edge/manifold topology is always computed from the faces
             Ok(ThreeDModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
+        }
+
+        ThreeDModalityAction::StudyMesh { data } => {
+            let meshes: Vec<readers::Mesh> = match &data {
+                MeshDataSource::FromFile { file_path, object_name } => {
+                    let bytes = std::fs::read(file_path).map_err(|e| format!("cannot read '{}': {}", file_path, e))?;
+                    let lower = file_path.to_lowercase();
+                    let mut ms: Vec<readers::Mesh> = if lower.ends_with(".obj") {
+                        readers::parse_obj(&String::from_utf8_lossy(&bytes))?
+                    } else if lower.ends_with(".stl") {
+                        vec![readers::parse_stl(&bytes)?]
+                    } else if lower.ends_with(".ply") {
+                        vec![readers::parse_ply(&bytes)?]
+                    } else if lower.ends_with(".gltf") || lower.ends_with(".glb") {
+                        let dir = std::path::Path::new(file_path).parent().map(|p| p.to_path_buf());
+                        readers::parse_gltf(&bytes, dir.as_deref())?.meshes
+                    } else {
+                        return Err(format!("no mesh reader for '{}' (supported: .obj .stl .ply .gltf .glb)", file_path));
+                    };
+                    if let Some(name) = object_name { ms.retain(|m| &m.name == name); }
+                    ms
+                }
+                MeshDataSource::RawArrays { vertices, faces, .. } => vec![readers::Mesh {
+                    name: "raw_mesh".to_string(),
+                    positions: vertices.iter().map(|v| [v[0] as f64, v[1] as f64, v[2] as f64]).collect(),
+                    faces: faces.iter().map(|f| vec![f[0], f[1], f[2]]).collect(),
+                    ..Default::default()
+                }],
+                MeshDataSource::FromGraph { .. } => return Err("StudyMesh reads a file or raw arrays (graph meshes carry metrics already: use GetGraph)".to_string()),
+            };
+            if meshes.is_empty() { return Err("no mesh found to study".to_string()); }
+            let studies: Vec<mesh_study::MeshStudyResult> = meshes.iter().map(mesh_study::study).collect();
+            Ok(ThreeDModalityOutput { success: true, query_result: Some(serde_json::to_value(&studies).map_err(|e| e.to_string())?), ..Default::default() })
         }
 
         ThreeDModalityAction::AnalyzeRig { data, .. } => {

@@ -157,6 +157,9 @@ pub fn facts_for_port(port: u16) -> Option<McpProcessFacts> {
         3283 => Some(facts("ears-mcp", "server.mjs", "OZONE_EARS_PORT")),
         // roblox-mcp (2026-11-18): Roblox PLAYER (Cordial) + STUDIO (Vinegar) lifecycle on this device; launch is gated by a per-device setting.
         3284 => Some(facts("roblox-mcp", "server.mjs", "OZONE_ROBLOX_PORT")),
+        // ee-mcp / cad-mcp (2026-11-18): KiCad (ERC/DRC + PCB study) and FreeCAD (CAD study) as read-only tools on local project files.
+        3285 => Some(facts("ee-mcp", "server.mjs", "OZONE_EE_PORT")),
+        3286 => Some(facts("cad-mcp", "server.mjs", "OZONE_CAD_PORT")),
         _ => None,
     }
 }

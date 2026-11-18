@@ -63,6 +63,12 @@ pub struct LightDirection {
     /// 0..1: luminance change across the picture relative to its range
     pub directionality: f32,
     pub description: String,
+    /// LEFT/RIGHT side only, measured after removing each row's mean (the usual ground / sky gradient that swamps the vertical component, found by testing on rendered scenes):
+    /// "from the left" | "from the right" | "no clear side"
+    pub side: String,
+    pub side_strength: f32,
+    /// the vertical component of `from_angle_deg` is confounded by large backgrounds (ground planes, skies); trust `side` more than the full angle
+    pub vertical_confounded: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -266,12 +272,25 @@ pub fn study(rgb: &image::RgbImage) -> ArtStudyResult {
     }
     let (a, b) = (sxy_l / sxx, syl / syy);
     let strength = ((a * a + b * b).sqrt() * 2.0 / (p98 - p2).max(0.05)).min(1.0);
+    // row-detrended horizontal slope: subtract each row's mean luminance, then fit x only
+    let (mut sx_d, mut sxx_d) = (0f32, 0f32);
+    for cy in 0..g {
+        let row_mean = (0..g).map(|cx| cell[cy * g + cx]).sum::<f32>() / g as f32;
+        for cx in 0..g {
+            let x = (cx as f32 + 0.5) / g as f32 * 2.0 - 1.0;
+            sx_d += x * (cell[cy * g + cx] - row_mean);
+            sxx_d += x * x;
+        }
+    }
+    let a_h = sx_d / sxx_d;
+    let side_strength = (a_h.abs() * 2.0 / (p98 - p2).max(0.05)).min(1.0);
+    let side = if side_strength < 0.1 { "no clear side" } else if a_h > 0.0 { "from the right" } else { "from the left" };
     let light = if strength < 0.15 {
-        LightDirection { from_angle_deg: None, directionality: strength, description: "diffuse — no clear direction of light across the picture".to_string() }
+        LightDirection { from_angle_deg: None, directionality: strength, description: "diffuse — no clear direction of light across the picture".to_string(), side: side.to_string(), side_strength, vertical_confounded: true }
     } else {
         let ang = b.atan2(a).to_degrees().rem_euclid(360.0);
-        let side = if (ang >= 337.5) || ang < 22.5 { "the right" } else if ang < 67.5 { "the upper right" } else if ang < 112.5 { "above" } else if ang < 157.5 { "the upper left" } else if ang < 202.5 { "the left" } else if ang < 247.5 { "the lower left" } else if ang < 292.5 { "below" } else { "the lower right" };
-        LightDirection { from_angle_deg: Some(ang), directionality: strength, description: format!("the picture is lightest toward {side}") }
+        let dir_name = if (ang >= 337.5) || ang < 22.5 { "the right" } else if ang < 67.5 { "the upper right" } else if ang < 112.5 { "above" } else if ang < 157.5 { "the upper left" } else if ang < 202.5 { "the left" } else if ang < 247.5 { "the lower left" } else if ang < 292.5 { "below" } else { "the lower right" };
+        LightDirection { from_angle_deg: Some(ang), directionality: strength, description: format!("the picture is lightest toward {}", dir_name), side: side.to_string(), side_strength, vertical_confounded: true }
     };
 
     ArtStudyResult {
@@ -306,6 +325,14 @@ mod tests {
         assert!(a < 30.0 || a > 330.0, "lightest toward the right, got {a}");
         assert_eq!(r.value.key, "mid-key");
         assert!(r.value.range > 0.8);
+    }
+
+    #[test]
+    fn side_ignores_a_strong_vertical_background_gradient() {
+        // strong top-to-bottom ramp (ground/sky) plus a weak left-to-right ramp: the side must come from the horizontal part
+        let img = image::RgbImage::from_fn(128, 128, |x, y| { let v = (y as f32 * 1.4 + (127 - x) as f32 * 0.35).min(255.0) as u8; image::Rgb([v, v, v]) });
+        let r = study(&img);
+        assert_eq!(r.light.side, "from the left", "got {:?}", r.light);
     }
 
     #[test]

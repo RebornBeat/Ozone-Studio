@@ -1,0 +1,62 @@
+// Ozone-Studio CAD MCP — FreeCAD (open source) as a TOOL: guide-derived study of a CAD file (sketch constraint state, solid properties). READ-ONLY: works on a COPY in a temp dir.
+//   cad_status {}          → FreeCAD AppImage found?
+//   cad_study  {path}      → tools/cad-mcp/freecad_study.py run inside FreeCAD on a .FCStd / .step / .stp / .iges / .brep: per sketch (geometry, geometric vs dimensional constraints,
+//                            fully constrained?, conflicting/redundant), per solid (volume, area, faces by surface type, validity, bbox, closed shell). Startup is SLOW (AppImage, ~1-2 min under load).
+// Env: OZONE_CAD_PORT (3286), OZONE_FREECAD_APPIMAGE (default: newest ~/Apps/FreeCAD*.AppImage).
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { guardOk } from "../shared/guard.mjs";
+
+const PORT = Number(process.env.OZONE_CAD_PORT ?? 3286);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TOOLS = ["cad_status", "cad_study"];
+const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep"];
+function freecad() {
+  if (process.env.OZONE_FREECAD_APPIMAGE) return process.env.OZONE_FREECAD_APPIMAGE;
+  const dir = path.join(os.homedir(), "Apps");
+  try { return fs.readdirSync(dir).filter((n) => /^FreeCAD.*\.AppImage$/i.test(n)).map((n) => path.join(dir, n)).sort().pop() ?? null; } catch { return null; }
+}
+function runFreecad(app, env) {
+  return new Promise((resolve) => {
+    const child = spawn(app, ["--console", path.join(HERE, "freecad_study.py")], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "ignore"] });
+    const t = setTimeout(() => child.kill("SIGKILL"), 600000);
+    child.on("close", () => { clearTimeout(t); resolve(); });
+    child.on("error", () => { clearTimeout(t); resolve(); });
+  });
+}
+async function handle(tool, input) {
+  const app = freecad();
+  if (tool === "cad_status") return { success: true, output: { freecad: app, note: app ? "FreeCAD runs headless through its AppImage; startup is slow" : "no FreeCAD AppImage found in ~/Apps (set OZONE_FREECAD_APPIMAGE)" } };
+  if (tool !== "cad_study") return { success: false, error: `unknown cad tool '${tool}' (${TOOLS.join(", ")})` };
+  if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };
+  const abs = path.resolve(String(input.path ?? ""));
+  if (!EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing CAD file (${EXT.join(" ")})`);
+  if (fs.statSync(abs).size > 256 * 1024 * 1024) throw new Error("file is over the size cap");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ozone-cad-"));
+  try {
+    const dst = path.join(dir, path.basename(abs)); fs.copyFileSync(abs, dst);
+    const out = path.join(dir, "out.json");
+    await runFreecad(app, { OZONE_CAD_FILE: dst, OZONE_CAD_OUT: out, HOME: process.env.HOME });
+    if (!fs.existsSync(out)) return { success: false, error: "FreeCAD produced no result (timed out or crashed)" };
+    return JSON.parse(fs.readFileSync(out, "utf8"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+const reply = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+const server = createServer((req, res) => {
+  if (!guardOk(req, res)) return;
+  if (req.method === "GET" && (req.url ?? "").startsWith("/status")) { handle("cad_status", {}).then((o) => reply(res, 200, o)); return; }
+  if (req.method !== "POST" || !(req.url ?? "").startsWith("/call")) { reply(res, 404, { error: "POST /call or GET /status" }); return; }
+  const chunks = []; let size = 0;
+  req.on("data", (c) => { size += c.length; if (size > 1024 * 1024) { req.destroy(); return; } chunks.push(c); });
+  req.on("end", async () => {
+    let tool = "", input = {};
+    try { const b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); tool = String(b?.tool ?? ""); input = b?.input ?? {}; } catch { reply(res, 400, { success: false, error: "invalid JSON body" }); return; }
+    try { reply(res, 200, await handle(tool, input)); } catch (e) { reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) }); }
+  });
+});
+server.on("error", (e) => console.error(e.code === "EADDRINUSE" ? `[cad-mcp] :${PORT} in use` : e));
+server.listen(PORT, "127.0.0.1", () => console.error(`[cad-mcp] /call on 127.0.0.1:${PORT} — ${TOOLS.join(", ")}`));
