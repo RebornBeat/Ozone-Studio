@@ -108,7 +108,7 @@ const FAMILIES = {
     affinity_status: "the affinity runner's settings, the table's registered tools, processed-file count and what a folder scan would run",
     affinity_run: "run the tools assigned to a file's modality (from the affinity table) on one file now, through the host's metered, reviewed /mcp/call",
   } },
-  craft: { port: Number(process.env.OZONE_CRAFT_PORT ?? 3287), version: "0.1.0", tools: {
+  craft: { port: Number(process.env.OZONE_CRAFT_PORT ?? 3288), version: "0.1.0", tools: {
     craft_modalities: "which modalities the craft-study tool can study and the file types each accepts",
     craft_study: "guide-derived study of a local file for video, geospatial (GeoJSON/GPX), dna (FASTA), kinematics (DH JSON/URDF), control (transfer function), network (edge list), thermal (temperature matrix) and later modalities; recorded to the graph",
   } },

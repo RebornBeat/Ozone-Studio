@@ -4,7 +4,7 @@
 // docs/MODALITY_CRAFT_KNOWLEDGE_CAPTURE_2026-11-18.md.
 //   craft_modalities {}                 → the modalities this tool can study and the file types each accepts
 //   craft_study {modality, path}        → run that modality's study on a local file
-// Env: OZONE_CRAFT_PORT (3287), OZONE_CRAFT_PYTHON (default ~/ozone-models/ears/ears-venv/bin/python).
+// Env: OZONE_CRAFT_PORT (3288; 3287 is the affinity runner), OZONE_CRAFT_PYTHON (default ~/ozone-models/ears/ears-venv/bin/python).
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordStudy } from "../shared/study_record.mjs";
 
-const PORT = Number(process.env.OZONE_CRAFT_PORT ?? 3287);
+const PORT = Number(process.env.OZONE_CRAFT_PORT ?? 3288);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PY = process.env.OZONE_CRAFT_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const TOOLS = ["craft_modalities", "craft_study"];
@@ -27,6 +27,11 @@ const MODS = {
   control: { ext: [".json"], graph: "structured" },
   network: { ext: [".csv", ".json", ".txt"], graph: "structured" },
   thermal: { ext: [".csv", ".npy"], graph: "image" },
+  radar: { ext: [".npz"], graph: "structured" },
+  sonar: { ext: [".npz"], graph: "audio" },
+  imu: { ext: [".csv", ".npz"], graph: "structured" },
+  eeg: { ext: [".csv", ".npz"], graph: "structured" },
+  haptic: { ext: [".npz"], graph: "structured" },
 };
 Object.assign(MODS, JSON.parse(fs.existsSync(path.join(HERE, "modalities.extra.json")) ? fs.readFileSync(path.join(HERE, "modalities.extra.json"), "utf8") : "{}"));
 
