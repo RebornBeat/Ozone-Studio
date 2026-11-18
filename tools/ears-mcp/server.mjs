@@ -29,6 +29,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
+import { recordStudy } from "../shared/study_record.mjs";
 import { guardOk, internalTokenValue } from "../shared/guard.mjs";
 
 const PORT = Number(process.env.OZONE_EARS_PORT ?? 3283);
@@ -37,7 +38,8 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study"];
+const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
 const MAX_BYTES = Number(process.env.OZONE_EARS_MAX_BYTES ?? 200 * 1024 * 1024);
 const startedAt = Date.now();
@@ -157,6 +159,27 @@ async function handle(tool, input) {
       return identify(checkAudioPath(input.path), { hop_s: input.hop_s, top_k: input.top_k });
     case "ears_listen":
       return listen(input.seconds, "push");
+    case "music_study": {
+      // what music-theory / mixing guides teach a person to listen for, measured from the samples (tools/ears-mcp/music_study.py — sources and what is NOT computed are in its header)
+      const file = checkAudioPath(input.path);
+      const r = await run(PY, [MUSIC_SCRIPT, file], { timeout: 180000 });
+      const line = String(r.stdout ?? "").split("\n").reverse().find((l) => l.trim().startsWith("{"));
+      if (!line) return { success: false, error: `music_study produced no result: ${String(r.error ?? "").slice(0, 200)}` };
+      const o = JSON.parse(line);
+      let rec = null;
+      if (input.record !== false) {
+        const k = o.key ? `key ${o.key.key}` : "no clear key";
+        const t = o.tempo ? `tempo about ${o.tempo.bpm} BPM` : "no clear tempo";
+        const d = o.dynamics, sp = o.spectrum;
+        rec = await recordStudy({ modality: "audio", kind: "music_study", subject: path.basename(file), metrics: o, summary: [
+          `Music/mix study: ${k}; ${t}.`,
+          `Dynamics: peak ${d.peak_dbfs} dBFS, RMS ${d.rms_db} dB, dynamic range ${d.dynamic_range_db} dB, noise floor ${d.noise_floor_db} dB, ${Math.round(d.clipped_share * 10000) / 100}% clipped samples.`,
+          `Spectrum: ${Math.round(sp.low_share * 100)}% low, ${Math.round(sp.mid_share * 100)}% mid, ${Math.round(sp.high_share * 100)}% high; centroid ${sp.centroid_hz} Hz.`,
+          ...(o.stereo ? [`Stereo: side-to-mid ${o.stereo.side_to_mid_db} dB, L/R correlation ${o.stereo.lr_correlation}.`] : ["Mono source."]),
+        ] });
+      }
+      return { success: true, output: o, recorded_container_id: rec?.id ?? null };
+    }
     default:
       return { success: false, error: `unknown ears tool '${tool}' (${TOOLS.join(", ")})` };
   }

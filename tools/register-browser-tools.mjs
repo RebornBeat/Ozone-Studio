@@ -67,6 +67,7 @@ const FAMILIES = {
     ears_status: "this device's ears settings, detector availability and microphone presence (honest probe)",
     ears_detectors: "sound detectors this device can run: bootstrap YAMNet + any trained detectors",
     ears_identify: "identify sound classes (time-localised) in a LOCAL audio file — 'YOLO for sound'",
+    music_study: "music/mix study of a local audio file: key, tempo (with octave alternatives), dynamics, clipping, noise floor, spectral balance, stereo width (LUFS, chords, form not computed)",
     ears_listen: "record from this device's microphone and identify (refused unless the device setting is on AND consent is acknowledged)",
   } },
   roblox: { port: Number(process.env.OZONE_ROBLOX_PORT ?? 3284), version: "0.1.0", tools: {
