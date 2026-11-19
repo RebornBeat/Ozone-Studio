@@ -71,3 +71,4 @@ dist/
 # tools/bridges was a gitlink with no .gitmodules entry (an upstream repo kept on disk). Its engine bridge was vendored into tools/engine-bridge/ and its
 # provider consoles were folded into the host (docs/evidence/bridges-incorporation/). The directory stays on disk for reference; it is not tracked here.
 /tools/bridges/
+/ui/dist-harness/

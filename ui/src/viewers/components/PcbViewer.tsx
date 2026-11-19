@@ -12,6 +12,8 @@ import type { PcbModel, PcbReport, PcbGfx, DrcMarker, Outline } from "../geom/ki
 import { parseDrcReport } from "../geom/kicadPcb";
 import type { StudyView } from "../geom/studyParse";
 import { setViewerSelection, useViewerSelection } from "../selectionBus";
+import type { BendRegion } from "../geom/bendMath";
+const BendPreview3D = React.lazy(() => import("./BendPreview3D"));
 
 const C_TEXT = "var(--color-text)";
 const C_MUTED = "var(--color-text-muted)";
@@ -86,6 +88,9 @@ export const PcbViewer: React.FC<PcbViewerProps> = ({ model, report, outline, st
   const [net, setNet] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [drc, setDrc] = useState<DrcMarker[]>([]);
+  const [bends, setBends] = useState<BendRegion[]>([]);
+  const [bendForm, setBendForm] = useState({ axis: "x" as "x" | "y", pos: 0, width: 5, angleDeg: 90 });
+  const [preview, setPreview] = useState(false);
   const [view, setView] = useState<View>(() => { const [x0, y0, x1, y1] = model.bbox; const pad = Math.max(x1 - x0, y1 - y0) * 0.04 + 0.5; return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }; });
   const [cursor, setCursor] = useState<[number, number] | null>(null);
   const bus = useViewerSelection();
@@ -171,8 +176,9 @@ export const PcbViewer: React.FC<PcbViewerProps> = ({ model, report, outline, st
   const sw = (w: number) => Math.max(w, hair * 0.6);
 
   return (
+    <>
     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "stretch" }}>
-      <div style={{ flex: "1 1 520px", minWidth: 320, border: `1px solid ${C_BORDER}`, borderRadius: 8, overflow: "hidden", background: "#0b3d1f", position: "relative" }}>
+      <div style={{ flex: "1 1 520px", minWidth: 320, border: `1px solid ${C_BORDER}`, borderRadius: 8, overflow: "hidden", background: "#10151c", position: "relative" }}>
         <svg ref={svgRef} width="100%" height={height} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} style={{ display: "block", touchAction: "none", cursor: drag.current ? "grabbing" : "grab", background: "#10151c" }}
           onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { onUp(); setCursor(null); }} onDoubleClick={fitView} data-testid="pcb-svg">
           <g transform={transform}>
@@ -195,6 +201,7 @@ export const PcbViewer: React.FC<PcbViewerProps> = ({ model, report, outline, st
             {show.pads && model.footprints.flatMap((f) => f.pads.filter((p) => p.drill > 0).map((p, i) => <circle key={f.ref + i} cx={p.x} cy={p.y} r={p.drill / 2} fill="#10151c" />))}
             {show.vias && model.vias.map((v, i) => <circle key={"vd" + i} cx={v.x} cy={v.y} r={v.drill / 2} fill="#10151c" />)}
             {net && netTracks && <path d={netTracks} fill="none" stroke="#fff" strokeOpacity={0.85} strokeWidth={Math.max(hair * 2, 0.15)} strokeLinecap="round" />}
+            {bends.map((b) => <rect key={b.id} x={b.axis === "x" ? b.pos : model.bbox[0] - 5} y={b.axis === "y" ? b.pos : model.bbox[1] - 5} width={b.axis === "x" ? b.width : model.bbox[2] - model.bbox[0] + 10} height={b.axis === "y" ? b.width : model.bbox[3] - model.bbox[1] + 10} fill="#ffb74d" fillOpacity={0.18} stroke="#ffb74d" strokeWidth={hair * 1.5} strokeDasharray={`${hair * 8} ${hair * 5}`}><title>{`bend ${b.angleDeg}° · ${b.width} mm`}</title></rect>)}
             {show.decoupling && report.decoupling.map((d, i) => (
               <g key={"dc" + i}><line x1={d.capX} y1={d.capY} x2={d.icX} y2={d.icY} stroke={thr(d.distance)} strokeWidth={hair * 1.5} strokeDasharray={`${hair * 6} ${hair * 4}`} /><circle cx={d.capX} cy={d.capY} r={hair * 5} fill="none" stroke={thr(d.distance)} strokeWidth={hair * 1.5} /><title>{`${d.cap} → ${d.ic} on ${d.net}: ${d.distance.toFixed(2)} mm`}</title></g>
             ))}
@@ -246,6 +253,16 @@ export const PcbViewer: React.FC<PcbViewerProps> = ({ model, report, outline, st
           </>
         )}
 
+        <div style={{ fontWeight: 700, margin: "8px 0 2px" }}>Bend regions (native){model.flex ? " — this board's stackup has flex material" : ""}</div>
+        <div style={{ fontSize: 11, color: C_MUTED }}>Our own annotation — KiCad has no bend model. A band across the flat board that folds by an angle (neutral surface keeps its length).</div>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center", fontSize: 11.5, margin: "3px 0" }}>
+          <select value={bendForm.axis} onChange={(e) => setBendForm({ ...bendForm, axis: e.target.value as "x" | "y" })}><option value="x">at x =</option><option value="y">at y =</option></select>
+          <input type="number" value={bendForm.pos} onChange={(e) => setBendForm({ ...bendForm, pos: +e.target.value })} style={{ width: 64 }} /> width <input type="number" value={bendForm.width} onChange={(e) => setBendForm({ ...bendForm, width: +e.target.value })} style={{ width: 48 }} /> angle <input type="number" value={bendForm.angleDeg} onChange={(e) => setBendForm({ ...bendForm, angleDeg: +e.target.value })} style={{ width: 48 }} />
+          <button onClick={() => setBends([...bends, { id: `b${bends.length + 1}`, ...bendForm }])} disabled={!(bendForm.width > 0)}>add</button>
+        </div>
+        {bends.map((b) => <div key={b.id} style={{ fontSize: 11.5 }}>{b.id}: {b.axis} = {b.pos} · {b.width} mm · {b.angleDeg}° <button onClick={() => setBends(bends.filter((x) => x.id !== b.id))}>remove</button></div>)}
+        {bends.length > 0 && <button onClick={() => setPreview(!preview)} style={{ marginTop: 3 }}>{preview ? "hide" : "show"} 3D fold preview</button>}
+
         <div style={{ fontWeight: 700, margin: "8px 0 2px" }}>100 nF decoupling ({report.decoupling.length})</div>
         <div style={{ fontSize: 11, color: C_MUTED, marginBottom: 2 }}>≤ 3 mm green · ≤ 10 mm amber · farther red (guides: within 1–3 mm of the IC power pin)</div>
         <div style={{ maxHeight: 110, overflow: "auto" }}>
@@ -269,6 +286,8 @@ export const PcbViewer: React.FC<PcbViewerProps> = ({ model, report, outline, st
           studies.map((s) => <div key={s.id} style={{ fontSize: 11.5, marginBottom: 4 }}><div>container {s.id} · {s.kind}</div>{s.summary.map((l, i) => <div key={i} style={{ color: C_MUTED }}>{l}</div>)}</div>)}
       </div>
     </div>
+    {preview && bends.length > 0 && <React.Suspense fallback={null}><BendPreview3D model={model} outline={outline} bends={bends} /></React.Suspense>}
+    </>
   );
 };
 export default PcbViewer;
