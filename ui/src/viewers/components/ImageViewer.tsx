@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { studyImage, type ImageStudy } from "../geom/artStudy";
 import type { StudyView } from "../geom/studyParse";
 import { findStudiesFor } from "../data/studyLookup";
+import { parseLineGraph, type LineGraph } from "../geom/lineGraph";
 import { setViewerSelection, useViewerSelection } from "../selectionBus";
 
 const CLS = { dark: "#42a5f5", mid: "#ffd54f", light: "#ef5350" } as const;
@@ -20,6 +21,10 @@ export const ImageViewer: React.FC<{ file: File }> = ({ file }) => {
   const [studies, setStudies] = useState<StudyView[]>([]);
   const [show, setShow] = useState({ zones: true, details: true, links: true, parents: true, tonal: false, notan: false, light: true });
   const [sel, setSel] = useState<number | null>(null);
+  const [lines, setLines] = useState<LineGraph | null>(null);
+  const [showLines, setShowLines] = useState({ segments: true, chains: true, rays: true });
+  const attachLines = async (f: File | undefined) => { if (f) { try { setLines(parseLineGraph(JSON.parse(await f.text()))); } catch { setLines(null); } } };
+  useEffect(() => { const u = new URLSearchParams(location.search).get("graph"); if (u) fetch(u).then((r) => r.json()).then((j) => setLines(parseLineGraph(j))).catch(() => undefined); }, []); // harness hook: ?graph=<url of a lines-graph JSON>
   const notanRef = useRef<HTMLCanvasElement>(null);
   const bus = useViewerSelection();
   const extSel = bus && bus.source !== "image-viewer" && bus.kind === "zone" ? bus.ids[0] : null;
@@ -77,6 +82,22 @@ export const ImageViewer: React.FC<{ file: File }> = ({ file }) => {
               </rect>)))}
             {show.links && study.zoneLinks.map((l, i) => <line key={i} x1={study.zones[l.a].centroid[0]} y1={study.zones[l.a].centroid[1]} x2={study.zones[l.b].centroid[0]} y2={study.zones[l.b].centroid[1]} stroke="#fff" strokeOpacity={0.55} strokeWidth={hair} vectorEffect="non-scaling-stroke"><title>{`zone ${l.a} ${l.a_is.replace("_", " ")} zone ${l.b} (${l.shared_tile_edges} shared tile edges)`}</title></line>)}
             {show.parents && study.zones.map((z, i) => z.parent == null ? null : <line key={"p" + i} x1={z.centroid[0]} y1={z.centroid[1]} x2={study.zones[z.parent].centroid[0]} y2={study.zones[z.parent].centroid[1]} stroke="#b0bec5" strokeDasharray={`${hair * 2} ${hair * 2}`} strokeWidth={hair} vectorEffect="non-scaling-stroke"><title>{`zone ${i} is part of zone ${z.parent}`}</title></line>)}
+            {lines && lines.width > 0 && (() => {
+              const W = lines.width, H = lines.height; const byId = new Map(lines.segments.map((x) => [x.id, x]));
+              const hue = (c: number | null) => (c == null ? "#ffffff" : `hsl(${(c * 47) % 360}, 80%, 62%)`);
+              const clip = (ax: number, ay: number, bx: number, by: number): [number, number, number, number] | null => { // Liang–Barsky to [0,W]×[0,H]
+                let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay;
+                for (const [p, q] of [[-dx, ax], [dx, W - ax], [-dy, ay], [dy, H - ay]] as const) { if (p === 0) { if (q < 0) return null; } else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } } }
+                return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
+              };
+              return (
+                <g>
+                  {showLines.segments && lines.segments.map((g) => <line key={g.id} x1={g.x1 / W} y1={g.y1 / H} x2={g.x2 / W} y2={g.y2 / H} stroke={showLines.chains ? hue(g.chain) : "#fff"} strokeWidth={hair * 1.6} vectorEffect="non-scaling-stroke" strokeOpacity={0.9} />)}
+                  {showLines.rays && lines.vanishing.map((v) => v.segments.map((sid) => { const g = byId.get(sid); if (!g) return null; const near = Math.hypot(g.x1 - v.x, g.y1 - v.y) < Math.hypot(g.x2 - v.x, g.y2 - v.y) ? [g.x1, g.y1] : [g.x2, g.y2]; const c = clip(near[0], near[1], v.x, v.y); return c ? <line key={v.id + "-" + sid} x1={c[0] / W} y1={c[1] / H} x2={c[2] / W} y2={c[3] / H} stroke="#00e5ff" strokeOpacity={0.45} strokeWidth={hair} strokeDasharray={`${hair * 5} ${hair * 4}`} vectorEffect="non-scaling-stroke" /> : null; }))}
+                  {lines.vanishing.filter((v) => v.inside).map((v) => <g key={"vp" + v.id} stroke="#ff1744" strokeWidth={hair * 2.5} vectorEffect="non-scaling-stroke"><line x1={v.x / W - 0.015} y1={v.y / H} x2={v.x / W + 0.015} y2={v.y / H} /><line x1={v.x / W} y1={v.y / H - 0.015} x2={v.x / W} y2={v.y / H + 0.015} /><title>{`vanishing point (${v.x.toFixed(0)}, ${v.y.toFixed(0)}) · ${v.supporters} segments`}</title></g>)}
+                </g>
+              );
+            })()}
             {show.light && study.light.side !== "no clear side" && (() => { const left = study.light.side === "from the left"; const x0 = left ? 0.06 : 0.94, x1 = left ? 0.2 : 0.8; return <g stroke="#fff176" strokeWidth={0.008} fill="#fff176"><line x1={x0} y1={0.08} x2={x1} y2={0.08} /><polygon points={`${x1},0.08 ${x1 + (left ? -0.025 : 0.025)},0.065 ${x1 + (left ? -0.025 : 0.025)},0.095`} /></g>; })()}
           </svg>
         )}
@@ -104,6 +125,15 @@ export const ImageViewer: React.FC<{ file: File }> = ({ file }) => {
               ))}
             </div>
           </>
+        )}
+        <div style={{ fontWeight: 700, margin: "8px 0 2px" }}>Lines, chains, vanishing points</div>
+        <label style={{ fontSize: 11.5, cursor: "pointer", textDecoration: "underline" }}>attach a lines graph (graph-mcp lines extractor JSON)<input type="file" accept=".json" style={{ display: "none" }} onChange={(e) => attachLines(e.target.files?.[0])} /></label>
+        {lines && (
+          <div style={{ fontSize: 11.5 }}>
+            <div style={{ color: "var(--color-text-muted)" }}>{lines.segments.length} segments · {lines.chains.length} chains · {lines.vanishing.length} vanishing point(s)</div>
+            <div style={{ display: "flex", gap: 8 }}>{(Object.keys(showLines) as (keyof typeof showLines)[]).map((k) => <label key={k}><input type="checkbox" checked={showLines[k]} onChange={() => setShowLines({ ...showLines, [k]: !showLines[k] })} /> {k}</label>)}</div>
+            {lines.vanishing.map((v) => <div key={v.id}>VP {v.id}: ({v.x.toFixed(0)}, {v.y.toFixed(0)}){v.inside ? "" : " outside the picture"} · {v.supporters} segments</div>)}
+          </div>
         )}
         <div style={{ fontWeight: 700, margin: "8px 0 2px" }}>In the graph</div>
         {studies.length === 0 ? <div style={{ color: "var(--color-text-muted)", fontSize: 11.5 }}>No recorded study for this file name (run <code>art_study</code> / <code>visual_graph</code> on it). Numbers above come from the raw pixels.</div> :
