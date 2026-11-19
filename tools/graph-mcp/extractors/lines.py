@@ -60,24 +60,56 @@ def extract(path):
     # vanishing points: RANSAC over homogeneous line intersections
     lines = [np.cross([s[0], s[1], 1.0], [s[2], s[3], 1.0]) for s in segs]; lines = [l / (np.linalg.norm(l[:2]) or 1) for l in lines]
     mid = [((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) for s in segs]; remaining = set(range(len(segs))); rng = np.random.default_rng(7); vps = []
-    def supporters(p, pool):
+    minlen = 0.06 * min(h, w)
+    def supporters(p, pool, S=None, M=None):
+        S = segs if S is None else S; M = mid if M is None else M
         out = []
         for k in pool:
-            s = segs[k]; m = np.array(mid[k]); d = (p[:2] / p[2] - m) if abs(p[2]) > 1e-9 else p[:2]
+            s = S[k]; m = np.array(M[k]); d = (p[:2] / p[2] - m) if abs(p[2]) > 1e-9 else p[:2]
             a = math.degrees(math.atan2(d[1], d[0])) % 180; da = abs(a - ang(s)); da = min(da, 180 - da)
-            if da < 2.5 and math.hypot(s[2]-s[0], s[3]-s[1]) > 0.06 * min(h, w): out.append(k)
+            if da < 2.5 and math.hypot(s[2]-s[0], s[3]-s[1]) > minlen: out.append(k)
         return out
+    def ransac_best(S, L, M, pool, tries, rg, reject_parallel=False):
+        best = (0, None, [])
+        for _t in range(tries):
+            a, b = rg.choice(pool, 2, replace=False); p = np.cross(L[a], L[b])
+            if abs(p[2]) < 1e-9 * max(1.0, np.linalg.norm(p[:2])): continue            # at infinity = parallel in the image: handled by the Similar edges
+            ia = abs(ang(S[a]) - ang(S[b])); ia = min(ia, 180 - ia)
+            if ia < 4.0: continue
+            sup = supporters(p, pool, S, M)
+            if len(sup) <= best[0]: continue
+            # applied inside the NULLS (the real search below handles a parallel group after the fact and is unchanged): supporters sharing (almost) one angle are a parallel group, not a vanishing point (first found on the Blender floor grid;
+            # without it in the nulls their maximum was inflated to 86 by parallel groups and the real points were rejected)
+            ag = np.deg2rad([ang(S[k]) * 2 for k in sup]); spr = math.degrees(math.sqrt(max(0.0, -2 * math.log(max(1e-9, math.hypot(np.cos(ag).mean(), np.sin(ag).mean())))))) / 2
+            if reject_parallel and spr < 2.0: continue
+            best = (len(sup), p, sup)
+        return best
+    # NULL MODEL (found on real portraits: random edge fields still produce "vanishing points" with 6+ supporters): rotate every segment about its midpoint to a random angle (positions and
+    # lengths kept), run the SAME search, and require a real vanishing point to beat the best any random orientation field achieves. The null maximum is reported.
+    null_max = 0; null_shuffle_max = 0
+    if len(segs) >= 12:
+        rn = np.random.default_rng(11)
+        for _n in range(30):
+            S2 = []
+            for k, sg in enumerate(segs):
+                half = math.hypot(sg[2] - sg[0], sg[3] - sg[1]) / 2; th = rn.uniform(0, math.pi); m = mid[k]
+                S2.append((m[0] - half * math.cos(th), m[1] - half * math.sin(th), m[0] + half * math.cos(th), m[1] + half * math.sin(th)))
+            L2 = [np.cross([q[0], q[1], 1.0], [q[2], q[3], 1.0]) for q in S2]; L2 = [l / (np.linalg.norm(l[:2]) or 1) for l in L2]
+            null_max = max(null_max, ransac_best(S2, L2, mid, sorted(range(len(segs))), 200, rn, True)[0])
+        # SECOND null (convergence, not orientation): keep every segment's angle and length but SHUFFLE where it sits — the orientation histogram survives, any convergence geometry
+        # does not. (Found on the real Vermeer: the orientation-only null left 3 "vanishing points" in a picture without linear perspective.)
+        for _n in range(30):
+            perm = rn.permutation(len(segs)); S3 = []
+            for k, sg in enumerate(segs):
+                half = math.hypot(sg[2] - sg[0], sg[3] - sg[1]) / 2; th = math.radians(ang(sg)); m = mid[int(perm[k])]
+                S3.append((m[0] - half * math.cos(th), m[1] - half * math.sin(th), m[0] + half * math.cos(th), m[1] + half * math.sin(th)))
+            L3 = [np.cross([q[0], q[1], 1.0], [q[2], q[3], 1.0]) for q in S3]; L3 = [l / (np.linalg.norm(l[:2]) or 1) for l in L3]
+            M3 = [mid[int(perm[k])] for k in range(len(segs))]
+            null_shuffle_max = max(null_shuffle_max, ransac_best(S3, L3, M3, sorted(range(len(segs))), 200, rn, True)[0])
     for _ in range(8):
         pool = sorted(remaining)
         if len(pool) < 6: break
-        best = (0, None, [])
-        for _t in range(400):
-            a, b = rng.choice(pool, 2, replace=False); p = np.cross(lines[a], lines[b])
-            if abs(p[2]) < 1e-9 * max(1.0, np.linalg.norm(p[:2])): continue            # at infinity = parallel in the image: handled by the Similar edges
-            ia = abs(ang(segs[a]) - ang(segs[b])); ia = min(ia, 180 - ia)
-            if ia < 4.0: continue
-            sup = supporters(p, pool)
-            if len(sup) > best[0]: best = (len(sup), p, sup)
+        best = ransac_best(segs, lines, mid, pool, 400, rng)
         if best[0] < 6: break
         # lines that are parallel IN THE IMAGE meet at infinity: a candidate whose supporters share (almost) one angle is a parallel group, not a vanishing point (found on the Blender test: the
         # horizontal floor lines produced a bogus finite point 2000 px away with 88 supporters)
@@ -88,6 +120,6 @@ def extract(path):
         vps.append((sol, best[2])); remaining -= set(best[2])
         if len(vps) >= 4: break
     for i, (p, sup) in enumerate(vps):
-        n = g.node("VanishingPoint", f"vanishing point {i + 1}", f"at ({p[0] / sc:.0f}, {p[1] / sc:.0f}) px, supported by {len(sup)} segments", x=float(p[0] / sc), y=float(p[1] / sc), supporters=len(sup), inside_image=bool(0 <= p[0] < w and 0 <= p[1] < h)); g.edge(root, n, "Contains")
+        n = g.node("VanishingPoint", f"vanishing point {i + 1}", f"at ({p[0] / sc:.0f}, {p[1] / sc:.0f}) px, supported by {len(sup)} segments", x=float(p[0] / sc), y=float(p[1] / sc), supporters=len(sup), inside_image=bool(0 <= p[0] < w and 0 <= p[1] < h), beats_orientation_null=bool(len(sup) > null_max), beats_shuffle_null=bool(len(sup) > null_shuffle_max)); g.edge(root, n, "Contains")
         for k in sup: g.edge(ids[k], n, "ConnectedTo", kind="converges")
-    return g.out([f"Image lines {os.path.basename(path)}: {len(segs)} segments ({total} found), {nchain} collinear chains, {len(par[:600])} parallel pairs, {len(vps)} vanishing points."], parallel_pairs_total=len(par), segments_found=total, hough="project choices in the module header", entry_points=[root])
+    return g.out([f"Image lines {os.path.basename(path)}: {len(segs)} segments ({total} found), {nchain} collinear chains, {len(par[:600])} parallel pairs, {len(vps)} vanishing points (null maxima: {null_max} supporters for random orientations, {null_shuffle_max} for position-shuffled segments — each vanishing point is annotated with whether it beats them; none is dropped)."], parallel_pairs_total=len(par), vp_null_max_orientation=null_max, vp_null_max_shuffle=null_shuffle_max, segments_found=total, hough="project choices in the module header", entry_points=[root])

@@ -270,6 +270,19 @@ class T(unittest.TestCase):
         self.assertFalse(any(x > 2500 for x, y in vps), "lines parallel in the image are a parallel group, not a finite vanishing point")
         self.assertGreater(etypes(r)["SimilarTo"], 0)
 
+    @unittest.skipUnless(SCRATCH and os.path.exists(f"{SCRATCH}/persp/scene.png.truth.json"), "Blender perspective render not available")
+    def test_vanishing_points_carry_null_annotations_and_none_is_dropped(self):
+        import lines
+        r = lines.extract(f"{SCRATCH}/persp/scene.png"); valid(r)
+        vps = [n for n in r["nodes"] if n["node_type"] == "VanishingPoint"]
+        self.assertEqual(len(vps), 3, "the three true points are all still reported (nothing dropped by the null test)")
+        for n in vps:
+            self.assertIsInstance(n["properties"]["beats_orientation_null"], bool)
+            self.assertIsInstance(n["properties"]["beats_shuffle_null"], bool)
+        self.assertIn("vp_null_max_orientation", r["analysis"]); self.assertIn("vp_null_max_shuffle", r["analysis"])
+        # RECORDED NEGATIVE FINDING (real portraits, 2026-11-19): neither null separates true perspective from none — the scene's real points (28/10/8 supporters) mostly do NOT beat the
+        # shuffle null (60) while the real Vermeer, which has no linear perspective, has a 29-supporter point that beats both. Support counting + a null is not a perspective test.
+
     def test_hue_zones_three_colour_blocks(self):
         import hue, cv2, numpy as np
         a = np.zeros((96, 96, 3), np.uint8); a[:, :32] = (0, 0, 255); a[:, 32:64] = (0, 255, 0); a[:, 64:] = (255, 0, 0)      # BGR: red | green | blue
