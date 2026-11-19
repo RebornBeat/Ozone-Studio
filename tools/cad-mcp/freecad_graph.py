@@ -2,7 +2,7 @@
 .FCStd: the document's own DEPENDENCY graph. Nodes: Document > Body > Sketch / Feature (Pad, Pocket, ...) with their parameters, Sketch > Geometry elements and Constraint nodes (type, value),
 Solid result (volume, area, faces, validity). Edges: Contains (document -> body -> features; sketch -> geometry), ParametricDrivesFeature (a sketch / feature that a later feature uses as its Profile or Base),
 DependsOn (every OutList link), Constrains (constraint -> the geometry elements it fixes), FeatureCreatesBody (last feature -> body result). Sketch constraint state is a property: fully_constrained, dof-bearing.
-.step / .stp / .iges / .brep: the B-REP face adjacency graph — Solid > Face (surface type, area), AdjacentFace edges between faces that share an edge (capped at 3000 faces)."""
+.step / .stp / .iges / .brep: the B-REP face adjacency graph — Solid > Face (surface type, area), AdjacentFace edges between faces that share an edge (capped at 20000 faces)."""
 import json, os, math
 import FreeCAD
 
@@ -55,7 +55,7 @@ def graph_brep(path):
     s = Part.read(path); nodes, edges = [], []
     def node(t, name, content="", **p): nodes.append({"node_id": len(nodes) + 1, "node_type": t, "name": name, "content": content, "properties": p}); return len(nodes)
     root = node("Shape", os.path.basename(path), f"{len(s.Solids)} solids, {len(s.Faces)} faces", solids=len(s.Solids), faces=len(s.Faces), edges=len(s.Edges))
-    faces = s.Faces[:3000]; fid = []; emap = {}
+    faces = s.Faces[:20000]; fid = []; emap = {}
     for i, f in enumerate(faces):
         n = node("Face", f"face {i + 1}", type(f.Surface).__name__, surface=type(f.Surface).__name__, area=round(f.Area, 6)); fid.append(n); edges.append({"edge_id": len(edges) + 1, "from_node": root, "to_node": n, "edge_type": "Contains", "weight": 1.0, "properties": {}})
         for e in f.Edges: emap.setdefault(e.hashCode(), []).append(i)
@@ -65,7 +65,7 @@ def graph_brep(path):
             for b in range(a + 1, len(lst)):
                 k = (lst[a], lst[b])
                 if lst[a] != lst[b] and k not in seen: seen.add(k); edges.append({"edge_id": len(edges) + 1, "from_node": fid[lst[a]], "to_node": fid[lst[b]], "edge_type": "AdjacentFace", "weight": 1.0, "properties": {}})
-    return {"nodes": nodes, "edges": edges, "summary": [f"B-rep {os.path.basename(path)}: {len(faces)} faces with {len(seen)} adjacencies."], "analysis": {"entry_points": [1], "faces_capped": len(s.Faces) > 3000}}
+    return {"nodes": nodes, "edges": edges, "summary": [f"B-rep {os.path.basename(path)}: {len(faces)} faces with {len(seen)} adjacencies."], "analysis": {"entry_points": [1], "faces_capped": len(s.Faces) > 20000}}
 
 def selftest():
     import Part, Sketcher
