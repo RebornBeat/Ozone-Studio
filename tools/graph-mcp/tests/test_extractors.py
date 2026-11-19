@@ -350,5 +350,47 @@ class T(unittest.TestCase):
         nb = {name[e["to_node"]] if name[e["from_node"]] == "Germany" else name[e["from_node"]] for e in r["edges"] if e["edge_type"] == "Borders" and "Germany" in (name[e["from_node"]], name[e["to_node"]])}
         self.assertEqual(nb, {"Austria", "Belgium", "Czechia", "Denmark", "France", "Luxembourg", "Netherlands", "Poland", "Switzerland"})
 
+
+BIO = os.path.expanduser("~/ozone-data/real/bio")
+
+class BiologyGraphs(unittest.TestCase):
+    def test_phylogeny_graph_tiny_tree_known_answer(self):
+        import phylo_graph
+        p = tempfile.mktemp(suffix=".nwk"); open(p, "w").write("((Homo_a,Homo_b)H,(Pan_a,(Pan_b,Gorilla_c)X)Y)R;")
+        r = phylo_graph.extract(p); os.unlink(p); valid(r)
+        types = Counter(n["node_type"] for n in r["nodes"])
+        self.assertEqual((types["Tip"], types["Genus"], types["Tree"]), (5, 2, 1))
+        gen = {n["name"]: n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"}
+        self.assertEqual(gen, {"Homo": True, "Pan": False})          # Pan_a and Pan_b are separated by Gorilla_c under their MRCA
+        self.assertEqual(etypes(r)["RelatesTo"], 2)
+
+    @unittest.skipUnless(os.path.exists(f"{BIO}/otl_primates.nwk"), "real OTL Primates tree not downloaded")
+    def test_phylogeny_graph_real_tree_equals_the_study(self):
+        import phylo_graph; from studies import phylo
+        r = phylo_graph.extract(f"{BIO}/otl_primates.nwk"); valid(r); st = phylo.study(f"{BIO}/otl_primates.nwk")
+        types = Counter(n["node_type"] for n in r["nodes"])
+        self.assertEqual(types["Tip"], st["tips"]); self.assertEqual(types["Clade"] + types["Tree"], st["internal_nodes"])
+        gm = [n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"]
+        self.assertEqual((sum(gm), len(gm) - sum(gm)), (st["genus_monophyly"]["monophyletic"], st["genus_monophyly"]["not_monophyletic"]))
+
+    @unittest.skipUnless(os.path.exists(f"{BIO}/geo_GSE1297_series_matrix.txt"), "real GEO series not downloaded")
+    def test_expression_graph_real_series(self):
+        import expr_graph
+        r = expr_graph.extract(f"{BIO}/geo_GSE1297_series_matrix.txt"); valid(r)
+        types = Counter(n["node_type"] for n in r["nodes"]); et = etypes(r)
+        self.assertEqual((types["Sample"], types["Group"], types["PrincipalComponent"]), (31, 4, 5))
+        self.assertEqual(et["PartOf"], 31)                                              # every sample belongs to exactly one group
+        self.assertEqual(sum(1 for n in r["nodes"] if n["node_type"] == "Sample" and n["properties"]["outlier"]), 4)
+        self.assertGreater(et["CorrelatesWith"], 0)
+
+    @unittest.skipUnless(os.path.exists(f"{BIO}/alon_yeastinter_st.txt"), "real yeast network not downloaded")
+    def test_regulatory_graph_real_yeast_has_the_published_ffl_count(self):
+        import grn_graph
+        r = grn_graph.extract(f"{BIO}/alon_yeastinter_st.txt"); valid(r)
+        motifs = [n for n in r["nodes"] if n["node_type"] == "Motif"]
+        self.assertEqual(len(motifs), 70)                                                # Milo et al. 2002 Table 1: FFL N_real = 70
+        self.assertEqual(etypes(r)["Regulates"], 1079); self.assertEqual(etypes(r)["PartOf"], 70 * 3)
+        self.assertEqual(sum(1 for n in r["nodes"] if n["node_type"] == "Gene" and n["properties"]["hub"]), 5)
+
 if __name__ == "__main__":
     unittest.main()

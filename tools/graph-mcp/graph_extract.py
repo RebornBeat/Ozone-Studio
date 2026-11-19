@@ -10,6 +10,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "extractors"))
 EXTRACTORS = {
     "mesh": ("mesh", [".obj", ".stl", ".glb", ".gltf", ".ply"]), "pcb": ("pcb", [".kicad_pcb"]), "dna": ("dna", [".fa", ".fasta", ".fna", ".txt"]), "protein": ("protein", [".fa", ".fasta", ".faa"]),
+    "phylogeny": ("phylo_graph", [".nwk", ".newick", ".tre", ".tree"]), "expression": ("expr_graph", [".txt"]), "regulatory": ("grn_graph", [".txt", ".tsv", ".csv"]),
     "chemistry": ("chem", [".xyz"]), "kinematics": ("kin", [".urdf"]), "network": ("net", [".csv", ".json", ".txt", ".gml"]), "geospatial": ("geo", [".geojson", ".json", ".gpx"]),
     "signal": ("sigseries", [".csv", ".npz", ".npy"]), "grid": ("grid", [".csv", ".npy", ".mat"]), "lines": ("lines", [".png", ".jpg", ".jpeg"]), "hue": ("hue", [".png", ".jpg", ".jpeg"]), "text": ("text", [".txt", ".md"]), "code": ("codegraph", [".py", ".rs", ".js", ".mjs", ".ts"]), "math": ("mathdoc", [".math", ".txt"]), "audio": ("audio", [".wav", ".mp3", ".flac", ".ogg", ".m4a"]), "video": ("video", [".mp4", ".mkv", ".webm", ".mov", ".avi"]),
 }
