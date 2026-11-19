@@ -13,5 +13,13 @@
    ".tree"
   ],
   "graph": "structured"
+ },
+ "expr": {
+  "ext": [
+   ".txt",
+   ".tsv",
+   ".csv"
+  ],
+  "graph": "structured"
  }
 }
