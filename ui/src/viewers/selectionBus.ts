@@ -9,7 +9,10 @@ import { useSyncExternalStore } from "react";
 export interface ViewerSelection {
   source: string;
   kind: string;
+  /** numeric ids (vertex / polygon / node ids) */
   ids: number[];
+  /** string keys: component references ("U1"), net names ("GND"), part names — the cross-modality handle between a schematic, a board and the graph */
+  keys?: string[];
   label?: string;
 }
 let current: ViewerSelection | null = null;

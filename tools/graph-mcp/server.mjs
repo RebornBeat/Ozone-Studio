@@ -22,6 +22,7 @@ const MODS = {
   mesh: { ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], graph: "3d" }, pcb: { ext: [".kicad_pcb"], graph: "structured" }, dna: { ext: [".fa", ".fasta", ".fna"], graph: "structured" }, protein: { ext: [".faa", ".fasta"], graph: "structured" },
   chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" }, network: { ext: [".csv", ".json", ".gml"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },
   signal: { ext: [".npz", ".npy", ".csv"], graph: "structured" }, grid: { ext: [".npy", ".csv", ".mat"], graph: "image" }, audio: { ext: [".wav", ".mp3", ".flac", ".ogg", ".m4a"], graph: "audio" }, video: { ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], graph: "video" },
+  lines: { ext: [".png", ".jpg", ".jpeg"], graph: "image" }, hue: { ext: [".png", ".jpg", ".jpeg"], graph: "image" },
   text: { ext: [".txt", ".md"], graph: "text" }, code: { ext: [".py", ".rs", ".js", ".mjs", ".ts"], graph: "code" }, math: { ext: [".math", ".txt"], graph: "structured" },
 };
 const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted extensions + the study modality they record under

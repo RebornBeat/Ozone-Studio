@@ -11,11 +11,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordStudy, summaries } from "../shared/study_record.mjs";
+import { recordGraph } from "../shared/graph_record.mjs";
 import { execFile } from "node:child_process";
 
 const PORT = Number(process.env.OZONE_CAD_PORT ?? 3286);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TOOLS = ["cad_status", "cad_study", "mesh_study"];
+const TOOLS = ["cad_status", "cad_study", "mesh_study", "cad_graph"];
 const MESH_EXT = [".obj", ".stl", ".ply", ".gltf", ".glb"];
 const THREED = process.env.OZONE_THREED_PIPELINE ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "3D");
 const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep"];
@@ -24,9 +25,9 @@ function freecad() {
   const dir = path.join(os.homedir(), "Apps");
   try { return fs.readdirSync(dir).filter((n) => /^FreeCAD.*\.AppImage$/i.test(n)).map((n) => path.join(dir, n)).sort().pop() ?? null; } catch { return null; }
 }
-function runFreecad(app, env) {
+function runFreecad(app, env, script = "freecad_study.py") {
   return new Promise((resolve) => {
-    const child = spawn(app, ["--console", path.join(HERE, "freecad_study.py")], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "ignore"] });
+    const child = spawn(app, ["--console", path.join(HERE, script)], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "ignore"] });
     const t = setTimeout(() => child.kill("SIGKILL"), 600000);
     child.on("close", () => { clearTimeout(t); resolve(); });
     child.on("error", () => { clearTimeout(t); resolve(); });
@@ -47,6 +48,22 @@ async function handle(tool, input) {
     const ids = [];
     if (input.record !== false) for (const m of studies) ids.push((await recordStudy({ modality: "3d", kind: "mesh_study", subject: `${path.basename(abs)} / ${m.name}`, summary: summaries.mesh(m), metrics: m })).id);
     return { success: true, output: { studies }, recorded_container_ids: ids };
+  }
+  if (tool === "cad_graph") {
+    // CAD GRAPH (freecad_graph.py): the document's dependency graph (sketch -> feature -> body, constraints, geometry) for .FCStd, the B-rep face adjacency graph for STEP / IGES / BREP
+    if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };
+    const abs = path.resolve(String(input.path ?? ""));
+    if (!EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing CAD file (${EXT.join(" ")})`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ozone-cadg-"));
+    try {
+      const dst = path.join(dir, path.basename(abs)); fs.copyFileSync(abs, dst); const out = path.join(dir, "out.json");
+      await runFreecad(app, { OZONE_CAD_FILE: dst, OZONE_CAD_OUT: out, HOME: process.env.HOME }, "freecad_graph.py");
+      if (!fs.existsSync(out)) return { success: false, error: "FreeCAD produced no graph (timed out or crashed)" };
+      const r = JSON.parse(fs.readFileSync(out, "utf8")); if (!r.success) return r;
+      const g = r.output; const res = { nodes: g.nodes.length, edges: g.edges.length, summary: g.summary };
+      if (input.record !== false) { const rec = await recordGraph({ modality: "cad", kind: "cad_graph", subject: path.basename(abs), nodes: g.nodes, edges: g.edges, summary: g.summary, analysis: g.analysis, entry_points: g.analysis?.entry_points }); res.recorded_container_id = rec.id; res.graph_file = rec.file ?? null; if (!rec.id) res.record_note = rec.reason; }
+      return { success: true, output: res };
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   if (tool !== "cad_study") return { success: false, error: `unknown cad tool '${tool}' (${TOOLS.join(", ")})` };
   if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };

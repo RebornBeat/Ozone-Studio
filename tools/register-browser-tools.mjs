@@ -102,6 +102,7 @@ const FAMILIES = {
   cad: { port: Number(process.env.OZONE_CAD_PORT ?? 3286), version: "0.1.0", tools: {
     cad_status: "FreeCAD (open source) availability",
     mesh_study: "3D modality StudyMesh on an .obj/.stl/.ply/.gltf/.glb: face-type shares, poles, edge uniformity, element quality, symmetry, proportions, watertightness",
+    cad_graph: "CAD GRAPH from .FCStd (the document dependency graph: sketch -> feature -> body, constraints, geometry) or STEP / IGES / BREP (B-rep face adjacency), recorded so the host fans it out",
     cad_study: "CAD guide checks from a .FCStd/.step/.iges/.brep: sketch constraint state (fully constrained?), solid volume/area/faces by surface type/validity/bbox (read-only, slow startup)",
   } },
   affinity: { port: Number(process.env.OZONE_AFFINITY_PORT ?? 3287), version: "0.1.0", tools: {

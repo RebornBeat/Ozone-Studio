@@ -256,6 +256,38 @@ class T(unittest.TestCase):
         self.assertIn(("checks_f", "f"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Tests"], "a Rust #[test] function is a test")
         self.assertIn(("caller", "g"), [(name[e["from_node"]], name[e["to_node"]]) for e in r["edges"] if e["edge_type"] == "Calls"])
 
+
+    @unittest.skipUnless(SCRATCH and os.path.exists(f"{SCRATCH}/persp/scene.png.truth.json"), "Blender perspective render not available")
+    def test_vanishing_points_match_the_blender_camera_geometry(self):
+        import lines
+        truth = json.load(open(f"{SCRATCH}/persp/scene.png.truth.json"))
+        r = lines.extract(f"{SCRATCH}/persp/scene.png"); valid(r)
+        vps = [(n["properties"]["x"], n["properties"]["y"]) for n in r["nodes"] if n["node_type"] == "VanishingPoint"]
+        near = lambda t, tol: any(math.hypot(x - t[0], y - t[1]) <= tol for x, y in vps)
+        self.assertTrue(near(truth["depth_lines_along_world_Y"], 15), (vps, truth))      # the floor lines meeting at the principal point (480, 270)
+        self.assertTrue(near(truth["cube_edges_dir2"], 20), (vps, truth))                # the cube's second horizontal direction, just left of the image
+        self.assertTrue(near(truth["cube_edges_dir1"], 300), "the far third point (2097 px right) within the noise expected that far out: " + str(vps))
+        self.assertFalse(any(x > 2500 for x, y in vps), "lines parallel in the image are a parallel group, not a finite vanishing point")
+        self.assertGreater(etypes(r)["SimilarTo"], 0)
+
+    def test_hue_zones_three_colour_blocks(self):
+        import hue, cv2, numpy as np
+        a = np.zeros((96, 96, 3), np.uint8); a[:, :32] = (0, 0, 255); a[:, 32:64] = (0, 255, 0); a[:, 64:] = (255, 0, 0)      # BGR: red | green | blue
+        p = tempfile.mktemp(suffix=".png"); cv2.imwrite(p, a)
+        r = hue.extract(p); valid(r)
+        z = sorted(n["properties"]["hue_class"] for n in r["nodes"] if n["node_type"] == "HueZone")
+        self.assertEqual(z, ["blue", "green", "red"]); self.assertEqual(etypes(r)["AdjacentTo"], 2)
+        self.assertEqual(len(r["analysis"]["tile_classes"]), 32 * 32)
+
+    @unittest.skipUnless(SCRATCH and os.path.exists(f"{SCRATCH}/art/left_warm.png"), "Blender warm/cool render not available")
+    def test_hue_zones_of_the_warm_light_cool_shadow_render(self):
+        import hue
+        r = hue.extract(f"{SCRATCH}/art/left_warm.png"); valid(r)
+        classes = {n["properties"]["hue_class"] for n in r["nodes"] if n["node_type"] == "HueZone" and n["properties"]["scale"] == "major"}
+        # the cool blue ambient shadow is a major hue zone; the weakly tinted warm light on grey surfaces is below the saturation floor (0.15) and reads as NEUTRAL (an earlier
+        # expectation of an orange zone was wrong — found by reading the real render's zones)
+        self.assertTrue({"blue", "neutral"} <= classes, classes)
+
     # ---- real datasets assembled by the real-data fork (~/ozone-data/real, manifest.tsv): independent ground truth ----
     RD = os.path.expanduser("~/ozone-data/real")
 

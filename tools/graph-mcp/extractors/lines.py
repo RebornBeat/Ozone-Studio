@@ -1,0 +1,93 @@
+"""Image LINES graph (opencv): straight line segments traversed as chunks -> Segment nodes (endpoints, length, angle), COLLINEAR CHAINS, PARALLEL relationships and VANISHING POINTS.
+Method: Canny edges, probabilistic Hough segments (project choices: min length 5 % of the shorter side, gap 1.5 %, up to 400 longest kept), then
+ * Chain: segments whose angles differ by < 4 degrees and whose endpoints are within 2 % of the image diagonal (and lie on the same line) are grouped (Contains; segment Follows segment along the chain);
+ * parallel in the IMAGE: angle difference < 2 degrees -> SimilarTo{kind: parallel, angle_diff} (strongest 600 pairs kept; the rest counted in `analysis`);
+ * VANISHING POINTS: RANSAC over homogeneous line intersections — a candidate is the intersection of two segment lines; a segment supports it when the angle between the segment and the direction to the
+   candidate is < 2.5 degrees; the best supported candidate is accepted when >= 6 segments agree and removed with its supporters, repeated up to 4 times. Vanishing points may lie OUTSIDE the image
+   (and at infinity for lines parallel in the image — those are Similar edges, not points). Edges: ConnectedTo{vanishing point} from each supporting segment.
+Sources: perspective in the drawing guides (1-/2-point perspective, vanishing points on the horizon line). Truth test: Blender render of a yawed cube above a floor grid, vanishing points computed from the camera geometry."""
+import math, os
+import numpy as np
+from graph_extract import G
+import cv2
+
+def extract(path):
+    img = cv2.imread(path)
+    if img is None: raise ValueError("cannot read image")
+    h0, w0 = img.shape[:2]; sc = min(1.0, 900.0 / max(h0, w0)); img = cv2.resize(img, None, fx=sc, fy=sc) if sc < 1 else img
+    h, w = img.shape[:2]; gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+    ed = cv2.Canny(gray, 50, 150)
+    minlen = int(0.05 * min(h, w)); gap = max(2, int(0.015 * min(h, w)))
+    raw = cv2.HoughLinesP(ed, 1, np.pi / 360, threshold=max(30, minlen), minLineLength=minlen, maxLineGap=gap)
+    segs = [] if raw is None else [tuple(map(float, r)) for r in np.asarray(raw).reshape(-1, 4)]      # OpenCV 5 returns (N,4), 4.x returned (N,1,4)
+    segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1])); total = len(segs); segs = segs[:400]
+    ang = lambda s: math.degrees(math.atan2(s[3] - s[1], s[2] - s[0])) % 180
+    g = G(); root = g.node("Image", os.path.basename(path), f"{w0}x{h0}, {len(segs)} line segments", width=w0, height=h0, scale=sc)
+    ids = []
+    for i, s in enumerate(segs):
+        ids.append(g.node("Segment", f"segment {i + 1}", f"length {math.hypot(s[2]-s[0], s[3]-s[1]) / sc:.0f} px at {ang(s):.0f} deg", x1=s[0] / sc, y1=s[1] / sc, x2=s[2] / sc, y2=s[3] / sc, length=math.hypot(s[2]-s[0], s[3]-s[1]) / sc, angle_deg=round(ang(s), 2)))
+        g.edge(root, ids[-1], "Contains")
+    # parallel in the image
+    par = []
+    for i in range(len(segs)):
+        for j in range(i + 1, len(segs)):
+            d = abs(ang(segs[i]) - ang(segs[j])); d = min(d, 180 - d)
+            if d < 2.0: par.append((math.hypot(segs[i][2]-segs[i][0], segs[i][3]-segs[i][1]) + math.hypot(segs[j][2]-segs[j][0], segs[j][3]-segs[j][1]), i, j, d))
+    par.sort(reverse=True)
+    for _, i, j, d in par[:600]: g.edge(ids[i], ids[j], "SimilarTo", kind="parallel", angle_diff=round(d, 3))
+    # chains of collinear touching segments
+    diag = math.hypot(w, h); parent = list(range(len(segs)))
+    def find(x):
+        while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for i in range(len(segs)):
+        for j in range(i + 1, len(segs)):
+            d = abs(ang(segs[i]) - ang(segs[j])); d = min(d, 180 - d)
+            if d < 4.0:
+                pts_i = [(segs[i][0], segs[i][1]), (segs[i][2], segs[i][3])]; pts_j = [(segs[j][0], segs[j][1]), (segs[j][2], segs[j][3])]
+                if min(math.dist(a, b) for a in pts_i for b in pts_j) < 0.02 * diag:
+                    # same LINE: distance of j's endpoints to line i
+                    x1, y1, x2, y2 = segs[i]; L = math.hypot(x2 - x1, y2 - y1) or 1
+                    off = max(abs((x2 - x1) * (y1 - p[1]) - (x1 - p[0]) * (y2 - y1)) / L for p in pts_j)
+                    if off < 0.01 * diag: parent[find(i)] = find(j)
+    groups = {}
+    for i in range(len(segs)): groups.setdefault(find(i), []).append(i)
+    nchain = 0
+    for mem in groups.values():
+        if len(mem) > 1:
+            c = g.node("Chain", f"chain {nchain + 1}", f"{len(mem)} collinear segments", segments=len(mem)); nchain += 1; g.edge(root, c, "Contains")
+            for k in mem: g.edge(c, ids[k], "Contains")
+    # vanishing points: RANSAC over homogeneous line intersections
+    lines = [np.cross([s[0], s[1], 1.0], [s[2], s[3], 1.0]) for s in segs]; lines = [l / (np.linalg.norm(l[:2]) or 1) for l in lines]
+    mid = [((s[0] + s[2]) / 2, (s[1] + s[3]) / 2) for s in segs]; remaining = set(range(len(segs))); rng = np.random.default_rng(7); vps = []
+    def supporters(p, pool):
+        out = []
+        for k in pool:
+            s = segs[k]; m = np.array(mid[k]); d = (p[:2] / p[2] - m) if abs(p[2]) > 1e-9 else p[:2]
+            a = math.degrees(math.atan2(d[1], d[0])) % 180; da = abs(a - ang(s)); da = min(da, 180 - da)
+            if da < 2.5 and math.hypot(s[2]-s[0], s[3]-s[1]) > 0.06 * min(h, w): out.append(k)
+        return out
+    for _ in range(8):
+        pool = sorted(remaining)
+        if len(pool) < 6: break
+        best = (0, None, [])
+        for _t in range(400):
+            a, b = rng.choice(pool, 2, replace=False); p = np.cross(lines[a], lines[b])
+            if abs(p[2]) < 1e-9 * max(1.0, np.linalg.norm(p[:2])): continue            # at infinity = parallel in the image: handled by the Similar edges
+            ia = abs(ang(segs[a]) - ang(segs[b])); ia = min(ia, 180 - ia)
+            if ia < 4.0: continue
+            sup = supporters(p, pool)
+            if len(sup) > best[0]: best = (len(sup), p, sup)
+        if best[0] < 6: break
+        # lines that are parallel IN THE IMAGE meet at infinity: a candidate whose supporters share (almost) one angle is a parallel group, not a vanishing point (found on the Blender test: the
+        # horizontal floor lines produced a bogus finite point 2000 px away with 88 supporters)
+        angs = np.deg2rad([ang(segs[k]) * 2 for k in best[2]]); spread = math.degrees(math.sqrt(max(0.0, -2 * math.log(max(1e-9, math.hypot(np.cos(angs).mean(), np.sin(angs).mean())))))) / 2
+        if spread < 2.0: remaining -= set(best[2]); continue
+        # refine: least-squares intersection of the supporting lines
+        A = np.array([lines[k][:2] for k in best[2]]); b_ = -np.array([lines[k][2] for k in best[2]]); sol = np.linalg.lstsq(A, b_, rcond=None)[0]
+        vps.append((sol, best[2])); remaining -= set(best[2])
+        if len(vps) >= 4: break
+    for i, (p, sup) in enumerate(vps):
+        n = g.node("VanishingPoint", f"vanishing point {i + 1}", f"at ({p[0] / sc:.0f}, {p[1] / sc:.0f}) px, supported by {len(sup)} segments", x=float(p[0] / sc), y=float(p[1] / sc), supporters=len(sup), inside_image=bool(0 <= p[0] < w and 0 <= p[1] < h)); g.edge(root, n, "Contains")
+        for k in sup: g.edge(ids[k], n, "ConnectedTo", kind="converges")
+    return g.out([f"Image lines {os.path.basename(path)}: {len(segs)} segments ({total} found), {nchain} collinear chains, {len(par[:600])} parallel pairs, {len(vps)} vanishing points."], parallel_pairs_total=len(par), segments_found=total, hough="project choices in the module header", entry_points=[root])
