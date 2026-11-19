@@ -110,6 +110,8 @@ const server = createServer((req, res) => {
       // (sec_net_connections, sec_firewall_status, ...). Accept them as the
       // same read-only tool instead of answering "unknown tool".
       if (tool.startsWith("sec_")) tool = tool.slice(4);
+      // `security-mcp` is also the PROVIDER IDENTITY row in the registry (it was a dead stdio stub made by tool creation); calling the provider by name returns its posture.
+      if (tool === "security-mcp") tool = "security_status";
       input = body?.input ?? {};
     } catch {
       reply(res, 400, { success: false, error: "invalid JSON body" });

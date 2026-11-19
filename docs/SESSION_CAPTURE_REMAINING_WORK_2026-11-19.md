@@ -41,7 +41,8 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 | Cinema measures | shot size, 180° rule, keying quality | open |
 | Video cut ground truth | only 5 of PySceneDetect's 11 cuts agree; no ground truth to adjudicate | open |
 | Reviewer description | short description for binary payloads from the image's own graph (zones/objects/text) | idea recorded, not built |
-| Review caching | review-verdict caching; old security-mcp stdio stub in the registry | open |
+| Review caching | review-verdict caching | open (each runner call = 2 reviews; the binary marker already makes each review small) |
+| Registry stubs | `security-mcp` stdio stub | DONE 2026-11-19: upgraded (not deleted — provider identity is derived from registry rows) to a real http row on :3240 with an alias to security_status; registry backed up. STILL OPEN: `container-runtime-inspection` (stdio, created-0.1, no server behind it — decide: implement or remove) |
 | Roblox: operator test | plug in, run the fixed build with probes on Wayland, sign in, hold ~3 s; confirm "dialog frame cap: ON"; report | waiting on operator |
 | Roblox: permissions | apply + measure the reversible overrides only after sign-in works | prepared, not applied |
 | Roblox: Studio path | Vinegar first run, Studio sign-in, real engine-bridge round trip | not started |

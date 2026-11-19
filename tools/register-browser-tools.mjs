@@ -136,6 +136,7 @@ const FAMILIES = {
     listening_ports: "listening sockets only (ss -tulnp), read-only",
     firewall_status: "nft/iptables firewall state, or an honest permission-denied report; never changes rules",
     process_top: "top processes by cpu|mem, live snapshot",
+    "security-mcp": "provider identity row for the security tool server (alias of security_status): the registry used to hold this name as a dead stdio stub",
   } },
 };
 const argv = process.argv.slice(2);
