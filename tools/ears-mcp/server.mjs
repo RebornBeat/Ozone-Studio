@@ -38,7 +38,8 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study"];
+const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
 const MAX_BYTES = Number(process.env.OZONE_EARS_MAX_BYTES ?? 200 * 1024 * 1024);
@@ -159,6 +160,25 @@ async function handle(tool, input) {
       return identify(checkAudioPath(input.path), { hop_s: input.hop_s, top_k: input.top_k });
     case "ears_listen":
       return listen(input.seconds, "push");
+    case "speech_study": {
+      // the Voice Box evaluation ruler (docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md S5): F0, formants (LPC), spectral tilt, pauses, syllable rate; the SAME measurement for our engine, the Piper reference and real recordings
+      const file = checkAudioPath(input.path);
+      const r = await run(PY, [SPEECH_SCRIPT, file], { timeout: 180000 });
+      const line = String(r.stdout ?? "").split("\n").reverse().find((l) => l.trim().startsWith("{"));
+      if (!line) return { success: false, error: `speech_study produced no result: ${String(r.error ?? "").slice(0, 200)}` };
+      const o = JSON.parse(line);
+      let rec = null;
+      if (input.record !== false) {
+        const f = o.f0 ?? {}, fm = o.formants_hz ?? {};
+        rec = await recordStudy({ modality: "audio", kind: "speech_study", subject: path.basename(file), metrics: o, summary: [
+          `Speech study: ${o.seconds} s, level ${o.level_dbfs} dBFS; voiced ${Math.round((f.voiced_fraction ?? 0) * 100)}% of frames.`,
+          `Pitch: median ${f.median_hz ?? "n/a"} Hz, p10-p90 range ${f.range_semitones_p10_p90 ?? "n/a"} semitones, frame-to-frame change ${f.frame_to_frame_relative_change_median ?? "n/a"}.`,
+          `Formants (median): F1 ${fm.F1?.median ?? "n/a"} Hz, F2 ${fm.F2?.median ?? "n/a"} Hz, F3 ${fm.F3?.median ?? "n/a"} Hz; spectral tilt ${o.spectral_tilt_db_per_octave_median ?? "n/a"} dB/octave.`,
+          `Pauses: ${o.pauses?.count ?? "n/a"} (${Math.round((o.pauses?.share_of_time ?? 0) * 100)}% of time); about ${o.syllable_rate_per_s_estimate ?? "n/a"} syllables/s.`,
+        ] });
+      }
+      return { success: true, output: o, recorded_container_id: rec?.id ?? null };
+    }
     case "music_study": {
       // what music-theory / mixing guides teach a person to listen for, measured from the samples (tools/ears-mcp/music_study.py — sources and what is NOT computed are in its header)
       const file = checkAudioPath(input.path);
