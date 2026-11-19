@@ -35,6 +35,7 @@
 
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
+import { handle as containerHandle } from "./container_inspect.mjs";
 
 const PORT = Number(process.env.OZONE_SECURITY_PORT ?? 3240);
 
@@ -106,12 +107,22 @@ const server = createServer((req, res) => {
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       tool = String(body?.tool ?? "");
+      input = body?.input ?? {};
       // The host registry also lists `sec_`-prefixed aliases of these tools
       // (sec_net_connections, sec_firewall_status, ...). Accept them as the
       // same read-only tool instead of answering "unknown tool".
       if (tool.startsWith("sec_")) tool = tool.slice(4);
       // `security-mcp` is also the PROVIDER IDENTITY row in the registry (it was a dead stdio stub made by tool creation); calling the provider by name returns its posture.
       if (tool === "security-mcp") tool = "security_status";
+      // `container-runtime-inspection` is the provider-identity row of the (once dead) stub; the real tools are container_* (tools/security-mcp/container_inspect.mjs)
+      if (tool === "container-runtime-inspection") tool = "container_runtimes";
+      if (tool.startsWith("container_")) {
+        try {
+          const cr = await containerHandle(tool, input);
+          reply(res, 200, cr ?? { success: false, error: `unknown container tool '${tool}'` });
+        } catch (e) { reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) }); }
+        return;
+      }
       input = body?.input ?? {};
     } catch {
       reply(res, 400, { success: false, error: "invalid JSON body" });

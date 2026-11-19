@@ -136,6 +136,12 @@ const FAMILIES = {
     listening_ports: "listening sockets only (ss -tulnp), read-only",
     firewall_status: "nft/iptables firewall state, or an honest permission-denied report; never changes rules",
     process_top: "top processes by cpu|mem, live snapshot",
+    container_runtimes: "which container/sandbox runtimes are installed (docker, podman, nerdctl, crictl, lxc, flatpak, snap, systemd-nspawn) + versions; read-only",
+    container_list: "running containers / flatpak sandboxes per runtime and installed snaps; read-only",
+    container_network_namespace: "is a process in this machine's network namespace or an isolated one (/proc/<pid>/ns/net); read-only",
+    container_listening_ports: "listening sockets annotated with each process's network namespace (isolated-namespace sockets are invisible without root — said in the result); read-only",
+    container_permissions: "a Flatpak app's manifest permissions + user overrides with risk flags (host/home filesystem, buses, device=all, Flatpak talk-name escape, network, ipc); read-only",
+    "container-runtime-inspection": "provider identity row for the container inspection tools (alias of container_runtimes): the registry used to hold this name as a dead stdio stub",
     "security-mcp": "provider identity row for the security tool server (alias of security_status): the registry used to hold this name as a dead stdio stub",
   } },
 };
