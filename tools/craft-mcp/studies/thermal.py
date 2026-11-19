@@ -28,6 +28,23 @@ def label(mask):
     return lab, n
 
 
+def otsu_split(T, bins=256):
+    """Two-class temperature split (Otsu). REAL-DATA ADDITION (real FLIR E96 thermograms of sheep, TIDS dataset, CC-BY 4.0, 2026-11-18): the mean + 3 sigma hot-spot rule found NOTHING on a thermogram
+    whose warm subject (38 C against a 24 C median) fills a large part of the frame, because that large warm area inflates sigma (6.7 C) so the threshold (45.9 C) sat above every pixel. A robust
+    two-class split finds the warm region; `separation` (between-class variance / total variance, 0..1) says whether a two-class split is meaningful (>= 0.5 means clearly bimodal)."""
+    x = T[np.isfinite(T)].ravel()
+    if x.size == 0 or x.max() - x.min() < 1e-9: return None
+    h, e = np.histogram(x, bins=bins); c = (e[:-1] + e[1:]) / 2; p = h / h.sum(); w = np.cumsum(p); m = np.cumsum(p * c); mt = m[-1]
+    with np.errstate(divide="ignore", invalid="ignore"): sb = (mt * w - m) ** 2 / (w * (1 - w))
+    k = int(np.nanargmax(sb)); th = float(c[k]); tot_var = float(x.var()) or 1e-12
+    mask = T > th; ys, xs = np.nonzero(mask)
+    cool = T[~mask]; warm = T[mask]
+    return {"threshold_c": round(th, 2), "separation": round(float(np.nanmax(sb)) / tot_var, 3), "warm_area_share": round(float(mask.mean()), 4),
+            "warm_mean_c": round(float(warm.mean()), 2), "warm_max_c": round(float(warm.max()), 2), "cool_mean_c": round(float(cool.mean()), 2) if cool.size else None,
+            "delta_t_warm_vs_cool_c": round(float(warm.mean() - cool.mean()), 2) if cool.size else None,
+            "bbox_yx": [int(ys.min()), int(xs.min()), int(ys.max()), int(xs.max())], "centroid_yx": [round(float(ys.mean()), 1), round(float(xs.mean()), 1)]}
+
+
 def study_matrix(T, emissivity=None, reflected_c=None):
     T = np.array(T, float)
     note = None
@@ -43,7 +60,7 @@ def study_matrix(T, emissivity=None, reflected_c=None):
     spots.sort(key=lambda s: -s["max_c"])
     gy, gx = np.gradient(T)
     return {"shape": list(T.shape), "min_c": round(float(T.min()), 2), "max_c": round(float(T.max()), 2), "mean_c": round(mu, 2), "std_c": round(sd, 3), "span_c": round(float(T.max() - T.min()), 2),
-            "median_c": round(amb, 2), "hot_spots": {"count": n, "regions": spots[:5]}, "max_gradient_c_per_px": round(float(np.hypot(gx, gy).max()), 3), "correction": note}
+            "median_c": round(amb, 2), "hot_spots": {"count": n, "regions": spots[:5], "rule": "connected regions above mean + 3 sigma (misses a large warm subject, see warm_region)"}, "warm_region": otsu_split(T), "max_gradient_c_per_px": round(float(np.hypot(gx, gy).max()), 3), "correction": note}
 
 
 def study(path):
