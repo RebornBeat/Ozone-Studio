@@ -25,7 +25,7 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 | Tolerance stack-up | real mechanical/CAD tolerance chain data; build + validate | not started |
 | Biology | build the biology study from scratch + run on real public data | study does not exist; research done (RESEARCH_AND_SEARCH_CAPTURE §2–§5; follow-up searches needed: microarray checks, root balance/ultrametric/molecular clock, E. coli degree distribution/hubs) |
 | Music ground truth | key, tempo, chords against annotated redistributable tracks | open, weak |
-| glTF scale | 3D pipeline measures glTF meshes in local space (Duck 165.5 wide instead of 1.655) | open, queued first |
+| glTF scale | 3D pipeline measured glTF meshes in local space (Duck 165.5 wide instead of 1.655) | DONE 2026-11-19: StudyMesh applies the node WORLD matrix (mirrors flip winding), `world_space` + `instances` reported; real Duck = 1.655 × 1.54 × 1.153, 0 boundary edges after welding; unit test added |
 | Vanishing points in portraits | lines extractor reports VPs with no perspective | open |
 | Image caps | Rust analysis caps zones at 64, links at 160 (raw tile grid keeps the rest) | open |
 | Layered view test | no rendered multi-layer test | open |

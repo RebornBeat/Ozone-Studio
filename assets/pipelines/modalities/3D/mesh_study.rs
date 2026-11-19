@@ -77,6 +77,13 @@ fn weld(mesh: &Mesh) -> Mesh {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MeshStudyResult {
+    /// true when the node's WORLD transform was applied (glTF scenes): dimensions are in scene units, not the mesh's local units (the real Khronos Duck measured 165.5 wide in local
+    /// space and 1.655 in the scene)
+    #[serde(default)]
+    pub world_space: bool,
+    /// how many scene nodes instance this mesh (only the first instance is studied)
+    #[serde(default)]
+    pub instances: usize,
     pub uv: Option<UvStudy>,
     /// topology AFTER welding vertices that share a position (REAL-DATA ADDITION: glTF splits vertices at UV / normal seams, so the real Khronos Duck read as OPEN with 576 boundary edges although Blender
     /// confirms 0 after merging doubles; the as-stored fields above are kept unchanged)
@@ -168,6 +175,17 @@ fn uv_study(mesh: &Mesh) -> Option<UvStudy> {
         stretch_mean: if stretch.is_empty() { 0.0 } else { stretch.iter().sum::<f64>() / stretch.len() as f64 }, stretch_max: stretch.iter().cloned().fold(0.0, f64::max),
         flipped_share: flipped, out_of_unit_square_share: if with > 0 { out_faces as f64 / with as f64 } else { 0.0 }, uv_area_total: uv_area,
     })
+}
+
+/// A copy of `mesh` placed by a node's WORLD matrix. A transform with a negative determinant (a mirror) reverses face winding so orientation and volume stay correct.
+pub fn to_world(mesh: &Mesh, m: &readers::M4) -> Mesh {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let mut out = mesh.clone();
+    out.positions = mesh.positions.iter().map(|&p| readers::mat_point(m, p)).collect();
+    if det < 0.0 {
+        for f in out.faces.iter_mut() { f.reverse(); }
+    }
+    out
 }
 
 pub fn study(mesh: &Mesh) -> MeshStudyResult {
@@ -269,6 +287,8 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         Some(WeldedTopology { vertices: w.positions.len(), seam_vertices_merged: p.len() - w.positions.len(), boundary_edges: wm.boundary_edges, nonmanifold_edges: wm.nonmanifold_edges, closed: wm.closed, oriented: wm.oriented, volume: wm.volume })
     };
     MeshStudyResult {
+        world_space: false,
+        instances: 0,
         uv: uv_study(mesh),
         welded,
         name: mesh.name.clone(),
@@ -313,6 +333,19 @@ mod tests {
         if skew { p[6] = [1.0, 1.0, 1.7]; }
         let f = vec![vec![0,3,2,1], vec![4,5,6,7], vec![0,1,5,4], vec![2,3,7,6], vec![1,2,6,5], vec![3,0,4,7]];
         Mesh { name: "cube".into(), positions: p, faces: f, ..Default::default() }
+    }
+
+    #[test]
+    fn world_transform_scales_the_dimensions_and_a_mirror_keeps_orientation() {
+        let c = cube(false);
+        let scale = |sx: f64| -> readers::M4 { [[sx, 0.0, 0.0, 5.0], [0.0, 0.01, 0.0, 0.0], [0.0, 0.0, 0.01, 0.0], [0.0, 0.0, 0.0, 1.0]] };
+        let r = study(&to_world(&c, &scale(0.01)));
+        assert!((r.dimensions[0] - 0.01).abs() < 1e-12 && (r.dimensions[1] - 0.01).abs() < 1e-12, "{:?}", r.dimensions);
+        let local = study(&c);
+        assert!((local.dimensions[0] - 1.0).abs() < 1e-12, "local space is unchanged");
+        let m = study(&to_world(&c, &scale(-0.01)));
+        assert!(m.closed && m.oriented, "a mirrored mesh stays consistently wound");
+        assert!(m.volume.unwrap() > 0.0 && (m.volume.unwrap() - r.volume.unwrap()).abs() < 1e-18, "volume is positive and equal");
     }
 
     #[test]

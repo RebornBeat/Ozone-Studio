@@ -2333,6 +2333,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         }
 
         ThreeDModalityAction::StudyMesh { data } => {
+            let mut gltf_flags: Option<Vec<(bool, usize)>> = None;
             let meshes: Vec<readers::Mesh> = match &data {
                 MeshDataSource::FromFile { file_path, object_name } => {
                     let bytes = std::fs::read(file_path).map_err(|e| format!("cannot read '{}': {}", file_path, e))?;
@@ -2344,8 +2345,21 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                     } else if lower.ends_with(".ply") {
                         vec![readers::parse_ply(&bytes)?]
                     } else if lower.ends_with(".gltf") || lower.ends_with(".glb") {
+                        // glTF: study each mesh in WORLD space (its first instancing node's world matrix), so dimensions are scene units — before this the real Khronos Duck read
+                        // 165.5 wide (local units) instead of 1.655. A mesh no node instances is studied in local space (world_space stays false).
                         let dir = std::path::Path::new(file_path).parent().map(|p| p.to_path_buf());
-                        readers::parse_gltf(&bytes, dir.as_deref())?.meshes
+                        let scene = readers::parse_gltf(&bytes, dir.as_deref())?;
+                        let mut placed: Vec<readers::Mesh> = Vec::new();
+                        let mut flags: Vec<(bool, usize)> = Vec::new();
+                        for (mi, m) in scene.meshes.iter().enumerate() {
+                            let nodes: Vec<&readers::GNode> = scene.nodes.iter().filter(|n| n.mesh == Some(mi)).collect();
+                            match nodes.first() {
+                                Some(n) => { placed.push(mesh_study::to_world(m, &n.world)); flags.push((true, nodes.len())); }
+                                None => { placed.push(m.clone()); flags.push((false, 0)); }
+                            }
+                        }
+                        gltf_flags = Some(flags);
+                        placed
                     } else {
                         return Err(format!("no mesh reader for '{}' (supported: .obj .stl .ply .gltf .glb)", file_path));
                     };
@@ -2361,7 +2375,12 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                 MeshDataSource::FromGraph { .. } => return Err("StudyMesh reads a file or raw arrays (graph meshes carry metrics already: use GetGraph)".to_string()),
             };
             if meshes.is_empty() { return Err("no mesh found to study".to_string()); }
-            let studies: Vec<mesh_study::MeshStudyResult> = meshes.iter().map(mesh_study::study).collect();
+            let mut studies: Vec<mesh_study::MeshStudyResult> = meshes.iter().map(mesh_study::study).collect();
+            if let Some(flags) = &gltf_flags {
+                if flags.len() == studies.len() {
+                    for (st, (ws, n)) in studies.iter_mut().zip(flags.iter()) { st.world_space = *ws; st.instances = *n; }
+                }
+            }
             Ok(ThreeDModalityOutput { success: true, query_result: Some(serde_json::to_value(&studies).map_err(|e| e.to_string())?), ..Default::default() })
         }
 
