@@ -78,7 +78,7 @@ export async function recordStudy(s) {
     if (seen.has(dedupe)) return { id: null, reason: "identical study already recorded this session" };
     const sentences = (s.summary ?? []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 12);
     const topics = [...sentences, `study:${s.kind}`, `subject:${subject}`, `modality:${s.modality}`, `metrics:${metrics.slice(0, 2000)}`];
-    const words = new Set([s.kind, subject.toLowerCase(), s.modality, "study", ...sentences.join(" ").toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3)]);
+    const words = new Set([s.kind, subject.toLowerCase(), ...subject.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2), s.modality, "study", ...sentences.join(" ").toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3)]);
     const keywords = [...words].slice(0, 40);
     const tok = internalTokenValue();
     const res = await fetch(`${HOST}/zsei/query`, {

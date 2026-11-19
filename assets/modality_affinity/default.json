@@ -108,6 +108,25 @@
             "image_base64": "$base64",
             "subject": "$basename"
           }
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_vfx",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "VFX integration: grain, colour (CIELAB), matte edge softness of a render (pass `plate` for the match numbers)"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "graph_build",
+          "autostart": "none",
+          "input": {
+            "path": "$path",
+            "modality": "lines"
+          },
+          "note": "line segments, collinear chains, parallel relationships and VANISHING POINTS (Blender-truth tested)"
         }
       ],
       "sources_never_auto": [
@@ -298,6 +317,15 @@
           "input": {
             "path": "$path"
           }
+        },
+        {
+          "mcp": "cad-mcp",
+          "tool": "cad_graph",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "FreeCAD dependency graph (sketch -> feature -> body, constraints, geometry) or B-rep face adjacency"
         }
       ],
       "chains": [
@@ -413,6 +441,15 @@
             "path": "$path"
           },
           "note": "editing-guide study (pacing, exposure, camera motion, transitions)"
+        },
+        {
+          "mcp": "graph-mcp",
+          "tool": "autotool_cinema",
+          "autostart": "none",
+          "input": {
+            "path": "$path"
+          },
+          "note": "cinematography: pacing / rhythm, per-shot composition + grading consistency, audio-visual sync (with a chance baseline)"
         }
       ]
     },
@@ -668,5 +705,64 @@
     }
   ],
   "chains_note": "cross-modality stacking: one source feeding several modality graphs (video -> frames -> image; Blender render -> image; CAD -> mesh -> 3D; camera frame -> image), each graph kept per modality with typed relationships between them (LinkToModality) so span-out and graph search can fan across.",
-  "input_templates": "$path = absolute file path, $basename = file name, $base64 = file bytes base64 (image rows only; <= 20 MB). Tools without `input` are listed but not run by the runner."
+  "input_templates": "$path = absolute file path, $basename = file name, $base64 = file bytes base64 (image rows only; <= 20 MB). Tools without `input` are listed but not run by the runner.",
+  "chains": [
+    {
+      "name": "vfx_integration_check",
+      "kind": "multi-modality chain (VFX is NOT its own modality)",
+      "modalities": [
+        "3D",
+        "image",
+        "video"
+      ],
+      "steps": [
+        "3D: Blender renders the CG element with alpha (film transparent)",
+        "image: autotool_vfx(render, plate) -> grain ratio, CIELAB colour difference, matte edge width",
+        "image: art_study on render and plate -> light direction / colour temperature match (compare side, relationship)",
+        "video: graph_build(video) of the comp -> shots / transitions; autotool_cinema for pacing"
+      ],
+      "not_built": [
+        "motion-blur consistency (frame sequence + motion vectors)",
+        "key / spill quality from a green-screen plate with a known matte",
+        "camera-track solve error"
+      ]
+    },
+    {
+      "name": "cinema_review",
+      "kind": "multi-modality chain",
+      "modalities": [
+        "video",
+        "audio",
+        "image"
+      ],
+      "steps": [
+        "video: graph_build(video) -> Shot / Transition timeline with keyframe ArtStudy features",
+        "video: autotool_scenes -> independent scene boundaries (cross-check)",
+        "video+audio: autotool_cinema -> pacing, grading consistency, audio-visual sync vs chance"
+      ],
+      "not_built": [
+        "shot SIZE (needs subject detection)",
+        "180-degree rule",
+        "match-on-action",
+        "J/L cuts"
+      ]
+    },
+    {
+      "name": "blender_to_cad_to_pcb",
+      "kind": "engineering chain",
+      "modalities": [
+        "3D",
+        "CAD",
+        "electronics"
+      ],
+      "steps": [
+        "CAD: cad_graph(.FCStd / STEP) -> feature tree or B-rep faces",
+        "3D: graph_build(mesh) of the exported mesh -> patches, poles, symmetry",
+        "electronics: graph_build(pcb) -> components / nets; PCB outline <-> CAD"
+      ],
+      "not_built": [
+        "automatic cross-links CAD part <-> mesh <-> PCB footprint (LinkToModality edges between graphs)"
+      ]
+    }
+  ]
 }

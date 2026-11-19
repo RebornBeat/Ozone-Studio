@@ -30,6 +30,8 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_mesh_check: { run: "mesh_check", ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], modality: "3d", say: (r) => [`trimesh: ${r.watertight ? "watertight" : "open"}, ${r.winding_consistent ? "consistent" : "inconsistent"} winding, Euler number ${r.euler_number}${r.genus != null ? `, genus ${r.genus}` : ""}, ${r.bodies} bod${r.bodies === 1 ? "y" : "ies"}, ${r.faces} faces.`] },
   autotool_geo: { run: "geo", ext: [".geojson", ".json"], modality: "geospatial", say: (r) => [`shapely/pyproj: ${r.features.length} features, ${r.invalid} invalid; geodesic areas computed on the WGS84 ellipsoid.`] },
   autotool_protein: { run: "protein", ext: [".fa", ".fasta", ".faa"], modality: "proteomics", say: (r) => r.proteins.slice(0, 5).map((p) => `Protein ${p.id}: ${p.length} residues, mass ${p.molecular_weight} Da, isoelectric point ${p.isoelectric_point}, GRAVY ${p.gravy}, instability index ${p.instability_index}.`) },
+  autotool_cinema: { run: "cinema", ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], modality: "video", say: (r) => [`Cinema: ${r.pacing.shots} shots, average length ${r.pacing.average_shot_length_s} s, rhythm CV ${r.pacing.shot_length_cv}.`, ...(r.composition_and_grade ? [`Grade: warm balance varies ${r.composition_and_grade.warm_balance_std_across_shots} across shots; ${JSON.stringify(r.composition_and_grade.value_key_counts)}.`] : []), ...(r.audio_visual_sync?.chance_median_distance_s != null ? [`Audio-visual sync: transitions ${r.audio_visual_sync.median_distance_to_nearest_onset_s} s from the nearest onset (chance ${r.audio_visual_sync.chance_median_distance_s} s).`] : [])] },
+  autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
 const TOOLS = ["graph_modalities", "graph_build", ...Object.keys(AUTO)];
@@ -41,7 +43,9 @@ async function handle(tool, input) {
     const a = AUTO[tool]; const abs = path.resolve(String(input.path ?? ""));
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
     if (!a.ext.includes(path.extname(abs).toLowerCase())) throw new Error(`${tool} accepts ${a.ext.join(" ")}`);
-    const r = await run([path.join(HERE, "autotool.py"), a.run, abs], 600000);
+    let plate = null;
+    if (a.second && input.plate) { plate = path.resolve(String(input.plate)); if (!fs.existsSync(plate) || !fs.statSync(plate).isFile()) throw new Error("`plate` must be an existing image file"); }
+    const r = await run([path.join(HERE, "autotool.py"), a.run, abs, ...(plate ? [plate] : [])], 600000);
     const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
     if (!line) return { success: false, error: `${tool} produced no result: ${r.err}` };
     const out = JSON.parse(line); let rec = null;

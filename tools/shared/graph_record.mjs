@@ -65,7 +65,7 @@ export async function recordGraph(g) {
     const subject = String(g.subject ?? "").split("/").pop().slice(0, 120) || "unnamed";
     const name = `Graph[${g.kind}]: ${subject}`;
     const types = [...new Set(nodes.map((n) => n.node_type))];
-    const words = new Set([g.kind, subject.toLowerCase(), g.modality, "graph", ...types.map((t) => t.toLowerCase()), ...nodes.slice(0, 400).flatMap((n) => n.name.toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3))]);
+    const words = new Set([g.kind, subject.toLowerCase(), ...subject.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2), g.modality, "graph", ...types.map((t) => t.toLowerCase()), ...nodes.slice(0, 400).flatMap((n) => n.name.toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3))]);
     const keywords = [...words].slice(0, 80);
     const topics = [...(g.summary ?? []).map((x) => String(x).slice(0, 300)).slice(0, 10), `graph:${g.kind}`, `subject:${subject}`, `modality:${g.modality}`, `nodes:${nodes.length}`, `edges:${edges.length}`, `node_types:${types.join(",").slice(0, 300)}`];
     const parent = g.parent_id ?? 8;

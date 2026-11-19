@@ -32,7 +32,7 @@ def extract(path):
                     k = art_r.get("art_study", art_r); props.update(value_key=k["value"]["key"], light_side=k["light"]["side"], temperature=k["colour_temperature"]["relationship"], notan_dark_share=round(k["value"]["notan_dark_share"], 3)); keyed += 1
             n = g.node("Shot", f"shot {i + 1}", f"{b - a:.2f} s from {a:.2f} s", **props); g.edge(root, n, "Contains"); sn.append(n)
     for i, t in enumerate(trans):
-        c = g.node("Transition", f"{t['kind']} {i + 1}", f"{t['kind']} at {t['start_s']:.2f} s", **{k: v for k, v in t.items() if isinstance(v, (int, float, str))}); g.edge(sn[i], c, "Precedes"); g.edge(c, sn[i + 1], "Precedes")
+        c = g.node("Transition", f"{t['kind']} {i + 1}", f"{t['kind']} at {t['start_s']:.2f} s", **{k: v for k, v in t.items() if isinstance(v, (int, float, str))}); g.edge(root, c, "Contains"); g.edge(sn[i], c, "Precedes"); g.edge(c, sn[i + 1], "Precedes")
     for i in range(len(sn)):
         for j in range(i + 2, len(sn)):
             a_, b_ = g.nodes[sn[i] - 1]["properties"], g.nodes[sn[j] - 1]["properties"]
