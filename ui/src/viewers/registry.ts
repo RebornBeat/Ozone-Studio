@@ -20,6 +20,8 @@ export const VIEWERS: ViewerEntry[] = [
   { id: "pcb", label: "PCB board", modality: "electronics", extensions: ["kicad_pcb"], component: React.lazy(() => import("./components/PcbFileViewer")), status: "built" },
   { id: "image", label: "Image", modality: "image", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"], component: React.lazy(() => import("./components/ImageViewer")), status: "built" },
   { id: "audio", label: "Audio", modality: "audio", extensions: ["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus"], component: React.lazy(() => import("./components/AudioViewer")), status: "built" },
+  { id: "schematic", label: "Schematic", modality: "electronics", extensions: ["kicad_sch"], component: React.lazy(() => import("./components/SchematicFileViewer")), status: "built" },
+  { id: "cad", label: "CAD part (B-rep)", modality: "CAD", extensions: ["step", "stp", "iges", "igs", "brep", "fcstd"], component: React.lazy(() => import("./components/CadFileViewer")), status: "proposed", note: "needs the proposed cad_tessellate tool; says so instead of faking a render" },
 ];
 
 export function viewerForFile(name: string): ViewerEntry | null {

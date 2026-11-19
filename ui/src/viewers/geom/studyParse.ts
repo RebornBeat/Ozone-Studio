@@ -13,6 +13,8 @@ export interface StudyView {
   /** parsed metrics when the line was complete JSON, else null */
   metrics: any | null;
   metricsTruncated: boolean;
+  /** the container's edges (study → subject file, study ↔ sibling studies …): the graph's cross-modality links */
+  relationships: { target_id: number; relation_type: string }[];
 }
 
 export function parseStudyContainer(id: number, container: any): StudyView | null {
@@ -32,5 +34,6 @@ export function parseStudyContainer(id: number, container: any): StudyView | nul
     else if (t.startsWith("study:") || t.startsWith("subject:")) continue;
     else summary.push(t);
   }
-  return { id, kind: m[1], subject: m[2], modality, summary, metrics, metricsTruncated: truncated };
+  const relationships = ((container?.local_state?.context?.relationships ?? []) as any[]).map((r) => ({ target_id: r.target_id, relation_type: String(r.relation_type) }));
+  return { id, kind: m[1], subject: m[2], modality, summary, metrics, metricsTruncated: truncated, relationships };
 }
