@@ -44,6 +44,13 @@ class Known(unittest.TestCase):
         n = S.study_samples(0.3 * np.random.default_rng(2).standard_normal(S.SR))
         self.assertLess(n["f0"]["voiced_fraction"], 0.2)
 
+    def test_a_steady_synthetic_vowel_has_no_octave_jumps_and_a_jumping_pitch_is_reported(self):
+        steady = S.study_samples(vowel(120.0, [700, 1220, 2600], [80, 90, 120]))["f0"]["octave_jump_share_of_voiced_steps"]
+        self.assertLess(steady, 0.02)
+        a = vowel(120.0, [700, 1220, 2600], [80, 90, 120], seconds=0.5); b = vowel(240.0, [700, 1220, 2600], [80, 90, 120], seconds=0.5)
+        jumpy = S.study_samples(np.concatenate([a, b, a, b, a, b]))["f0"]["octave_jump_share_of_voiced_steps"]
+        self.assertGreater(jumpy, steady)
+
     def test_silence_is_handled(self):
         r = S.study_samples(np.zeros(S.SR)); self.assertEqual(r["f0"]["voiced_fraction"], 0.0)
 

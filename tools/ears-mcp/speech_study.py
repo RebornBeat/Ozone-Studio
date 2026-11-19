@@ -7,6 +7,7 @@ low pulses; the spectral slope of the voiced spectrum reflects the glottal sourc
 Measured: level (dBFS) | F0 by normalised autocorrelation per 40 ms frame (60-500 Hz): median / p10 / p90 / range in semitones / voiced fraction / frame-to-frame relative change (a COARSE pitch-variability
 measure — NOT cycle-level jitter) | formants F1-F3 by LPC (order 12, 25 ms Hamming frames on voiced frames, pre-emphasis 0.97): medians and interquartile spread | spectral tilt of voiced frames (dB/octave,
 100-4000 Hz) | pauses (frames > 35 dB under the file's loud level, >= 150 ms): count and share | syllable-rate estimate (peaks of the smoothed energy envelope per second).
+KNOWN LIMITS (measured on real speech, docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md §9): the F0 tracker has no continuity constraint (octave jumps are REPORTED as `octave_jump_share_of_voiced_steps`, not corrected); formants are frame-wise LPC medians without phoneme labels or continuity (F3 can be a different resonance in some frames).
 NOT computed: true cycle-level jitter/shimmer, glottal open quotient, harmonics-to-noise ratio, formant bandwidths, per-vowel formant tracks (no phoneme labelling), nasality."""
 import json, os, subprocess, sys, tempfile, wave
 import numpy as np
@@ -93,6 +94,9 @@ def study_samples(x, sr=SR):
     out["f0"] = {"voiced_fraction": round(float(voiced.mean()), 3) if len(f0) else 0.0}
     if len(v) >= 5:
         med = float(np.median(v)); rel = np.abs(np.diff(v)) / v[:-1]
+        # TRACKER RELIABILITY (found on real recordings: a plain autocorrelation tracker jumps by octaves): share of consecutive voiced frames whose F0 ratio is ~2 or ~0.5 (within 10%)
+        ratio = v[1:] / v[:-1]; octj = float(np.mean(((ratio > 1.8) & (ratio < 2.2)) | ((ratio > 0.45) & (ratio < 0.55)))) if len(ratio) else 0.0
+        out["f0"]["octave_jump_share_of_voiced_steps"] = round(octj, 4)
         out["f0"].update({"median_hz": round(med, 1), "p10_hz": round(pct(v, 10), 1), "p90_hz": round(pct(v, 90), 1), "range_semitones_p10_p90": round(12 * np.log2(pct(v, 90) / pct(v, 10)), 2),
                           "frame_to_frame_relative_change_median": round(float(np.median(rel)), 4)})
     # formants + tilt on voiced, reasonably loud frames
