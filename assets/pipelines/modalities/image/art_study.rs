@@ -202,10 +202,10 @@ pub struct ArtStudyResult {
     pub lines: LineDirections,
     pub colour_temperature: ColourTemperature,
     pub light: LightDirection,
-    /// value zones found by the tile traversal, largest first (at most 16)
+    /// value zones found by the tile traversal, largest first — EVERY zone of at least 2 tiles (the 64-zone cap was removed 2026-11-19: nothing is dropped; single tiles stay in `tile_grid`)
     #[serde(default)]
     pub zones: Vec<ValueZone>,
-    /// relationships between zones that touch or are near (at most 48)
+    /// relationships between ALL touching zones (the 160-link cap was removed 2026-11-19), most shared tile edges first
     #[serde(default)]
     pub zone_links: Vec<ZoneLink>,
     /// the raw tile class map behind the zones (near-raw; see `TileGrid`)
@@ -256,13 +256,12 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
         }
         zones.push((class[start], tiles));
     }
-    // keep EVERY zone of at least 2 tiles, up to 64 (largest first) — small zones are real data (a first version dropped everything under 0.5% of the picture; the operator pointed out
+    // keep EVERY zone of at least 2 tiles (largest first; no cap) — small zones are real data (a first version dropped everything under 0.5% of the picture; the operator pointed out
     // that discards actual detail). "major" = >= 0.5% of the picture, the rest are "detail" zones attached to the zone they touch most; single tiles and anything past the cap stay
     // in the raw `tile_grid`, so nothing is lost. remember the old -> new index map.
     let major_tiles = ((gx * gy) as f32 * 0.005).ceil().max(2.0) as usize;
     let mut idx: Vec<usize> = (0..zones.len()).filter(|&i| zones[i].1.len() >= 2).collect();
     idx.sort_by(|&a, &b| zones[b].1.len().cmp(&zones[a].1.len()));
-    idx.truncate(64);
     let mut new_of = vec![usize::MAX; zones.len()];
     for (n, &o) in idx.iter().enumerate() { new_of[o] = n; }
     let total = (gx * gy) as f32;
@@ -307,7 +306,6 @@ fn value_zones(l: &[f32], w: usize, h: usize, centres: &[f32; 3]) -> (Vec<ValueZ
         ZoneLink { a, b, shared_tile_edges: n, a_is: a_is.to_string() }
     }).collect();
     links.sort_by(|x, y| y.shared_tile_edges.cmp(&x.shared_tile_edges));
-    links.truncate(160);
     let listed: usize = out.iter().map(|z| z.tiles).sum();
     let grid = TileGrid { cols: gx, rows: gy, classes: class.iter().map(|&c| c as u8).collect(), unlisted_tiles: gx * gy - listed, unlisted_share: (gx * gy - listed) as f32 / total };
     (out, links, grid)
@@ -731,6 +729,22 @@ mod tests {
             assert_eq!(r.light.shading_vertical, "no clear vertical", "{f}");
             assert!(r.light.shading_coherence < 0.025, "{f}: {}", r.light.shading_coherence);
         }
+    }
+
+    #[test]
+    fn no_zone_or_link_is_dropped_on_a_busy_picture() {
+        // alternating 20x10-pixel blocks in a pattern that yields well over 64 separate 2-tile zones on the 32x32 grid
+        let img = image::RgbImage::from_fn(320, 320, |x, y| {
+            let (tx, ty) = (x / 10, y / 10);
+            let v = if ((tx / 2) + ty) % 2 == 0 { 15 } else { 240 };
+            image::Rgb([v, v, v])
+        });
+        let r = study(&img);
+        assert!(r.zones.len() > 64, "all zones kept, got {}", r.zones.len());
+        let g = r.tile_grid.unwrap();
+        let listed: usize = r.zones.iter().map(|z| z.tiles).sum();
+        assert_eq!(listed + g.unlisted_tiles, g.cols * g.rows, "every tile is in a listed zone or counted as unlisted");
+        assert!(r.zone_links.len() > 160, "all links kept, got {}", r.zone_links.len());
     }
 
     #[test]

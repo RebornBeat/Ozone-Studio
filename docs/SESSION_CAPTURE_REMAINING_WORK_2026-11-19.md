@@ -27,7 +27,7 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 | Music ground truth | key, tempo, chords against annotated redistributable tracks | open, weak |
 | glTF scale | 3D pipeline measured glTF meshes in local space (Duck 165.5 wide instead of 1.655) | DONE 2026-11-19: StudyMesh applies the node WORLD matrix (mirrors flip winding), `world_space` + `instances` reported; real Duck = 1.655 × 1.54 × 1.153, 0 boundary edges after welding; unit test added |
 | Vanishing points in portraits | lines extractor reports VPs with no perspective | STILL OPEN, with a recorded NEGATIVE finding (2026-11-19): null tests (random orientations; shuffled positions) were built and every VP is now annotated `beats_orientation_null` / `beats_shuffle_null` (nothing dropped; both null maxima reported), but neither null separates real perspective from none — the Blender scene's true points (28/10/8) mostly do not beat the shuffle null (60) while the real Vermeer (no linear perspective) has a 29-supporter point that beats both. Needs a geometric-consistency test (horizon-line collinearity, mutually orthogonal triples under a known focal length), not support counting |
-| Image caps | Rust analysis caps zones at 64, links at 160 (raw tile grid keeps the rest) | open |
+| Image caps | Rust analysis capped zones at 64 and links at 160 | DONE 2026-11-19: caps removed (every zone of >= 2 tiles and every link kept; single tiles stay in the raw tile_grid with `unlisted_tiles` accounted); test added (>64 zones, >160 links kept) |
 | Layered view test | no rendered multi-layer test | open |
 | CAD tessellation tool | `cad_tessellate` proposed, not built | open |
 | PCB importers | Gerber, ODB++, Eagle | open |
