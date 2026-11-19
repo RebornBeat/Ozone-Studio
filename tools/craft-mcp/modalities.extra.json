@@ -21,5 +21,14 @@
    ".csv"
   ],
   "graph": "structured"
+ },
+ "grn": {
+  "ext": [
+   ".txt",
+   ".tsv",
+   ".csv",
+   ".edges"
+  ],
+  "graph": "structured"
  }
 }
