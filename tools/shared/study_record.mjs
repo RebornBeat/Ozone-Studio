@@ -76,8 +76,12 @@ export async function recordStudy(s) {
     const metrics = JSON.stringify(s.metrics ?? {});
     const dedupe = `${name}|${metrics.length}|${metrics.slice(0, 200)}`;
     if (seen.has(dedupe)) return { id: null, reason: "identical study already recorded this session" };
-    const sentences = (s.summary ?? []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 12);
-    const topics = [...sentences, `study:${s.kind}`, `subject:${subject}`, `modality:${s.modality}`, `metrics:${metrics.slice(0, 2000)}`];
+    // NOTHING IS CUT (operator doctrine: chunk, never truncate): every summary sentence is kept whole, and the metrics JSON is split into numbered pieces
+    // `metrics[i/n]:<piece>` of at most 1800 characters so a large study can be REBUILT from the graph (see readMetrics). Found by the UI-viewers fork: the first version cut
+    // sentences at 300 characters, kept 12, and cut the metrics at 2000 characters.
+    const sentences = (s.summary ?? []).map((x) => String(x)).filter(Boolean);
+    const pieces = metrics.match(/[\s\S]{1,1800}/g) ?? ["{}"];
+    const topics = [...sentences, `study:${s.kind}`, `subject:${subject}`, `modality:${s.modality}`, ...pieces.map((p, i) => `metrics[${i + 1}/${pieces.length}]:${p}`)];
     const words = new Set([s.kind, subject.toLowerCase(), ...subject.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2), s.modality, "study", ...sentences.join(" ").toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3)]);
     const keywords = [...words].slice(0, 40);
     const tok = internalTokenValue();
@@ -95,6 +99,15 @@ export async function recordStudy(s) {
   } catch (e) {
     return { id: null, reason: String(e?.message ?? e).slice(0, 200) };
   }
+}
+
+/** Rebuild a study's metrics object from its container's topics (the numbered `metrics[i/n]:` pieces written by recordStudy). Returns null when pieces are missing. */
+export function readMetrics(topics) {
+  const parts = new Map(); let total = 0;
+  for (const t of topics ?? []) { const m = /^metrics\[(\d+)\/(\d+)\]:([\s\S]*)$/.exec(String(t)); if (m) { parts.set(Number(m[1]), m[3]); total = Number(m[2]); } }
+  if (!total || parts.size !== total) return null;
+  let text = ""; for (let i = 1; i <= total; i++) text += parts.get(i);
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 const pct = (x) => `${Math.round(x * 100)}%`;
