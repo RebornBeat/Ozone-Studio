@@ -1,0 +1,8 @@
+{
+ "radar_raw": {
+  "ext": [
+   ".bin"
+  ],
+  "graph": "structured"
+ }
+}

@@ -18,7 +18,7 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 ## 6 Remaining-work queue (definitive backlog)
 | Area | Work item | Recorded state |
 |---|---|---|
-| Radar | build + run the radar study on the downloaded data (S1-R32/R33/R34, config B, sample_fastest layout confirmed); reconcile measured ranges 1.17/1.80/1.99 m against the README's protocol-vs-actual position note; record provenance; commit | data ready, layout solved, study not built; fork stopped mid-task (see RESEARCH_AND_SEARCH_CAPTURE §6) |
+| Radar | build + run the radar study on the downloaded data | DONE 2026-11-19 for config B (S1-R32/33/34): `radar_raw` study + 7 real-data tests (1 documented expected failure); layout decided by the data (I,Q interleaved); heart rate vs PPG pulse 44/69/50% within 3 bpm (chance 6%); chest range matches DARTscope's range at 1 m and 1.5 m, OPEN at 2 m (0.3 m nearer); manifest entry written; STILL OPEN: configs A/C/D/E (set 1 has Doppler-capable configs), set 2 two-person scenes, Doppler maps, motion gating |
 | Sonar | find vetted open sonar dataset(s); build/extend; validate | not started |
 | Haptic | find vetted open haptic/vibration dataset(s); build + validate | not started |
 | Electromagnetic / antenna | open antenna/EM measurement data (patterns, S-parameters); build + validate | not started |
