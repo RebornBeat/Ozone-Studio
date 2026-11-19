@@ -6,6 +6,7 @@ deviation from a best-fit plane over a region. The searches did NOT cover RANSAC
 Measured: shape, invalid share (0 or NaN), range of valid depth, discontinuity share (valid pixels whose neighbour differs by more than 5 % of the local depth), robust plane fit z = a u + b v + c over valid pixels (slopes in m per pixel, RMS
 residual), noise-vs-distance (residual std in the nearest / middle / farthest third of the valid depths), helper depth_error_from_disparity(f, B, Z, dd) = Z^2 dd / (f B).
 NOT computed: hole filling quality, flying-pixel removal, sensor-specific calibration, intrinsics-based metric normals, temporal noise."""
+import math
 import numpy as np
 
 
@@ -30,6 +31,24 @@ def plane_fit(Z, seed=0, iters=200):
     return {"slope_u_m_per_px": round(float(p[0]), 6), "slope_v_m_per_px": round(float(p[1]), 6), "offset_m": round(float(p[2]), 4), "rms_residual_m": round(float(np.sqrt(np.mean(res[best] ** 2))), 5), "inlier_share": round(float(best.mean()), 3)}, (m, res)
 
 
+def local_noise_sigma(Z, valid):
+    """Structure-independent noise estimate (Immerkaer 1996: sigma = sqrt(pi/2) * mean|I * N| / 6 with the Laplacian-difference kernel N), over pixels whose whole 3x3 neighbourhood is valid and free of
+    depth jumps. REAL-DATA ADDITION (Middlebury 'teddy' ground truth, 2026-11-18): the plane-fit residual that this study called "noise vs distance" is SCENE STRUCTURE in a real scene (it read 4.6-6.0 on a
+    ground-truth map that has no noise at all); this estimator ignores smooth structure."""
+    N = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], float)
+    H, W = Z.shape
+    if H < 5 or W < 5: return None
+    Zf = np.where(valid, Z, 0.0); acc = np.zeros((H - 2, W - 2)); ok = np.ones((H - 2, W - 2), bool); jump = np.zeros((H - 2, W - 2), bool)
+    for i in range(3):
+        for j in range(3):
+            sl = (slice(i, H - 2 + i), slice(j, W - 2 + j))
+            acc += N[i, j] * Zf[sl]; ok &= valid[sl]
+            jump |= np.abs(Zf[sl] - Zf[1:H - 1, 1:W - 1]) > 0.05 * np.maximum(Zf[1:H - 1, 1:W - 1], 1e-9)
+    m = ok & ~jump
+    if m.sum() < 100: return None
+    return float(math.sqrt(math.pi / 2) * np.abs(acc[m]).mean() / 6.0), int(m.sum())
+
+
 def study_depth(Z):
     Z = np.array(Z, float); valid = np.isfinite(Z) & (Z > 0)
     out = {"shape": list(Z.shape), "invalid_share": round(float(1 - valid.mean()), 4)}
@@ -41,11 +60,14 @@ def study_depth(Z):
         both = va[1:] & va[:-1]; diff = np.abs(a[1:] - a[:-1])
         big += int(((diff > 0.05 * np.minimum(a[1:], a[:-1]).clip(1e-6)) & both).sum()); tot += int(both.sum())
     out["discontinuity_share"] = round(big / max(tot, 1), 4)
+    ln = local_noise_sigma(Z, valid)
+    if ln: out["local_noise_std"] = {"sigma_depth_units": round(ln[0], 5), "pixels_used": ln[1], "method": "Immerkaer 1996 Laplacian estimator on 3x3-valid, jump-free pixels"}
     pf = plane_fit(Z)
     if pf:
         out["plane_fit"], (m, res) = pf
         z = Z[m]; q = np.quantile(z, [1 / 3, 2 / 3]); parts = {"near": z <= q[0], "middle": (z > q[0]) & (z <= q[1]), "far": z > q[1]}
         out["noise_vs_distance_residual_std_m"] = {k: round(float(res[s].std()), 5) for k, s in parts.items() if s.sum() > 5}
+        out["noise_vs_distance_note"] = "residual std to ONE plane: sensor noise only for a flat target; in a real scene with objects it is scene structure (see local_noise_std)"
     return out
 
 
