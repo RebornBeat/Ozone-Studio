@@ -303,6 +303,26 @@ mod tests {
     }
 
     #[test]
+    fn function_word_class_api_uses_the_shard_and_reports_no_shard_as_none() {
+        let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tmp("fw");
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &d);
+        let src = d.join("mini.dict");
+        std::fs::write(&src, "the DH AH0
+photosynthesis F OW2 T OW0 S IH1 N TH AH0 S AH0 S
+").unwrap();
+        let fw = d.join("fw.txt");
+        std::fs::write(&fw, "the\n").unwrap();
+        import_cmudict("yy", &src, "test").unwrap();
+        import_classes("yy", &fw, "function").unwrap();
+        assert_eq!(is_function_word("yy", "the"), Some(true));
+        assert_eq!(is_function_word("yy", "Photosynthesis"), Some(false));
+        let f = function_words("yy").expect("shard installed");
+        assert!(f.is_function(" The ") && !f.is_function("photosynthesis"));
+        assert_eq!(is_function_word("no-such-language-zz", "the"), None, "no shard = None, never English rules on another language");
+    }
+
+    #[test]
     fn import_lookup_class_and_the_learned_overlay_outranks_the_shard() {
         let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let d = tmp("a");

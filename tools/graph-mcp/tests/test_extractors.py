@@ -242,6 +242,28 @@ class T(unittest.TestCase):
         self.assertGreater(etypes(r)["RelatesTo"], 0, "equations sharing the symbol x are related")
 
 
+    def test_math_latex_subset_known_answers_and_unsupported_reported(self):
+        import mathdoc
+        p = tempfile.mktemp(suffix=".math")
+        open(p, "w").write("$\\frac{x^{2}}{2} = 8$\n\\sqrt{x} = 3\n\\sin^2(x) + \\cos^2(x)\n\\sum_{i=1}^{n} i\nLemma 1: \\frac{a}{b} holds\n")
+        r = mathdoc.extract(p); valid(r)
+        eq = [n for n in r["nodes"] if n["node_type"] == "Equation"]
+        sols = {n["name"]: n["properties"].get("solutions") for n in eq}
+        self.assertTrue(any(v and sorted(v) == ["-4", "4"] for v in sols.values()), f"x^2/2=8 -> +-4: {sols}")
+        self.assertTrue(any(v == ["9"] for v in sols.values()), f"sqrt(x)=3 -> 9: {sols}")
+        un = [n for n in r["nodes"] if n["node_type"] == "Unparsed"]
+        self.assertTrue(any("sum" in n["content"] and "latex" in n["properties"]["error"] for n in un), "\\sum is reported, not dropped or guessed")
+        self.assertTrue(any(n["node_type"] == "Statement" and n["name"] == "Lemma 1" for n in r["nodes"]), "a labelled LaTeX statement is kept as a statement")
+
+    def test_radar_graph_from_real_study_json(self):
+        import radar_graph
+        p = os.path.expanduser("~/ozone-data/real/radar/S1-R33_study.json")
+        if not os.path.exists(p): self.skipTest("real radar study JSON not present (run studies/radar_raw.py on S1-R33 and save it there)")
+        r = radar_graph.extract(p); valid(r); t = types(r); e = etypes(r)
+        self.assertEqual(t["Recording"], 1); self.assertEqual(t["ChestTarget"], 1); self.assertEqual(t["Window"], 16); self.assertEqual(e["Precedes"], 15); self.assertEqual(e["Measures"], 16)
+        self.assertEqual(t["NotComputed"], 4, "every limit the study lists is a node (nothing silently dropped)")
+        self.assertEqual(e["CrossChecks"], 1)
+
     def test_rust_and_js_use_tree_sitter_exact_functions_complexity_and_tests(self):
         import codegraph
         d = tempfile.mkdtemp()

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseSch, connectivity, parseSExpr, kids } from "../../src/viewers/geom/kicadSch.ts";
+import { parseSch, connectivity, hierarchicalConnectivity, parseSExpr, kids } from "../../src/viewers/geom/kicadSch.ts";
 let passed = 0; const t = (n: string, f: () => void) => { f(); passed++; console.log("ok -", n); };
 
 const MINI = `(kicad_sch (version 20250114) (lib_symbols (symbol "Device:R" (symbol "R_1_1" (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1")) (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2")))))
@@ -21,6 +21,31 @@ t("known-answer sheet: R1 pin1 (top) and R2 (rotated 90°) pin joined through wi
   const r2 = m.symbols[1]; const p = r2.pins[0]; assert.ok(Math.abs(p.x - 116.19) < 1e-9 && Math.abs(p.y - 50) < 1e-9, `R2 pin 1 at (${p.x}, ${p.y}) after a 90° counter-clockwise rotation (up → left on the y-down sheet; the real-netlist test below is what validates this convention)`);
   const c = connectivity(m); const n = c.nets.find((x) => x.pins.some((q) => q.ref === "R1" && q.pin === "1"))!;
   assert.equal(n.name, "SIG"); assert.deepEqual(n.pins.map((q) => `${q.ref}.${q.pin}`).sort(), ["R1.1", "R2.1"]);
+});
+
+// HIERARCHY (hierarchicalConnectivity, 2026-11-22): known-answer root + child sheet. Root: R1.1 wired to the sheet pin "SIG"; child: hierarchical label "SIG" wired to R2.1. Same net across files.
+const LIB = `(lib_symbols (symbol "Device:R" (symbol "R_1_1" (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1")) (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2")))))`;
+const ROOT = `(kicad_sch (version 20250114) ${LIB}
+ (symbol (lib_id "Device:R") (at 100 50 0) (unit 1) (property "Reference" "R1") (property "Value" "1k"))
+ (wire (pts (xy 100 46.19) (xy 100 30) (xy 120 30)))
+ (sheet (at 120 25) (size 20 10) (property "Sheetname" "sub") (property "Sheetfile" "child.kicad_sch") (pin "SIG" input (at 120 30 180))))`;
+const CHILD = `(kicad_sch (version 20250114) ${LIB}
+ (symbol (lib_id "Device:R") (at 60 50 0) (unit 1) (property "Reference" "R2") (property "Value" "2k"))
+ (wire (pts (xy 60 46.19) (xy 60 30) (xy 40 30)))
+ (hierarchical_label "SIG" (at 40 30 180)))`;
+t("hierarchy: sheet pin SIG joins R1.1 (root) with R2.1 (child instance 'sub')", () => {
+  const root = parseSch(ROOT); assert.equal(root.sheets[0].pins?.[0].name, "SIG");
+  const h = hierarchicalConnectivity(root, (f) => (f === "child.kicad_sch" ? parseSch(CHILD) : null));
+  const n = h.nets.find((x) => x.pins.some((q) => q.ref === "R1" && q.pin === "1"))!;
+  assert.deepEqual(n.pins.map((q) => `${q.ref}.${q.pin}`).sort(), ["R1.1", "sub/R2.1"]);
+  assert.deepEqual(h.missing, []);
+  const alone = connectivity(root).nets.find((x) => x.pins.some((q) => q.ref === "R1"))!; assert.equal(alone.pins.length, 1, "per-file connectivity alone does not cross sheets");
+});
+t("hierarchy: a missing child file is REPORTED, not skipped silently; a self-containing sheet is cut", () => {
+  const root = parseSch(ROOT);
+  assert.equal(hierarchicalConnectivity(root, () => null).missing.length, 1);
+  const selfRef = parseSch(CHILD.replace("(hierarchical_label", `(sheet (at 0 0) (size 5 5) (property "Sheetname" "again") (property "Sheetfile" "child.kicad_sch"))\n (hierarchical_label`));
+  const h = hierarchicalConnectivity(root, (f) => (f === "child.kicad_sch" ? selfRef : null)); assert.equal(h.cut.length, 1);
 });
 
 const REAL = path.join(os.homedir(), "ozone-data", "real", "pcb");

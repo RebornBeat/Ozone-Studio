@@ -95,13 +95,13 @@ async function archiveChecks(p, type) {
     if (!bin) return [check("archive_listing", null, "unzip not installed — archive NOT inspected")];
     const l = await run(bin, ["-Z", "-l", p]);
     if (!l.ok) return [check("archive_listing", false, l.stderr.slice(0, 300))];
-    const rows = l.stdout.split("\n").filter((x) => /^[-dl]r|^[-dl][-r]/.test(x));
+    const rows = l.stdout.split("\n").filter((x) => /^\S{10}\s+[\d.]+\s+\S+\s+\d+/.test(x));
     const names = []; let total = 0, comp = 0, links = 0, special = 0;
     for (const r of rows) {
       const f = r.trim().split(/\s+/);
-      if (r[0] === "l") links++; else if (!"-d".includes(r[0])) special++;
+      if (r[0] === "l") links++; else if (!"-d?".includes(r[0])) special++;
       total += Number(f[3]) || 0; comp += Number(f[5]) || 0;
-      names.push(f.slice(8).join(" "));
+      names.push(f.slice(9).join(" "));
     }
     const bad = names.filter((n) => n.startsWith("/") || n.split("/").includes("..") || /^[A-Za-z]:/.test(n));
     checks.push(check("archive_no_path_traversal", bad.length === 0, { entries: names.length, bad: bad.slice(0, 20) }));

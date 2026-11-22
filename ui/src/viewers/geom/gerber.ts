@@ -67,7 +67,8 @@ export function parseGerber(text: string, fileName = "layer.gbr"): PcbModel {
   const re = /%([^%]*)%|([^*%]*)\*/g; let mt: RegExpExecArray | null;
   while ((mt = re.exec(text))) { if (mt[1] !== undefined) for (const part of mt[1].split("*")) { if (part.trim()) tokens.push({ ext: true, body: part.trim() }); } else if (mt[2] !== undefined && mt[2].trim()) tokens.push({ ext: false, body: mt[2].trim() }); }
   let parse = coordParser(fmt, mm);
-  for (const { ext, body } of tokens) {
+  for (const { ext, body: body0 } of tokens) {
+    let body = body0;
     if (ext) {
       let q: RegExpExecArray | null;
       if ((q = /^FS([LT])A?X(\d)(\d)Y(\d)(\d)/.exec(body))) { fmt = { zeros: q[1] as "L" | "T", xi: Number(q[2]), xd: Number(q[3]) }; parse = coordParser(fmt, mm); }
@@ -107,7 +108,8 @@ export function parseGerber(text: string, fileName = "layer.gbr"): PcbModel {
       else {
         const i = cm[3] !== undefined ? parse(cm[3], "x") : 0, j = cm[4] !== undefined ? -parse(cm[4], "y") : 0; const cx = x + i, cy = y + j;
         const a0 = Math.atan2(y - cy, x - cx); let a1 = Math.atan2(ny - cy, nx - cx); const r = Math.hypot(x - cx, y - cy);
-        const ccw = mode === "G03"; if (ccw === false && a1 > a0) a1 -= 2 * Math.PI; if (ccw && a1 < a0) a1 += 2 * Math.PI; // screen y-down flips sense: handled by the sign of J above
+        const ccw = mode === "G03"; // Gerber senses are for y-UP; the model is y-DOWN (y negated), so G03 (CCW) DEcreases the angle here and G02 (CW) INcreases it (found by the known-answer test)
+        if (ccw && a1 > a0) a1 -= 2 * Math.PI; if (!ccw && a1 < a0) a1 += 2 * Math.PI;
         const am = (a0 + a1) / 2; m.arcs.push({ sx: x, sy: y, mx: cx + r * Math.cos(am), my: cy + r * Math.sin(am), ex: nx, ey: ny, w, layer, net: null } as PcbArc);
       }
     } else if (d === 3 && cur) {

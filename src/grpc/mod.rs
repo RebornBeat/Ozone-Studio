@@ -8809,6 +8809,14 @@ mod declared_tests {
 #[cfg(test)]
 mod review_input_redaction_tests {
     use super::redact_binary_for_review;
+    #[test]
+    fn review_verdict_cache_hits_only_after_a_clean_put_and_is_keyed_exactly() {
+        let k = format!("test-key-{}", std::process::id());
+        assert!(!super::review_cache_hit(&k), "nothing cached yet");
+        super::review_cache_put(&k);
+        assert!(super::review_cache_hit(&k));
+        assert!(!super::review_cache_hit(&format!("{k}x")), "a different key never hits");
+    }
     use serde_json::json;
 
     #[test]
