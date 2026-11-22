@@ -17,7 +17,7 @@ export interface ViewerEntry {
 
 export const VIEWERS: ViewerEntry[] = [
   { id: "mesh", label: "3D mesh", modality: "3D", extensions: ["obj", "stl", "ply", "gltf", "glb"], component: React.lazy(() => import("./components/MeshFileViewer")), status: "built" },
-  { id: "pcb", label: "PCB board", modality: "electronics", extensions: ["kicad_pcb"], component: React.lazy(() => import("./components/PcbFileViewer")), status: "built" },
+  { id: "pcb", label: "PCB board", modality: "electronics", extensions: ["kicad_pcb", "gbr", "gtl", "gbl", "gto", "gbo", "gts", "gbs", "gtp", "gbp", "gko", "gm1", "drl", "xln"], component: React.lazy(() => import("./components/PcbFileViewer")), status: "built" },
   { id: "image", label: "Image", modality: "image", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"], component: React.lazy(() => import("./components/ImageViewer")), status: "built" },
   { id: "audio", label: "Audio", modality: "audio", extensions: ["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus"], component: React.lazy(() => import("./components/AudioViewer")), status: "built" },
   { id: "schematic", label: "Schematic", modality: "electronics", extensions: ["kicad_sch"], component: React.lazy(() => import("./components/SchematicFileViewer")), status: "built" },

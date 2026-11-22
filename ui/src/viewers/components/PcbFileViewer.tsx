@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { PcbViewer } from "./PcbViewer";
+import { parseGerberOrDrill } from "../geom/gerber";
 import { parsePcb, analyzePcb, buildOutline, type PcbModel, type PcbReport, type Outline } from "../geom/kicadPcb";
 import { findStudiesFor } from "../data/studyLookup";
 import type { StudyView } from "../geom/studyParse";
@@ -12,16 +13,18 @@ export const PcbFileViewer: React.FC<{ file: File }> = ({ file }) => {
   const [studies, setStudies] = useState<StudyView[]>([]);
   useEffect(() => {
     let cancelled = false;
+    const isKicad = file.name.toLowerCase().endsWith(".kicad_pcb"); // Gerber / Excellon layer files (geom/gerber.ts, untested 2026-11-22) are parsed on the main thread
     setS({ state: "loading" });
     const main = async () => {
       try {
-        const t0 = performance.now(); const model = parsePcb(await file.text()); const t1 = performance.now();
+        const t0 = performance.now(); const text = await file.text(); const model = isKicad ? parsePcb(text) : parseGerberOrDrill(text, file.name); const t1 = performance.now();
         const report = analyzePcb(model); const outline = buildOutline(model.gfx);
         if (!cancelled) setS({ state: "ready", data: { model, report, outline, timings: { parseMs: t1 - t0, analyzeMs: performance.now() - t1, where: "main-thread" } } });
       } catch (e) { if (!cancelled) setS({ state: "error", error: e instanceof Error ? e.message : String(e) }); }
     };
     let w: Worker | null = null;
-    try {
+    if (!isKicad) void main();
+    else try {
       w = new Worker(new URL("../workers/pcbWorker.ts", import.meta.url), { type: "module" });
       w.onmessage = (e: MessageEvent) => { if (cancelled) return; if (e.data.error) setS({ state: "error", error: e.data.error }); else setS({ state: "ready", data: { ...e.data, timings: { ...e.data.timings, where: "worker" } } }); };
       w.onerror = () => { w?.terminate(); w = null; void main(); };

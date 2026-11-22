@@ -23,6 +23,7 @@
  * events, an empty/loading/error world says why.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getViewerSelection, setViewerSelection, useViewerSelection } from "../viewers/selectionBus";
 import {
   GitBranch,
   Crosshair,
@@ -713,6 +714,24 @@ export const GraphNativeWorkspace: React.FC<GraphNativeWorkspaceProps> = ({
       });
     return { confidence: g.confidence, contentPreview: g.contentPreview, props };
   }, [selectedNode, nodeById]);
+  // SELECTION BUS (queue "Graph panels", written 2026-11-22, NOT yet built/run): selecting a graph node publishes its name as a key (component refs, net names, part names are the shared
+  // cross-modality handles); a selection published by a viewer (schematic / PCB / mesh / image) with keys selects the graph node of the same name. `source` stops the echo.
+  const busSel = useViewerSelection();
+  useEffect(() => {
+    if (!selectedNode || selectedNode.kind !== "node") return;
+    const g = nodeById.get(selectedNode.id);
+    const nm = (g as unknown as { name?: string | null } | undefined)?.name;
+    if (!nm) return;
+    const cur = getViewerSelection();
+    if (cur?.source === "graph-workspace" && cur.keys?.[0] === nm) return;
+    setViewerSelection({ source: "graph-workspace", kind: "node", ids: [], keys: [nm], label: nm });
+  }, [selectedNode, nodeById]);
+  useEffect(() => {
+    if (!busSel || busSel.source === "graph-workspace" || !busSel.keys?.length) return;
+    const want = new Set(busSel.keys.map((k) => k.toLowerCase()));
+    const hit = nodes.find((n) => { const nm = (n as unknown as { name?: string | null }).name; return !!nm && want.has(nm.toLowerCase()); });
+    if (hit) setSelectedId(hit.id);
+  }, [busSel, nodes]);
   const neighbours = useMemo(() => {
     if (selectedIndex === null) return [];
     const out: { node: WorldNode; cls: string }[] = [];
