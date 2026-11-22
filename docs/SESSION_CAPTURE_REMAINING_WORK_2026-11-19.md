@@ -56,3 +56,7 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 | ★ Chat/loops | consciousness analysing the orchestrator's response CONTENT; per-loop response selection; conversational reply threading | open (§A) |
 | ★ Platform findings | Stage 3 gather noise (~35 irrelevant methodologies); I-Loop input inflated by agent-call events; emotional state stale since 2026-11-15; strength-N votes collapse over the agent; text-modality calls to rate-limited OpenRouter; paused task 532 resumable | open (§A) |
 | ★ Designed-not-built | vault-mcp broker; config key migration; farm lens; in-world indicators | open (DESIGNED_NOT_BUILT_REGISTRY) |
+
+
+## Update 2026-11-22 (edit phase)
+Edited, parse-only, NOT built/tested: download/install gate (partial: see ledger), review-verdict cache, cad_tessellate, LaTeX subset, hierarchical schematic nets, graph_crosslink, graph⇄viewer selection bus, Gerber/Excellon importer, radar domain graph, Lexicon class API (host side). Every remaining open row above is either listed with its reason in docs/EDITS_PENDING_BUILD_TEST_2026-11-22.md ("NOT edited in this phase") or is a measurement / live-walk item.

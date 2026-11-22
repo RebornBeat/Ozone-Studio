@@ -24,7 +24,7 @@ pub fn stoplist_enabled() -> bool {
 }
 
 fn is_stopword_with(w: &str, stop: bool) -> bool {
-    stop && STOPWORDS.contains(&w)
+    stop && crate::lexicon::is_function_word("en", w).unwrap_or_else(|| STOPWORDS.contains(&w))
 }
 
 /// Lower-cased content words of `text`: alphanumeric runs (inner `-`/`_` kept) of length >= 3 that are not stopwords, de-duplicated in

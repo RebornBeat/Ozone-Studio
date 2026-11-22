@@ -90,7 +90,9 @@ impl SearchStrategy for KeywordScan {
         // Filtering both sides — query AND stored keywords — fixes this for
         // every keyword-based container search system-wide, not just the
         // call sites that surfaced it.
-        let is_signal = |k: &str| k.len() >= 3 && !STOPWORDS.contains(&k);
+        // Lexicon first (function-word class from the graphed English Lexicon); the static list below is only the fallback when no Lexicon shard is installed.
+        let fw = crate::lexicon::function_words("en");
+        let is_signal = |k: &str| k.len() >= 3 && !match &fw { Some(f) => f.is_function(k), None => STOPWORDS.contains(&k) };
         let lowered: Vec<String> = keywords
             .iter()
             .map(|k| k.to_lowercase())

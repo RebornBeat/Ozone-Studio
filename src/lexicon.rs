@@ -179,6 +179,24 @@ pub fn class_of(lang: &str, word: &str) -> Option<&'static str> {
     Some(if s.classes.get(&word.trim().to_lowercase()).map(String::as_str) == Some("function") { "function" } else { "content" })
 }
 
+/// TEXT-MODALITY CLASS API (queue "Lexicon class API", written 2026-11-22, NOT yet built/tested): `Some(true)` = the word is a FUNCTION word in `lang` per the graphed Lexicon, `Some(false)` = content
+/// word, `None` = no Lexicon shard for the language (the caller then uses its baseline list, flagged as a fallback — never English rules on another language). This is the one place that
+/// replaces the static STOPWORD lists (zsei/search.rs, orchestrator/request_terms.rs; the text and math pipelines call /lexicon/resolve instead).
+pub fn is_function_word(lang: &str, word: &str) -> Option<bool> {
+    class_of(lang, word).map(|c| c == "function")
+}
+
+/// The same verdict for hot loops: resolve the language shard ONCE, then test many words without re-locking or touching the filesystem. `None` = no shard for the language.
+pub struct FunctionWords(Arc<Shard>);
+impl FunctionWords {
+    pub fn is_function(&self, word: &str) -> bool {
+        self.0.classes.get(&word.trim().to_lowercase()).map(String::as_str) == Some("function")
+    }
+}
+pub fn function_words(lang: &str) -> Option<FunctionWords> {
+    shard(lang).map(FunctionWords)
+}
+
 /// Record a corrected / heard / proposed pronunciation; it outranks the shard. Appends `learned.tsv` and refreshes the cached shard.
 pub fn record_learned(lang: &str, word: &str, phones: &str, notation: &str, source: &str) -> Result<(), String> {
     let w = word.trim().to_lowercase();
