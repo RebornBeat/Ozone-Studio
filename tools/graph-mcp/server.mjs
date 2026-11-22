@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordGraph } from "../shared/graph_record.mjs";
 import { recordStudy } from "../shared/study_record.mjs";
+import { crosslink } from "./crosslink.mjs";
 
 const PORT = Number(process.env.OZONE_GRAPH_PORT ?? 3289);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -35,7 +36,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
-const TOOLS = ["graph_modalities", "graph_build", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -53,6 +54,7 @@ async function handle(tool, input) {
     if (input.record !== false) rec = await recordStudy({ modality: a.modality, kind: tool, subject: path.basename(abs), summary: a.say(out), metrics: out });
     return { success: true, output: out, recorded_container_id: rec?.id ?? null };
   }
+  if (tool === "graph_crosslink") return { success: true, output: await crosslink(input) };
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");

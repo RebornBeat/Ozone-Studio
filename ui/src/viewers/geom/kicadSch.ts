@@ -4,7 +4,7 @@
  * counter-clockwise on screen), wires, buses, junctions, labels (local / global / hierarchical), power symbols, no-connects, sheet boxes; nothing is capped.
  * `connectivity` derives the NETS from geometry (pins on wire ends or along wires, junctions, labels and power symbols by name) so a schematic can be linked to its board by
  * reference designator and net name — cross-checked against `kicad-cli sch export netlist` on a real sheet (ui/tests/viewers/sch.test.ts). Hierarchical sheets are drawn as boxes;
- * nets that cross sheets are NOT resolved (each file is analysed on its own) — stated, not hidden.
+ * nets that cross sheets are resolved only by hierarchicalConnectivity() (sheet pin <-> hierarchical label, global labels, power names; written 2026-11-22, not yet run); connectivity() alone is per file.
  */
 // Self-contained on purpose: the s-expression reader is repeated here (not imported from kicadPcb.ts) so this module runs under plain Node's type stripping as well as in the bundle.
 export type SExpr = string | SExpr[];
@@ -34,7 +34,8 @@ export interface SchLibSymbol { name: string; power: boolean; units: UnitDef[]; 
 export interface SchPlacedPin { number: string; name: string; x: number; y: number; ex: number; ey: number; }
 export interface SchSymbol { libId: string; ref: string; value: string; x: number; y: number; rot: number; mirror: "" | "x" | "y"; unit: number; power: boolean; pins: SchPlacedPin[]; gfx: SchGfx[]; }
 export interface SchLabel { name: string; x: number; y: number; kind: "local" | "global" | "hierarchical"; }
-export interface SchSheet { name: string; file: string; x: number; y: number; w: number; h: number; }
+export interface SchSheetPin { name: string; x: number; y: number; }
+export interface SchSheet { name: string; file: string; x: number; y: number; w: number; h: number; pins?: SchSheetPin[]; }
 export interface SchModel {
   version: string; title: string;
   symbols: SchSymbol[]; wires: number[][]; buses: number[][]; junctions: number[][]; labels: SchLabel[]; noConnects: number[][]; sheets: SchSheet[];
@@ -135,7 +136,8 @@ export function parseSch(text: string): SchModel {
   const sheets: SchSheet[] = kids(root, "sheet").map((sh) => {
     const a = first(sh, "at"), sz = first(sh, "size"); let name = "", file = "";
     for (const p of kids(sh, "property")) { if (str(p[1]) === "Sheetname" || str(p[1]) === "Sheet name") name = str(p[2]); if (str(p[1]) === "Sheetfile" || str(p[1]) === "Sheet file") file = str(p[2]); }
-    return { name, file, x: num(a?.[1]), y: num(a?.[2]), w: num(sz?.[1]), h: num(sz?.[2]) };
+    const pins: SchSheetPin[] = kids(sh, "pin").map((pp) => { const pa = first(pp, "at"); return { name: str(pp[1]), x: num(pa?.[1]), y: num(pa?.[2]) }; });
+    return { name, file, x: num(a?.[1]), y: num(a?.[2]), w: num(sz?.[1]), h: num(sz?.[2]), pins };
   });
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const grow = (x: number, y: number) => { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; };
@@ -152,7 +154,8 @@ export interface SchNet { name: string | null; pins: { ref: string; pin: string 
 const Q = 100; // quantise to 0.01 mm
 const key = (x: number, y: number) => `${Math.round(x * Q)},${Math.round(y * Q)}`;
 
-export function connectivity(m: SchModel): { nets: SchNet[]; netOfPin: Map<string, number> } {
+export interface SchPorts { rootOfPin: Map<string, string>; hier: Map<string, string>; sheetPin: Map<string, string>; globals: Map<string, string>; }
+export function connectivity(m: SchModel): { nets: SchNet[]; netOfPin: Map<string, number>; ports: SchPorts } {
   const parent = new Map<string, string>();
   const find = (a: string): string => { let r = a; while ((parent.get(r) ?? r) !== r) r = parent.get(r)!; let c = a; while ((parent.get(c) ?? c) !== r && c !== r) { const nx = parent.get(c) ?? c; parent.set(c, r); c = nx; } if (!parent.has(r)) parent.set(r, r); return r; };
   const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
@@ -182,5 +185,53 @@ export function connectivity(m: SchModel): { nets: SchNet[]; netOfPin: Map<strin
   m.wires.forEach((w, wi) => { const r = find(key(w[0], w[1])); const n = byRoot.get(r); if (n) n.wires.push(wi); });
   const nets = [...byRoot.values()].sort((a, b) => b.pins.length - a.pins.length);
   const netOfPin = new Map<string, number>(); nets.forEach((n, i) => n.pins.forEach((p) => netOfPin.set(`${p.ref}.${p.pin}`, i)));
-  return { nets, netOfPin };
+  // PORTS (hierarchy support, written 2026-11-22, untested): the union-find root of every pin, hierarchical label, sheet pin and global name, so hierarchicalConnectivity can join them across files
+  const ports: SchPorts = { rootOfPin: new Map(), hier: new Map(), sheetPin: new Map(), globals: new Map() };
+  for (const [rp, k] of pinNode) ports.rootOfPin.set(rp, find(k));
+  for (const l of m.labels) { const r = find(touch(l.x, l.y)); if (l.kind === "hierarchical") ports.hier.set(l.name, r); else if (l.kind === "global") ports.globals.set(l.name, r); }
+  for (const sh of m.sheets) for (const sp of sh.pins ?? []) ports.sheetPin.set(`${sh.name}|${sp.name}`, find(touch(sp.x, sp.y)));
+  for (const s of m.symbols) if (s.power && s.value !== "PWR_FLAG" && !s.libId.endsWith("PWR_FLAG")) for (const p of s.pins) ports.globals.set(s.value, find(touch(p.x, p.y)));
+  return { nets, netOfPin, ports };
+}
+
+/**
+ * Nets ACROSS sheets (queue "Sub-sheet schematic nets"; written 2026-11-22, NOT run). Walks the sheet hierarchy from the root (instance path = sheet names joined by "/", depth cap 16, a file
+ * that contains itself is cut and reported), runs `connectivity` per instance (so the same file used twice stays two instances), then joins: a parent's sheet pin NAME with the child's
+ * hierarchical label of that name; global labels and power names (+5V, GND) across ALL instances. Pins are reported as "path/REF" (root refs are unprefixed). `load(file)` returns the parsed
+ * child model or null (reported in `missing`, never silently skipped).
+ */
+export function hierarchicalConnectivity(rootModel: SchModel, load: (file: string) => SchModel | null): { nets: SchNet[]; instances: string[]; missing: string[]; cut: string[] } {
+  const parent = new Map<string, string>();
+  const find = (a: string): string => { let r = a; while ((parent.get(r) ?? r) !== r) r = parent.get(r)!; parent.set(a, r); return r; };
+  const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  const instances: string[] = [], missing: string[] = [], cut: string[] = [];
+  const pinsOf: { id: string; ref: string; pin: string; name: string | null }[] = [];
+  const globalsSeen = new Map<string, string>();
+  const names = new Map<string, string>();
+  const visit = (m: SchModel, path: string, chain: string[]) => {
+    instances.push(path || "/");
+    const c = connectivity(m);
+    const id = (r: string) => `${path}#${r}`;
+    c.nets.forEach((n) => { if (n.name) { /* names resolved below */ } });
+    for (const [rp, r] of c.ports.rootOfPin) { const dot = rp.lastIndexOf("."); pinsOf.push({ id: id(r), ref: (path ? path + "/" : "") + rp.slice(0, dot), pin: rp.slice(dot + 1), name: null }); }
+    for (const n of c.nets) if (n.name) for (const pn of n.pins) { const r = c.ports.rootOfPin.get(`${pn.ref}.${pn.pin}`); if (r) names.set(id(r), n.name); }
+    for (const [gname, r] of c.ports.globals) { const prev = globalsSeen.get(gname); if (prev) union(prev, id(r)); else globalsSeen.set(gname, id(r)); }
+    for (const sh of m.sheets) {
+      const childPath = (path ? path + "/" : "") + sh.name;
+      if (chain.includes(sh.file)) { cut.push(`${childPath} (${sh.file} contains itself)`); continue; }
+      if (chain.length >= 16) { cut.push(`${childPath} (depth cap)`); continue; }
+      const child = load(sh.file);
+      if (!child) { missing.push(`${childPath} -> ${sh.file}`); continue; }
+      const cc = connectivity(child);
+      for (const sp of sh.pins ?? []) {
+        const pr = c.ports.sheetPin.get(`${sh.name}|${sp.name}`), hr = cc.ports.hier.get(sp.name);
+        if (pr && hr) union(id(pr), `${childPath}#${hr}`);
+      }
+      visit(child, childPath, [...chain, sh.file]);
+    }
+  };
+  visit(rootModel, "", [""]);
+  const byRoot = new Map<string, SchNet>();
+  for (const p of pinsOf) { const r = find(p.id); const n = byRoot.get(r) ?? { name: null, pins: [], wires: [] }; n.pins.push({ ref: p.ref, pin: p.pin }); const nm = names.get(p.id); if (nm && !n.name) n.name = nm; byRoot.set(r, n); }
+  return { nets: [...byRoot.values()].sort((a, b) => b.pins.length - a.pins.length), instances, missing, cut };
 }
