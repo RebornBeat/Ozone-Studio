@@ -33,6 +33,7 @@
 //
 // Env: OZONE_SECURITY_PORT (default 3240).
 
+import { handle as downloadHandle } from "./download_check.mjs";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { handle as containerHandle } from "./container_inspect.mjs";
@@ -116,6 +117,13 @@ const server = createServer((req, res) => {
       if (tool === "security-mcp") tool = "security_status";
       // `container-runtime-inspection` is the provider-identity row of the (once dead) stub; the real tools are container_* (tools/security-mcp/container_inspect.mjs)
       if (tool === "container-runtime-inspection") tool = "container_runtimes";
+      if (tool.startsWith("download_")) {
+        try {
+          const dr = await downloadHandle(tool, input);
+          reply(res, 200, dr ?? { success: false, error: `unknown download tool '${tool}'` });
+        } catch (e) { reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) }); }
+        return;
+      }
       if (tool.startsWith("container_")) {
         try {
           const cr = await containerHandle(tool, input);

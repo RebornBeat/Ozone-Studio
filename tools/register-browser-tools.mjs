@@ -104,6 +104,7 @@ const FAMILIES = {
     cad_status: "FreeCAD (open source) availability",
     mesh_study: "3D modality StudyMesh on an .obj/.stl/.ply/.gltf/.glb: face-type shares, poles, edge uniformity, element quality, symmetry, proportions, watertightness",
     cad_graph: "CAD GRAPH from .FCStd (the document dependency graph: sketch -> feature -> body, constraints, geometry) or STEP / IGES / BREP (B-rep face adjacency), recorded so the host fans it out",
+    cad_tessellate: "CAD -> MESH bridge: tessellate each final solid (or STEP/IGES/BREP shape) of a CAD file to OBJ at a stated deflection; optional mesh_study of each result (derived artefact; the B-rep stays the source)",
     cad_study: "CAD guide checks from a .FCStd/.step/.iges/.brep: sketch constraint state (fully constrained?), solid volume/area/faces by surface type/validity/bbox (read-only, slow startup)",
   } },
   affinity: { port: Number(process.env.OZONE_AFFINITY_PORT ?? 3287), version: "0.1.0", tools: {
@@ -142,6 +143,8 @@ const FAMILIES = {
     container_network_namespace: "is a process in this machine's network namespace or an isolated one (/proc/<pid>/ns/net); read-only",
     container_listening_ports: "listening sockets annotated with each process's network namespace (isolated-namespace sockets are invisible without root — said in the result); read-only",
     container_permissions: "a Flatpak app's manifest permissions + user overrides with risk flags (host/home filesystem, buses, device=all, Flatpak talk-name escape, network, ipc); read-only",
+    download_check: "DOWNLOAD GATE: hash, magic-byte type vs extension, executable/active-content markers, archive listing (zip-slip, symlinks, bomb caps) WITHOUT extracting, optional local ClamAV; yes/no checks with evidence, never auto-run; url form quarantines (HTTP >=400 = not saved)",
+    download_audit_dir: "run download_check over every file under a directory (chunked: offset/limit) — the retro-audit of ~/ozone-data/real and installs",
     "container-runtime-inspection": "provider identity row for the container inspection tools (alias of container_runtimes): the registry used to hold this name as a dead stdio stub",
     "security-mcp": "provider identity row for the security tool server (alias of security_status): the registry used to hold this name as a dead stdio stub",
   } },

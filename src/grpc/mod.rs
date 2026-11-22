@@ -7620,6 +7620,26 @@ fn redact_binary_for_review(v: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// Clean-allow verdict cache for call-level jurisdiction reviews (see the note at the call site). TTL and size are bounded.
+static REVIEW_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+const REVIEW_CACHE_TTL_SECS: u64 = 600;
+const REVIEW_CACHE_MAX: usize = 2048;
+fn review_cache_hit(key: &str) -> bool {
+    let m = REVIEW_CACHE.get_or_init(Default::default);
+    let g = match m.lock() { Ok(g) => g, Err(_) => return false };
+    g.get(key).map(|t| t.elapsed().as_secs() < REVIEW_CACHE_TTL_SECS).unwrap_or(false)
+}
+fn review_cache_put(key: &str) {
+    let m = REVIEW_CACHE.get_or_init(Default::default);
+    if let Ok(mut g) = m.lock() {
+        if g.len() >= REVIEW_CACHE_MAX {
+            g.retain(|_, t| t.elapsed().as_secs() < REVIEW_CACHE_TTL_SECS);
+            if g.len() >= REVIEW_CACHE_MAX { g.clear(); }
+        }
+        g.insert(key.to_string(), std::time::Instant::now());
+    }
+}
+
 async fn jurisdiction_review_for_call(
     runtime: &crate::OzoneRuntime,
     tool: &str,
@@ -7671,6 +7691,17 @@ async fn jurisdiction_review_for_call(
     // full context plus the span-out law evidence and decides Allow / Warn / Block. It never blocks when it cannot judge: the caller gets
     // AWAITING_OPERATOR-style retry semantics (a durable awaiting item), exactly like a held outbound call.
     let candidates = crate::orchestrator::jurisdiction::categorize_jurisdiction_matches(&rules, &haystack, &mut jr); // retrieval order only
+    // REVIEW-VERDICT CACHE (queue "Review caching", written 2026-11-22, not yet built/tested): an identical call (tool + entry + redacted input
+    // + the rules' fingerprint) that was judged a CLEAN allow within the TTL is not re-reviewed. Only clean allows are cached — a block, warn,
+    // confirmation, pending or awaiting outcome is never cached (asymmetric: no cached restriction, no cached unjudged state), and any rules
+    // change alters the fingerprint, so the cache cannot outlive the law it was judged against. In-memory only; a restart re-reviews.
+    let cache_key = {
+        let fp = crate::orchestrator::jurisdiction::policy::rules_fingerprint(&rules);
+        blake3::hash(format!("{}|{}|{}|{}", tool, entry, fp, haystack).as_bytes()).to_hex().to_string()
+    };
+    if review_cache_hit(&cache_key) {
+        return jr;
+    }
     if call_is_jurisdictional_action(tool, entry) {
         let data_dir = runtime.config.general.data_dir.clone();
         crate::orchestrator::jurisdiction::resolve_jurisdiction_review(
@@ -7688,6 +7719,9 @@ async fn jurisdiction_review_for_call(
             None,
         )
         .await;
+    }
+    if !jr.blocked && !jr.awaiting && jr.pending_reviews.is_empty() && jr.warnings.is_empty() && jr.confirmations.is_empty() {
+        review_cache_put(&cache_key);
     }
     // AUDIT: the review outcome is an append-only decision row (hashes and the entry label only).
     let pol = crate::orchestrator::jurisdiction::policy::load_policy();

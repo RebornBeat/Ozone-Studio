@@ -16,7 +16,7 @@ import { execFile } from "node:child_process";
 
 const PORT = Number(process.env.OZONE_CAD_PORT ?? 3286);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TOOLS = ["cad_status", "cad_study", "mesh_study", "cad_graph"];
+const TOOLS = ["cad_status", "cad_study", "mesh_study", "cad_graph", "cad_tessellate"];
 const MESH_EXT = [".obj", ".stl", ".ply", ".gltf", ".glb"];
 const THREED = process.env.OZONE_THREED_PIPELINE ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "3D");
 const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep"];
@@ -48,6 +48,24 @@ async function handle(tool, input) {
     const ids = [];
     if (input.record !== false) for (const m of studies) ids.push((await recordStudy({ modality: "3d", kind: "mesh_study", subject: `${path.basename(abs)} / ${m.name}`, summary: summaries.mesh(m), metrics: m })).id);
     return { success: true, output: { studies }, recorded_container_ids: ids };
+  }
+  if (tool === "cad_tessellate") {
+    // CAD -> MESH bridge (freecad_tessellate.py): exact B-rep tessellated to OBJ so mesh_study can study it; optional mesh_study of each result. (edit-phase 2026-11-22, untested)
+    if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };
+    const abs = path.resolve(String(input.path ?? ""));
+    if (!EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing CAD file (${EXT.join(" ")})`);
+    const defl = Number(input.deflection ?? 0.1); if (!(defl > 0)) throw new Error("`deflection` must be > 0");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ozone-cadt-"));
+    const objDir = input.out_dir ? path.resolve(String(input.out_dir)) : path.join(os.homedir(), "ozone-data", "derived", "cad_tessellate");
+    fs.mkdirSync(objDir, { recursive: true });
+    try {
+      const dst = path.join(dir, path.basename(abs)); fs.copyFileSync(abs, dst); const out = path.join(dir, "out.json");
+      await runFreecad(app, { OZONE_CAD_FILE: dst, OZONE_CAD_OUT: out, OZONE_CAD_OBJ_DIR: objDir, OZONE_CAD_DEFLECTION: String(defl), HOME: process.env.HOME }, "freecad_tessellate.py");
+      if (!fs.existsSync(out)) return { success: false, error: "FreeCAD produced no tessellation (timed out or crashed)" };
+      const r = JSON.parse(fs.readFileSync(out, "utf8")); if (!r.success) return r;
+      if (input.study) for (const m of r.output.meshes) { try { m.mesh_study = (await handle("mesh_study", { path: m.obj, record: input.record })).output; } catch (e) { m.mesh_study_error = String(e.message ?? e); } }
+      return r;
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   if (tool === "cad_graph") {
     // CAD GRAPH (freecad_graph.py): the document's dependency graph (sketch -> feature -> body, constraints, geometry) for .FCStd, the B-rep face adjacency graph for STEP / IGES / BREP
