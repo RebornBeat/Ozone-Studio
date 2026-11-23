@@ -352,6 +352,27 @@ impl Vault {
         r.map(|s| (lease.label, s))
     }
 
+    /// PROVIDER KEYS FOR THE HOST'S OWN PIPELINES (config key migration; written 2026-11-23, NOT yet built/tested): `ApiKey` items whose label is an environment-variable name
+    /// (e.g. `OPENROUTER_API_KEY`, the name `[models] api_key_env` points at) are handed to a pipeline CHILD process as that variable — only when the vault is unlocked and the
+    /// host's own environment does not already set it. Every hand-over is a lease + redeem and is audited (label and purpose only, never the secret); a locked vault yields nothing
+    /// (the pipeline then fails loudly on the missing key, exactly as before). The value goes straight into the child's environment and is never logged.
+    pub fn provider_env_for_pipelines(&self, who: &str) -> Vec<(String, String)> {
+        let Ok(items) = self.list() else { return Vec::new() };
+        let mut out = Vec::new();
+        for it in items {
+            let ok_name = !it.label.is_empty() && it.label.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) && it.label.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            if it.kind != "ApiKey" || !ok_name || std::env::var(&it.label).map(|v| !v.is_empty()).unwrap_or(false) {
+                continue;
+            }
+            if let Ok((tok, _)) = self.lease(&it.label, 5, "host pipeline provider key", who) {
+                if let Ok((label, secret)) = self.redeem(&tok, who) {
+                    out.push((label, secret));
+                }
+            }
+        }
+        out
+    }
+
     /// Human-only plaintext reveal: decrypts the file afresh with the passphrase the operator just typed (independent of any unlock).
     pub fn reveal_with_passphrase(&self, label: &str, passphrase: &str) -> Result<String, String> {
         self.throttle()?;
@@ -425,6 +446,25 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(d.join("vault/vault.bin")).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn provider_keys_reach_pipelines_only_when_unlocked_named_like_env_vars_and_not_already_set() {
+        let d = tmp("provenv");
+        let v = Vault::new(&d);
+        v.init("correct horse battery", "t").unwrap();
+        v.set("ApiKey", "OZ_TEST_PROVIDER_KEY_A", "secret-a", serde_json::json!({}), "t").unwrap();
+        v.set("ApiKey", "OZ_TEST_PROVIDER_KEY_B", "secret-b", serde_json::json!({}), "t").unwrap();
+        v.set("ApiKey", "not an env name", "secret-c", serde_json::json!({}), "t").unwrap();
+        v.set("Note", "OZ_TEST_NOTE", "secret-d", serde_json::json!({}), "t").unwrap();
+        std::env::set_var("OZ_TEST_PROVIDER_KEY_B", "already-set");
+        let got = v.provider_env_for_pipelines("t");
+        assert_eq!(got, vec![("OZ_TEST_PROVIDER_KEY_A".to_string(), "secret-a".to_string())], "only the unset, env-named ApiKey");
+        v.lock("t");
+        assert!(v.provider_env_for_pipelines("t").is_empty(), "a locked vault yields nothing");
+        let a = std::fs::read_to_string(d.join("vault/audit.jsonl")).unwrap();
+        assert!(!a.contains("secret-a"), "audit never holds a secret");
+        std::env::remove_var("OZ_TEST_PROVIDER_KEY_B");
     }
 
     #[test]

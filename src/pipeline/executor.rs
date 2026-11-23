@@ -1042,6 +1042,10 @@ impl PipelineExecutor {
             };
             cmd.env("OZONE_LIMITER_DIR", dir);
         }
+        // Provider keys held in the Ozone Vault (when unlocked) reach the pipeline child as their env var; nothing is logged and nothing is written to disk.
+        for (k, v) in crate::vault::global().provider_env_for_pipelines("host-pipeline") {
+            cmd.env(k, v);
+        }
         if let Some(ctx) = trace_ctx.as_ref() {
             for (k, v) in ctx.env_pairs() {
                 cmd.env(k, v);
