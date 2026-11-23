@@ -34,3 +34,19 @@ Level of every item: PARSE-ONLY (node --check / python ast) — not compiled, no
 
 Remaining edit candidates (not yet written): reviewer description from image graph (needs a design: the review runs in Rust before any graph exists); ODB++/Eagle importers; domain graphs for sonar/IMU/haptic (no real data yet); coreference/claim classification; Lexicon class API; Ears UI/trainer; chat response-content analysis; Stage 3 gather noise; vault-mcp. Voice Box and Roblox stay docs-only/parked.
 Order afterwards (operator): build + test → live surgery continues → test campaign with Claude as agent-provider first (one or two runs) then OpenRouter, covering every modality.
+
+## RESULTS (2026-11-22/23, build + test phase 1) — each edit at its true level
+Build: `cargo build` OK (4m28s); `tsc --noEmit` clean after one fix. Host restarted (crash recovery), tools re-registered (security 15, cad 5, graph 10), backing MCPs started, `ozone_agent_offer` done.
+| Edit | Level reached | Evidence / findings |
+|------|---------------|---------------------|
+| E1 download_check | TESTED (node, 9 tests) + LIVE through host `/mcp/call` (jurisdiction review answered by agent) for `download_audit_dir` | the zip-slip test FOUND A REAL BUG (unzip -Z column offset + "?rw" type char) — fixed. Retro-audit of ~/ozone-data/real (first 200 of 235 files): 12 flagged — 11 files with the executable bit set (UCI HAR extracted from a zip; stripped with chmod a-x, 0 remain) and `imu/uci_har.zip` containing a nested archive ("UCI HAR Dataset.zip" — the dataset's own inner zip, benign, reported). Not performed (said, not passed): published-checksum comparison for files with none supplied, ClamAV (not installed). Remaining audit page: offset 200 (35 files). STILL NOT BUILT: pip hash pinning/install recording, DownloadCheck graph container, SecurityFinding routing, hash-only lookup, sandboxed run |
+| E2 review cache | UNIT-TESTED (cargo) | hit only after a clean put; different key never hits. Live behaviour (two identical calls → one review) NOT yet observed |
+| E3 cad_tessellate | LIVE (real STEP: 608ZZ ball bearing) | OBJ 3528 tris, mesh volume 2242.004 vs B-rep 2242.9335 (0.04% apart, deflection 0.05); closed, oriented, 0 non-manifold; mesh_study ran on it; graphs recorded (mesh 43396, cad 43398) |
+| E4 LaTeX | UNIT-TESTED (python) | x²/2=8 → ±4, √x=3 → 9, \sum reported as Unparsed (not dropped), labelled LaTeX statement kept |
+| E5 hierarchical nets | UNIT-TESTED known-answer (ts); real multi-sheet project NOT available (the real demo sheets are single-file) | missing child + self-containing sheet reported; real KiCad-netlist cross-check still passes for the single-sheet case |
+| E6 graph_crosslink | LIVE | bearing mesh↔CAD: 0 links (honest: no shared handles); PCB graph ↔ PCB graph of same board: 100 links over 82 handles (>82 because several nodes share a handle and every pair is linked) → container 43411. Caveat to keep: a handle shared by several nodes yields a cross-product |
+| E7 selection bus | TYPE-CHECKED only (tsc); not exercised in a browser | |
+| E8 Gerber/Excellon | UNIT-TESTED known-answer (9 tests); NO real Gerber set run yet | the arc test FOUND A REAL BUG (arc sweep sense under the y flip) — fixed |
+| E9 radar graph | TESTED on real data (S1-R33 study JSON → 1 recording, 5 reflectors, chest 1.781 m, 16 windows, edges valid) + regression test | |
+| E10 Lexicon class API | UNIT-TESTED (cargo); search/request_terms tests still pass | the keyword-search behaviour change (content words now searchable) not yet evaluated live |
+Observed at boot (not caused by these edits): loops/consciousness calls to OpenRouter fail with "API key not found in env var: OPENROUTER_API_KEY"; 52 stale loop requests (~86 h old) are pending for agent:claude-code (the host never expires them) — recorded as platform findings.
