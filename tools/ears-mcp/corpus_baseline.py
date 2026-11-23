@@ -69,7 +69,7 @@ def aggregate(outp, basep, charts=None):
     for r in rows: per.setdefault((r.get("corpus"), r.get("language"), r.get("speaker")), []).append(r)
     spk = []
     for (c, l, s), rs in per.items():
-        d = {"corpus": c, "language": l, "speaker": s, "windows": len(rs), "licenses": sorted({r.get("license") for r in rs if r.get("license")})}
+        d = {"corpus": c, "language": l, "speaker": s, "sex": rs[0].get("sex"), "windows": len(rs), "licenses": sorted({r.get("license") for r in rs if r.get("license")})}
         for key, _u, _n in DESC:
             vs = [r[key] for r in rs if r.get(key) is not None]
             d[key] = round(float(np.median(vs)), 3) if vs else None
@@ -82,7 +82,7 @@ def aggregate(outp, basep, charts=None):
             "windows": len(rows), "speakers": len(spk), "octave_fixed_share_mean": round(float(np.mean([r.get("octave_fixed_share", 0) for r in rows])), 4) if rows else None,
             "octave_dropped_share_mean": round(float(np.mean([r.get("octave_dropped_share", 0) for r in rows])), 4) if rows else None,
             "overall": {key: dist([d[key] for d in spk]) for key, _u, _n in DESC},
-            "by_language": group(lambda d: d["language"]), "by_corpus": group(lambda d: d["corpus"]),
+            "by_language": group(lambda d: d["language"]), "by_corpus": group(lambda d: d["corpus"]), "by_language_sex": group(lambda d: f"{d['language']}|{d['sex']}") if any(d.get("sex") for d in spk) else None,
             "not_computed": ["per-vowel formants", "jitter/shimmer", "individual identity (profiles only)", "sex/age partitions (corpus labels not yet joined)"]}
     json.dump(base, open(basep, "w"), indent=1)
     if charts:
