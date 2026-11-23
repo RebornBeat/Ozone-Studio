@@ -37,3 +37,13 @@ The filter (a frame >5 st from its running median is tried an octave up/down, el
 
 ## After the runs
 Aggregate → graphs → record to graph → corrected presentation (all voices, per-language baselines, the real gap) → the default profile is derived from the baseline (not tuned by hand) → compare it back through the ruler (render → hear → compare).
+
+## RESULT 1 (2026-11-23): LibriSpeech dev-clean — first real multi-speaker baseline (English, read speech)
+40 speakers (20 F / 20 M), 3 files each (104 windows of ≤12 s), continuity-corrected ruler (octave fixed 1.9 %, dropped 6.0 % of voiced frames). Download: OpenSLR mirror resolved from the SLR12 page, 337,926,286 bytes, sha256 76f87d09…8ab3, `download_check` pass (archive listing safe; published md5 comparison NOT performed), extracted into a fresh dir, exec bits stripped; speaker sex from the corpus's SPEAKERS.TXT (no names kept).
+| group | speakers | F0 median Hz | pitch range st (p10–p90) | tilt dB/oct | rate syll/s |
+|---|---|---|---|---|---|
+| all | 40 | 172 (p10 105 – p90 220) | 8.9 (5.9 – 15.8) | −7.75 (−10.2 – −5.7) | 4.2 |
+| female | 20 | 204 | 7.6 | −6.9 | 4.2 |
+| male | 20 | 132 | 10.8 | −8.5 | 4.2 |
+Reading: the engine default (F0 126, range 3.85, tilt −12.0) matches the MALE centre pitch but its range is a third of real read speech, and its tilt is 3.5–5 dB/oct too steep; the narration profile (corrected range 7.84) is near the all-speaker range but its tilt (−11.2) is not. "Real speech ≈ 13 st" (two raw-tracker clips) was too high; the multi-speaker figure is ~9 st. Data and charts: tools/voicebox-presentation/data/ (librispeech_dev_clean_baseline.json + SVG dot strips). Per-sex F0 is the first PROFILE partition (human male / human female baseline).
+The engine can only speak English today (English lexicon, English letter-to-sound), so "hear the baseline per language" = hear the real recordings per language (done, v2) plus English renders at the measured profile centres (male 132 Hz / range ≈10.8 → intonation capped at 2.0; female 204 Hz / range 7.6 → intonation 1.93, tract 1.15). A voice per language needs that language's Lexicon + phoneme inventory first.
