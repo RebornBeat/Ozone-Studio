@@ -109,6 +109,44 @@ pub fn import_cmudict(lang: &str, source: &Path, source_name: &str) -> Result<us
     Ok(n)
 }
 
+/// Import a WikiPron-format dictionary (`word<TAB>space-separated IPA`, written 2026-11-23, NOT yet built/tested) as the shard for `lang`. WikiPron mines Wiktionary (code Apache-2.0;
+/// the DATA carries Wiktionary's own terms — record the source name with its licence). Several lines for one word are alternate pronunciations: the FIRST is kept (like
+/// `import_cmudict`). Words are lower-cased; a line without a tab or with an empty pronunciation is skipped and counted in the returned skip total. Notation column = `ipa`.
+/// Returns (entries written, lines skipped).
+pub fn import_wikipron(lang: &str, source: &Path, source_name: &str) -> Result<(usize, usize), String> {
+    let text = std::fs::read_to_string(source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
+    let d = lang_dir(lang);
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let mut out = String::with_capacity(text.len());
+    let mut seen = std::collections::HashSet::new();
+    let (mut n, mut skipped) = (0usize, 0usize);
+    for line in text.lines() {
+        let Some((w, p)) = line.split_once('\t') else { skipped += 1; continue };
+        let (w, p) = (w.trim().to_lowercase(), p.trim());
+        if w.is_empty() || p.is_empty() || w.contains('\t') { skipped += 1; continue }
+        if !seen.insert(w.clone()) { continue }
+        out.push_str(&format!("{w}\t{p}\tipa\t{source_name}\n"));
+        n += 1;
+    }
+    std::fs::write(d.join("entries.tsv"), out).map_err(|e| e.to_string())?;
+    register_language(lang, source_name, n);
+    shards().lock().unwrap_or_else(|e| e.into_inner()).remove(&clean_lang(lang));
+    Ok((n, skipped))
+}
+
+/// LANGUAGE PROFILE (graph data stored beside the shard as `profile.json`; written 2026-11-23, NOT yet built/tested): what the engine and the text front-end must know about a language
+/// beyond its words — `script` (Latn, Hani, Jpan, Arab, Deva, Cyrl …), `direction` ("ltr"/"rtl"), `segmentation` ("spaces" | "none" for zh/ja), `tone` (true for tonal languages),
+/// `pitch_accent` (true for Japanese-like), `phoneme_inventory` (list), `notation` ("arpabet" | "ipa" | "pinyin" | "kana"), `number_words`, `abbreviations`, `notes`. Unknown keys are kept.
+pub fn set_language_profile(lang: &str, profile: &serde_json::Value) -> Result<(), String> {
+    if !profile.is_object() { return Err("a language profile must be a JSON object".to_string()); }
+    let d = lang_dir(lang);
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::write(d.join("profile.json"), serde_json::to_string_pretty(profile).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+pub fn language_profile(lang: &str) -> Option<serde_json::Value> {
+    std::fs::read_to_string(lang_dir(lang).join("profile.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
 /// Import a class list (one word per line, `#` comments) as `classes.tsv` with the given class name (e.g. `function`).
 pub fn import_classes(lang: &str, source: &Path, class: &str) -> Result<usize, String> {
     let text = std::fs::read_to_string(source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
@@ -300,6 +338,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn wikipron_import_keeps_the_first_pronunciation_lowercases_and_counts_skips_and_profiles_round_trip() {
+        let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tmp("wp");
+        std::env::set_var("OZONE_ZSEI_DATA_DIR", &d);
+        let src = d.join("wp.tsv");
+        std::fs::write(&src, "Hola\to l a\nhola\tx x\nbroken line\n\tnoword\ngato\tɡ a t o\n").unwrap();
+        let (n, skipped) = import_wikipron("es", &src, "wikipron-test").unwrap();
+        assert_eq!(n, 2); assert_eq!(skipped, 2);
+        assert_eq!(lookup("es", "HOLA").unwrap().phones, "o l a");
+        set_language_profile("es", &serde_json::json!({"script": "Latn", "direction": "ltr", "tone": false})).unwrap();
+        assert_eq!(language_profile("es").unwrap()["script"], "Latn");
+        assert!(set_language_profile("es", &serde_json::json!("not an object")).is_err());
     }
 
     #[test]

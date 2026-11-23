@@ -1,0 +1,20 @@
+{
+ "_note": "Sound taxonomy (written 2026-11-23; docs/SOUND_TAXONOMY_CATEGORY_GRAPH_AND_NATIVE_ID_2026-11-23.md §5). domain -> class -> profile partitions. Class names are PROVENANCE-neutral labels; category names of any corpus map to a node only through the category-graph walk + the corpus_category_relevance / sound_class_assignment judgments, never by keyword match. Baselines are keyed (domain/class/profile/language).",
+ "domains": {
+  "human_speech": {"profiles": ["language", "sex", "age_band", "accent"], "classes": ["read_speech", "spontaneous_speech", "singing"], "intelligibility_test": true},
+  "mammal": {"profiles": ["species", "call_type"], "classes": ["canid", "felid", "equid", "bovid", "cetacean", "pinniped", "primate", "chiropteran", "elephantid", "ursid", "mustelid", "rodent", "other_mammal"], "intelligibility_test": false},
+  "bird": {"profiles": ["species", "call_type"], "classes": ["songbird", "corvid", "raptor", "owl", "waterfowl", "other_bird"], "intelligibility_test": false},
+  "other_animal": {"profiles": ["species"], "classes": ["amphibian", "insect", "reptile", "fish"], "intelligibility_test": false},
+  "instrument": {"profiles": ["family", "acoustic_electronic"], "classes": ["keyboard", "string", "wind", "brass", "percussion", "voice_like", "synth"], "intelligibility_test": false},
+  "music": {"profiles": ["genre", "key", "tempo_band"], "classes": ["track", "stem", "loop"], "intelligibility_test": false},
+  "environment": {"profiles": ["setting"], "classes": ["rain", "thunder", "wind", "water", "fire", "traffic", "crowd", "urban", "indoor", "nature"], "intelligibility_test": false},
+  "machine": {"profiles": ["device"], "classes": ["engine", "alarm", "appliance", "tool"], "intelligibility_test": false}
+ },
+ "descriptors": {
+  "speech": ["f0_median_hz", "f0_range_st", "tilt_db_oct", "syll_per_s", "pause_share", "f1_hz", "f2_hz", "f3_hz"],
+  "tonal_non_speech": ["f0_median_hz", "f0_range_st", "spectral_centroid_hz", "spectral_tilt_db_oct", "harmonic_ratio", "onset_rate_per_s", "level_dbfs", "duration_s"],
+  "noise_like": ["spectral_centroid_hz", "spectral_flatness", "spectral_tilt_db_oct", "onset_rate_per_s", "level_dbfs", "duration_s"]
+ },
+ "record_fields": ["domain", "class", "profile", "language", "source", "licence", "category_path", "descriptors", "audio_pointer", "speaker_or_individual_proxy"],
+ "rules": ["no speaker identity beyond the corpus's own anonymous id", "a descriptor no tool measured is absent", "licence per item", "audio bytes never stored in the graph"]
+}

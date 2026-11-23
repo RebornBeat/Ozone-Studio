@@ -96,3 +96,6 @@ Other recorded this stretch: pywhispercpp 1.5.1 (binary wheel, unpinned, from Py
 | E12 | `[language]` settings: `LanguageConfig {reply_language "en", prompt_language_handling native|pivot|both default both, detect_language}` + `validate()`; added to Config + Default (UNCOMPILED) | src/config/mod.rs |
 | E13 | Voice acceptance gate (WER + baseline p10–p90 per descriptor, per profile record, exit code) | tools/ears-mcp/voice_acceptance.py (ast-checked) |
 | E14 | Paired-set builder (real LibriSpeech vs engine vs Piper, measures + WER) — Piper binary/model: ~/ozone-models/piper-venv/bin/piper + piper-voices/en_US-lessac-medium.onnx | tools/voicebox-presentation/paired_set.py (ast-checked) |
+| E15 | `import_wikipron` + `set_language_profile`/`language_profile` (shard dir `profile.json`: script, direction, segmentation, tone, pitch_accent, phoneme inventory, notation) + unit test written, NOT run | src/lexicon.rs |
+| E16 | Rough forced-alignment + per-phone statistics script (Whisper word times + CMUdict; proportional split — boundary refinement and VOT PLANNED, not implemented, stated in the file) | tools/voicebox-presentation/align_phones.py (ast-checked) |
+| E17 | Sound taxonomy data file (domains, classes, profile partitions, descriptor sets, record fields, rules) | tools/voicebox-presentation/sound_taxonomy.json (json-checked) |
