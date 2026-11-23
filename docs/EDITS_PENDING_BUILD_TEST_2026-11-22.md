@@ -88,3 +88,11 @@ Root cause (src/orchestrator/graphs.rs ~188–207): stage 4b sends EVERY detecte
 Proposed fix (needs a decision, not yet built): a per-modality prompt-span handler table — text-capable modalities keep Analyze; reference-only modalities (CAD/3D/kinematics) route a path mention to the attached-file STEP 0 / graph_on_link path (AnalyzeFile with a real FromFile source, subject to the link-roots guard) and otherwise record a `ModalityReference` node in the text graph; dna/chemistry use their own text actions (AnalyzeSequence / formula parse) — never a skip, never an invented analysis. Meanwhile walks must ATTACH the file instead of naming its path (attached files must sit under OZONE_MCP_LINK_ROOTS = the MCP's cwd, and not under zsei_data).
 Walk B4 attempt 3 started 12:33 UTC (run-1795437217208608280): attached CAD file (copied to repo-local attach_tmp/, git-excluded), model = claude-code (OpenRouter free daily limit is used up), sweeps still off.
 Other recorded this stretch: pywhispercpp 1.5.1 (binary wheel, unpinned, from PyPI, with requests/urllib3/idna/charset-normalizer) installed user-level into ~/ozone-models/tools-venv on 2026-11-23 for the intelligibility ruler (install log entry; hash pinning still part of the open gate item).
+
+## Edit phase 2 (2026-11-23, operator: "all edits, no builds, no tests") — PARSE-ONLY / UNCOMPILED unless stated
+| # | Edit | Files |
+|---|------|-------|
+| E11 | Stage-4b reference comment corrected to the expandable-graph doctrine (the prose span stays in the TEXT graph; the modality graph is expanded later by its tool/MCP through mcp_graph.rs + the link pass; tools never invent node/edge types) | src/orchestrator/graphs.rs |
+| E12 | `[language]` settings: `LanguageConfig {reply_language "en", prompt_language_handling native|pivot|both default both, detect_language}` + `validate()`; added to Config + Default (UNCOMPILED) | src/config/mod.rs |
+| E13 | Voice acceptance gate (WER + baseline p10–p90 per descriptor, per profile record, exit code) | tools/ears-mcp/voice_acceptance.py (ast-checked) |
+| E14 | Paired-set builder (real LibriSpeech vs engine vs Piper, measures + WER) — Piper binary/model: ~/ozone-models/piper-venv/bin/piper + piper-voices/en_US-lessac-medium.onnx | tools/voicebox-presentation/paired_set.py (ast-checked) |

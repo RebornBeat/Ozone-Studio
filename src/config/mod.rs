@@ -55,6 +55,11 @@ pub struct OzoneConfig {
     #[serde(default)]
     pub ears: EarsConfig,
 
+    /// Languages (written 2026-11-23, NOT yet built/tested; docs/BASELINE_V2_LANGUAGE_REPLY_AND_LIVE_TRAINING_2026-11-23.md §2): the reply language and how a prompt in
+    /// another language is handled. Default English, original text always kept.
+    #[serde(default)]
+    pub language: LanguageConfig,
+
     /// K-ALGORITHM default presets (src/k_registry.rs). Only convergence and
     /// pairwise are exposed — validation/ordered_loop/search have no live
     /// consumer yet, so a config knob for them would control nothing.
@@ -313,6 +318,7 @@ impl Default for OzoneConfig {
             consciousness: ConsciousnessConfig::default(),
             models: ModelConfig::default(),
             voice: VoiceConfig::default(),
+            language: LanguageConfig::default(),
             ears: EarsConfig::default(),
             k_algorithms: KAlgorithmConfig::default(),
             optimization: OptimizationConfig::default(),
@@ -1114,6 +1120,41 @@ impl EarsConfig {
             v.push(("OZONE_EARS_CLASSES".to_string(), p.clone()));
         }
         v
+    }
+}
+
+/// LANGUAGE settings (operator 2026-11-23). The Lexicon is per language (`src/lexicon.rs` shards); a language with no pack is an honest error, never English rules.
+/// `reply_language`: language of Ozone's replies ("en" default; an ISO 639-1 code; "auto" = the prompt's detected language). `prompt_language_handling`: what to do with a prompt
+/// whose language is not English — "native" (understand it with that language's Lexicon through the text modality), "pivot" (translate to English for internal processing, reply
+/// in `reply_language`), "both" (default: the ORIGINAL text is the source of truth in the graph and an English pivot is stored as a derived view). `detect_language`: identify
+/// the prompt language (script + Lexicon hit rate first, the `language_identify` call site only when ambiguous). `languages_installed` is informational (read from the Lexicon).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanguageConfig {
+    #[serde(default = "default_reply_language")]
+    pub reply_language: String,
+    #[serde(default = "default_prompt_language_handling")]
+    pub prompt_language_handling: String,
+    #[serde(default = "default_true_voice")]
+    pub detect_language: bool,
+}
+fn default_reply_language() -> String { "en".to_string() }
+fn default_prompt_language_handling() -> String { "both".to_string() }
+impl Default for LanguageConfig {
+    fn default() -> Self {
+        LanguageConfig { reply_language: default_reply_language(), prompt_language_handling: default_prompt_language_handling(), detect_language: true }
+    }
+}
+impl LanguageConfig {
+    /// Validation used by the settings route: unknown handling values are refused with the allowed list (never silently replaced).
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.prompt_language_handling.as_str(), "native" | "pivot" | "both") {
+            return Err(format!("prompt_language_handling must be native | pivot | both, not '{}'", self.prompt_language_handling));
+        }
+        let r = self.reply_language.trim();
+        if r != "auto" && !(r.len() >= 2 && r.len() <= 8 && r.chars().all(|c| c.is_ascii_alphabetic() || c == '-')) {
+            return Err(format!("reply_language must be 'auto' or a language code like en, es, ja, zh-Hans, not '{}'", self.reply_language));
+        }
+        Ok(())
     }
 }
 

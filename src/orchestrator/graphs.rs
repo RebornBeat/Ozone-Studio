@@ -144,7 +144,7 @@ impl PromptOrchestrator {
             // named a CAD file paused the whole walk with `modality 'parametric_cad' Analyze failed: missing field type`). A pipeline's `Analyze` takes TYPED DATA (`data: XSource`,
             // `image_data`, `audio_data`, `eeg_data` …); only text (100) and code (101) take prose, and math (105) has its own ParseExpression branch below. For every other modality the
             // span is a REFERENCE (a path, a name, a mention) with nothing to analyse: calling a generic text Analyze on it can only fail, and inventing an analysis is forbidden. So the
-            // reference is RECORDED (walk log + trace) and the real work is done by the modality's own tool/pipeline step on a real file or data (attached files take the typed file route
+            // reference stays PROSE: the span is already part of the TEXT graph built from the prompt and is noted in the walk log. The modality's graph is EXPANDED later by its tool/MCP (docs/MODALITY_EXPANSION_GUIDE.md §1: tools expand the graph, modalities define it; a tool output with a `graph` block becomes containers through src/mcp_graph.rs and links back through References/RelatedTo and the post-walk link pass), on a real file or data (attached files take the typed file route
             // in STEP 0 / graph_on_link; a path found in prose is NEVER auto-read — it came from untrusted text). This is not a skip of a failure: there is nothing to graph yet.
             if prompt_span_handling(pipeline_id) == PromptSpanHandling::ReferenceOnly {
                 tracing::info!(stage = "4b", "[4b.1] modality '{}' (pipeline {}): prompt span is a reference only (the pipeline's Analyze takes typed data) — recorded, no generic Analyze", modality, pipeline_id);
