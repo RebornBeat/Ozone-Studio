@@ -849,6 +849,19 @@ impl PromptOrchestrator {
                 match file_reader::prepare(&file_spec.file_path, pipeline_id).await? {
                     Prepared::Action(input) => {
                         let analysis = self.executor.execute(pipeline_id, input).await?;
+                        // A typed Analyze that REPORTS FAILURE must surface here with its own message (found live on walk B4: the CAD pipeline's honest stub answered
+                        // `success:false, analysis:null, "CAD analysis is not implemented …"`, the old code went on to CreateGraph with a null analysis and the walk paused on a
+                        // misleading `invalid type: null, expected struct CADAnalysisResult`). An honest "not implemented" stub is a MISSING CAPABILITY, not a retryable fault: no
+                        // graph is built or invented (Stubs Fail and Never Fabricate), the file stays available to tool steps (cad_study / cad_graph), and the walk goes on.
+                        // Any other reported failure is returned so the walk pauses and retries with the real reason.
+                        if analysis.get("success").and_then(|v| v.as_bool()) == Some(false) {
+                            let err = analysis.get("error").and_then(|e| e.as_str()).unwrap_or("the pipeline reported failure without a reason").to_string();
+                            if err.contains("not implemented") {
+                                tracing::warn!(file_path = %file_spec.file_path, pipeline_id, "attached file: the modality pipeline has no real analysis for this file ({err}) — MISSING CAPABILITY; no graph is built or invented, the file stays available to tool steps");
+                                return Ok(None);
+                            }
+                            return Err(format!("{}: pipeline {pipeline_id} Analyze failed: {err}", file_spec.file_path));
+                        }
                         let created = self
                             .executor
                             .execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, project_id))
