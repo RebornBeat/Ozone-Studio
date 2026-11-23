@@ -60,3 +60,7 @@ Z1 study_record.mjs truncated sentences (300 chars, max 12) and metrics (2,000) 
 
 ## Update 2026-11-22 (edit phase)
 Edited, parse-only, NOT built/tested: download/install gate (partial: see ledger), review-verdict cache, cad_tessellate, LaTeX subset, hierarchical schematic nets, graph_crosslink, graph⇄viewer selection bus, Gerber/Excellon importer, radar domain graph, Lexicon class API (host side). Every remaining open row above is either listed with its reason in docs/EDITS_PENDING_BUILD_TEST_2026-11-22.md ("NOT edited in this phase") or is a measurement / live-walk item.
+
+
+## Update 2026-11-23 (operator: default voice = living per-profile baseline)
+Captured in docs/SOUND_CORPORA_AND_LIVING_BASELINE_2026-11-23.md: candidate corpora with licences as searched (VCTK 110 speakers, NSynth, animal sets, FSD50K/ESC-50/AudioSet), the Baseline design, constraints, build order S0–S7. Docs only; Voice Box stays docs-only until you say go.
