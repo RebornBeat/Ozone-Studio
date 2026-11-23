@@ -1,0 +1,47 @@
+{
+ "none": {
+  "wer": 1.064,
+  "sample": "the expand oscillator's smooth lens.",
+  "s3": "It sees it all dead, far, I will."
+ },
+ "vot": {
+  "wer": 1.013,
+  "sample": "The lift can also lift off smooth clamps.",
+  "s3": "I'm not sure if I'm gonna be a little bit too late."
+ },
+ "locus": {
+  "wer": 1.038,
+  "sample": "lift and oscillate on smooth lamps.",
+  "s3": "It sees it all dead, fuck, I will."
+ },
+ "vot+locus": {
+  "wer": 1.077,
+  "sample": "which can oscillate on smooth clamps.",
+  "s3": "I'm not sure if I'm gonna be a little bit too late."
+ },
+ "poles": {
+  "wer": 1.026,
+  "sample": "They expand oscillate on smooth lamps.",
+  "s3": "It sees it all dead, all dead, all dead, all dead."
+ },
+ "nasal": {
+  "wer": 1.026,
+  "sample": "the expand oscillator on smooth lamps.",
+  "s3": "It sees it all dead for them, well..."
+ },
+ "fric": {
+  "wer": 1.013,
+  "sample": "\u266a Slick, spall, slick on smooth legs \u266a",
+  "s3": "It's easy to tell that sauce I will."
+ },
+ "vot+locus+fric": {
+  "wer": 1.064,
+  "sample": "slits and oscillates on smooth plants.",
+  "s3": "(speaking in foreign language)"
+ },
+ "all": {
+  "wer": 0.936,
+  "sample": "slits can also eat on smooth plants.",
+  "s3": "(speaking in foreign language)"
+ }
+}

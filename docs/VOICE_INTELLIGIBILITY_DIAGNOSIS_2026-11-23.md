@@ -31,3 +31,21 @@ S5 **From data, not by hand (the baseline idea applied to articulation):** with 
 S6 **Other languages:** the same stages need each language's phoneme inventory/tones — blocked on the per-language Lexicon.
 Interim for usability: Piper (WER 3.8 %) stays available as the plug-in until the engine passes the gate; removal remains a LATER step needing the operator's approval (recorded decision 2026-11-19).
 Next on "go": a scratch-copy ablation (outside the repo) that applies S1/S2/S3 one at a time and reports WER per change, so the order of work is chosen from measurements.
+
+## 4. Ablation result (2026-11-23, scratch copy of the engine outside the repo; the repo's avb.rs is UNCHANGED; patch + scripts + numbers in docs/evidence/voice-ablation/)
+Toggles added to a scratch avb.rs: `vot` (aspiration after p/t/k, stronger bursts), `locus` (place-dependent burst/closure formants + a 45 ms transition into the following vowel), `poles` (F4 3.3 kHz and F5 4.5 kHz resonators), `nasal` (notch for M/N/NG), `fric` (re-tuned fricative centres/levels); `all` = everything. Two rulers: Whisper WER on the ten sentences (cliff-like) and a mel-cepstral distortion to the Piper renders after DTW (smooth; absolute scale arbitrary here, only differences matter).
+| variant | WER | distance to Piper |
+|---|---|---|
+| none (current engine) | 106 % | 258.8 |
+| vot | 101 % | 257.2 |
+| locus | 104 % | 256.0 |
+| vot + locus | 108 % | 255.2 |
+| poles (F4/F5) | 103 % | **237.6** (largest single gain) |
+| nasal | 103 % | 258.4 |
+| fric | 101 % | 259.2 |
+| vot + locus + fric | 106 % | 254.0 |
+| all | **94 %** | 232.6 |
+| all + brightness 1.0 | 101 % | 226.3 (−12.6 % vs none) |
+| all + brightness 1.0 + intonation 1.6 | 97 % | 225.2 |
+Reading: every single fix moves the transcripts toward the right words ("planks" → "clamps"/"plants", "slid" → "slits") but none crosses the intelligibility gate; the missing high-frequency poles are the largest single spectral gap; stop transitions, aspiration, nasals and fricative retuning each matter little ALONE. So the engine's unintelligibility is not one or two missing rules: it is the whole segmental model (hand-set single-point targets, no learned trajectories, durations and amplitudes). Honest limits: Whisper base.en often hallucinates on synthetic audio ("(speaking in foreign language)", song lyrics) so WER is a blunt ruler; the distance metric is relative; ten sentences, one voice.
+Decision input for the operator: (A) keep deepening the rule-based engine — cheap steps above give ~12 % spectral improvement but no intelligibility; the real route is S5 (articulation tables learned from aligned real speech) and may still not reach unit-quality; (B) a data-driven formant-trajectory/unit method trained natively on the captured corpora (alignment from Whisper word times + CMUdict phones) — more work, but the corpora are being captured anyway; (C) keep Piper as the usable voice meanwhile and use it as the analysis-by-synthesis teacher; the earlier ruling (remove Piper only after a reference set exists and the operator approves) stands.

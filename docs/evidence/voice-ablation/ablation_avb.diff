@@ -1,0 +1,129 @@
+--- assets/pipelines/general/voice/avb.rs	2026-11-17 13:07:49.562470950 -0400
++++ /tmp/claude-1000/ablate/general/voice/avb.rs	2026-11-23 08:08:39.892179930 -0400
+@@ -19,6 +19,7 @@
+ use std::path::Path;
+ 
+ pub const SAMPLE_RATE: u32 = 22_050;
++fn abl(flag: &str) -> bool { std::env::var("OZONE_ABL").map(|v| v.split(',').any(|x| x.trim() == flag || x.trim() == "all")).unwrap_or(false) }
+ const FRAME_MS: f32 = 5.0;
+ 
+ /// A voice region: how the Voice Box chooses to sound. Every field is a clamped number so a custom profile can never break the renderer.
+@@ -244,6 +245,7 @@
+     /// frication noise: centre Hz and level 0..1.
+     pub noise_hz: f32,
+     pub noise_amp: f32,
++    pub nasal: f32,
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -270,7 +272,17 @@
+ }
+ fn burst(center: f32, voiced: bool) -> [Unit; 2] {
+     // closure (silence, or a voiced murmur) then a short burst of noise
+-    [Unit { f: [300.0, 1400.0, 2500.0], amp: if voiced { 0.15 } else { 0.0 }, voicing: if voiced { 1.0 } else { 0.0 }, noise: (0.0, 0.0), ms: 45.0, accent: false }, Unit { f: [500.0, 1500.0, 2500.0], amp: 0.1, voicing: 0.0, noise: (center, 0.8), ms: 22.0, accent: false }]
++    let (cf, bf) = if abl("locus") {
++        // place locus: labial low F2, alveolar mid-high F2/F3, velar F2 pinch (centre of the burst decides the place)
++        let loc = if center < 1000.0 { [350.0, 800.0, 2200.0] } else if center >= 3000.0 { [350.0, 1700.0, 2650.0] } else { [350.0, 1900.0, 2450.0] };
++        (loc, loc)
++    } else { ([300.0, 1400.0, 2500.0], [500.0, 1500.0, 2500.0]) };
++    let blevel = if abl("vot") { 0.9 } else { 0.8 };
++    [Unit { f: cf, amp: if voiced { 0.15 } else { 0.0 }, voicing: if voiced { 1.0 } else { 0.0 }, noise: (0.0, 0.0), ms: 45.0, accent: false }, Unit { f: bf, amp: 0.1, voicing: 0.0, noise: (center, blevel), ms: 22.0, accent: false }]
++}
++fn aspiration(center: f32) -> Unit {
++    let f = if center < 1000.0 { [350.0, 800.0, 2200.0] } else if center >= 3000.0 { [350.0, 1700.0, 2650.0] } else { [350.0, 1900.0, 2450.0] };
++    Unit { f, amp: 0.25, voicing: 0.0, noise: (1800.0 + 0.3 * center, 0.45), ms: 40.0, accent: false }
+ }
+ 
+ fn is_vowel(sym: &str) -> bool {
+@@ -325,13 +337,13 @@
+         "W" => out.push(cons_voiced([300.0, 610.0, 2200.0], 0.55, 65.0)),
+         "Y" => out.push(cons_voiced([280.0, 2200.0, 3000.0], 0.55, 60.0)),
+         "HH" => out.push(Unit { f: [500.0, 1500.0, 2500.0], amp: 0.0, voicing: 0.0, noise: (1500.0, 0.3), ms: 60.0, accent: false }),
+-        "F" => out.push(fric(1300.0, 0.4, false, 85.0)),
++        "F" => out.push(if abl("fric") { fric(4500.0, 0.22, false, 85.0) } else { fric(1300.0, 0.4, false, 85.0) }),
+         "V" => out.push(fric(1200.0, 0.3, true, 75.0)),
+-        "TH" => out.push(fric(1800.0, 0.45, false, 85.0)),
++        "TH" => out.push(if abl("fric") { fric(5000.0, 0.18, false, 85.0) } else { fric(1800.0, 0.45, false, 85.0) }),
+         "DH" => out.push(fric(1800.0, 0.3, true, 60.0)),
+-        "S" => out.push(fric(5500.0, 0.55, false, 90.0)),
++        "S" => out.push(if abl("fric") { fric(7000.0, 0.9, false, 100.0) } else { fric(5500.0, 0.55, false, 90.0) }),
+         "Z" => out.push(fric(5200.0, 0.4, true, 85.0)),
+-        "SH" => out.push(fric(3200.0, 0.7, false, 100.0)),
++        "SH" => out.push(if abl("fric") { fric(3400.0, 0.95, false, 110.0) } else { fric(3200.0, 0.7, false, 100.0) }),
+         "ZH" => out.push(fric(3200.0, 0.5, true, 90.0)),
+         "CH" => {
+             out.extend(burst(3500.0, false));
+@@ -341,11 +353,11 @@
+             out.extend(burst(3000.0, true));
+             out.push(fric(3200.0, 0.5, true, 60.0));
+         }
+-        "P" => out.extend(burst(800.0, false)),
++        "P" => { out.extend(burst(800.0, false)); if abl("vot") { out.push(aspiration(800.0)); } }
+         "B" => out.extend(burst(800.0, true)),
+-        "T" => out.extend(burst(4000.0, false)),
++        "T" => { out.extend(burst(4000.0, false)); if abl("vot") { out.push(aspiration(4000.0)); } }
+         "D" => out.extend(burst(3500.0, true)),
+-        "K" => out.extend(burst(2000.0, false)),
++        "K" => { out.extend(burst(2000.0, false)); if abl("vot") { out.push(aspiration(2000.0)); } }
+         "G" => out.extend(burst(1800.0, true)),
+         _ => {}
+     }
+@@ -421,6 +433,8 @@
+     let n_frames = (total / FRAME_MS).ceil() as usize;
+     let semis = |s: f32| 2f32.powf(s / 12.0);
+     let coart = 18.0 / rate.max(0.5);
++    let coart_stop = if abl("locus") { 45.0 / rate.max(0.5) } else { coart };
++    let is_burst = |u: &Unit| (u.ms - 22.0).abs() < 0.01 && u.amp == 0.1 || (u.ms - 40.0).abs() < 0.01 && u.amp == 0.25;
+     let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
+     let mut frames = Vec::with_capacity(n_frames);
+     for fi in 0..n_frames {
+@@ -430,8 +444,9 @@
+         let (t0, t1) = spans[idx];
+         let (mut f, mut amp, mut voi, mut nz) = (cur.u.f, cur.u.amp, cur.u.voicing, cur.u.noise);
+         let into = ms - t0;
+-        if idx > 0 && into < coart && !cur.pause && !segs[idx - 1].pause {
+-            let k = 0.5 + 0.5 * (into / coart);
++        let cin = if idx > 0 && is_burst(&segs[idx - 1].u) { coart_stop } else { coart };
++        if idx > 0 && into < cin && !cur.pause && !segs[idx - 1].pause {
++            let k = 0.5 + 0.5 * (into / cin);
+             let p = segs[idx - 1].u;
+             for j in 0..3 {
+                 f[j] = blend(p.f[j], f[j], k);
+@@ -475,7 +490,7 @@
+             _ => {}
+         }
+         let f0 = profile.f0_hz * semis(st * profile.intonation);
+-        frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1 });
++        frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1, nasal: if abl("nasal") && cur.u.f[0] == 250.0 && cur.u.amp > 0.0 { 1.0 } else { 0.0 } });
+     }
+     frames
+ }
+@@ -526,6 +541,8 @@
+     let hop = (fs * FRAME_MS / 1000.0) as usize;
+     let mut out: Vec<f32> = Vec::with_capacity(frames.len() * hop + 2000);
+     let (mut r1, mut r2, mut r3, mut rn) = (Resonator::new(), Resonator::new(), Resonator::new(), Resonator::new());
++    let (mut r4, mut r5) = (Resonator::new(), Resonator::new());
++    let poles = abl("poles"); let (mut nz1, mut nz2, mut ny1, mut ny2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+     let mut rng = Rng(0x9E37_79B9);
+     let mut phase = 0.0f32;
+     let mut tilt = 0.0f32;
+@@ -535,6 +552,8 @@
+         r1.set(fr.f1, 70.0 + 0.04 * fr.f1);
+         r2.set(fr.f2, 90.0 + 0.04 * fr.f2);
+         r3.set(fr.f3, 130.0);
++        if poles { r4.set(3300.0 * profile.tract, 200.0); r5.set(4500.0 * profile.tract, 300.0); }
++        let (nb0, nb1, nb2, na1, na2) = { let w = 2.0 * std::f32::consts::PI * (fr.f2 * 0.75).clamp(500.0, 3000.0) / fs; let q = 2.5f32; let al = w.sin() / (2.0 * q); let a0 = 1.0 + al; ((1.0) / a0, (-2.0 * w.cos()) / a0, (1.0) / a0, (-2.0 * w.cos()) / a0, (1.0 - al) / a0) };
+         rn.set(fr.noise_hz.max(300.0), (fr.noise_hz * 0.45).max(300.0));
+         for _ in 0..hop {
+             let jitter = 1.0 + profile.roughness * 0.03 * rng.next();
+@@ -552,7 +571,9 @@
+             let mut src = (voiced_src + whisper_src) * fr.voicing.max(profile.whisper * fr.amp.min(1.0));
+             tilt += tilt_a * (src - tilt);
+             src = tilt * (1.0 + 2.0 * profile.brightness);
+-            let shaped = r3.tick(r2.tick(r1.tick(src)));
++            let mut shaped = r3.tick(r2.tick(r1.tick(src)));
++            if poles { shaped = r5.tick(r4.tick(shaped)) * 1.0 + shaped * 0.0; }
++            if fr.nasal > 0.5 { let y = nb0 * shaped + nb1 * nz1 + nb2 * nz2 - na1 * ny1 - na2 * ny2; nz2 = nz1; nz1 = shaped; ny2 = ny1; ny1 = y; shaped = y; }
+             let noise = rn.tick(rng.next()) * fr.noise_amp * 2.2;
+             let amp_wob = 1.0 + profile.roughness * 0.08 * rng.next();
+             out.push((shaped * fr.amp * amp_wob * 3.0 + noise) * profile.intensity);

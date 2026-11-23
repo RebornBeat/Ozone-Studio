@@ -1,0 +1,27 @@
+{
+ "all_b0.5": {
+  "mcd": 232.6,
+  "wer": 0.936,
+  "s1": "slits can also eat on smooth plants."
+ },
+ "all_b0.8": {
+  "mcd": 230.1,
+  "wer": 1.0,
+  "s1": "slits and oscillates on smooth plants."
+ },
+ "all_b1.0": {
+  "mcd": 226.3,
+  "wer": 1.013,
+  "s1": "slits and oscillates on smooth plants."
+ },
+ "all_b1.0_i1.6": {
+  "mcd": 225.2,
+  "wer": 0.974,
+  "s1": "slits and oscillates on smooth plants."
+ },
+ "none_b1.0": {
+  "mcd": 255.6,
+  "wer": 0.987,
+  "s1": "lift and oscillate on smooth legs."
+ }
+}
