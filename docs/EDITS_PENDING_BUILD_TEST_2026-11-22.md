@@ -50,3 +50,7 @@ Build: `cargo build` OK (4m28s); `tsc --noEmit` clean after one fix. Host restar
 | E9 radar graph | TESTED on real data (S1-R33 study JSON → 1 recording, 5 reflectors, chest 1.781 m, 16 windows, edges valid) + regression test | |
 | E10 Lexicon class API | UNIT-TESTED (cargo); search/request_terms tests still pass | the keyword-search behaviour change (content words now searchable) not yet evaluated live |
 Observed at boot (not caused by these edits): loops/consciousness calls to OpenRouter fail with "API key not found in env var: OPENROUTER_API_KEY"; 52 stale loop requests (~86 h old) are pending for agent:claude-code (the host never expires them) — recorded as platform findings.
+
+### Update (same session)
+- E2 review cache: LIVE PASS (TEST_BACKLOG A13): `cad_status` called twice with identical input through `/mcp/call` — first call raised one JURISDICTION REVIEW (answered by the agent), the second returned immediately with NO new review request (clean-allow cached).
+- E1 retro-audit COMPLETE: 235 files in ~/ozone-data/real; page 2 (35 files) all pass; the only flags in the whole set are the 12 UCI HAR ones already handled (11 exec bits stripped; nested inner zip is the dataset's own).

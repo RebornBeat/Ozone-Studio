@@ -23,7 +23,7 @@ NOT RUN YET as a campaign. This is the plan to execute when the build work is co
 | A10 | Voice per-source selection | set `[voice] consciousness_sources` / `speak_chat_replies`; produce I-Loop / assistant / chat responses | only selected sources spoken; others `not-selected` with reason | built, not exercised live |
 | A11 | Lexicon end-to-end | utterance with new words; `/lexicon/resolve|learn` | pronunciation from the native lexicon, learned entries persisted | done for one utterance; multi-language pending |
 | A12 | Roblox sign-in + Studio round trip | operator test with the fixed Cordial; Vinegar first run; `tools/roblox-mcp/studio_roundtrip.mjs` | sign-in completes; real Studio plugin answers a create-part command | waiting on operator |
-| A13 | Review-verdict handling | identical call class twice; binary-marker review text | one review per call; marker present; (caching if built) | marker verified; caching not built |
+| A13 | Review-verdict handling | identical call class twice; binary-marker review text | one review per call; marker present; (caching if built) | marker verified; caching not built |  → 2026-11-23: caching built; identical call twice = ONE review (LIVE PASS)
 
 ## B. New tests for the captures of 2026-11-17/19 (each driven through a walk, real data)
 Each row: prompt to `ozone_orchestrate` (examples) → expected tool calls → graph evidence → viewer evidence where one exists.
