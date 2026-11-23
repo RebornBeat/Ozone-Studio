@@ -1,0 +1,11 @@
+ar: {"med": 99.6, "rng": 30.94, "voiced": 0.493, "oct": 0.0068, "tilt": -9.42, "rate": 5.33, "pause": 0.0}
+de: {"med": 127.1, "rng": 24.74, "voiced": 0.545, "oct": 0.0287, "tilt": -10.61, "rate": 4.44, "pause": 0.106}
+en_wc_angelo_fabroni_spoken_en: {"med": 242.2, "rng": 13.67, "voiced": 0.525, "oct": 0.0234, "tilt": -10.27, "rate": 2.33, "pause": 0.0}
+en_wc_m105_spoken_en: {"med": 112.5, "rng": 16.35, "voiced": 0.581, "oct": 0.0212, "tilt": -6.42, "rate": 4.44, "pause": 0.127}
+es: {"med": 276.2, "rng": 9.57, "voiced": 0.614, "oct": 0.04, "tilt": -7.6, "rate": 3.44, "pause": 0.269}
+fr: {"med": 124.4, "rng": 6.7, "voiced": 0.736, "oct": 0.0273, "tilt": -9.08, "rate": 5.22, "pause": 0.098}
+hi: {"med": 254.4, "rng": 9.2, "voiced": 0.754, "oct": 0.0207, "tilt": -5.03, "rate": 6.56, "pause": 0.0}
+ja: {"med": 140.5, "rng": 12.7, "voiced": 0.603, "oct": 0.0185, "tilt": -8.07, "rate": 3.67, "pause": 0.212}
+pt: {"med": 186.8, "rng": 8.91, "voiced": 0.641, "oct": 0.0591, "tilt": -3.8, "rate": 3.44, "pause": 0.0}
+ru: {"med": 98.0, "rng": 8.32, "voiced": 0.671, "oct": 0.035, "tilt": -7.1, "rate": 6.67, "pause": 0.047}
+zh: {"med": 114.4, "rng": 26.5, "voiced": 0.402, "oct": 0.0194, "tilt": -8.35, "rate": 3.11, "pause": 0.317}

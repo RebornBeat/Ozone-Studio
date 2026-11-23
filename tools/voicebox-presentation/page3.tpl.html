@@ -1,0 +1,207 @@
+<title>The Baseline Voice</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* layout concept: a listening room. One stage, one narrator; a live waveform ribbon sits behind each scene; the scene follows the sentence, and clips of real voices are played inside it. */
+:root{--bg:#f3f6f8;--fg:#13202b;--muted:#566877;--trace:#0b8a8c;--warm:#b8650f;--card:#ffffff;--line:#d3dce4;--soft:#e4ecf1;--flag:#a23a2a;
+--display:"Space Grotesk",system-ui,sans-serif;--body:"Inter",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1220;--fg:#e8eef4;--muted:#93a4b5;--trace:#4fd1c5;--warm:#f0a54a;--card:#121c2e;--line:#243249;--soft:#16233a;--flag:#ff8a75;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0b1220;--fg:#e8eef4;--muted:#93a4b5;--trace:#4fd1c5;--warm:#f0a54a;--card:#121c2e;--line:#243249;--soft:#16233a;--flag:#ff8a75;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:16px;line-height:1.5;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px}
+.wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{font-family:var(--display);font-size:clamp(1.3rem,2.6vw,1.8rem);font-weight:700;letter-spacing:-.01em;margin:0}
+.tag{font-family:var(--mono);font-size:.74rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.stage{position:relative;border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:470px;overflow:hidden}
+canvas#rib{position:absolute;inset:0;width:100%;height:100%;opacity:.5}
+.scene{position:relative;padding:clamp(18px,4vw,38px);min-height:470px;display:flex;flex-direction:column;justify-content:center;gap:16px}
+.scene h2{font-family:var(--display);font-size:clamp(1.45rem,4vw,2.5rem);line-height:1.08;margin:0;letter-spacing:-.02em;text-wrap:balance;max-width:22ch}
+.lede{max-width:58ch;color:var(--muted);margin:0}
+.small{font-size:.8rem}
+.rise{animation:rise .7s ease both}
+@keyframes rise{from{transform:translateY(10px);opacity:.15}to{transform:none;opacity:1}}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.card{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0;transition:border-color .2s,box-shadow .2s}
+.card.now{border-color:var(--trace);box-shadow:0 0 0 2px var(--trace)}
+.card b{font-family:var(--display)}
+.card .n{font-family:var(--mono);font-size:1.45rem;color:var(--trace)}
+.card small{color:var(--muted);font-size:.78rem}
+.langs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.langs .card .n{font-size:1.25rem}
+table{border-collapse:collapse;font-family:var(--mono);font-size:.74rem;width:100%}
+th,td{padding:3px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td.fl{color:var(--flag)}
+.scroll{overflow-x:auto;max-width:100%}
+.seed{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.rules,.ins{margin:0;padding:0;list-style:none;display:grid;gap:7px;max-width:70ch}
+.rules li,.ins li{padding-left:18px;position:relative}
+.rules li:before,.ins li:before{content:"";position:absolute;left:0;top:.66em;width:8px;height:2px;background:var(--trace)}
+.cap{min-height:3.4em;font-size:1.02rem;max-width:78ch;text-wrap:pretty}
+.ctl{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;color:var(--fg)}
+#play{background:var(--trace);color:#04201f;border:0;border-radius:99px;padding:10px 22px;font-family:var(--display);font-weight:700}
+#play:focus-visible,.dot:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
+.dots{display:flex;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--muted);background:transparent;padding:0}
+.dot.cur{background:var(--trace);border-color:var(--trace)}
+.time{font-family:var(--mono);font-size:.8rem;color:var(--muted)}
+.credit{font-size:.8rem;color:var(--muted);max-width:95ch}
+details{font-size:.78rem;color:var(--muted);max-width:95ch}
+details summary{cursor:pointer}
+@media (prefers-reduced-motion:reduce){.rise{animation:none}}
+</style>
+<div class="wrap">
+ <header><h1>The Baseline Voice</h1><span class="tag">Ozone Studio · sound capture · 23 Nov 2026 · v2</span></header>
+ <section class="stage" aria-live="polite">
+  <canvas id="rib" aria-hidden="true"></canvas>
+  <div class="scene" data-s="0">
+   <span class="tag">1 · the idea</span>
+   <h2 class="rise">Everything we hear, kept alive.</h2>
+   <p class="lede">The default voice stops being a preset. It becomes the centre of a living baseline measured from many voices, in many languages, with the Lexicon of each language beside it, while the walks keep running.</p>
+  </div>
+  <div class="scene" data-s="1" hidden>
+   <span class="tag">2 · hear the gap</span>
+   <h2 class="rise">Same sentence, three voices.</h2>
+   <div class="three rise">
+    <div class="card" id="c-def"><b>Default voice</b><span class="n">3.9</span><small>semitones of pitch range · tilt −12.0 dB/oct</small></div>
+    <div class="card" id="c-tun"><b>Baseline-informed</b><span class="n">8.9</span><small>semitones · tilt −11.2 dB/oct (this narration)</small></div>
+    <div class="card" id="c-real"><b>Real speaker</b><span class="n">12.9</span><small>semitones in two English recordings · tilt −7 to −9</small></div>
+   </div>
+   <p class="lede small">The first two were rendered by Ozone's own Voice Box and measured with the ears' speech ruler on this sentence ("Glue the sheet to the dark blue background"). The real figure is from the November 19 study of two Spoken Wikipedia recordings. All of it is measured from files, not from a live microphone.</p>
+  </div>
+  <div class="scene" data-s="2" hidden>
+   <span class="tag">3 · hear the world</span>
+   <h2 class="rise">Nine languages, nine human voices.</h2>
+   <div class="langs rise">
+    <div class="card" id="t-es"><b>Spanish</b><span class="n">es</span><small>CC BY-SA 4.0</small></div>
+    <div class="card" id="t-ja"><b>Japanese</b><span class="n">ja</span><small>CC BY-SA 4.0</small></div>
+    <div class="card" id="t-zh"><b>Chinese</b><span class="n">zh</span><small>CC BY-SA 3.0</small></div>
+    <div class="card" id="t-fr"><b>French</b><span class="n">fr</span><small>CC BY-SA 4.0</small></div>
+    <div class="card" id="t-de"><b>German</b><span class="n">de</span><small>CC BY-SA 4.0</small></div>
+    <div class="card" id="t-ru"><b>Russian</b><span class="n">ru</span><small>CC BY-SA 4.0</small></div>
+    <div class="card" id="t-pt"><b>Portuguese</b><span class="n">pt</span><small>CC BY-SA 3.0</small></div>
+    <div class="card" id="t-ar"><b>Arabic</b><span class="n">ar</span><small>CC BY-SA 3.0</small></div>
+    <div class="card" id="t-hi"><b>Hindi</b><span class="n">hi</span><small>CC BY-SA 3.0</small></div>
+   </div>
+   <p class="lede small">One real recording per language from Wikimedia Commons' spoken articles, each checked against the listing's own checksum and the Ogg signature before use. Four seconds of each.</p>
+  </div>
+  <div class="scene" data-s="3" hidden>
+   <span class="tag">4 · the first baseline, from 11 voices</span>
+   <h2 class="rise">The default already has the centre pitch. It misses range and tilt.</h2>
+   <div class="seed rise">
+    <div class="card"><b>Pitch centre</b><span class="n">127 Hz</span><small>median of 11 voice medians · engine default 126</small></div>
+    <div class="card"><b>Pitch range</b><span class="n">12.7 st</span><small>median of 11 · engine default 3.9</small></div>
+    <div class="card"><b>Source tilt</b><span class="n">−8.1</span><small>dB/octave, median of 11 · engine default −12.0</small></div>
+    <div class="card"><b>Speech rate</b><span class="n">4.4</span><small>syllables per second, median of 11</small></div>
+   </div>
+   <div class="scroll rise"><table>
+    <tr><th>voice</th><th>F0 Hz</th><th>range st</th><th>tilt dB/oct</th><th>syll/s</th><th>pause</th></tr>
+    __ROWS__
+   </table></div>
+   <p class="lede small">Derived figures: each is the median of eleven single-speaker clips (nine languages plus two English), measured with the same ruler. This is a seed to build on, not a population. Ranges in red (above 20 semitones) are probably pitch-tracker octave errors, since the tracker has no continuity limit, so the centre uses the median.</p>
+  </div>
+  <div class="scene" data-s="4" hidden>
+   <span class="tag">5 · a lexicon per language</span>
+   <h2 class="rise">Only English exists today. We capture them all.</h2>
+   <div class="three rise">
+    <div class="card"><b>English</b><span class="n">built</span><small>CMUdict shard, function-word classes, live graph</small></div>
+    <div class="card"><b>Chinese</b><span class="n">tones</span><small>needs tone fields; readings from CC-CEDICT (licence not yet checked)</small></div>
+    <div class="card"><b>Japanese</b><span class="n">pitch accent</span><small>needs mora and accent fields; JMdict (licence not yet checked)</small></div>
+    <div class="card"><b>Arabic</b><span class="n">right to left</span><small>script and segmentation rules in the language profile</small></div>
+    <div class="card"><b>Spanish · French · German · Russian · Portuguese · Hindi</b><span class="n">IPA</span><small>WikiPron: 5 million+ pairs from 348 languages (data terms to confirm)</small></div>
+    <div class="card"><b>A language with no pack</b><span class="n">error</span><small>an honest error, never English rules on another language</small></div>
+   </div>
+  </div>
+  <div class="scene" data-s="5" hidden>
+   <span class="tag">6 · what comes next</span>
+   <h2 class="rise">Tell languages apart, then mammals, then the brain.</h2>
+   <ul class="ins rise">
+    <li>Language identification trained on VoxLingua107 (107 languages, 6,628 hours, CC BY 4.0) and FLEURS (102 languages, CC BY 4.0); a new detector replaces the old only if it wins on held-out sounds.</li>
+    <li>Mammals: a species whose calls have structure, such as bottlenose dolphin whistles, gets a language-like profile with the same baseline machinery.</li>
+    <li>EEG: language labels on the brain recordings we already hold (KaraOne imagined speech, Sentdex), linked to the sounds and words.</li>
+    <li>The baseline itself grows from corpora of people (LibriSpeech 2,484 speakers, VCTK 110), instruments (NSynth 1,006), mammals, environments and music.</li>
+   </ul>
+  </div>
+  <div class="scene" data-s="6" hidden>
+   <span class="tag">7 · when Ozone replies</span>
+   <h2 class="rise">It replies to a human, so it picks the human profile.</h2>
+   <div class="three rise">
+    <div class="card"><b>Profile selection</b><small>the reply voice is chosen per response; talking to a person selects the human baseline profile, other contexts select other profiles</small></div>
+    <div class="card"><b>Language setting</b><small>reply language, English by default; prompt language detected, not assumed</small></div>
+    <div class="card"><b>Prompt in another language</b><small>understood natively with that language's Lexicon, or pivoted through English, or both (the original is always kept). A setting, and your decision.</small></div>
+    <div class="card"><b>Training, live and categorised</b><small>learned words, heard-sound labels, baseline counts, language detectors; each gated, each recorded, microphone only with consent</small></div>
+   </div>
+   <p class="lede small">Every number in this tour was measured from files. No live microphone was used, since background noise was on; live capture waits for the consent gate.</p>
+  </div>
+  <div class="scene" data-s="7" hidden>
+   <span class="tag">8 · the walks, and what they taught us</span>
+   <h2 class="rise">The walk is still running. Here is what it has shown.</h2>
+   <ul class="ins rise">
+    <li>The first full walk (a CAD part question) was in stage 3 of the host's pipeline after about 80 minutes; it is not finished and nothing here claims it is.</li>
+    <li>A free OpenRouter key allows 20 calls a minute, and the background loops spend that window before the walk can; the log shows 123 waits for a slot in one early run.</li>
+    <li>With the old-finding sweeps switched off, the methodology filter asked 6 questions instead of 61.</li>
+    <li>The same firewall finding has been re-expanded about fifty times because a normal "needs root" answer is treated as a failure.</li>
+    <li>The no-confidence rule is broken in one place: a plan branch asks for confidence scores.</li>
+    <li>Stale requests never expire, so each poll of the agent queue returns about 3 MB.</li>
+   </ul>
+  </div>
+  <div class="scene" data-s="8" hidden>
+   <span class="tag">9 · the rules we keep</span>
+   <h2 class="rise">First baseline: measured, not finished.</h2>
+   <ul class="rules rise">
+    <li>Speakers are profiles, never individuals.</li>
+    <li>No number without a measurement and its source; derived figures say so.</li>
+    <li>Every licence recorded; non-commercial items flagged; nothing mirrored that should not be.</li>
+    <li>Live microphone voices only with consent, never published.</li>
+    <li>Docs only so far, apart from this test; the Voice Box stays unbuilt until you say go.</li>
+   </ul>
+  </div>
+ </section>
+ <p class="cap" id="cap"></p>
+ <div class="ctl">
+  <button id="play" type="button">Play all 3 minutes</button>
+  <div class="dots" id="dots"></div>
+  <span class="time" id="time">0:00 / 3:00</span>
+ </div>
+ <p class="credit">The narrator is Ozone's own Voice Box (the from-scratch engine, no fallback voice) with a baseline-informed profile: intonation 2.0, brightness 0.2. It is not a recording of a person. The other voices are real recordings.</p>
+ <details><summary>Sources and licences</summary><p>Language clips: Wikimedia Commons spoken Wikipedia articles, __CREDITS__. English clip: Spoken Wikipedia recording (CC BY-SA 3.0). Corpus figures and licences are as found by search on 23 Nov 2026 and still need checking on each source page: VoxLingua107, FLEURS, LibriSpeech, VCTK, NSynth, WikiPron. Full capture in docs/SOUND_CORPORA_AND_LIVING_BASELINE_2026-11-23.md and docs/LANGUAGES_LEXICON_AND_LANGID_2026-11-23.md.</p></details>
+</div>
+<script>
+const EV=__EV__;
+const TOT=EV.reduce((a,e)=>a+e.d,0);
+const scenes=[...document.querySelectorAll('.scene')],dotsEl=document.getElementById('dots'),cap=document.getElementById('cap'),timeEl=document.getElementById('time'),playBtn=document.getElementById('play');
+let idx=0,playing=false,audio=null,an=null,ctx=null,buf=null,timer=null,lastHl=null;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS=9,first=[];EV.forEach((e,i)=>{if(first[e.s]===undefined)first[e.s]=i});
+const start=[];let acc=0;EV.forEach(e=>{start.push(acc);acc+=e.d});
+for(let s=0;s<NS;s++){const b=document.createElement('button');b.className='dot';b.type='button';b.setAttribute('aria-label','Scene '+(s+1));b.onclick=()=>go(first[s],true);dotsEl.appendChild(b)}
+function fmt(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function show(i){idx=i;const e=EV[i];scenes.forEach((s,k)=>{const on=k===e.s;if(on&&s.hidden){s.hidden=false;s.querySelectorAll('.rise').forEach(x=>{x.style.animation='none';x.offsetHeight;x.style.animation=''})}else s.hidden=!on});
+ [...dotsEl.children].forEach((d,k)=>d.classList.toggle('cur',k===e.s));
+ cap.textContent=e.k==='c'?('▶ '+e.cap):e.cap;
+ if(lastHl){const o=document.getElementById(lastHl);o&&o.classList.remove('now');lastHl=null}
+ if(e.hl){const o=document.getElementById(e.hl);o&&o.classList.add('now');lastHl=e.hl}
+ timeEl.textContent=fmt(start[i])+' / '+fmt(TOT)}
+function stopAudio(){if(audio){audio.onended=null;audio.pause();audio=null}clearTimeout(timer)}
+function go(i,user){stopAudio();show(i);if(playing||user){playing=true;playBtn.textContent='Pause';play(i)}}
+function play(i){const e=EV[i],a=new Audio(e.a);audio=a;
+ try{if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();an=ctx.createAnalyser();an.fftSize=1024;buf=new Uint8Array(an.fftSize);an.connect(ctx.destination)}
+  if(ctx.state==='suspended')ctx.resume();const src=ctx.createMediaElementSource(a);src.connect(an)}catch(x){an=null}
+ a.onended=()=>{if(i<EV.length-1){show(i+1);play(i+1)}else{playing=false;playBtn.textContent='Play again';setTimeout(()=>show(0),700)}};
+ a.play().catch(()=>{timer=setTimeout(()=>a.onended&&a.onended(),e.d*1000)});
+ const upd=()=>{if(audio===a&&!a.paused){timeEl.textContent=fmt(start[i]+a.currentTime)+' / '+fmt(TOT);requestAnimationFrame(upd)}};a.addEventListener('playing',upd)}
+playBtn.onclick=()=>{if(playing){playing=false;playBtn.textContent='Resume';if(audio)audio.pause()}else{playing=true;playBtn.textContent='Pause';if(audio&&audio.paused&&audio.currentTime>0){audio.play();if(ctx&&ctx.state==='suspended')ctx.resume()}else play(idx)}};
+const cv=document.getElementById('rib'),c2=cv.getContext('2d');let W=0,H=0,ph=0;
+function size(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=cv.width=r.width*d;H=cv.height=r.height*d}
+addEventListener('resize',size);size();
+function col(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()||'#4fd1c5'}
+function draw(){c2.clearRect(0,0,W,H);const tr=col('--trace'),mid=H*0.5,live=an&&audio&&!audio.paused;if(live)an.getByteTimeDomainData(buf);
+ for(let k=0;k<7;k++){c2.beginPath();c2.lineWidth=(1+(k%2))*devicePixelRatio;c2.globalAlpha=.22;c2.strokeStyle=tr;
+  for(let x=0;x<=W;x+=6){const u=x/W;let a=Math.sin(u*9+ph*(0.6+k*0.07)+k*1.3)*0.1+Math.sin(u*23+ph*0.9+k)*0.04;if(live){const v=(buf[Math.floor(u*(buf.length-1))]-128)/128;a+=v*0.18*(1+k*0.1)}const y=mid+a*H*0.9;x?c2.lineTo(x,y):c2.moveTo(x,y)}c2.stroke()}
+ c2.beginPath();c2.lineWidth=3*devicePixelRatio;c2.globalAlpha=.9;c2.strokeStyle=tr;
+ for(let x=0;x<=W;x+=4){const u=x/W;let a=Math.sin(u*9+ph*0.8)*0.06;if(live){const v=(buf[Math.floor(u*(buf.length-1))]-128)/128;a+=v*0.3}const y=mid+a*H;x?c2.lineTo(x,y):c2.moveTo(x,y)}c2.stroke();c2.globalAlpha=1;
+ ph+=0.02;if(!reduce)requestAnimationFrame(draw)}
+draw();show(0);
+</script>
