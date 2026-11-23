@@ -29,6 +29,18 @@ const MODALITIES_WITH_LINK_HANDLER: &[&str] = &[
     "control",
 ];
 
+/// How a modality handles a span of PROMPT TEXT in stage 4b (see the note at the call site).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptSpanHandling {
+    /// text (100) / code (101) take prose through `Analyze`; math (105) through `ParseExpression`.
+    AnalyzeText,
+    /// every other modality: the span is a reference, nothing to analyse from prose.
+    ReferenceOnly,
+}
+pub(crate) fn prompt_span_handling(pipeline_id: u64) -> PromptSpanHandling {
+    if matches!(pipeline_id, 100 | 101 | 105) { PromptSpanHandling::AnalyzeText } else { PromptSpanHandling::ReferenceOnly }
+}
+
 impl PromptOrchestrator {
 
     /// Aggregate modality detections from all processed chunk graphs into the root modality list.
@@ -127,6 +139,26 @@ impl PromptOrchestrator {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+
+            // PER-MODALITY HANDLING of a prompt span (operator 2026-11-23: "we analyze the modality, so it uses per-modality handling here"; defect found live on walk B4 — a prompt that
+            // named a CAD file paused the whole walk with `modality 'parametric_cad' Analyze failed: missing field type`). A pipeline's `Analyze` takes TYPED DATA (`data: XSource`,
+            // `image_data`, `audio_data`, `eeg_data` …); only text (100) and code (101) take prose, and math (105) has its own ParseExpression branch below. For every other modality the
+            // span is a REFERENCE (a path, a name, a mention) with nothing to analyse: calling a generic text Analyze on it can only fail, and inventing an analysis is forbidden. So the
+            // reference is RECORDED (walk log + trace) and the real work is done by the modality's own tool/pipeline step on a real file or data (attached files take the typed file route
+            // in STEP 0 / graph_on_link; a path found in prose is NEVER auto-read — it came from untrusted text). This is not a skip of a failure: there is nothing to graph yet.
+            if prompt_span_handling(pipeline_id) == PromptSpanHandling::ReferenceOnly {
+                tracing::info!(stage = "4b", "[4b.1] modality '{}' (pipeline {}): prompt span is a reference only (the pipeline's Analyze takes typed data) — recorded, no generic Analyze", modality, pipeline_id);
+                state.thinking_log.push(ThinkingEntry {
+                    stage: "4b.modality_reference".to_string(),
+                    raw_response: format!("modality '{}' is referenced in the prompt (span: {:?}); its pipeline analyses typed data, so no graph is built from prose — a tool or an attached file does the real work", modality, modality_text.chars().take(200).collect::<String>()),
+                    tokens_used: None,
+                    model_used: None,
+                    eval_tokens_per_sec: None,
+                    prompt_eval_tokens_per_sec: None,
+                    load_time_ms: None,
+                });
+                continue;
+            }
 
             // Math (105) has no "Analyze" action at all (real MathAction
             // vocabulary is ParseExpression/AnalyzeProof/etc, confirmed
@@ -1204,5 +1236,16 @@ pub(crate) fn pipeline_id_for_modality(modality: &str) -> u64 {
         "hyperspectral" => 126,
         "uidocument" => 127,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod prompt_span_handling_tests {
+    use super::*;
+    #[test]
+    fn only_text_code_and_math_take_prose_every_other_modality_is_a_reference() {
+        for id in [100u64, 101, 105] { assert_eq!(prompt_span_handling(id), PromptSpanHandling::AnalyzeText, "pipeline {id}"); }
+        // image 102?, audio, video, EEG, CAD 120, 3D 109, DNA 107, chemistry 106, kinematics 121 ... all typed-data pipelines
+        for id in [102u64, 103, 104, 106, 107, 108, 109, 110, 111, 112, 120, 121, 0] { assert_eq!(prompt_span_handling(id), PromptSpanHandling::ReferenceOnly, "pipeline {id}"); }
     }
 }
