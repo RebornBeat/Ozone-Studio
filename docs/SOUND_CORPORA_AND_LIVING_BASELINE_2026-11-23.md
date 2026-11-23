@@ -26,6 +26,22 @@ docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md §9 (speech_study on two rea
 | Music (multimodal: hear it, then create it) | previously resolved leads (Wikimedia Commons, annotated CC/PD tracks) — the Music ground-truth queue row | | verify per track | add FMA / MedleyDB / MUSDB18 only after their licences are read; "(from general knowledge, unverified)" |
 Rule from the 2026 unification paper (found in the search): when mixing datasets respect the MOST RESTRICTIVE term (ESC-50 is non-commercial) — keep each item's licence as a property so a non-commercial item can be excluded later.
 
+## 2b. Second research pass (2026-11-23, same day; licences as SEARCHED, still to be re-read on each source page)
+| Class | Item | Finding |
+|---|---|---|
+| Speech | LibriSpeech (OpenSLR SLR12) | CC BY 4.0; ~1,000 h read English; 2,484 speakers (1,201 female / 1,283 male); derivative LibriTTS (SLR60) also CC BY 4.0 |
+| Speech | Mozilla Common Voice | NOT found by the search (hours, speaker count, CC0 status all unverified) — search its release notes directly |
+| Animals | Xeno-canto | Creative Commons, chosen per recordist per recording (CC BY, BY-SA, BY-NC-SA, BY-NC-ND seen; new uploads 4.0) — must record each recording's own licence; one aggregator's "all public domain" claim contradicts the site and is NOT to be trusted |
+| Animals | Macaulay Library (Cornell) | proprietary terms / research access agreements, attribution "contributor + Macaulay Library at the Cornell Lab of Ornithology + ML number" — NOT an open CC source |
+| Animals | Watkins Marine Mammal Sound Database | licence NOT found |
+| Music | MedleyDB | 122 multitracks with melody-f0 and instrument-activation annotations; licence tag differs by source (CC BY-NC-SA 4.0 vs BY-SA) — read the official page |
+| Music | MUSDB18 | 150 tracks with stems; educational use; 46 tracks are MedleyDB (CC BY-NC-SA 4.0), 2 from Native Instruments |
+| Music | FMA (Free Music Archive) | fma_full 106,574 untrimmed songs / 161 genres; fma_small 8,000 30 s clips / 8 genres; an FMA Keys annotation set tagged CC BY-SA 4.0 |
+| Music | MAESTRO | ~172–200 h piano audio aligned to MIDI (velocity, pedal); an NC-SA tag in one listing |
+| Music | GiantSteps key (500 tracks, 24 classes) and tempo (664 tracks) | CC BY-SA 4.0 badge in some mirdata versions, different in others — the key/tempo GROUND TRUTH the music-truth queue row needs |
+Best single index for annotation types + licence tags: the mirdata "Supported Datasets and Annotations" quick-reference (its tags changed between versions — confirm on each dataset's official site).
+**Speaker identity (operator 2026-11-23):** we characterise speakers only as PROFILES (distribution of measured descriptors per class/partition), never as individuals; the corpora's own rule (VCTK: do not attempt to determine the identity of speakers) is kept — baseline rows store no speaker identity beyond the corpus's own anonymous speaker id used for provenance/removal.
+
 ## 3. The living baseline (design, nothing built)
 - **Entity:** per `SoundClass` (speech, each species, each instrument family, each environment class) a `Baseline` record in the graph: for each measured descriptor, a running distribution (count, mean, spread, quantiles — counts and measured values only, NO confidence scores, doctrine), updated by every `SoundEvent` the ears label (corpus items and live listening alike). Provenance on every contribution (corpus/item/licence or live capture) so it can be recomputed and a source removed.
 - **Descriptors for speech (already measured by tools/ears-mcp speech_study):** F0 median/range (semitones), intonation range, F1–F3 (continuity-constrained, an open ruler item), spectral/source tilt (dB/oct), rate (syllables/s), pause share/length, breathiness proxy. Instruments/animals/environment get their own sets (NSynth already gives pitch/velocity/timbre labels; music_study gives tempo/key/loudness).
