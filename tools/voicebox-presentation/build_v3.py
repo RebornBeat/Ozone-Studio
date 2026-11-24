@@ -17,7 +17,7 @@ NARR = {
  5: "The first seed, from eleven voices in nine languages, gave the same picture on a small scale.",
  6: "The baseline keeps updating from everything heard: many thin curves, one bold centre.",
  7: "The baseline is not the default. The default must be understandable, and inside the baseline. Every profile carries its own acceptance record.",
- 8: "Today, speech recognition cannot follow the Ozone voice. Piper scores three point eight percent errors; the engine, over ninety. Each fix helped a little; none was enough.",
+ 8: "Speech recognition can now partly follow the Ozone voice. With the dictionary, the engine makes about two thirds errors, and about half with the acoustic stages. Piper scores a few percent. We found that guessed pronunciations, not only the sound, had hidden the real picture.",
  9: "Every sound has a domain, a class, a profile and, for speech, a language.",
  10: "Now mammals, environments and instruments, real recordings, one class at a time.",
  11: "Keywords found Seattle for seal. The category tree found the truth, including a trap: speech about animals.",

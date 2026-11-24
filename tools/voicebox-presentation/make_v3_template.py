@@ -36,10 +36,11 @@ new["wer"] = sc("why the voice is not understandable", "Speech recognition canno
     <tr><th>voice</th><th>word error rate</th><th>heard as</th></tr>
     <tr><td>Real speakers (LibriSpeech)</td><td>3.3%</td><td>—</td></tr>
     <tr><td>Piper neural voice</td><td>3.8%</td><td>The birch canoes slid on the smooth planks.</td></tr>
-    <tr><td>Ozone default</td><td>106%</td><td>the expand oscillator's smooth lens.</td></tr>
-    <tr><td>Ozone with every fix tried (aspiration, transitions, F4/F5, nasals, fricatives)</td><td>94–101%</td><td>slits can also eat on smooth plants.</td></tr>
+    <tr><td>Ozone engine, original acoustics, real pronunciations (Lexicon)</td><td>67%</td><td>The earth's loose with the smooth legs.</td></tr>
+    <tr><td>Ozone engine, all stages tried, real pronunciations</td><td>53%</td><td>the works can lose weight in the smooth legs.</td></tr>
+    <tr><td>Same engine speaking from guessed pronunciations (letter rules)</td><td>94–106%</td><td>the expand oscillator's smooth lens.</td></tr>
    </table></div>
-   <p class="lede small">Each single fix moved the transcript toward the right words but none crossed the gate; the missing high-frequency resonators were the largest spectral gap (12.6% closer to Piper with brightness 1.0). The whole segmental model needs learning from aligned real speech. Whisper base.en is a blunt ruler on synthetic audio.</p>''')
+   <p class="lede small">Pronunciation was the dominant problem: with the dictionary the engine goes from about 100% to 67% errors, and the acoustic stages (aspiration, transitions, extra resonators, nasals, fricatives) take it to 53%. Learned tables from a crude alignment made it worse and were rejected, so a real aligner comes first. Whisper base.en is a blunt ruler on synthetic audio.</p>''')
 new["taxonomy"] = sc("taxonomy and profiles", "Domain, class, profile, language.", '''   <div class="three rise">
     <div class="card"><b>Human speech</b><small>profiles: language, sex, age band, accent · tested for intelligibility</small></div>
     <div class="card"><b>Mammals</b><small>canid, felid, equid, bovid, cetacean, pinniped, primate, bat, elephant, bear … profiles: species, call type</small></div>
