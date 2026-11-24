@@ -27,7 +27,7 @@ def load_dict(path):
 def word_times(path):
     from pywhispercpp.model import Model
     m = Model(os.path.expanduser("~/ozone-models/whisper/ggml-base.en.bin"), print_progress=False, n_threads=3, token_timestamps=True, max_len=1, split_on_word=True)
-    wav = "/tmp/_al.wav"; subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-ac", "1", "-ar", "16000", wav], check=True)
+    wav = f"/tmp/_al_{os.getpid()}.wav"; subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-ac", "1", "-ar", "16000", wav], check=True)
     return [(re.sub(r"[^a-z']", "", s.text.lower()), s.t0 / 100.0, s.t1 / 100.0) for s in m.transcribe(wav) if re.sub(r"[^a-z']", "", s.text.lower())]
 
 def split_word(t0, t1, phones):
