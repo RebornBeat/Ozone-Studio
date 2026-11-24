@@ -3450,6 +3450,9 @@ Return JSON:
             None
         };
 
+        // REPLY LANGUAGE (settings `[language]`, operator 2026-11-23): the answer is rendered into the reply language when it is not English; the English original is kept on the state.
+        self.apply_reply_language(state).await?;
+
         self.record_stage_timed(
             state,
             10,
@@ -4900,5 +4903,67 @@ mod tool_markup_tests {
         assert_eq!(unexecuted_tool_markup("x <invoke name=\"bash\"> y"), Some("<invoke name="));
         assert!(unexecuted_tool_markup("The tool call finished and the function call returned 3.").is_none());
         assert!(unexecuted_tool_markup("").is_none());
+    }
+}
+
+impl PromptOrchestrator {
+    /// Render `state.final_response` into the configured reply language (call site `reply_language_render`, the walk's own model). `OZONE_REPLY_LANGUAGE` = "en" (default: nothing to do),
+    /// a language code, or "auto" (the prompt's language by the MECHANICAL identifier; Ambiguous/Unknown stays English — it never asks a model to guess here). The original answer is kept
+    /// in `reply_language_original`. A failed render is an ERROR (the walk pauses and retries): the answer is never silently left in the wrong language and never replaced by an empty text.
+    pub(crate) async fn apply_reply_language(&self, state: &mut OrchestrationState) -> Result<(), String> {
+        let Some(original) = state.final_response.clone() else { return Ok(()) };
+        let setting = std::env::var("OZONE_REPLY_LANGUAGE").unwrap_or_else(|_| "en".to_string());
+        let target = match reply_language_target(&setting, &state.request.prompt) {
+            Some(t) => t,
+            None => return Ok(()),
+        };
+        let name = language_name(&target);
+        let prompt = format!(
+            "Render the ANSWER below in {name} ({target}). Keep code, file paths, identifiers, numbers, units and proper names exactly as they are. Do not add, remove or reorder content and do not comment on it. Return ONLY the rendered answer.\n\nANSWER:\n{original}"
+        );
+        let input = serde_json::json!({ "prompt": prompt, "max_tokens": (original.len() / 2).clamp(400, 6000), "temperature": 0.1, "system_prompt": "You render text faithfully into another language. Return only the rendered text." });
+        let result = self.metered_execute_resilient(state, input, "reply_language_render").await.map_err(|e| format!("the reply-language render failed: {e}"))?;
+        let text = self.extract_output_text(&result);
+        if text.trim().is_empty() {
+            return Err("the reply-language render returned no text — the walk pauses and retries; the answer is not left unrendered".to_string());
+        }
+        state.reply_language_original = Some(original);
+        state.final_response = Some(text);
+        Ok(())
+    }
+}
+
+/// The reply language for a request: None = keep English. "auto" uses the mechanical identifier and only acts on an `Identified` verdict.
+pub(crate) fn reply_language_target(setting: &str, prompt: &str) -> Option<String> {
+    let s = setting.trim().to_lowercase();
+    if s.is_empty() || s == "en" { return None; }
+    if s == "auto" {
+        let g = crate::language_id::identify(prompt);
+        return match (g.verdict, g.language) { ("Identified", Some(l)) if l != "en" => Some(l), _ => None };
+    }
+    Some(s)
+}
+
+pub(crate) fn language_name(code: &str) -> String {
+    match code.split('-').next().unwrap_or(code) {
+        "es" => "Spanish", "ja" => "Japanese", "zh" => "Chinese", "fr" => "French", "de" => "German", "ru" => "Russian", "pt" => "Portuguese", "ar" => "Arabic", "hi" => "Hindi",
+        "it" => "Italian", "ko" => "Korean", "nl" => "Dutch", "pl" => "Polish", "sv" => "Swedish", "tr" => "Turkish", "fa" => "Persian", "he" => "Hebrew", "el" => "Greek", "th" => "Thai", "en" => "English",
+        other => other,
+    }.to_string()
+}
+
+#[cfg(test)]
+mod reply_language_tests {
+    use super::*;
+    #[test]
+    fn english_and_empty_keep_english_a_code_is_used_and_auto_needs_an_identified_non_english_prompt() {
+        assert_eq!(reply_language_target("en", "x"), None);
+        assert_eq!(reply_language_target("", "x"), None);
+        assert_eq!(reply_language_target("es", "hello").as_deref(), Some("es"));
+        assert_eq!(reply_language_target("auto", "こんにちは、元気ですか").as_deref(), Some("ja"));
+        assert_eq!(reply_language_target("auto", "Привет, как дела"), None, "Cyrillic is ambiguous: auto never guesses");
+        assert_eq!(reply_language_target("auto", "hello there"), None);
+        assert_eq!(language_name("zh-Hans"), "Chinese");
+        assert_eq!(language_name("xx"), "xx");
     }
 }

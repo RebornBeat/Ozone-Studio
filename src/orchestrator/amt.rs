@@ -4496,6 +4496,7 @@ mod tests {
             task_id: None,
             step_results: Vec::new(),
             final_response: None,
+            reply_language_original: None,
             step_contexts: HashMap::new(),
             step_outputs: HashMap::new(),
             gate_result: None,

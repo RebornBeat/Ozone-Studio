@@ -1383,6 +1383,8 @@ pub(crate) struct OrchestrationState {
     task_id: Option<u64>,
     step_results: Vec<StepResult>,
     final_response: Option<String>,
+    /// The answer as produced in English BEFORE `apply_reply_language` rendered it into the reply language (the original is always kept — doctrine: capture everything).
+    reply_language_original: Option<String>,
     step_contexts: HashMap<u32, String>,
     step_outputs: HashMap<u32, serde_json::Value>,
 
@@ -2114,6 +2116,7 @@ impl PromptOrchestrator {
             task_id: None,
             step_results: Vec::new(),
             final_response: None,
+            reply_language_original: None,
             step_contexts: HashMap::new(),
             step_outputs: HashMap::new(),
             gate_result: None,

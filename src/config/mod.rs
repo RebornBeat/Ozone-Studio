@@ -1145,6 +1145,14 @@ impl Default for LanguageConfig {
     }
 }
 impl LanguageConfig {
+    /// Exported once at boot (like the voice/ears settings) so the orchestrator reads them without holding the whole config.
+    pub fn to_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("OZONE_REPLY_LANGUAGE".to_string(), self.reply_language.clone()),
+            ("OZONE_PROMPT_LANGUAGE_HANDLING".to_string(), self.prompt_language_handling.clone()),
+            ("OZONE_DETECT_LANGUAGE".to_string(), if self.detect_language { "1" } else { "0" }.to_string()),
+        ]
+    }
     /// Validation used by the settings route: unknown handling values are refused with the allowed list (never silently replaced).
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.prompt_language_handling.as_str(), "native" | "pivot" | "both") {

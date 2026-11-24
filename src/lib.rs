@@ -346,6 +346,10 @@ impl OzoneRuntime {
         for (k, v) in config.voice.to_pipeline_env() {
             std::env::set_var(&k, &v);
         }
+        // Language settings (reply language, prompt-language handling) are read by the orchestrator from the environment.
+        for (k, v) in config.language.to_env() {
+            std::env::set_var(&k, &v);
+        }
         // The Ears (audio modality `Identify`) read OZONE_EARS_* from the inherited environment.
         for (k, v) in config.ears.to_pipeline_env() {
             std::env::set_var(&k, &v);
