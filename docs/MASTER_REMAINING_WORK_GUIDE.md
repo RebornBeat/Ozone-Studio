@@ -284,3 +284,6 @@ platform/version fields still tags only; amt_reexpansion failure rate (65%, free
 5. **W2/W3:** default confirmation policy for new hosts, form submits, vault use.
 6. Rotate the OpenRouter key now? (recommended)
 7. `tools/bridges`: vendor vs fork.
+
+## 2026-11-24 addendum — graph-first training/testing
+Training and testing on every modality follows docs/GRAPH_FIRST_TRAINING_AND_TESTING_ALL_MODALITIES_2026-11-24.md (graph first, sharded, uncapped, real data only, write-back, gate). Remaining list there §5.

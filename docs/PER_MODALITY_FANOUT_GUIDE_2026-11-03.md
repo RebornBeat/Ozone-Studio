@@ -89,3 +89,6 @@ Span-out items now carry `fanout {modality, nodes, edges, entries, sequence_head
 - Inbound edges (callers of X, "who contains me") are only reachable if the neighbour stores them; the digest lists both directions of
   a graph file, but container-level relationships remain source-stored.
 - Keyword rediscovery seeds (0.5) still sit beside entry seeds; entries of the step's own graphs seed at 1.0 via the modality/file graphs.
+
+## 2026-11-24 note — audio capture gap
+Speech corpora now have a graph with relationships (graph-mcp `speech_corpus` extractor: Corpus › Speaker › Recording › Word › Phone, Contains/Precedes/OccursDuring, sharded by speaker). Still zero-edge: control, electromagnetic, haptic, hyperspectral, network, proteomics, radar, video. See GRAPH_FIRST_TRAINING_AND_TESTING_ALL_MODALITIES_2026-11-24.md.

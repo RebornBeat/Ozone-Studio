@@ -594,3 +594,6 @@ Other rows added this stretch (not yet run): vote primitive both routes (unit, p
 
 ## §28 Live-surgery plan, review-finding rows, MCP-as-model tests (2026-11-14, cc) — all NOT RUN
 Authoritative detail: `docs/LIVE_SURGERY_TEST_PLAN_2026-11-14.md` (stages, replication benchmark R1–R13, MCP tests M1–M10, surgery protocol, rows T-G/T-S) and `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` (one row per each of the 189 edit ids; RESULT/EVIDENCE empty until run). Nothing in §28 has been built or executed.
+
+## 2026-11-24 addendum — voice/aligner tests
+Gates: aligner self-test (`mas_align_run.py selftest 30 8`: likelihood non-decreasing, mean boundary error ≤30 ms, ≥80 % within 50 ms; last 19.0 ms / 92.6 %); stage WER (`stage_wer.py <label> <avb_off flags>` through `voice_render`, same Whisper ruler, 61 sentences); fitted-rule fit (`fit_duration_rules.py` from graph containers). A render that used a fallback fails the run. Details: GRAPH_FIRST_TRAINING_AND_TESTING doc §3.

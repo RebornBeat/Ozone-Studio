@@ -7814,3 +7814,6 @@ First-pass lines kept as they are: L81 (switches pending) → SUPERSEDED by L88/
 
 ## 2026-11-22 — edit phase (parse-only; nothing built/run/tested)
 Edits E1–E10 written (download gate, review-verdict cache, cad_tessellate, LaTeX subset, hierarchical schematic nets, graph_crosslink, graph⇄viewer selection bus, Gerber/Excellon importer, radar domain graph, Lexicon class API). Ledger with per-edit verification and the full list of what was NOT edited and why: docs/EDITS_PENDING_BUILD_TEST_2026-11-22.md. Next: build + test, live surgery, walk campaign (Claude as agent-provider first, then OpenRouter, every modality).
+
+## 2026-11-24 (CC) — voice build/test pass + graph-first training
+Built and tested: voice (18), audio (29), host. Aligner gate passed (19.0 ms / 92.6 % ≤50 ms). Human alignment on 2,010 usable LibriSpeech dev-clean utterances (693 excluded: 710 words with no real Lexicon entry — captured natively, never letter-to-sound filled). Corpus + alignments graphed (containers 51847–51849, 51852–51859; graph-mcp shards speech corpora, no cap). Duration rules fitted from 125,305 human phone tokens and loaded by the engine. WER: base 52.6 → fitted+human-baseline 53.6 (variation unfitted by design). Remaining list: docs/GRAPH_FIRST_TRAINING_AND_TESTING_ALL_MODALITIES_2026-11-24.md §5.
