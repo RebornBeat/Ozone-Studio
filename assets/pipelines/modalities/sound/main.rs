@@ -52,7 +52,7 @@ pub enum SoundReconstructionAction {
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// MEASURE a WAV recording (written 2026-11-24): native, real descriptors per window (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0) — the same record fields the baseline/taxonomy
     /// uses, spec-versioned. No species/class claim is made here (that needs a trained detector or a confirmed label); each window gets only a MEASURED descriptor domain hint. `max_windows` evenly spread.
-    Describe { file_path: String, #[serde(default)] window_s: Option<f32>, #[serde(default)] max_windows: Option<usize> },
+    Describe { file_path: String, #[serde(default)] window_s: Option<f32>, #[serde(default)] max_windows: Option<usize>, #[serde(default)] speech: Option<bool> },
     /// Full analysis of an audio recording for bioacoustic content
     Analyze {
         data: SoundDataSource,
@@ -1219,67 +1219,20 @@ Return ONLY valid JSON array of groups (each group = one individual):
         }
     }
 
-    fn compute_mfcc_simple(waveform: &[f32], sample_rate_hz: u32, n_mfcc: usize) -> Vec<f32> {
-        // Simplified MFCC: energy in mel-spaced frequency bands
-        if waveform.is_empty() { return vec![0.0; n_mfcc]; }
-        let n = waveform.len();
-        // Mel filterbank: 13 bands from 80 Hz to sample_rate/2
-        let mel_min = 2595.0 * (1.0 + 80.0f32 / 700.0).log10();
-        let mel_max = 2595.0 * (1.0 + (sample_rate_hz as f32 / 2.0) / 700.0).log10();
-        let mel_step = (mel_max - mel_min) / (n_mfcc + 1) as f32;
-
-        let mut mfcc = Vec::with_capacity(n_mfcc);
-        for k in 0..n_mfcc {
-            let mel_center = mel_min + mel_step * (k + 1) as f32;
-            let freq_center = 700.0 * (10.0f32.powf(mel_center / 2595.0) - 1.0);
-            let bin_center = (freq_center * n as f32 / sample_rate_hz as f32) as usize;
-            let bin_start = bin_center.saturating_sub(n / (n_mfcc * 2));
-            let bin_end = (bin_center + n / (n_mfcc * 2)).min(n);
-            let energy: f32 = waveform[bin_start..bin_end].iter().map(|v| v * v).sum::<f32>()
-                / (bin_end - bin_start).max(1) as f32;
-            mfcc.push(10.0 * energy.max(1e-10).log10());
-        }
-        mfcc
-    }
-
+    /// MEASURED spectral features (Welch FFT, mel filterbank + DCT) — replaces the earlier helper that indexed the TIME-domain samples as if they were a spectrum (2026-11-24 audit).
+    /// An input too short to measure gives all-default values and `mfcc` empty (absent), never a fabricated number.
     fn compute_spectral_features(waveform: &[f32], sample_rate_hz: u32) -> SpectralFeatures {
-        let n = waveform.len();
-        if n == 0 { return SpectralFeatures::default(); }
-        let freq_per_bin = sample_rate_hz as f32 / n as f32;
-        let power: Vec<f32> = waveform.iter().map(|v| v * v).collect();
-        let total_power: f32 = power.iter().sum::<f32>().max(1e-10);
-
-        // Spectral centroid
-        let centroid: f32 = power.iter().enumerate()
-            .map(|(i, &p)| i as f32 * freq_per_bin * p)
-            .sum::<f32>() / total_power;
-
-        // Spectral bandwidth
-        let bandwidth: f32 = (power.iter().enumerate()
-            .map(|(i, &p)| (i as f32 * freq_per_bin - centroid).powi(2) * p)
-            .sum::<f32>() / total_power).sqrt();
-
-        // Zero crossing rate
-        let zcr = waveform.windows(2)
-            .filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0))
-            .count() as f32 / n as f32;
-
-        // 85th percentile rolloff
-        let mut cumsum = 0.0f32;
-        let threshold = total_power * 0.85;
-        let rolloff = power.iter().enumerate()
-            .find(|(_, &p)| { cumsum += p; cumsum >= threshold })
-            .map(|(i, _)| i as f32 * freq_per_bin)
-            .unwrap_or(sample_rate_hz as f32 / 2.0);
-
-        SpectralFeatures {
-            mfcc: Self::compute_mfcc_simple(waveform, sample_rate_hz, 13),
-            spectral_centroid_hz: centroid,
-            spectral_bandwidth_hz: bandwidth,
-            spectral_rolloff_hz: rolloff,
-            zero_crossing_rate: zcr,
-            chroma_vector: vec![0.0; 12],
-            mel_spectrogram: vec![],
+        match acoustics::spectral_summary(waveform, sample_rate_hz) {
+            Some(s) => SpectralFeatures {
+                mfcc: s.mfcc.iter().map(|v| *v as f32).collect(),
+                spectral_centroid_hz: s.centroid_hz as f32,
+                spectral_bandwidth_hz: s.bandwidth_hz as f32,
+                spectral_rolloff_hz: s.rolloff85_hz as f32,
+                zero_crossing_rate: s.zero_crossing_rate as f32,
+                chroma_vector: vec![],   // not computed (no pitch-class analysis in this engine yet) — absent, not zeros
+                mel_spectrogram: vec![],
+            },
+            None => SpectralFeatures::default(),
         }
     }
 
@@ -1290,48 +1243,19 @@ Return ONLY valid JSON array of groups (each group = one individual):
         min_duration_ms: f32,
         max_duration_ms: f32,
     ) -> Vec<SoundEvent> {
-        let frame_len = (sample_rate_hz as f32 * 0.01) as usize; // 10ms frames
-        let noise_floor: f32 = {
-            let rms: f32 = waveform.iter().map(|v| v * v).sum::<f32>() / waveform.len() as f32;
-            10.0 * rms.max(1e-10).log10()
-        };
-        let threshold = noise_floor + threshold_db;
+        acoustics::detect_events(waveform, sample_rate_hz, threshold_db as f64, min_duration_ms as f64, max_duration_ms as f64).into_iter().map(Self::event_from_measured).collect()
+    }
 
-        let frame_energies: Vec<f32> = waveform.chunks(frame_len).map(|chunk| {
-            let rms = chunk.iter().map(|v| v * v).sum::<f32>() / chunk.len() as f32;
-            10.0 * rms.max(1e-10).log10()
-        }).collect();
-
-        let mut events = Vec::new();
-        let mut in_event = false;
-        let mut event_start_frame = 0usize;
-        let frame_duration_ms = 10.0f32;
-
-        for (fi, &energy) in frame_energies.iter().enumerate() {
-            if energy > threshold && !in_event {
-                in_event = true;
-                event_start_frame = fi;
-            } else if energy <= threshold && in_event {
-                in_event = false;
-                let duration_ms = (fi - event_start_frame) as f32 * frame_duration_ms;
-                if duration_ms >= min_duration_ms && duration_ms <= max_duration_ms {
-                    let start_sec = event_start_frame as f32 * 0.01;
-                    let end_sec = fi as f32 * 0.01;
-                    let peak = frame_energies[event_start_frame..fi].iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                    events.push(SoundEvent {
-                        event_id: fi as u64 * 1000 + event_start_frame as u64,
-                        start_sec, end_sec, duration_ms,
-                        freq_min_hz: 0.0, freq_max_hz: sample_rate_hz as f32 / 2.0,
-                        peak_freq_hz: sample_rate_hz as f32 / 4.0,
-                        peak_amplitude_db: peak,
-                        rms_amplitude_db: peak - 3.0,
-                        event_type: SoundEventType::Unknown,
-                        biotic: true, source_direction_deg: None, channel: 0,
-                    });
-                }
-            }
+    /// A SoundEvent from a MEASURED acoustics event (band edges, peak frequency, rms and peak level all measured; `biotic` is NOT determined here, so false = "not claimed").
+    fn event_from_measured(e: acoustics::Event) -> SoundEvent {
+        let (lo, hi, pk) = e.spectrum.as_ref().map(|s| (s.band_lo_hz as f32, s.band_hi_hz as f32, s.peak_hz as f32)).unwrap_or((0.0, 0.0, 0.0));
+        SoundEvent {
+            event_id: (e.start_s * 1000.0) as u64 * 1_000_000 + (e.end_s * 1000.0) as u64,
+            start_sec: e.start_s as f32, end_sec: e.end_s as f32, duration_ms: ((e.end_s - e.start_s) * 1000.0) as f32,
+            freq_min_hz: lo, freq_max_hz: hi, peak_freq_hz: pk,
+            peak_amplitude_db: e.peak_db as f32, rms_amplitude_db: e.rms_db as f32,
+            event_type: SoundEventType::Unknown, biotic: false, source_direction_deg: None, channel: 0,
         }
-        events
     }
 }
 
@@ -2029,9 +1953,9 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                 Err(e) => Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
-        SoundReconstructionAction::Describe { file_path, window_s, max_windows } => {
+        SoundReconstructionAction::Describe { file_path, window_s, max_windows, speech } => {
             let bytes = match std::fs::read(&file_path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() }) };
-            let m = match acoustics::parse_wav_mono(&bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
+            let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * m.sr as f32) as usize).max(1);
             let total = (m.x.len() / w).max(1);
             let want = max_windows.unwrap_or(5).clamp(1, 200).min(total);
@@ -2046,38 +1970,36 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                     (None, Some(h), Some(f)) if h < 0.5 && f > 0.02 => "noise_like",
                     _ => "undetermined",
                 };
-                serde_json::json!({"start_s": start as f64 / m.sr as f64, "descriptors": d, "descriptor_domain_hint": domain})
+                let sp = if speech.unwrap_or(false) { Some(acoustics::speech_study(&acoustics::resample(&m.x[start..end], m.sr, 16000), 16000)) } else { None };
+                serde_json::json!({"start_s": start as f64 / m.sr as f64, "descriptors": d, "descriptor_domain_hint": domain, "speech": sp})
             }).collect();
-            Ok(SoundReconstructionOutput { success: true, query_result: Some(serde_json::json!({"spec": acoustics::ACOUSTICS_SPEC, "file": file_path, "sample_rate_hz": m.sr, "duration_s": m.x.len() as f64 / m.sr as f64, "windows": rows, "note": "absent fields were not measurable on that window; no class/species is claimed"})), ..Default::default() })
+            Ok(SoundReconstructionOutput { success: true, query_result: Some(serde_json::json!({"spec": acoustics::ACOUSTICS_SPEC, "file": file_path, "sample_rate_hz": m.sr, "channels_mixed_to_mono": m.channels, "codec": m.codec, "decode_errors": m.decode_errors, "duration_s": m.x.len() as f64 / m.sr as f64, "windows": rows, "note": "absent fields were not measurable on that window; no class/species is claimed"})), ..Default::default() })
         }
         SoundReconstructionAction::Analyze { data, detect_vocalizations, identify_species, decompose_units, reconstruct_scene, extract_signatures } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
-            // description-only analysis — a fake success. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(SoundReconstructionOutput { success: false, error: Some("sound analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sound analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let source_description = match &data {
-                SoundDataSource::AudioFile { file_path, channel } =>
-                    format!("Audio: {} channel={:?}", file_path, channel),
-                SoundDataSource::ArrayFiles { files, microphone_positions_m, .. } =>
-                    format!("Array: {} files {} elements", files.len(), microphone_positions_m.len()),
-                SoundDataSource::AnnotatedFile { file_path, metadata } =>
-                    format!("Annotated: {} habitat={:?}", file_path, metadata.habitat_type),
-                SoundDataSource::UltrasonicFile { file_path, sample_rate_hz, time_expansion_factor } =>
-                    format!("Ultrasonic: {} sr={}kHz TEF={}x", file_path, sample_rate_hz / 1000, time_expansion_factor),
-                SoundDataSource::HydrophoneFile { file_path, depth_m, .. } =>
-                    format!("Hydrophone: {} depth={}m", file_path, depth_m),
-                SoundDataSource::SpectrogramFile { file_path, freq_min_hz, freq_max_hz, .. } =>
-                    format!("Spectrogram: {} {:.0}–{:.0}Hz", file_path, freq_min_hz, freq_max_hz),
-                SoundDataSource::LiveStream { endpoint, sample_rate_hz, .. } =>
-                    format!("LiveStream: {} sr={}Hz", endpoint, sample_rate_hz),
+            // NATIVE analysis (2026-11-24): decode any supported container, detect events, MEASURE each. It does NOT guess species/vocalization units/scenes — those need a trained native detector
+            // (docs/SOUND_MODALITY_AUDIT_AND_NATIVE_PLAN_2026-11-24.md §5); a request for them is recorded in `processing_notes` as not performed.
+            let (path, tef, kind) = match &data {
+                SoundDataSource::AudioFile { file_path, .. } => (file_path.clone(), 1.0f64, "audio"),
+                SoundDataSource::AnnotatedFile { file_path, .. } => (file_path.clone(), 1.0, "annotated"),
+                SoundDataSource::UltrasonicFile { file_path, time_expansion_factor, .. } => (file_path.clone(), (*time_expansion_factor as f64).max(1.0), "ultrasonic"),
+                SoundDataSource::HydrophoneFile { file_path, .. } => (file_path.clone(), 1.0, "hydrophone"),
+                other => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed", match other { SoundDataSource::ArrayFiles { .. } => "array", SoundDataSource::SpectrogramFile { .. } => "spectrogram", _ => "live stream" })), ..Default::default() }),
             };
+            let bytes = match std::fs::read(&path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+            let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
+            let sr = (m.sr as f64 * tef).round() as u32;
+            let events: Vec<SoundEvent> = acoustics::detect_events(&m.x, m.sr, 12.0, 20.0, 10000.0).into_iter().map(|mut e| {
+                // a time-expanded recording plays tef× slower than it was made: true times/frequencies are time ÷ tef and freq × tef
+                if tef > 1.0 { if let Some(s) = e.spectrum.as_mut() { s.band_lo_hz *= tef; s.band_hi_hz *= tef; s.peak_hz *= tef; s.centroid_hz *= tef; } e.start_s /= tef; e.end_s /= tef; }
+                PipelineExecutor::event_from_measured(e)
+            }).collect();
+            let mut notes = vec![format!("decoded {} ({} ch mixed to mono, {} Hz{}, {} decode errors); spec {}", m.codec, m.channels, sr, if tef > 1.0 { format!(", time-expansion ×{tef}") } else { String::new() }, m.decode_errors, acoustics::ACOUSTICS_SPEC), format!("{} events found by energy threshold (floor = 10th percentile of 10 ms frame levels, +12 dB); band edges / peak / rms measured; `biotic` is not determined", events.len())];
+            for (asked, what) in [(detect_vocalizations, "vocalization detection"), (identify_species, "species identification"), (decompose_units, "unit decomposition"), (reconstruct_scene, "scene reconstruction"), (extract_signatures, "signature extraction")] {
+                if asked { notes.push(format!("{what}: requested but NOT performed — no native detector yet (absent, not guessed)")); }
+            }
             Ok(SoundReconstructionOutput {
                 success: true,
-                analysis: Some(SoundAnalysisResult {
-                    analysis_id, source_description, sample_rate_hz: 44100, channel_count: 1, recording_duration_sec: 0.0,
-                    ..Default::default()
-                }),
+                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, sound_events: events, processing_notes: notes, ..Default::default() }),
                 ..Default::default()
             })
         }
@@ -2170,6 +2092,15 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                 }
                 _ => PipelineExecutor::detect_events_energy(&waveform, sample_rate_hz, threshold_db, min_duration_ms, max_duration_ms),
             };
+            // MEASURE every event whatever detector found it: band edges, peak frequency and rms come from the samples (no placeholders); `biotic` is not determined here.
+            let events: Vec<SoundEvent> = events.into_iter().map(|mut e| {
+                let (a, b) = (((e.start_sec * sample_rate_hz as f32) as usize).min(waveform.len()), ((e.end_sec * sample_rate_hz as f32) as usize).min(waveform.len()));
+                let seg = &waveform[a..b.max(a)];
+                if let Some(sp) = acoustics::spectral_summary(seg, sample_rate_hz) { e.freq_min_hz = sp.band_lo_hz as f32; e.freq_max_hz = sp.band_hi_hz as f32; e.peak_freq_hz = sp.peak_hz as f32; }
+                if !seg.is_empty() { e.rms_amplitude_db = 10.0 * (seg.iter().map(|v| v * v).sum::<f32>() / seg.len() as f32).max(1e-12).log10(); }
+                e.biotic = false;
+                e
+            }).collect();
             Ok(SoundReconstructionOutput { success: true, detected_events: Some(events), ..Default::default() })
         }
 

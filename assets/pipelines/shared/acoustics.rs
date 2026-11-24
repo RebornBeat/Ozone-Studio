@@ -1,15 +1,118 @@
-//! Shared acoustic MEASUREMENT (written 2026-11-24) — the native, on-engine version of the descriptors the Python study tools (tools/ears-mcp/corpus_baseline.py `sound_window_row`) measure,
-//! so the sound/audio modality engines produce the same record fields the baseline / taxonomy uses (docs/SOUND_MODALITY_AUDIT_AND_NATIVE_PLAN_2026-11-24.md). Every descriptor is MEASURED from samples
-//! or ABSENT (None) — never defaulted. Spec version `ACOUSTICS_SPEC` is recorded with every row so a baseline built by an older definition is recognisable (reproducibility).
-//! Descriptors: level_dbfs, spectral_centroid_hz, spectral_flatness, spectral_tilt_db_oct (100 Hz–min(8 kHz, Nyquist) log-log slope), onset_rate_per_s, harmonic_ratio, f0_median_hz, f0_range_st
-//! (F0 only where the normalised autocorrelation peak > 0.5 over lags 60–4000 Hz, searched AFTER the first zero crossing — the low-frequency-signal guard).
+//! Shared acoustic ENGINE core (written 2026-11-24, revamped from the WAV-only first cut) — the native, on-engine version of everything the Python study tools measure
+//! (tools/ears-mcp/corpus_baseline.py, speech_study.py), so the sound/audio modality engines produce the same records the baseline/taxonomy uses
+//! (docs/SOUND_MODALITY_AUDIT_AND_NATIVE_PLAN_2026-11-24.md). Every value is MEASURED from samples or ABSENT (None) — never defaulted. `ACOUSTICS_SPEC` is recorded with every row so a baseline
+//! built by an older definition is recognisable (reproducibility).
+//!   decode(): WAV, FLAC, MP3, Ogg/Vorbis, AAC/M4A (MP4), ALAC, AIFF, CAF, MKV/WebM-audio, ADPCM — by CONTENT (symphonia, pure Rust), any channel count mixed to mono, any sample rate (ultrasonic/hydrophone
+//!   rates kept); formats it cannot read (Opus, WMA …) are an ERROR naming the ffmpeg tool call — nothing is guessed. `decode_errors` counts packets skipped as corrupt (reported, not hidden).
+//!   describe(): general descriptors (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0 where periodic).
+//!   speech_study(): speech descriptors at 16 kHz — F0 track + octave-continuity correction, F1–F3 by LPC, tilt of voiced frames, pauses, syllable rate (parity with speech_study.py / corpus_baseline.py).
 
-pub const ACOUSTICS_SPEC: &str = "acoustics-1 (2026-11-24)";
+pub const ACOUSTICS_SPEC: &str = "acoustics-2 (2026-11-24)";
 
-/// Mono f32 samples + sample rate.
+/// Mono f32 samples + sample rate (+ what was decoded).
 pub struct Mono {
     pub x: Vec<f32>,
     pub sr: u32,
+    pub channels: u16,
+    pub codec: String,
+    pub decode_errors: u32,
+}
+
+/// Decode ANY supported container/codec by content into mono f32 at the file's own rate. See the module header for the supported list and the error contract.
+pub fn decode(bytes: Vec<u8>) -> Result<Mono, String> {
+    let keep = bytes.clone();
+    match decode_native(bytes) {
+        Ok(m) => Ok(m),
+        Err(native) => decode_ffmpeg(&keep).map_err(|f| format!("{native}; ffmpeg fallback: {f}")),
+    }
+}
+
+/// Fallback for what the pure-Rust decoders cannot read (Opus, WMA, AMR, a video file's audio track …): the system `ffmpeg` converts to float WAV (own rate kept, mixed to mono), then the built-in WAV
+/// parser reads it. The codec field says `ffmpeg(fallback)` so a baseline row records which path measured it. Missing ffmpeg = a clear error, never a guess.
+fn decode_ffmpeg(bytes: &[u8]) -> Result<Mono, String> {
+    let dir = std::env::temp_dir().join(format!("ozone_acoustics_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (src, out) = (dir.join("in.bin"), dir.join("out.wav"));
+    let r = (|| -> Result<Mono, String> {
+        std::fs::write(&src, bytes).map_err(|e| e.to_string())?;
+        let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]).arg(&src).args(["-vn", "-ac", "1", "-acodec", "pcm_f32le", "-f", "wav"]).arg(&out).output().map_err(|e| format!("ffmpeg not runnable ({e})"))?;
+        if !o.status.success() { return Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("ffmpeg failed").to_string()); }
+        let mut m = parse_wav_mono(&std::fs::read(&out).map_err(|e| e.to_string())?)?;
+        m.codec = "ffmpeg(fallback)".into();
+        Ok(m)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+fn decode_native(bytes: Vec<u8>) -> Result<Mono, String> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+    use symphonia::core::errors::Error as SErr;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+    let wav_fallback = bytes.clone();
+    let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let probed = match symphonia::default::get_probe().format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default()) {
+        Ok(p) => p,
+        Err(_) => return parse_wav_mono(&wav_fallback).map(|mut m| { m.codec = "wav(builtin)".into(); m }).map_err(|_| "unrecognised audio container/codec: Opus, WMA and other formats need the ffmpeg tool call to produce a WAV or FLAC first".to_string()),
+    };
+    let mut format = probed.format;
+    let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("no decodable audio track in this file")?;
+    let (id, params) = (track.id, track.codec_params.clone());
+    let codec = symphonia::default::get_codecs().get_codec(params.codec).map(|d| d.short_name.to_string()).unwrap_or_else(|| "unknown".into());
+    let mut decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|e| format!("{codec}: no decoder ({e}); use the ffmpeg tool call to convert"))?;
+    let (mut x, mut sr, mut ch, mut errs) = (Vec::<f32>::new(), params.sample_rate.unwrap_or(0), 1u16, 0u32);
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SErr::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(SErr::ResetRequired) => break,
+            Err(e) => {
+                if x.is_empty() { return Err(format!("{codec}: {e}")); }
+                errs += 1;
+                break;
+            }
+        };
+        if packet.track_id() != id { continue; }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                let spec = *buf.spec();
+                sr = spec.rate;
+                ch = spec.channels.count().max(1) as u16;
+                let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+                sb.copy_interleaved_ref(buf);
+                for fr in sb.samples().chunks(ch as usize) { x.push(fr.iter().sum::<f32>() / ch as f32); }
+            }
+            Err(SErr::DecodeError(_)) => errs += 1,
+            Err(e) => { if x.is_empty() { return Err(format!("{codec}: {e}")); } errs += 1; break; }
+        }
+    }
+    if x.is_empty() || sr == 0 { return Err(format!("{codec}: decoded no audio samples")); }
+    Ok(Mono { x, sr, channels: ch, codec, decode_errors: errs })
+}
+
+/// FFT-free band-limited resampler (windowed sinc, Hann, 16 taps per side). Used to bring a recording to 16 kHz for the speech measurements.
+pub fn resample(x: &[f32], sr_in: u32, sr_out: u32) -> Vec<f32> {
+    if sr_in == sr_out || x.is_empty() { return x.to_vec(); }
+    let ratio = sr_out as f64 / sr_in as f64;
+    let cutoff = ratio.min(1.0);
+    let half = 16.0 / cutoff;
+    let n_out = (x.len() as f64 * ratio).round() as usize;
+    (0..n_out).map(|i| {
+        let t = i as f64 / ratio;
+        let (a, b) = (((t - half).ceil().max(0.0)) as usize, ((t + half).floor() as usize).min(x.len() - 1));
+        let mut acc = 0.0f64;
+        for j in a..=b {
+            let d = j as f64 - t;
+            let w = 0.5 + 0.5 * (std::f64::consts::PI * d / half).cos();
+            let s = if d == 0.0 { 1.0 } else { (std::f64::consts::PI * d * cutoff).sin() / (std::f64::consts::PI * d * cutoff) };
+            acc += x[j] as f64 * s * cutoff * w;
+        }
+        acc as f32
+    }).collect()
 }
 
 /// Parse a RIFF/WAVE file (PCM 8/16/24/32, IEEE float 32/64, EXTENSIBLE) and mix to mono. Non-WAV input is an ERROR naming the converter (ffmpeg tool call) — nothing is guessed.
@@ -63,7 +166,7 @@ pub fn parse_wav_mono(b: &[u8]) -> Result<Mono, String> {
         }
         x.push((acc / ch as f64) as f32);
     }
-    Ok(Mono { x, sr })
+    Ok(Mono { x, sr, channels: ch, codec: format!("wav tag {tag} {bits}-bit"), decode_errors: 0 })
 }
 
 fn fft(re: &mut [f64], im: &mut [f64]) {
@@ -203,6 +306,322 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
     d
 }
 
+
+// ───────────────────────── spectral summary + event detection (replaces the sound engine's wrong time-domain "spectral" helpers) ─────────────────────────
+
+/// Welch power spectrum (Hann, 50 % overlap, nfft ≤ 4096): (frequencies Hz, power). A window shorter than 32 samples has none.
+pub fn welch(x: &[f32], sr: u32) -> Option<(Vec<f64>, Vec<f64>)> {
+    if x.len() < 32 { return None; }
+    let nfft = x.len().next_power_of_two().min(4096).max(32);
+    let seg = nfft.min(x.len());
+    let hop = (seg / 2).max(1);
+    let mut acc = vec![0f64; nfft / 2 + 1];
+    let mut count = 0usize;
+    let mut st = 0usize;
+    while st + seg <= x.len() {
+        let (mut re, mut im) = (vec![0f64; nfft], vec![0f64; nfft]);
+        for i in 0..seg { re[i] = x[st + i] as f64 * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (seg as f64 - 1.0)).cos()); }
+        fft(&mut re, &mut im);
+        for k in 0..=nfft / 2 { acc[k] += re[k] * re[k] + im[k] * im[k]; }
+        count += 1;
+        st += hop;
+    }
+    if count == 0 { return None; }
+    Some(((0..=nfft / 2).map(|k| k as f64 * sr as f64 / nfft as f64).collect(), acc.into_iter().map(|p| p / count as f64 + 1e-18).collect()))
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SpectralSummary {
+    pub centroid_hz: f64,
+    pub bandwidth_hz: f64,
+    pub rolloff85_hz: f64,
+    pub peak_hz: f64,
+    /// frequencies below/above which 5 % of the energy lies — the measured band of the sound
+    pub band_lo_hz: f64,
+    pub band_hi_hz: f64,
+    pub zero_crossing_rate: f64,
+    /// 13 mel-frequency cepstral coefficients (40 mel filters over 0–Nyquist, log energy, DCT-II)
+    pub mfcc: Vec<f64>,
+}
+
+pub fn spectral_summary(x: &[f32], sr: u32) -> Option<SpectralSummary> {
+    let (fq, p) = welch(x, sr)?;
+    let tot: f64 = p.iter().sum();
+    let centroid = fq.iter().zip(&p).map(|(f, q)| f * q).sum::<f64>() / tot;
+    let bw = (fq.iter().zip(&p).map(|(f, q)| (f - centroid).powi(2) * q).sum::<f64>() / tot).sqrt();
+    let (mut c, mut roll, mut lo, mut hi) = (0.0, *fq.last().unwrap(), fq[0], *fq.last().unwrap());
+    let (mut got_roll, mut got_lo, mut got_hi) = (false, false, false);
+    for (f, q) in fq.iter().zip(&p) {
+        c += q;
+        if !got_lo && c >= 0.05 * tot { lo = *f; got_lo = true; }
+        if !got_roll && c >= 0.85 * tot { roll = *f; got_roll = true; }
+        if !got_hi && c >= 0.95 * tot { hi = *f; got_hi = true; }
+    }
+    let peak = fq[(1..p.len()).max_by(|&a, &b| p[a].partial_cmp(&p[b]).unwrap()).unwrap_or(0)];
+    let zcr = x.windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count() as f64 / x.len() as f64;
+    // mel filterbank
+    let mel = |f: f64| 2595.0 * (1.0 + f / 700.0).log10();
+    let inv = |m: f64| 700.0 * (10f64.powf(m / 2595.0) - 1.0);
+    let (nf, nyq) = (40usize, sr as f64 / 2.0);
+    let pts: Vec<f64> = (0..nf + 2).map(|i| inv(mel(nyq) * i as f64 / (nf + 1) as f64)).collect();
+    let logs: Vec<f64> = (0..nf).map(|m| {
+        let e: f64 = fq.iter().zip(&p).map(|(f, q)| {
+            let w = if *f >= pts[m] && *f <= pts[m + 1] { (f - pts[m]) / (pts[m + 1] - pts[m] + 1e-12) } else if *f > pts[m + 1] && *f <= pts[m + 2] { (pts[m + 2] - f) / (pts[m + 2] - pts[m + 1] + 1e-12) } else { 0.0 };
+            w * q
+        }).sum();
+        (e + 1e-18).ln()
+    }).collect();
+    let mfcc: Vec<f64> = (0..13).map(|k| logs.iter().enumerate().map(|(i, l)| l * (std::f64::consts::PI * k as f64 * (i as f64 + 0.5) / nf as f64).cos()).sum()).collect();
+    Some(SpectralSummary { centroid_hz: centroid, bandwidth_hz: bw, rolloff85_hz: roll, peak_hz: peak, band_lo_hz: lo, band_hi_hz: hi, zero_crossing_rate: zcr, mfcc })
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Event {
+    pub start_s: f64,
+    pub end_s: f64,
+    pub peak_db: f64,
+    pub rms_db: f64,
+    pub spectrum: Option<SpectralSummary>,
+}
+
+/// Energy-threshold event detection on 10 ms frames. The noise floor is the 10th percentile of the frame levels (NOT the file's mean power, which a loud event itself inflates); an event is a run
+/// above floor + `threshold_db`, kept when its length is within [min_ms, max_ms]. Every event carries its MEASURED rms/peak dB and spectrum (band edges, peak frequency).
+pub fn detect_events(x: &[f32], sr: u32, threshold_db: f64, min_ms: f64, max_ms: f64) -> Vec<Event> {
+    let fl = ((sr as f64 * 0.01) as usize).max(1);
+    let db: Vec<f64> = x.chunks(fl).map(|c| 10.0 * (c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / c.len() as f64).max(1e-12).log10()).collect();
+    if db.is_empty() { return vec![]; }
+    let floor = pct(&db, 10.0);
+    let thr = floor + threshold_db;
+    let (mut out, mut start): (Vec<Event>, Option<usize>) = (vec![], None);
+    for i in 0..=db.len() {
+        let on = i < db.len() && db[i] > thr;
+        match (on, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                start = None;
+                let ms = (i - s) as f64 * 10.0;
+                if ms >= min_ms && ms <= max_ms {
+                    let seg = &x[(s * fl).min(x.len())..(i * fl).min(x.len())];
+                    let rms = 10.0 * (seg.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / seg.len().max(1) as f64).max(1e-12).log10();
+                    out.push(Event { start_s: s as f64 * 0.01, end_s: i as f64 * 0.01, peak_db: db[s..i].iter().cloned().fold(f64::MIN, f64::max), rms_db: rms, spectrum: spectral_summary(seg, sr) });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+// ───────────────────────── speech study (port of tools/ears-mcp/speech_study.py + corpus_baseline.continuity) ─────────────────────────
+
+fn pct(v: &[f64], p: f64) -> f64 {
+    let mut a = v.to_vec();
+    percentile(&mut a, p)
+}
+
+fn frame_starts(n: usize, size: usize, hop: usize) -> Vec<usize> {
+    if n < size { vec![] } else { (0..1 + (n - size) / hop).map(|i| i * hop).collect() }
+}
+
+/// F0 per 40 ms frame (hop 10 ms), 60–500 Hz, normalised autocorrelation peak > `thr`, parabolic interpolation; 0.0 = unvoiced.
+pub fn f0_track(x: &[f32], sr: u32) -> Vec<f64> {
+    let (size, hop) = ((0.040 * sr as f64) as usize, (0.010 * sr as f64) as usize);
+    let (lo, hi) = ((sr as f64 / 500.0) as usize, (sr as f64 / 60.0) as usize);
+    let thr = 0.35;
+    frame_starts(x.len(), size, hop).into_iter().map(|st| {
+        let f = &x[st..st + size];
+        let mean = f.iter().map(|v| *v as f64).sum::<f64>() / size as f64;
+        let g: Vec<f64> = f.iter().map(|v| *v as f64 - mean).collect();
+        let e0: f64 = g.iter().map(|v| v * v).sum();
+        if e0 < 1e-6 * size as f64 || hi >= size { return 0.0; }
+        let ac: Vec<f64> = (lo..=hi).map(|l| g[..size - l].iter().zip(&g[l..]).map(|(a, b)| a * b).sum::<f64>() / (e0 + 1e-12)).collect();
+        let mut k = 0;
+        for i in 1..ac.len() { if ac[i] > ac[k] { k = i; } }
+        if ac[k] > thr && k > 0 && k < ac.len() - 1 {
+            let (y0, y1, y2) = (ac[k - 1], ac[k], ac[k + 1]);
+            let den = y0 - 2.0 * y1 + y2;
+            let fr = if den != 0.0 { 0.5 * (y0 - y2) / den } else { 0.0 };
+            sr as f64 / ((lo + k) as f64 + fr)
+        } else { 0.0 }
+    }).collect()
+}
+
+/// Octave-continuity correction of an F0 track (corpus_baseline.continuity): a voiced frame more than 5 st from its 15-frame running median is moved by ±1 octave when that lands within 1.5 st of
+/// the median, otherwise dropped. Returns (corrected track, share fixed, share dropped).
+pub fn f0_continuity(f0: &[f64]) -> (Vec<f64>, f64, f64) {
+    let idx: Vec<usize> = (0..f0.len()).filter(|&i| f0[i] > 0.0).collect();
+    if idx.len() < 8 { return (f0.to_vec(), 0.0, 0.0); }
+    let st: Vec<f64> = idx.iter().map(|&i| 12.0 * (f0[i] / 100.0).log2()).collect();
+    let (win, dev, fix) = (15usize, 5.0, 1.5);
+    let mut out = f0.to_vec();
+    let (mut fixed, mut dropped) = (0usize, 0usize);
+    for (j, &i) in idx.iter().enumerate() {
+        let (lo, hi) = (j.saturating_sub(win / 2), (j + win / 2 + 1).min(idx.len()));
+        let med = pct(&st[lo..hi], 50.0);
+        if (st[j] - med).abs() > dev {
+            if (st[j] + 12.0 - med).abs() <= fix { out[i] = f0[i] * 2.0; fixed += 1; }
+            else if (st[j] - 12.0 - med).abs() <= fix { out[i] = f0[i] * 0.5; fixed += 1; }
+            else { out[i] = 0.0; dropped += 1; }
+        }
+    }
+    (out, fixed as f64 / idx.len() as f64, dropped as f64 / idx.len() as f64)
+}
+
+fn lpc(frame: &[f64], order: usize) -> Option<Vec<f64>> {
+    let n = frame.len();
+    let r: Vec<f64> = (0..=order).map(|l| frame[..n - l].iter().zip(&frame[l..]).map(|(a, b)| a * b).sum()).collect();
+    if r[0] <= 0.0 { return None; }
+    let mut a = vec![0.0; order + 1];
+    a[0] = 1.0;
+    let mut err = r[0];
+    for i in 1..=order {
+        let acc = r[i] + (1..i).map(|j| a[j] * r[i - j]).sum::<f64>();
+        let k = -acc / err;
+        let prev = a.clone();
+        for j in 1..i { a[j] = prev[j] + k * prev[i - j]; }
+        a[i] = k;
+        err *= 1.0 - k * k;
+        if err <= 0.0 { return None; }
+    }
+    Some(a)
+}
+
+type C = (f64, f64);
+fn cmul(a: C, b: C) -> C { (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0) }
+fn cdiv(a: C, b: C) -> C { let d = b.0 * b.0 + b.1 * b.1 + 1e-300; ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d) }
+
+/// Roots of the monic polynomial z^n + a1 z^(n-1) + … + an (Durand–Kerner).
+fn poly_roots(a: &[f64]) -> Vec<C> {
+    let n = a.len() - 1;
+    let mut z: Vec<C> = (0..n).map(|k| { let mut p = (1.0, 0.0); for _ in 0..k { p = cmul(p, (0.4, 0.9)); } p }).collect();
+    for _ in 0..500 {
+        let mut delta = 0.0f64;
+        for i in 0..n {
+            let mut pv = (1.0, 0.0);
+            for c in &a[1..] { pv = cmul(pv, z[i]); pv = (pv.0 + c, pv.1); }
+            let mut den = (1.0, 0.0);
+            for j in 0..n { if j != i { den = cmul(den, (z[i].0 - z[j].0, z[i].1 - z[j].1)); } }
+            let d = cdiv(pv, den);
+            z[i] = (z[i].0 - d.0, z[i].1 - d.1);
+            delta = delta.max(d.0.abs() + d.1.abs());
+        }
+        if delta < 1e-12 { break; }
+    }
+    z
+}
+
+/// Formants of one frame by LPC (order 12, pre-emphasis 0.97, Hamming): resonances 90–5000 Hz with bandwidth < 400 Hz, ascending.
+pub fn formants(frame: &[f32], sr: u32) -> Vec<f64> {
+    let m = frame.len();
+    if m < 16 { return vec![]; }
+    let pre: Vec<f64> = (0..m).map(|i| if i == 0 { frame[0] as f64 } else { frame[i] as f64 - 0.97 * frame[i - 1] as f64 }).collect();
+    let w: Vec<f64> = (0..m).map(|i| pre[i] * (0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (m as f64 - 1.0)).cos())).collect();
+    let Some(a) = lpc(&w, 12) else { return vec![] };
+    let mut out: Vec<f64> = poly_roots(&a).into_iter().filter(|z| z.1 > 0.01).filter_map(|z| {
+        let fq = z.1.atan2(z.0) * sr as f64 / (2.0 * std::f64::consts::PI);
+        let bw = -(z.0 * z.0 + z.1 * z.1).sqrt().ln() * sr as f64 / std::f64::consts::PI;
+        if fq > 90.0 && fq < 5000.0 && bw < 400.0 { Some(fq) } else { None }
+    }).collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    out
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SpeechStudy {
+    pub seconds: f64,
+    pub level_dbfs: f64,
+    pub voiced_fraction: f64,
+    pub f0_raw_median_hz: Option<f64>,
+    pub f0_raw_range_st: Option<f64>,
+    pub octave_fixed_share: f64,
+    pub octave_dropped_share: f64,
+    pub f0_median_hz: Option<f64>,
+    pub f0_range_st: Option<f64>,
+    pub tilt_db_oct: Option<f64>,
+    pub syll_per_s: Option<f64>,
+    pub pause_share: Option<f64>,
+    pub pause_count: Option<usize>,
+    pub f1_hz: Option<f64>,
+    pub f2_hz: Option<f64>,
+    pub f3_hz: Option<f64>,
+    pub formant_frames_used: usize,
+}
+
+/// Speech descriptors of a window at 16 kHz (the caller resamples; see `resample`).
+pub fn speech_study(x: &[f32], sr: u32) -> SpeechStudy {
+    let mut o = SpeechStudy { seconds: x.len() as f64 / sr as f64, ..Default::default() };
+    let ms = x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64;
+    o.level_dbfs = 20.0 * ms.sqrt().max(1e-9).log10();
+    let f0 = f0_track(x, sr);
+    let voiced: Vec<bool> = f0.iter().map(|v| *v > 0.0).collect();
+    if !f0.is_empty() { o.voiced_fraction = voiced.iter().filter(|b| **b).count() as f64 / f0.len() as f64; }
+    let v: Vec<f64> = f0.iter().copied().filter(|v| *v > 0.0).collect();
+    if v.len() >= 5 {
+        o.f0_raw_median_hz = Some(pct(&v, 50.0));
+        o.f0_raw_range_st = Some(12.0 * (pct(&v, 90.0) / pct(&v, 10.0)).log2());
+    }
+    let (g, fix, drop) = f0_continuity(&f0);
+    o.octave_fixed_share = fix;
+    o.octave_dropped_share = drop;
+    let gv: Vec<f64> = g.iter().copied().filter(|v| *v > 0.0).collect();
+    if gv.len() >= 8 {
+        o.f0_median_hz = Some(pct(&gv, 50.0));
+        o.f0_range_st = Some(12.0 * (pct(&gv, 90.0) / pct(&gv, 10.0)).log2());
+    }
+    // formants + tilt on voiced, reasonably loud 25 ms frames
+    let (size, hop) = ((0.025 * sr as f64) as usize, (0.010 * sr as f64) as usize);
+    let starts = frame_starts(x.len(), size, hop);
+    let n = starts.len().min(f0.len());
+    let rms: Vec<f64> = starts[..n].iter().map(|&s| (x[s..s + size].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / size as f64).sqrt()).collect();
+    let vr: Vec<f64> = (0..n).filter(|&i| voiced[i]).map(|i| rms[i]).collect();
+    let (mut f1, mut f2, mut f3, mut tilts) = (vec![], vec![], vec![], vec![]);
+    if !vr.is_empty() {
+        let loud_thr = 0.25 * pct(&vr, 75.0);
+        for i in 0..n {
+            if !(voiced[i] && rms[i] > loud_thr) { continue; }
+            let fr = &x[starts[i]..starts[i] + size];
+            let fm = formants(fr, sr);
+            if fm.len() >= 3 { f1.push(fm[0]); f2.push(fm[1]); f3.push(fm[2]); }
+            let (mut re, mut im) = (vec![0f64; 1024], vec![0f64; 1024]);
+            for (j, v) in fr.iter().enumerate() { re[j] = *v as f64 * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * j as f64 / (size as f64 - 1.0)).cos()); }
+            fft(&mut re, &mut im);
+            let pts: Vec<(f64, f64)> = (0..=512).map(|k| (k as f64 * sr as f64 / 1024.0, re[k] * re[k] + im[k] * im[k] + 1e-12)).filter(|(f, _)| *f >= 100.0 && *f <= 4000.0).map(|(f, p)| (f.log2(), 10.0 * p.log10())).collect();
+            if pts.len() > 4 {
+                let (mx, my) = (pts.iter().map(|p| p.0).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64);
+                let (sxy, sxx) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + (p.0 - mx) * (p.1 - my), a.1 + (p.0 - mx) * (p.0 - mx)));
+                if sxx > 0.0 { tilts.push(sxy / sxx); }
+            }
+        }
+    }
+    o.formant_frames_used = f1.len();
+    if f1.len() >= 5 {
+        o.f1_hz = Some(pct(&f1, 50.0).round());
+        o.f2_hz = Some(pct(&f2, 50.0).round());
+        o.f3_hz = Some(pct(&f3, 50.0).round());
+    }
+    if tilts.len() >= 5 { o.tilt_db_oct = Some(pct(&tilts, 50.0)); }
+    // pauses + rate from the 20 ms energy envelope
+    let (es, eh) = ((0.020 * sr as f64) as usize, (0.010 * sr as f64) as usize);
+    let st = frame_starts(x.len(), es, eh);
+    if !st.is_empty() && x.len() > es {
+        let env: Vec<f64> = st.iter().map(|&s| (x[s..s + es].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / es as f64).sqrt()).collect();
+        let r = pct(&env, 95.0) + 1e-12;
+        let quiet: Vec<bool> = env.iter().map(|e| 20.0 * (e / r + 1e-12).log10() < -35.0).collect();
+        let (mut runs, mut c) = (vec![], 0usize);
+        for q in &quiet { if *q { c += 1; } else if c > 0 { runs.push(c); c = 0; } }
+        if c > 0 { runs.push(c); }
+        let long: Vec<usize> = runs.into_iter().filter(|r| *r >= 15).collect();
+        o.pause_count = Some(long.len());
+        o.pause_share = Some(long.iter().sum::<usize>() as f64 / env.len() as f64);
+        let len = env.len();
+        let sm: Vec<f64> = (0..len).map(|i| (0..5i64).map(|k| { let j = i as i64 + k - 2; if j >= 0 && (j as usize) < len { env[j as usize] } else { 0.0 } }).sum::<f64>() / 5.0).collect();
+        let thr = 0.3 * r;
+        let peaks = (2..len.saturating_sub(2)).filter(|&i| sm[i] > thr && sm[i] > sm[i - 1] && sm[i] >= sm[i + 1] && sm[i] > sm[i - 2] && sm[i] >= sm[i + 2]).count();
+        o.syll_per_s = Some(peaks as f64 / (x.len() as f64 / sr as f64));
+    }
+    o
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +645,26 @@ mod tests {
         assert!(d.spectral_flatness.unwrap() > 0.5, "{:?}", d.spectral_flatness);
         assert!(d.f0_median_hz.is_none());
         assert!(d.harmonic_ratio.unwrap() < 0.5);
+    }
+    #[test]
+    fn spectral_summary_of_a_tone_is_at_the_tone() {
+        let s = spectral_summary(&sine(1000.0, 16000, 1.0), 16000).unwrap();
+        assert!((s.peak_hz - 1000.0).abs() < 8.0, "{}", s.peak_hz);
+        assert!((s.centroid_hz - 1000.0).abs() < 30.0);
+        assert!(s.band_lo_hz < 1050.0 && s.band_hi_hz > 950.0 && s.band_hi_hz - s.band_lo_hz < 400.0);
+        assert_eq!(s.mfcc.len(), 13);
+    }
+    #[test]
+    fn detects_a_burst_with_its_measured_band() {
+        let mut x = vec![0.0005f32; 16000 * 2];
+        let t = sine(3000.0, 16000, 0.3);
+        for (i, v) in t.iter().enumerate() { x[16000 + i] += *v; }
+        let ev = detect_events(&x, 16000, 20.0, 50.0, 2000.0);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert!((ev[0].start_s - 1.0).abs() < 0.03 && (ev[0].end_s - 1.3).abs() < 0.03);
+        let sp = ev[0].spectrum.as_ref().unwrap();
+        assert!((sp.peak_hz - 3000.0).abs() < 20.0, "{}", sp.peak_hz);
+        assert!(ev[0].rms_db > -12.0 && ev[0].rms_db < -8.0, "{}", ev[0].rms_db);
     }
     #[test]
     fn short_window_gives_only_level() {

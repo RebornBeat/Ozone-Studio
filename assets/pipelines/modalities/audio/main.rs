@@ -25,6 +25,10 @@ use std::env;
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 
+#[path = "../../shared/acoustics.rs"]
+#[allow(dead_code)]
+mod acoustics;
+
 // ============================================================================
 // PIPELINE METADATA
 // ============================================================================
@@ -70,6 +74,18 @@ pub enum AudioAction {
         word_timestamps: bool,
         #[serde(default)]
         speaker_labels: bool,
+    },
+
+    /// MEASURE a recording natively (any supported format): per-window general descriptors + speech descriptors (F0 with octave-continuity correction, F1–F3 by LPC, tilt, pauses, syllable rate),
+    /// spec-versioned (shared/acoustics.rs). Same records the baseline/taxonomy uses; nothing is guessed (absent where not measurable).
+    Describe {
+        audio_data: AudioData,
+        #[serde(default)]
+        window_s: Option<f32>,
+        #[serde(default)]
+        max_windows: Option<usize>,
+        #[serde(default)]
+        speech: Option<bool>,
     },
 
     /// Perform speaker diarization
@@ -1020,6 +1036,31 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("UpdateGraph", AudioResult::Graph(graph))
         }
 
+        AudioAction::Describe { audio_data, window_s, max_windows, speech } => {
+            let pcm = load_pcm(&audio_data).await?;
+            let n = pcm.frames();
+            let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
+            let sr = pcm.sample_rate;
+            let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * sr as f32) as usize).max(1);
+            let total = (n / w).max(1);
+            let want = max_windows.unwrap_or(5).clamp(1, 200).min(total);
+            let rows: Vec<Value> = (0..want).map(|i| {
+                let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
+                let end = (start + w).min(n);
+                let d = acoustics::describe(&mono[start..end], sr);
+                let sp = if speech.unwrap_or(true) { Some(acoustics::speech_study(&acoustics::resample(&mono[start..end], sr, 16000), 16000)) } else { None };
+                serde_json::json!({"start_s": start as f64 / sr as f64, "descriptors": d, "speech": sp})
+            }).collect();
+            let mut meta = HashMap::new();
+            meta.insert("spec".to_string(), Value::String(acoustics::ACOUSTICS_SPEC.to_string()));
+            meta.insert("codec".to_string(), Value::String(pcm.format.clone()));
+            meta.insert("sample_rate_hz".to_string(), Value::from(sr));
+            meta.insert("channels".to_string(), Value::from(pcm.channels.len()));
+            meta.insert("duration_s".to_string(), Value::from(n as f64 / sr as f64));
+            meta.insert("windows".to_string(), Value::Array(rows));
+            ("Describe", AudioResult::Query(QueryResult { query_type: "describe".to_string(), nodes: vec![], edges: vec![], total_matches: want, metadata: meta }))
+        }
+
         AudioAction::QueryGraph { graph_id, query } => {
             let result = query_graph(graph_id, query).await?;
             ("QueryGraph", AudioResult::Query(result))
@@ -1250,13 +1291,24 @@ pub fn parse_wav(b: &[u8]) -> Result<Pcm, String> {
     })
 }
 
+/// WAV first (keeps every channel for stereo analysis); anything else (FLAC, MP3, Ogg/Vorbis, AAC/M4A, ALAC, AIFF, CAF, MKV, Opus via ffmpeg fallback …) through the shared decoder (mono mix, own rate).
+fn decode_any(bytes: Vec<u8>) -> Result<Pcm, String> {
+    match parse_wav(&bytes) {
+        Ok(p) => Ok(p),
+        Err(wav_err) => match acoustics::decode(bytes) {
+            Ok(m) => Ok(Pcm { sample_rate: m.sr, bit_depth: 32, format: m.codec, channels: vec![m.x] }),
+            Err(e) => Err(format!("{e} ({wav_err})")),
+        },
+    }
+}
+
 async fn load_pcm(a: &AudioData) -> Result<Pcm, String> {
     match a {
         AudioData::FilePath(p) => {
             let bytes = std::fs::read(p).map_err(|e| format!("cannot read {}: {}", p, e))?;
-            parse_wav(&bytes)
+            decode_any(bytes)
         }
-        AudioData::Base64 { data, .. } => parse_wav(&b64_decode(data)?),
+        AudioData::Base64 { data, .. } => decode_any(b64_decode(data)?),
         AudioData::Url(_) => Err("URL audio is not fetched by this pipeline (no network by design): download it with a tool and pass FilePath".to_string()),
         AudioData::Samples { data, sample_rate, channels } => {
             let ch = (*channels as usize).max(1);
