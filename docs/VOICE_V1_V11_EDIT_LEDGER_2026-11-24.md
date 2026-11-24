@@ -24,3 +24,9 @@ Cross-edit rules: every new behaviour is switchable by `OZONE_AVB_OFF=<flag>` (d
 4. Rule stages one at a time with `OZONE_AVB_OFF` (dur, pause, range, vary, tone, nasal): WER on the ten reference sentences (base 52.6 %) and the bigger set (V7); descriptors vs baseline (V10).
 5. V8 live: restart host (new route), `ja`/`zh` sentences render audible audio with tone contours; unknown characters reported.
 6. V5 on human audio only after (3) passes; tables then go through the same WER+distance gate that rejected both earlier attempts.
+
+## BUILD/TEST PASS 1 (2026-11-24, after "continue with all")
+- Built (no errors): voice crate (18 tests pass), audio crate (29 pass, incl. 2 align), root host (`cargo build`); deployed binaries rebuilt into target/pipelines/release.
+- Host restarted (judge-route + /lexicon/segment now live). ears-mcp had to be brought up via `POST /mcp/tools/ears_status/autostart {"enabled":true}` after re-registering (`node tools/register-browser-tools.mjs ears`); supervisor spawns it within ~30 s.
+- **V5 aligner self-test PASSED** (`mas_align_run.py selftest 30 8`): log-likelihood/frame non-decreasing (-45.13 → -39.80, 8 iterations); mean boundary error 25.7 ms (gate ≤30); within 20 ms 63.1 %; within 50 ms 82.1 % (gate ≥80 %); 0 skipped. Margins are thin — human audio only after this is re-run with more iterations / more sentences.
+- NOT yet run: rule stages vs WER (V1–V4), tone/nasal (V8 live), human alignment.
