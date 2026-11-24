@@ -30,3 +30,12 @@ Cross-edit rules: every new behaviour is switchable by `OZONE_AVB_OFF=<flag>` (d
 - Host restarted (judge-route + /lexicon/segment now live). ears-mcp had to be brought up via `POST /mcp/tools/ears_status/autostart {"enabled":true}` after re-registering (`node tools/register-browser-tools.mjs ears`); supervisor spawns it within ~30 s.
 - **V5 aligner self-test PASSED** (`mas_align_run.py selftest 30 8`): log-likelihood/frame non-decreasing (-45.13 → -39.80, 8 iterations); mean boundary error 25.7 ms (gate ≤30); within 20 ms 63.1 %; within 50 ms 82.1 % (gate ≥80 %); 0 skipped. Margins are thin — human audio only after this is re-run with more iterations / more sentences.
 - NOT yet run: rule stages vs WER (V1–V4), tone/nasal (V8 live), human alignment.
+
+### Stage comparison, 61 LibriSpeech dev-clean sentences, 918 words, Whisper base.en (tools/voicebox-presentation/stage_wer.py; renders via voice_render with `avb_off`)
+| config (OZONE_AVB_OFF) | WER |
+|---|---|
+| all stages on | 49.5 % |
+| dur off | 48.3 % |
+| dur,pause,range,vary off | 48.3 % (audio 311 s — identical to dur-off: pause/range/vary changed nothing measurable; vary has no baseline file yet, so it is inactive by design) |
+| dur,pause,range,vary,tone,nasal off | 52.6 % (reproduces the pre-V1 base exactly) |
+Reading: the total gain over base is 3.1 points (52.6 → 49.5); it comes from tone/nasal-flag stage (4.3 points, includes English intonation contour handled under the `tone` flag — to confirm), NOT from the duration rules, which currently cost 1.2 points (initial constants never fitted). Difference is on 918 words; 1.2 points ≈ 11 words, inside noise. Next: fit duration constants to human durations (needs V5 aligner on human audio), V10 baseline file to activate vary/pause/range, per-phone error analysis (V6).

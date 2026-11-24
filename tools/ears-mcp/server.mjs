@@ -274,7 +274,7 @@ async function handle(tool, input) {
       for (const it of items) {
         const out = path.resolve(String(it.out ?? "")); if (!out.startsWith(root)) throw new Error("`out` must be under ~/ozone-data");
         const action = { action: "Speak", text: String(it.text ?? ""), voice: input.voice ?? "avb", speed: 1.0, play_locally: false, profile_params: input.profile_params ?? undefined, language: input.language ?? undefined, return_segments: input.return_segments ? true : undefined };
-        const r = await new Promise((resolve) => execFile(bin, ["--input", JSON.stringify(action)], { timeout: 300000, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env: { ...process.env, OZONE_INTERNAL_TOKEN: tok, OZONE_HOST: HOST, ...(input.table && String(input.table).startsWith(root) ? { OZONE_AVB_TABLES: String(input.table) } : {}) } }, (e, so) => resolve({ e, so })));
+        const r = await new Promise((resolve) => execFile(bin, ["--input", JSON.stringify(action)], { timeout: 300000, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env: { ...process.env, OZONE_INTERNAL_TOKEN: tok, OZONE_HOST: HOST, ...(input.table && String(input.table).startsWith(root) ? { OZONE_AVB_TABLES: String(input.table) } : {}), ...(typeof input.avb_off === "string" && /^[a-z,]*$/.test(input.avb_off) ? { OZONE_AVB_OFF: input.avb_off } : {}) } }, (e, so) => resolve({ e, so })));
         let j = null; try { j = JSON.parse(String(r.so ?? "").trim().split("\n").pop()); } catch { /* unreadable */ }
         if (!j || !j.audio_base64) { res.push({ out, ok: false, error: "no audio returned" }); continue; }
         fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, Buffer.from(j.audio_base64, "base64"));
