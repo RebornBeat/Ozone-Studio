@@ -38,7 +38,7 @@ pub enum VoiceInput {
     /// `voice`: "avb" / "avb:<profile>" selects the owned Voice Box renderer; anything else tries piper → espeak-ng → festival first, and the
     /// owned renderer is the always-available floor. `profile_params`: inline overrides of the profile's numeric fields. `play_locally`: also play
     /// the result on THIS machine with a user-level player (aplay / paplay / pw-play — no root).
-    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool>, #[serde(default)] renderer: Option<String>, #[serde(default)] language: Option<String> },
+    Speak { text: String, voice: Option<String>, speed: Option<f32>, #[serde(default)] profile_params: Option<serde_json::Value>, #[serde(default)] play_locally: Option<bool>, #[serde(default)] renderer: Option<String>, #[serde(default)] language: Option<String>, #[serde(default)] return_segments: Option<bool> },
     /// Stop speaking
     StopSpeaking,
     /// Get available voices
@@ -245,7 +245,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                     error: Some(e), played_locally: None, profiles: None, engine: None }),
             }
         }
-        VoiceInput::Speak { text, voice, speed, profile_params, play_locally, renderer, language } => {
+        VoiceInput::Speak { text, voice, speed, profile_params, play_locally, renderer, language, return_segments } => {
             let settings = load_voice_settings(&storage_path);
             
             // Archive assistant response if enabled
@@ -318,7 +318,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 settings: None,
                 transcripts: None,
                 archived: None,
-                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: None, engine: Some(engine_used.clone()) })
+                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: if return_segments.unwrap_or(false) && engine_used == "formant" { Some(serde_json::json!({ "segments": avb::last_segments().into_iter().map(|(l, a, b)| serde_json::json!({ "label": l, "start_ms": a, "end_ms": b })).collect::<Vec<_>>() })) } else { None }, engine: Some(engine_used.clone()) })
         }
         VoiceInput::StopSpeaking => {
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })

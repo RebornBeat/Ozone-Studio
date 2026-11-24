@@ -290,6 +290,14 @@ pub(crate) fn apply_table(sym: &str, units: &mut [Unit], t: &std::collections::H
     }
 }
 
+thread_local! {
+    /// (label, start_ms, end_ms) of every segment of the LAST plan on this thread — exported by `Speak {return_segments}` so a real recording can be aligned to the engine's own exact phone boundaries (DTW).
+    static LAST_SEGMENTS: std::cell::RefCell<Vec<(String, f32, f32)>> = std::cell::RefCell::new(Vec::new());
+}
+pub fn last_segments() -> Vec<(String, f32, f32)> {
+    LAST_SEGMENTS.with(|c| c.borrow().clone())
+}
+
 #[derive(Clone, Copy)]
 struct Unit {
     /// target formants (Hz); amp; voicing; noise (centre, level); duration (ms) at rate 1.0
@@ -427,6 +435,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
     use crate::frontend::PhraseEnd;
     let phrases = crate::frontend::analyze(text, hints, dict);
     let mut segs: Vec<Seg> = Vec::new();
+    let mut labels: Vec<String> = Vec::new(); // parallel to `segs`: the phoneme symbol (or SIL) of each segment, exported via last_segments()
     let mut ends: Vec<PhraseEnd> = Vec::new();
     for (pi, ph) in phrases.iter().enumerate() {
         ends.push(ph.end);
@@ -442,6 +451,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
                     if v {
                         u.ms *= if !w.content { 0.8 } else if p.stress == 1 { 1.15 } else if p.stress == 0 { 0.75 } else { 0.95 };
                     }
+                    labels.push(p.sym.clone());
                     segs.push(Seg { u, accent: if v && Some(i) == primary && w.accent > 0 { w.accent } else { 0 }, phrase: pi, pause: false });
                 }
             }
@@ -450,6 +460,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             segs[k].u.ms *= 1.45; // phrase-final lengthening
         }
         if ph.pause_ms > 0.0 {
+            labels.push("SIL".to_string());
             segs.push(Seg { u: Unit { ms: ph.pause_ms, ..SIL }, accent: 0, phrase: pi, pause: true });
         }
     }
@@ -465,6 +476,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         t += dur;
     }
     let total = t.max(1.0);
+    LAST_SEGMENTS.with(|c| *c.borrow_mut() = labels.iter().zip(spans.iter()).map(|(l, (a, b))| (l.clone(), *a, *b)).collect());
     let mut pt0 = vec![f32::MAX; phrases.len()];
     let mut pt1 = vec![0.0f32; phrases.len()];
     for (k, sg) in segs.iter().enumerate() {
