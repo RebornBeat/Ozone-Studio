@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""V5 driver (written 2026-11-24; EDITED, not run): run OUR OWN aligner (audio pipeline `Align`, shared/align.rs) in two modes.
+  selftest <n_sentences> [iterations]   — render sentences with the Voice Box through Ozone WITH exact phone boundaries (`return_segments`), align the renders with the aligner, report boundary error vs the exact
+                                          boundaries. The aligner's OWN accuracy test; human audio is not touched until this passes (mean boundary error <= 30 ms, >= 80 % within 50 ms).
+  human <manifest.jsonl> <out_dir> [iterations]  — manifest rows {id, audio_path, text, speaker}: words → Lexicon phones through the tool route (`lexicon_phones`), SIL at the ends, align the whole corpus
+                                          by EM, write the per-utterance alignments + model (rows are then used by fit_phone_tables.py / the per-phone statistics).
+Binary: target/pipelines/release/audio (override OZONE_AUDIO_BIN). All outputs under ~/ozone-data."""
+import json, os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from host_call import call
+BIN = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
+D = os.path.expanduser("~/ozone-data/voicebox/align")
+SENT = ["The birch canoe slid on the smooth planks.", "Glue the sheet to the dark blue background.", "It's easy to tell the depth of a well.", "These days a chicken leg is a rare dish.", "Rice is often served in round bowls.",
+        "The juice of lemons makes fine punch.", "The box was thrown beside the parked truck.", "The hogs were fed chopped corn and garbage.", "Four hours of steady work faced us.", "A large size in stockings is hard to sell."]
+def run_align(items, iterations, out_model=None):
+    inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {})}}
+    r = subprocess.run([BIN, "--input", json.dumps(inp)], capture_output=True, text=True, timeout=7200)
+    return json.loads(r.stdout)["result"]["metadata"]
+def selftest(n, iterations):
+    os.makedirs(D, exist_ok=True); texts = (SENT * (n // len(SENT) + 1))[:n]
+    P = {"breathiness": 0.08, "brightness": 0.5, "f0_hz": 130.0, "intensity": 0.8, "intonation": 1.0, "rate": 1.0, "roughness": 0.04, "tract": 1.0, "whisper": 0.0}
+    call("voice_render", {"items": [{"text": t, "out": f"{D}/st_{i}.wav"} for i, t in enumerate(texts)], "profile_params": P, "return_segments": True})
+    items = []
+    for i in range(len(texts)):
+        seg = json.load(open(f"{D}/st_{i}.segments.json"))
+        items.append({"id": f"st_{i}", "audio_path": f"{D}/st_{i}.wav", "phones": [s["label"] for s in seg], "reference_start_ms": [s["start_ms"] for s in seg]})
+    m = run_align(items, iterations, f"{D}/selftest_model.json")
+    print(json.dumps({"loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"], "boundary_error_summary": m.get("boundary_error_summary"), "skipped": len(m["skipped"])}, indent=1))
+def human(manifest, out_dir, iterations):
+    os.makedirs(out_dir, exist_ok=True); rows = [json.loads(l) for l in open(manifest)]
+    words = sorted({w for r in rows for w in re.findall(r"[a-z']+", r["text"].lower())})
+    ph = {}; miss = set()
+    for k in range(0, len(words), 1500):
+        o = call("lexicon_phones", {"language": "en", "words": words[k:k + 1500]}); ph.update(o["phones"]); miss.update(o["missing"])
+    items, dropped = [], []
+    for r in rows:
+        ws = re.findall(r"[a-z']+", r["text"].lower())
+        if any(w not in ph for w in ws): dropped.append({"id": r["id"], "reason": "words with no Lexicon entry: " + ", ".join(w for w in ws if w not in ph)}); continue
+        seq = ["SIL"] + [re.sub(r"\d", "", p) for w in ws for p in ph[w].split()] + ["SIL"]
+        items.append({"id": r["id"], "audio_path": r["audio_path"], "phones": seq})
+    m = run_align(items, iterations, f"{out_dir}/model.json")
+    json.dump({"curve": m["loglik_per_frame_by_iteration"], "items": m["items"], "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"]}, open(f"{out_dir}/alignments.json", "w"))
+    print(json.dumps({"aligned": len(m["items"]), "dropped": len(dropped), "loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"]}, indent=1))
+if __name__ == "__main__":
+    a = sys.argv
+    if len(a) >= 3 and a[1] == "selftest": selftest(int(a[2]), int(a[3]) if len(a) > 3 else 8)
+    elif len(a) >= 4 and a[1] == "human": human(a[2], a[3], int(a[4]) if len(a) > 4 else 8)
+    else: print(__doc__)

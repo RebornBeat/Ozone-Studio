@@ -29,6 +29,10 @@ mod ozone_serve;
 #[allow(dead_code)]
 mod acoustics;
 
+#[path = "../../shared/align.rs"]
+#[allow(dead_code)]
+mod align;
+
 // ============================================================================
 // PIPELINE METADATA
 // ============================================================================
@@ -88,6 +92,17 @@ pub enum AudioAction {
         speech: Option<bool>,
         #[serde(default)]
         bands: Option<Vec<String>>,
+    },
+
+    /// V5 (EDITED 2026-11-24, uncompiled): our OWN flat-start monotone-Viterbi / MAS-style phone ALIGNER (shared/align.rs). Trains per-phone Gaussians over the items by EM and returns every item's phone
+    /// boundaries, the per-iteration log-likelihood curve (must rise) and per-phone duration statistics. `reference_start_ms` (optional, per item) = exact phone starts (e.g. the Voice Box's own
+    /// `return_segments`) → the boundary error is reported: the aligner's accuracy test before it is used on human audio. `out_model` (under ~/ozone-data) writes the fitted model JSON.
+    Align {
+        items: Vec<AlignItem>,
+        #[serde(default)]
+        iterations: Option<usize>,
+        #[serde(default)]
+        out_model: Option<String>,
     },
 
     /// Perform speaker diarization
@@ -186,6 +201,16 @@ pub struct AudioModalityOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub metadata: OutputMetadata,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AlignItem {
+    pub id: String,
+    pub audio_path: String,
+    /// phone symbols in order (ARPAbet without stress digits, or IPA tokens) — callers add `SIL` at the ends
+    pub phones: Vec<String>,
+    #[serde(default)]
+    pub reference_start_ms: Vec<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1063,6 +1088,50 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             meta.insert("duration_s".to_string(), Value::from(n as f64 / sr as f64));
             meta.insert("windows".to_string(), Value::Array(rows));
             ("Describe", AudioResult::Query(QueryResult { query_type: "describe".to_string(), nodes: vec![], edges: vec![], total_matches: want, metadata: meta }))
+        }
+
+        AudioAction::Align { items, iterations, out_model } => {
+            let mut utts: Vec<align::Utt> = Vec::new();
+            let mut skipped: Vec<Value> = Vec::new();
+            for it in &items {
+                let pcm = match load_pcm(&AudioData::FilePath(it.audio_path.clone())).await { Ok(p) => p, Err(e) => { skipped.push(serde_json::json!({"id": it.id, "reason": e})); continue; } };
+                let n = pcm.frames();
+                let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
+                let frames = align::mfcc_frames(&mono, pcm.sample_rate);
+                if frames.len() < it.phones.len() { skipped.push(serde_json::json!({"id": it.id, "reason": format!("{} frames for {} phones", frames.len(), it.phones.len())})); continue; }
+                utts.push(align::Utt { id: it.id.clone(), frames, phones: it.phones.clone() });
+            }
+            if utts.is_empty() { return Err(format!("nothing to align ({} items skipped)", skipped.len())); }
+            let (model, aligns, curve) = align::train(&utts, iterations.unwrap_or(8).clamp(1, 50));
+            let mut per_item: Vec<Value> = Vec::new();
+            let (mut means, mut w20s, mut w50s) = (vec![], vec![], vec![]);
+            for (a, u) in aligns.iter().zip(&utts) {
+                let Some(a) = a else { continue };
+                let spans: Vec<Value> = u.phones.iter().zip(&a.spans).map(|(p, (s, e))| serde_json::json!({"phone": p, "start_ms": *s as f64 * align::HOP_MS, "end_ms": *e as f64 * align::HOP_MS})).collect();
+                let refs = items.iter().find(|i| i.id == u.id).map(|i| i.reference_start_ms.clone()).unwrap_or_default();
+                let err = align::boundary_error(&a.spans, &refs);
+                if let Some((mean, _med, w20, w50)) = err { means.push(mean); w20s.push(w20); w50s.push(w50); }
+                per_item.push(serde_json::json!({"id": u.id, "spans": spans, "ll": a.total_ll, "boundary_error": err.map(|(m, md, w20, w50)| serde_json::json!({"mean_ms": m, "median_ms": md, "within_20ms": w20, "within_50ms": w50}))}));
+            }
+            if let Some(path) = &out_model {
+                let root = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("ozone-data");
+                let p = std::path::PathBuf::from(path);
+                if !p.starts_with(&root) { return Err("`out_model` must be under ~/ozone-data".to_string()); }
+                if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+                std::fs::write(&p, serde_json::to_vec_pretty(&model).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
+            let rising = curve.windows(2).all(|w| w[1] >= w[0] - 1e-6);
+            let mut meta = HashMap::new();
+            meta.insert("spec".to_string(), Value::String(format!("align-1 (2026-11-24) on {}", acoustics::ACOUSTICS_SPEC)));
+            meta.insert("loglik_per_frame_by_iteration".to_string(), serde_json::json!(curve));
+            meta.insert("loglik_non_decreasing".to_string(), Value::Bool(rising));
+            meta.insert("items".to_string(), Value::Array(per_item));
+            meta.insert("skipped".to_string(), Value::Array(skipped));
+            if !means.is_empty() {
+                meta.insert("boundary_error_summary".to_string(), serde_json::json!({"items": means.len(), "mean_of_mean_ms": means.iter().sum::<f64>() / means.len() as f64, "mean_within_20ms": w20s.iter().sum::<f64>() / w20s.len() as f64, "mean_within_50ms": w50s.iter().sum::<f64>() / w50s.len() as f64}));
+            }
+            meta.insert("phones".to_string(), serde_json::json!(model.phones.iter().map(|(k, m)| (k.clone(), serde_json::json!({"tokens": m.n_tokens, "mean_dur_ms": m.dur_frames * align::HOP_MS}))).collect::<std::collections::BTreeMap<_, _>>()));
+            ("Align", AudioResult::Query(QueryResult { query_type: "align".to_string(), nodes: vec![], edges: vec![], total_matches: utts.len(), metadata: meta }))
         }
 
         AudioAction::QueryGraph { graph_id, query } => {

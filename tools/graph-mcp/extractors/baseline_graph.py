@@ -23,4 +23,7 @@ def extract(path):
         if lang in langs: g.edge(langs[lang], p, "RelatedTo", relation="sex partition")
     for k, v in (b.get("by_corpus") or {}).items():
         p = profile("corpus", k, v); g.edge(p, corp[k], "DerivedFrom")
+    # V11 (EDITED 2026-11-24, not run): live-training CATEGORIES (domain/class/profile from the taxonomy) — one Profile per category with its measured distributions and count
+    for k, v in (b.get("by_category") or {}).items():
+        if k is not None and k != "None": profile("category", k, v)
     return g.out([f"Baseline: {b.get('speakers')} speakers, {len(langs)} language profiles, {len(corp)} corpora."], domain="sound baseline")

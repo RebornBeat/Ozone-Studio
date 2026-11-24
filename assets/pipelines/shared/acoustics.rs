@@ -169,7 +169,7 @@ pub fn parse_wav_mono(b: &[u8]) -> Result<Mono, String> {
     Ok(Mono { x, sr, channels: ch, codec: format!("wav tag {tag} {bits}-bit"), decode_errors: 0 })
 }
 
-fn fft(re: &mut [f64], im: &mut [f64]) {
+pub fn fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {

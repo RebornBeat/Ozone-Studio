@@ -272,6 +272,13 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
             // The host's NATIVE Lexicon supplies pronunciations + word classes (graphed text-modality data; the front-end embeds no dictionary). An unreachable
             // Lexicon or an uninstalled language is reported in `error`; the formant engine then uses its letter-to-sound fallback and says so.
             let lang = language.clone().or_else(|| voice_env("OZONE_VOICE_LANGUAGE")).unwrap_or_else(|| "en".to_string());
+            // V8 (EDITED 2026-11-24, not yet compiled/tested): a script written without spaces (Chinese, Japanese) is segmented into Lexicon words by the host (longest match) BEFORE the front-end;
+            // characters no entry covers are reported (never guessed). V4: a reproducible seed may be given as profile_params.seed.
+            avb::variation::set_seed(profile_params.as_ref().and_then(|p| p.get("seed")).and_then(|v| v.as_u64()));
+            let (text, seg_note) = match segment_if_needed(&lang, &text).await {
+                Ok((t, n)) => (t, n),
+                Err(e) => (text, Some(format!("segmentation unavailable ({e})"))),
+            };
             let (dict, dict_note) = match fetch_lexicon(&lang, &frontend::normalized_words(&text)).await {
                 Ok(d) => (d, None),
                 Err(e) => (frontend::Dict::new(), Some(format!("Lexicon unavailable ({e}) — letter-to-sound fallback used"))),
@@ -307,6 +314,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 }
             }
             let engine_used = engine.to_string();
+            let dict_note = match (dict_note, seg_note) { (Some(a), Some(b)) => Some(format!("{a}; {b}")), (a, b) => a.or(b) };
             let err = match (err, dict_note) { (Some(a), Some(b)) => Some(format!("{a}; {b}")), (a, b) => a.or(b) };
             // IPA symbols the engine could not render at all are an ERROR (never dropped silently); approximations (nasalisation, tones, place refinements) are reported beside the audio
             let (unrendered, approximations) = avb::ipa::take_notes();
@@ -964,6 +972,38 @@ fn piper_sample_rate(model: &str) -> Option<u32> {
 
 
 /// Resolve words through the host's native Lexicon (`POST /lexicon/resolve`, internal token — the same pattern the text modality uses to reach the host).
+/// Share of CJK characters (Han, Hiragana, Katakana) in a text, and whether it has few spaces — the signature of a language written without spaces.
+fn needs_segmentation(text: &str) -> bool {
+    let (mut cjk, mut sp, mut n) = (0usize, 0usize, 0usize);
+    for c in text.chars() {
+        n += 1;
+        if c.is_whitespace() { sp += 1; }
+        if ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c) { cjk += 1; }
+    }
+    n > 0 && cjk * 2 >= n && sp * 6 < n
+}
+
+/// Segment a space-less text through the host Lexicon (`/lexicon/segment`). Returns the space-joined words and a note naming any characters the Lexicon has no entry for.
+async fn segment_if_needed(language: &str, text: &str) -> Result<(String, Option<String>), String> {
+    if !needs_segmentation(text) {
+        return Ok((text.to_string(), None));
+    }
+    let host = voice_env("OZONE_HOST").unwrap_or_else(|| "http://127.0.0.1:50051".to_string());
+    let mut req = reqwest::Client::new().post(format!("{host}/lexicon/segment")).json(&serde_json::json!({ "language": language, "text": text }));
+    if let Some(tok) = voice_env("OZONE_INTERNAL_TOKEN") {
+        req = req.header("x-oz-internal", tok);
+    }
+    let resp = req.timeout(std::time::Duration::from_secs(20)).send().await.map_err(|e| format!("host unreachable: {e}"))?;
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("bad reply: {e}"))?;
+    if v.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("the Lexicon refused").to_string());
+    }
+    let words: Vec<String> = v.get("words").and_then(|w| w.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let unknown: Vec<String> = v.get("unknown").and_then(|w| w.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let note = if unknown.is_empty() { None } else { Some(format!("characters with no Lexicon entry (not rendered): {}", unknown.join(" "))) };
+    Ok((words.join(" "), note))
+}
+
 async fn fetch_lexicon(language: &str, words: &[String]) -> Result<frontend::Dict, String> {
     if words.is_empty() {
         return Ok(frontend::Dict::new());

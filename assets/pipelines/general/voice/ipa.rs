@@ -8,6 +8,20 @@ use std::collections::BTreeMap;
 
 static UNRENDERED: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
 static APPROX: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
+/// Chao tone level (1..5) of a tone token: superscript digits ¹..⁵ and tone letters ˩˨˧˦˥; other tone punctuation (⁻ ⁽ ⁾) has no level
+pub fn tone_level(tok: &str) -> Option<u8> {
+    let mut it = tok.chars();
+    let c = it.next()?;
+    if it.next().is_some() { return None; }
+    match c { '¹' | '˩' => Some(1), '²' | '˨' => Some(2), '³' | '˧' => Some(3), '⁴' | '˦' => Some(4), '⁵' | '˥' => Some(5), _ => None }
+}
+/// true when the token is a vowel carrying nasalisation (combining tilde or a precomposed nasal vowel)
+pub fn is_nasalised(tok: &str) -> bool {
+    parse(tok).nasal
+}
+pub fn note_approx(what: &str) {
+    note(&APPROX, what.to_string());
+}
 pub fn note_unrendered(sym: &str) {
     note(&UNRENDERED, sym.to_string());
 }
@@ -99,13 +113,13 @@ pub fn units(tok: &str, out: &mut Vec<Unit>) -> bool {
     let b = p.base.as_str();
     if b.is_empty() {
         // tone letters / superscript tone digits / linking marks: prosody, not a segment
-        note(&APPROX, format!("{tok}: tone/prosodic mark — F0 contour not rendered"));
+        note(&APPROX, format!("{tok}: tone/prosodic mark without a level — not rendered"));
         return true;
     }
     if let Some((f1, f2, f3, ms)) = vowel_formants(b) {
         let ms = if p.long { ms * 1.5 } else { ms };
         out.push(vowel(f1, f2, f3, ms));
-        if p.nasal { note(&APPROX, format!("{tok}: nasalisation not rendered (oral vowel)")); }
+        if p.nasal { note(&APPROX, format!("{tok}: nasalisation approximated with the nasal-consonant notch (no vowel-specific nasal formants)")); }
         return true;
     }
     let asp = |out: &mut Vec<Unit>, c: f32| { if abl("vot") { out.push(aspiration(c)); } };

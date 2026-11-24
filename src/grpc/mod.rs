@@ -6128,6 +6128,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/mcp/tools/settings", get(mcp_tool_settings_get).post(mcp_tool_settings_set))
         .route("/modality/affinity", get(modality_affinity_get).post(modality_affinity_set))
         .route("/lexicon/resolve", post(lexicon_resolve))
+        .route("/lexicon/segment", post(lexicon_segment))
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
         .route("/judge/yes_no", post(judge_yes_no))
@@ -7149,6 +7150,23 @@ async fn lexicon_resolve(State(state): State<Arc<AppState>>, headers: axum::http
     let ctx = body.get("context").and_then(|v| v.as_str()).unwrap_or("api").to_string();
     let resolved = crate::lexicon::resolve_words(&store, &lang, &words, &ctx).await;
     Json(serde_json::json!({ "success": true, "language": lang, "words": resolved }))
+}
+
+/// POST /lexicon/segment {language, text} — longest-match segmentation of a space-less script into Lexicon words (V8, EDITED 2026-11-24, not yet compiled/tested). Returns the words and the
+/// characters no entry covers (`unknown`, reported — never guessed). Same access rule as /lexicon/resolve.
+async fn lexicon_segment(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("the Lexicon is reachable with the host's internal token (pipelines) or an operator session");
+    }
+    let lang = body.get("language").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+    let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    if text.chars().count() > 20000 {
+        return jx_err("at most 20000 characters per request");
+    }
+    match crate::lexicon::segment(&lang, text) {
+        Some((words, unknown)) => Json(serde_json::json!({ "success": true, "language": lang, "words": words, "unknown": unknown })),
+        None => Json(serde_json::json!({ "success": false, "error": format!("no lexicon installed for language '{lang}' (installed: {:?})", crate::lexicon::languages()) })),
+    }
 }
 
 async fn lexicon_languages(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {

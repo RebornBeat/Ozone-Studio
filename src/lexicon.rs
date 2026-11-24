@@ -211,6 +211,36 @@ pub fn lookup(lang: &str, word: &str) -> Option<Pron> {
     s.learned.get(&w).or_else(|| s.entries.get(&w)).cloned()
 }
 
+/// V8 (written 2026-11-24; EDITED, not yet compiled or tested): SEGMENT a string of a language written WITHOUT spaces (profile `segmentation: none` — Japanese, Chinese) into Lexicon words by
+/// LONGEST MATCH over the language's own shard (headwords + learned overlay), scanning left to right with a maximum word length of 8 characters. Characters no entry starts with become
+/// single-character words and are returned in `unknown` (never guessed, never dropped). Whitespace and punctuation are boundaries. `None` = the language has no shard.
+pub fn segment(lang: &str, text: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let s = shard(lang)?;
+    let has = |w: &str| s.learned.contains_key(w) || s.entries.contains_key(w);
+    let (mut words, mut unknown): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let mut run: Vec<char> = Vec::new();
+    let mut flush = |run: &mut Vec<char>, words: &mut Vec<String>, unknown: &mut Vec<String>| {
+        let mut i = 0;
+        while i < run.len() {
+            let max = (run.len() - i).min(8);
+            let mut took = 0;
+            for l in (1..=max).rev() {
+                let cand: String = run[i..i + l].iter().collect();
+                if has(&cand.to_lowercase()) { took = l; break; }
+            }
+            if took == 0 { took = 1; unknown.push(run[i].to_string()); }
+            words.push(run[i..i + took].iter().collect());
+            i += took;
+        }
+        run.clear();
+    };
+    for c in text.chars() {
+        if c.is_whitespace() || c.is_ascii_punctuation() || "。、，．！？「」『』（）・：；".contains(c) { flush(&mut run, &mut words, &mut unknown); } else { run.push(c); }
+    }
+    flush(&mut run, &mut words, &mut unknown);
+    Some((words, unknown))
+}
+
 /// `function` or `content` (None = the language has no shard).
 pub fn class_of(lang: &str, word: &str) -> Option<&'static str> {
     let s = shard(lang)?;

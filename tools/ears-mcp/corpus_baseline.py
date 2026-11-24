@@ -41,7 +41,7 @@ def window_row(x, sr, meta):
         if k in fm: row[k.lower() + "_hz"] = fm[k]["median"]
     return row
 
-def engine_rows(binp, m, win_s, max_windows, nonspeech):
+def engine_rows(binp, m, win_s, max_windows, nonspeech, min_s=3.0):
     """Rows for one manifest entry measured by the NATIVE engine (audio pipeline 103 `Describe`, shared/acoustics.rs): any format the engine decodes, the same descriptor names as window_row /
     sound_window_row, plus the measurement spec and the codec so a baseline built by an older definition or through a lossy path is recognisable (reproducibility)."""
     import subprocess
@@ -52,7 +52,7 @@ def engine_rows(binp, m, win_s, max_windows, nonspeech):
     out = []
     for k, w in enumerate(wins):
         d = w["descriptors"]
-        if d["duration_s"] < 3.0 or d["level_dbfs"] < -60: continue
+        if d["duration_s"] < min_s or d["level_dbfs"] < -60: continue
         row = dict(m, window=k, engine="audio-103/Describe", spec=meta["spec"], codec=meta["codec"], source_rate_hz=meta["sample_rate_hz"])
         if nonspeech:
             row.update({k2: v for k2, v in d.items() if v is not None})
@@ -97,7 +97,9 @@ def aggregate(outp, basep, charts=None):
     for r in rows: per.setdefault((r.get("corpus"), r.get("language"), r.get("speaker")), []).append(r)
     spk = []
     for (c, l, s), rs in per.items():
-        d = {"corpus": c, "language": l, "speaker": s, "sex": rs[0].get("sex"), "windows": len(rs), "licenses": sorted({r.get("license") for r in rs if r.get("license")})}
+        d = {"corpus": c, "language": l, "speaker": s, "sex": rs[0].get("sex"), "windows": len(rs), "licenses": sorted({r.get("license") for r in rs if r.get("license")}),
+             # V11 (EDITED 2026-11-24): the live-training CATEGORY of the individual/recording (taxonomy domain/class/profile), carried from the manifest
+             "category": "/".join(str(rs[0][k]) for k in ("domain", "class", "profile") if rs[0].get(k)) or None}
         for key, _u, _n in DESCL:
             vs = [r[key] for r in rs if r.get(key) is not None]
             d[key] = round(float(np.median(vs)), 3) if vs else None
@@ -110,7 +112,7 @@ def aggregate(outp, basep, charts=None):
             "windows": len(rows), "speakers": len(spk), "octave_fixed_share_mean": round(float(np.mean([r.get("octave_fixed_share", 0) for r in rows])), 4) if rows else None,
             "octave_dropped_share_mean": round(float(np.mean([r.get("octave_dropped_share", 0) for r in rows])), 4) if rows else None,
             "overall": {key: dist([d[key] for d in spk]) for key, _u, _n in DESCL},
-            "by_language": group(lambda d: d["language"]), "by_corpus": group(lambda d: d["corpus"]), "by_language_sex": group(lambda d: f"{d['language']}|{d['sex']}") if any(d.get("sex") for d in spk) else None,
+            "by_language": group(lambda d: d["language"]), "by_corpus": group(lambda d: d["corpus"]), "by_category": group(lambda d: d["category"]) if any(d.get("category") for d in spk) else None, "by_language_sex": group(lambda d: f"{d['language']}|{d['sex']}") if any(d.get("sex") for d in spk) else None,
             "not_computed": ["per-vowel formants", "jitter/shimmer", "individual identity (profiles only)", "sex/age partitions (corpus labels not yet joined)"]}
     json.dump(base, open(basep, "w"), indent=1)
     if charts:

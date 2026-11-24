@@ -341,6 +341,10 @@ fn is_vowel(sym: &str) -> bool {
 
 #[path = "ipa.rs"]
 pub mod ipa;
+#[path = "duration.rs"]
+mod duration;
+#[path = "variation.rs"]
+pub mod variation;
 
 /// ARPAbet phoneme (from the front-end) → acoustic target units (formants, voicing, noise, duration). Klatt-style targets; diphthongs are two glide targets;
 /// stops are closure + burst; affricates are stop + fricative.
@@ -442,40 +446,104 @@ pub fn plan(text: &str, profile: &Profile) -> Vec<Frame> {
 pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hints, dict: &crate::frontend::Dict) -> Vec<Frame> {
     use crate::frontend::PhraseEnd;
     let phrases = crate::frontend::analyze(text, hints, dict);
+    let var = variation::draw(&profile.name, text); // V4: None = fixed engine (no baseline file for this profile)
     let mut segs: Vec<Seg> = Vec::new();
     let mut labels: Vec<String> = Vec::new(); // parallel to `segs`: the phoneme symbol (or SIL) of each segment, exported via last_segments()
+    // parallel to `segs` (EDITED 2026-11-24, uncompiled): tone levels (Chao 1–5) attached to a vowel, nasalised-vowel flag, and the V1 duration context (inherent ms, min fraction, PRCNT)
+    let mut tones: Vec<Vec<u8>> = Vec::new();
+    let mut nasal_v: Vec<bool> = Vec::new();
+    let mut durs: Vec<Option<(f32, f32, f32)>> = Vec::new();
     let mut ends: Vec<PhraseEnd> = Vec::new();
+    let (mut speech_ms, mut pause_total_ms) = (0.0f32, 0.0f32);
+    let mut pause_rng = 0x9E3779B97F4A7C15u64 ^ (text.len() as u64);
     for (pi, ph) in phrases.iter().enumerate() {
         ends.push(ph.end);
         let first = segs.len();
-        for w in &ph.words {
+        let mut since_pause = 0usize; // content words since the last pause (V2)
+        for (wi, w) in ph.words.iter().enumerate() {
             let primary = w.phones.iter().position(|p| p.stress == 1).or_else(|| w.phones.iter().position(|p| is_vowel(&p.sym)));
+            let mut last_vowel_seg: Option<usize> = None;
             for (i, p) in w.phones.iter().enumerate() {
+                // V8: a tone letter/digit is not a segment — it sets the pitch contour of the preceding vowel
+                if let Some(level) = ipa::tone_level(&p.sym) {
+                    match last_vowel_seg { Some(k) => tones[k].push(level), None => ipa::note_approx("tone mark with no vowel before it — not rendered") }
+                    continue;
+                }
                 let mut us = Vec::new();
                 phone_units(&p.sym, p.stress, &mut us);
                 apply_table(&p.sym, &mut us, tables());
                 let v = is_vowel(&p.sym);
+                let nasalised = v && ipa::is_nasalised(&p.sym);
+                // V1 context
+                let next_sym = w.phones.get(i + 1).map(|n| n.sym.as_str()).or_else(|| ph.words.get(wi + 1).and_then(|nw| nw.phones.first()).map(|n| n.sym.as_str()));
+                let ctx = duration::Ctx {
+                    vowel: v, stress: p.stress, content: w.content,
+                    next_voiced_obstruent: next_sym.map_or(false, duration::is_voiced_obstruent),
+                    next_voiceless_obstruent: next_sym.map_or(false, duration::is_voiceless_obstruent),
+                    prev_consonant: i > 0 && !is_vowel(&w.phones[i - 1].sym) && ipa::tone_level(&w.phones[i - 1].sym).is_none(),
+                    next_consonant: w.phones.get(i + 1).map_or(false, |n| !is_vowel(&n.sym) && ipa::tone_level(&n.sym).is_none()),
+                    word_initial: i == 0,
+                };
                 for mut u in us {
-                    if v {
+                    let dctx = if abl("dur") && duration::carries_duration(&u) { Some((u.ms, duration::min_fraction(&u, v), duration::prcnt(&ctx))) } else { None };
+                    if dctx.is_none() && v && !abl("dur") {
                         u.ms *= if !w.content { 0.8 } else if p.stress == 1 { 1.15 } else if p.stress == 0 { 0.75 } else { 0.95 };
                     }
+                    if let Some((inh, mf, pc)) = dctx { u.ms = duration::apply(inh, mf, pc); }
+                    if v { last_vowel_seg = Some(segs.len()); }
+                    speech_ms += u.ms;
                     labels.push(p.sym.clone());
+                    tones.push(Vec::new());
+                    nasal_v.push(nasalised);
+                    durs.push(dctx);
                     segs.push(Seg { u, accent: if v && Some(i) == primary && w.accent > 0 { w.accent } else { 0 }, phrase: pi, pause: false });
                 }
             }
+            // V2: a pause inside a long phrase — after >= 3 content words, before a function word, only while the pause share stays at/below this utterance's drawn target
+            if w.content { since_pause += 1; }
+            if let (Some(d), true) = (var.as_ref().and_then(|d| d.pause_share), abl("pause")) {
+                let next_is_function = ph.words.get(wi + 1).map_or(false, |nw| !nw.content);
+                if since_pause >= 3 && next_is_function && wi + 1 < ph.words.len() {
+                    pause_rng ^= pause_rng << 13; pause_rng ^= pause_rng >> 7; pause_rng ^= pause_rng << 17;
+                    let p_ms = 120.0 + (pause_rng % 180) as f32; // 120–300 ms
+                    if (pause_total_ms + p_ms) / (speech_ms + pause_total_ms + p_ms) <= d * 1.15 {
+                        pause_total_ms += p_ms;
+                        since_pause = 0;
+                        labels.push("SIL".to_string());
+                        tones.push(Vec::new());
+                        nasal_v.push(false);
+                        durs.push(None);
+                        segs.push(Seg { u: Unit { ms: p_ms, ..SIL }, accent: 0, phrase: pi, pause: true });
+                    }
+                }
+            }
         }
-        if let Some(k) = (first..segs.len()).rev().find(|&k| segs[k].u.amp >= 1.0) {
-            segs[k].u.ms *= 1.45; // phrase-final lengthening
+        // phrase-final lengthening: the last vowel and its coda (V1 rule R_PHRASE_FINAL_*; the earlier flat ×1.45 when `dur` is off)
+        if let Some(k) = (first..segs.len()).rev().find(|&k| segs[k].u.amp >= 1.0 && !segs[k].pause) {
+            if abl("dur") {
+                if let Some((inh, mf, pc)) = durs[k] { segs[k].u.ms = duration::apply(inh, mf, pc * duration::R_PHRASE_FINAL_VOWEL); }
+                else { segs[k].u.ms *= duration::R_PHRASE_FINAL_VOWEL; }
+                for j in (k + 1)..segs.len() {
+                    if segs[j].pause { continue; }
+                    if let Some((inh, mf, pc)) = durs[j] { segs[j].u.ms = duration::apply(inh, mf, pc * duration::R_PHRASE_FINAL_CODA); }
+                }
+            } else {
+                segs[k].u.ms *= 1.45;
+            }
         }
         if ph.pause_ms > 0.0 {
+            pause_total_ms += ph.pause_ms;
             labels.push("SIL".to_string());
+            tones.push(Vec::new());
+            nasal_v.push(false);
+            durs.push(None);
             segs.push(Seg { u: Unit { ms: ph.pause_ms, ..SIL }, accent: 0, phrase: pi, pause: true });
         }
     }
     if segs.is_empty() {
         return Vec::new();
     }
-    let rate = profile.rate;
+    let rate = profile.rate * var.as_ref().map_or(1.0, |d| d.rate_scale); // V4
     let mut t = 0.0f32;
     let mut spans: Vec<(f32, f32)> = Vec::with_capacity(segs.len());
     for sg in &segs {
@@ -500,6 +568,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
     let is_burst = |u: &Unit| (u.ms - 22.0).abs() < 0.01 && u.amp == 0.1 || (u.ms - 40.0).abs() < 0.01 && u.amp == 0.25;
     let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
     let mut frames = Vec::with_capacity(n_frames);
+    let mut sts: Vec<f32> = Vec::with_capacity(n_frames); // per-frame pitch offset (semitones, after `intonation`) — V3 rescales it
     for fi in 0..n_frames {
         let ms = fi as f32 * FRAME_MS + FRAME_MS * 0.5;
         let idx = spans.iter().position(|(a, b)| ms >= *a && ms < *b).unwrap_or(segs.len() - 1);
@@ -540,7 +609,18 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         if pi > 0 {
             st -= 0.4 * pi.min(4) as f32;
         }
-        if cur.accent > 0 {
+        if !tones[idx].is_empty() && abl("tone") {
+            // V8: lexical tone — Chao levels 1..5 attached to this vowel give its pitch contour (level 3 = neutral, ±3 semitones per level), linear between the levels across the vowel; the accent bump is not
+            // applied to a toned syllable (tone, not stress, carries its pitch)
+            let lv = &tones[idx];
+            let pos_in = ((ms - t0) / (t1 - t0).max(1.0)).clamp(0.0, 1.0);
+            let x = pos_in * (lv.len() as f32 - 1.0).max(0.0);
+            let i0 = (x.floor() as usize).min(lv.len() - 1);
+            let i1 = (i0 + 1).min(lv.len() - 1);
+            let fr = x - i0 as f32;
+            let l = lv[i0] as f32 * (1.0 - fr) + lv[i1] as f32 * fr;
+            st += (l - 3.0) * 3.0;
+        } else if cur.accent > 0 {
             let w = (t1 - t0).max(1.0);
             let bump = if cur.accent == 2 { 3.6 } else { 2.0 };
             st += bump * (std::f32::consts::PI * ((ms - t0) / w).clamp(0.0, 1.0)).sin();
@@ -552,8 +632,25 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             PhraseEnd::Exclamation if pos > 0.7 => st += 2.5 * ((pos - 0.7) / 0.3).min(1.0) - 4.0 * ((pos - 0.9) / 0.1).clamp(0.0, 1.0),
             _ => {}
         }
+        sts.push(st * profile.intonation);
         let f0 = profile.f0_hz * semis(st * profile.intonation);
-        frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1, nasal: if abl("nasal") && cur.u.f[0] == 250.0 && cur.u.amp > 0.0 { 1.0 } else { 0.0 } });
+        frames.push(Frame { f0, f1: f[0] * profile.tract, f2: f[1] * profile.tract, f3: f[2] * profile.tract, amp, voicing: voi, noise_hz: nz.0, noise_amp: nz.1, nasal: if abl("nasal") && ((cur.u.f[0] == 250.0 && cur.u.amp > 0.0) || nasal_v[idx]) { 1.0 } else { 0.0 } });
+    }
+    // V3: PITCH-RANGE steering — rescale the contour's excursions about the median so this utterance's p10–p90 range equals the range drawn from the profile baseline (V4). Skipped (and left to the
+    // earlier fixed behaviour) when there is no draw, the contour is flat, or `OZONE_AVB_OFF=range`.
+    if let (Some(target), true) = (var.as_ref().and_then(|d| d.range_st), abl("range")) {
+        let mut v: Vec<f32> = frames.iter().zip(&sts).filter(|(f, _)| f.voicing > 0.5).map(|(_, s)| *s).collect();
+        if v.len() >= 20 {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let q = |p: f32| v[((v.len() - 1) as f32 * p) as usize];
+            let (cur, med) = (q(0.9) - q(0.1), q(0.5));
+            if cur > 0.5 {
+                let k = (target / cur).clamp(0.5, 3.0);
+                for (f, s) in frames.iter_mut().zip(&sts) {
+                    f.f0 = profile.f0_hz * semis(med + (*s - med) * k);
+                }
+            }
+        }
     }
     frames
 }

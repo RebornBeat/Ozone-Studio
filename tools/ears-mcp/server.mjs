@@ -38,7 +38,7 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates", "voice_render", "sound_baseline"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates", "voice_render", "sound_baseline", "lexicon_phones", "baseline_apply"];
 const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
@@ -231,6 +231,34 @@ async function handle(tool, input) {
       let rec = null;
       if (input.record !== false) rec = await recordStudy({ modality: "audio", kind: "baseline_study", subject: path.basename(outDir), metrics: b, summary: [`Engine-measured baseline (${nrows[0]?.spec ?? "spec n/a"}): ${b.speakers} individuals/recordings, ${b.windows} windows; ${errors} files failed.`, `Method: ${b.method}.`] });
       return { success: true, output: { individuals: b.speakers, windows: b.windows, errors, spec: nrows.find((r) => r.spec)?.spec ?? null, baseline: base, rows }, recorded_container_id: rec?.id ?? null };
+    }
+    case "lexicon_phones": {
+      // V5/V6/V7 (EDITED 2026-11-24, uncompiled/untested): resolve words to phones THROUGH the host Lexicon (token held here, never by a script) — the aligner / error-analysis scripts need the phones of a
+      // transcript. {language, words:[…]} → {phones:{word:"P H O N E S"}, missing:[words with no entry]}; nothing is guessed for a missing word.
+      const words = Array.isArray(input.words) ? input.words.map(String).slice(0, 2000) : [];
+      if (!words.length) throw new Error("`words` must be a non-empty array");
+      const r = await postHost("/lexicon/resolve", { language: input.language ?? "en", words, context: "ears-mcp:lexicon_phones" });
+      if (!r.ok || r.body?.success !== true) return { success: false, error: r.body?.error ?? r.error ?? "the Lexicon did not answer" };
+      const phones = {}, missing = [];
+      for (const w of words) { const e = r.body.words?.[w] ?? r.body.words?.[w.toLowerCase()]; if (e?.phones) phones[w] = e.phones; else missing.push(w); }
+      return { success: true, output: { language: input.language ?? "en", phones, missing } };
+    }
+    case "baseline_apply": {
+      // V10 (EDITED 2026-11-24, uncompiled/untested): turn an ENGINE-measured baseline (sound_baseline output, aggregate JSON) into the profile baseline file the Voice Box reads for sampled variation
+      // (`<data_dir>/voice/baselines/<profile>.json`: spec, n, overall.{syll_per_s,f0_range_st,pause_share,f0_median_hz,…} each {median,p10,p90,n}). The file is a COPY of the measured distributions —
+      // nothing is invented; a descriptor the baseline lacks is simply absent (the engine then stays fixed for it).
+      const src = path.resolve(String(input.baseline ?? "")); const root = path.join(os.homedir(), "ozone-data") + path.sep;
+      if (!src.startsWith(root) || !fs.existsSync(src)) throw new Error("`baseline` must be an existing baseline.json under ~/ozone-data");
+      const profile = String(input.profile ?? "").replace(/[^A-Za-z0-9_.-]/g, "");
+      if (!profile) throw new Error("`profile` (voice profile name) is required");
+      const b = JSON.parse(fs.readFileSync(src, "utf8"));
+      const group = input.group ? (b.by_language?.[input.group] ?? b.by_corpus?.[input.group]) : null; // optional partition (e.g. a language) instead of the overall distribution
+      const overall = group ?? b.overall; if (!overall) throw new Error("the baseline has no `overall` distributions");
+      const keep = ["syll_per_s", "f0_range_st", "pause_share", "f0_median_hz", "tilt_db_oct", "f1_hz", "f2_hz", "f3_hz"];
+      const out = { profile, source: src, partition: input.group ?? "overall", spec: input.spec ?? null, individuals: b.speakers ?? null, windows: b.windows ?? null, method: b.method ?? null, applied_at: new Date().toISOString(), overall: Object.fromEntries(keep.filter((k) => overall[k]).map((k) => [k, overall[k]])) };
+      const dir = path.join(process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zsei_data"), "voice", "baselines"); fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${profile}.json`); fs.writeFileSync(file, JSON.stringify(out, null, 1));
+      return { success: true, output: { written: file, descriptors: Object.keys(out.overall) } };
     }
     case "voice_render": {
       // Render text with the Voice Box THROUGH OZONE (written 2026-11-24): the voice binary is started with the host's internal token like the host does, so the Lexicon is used (a bare CLI call has

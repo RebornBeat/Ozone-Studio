@@ -69,6 +69,8 @@ const FAMILIES = {
     ears_identify: "identify sound classes (time-localised) in a LOCAL audio file — 'YOLO for sound'",
     speech_study: "speech study of a local audio file (the Voice Box evaluation ruler): F0 median/range/variability, formants F1-F3 by LPC, spectral tilt, pauses, syllable rate; cycle-level jitter/shimmer, HNR, bandwidths not computed",
     sound_baseline: "MEASURE a manifest of recordings with the native engine (any format; spec+codec recorded) and AGGREGATE a baseline (per individual/recording, per language/corpus); nonspeech:true for animals/instruments/environments; optionally record it as a study container; paths under ~/ozone-data",
+    lexicon_phones: "resolve words to phones through the host Lexicon (language, words[]) — for aligner / error-analysis scripts; missing words are reported, never guessed",
+    baseline_apply: "write an engine-measured baseline (sound_baseline output) as the voice profile baseline file the Voice Box samples its variation from (profile, baseline path, optional partition)",
     voice_render: "render text with the Voice Box through Ozone (host token, so the Lexicon is used) into files under ~/ozone-data; batch; FAILS if any render used a fallback — for evaluation harnesses",
     baseline_study: "RECORD a speech baseline (corpus_baseline.py aggregate JSON: per-speaker-first distributions per language/sex/corpus, continuity-corrected) as a study container with a summary; the graph form comes from graph-mcp modality `baseline`",
     lexicon_candidates: "heard-pronunciation candidates from cross-speaker word tables (JSONL); read-only summary by default; apply:true + confirmed:true posts them to /lexicon/learn as source heard (never auto-applied)",
