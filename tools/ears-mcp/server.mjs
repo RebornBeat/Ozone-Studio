@@ -38,7 +38,7 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates", "voice_render"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates", "voice_render", "sound_baseline"];
 const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
@@ -206,6 +206,31 @@ async function handle(tool, input) {
       let ok = 0, failed = 0;
       for (const r of rows) { const res = await postHost("/lexicon/learn", { language: r.language, word: r.word, phones: r.phones, notation: r.notation ?? "arpabet", source: "heard" }); if (res.ok && res.body?.success !== false) ok++; else failed++; }
       return { success: failed === 0, output: { ...out, applied: ok, failed } };
+    }
+    case "sound_baseline": {
+      // MEASURE a manifest of recordings with the NATIVE engine (audio pipeline 103 `Describe`: any format, spec-versioned, codec recorded) and AGGREGATE into a baseline; optionally RECORD it as a study container
+      // (written 2026-11-24). manifest rows: {path, corpus, language?, speaker, sex?, license, source, (domain, class, profile …)}; all paths under ~/ozone-data; `nonspeech:true` = general descriptors (animals, instruments,
+      // environments …), default = speech descriptors. Output files go next to `out_dir` (under ~/ozone-data/derived). Failures of a file are rows with `error`, never silently dropped.
+      const root = path.join(os.homedir(), "ozone-data") + path.sep;
+      const manifest = path.resolve(String(input.manifest ?? "")), outDir = path.resolve(String(input.out_dir ?? ""));
+      if (!manifest.startsWith(root) || !outDir.startsWith(root)) throw new Error("`manifest` and `out_dir` must be under ~/ozone-data");
+      if (!fs.existsSync(manifest)) throw new Error("manifest not found");
+      const bin = process.env.OZONE_AUDIO_BIN ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "audio");
+      if (!fs.existsSync(bin)) return { success: false, error: `audio engine binary missing (${bin})` };
+      fs.mkdirSync(outDir, { recursive: true });
+      const rows = path.join(outDir, "rows.jsonl"), base = path.join(outDir, "baseline.json");
+      try { fs.rmSync(rows); } catch { /* none yet */ }
+      const CB = path.join(HERE, "corpus_baseline.py");
+      const m = await run(PY, ["-I", CB, "measure", manifest, rows, "--engine", bin, ...(input.nonspeech ? ["--nonspeech"] : [])], { timeout: 3600000 });
+      if (!m.ok) return { success: false, error: `engine measurement failed: ${String(m.error ?? "").slice(0, 300)}` };
+      const a = await run(PY, ["-I", CB, "aggregate", rows, base], { timeout: 600000 });
+      if (!a.ok) return { success: false, error: `aggregation failed: ${String(a.error ?? "").slice(0, 300)}` };
+      const b = JSON.parse(fs.readFileSync(base, "utf8"));
+      const nrows = fs.readFileSync(rows, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      const errors = nrows.filter((r) => r.error).length;
+      let rec = null;
+      if (input.record !== false) rec = await recordStudy({ modality: "audio", kind: "baseline_study", subject: path.basename(outDir), metrics: b, summary: [`Engine-measured baseline (${nrows[0]?.spec ?? "spec n/a"}): ${b.speakers} individuals/recordings, ${b.windows} windows; ${errors} files failed.`, `Method: ${b.method}.`] });
+      return { success: true, output: { individuals: b.speakers, windows: b.windows, errors, spec: nrows.find((r) => r.spec)?.spec ?? null, baseline: base, rows }, recorded_container_id: rec?.id ?? null };
     }
     case "voice_render": {
       // Render text with the Voice Box THROUGH OZONE (written 2026-11-24): the voice binary is started with the host's internal token like the host does, so the Lexicon is used (a bare CLI call has
