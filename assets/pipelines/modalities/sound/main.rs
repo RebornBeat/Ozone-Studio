@@ -38,6 +38,9 @@ mod ozone_serve;
 #[path = "../../shared/capture.rs"]
 mod capture;
 
+#[path = "../../shared/acoustics.rs"]
+mod acoustics;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
 // ─────────────────────────────────────────────────────────────────────────────
@@ -47,6 +50,9 @@ mod capture;
 pub enum SoundReconstructionAction {
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
+    /// MEASURE a WAV recording (written 2026-11-24): native, real descriptors per window (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0) — the same record fields the baseline/taxonomy
+    /// uses, spec-versioned. No species/class claim is made here (that needs a trained detector or a confirmed label); each window gets only a MEASURED descriptor domain hint. `max_windows` evenly spread.
+    Describe { file_path: String, #[serde(default)] window_s: Option<f32>, #[serde(default)] max_windows: Option<usize> },
     /// Full analysis of an audio recording for bioacoustic content
     Analyze {
         data: SoundDataSource,
@@ -2022,6 +2028,27 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                 }),
                 Err(e) => Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }),
             }
+        }
+        SoundReconstructionAction::Describe { file_path, window_s, max_windows } => {
+            let bytes = match std::fs::read(&file_path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() }) };
+            let m = match acoustics::parse_wav_mono(&bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
+            let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * m.sr as f32) as usize).max(1);
+            let total = (m.x.len() / w).max(1);
+            let want = max_windows.unwrap_or(5).clamp(1, 200).min(total);
+            let rows: Vec<serde_json::Value> = (0..want).map(|i| {
+                let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
+                let end = (start + w).min(m.x.len());
+                let d = acoustics::describe(&m.x[start..end], m.sr);
+                // descriptor domain HINT from measured values only (the taxonomy's three descriptor sets): periodic + wide F0 movement = speech-like; periodic otherwise = tonal; flat/aperiodic = noise-like
+                let domain = match (d.f0_median_hz, d.harmonic_ratio, d.spectral_flatness) {
+                    (Some(_), _, _) if d.onset_rate_per_s.map_or(false, |o| o >= 2.0) => "speech_like",
+                    (Some(_), _, _) => "tonal_non_speech",
+                    (None, Some(h), Some(f)) if h < 0.5 && f > 0.02 => "noise_like",
+                    _ => "undetermined",
+                };
+                serde_json::json!({"start_s": start as f64 / m.sr as f64, "descriptors": d, "descriptor_domain_hint": domain})
+            }).collect();
+            Ok(SoundReconstructionOutput { success: true, query_result: Some(serde_json::json!({"spec": acoustics::ACOUSTICS_SPEC, "file": file_path, "sample_rate_hz": m.sr, "duration_s": m.x.len() as f64 / m.sr as f64, "windows": rows, "note": "absent fields were not measurable on that window; no class/species is claimed"})), ..Default::default() })
         }
         SoundReconstructionAction::Analyze { data, detect_vocalizations, identify_species, decompose_units, reconstruct_scene, extract_signatures } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
