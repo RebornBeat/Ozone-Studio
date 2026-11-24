@@ -136,10 +136,13 @@ def sound_window_row(x, sr, meta):
     for f in fr[:: max(1, len(fr) // 120 or 1)]:
         f = f - f.mean()
         if float(np.dot(f, f)) < 1e-8 * size: continue
-        ac = np.correlate(f, f, "full")[size - 1:]; ac = ac / (ac[0] + 1e-12); seg = ac[lo:hi + 1]
+        ac = np.correlate(f, f, "full")[size - 1:]; ac = ac / (ac[0] + 1e-12)
+        neg = np.where(ac[lo:hi + 1] < 0)[0]   # the autocorrelation of any low-frequency signal is high at tiny lags: start after its first zero crossing (found: speech read as 4000 Hz)
+        if len(neg) == 0: continue
+        start = lo + int(neg[0]); seg = ac[start:hi + 1]
         if len(seg) < 3: continue
         k = int(np.argmax(seg)); hs.append(float(seg[k]))
-        if seg[k] > 0.5: f0s.append(sr / (lo + k))
+        if seg[k] > 0.5: f0s.append(sr / (start + k))
     if hs: row["harmonic_ratio"] = round(float(np.median(hs)), 3)
     if len(f0s) >= 8:
         row["f0_median_hz"] = round(float(np.median(f0s)), 1); row["f0_range_st"] = round(float(12 * np.log2(np.percentile(f0s, 90) / np.percentile(f0s, 10))), 2)
