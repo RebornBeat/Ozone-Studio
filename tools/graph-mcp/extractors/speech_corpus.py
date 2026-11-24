@@ -1,0 +1,31 @@
+"""Speech corpus graph (written 2026-11-24): a manifest JSONL (one row per recording: {id, audio_path, text, speaker, language?, corpus?, sex?, license?, source?}) becomes the graph training reads FROM
+(operator 2026-11-24: training works on graphed data, capless — every row, no sampling). Nodes: Corpus > Speaker > Recording (properties: audio_path = FileReference to the raw file (never copied), language, license,
+sex, transcript) ; Word nodes per recording in reading order (Precedes chain, Recording Contains Word). Optional per-row `alignment` ([{label,start_ms,end_ms,word_index?}]) adds Phone nodes (Precedes chain,
+Word Contains Phone, OccursDuring when the phone falls in the word's span) so the aligner's output and the fitted durations/pauses live on the graph with relationships; optional `pause_before_ms` on a word is kept as
+a property and a `Follows` gap edge. No scores; counts/measured values only. Modality `speech_corpus` (ext .jsonl)."""
+import json, os, re
+from graph_extract import G
+def extract(path):
+    g = G(); rows = [json.loads(l) for l in open(path) if l.strip()]
+    corp, spk, n_words, n_phones = {}, {}, 0, 0
+    for r in rows:
+        c = r.get("corpus") or "unspecified"
+        if c not in corp: corp[c] = g.node("Corpus", c, f"corpus {c}", license=r.get("license"), source=r.get("source"))
+        k = (c, r.get("speaker") or "unknown")
+        if k not in spk: spk[k] = g.node("Speaker", k[1], f"speaker {k[1]} in {c}", sex=r.get("sex"), language=r.get("language")); g.edge(corp[c], spk[k], "Contains")
+        rec = g.node("Recording", r.get("id") or os.path.basename(r["audio_path"]), (r.get("text") or "")[:200], audio_path=r["audio_path"], language=r.get("language"), license=r.get("license"), transcript=r.get("text"))
+        g.edge(spk[k], rec, "Contains")
+        words = re.findall(r"[^\s]+", r.get("text") or ""); prev = None; wn = []
+        for i, w in enumerate(words):
+            n = g.node("Word", w.lower(), w, index=i); g.edge(rec, n, "Contains"); n_words += 1
+            if prev: g.edge(prev, n, "Precedes")
+            prev = n; wn.append(n)
+        pv = None
+        for j, p in enumerate(r.get("alignment") or []):
+            n = g.node("Phone", p["label"], p["label"], start_ms=p["start_ms"], end_ms=p["end_ms"], duration_ms=p["end_ms"] - p["start_ms"], index=j); n_phones += 1
+            g.edge(rec, n, "Contains")
+            if pv: g.edge(pv, n, "Precedes")
+            pv = n
+            wi = p.get("word_index")
+            if wi is not None and 0 <= wi < len(wn): g.edge(wn[wi], n, "Contains"); g.edge(n, wn[wi], "OccursDuring")
+    return g.out([f"Speech corpus: {len(corp)} corpora, {len(spk)} speakers, {len(rows)} recordings, {n_words} words, {n_phones} phones."], domain="speech corpus", recordings=len(rows))

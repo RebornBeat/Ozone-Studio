@@ -20,6 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_PY = path.join(os.homedir(), "ozone-models", "tools-venv", "bin", "python");   // numpy + sympy + shapely + trimesh + biopython + rdkit + opencv + scenedetect + tree-sitter (user-level venv)
 const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY : path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python"));
 const MODS = {
+  speech_corpus: { ext: [".jsonl"], graph: "structured" },
   mesh: { ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], graph: "3d" }, pcb: { ext: [".kicad_pcb"], graph: "structured" }, dna: { ext: [".fa", ".fasta", ".fna"], graph: "structured" }, protein: { ext: [".faa", ".fasta"], graph: "structured" },
   radar: { ext: [".json"], graph: "structured" }, baseline: { ext: [".json"], graph: "structured" }, phylogeny: { ext: [".nwk", ".newick", ".tre", ".tree"], graph: "structured" }, expression: { ext: [".txt"], graph: "structured" }, regulatory: { ext: [".txt", ".tsv", ".csv"], graph: "structured" },
   chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" }, network: { ext: [".csv", ".json", ".gml"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },

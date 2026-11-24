@@ -14,7 +14,7 @@ SENT = ["The birch canoe slid on the smooth planks.", "Glue the sheet to the dar
         "The juice of lemons makes fine punch.", "The box was thrown beside the parked truck.", "The hogs were fed chopped corn and garbage.", "Four hours of steady work faced us.", "A large size in stockings is hard to sell."]
 def run_align(items, iterations, out_model=None):
     inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {})}}
-    r = subprocess.run([BIN, "--input", json.dumps(inp)], capture_output=True, text=True, timeout=7200)
+    r = subprocess.run([BIN], input=json.dumps(inp), capture_output=True, text=True, timeout=86400)  # stdin: the whole corpus never hits the argv limit (no cap)
     return json.loads(r.stdout)["result"]["metadata"]
 def selftest(n, iterations):
     os.makedirs(D, exist_ok=True); texts = (SENT * (n // len(SENT) + 1))[:n]
@@ -29,9 +29,11 @@ def selftest(n, iterations):
 def human(manifest, out_dir, iterations):
     os.makedirs(out_dir, exist_ok=True); rows = [json.loads(l) for l in open(manifest)]
     words = sorted({w for r in rows for w in re.findall(r"[a-z']+", r["text"].lower())})
-    ph = {}; miss = set()
-    for k in range(0, len(words), 1500):
-        o = call("lexicon_phones", {"language": "en", "words": words[k:k + 1500]}); ph.update(o["phones"]); miss.update(o["missing"])
+    ph = {}; miss = set(); cache = f"{out_dir}/phones_cache.json"
+    if os.path.exists(cache): ph = json.load(open(cache))
+    words_todo = [w for w in words if w not in ph]
+    for k in range(0, len(words_todo), 1500):
+        o = call("lexicon_phones", {"language": "en", "words": words_todo[k:k + 1500]}); ph.update(o["phones"]); miss.update(o["missing"]); json.dump(ph, open(cache, "w"))
     items, dropped = [], []
     for r in rows:
         ws = re.findall(r"[a-z']+", r["text"].lower())
