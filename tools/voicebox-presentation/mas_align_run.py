@@ -38,7 +38,12 @@ def human(manifest, out_dir, iterations):
     for r in rows:
         ws = re.findall(r"[a-z']+", r["text"].lower())
         if any(w not in ph for w in ws): dropped.append({"id": r["id"], "reason": "words with no Lexicon entry: " + ", ".join(w for w in ws if w not in ph)}); continue
-        seq = ["SIL"] + [re.sub(r"\d", "", p) for w in ws for p in ph[w].split()] + ["SIL"]
+        # a silence slot between EVERY word (monotone, non-skipping aligner: a real pause takes many frames, a non-pause takes the 1-frame minimum) so pauses are measured, not absorbed into neighbouring phones
+        seq = ["SIL"]
+        for wi, w in enumerate(ws):
+            if wi: seq.append("SIL")
+            seq += [re.sub(r"\d", "", p) for p in ph[w].split()]
+        seq.append("SIL")
         items.append({"id": r["id"], "audio_path": r["audio_path"], "phones": seq})
     m = run_align(items, iterations, f"{out_dir}/model.json")
     json.dump({"curve": m["loglik_per_frame_by_iteration"], "items": m["items"], "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"]}, open(f"{out_dir}/alignments.json", "w"))

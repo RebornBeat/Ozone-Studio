@@ -27,3 +27,15 @@ Operator direction (verbatim intent): v2 page content (nine languages / nine hum
 - Own aligner on ALL 2,703 dev-clean utterances (stdin, no cap): 8 EM iterations, log-likelihood/frame non-decreasing (-52.05 → -49.91), 2,010 utterances aligned (all words have real Lexicon entries), 0 skipped.
 - **693 utterances (710 distinct words, mostly names) have words with no real Lexicon entry.** RULING (operator): they are NOT filled with the engine's letter-to-sound ("we will not corrupt"); training uses real data only. They are recorded as a named gap (`~/ozone-data/voicebox/align/human_all/lexicon_gap_words.json`) and closed by acquiring REAL pronunciation data (larger dictionaries, real recordings of the names). A letter-to-sound helper started for this was deleted before use.
 - Graph-first: new extractor `tools/graph-mcp/extractors/speech_corpus.py` (Corpus › Speaker › Recording › Word › Phone with Precedes/Contains/OccursDuring); the alignment output is to be written back through it so durations and pauses live on the graph. Registration of graph-mcp in the running host is still to be done (tool server not up after restart).
+
+## Audit 2026-11-24 — is anything trained on non-human/engine-made data? (human data only going forward)
+| item | what it is | verdict |
+|---|---|---|
+| Lexicon shards (10 languages) | CMUdict / WikiPron entries only; `learned.tsv` empty everywhere | real dictionary data; nothing engine-made |
+| Gap words (710, 693 utterances) | already captured NATIVELY by `resolve_words` → `zsei_data/lexicon/en/captures.jsonl` ("not in the lexicon", context `ears-mcp:lexicon_phones`) — 710 of 710 present; they resolve when real entries arrive (import / `/lexicon/learn`) | gap, never pre-filled |
+| Learned phone tables (`~/ozone-data/voicebox/tables*`) | measured on human audio BUT boundaries came from DTW against ENGINE renders (engine timing leaks into the human measurement); opt-in only (`OZONE_AVB_TABLES`), rejected by the gate | SUPERSEDED by the own aligner on human audio; not to be used |
+| Aligner self-test model | trained on engine renders | test-only; the human run starts flat |
+| Piper / engine renders (paired set) | reference measurements and WER tests | never training input; Piper comparison to be redone from graphed rows |
+| `zsei_data/voice/self_heard` (4 wavs) | Ozone hearing its own voice | not in any manifest; excluded from training |
+| Whisper | WER ruler | measurement only |
+| Baselines (`ozone-default`, LibriSpeech 40 speakers / 104 windows) | human, but a sampled window set | to be re-measured on every window, all corpora |
