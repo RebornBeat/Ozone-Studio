@@ -24,7 +24,7 @@ Operator doctrine (this session): work on the GRAPHED data, uncapped, nothing om
 | human alignment | all 2,703 attempted; 2,010 aligned (real Lexicon words only), 693 excluded (710 words, mostly names) = named gap; 0 skipped |
 | pauses in read speech | 10.6 % of word gaps ≥100 ms; length p10/p50/p90 110/290/610 ms; pause share ≈10.5 % |
 | fitted duration ratios (median ratio to the phone's own median) | phrase-final vowel **1.6** (n 1,300), phrase-final coda **1.5**, word-final vowel (not phrase-final) 0.8, unstressed vowel 0.9, stressed ≈1.0, before voiced/voiceless obstruent ≈1.0/1.1, cluster and word-initial consonant ≈1.0. Initial constants (stress 1.15/0.75, voicing 1.20/0.92) were wrong in size/direction; phrase-final guess 1.40/1.15 too small. 10 ms frames and the 30 ms floor quantise medians — use finer resolution/means next |
-| WER (Whisper base.en, 61 sentences, 918 words) | base 52.6 % · rules on 49.5 % · dur off 48.3 % · human baseline active 55.8 % (vary off 49.5, pause off 51.0, range off 52.9) · **fitted durations + baseline 53.6 %** · fitted + vary off: pending in this note |
+| WER (Whisper base.en, 61 sentences, 918 words) | base 52.6 % · rules on 49.5 % · dur off 48.3 % · human baseline active 55.8 % (vary off 49.5, pause off 51.0, range off 52.9) · **fitted durations + baseline 53.6 %** · **fitted + variation off 48.0 %** (best so far: the fitted durations alone are worth −1.5 points vs 49.5 %; −4.6 vs the 52.6 % base) |
 | reading | the gap to 10–20 % is the acoustic/prosodic model, not the duration ratios: per-phone inherent durations/spectra are still hand-set; sampled variation unfitted; 5.4 h of one corpus only |
 
 ## 4. Modalities and cross-modality
