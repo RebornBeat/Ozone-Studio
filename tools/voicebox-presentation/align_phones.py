@@ -40,7 +40,7 @@ def phone_row(x, sr, a, b, ph, meta):
     row = dict(meta, phone=ph.split("|")[0], stress=int(ph.split("|")[1]) if "|" in ph else None, ms=round((b - a) * 1000, 1))
     f0 = S.f0_track(seg, sr); v = f0[f0 > 0]; row["f0"] = round(float(np.median(v)), 1) if len(v) >= 3 else None
     if row["phone"] in VOWELS and len(seg) >= int(0.04 * sr):
-        fm = S.formants(seg[len(seg) // 4: 3 * len(seg) // 4] * np.hanning(max(8, len(seg) // 2)), sr)
+        mid = seg[len(seg) // 4: 3 * len(seg) // 4]; fm = S.formants(mid * np.hanning(len(mid)), sr) if len(mid) >= 16 else []
         if len(fm) >= 3: row["f1"], row["f2"], row["f3"] = [round(float(f), 0) for f in fm[:3]]
     row["rel_db"] = round(20 * np.log10(max(float(np.sqrt(np.mean(seg ** 2))), 1e-9)), 1)
     return row
