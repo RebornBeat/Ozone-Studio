@@ -86,6 +86,8 @@ pub enum AudioAction {
         max_windows: Option<usize>,
         #[serde(default)]
         speech: Option<bool>,
+        #[serde(default)]
+        bands: Option<Vec<String>>,
     },
 
     /// Perform speaker diarization
@@ -1036,7 +1038,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("UpdateGraph", AudioResult::Graph(graph))
         }
 
-        AudioAction::Describe { audio_data, window_s, max_windows, speech } => {
+        AudioAction::Describe { audio_data, window_s, max_windows, speech, bands } => {
             let pcm = load_pcm(&audio_data).await?;
             let n = pcm.frames();
             let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
@@ -1047,9 +1049,11 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let rows: Vec<Value> = (0..want).map(|i| {
                 let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
                 let end = (start + w).min(n);
-                let d = acoustics::describe(&mono[start..end], sr);
+                let blist: Vec<acoustics::Band> = match &bands { Some(v) if !v.is_empty() => v.iter().filter_map(|n| acoustics::Band::preset(n, sr)).collect(), _ => acoustics::Band::applicable(sr, (end - start) as f64 / sr as f64) };
+                let by_band: Vec<acoustics::Descriptors> = blist.iter().map(|b| acoustics::describe_band(&mono[start..end], sr, b)).collect();
+                let d = by_band.first().cloned().unwrap_or_else(|| acoustics::describe(&mono[start..end], sr));
                 let sp = if speech.unwrap_or(true) { Some(acoustics::speech_study(&acoustics::resample(&mono[start..end], sr, 16000), 16000)) } else { None };
-                serde_json::json!({"start_s": start as f64 / sr as f64, "descriptors": d, "speech": sp})
+                serde_json::json!({"start_s": start as f64 / sr as f64, "descriptors": d, "by_band": by_band, "call_level": acoustics::event_summary(&mono[start..end], sr), "speech": sp})
             }).collect();
             let mut meta = HashMap::new();
             meta.insert("spec".to_string(), Value::String(acoustics::ACOUSTICS_SPEC.to_string()));

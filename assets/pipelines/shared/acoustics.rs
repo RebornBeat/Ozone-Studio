@@ -7,7 +7,7 @@
 //!   describe(): general descriptors (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0 where periodic).
 //!   speech_study(): speech descriptors at 16 kHz — F0 track + octave-continuity correction, F1–F3 by LPC, tilt of voiced frames, pauses, syllable rate (parity with speech_study.py / corpus_baseline.py).
 
-pub const ACOUSTICS_SPEC: &str = "acoustics-2 (2026-11-24)";
+pub const ACOUSTICS_SPEC: &str = "acoustics-3 (2026-11-24)";
 
 /// Mono f32 samples + sample rate (+ what was decoded).
 pub struct Mono {
@@ -214,6 +214,49 @@ pub struct Descriptors {
     pub harmonic_ratio: Option<f64>,
     pub f0_median_hz: Option<f64>,
     pub f0_range_st: Option<f64>,
+    /// where the energy actually is (Welch spectrum of the window): strongest bin, and the frequencies below/above which 5 % of the energy lies — the sound's own measured band, needed for species whose calls are
+    /// outside the speech range (infrasonic whale calls, ultrasonic bat calls)
+    pub peak_hz: Option<f64>,
+    pub band_lo_hz: Option<f64>,
+    pub band_hi_hz: Option<f64>,
+    pub bandwidth_hz: Option<f64>,
+    /// the analysis band this row was measured with (so a row is reproducible and comparable only with rows of the same band)
+    pub band: Option<Band>,
+}
+
+/// The frequency range the pitch search and spectral-tilt fit look in. The human-speech numbers (F0 60–4000 Hz, tilt 100–8000 Hz) were baked into the first version and would have made infrasonic or
+/// ultrasonic sources invisible; a band is now an explicit, recorded parameter. Presets: `audible` (the original behaviour, kept for parity), `ultrasonic` (1 kHz–Nyquist), `infrasonic` (1–200 Hz),
+/// `full` (1 Hz–Nyquist). Everything is clamped to the file's Nyquist.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Band {
+    pub name: String,
+    pub f0_min_hz: f64,
+    pub f0_max_hz: f64,
+    pub tilt_lo_hz: f64,
+    pub tilt_hi_hz: f64,
+}
+
+impl Band {
+    pub fn preset(name: &str, sr: u32) -> Option<Band> {
+        let nyq = sr as f64 / 2.0 - 1.0;
+        let (f0a, f0b, ta, tb): (f64, f64, f64, f64) = match name {
+            "audible" => (60.0, 4000.0, 100.0, 8000.0),
+            "ultrasonic" => (1000.0, 50000.0, 1000.0, 120000.0),
+            "infrasonic" => (1.0, 100.0, 1.0, 200.0),
+            "full" => (1.0, 50000.0, 1.0, 200000.0),
+            _ => return None,
+        };
+        let b = Band { name: name.to_string(), f0_min_hz: f0a, f0_max_hz: f0b.min(nyq / 2.0), tilt_lo_hz: ta, tilt_hi_hz: tb.min(nyq) };
+        if b.f0_min_hz >= b.f0_max_hz || b.tilt_lo_hz >= b.tilt_hi_hz { None } else { Some(b) }
+    }
+    /// Bands that exist for this sample rate, widest-coverage first: audible always (when the rate allows), ultrasonic when Nyquist > 20 kHz, infrasonic when the window is long enough (≥ 2 s).
+    pub fn applicable(sr: u32, seconds: f64) -> Vec<Band> {
+        let mut v: Vec<Band> = vec![];
+        if let Some(b) = Band::preset("audible", sr) { v.push(b); }
+        if sr as f64 / 2.0 > 20000.0 { if let Some(b) = Band::preset("ultrasonic", sr) { v.push(b); } }
+        if seconds >= 2.0 { if let Some(b) = Band::preset("infrasonic", sr) { v.push(b); } }
+        v
+    }
 }
 
 fn percentile(v: &mut Vec<f64>, p: f64) -> f64 {
@@ -225,8 +268,13 @@ fn percentile(v: &mut Vec<f64>, p: f64) -> f64 {
 
 /// Measure one window of samples. Windows shorter than 0.1 s return only duration + level.
 pub fn describe(x: &[f32], sr: u32) -> Descriptors {
+    describe_band(x, sr, &Band::preset("audible", sr).unwrap_or(Band { name: "audible".into(), f0_min_hz: 60.0, f0_max_hz: (sr as f64 / 4.0).min(4000.0), tilt_lo_hz: 100.0, tilt_hi_hz: sr as f64 / 2.0 - 1.0 }))
+}
+
+/// `describe` with an explicit analysis band (see `Band`). Pitch frames are at least 4 periods of the lowest F0 searched, so a 15 Hz call is measurable.
+pub fn describe_band(x: &[f32], sr: u32, band: &Band) -> Descriptors {
     let n = x.len();
-    let mut d = Descriptors { duration_s: n as f64 / sr as f64, ..Default::default() };
+    let mut d = Descriptors { duration_s: n as f64 / sr as f64, band: Some(band.clone()), ..Default::default() };
     let ms = x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / n.max(1) as f64;
     d.level_dbfs = 20.0 * ms.sqrt().max(1e-9).log10();
     if n < (sr as usize) / 10 {
@@ -245,8 +293,17 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
     let tot: f64 = p.iter().sum();
     d.spectral_centroid_hz = Some(fq.iter().zip(&p).map(|(f, q)| f * q).sum::<f64>() / tot);
     d.spectral_flatness = Some((p.iter().map(|q| q.ln()).sum::<f64>() / p.len() as f64).exp() / (tot / p.len() as f64));
-    let hi = 8000f64.min(sr as f64 / 2.0 - 1.0);
-    let sel: Vec<usize> = (0..fq.len()).filter(|&k| fq[k] >= 100.0 && fq[k] <= hi).collect();
+    let sel: Vec<usize> = (0..fq.len()).filter(|&k| fq[k] >= band.tilt_lo_hz && fq[k] <= band.tilt_hi_hz.min(sr as f64 / 2.0 - 1.0)).collect();
+    {
+        let (mut c, mut got_lo, mut got_hi) = (0.0, false, false);
+        d.peak_hz = Some(fq[(1..p.len()).max_by(|&a, &b| p[a].partial_cmp(&p[b]).unwrap()).unwrap_or(0)]);
+        for (f, q) in fq.iter().zip(&p) {
+            c += q;
+            if !got_lo && c >= 0.05 * tot { d.band_lo_hz = Some(*f); got_lo = true; }
+            if !got_hi && c >= 0.95 * tot { d.band_hi_hz = Some(*f); got_hi = true; }
+        }
+        d.bandwidth_hz = Some((fq.iter().zip(&p).map(|(f, q)| (f - d.spectral_centroid_hz.unwrap_or(0.0)).powi(2) * q).sum::<f64>() / tot).sqrt());
+    }
     if sel.len() > 4 {
         let (xs, ys): (Vec<f64>, Vec<f64>) = (sel.iter().map(|&k| fq[k].log2()).collect(), sel.iter().map(|&k| 10.0 * p[k].log10()).collect());
         let (mx, my) = (xs.iter().sum::<f64>() / xs.len() as f64, ys.iter().sum::<f64>() / ys.len() as f64);
@@ -255,8 +312,9 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
             d.spectral_tilt_db_oct = Some(sxy / sxx);
         }
     }
-    // frames 40 ms / hop 10 ms
-    let (size, hop) = ((0.040 * sr as f64) as usize, (0.010 * sr as f64) as usize);
+    // frames: 40 ms (hop 10 ms), or 4 periods of the lowest F0 searched when that is longer (infrasound)
+    let size = ((0.040f64).max(4.0 / band.f0_min_hz) * sr as f64) as usize;
+    let hop = (size / 4).max(1);
     if n < size + hop {
         return d;
     }
@@ -268,7 +326,12 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
         let thr = percentile(&mut ad, 90.0);
         d.onset_rate_per_s = Some(diff.iter().filter(|v| **v > thr && **v > 0.0).count() as f64 / d.duration_s);
     }
-    let (lo, hi_lag) = (((sr / 4000) as usize).max(2), (sr / 60) as usize);
+    let (lo, hi_lag) = (((sr as f64 / band.f0_max_hz) as usize).max(2), (sr as f64 / band.f0_min_hz) as usize);
+    // a pitch is only claimed for a window whose energy is mostly INSIDE the band: a 40 kHz tone has autocorrelation peaks at every multiple of its period, which an audible-band search would report as a spurious ~4 kHz F0
+    let in_band: f64 = fq.iter().zip(&p).filter(|(f, _)| **f <= band.tilt_hi_hz).map(|(_, q)| *q).sum::<f64>() / tot;
+    if in_band < 0.5 {
+        return d;
+    }
     let stride = (frames.len() / 120).max(1);
     let (mut f0s, mut hs): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
     for f in frames.iter().step_by(stride) {
@@ -279,7 +342,8 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
             continue;
         }
         let ac: Vec<f64> = (0..=hi_lag).map(|l| g[..size - l].iter().zip(&g[l..]).map(|(a, b)| a * b).sum::<f64>() / (e0 + 1e-12)).collect();
-        let Some(neg) = (lo..=hi_lag).find(|&l| ac[l] < 0.0) else { continue };
+        let Some(neg) = (1..=hi_lag).find(|&l| ac[l] < 0.0) else { continue }; // first zero crossing counted from lag 1 (acoustics-3): from `lo` it skipped the first peak for periods near the band's top edge
+        let neg = neg.max(lo); // candidates only inside the band (the zero-crossing guard above must not let a lag below the band's top frequency win)
         if hi_lag + 1 - neg < 3 {
             continue;
         }
@@ -292,7 +356,12 @@ pub fn describe(x: &[f32], sr: u32) -> Descriptors {
         }
         hs.push(best);
         if best > 0.5 {
-            f0s.push(sr as f64 / k as f64);
+            // sub-harmonic guard (acoustics-3): at few samples per period an exact integer multiple of the period can out-score the true period — take the SMALLEST local peak within 10 % of the best
+            for l in (neg + 1)..hi_lag {
+                if ac[l] >= 0.9 * best && ac[l] >= ac[l - 1] && ac[l] >= ac[l + 1] { k = l; break; }
+            }
+            let frac = if k > 0 && k < hi_lag { let (y0, y1, y2) = (ac[k - 1], ac[k], ac[k + 1]); let den = y0 - 2.0 * y1 + y2; if den != 0.0 { (0.5 * (y0 - y2) / den).clamp(-0.5, 0.5) } else { 0.0 } } else { 0.0 };
+            f0s.push(sr as f64 / (k as f64 + frac));
         }
     }
     if !hs.is_empty() {
@@ -387,7 +456,13 @@ pub struct Event {
 /// Energy-threshold event detection on 10 ms frames. The noise floor is the 10th percentile of the frame levels (NOT the file's mean power, which a loud event itself inflates); an event is a run
 /// above floor + `threshold_db`, kept when its length is within [min_ms, max_ms]. Every event carries its MEASURED rms/peak dB and spectrum (band edges, peak frequency).
 pub fn detect_events(x: &[f32], sr: u32, threshold_db: f64, min_ms: f64, max_ms: f64) -> Vec<Event> {
-    let fl = ((sr as f64 * 0.01) as usize).max(1);
+    detect_events_frame(x, sr, threshold_db, min_ms, max_ms, 10.0)
+}
+
+/// `detect_events` with an explicit frame length: the 10 ms default cannot see a 1–3 ms bat/dolphin pulse, so callers with ultrasonic material use 1 ms (the temporal resolution is the frame).
+pub fn detect_events_frame(x: &[f32], sr: u32, threshold_db: f64, min_ms: f64, max_ms: f64, frame_ms: f64) -> Vec<Event> {
+    let fl = ((sr as f64 * frame_ms / 1000.0) as usize).max(1);
+    let fs = fl as f64 / sr as f64;
     let db: Vec<f64> = x.chunks(fl).map(|c| 10.0 * (c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / c.len() as f64).max(1e-12).log10()).collect();
     if db.is_empty() { return vec![]; }
     let floor = pct(&db, 10.0);
@@ -399,17 +474,48 @@ pub fn detect_events(x: &[f32], sr: u32, threshold_db: f64, min_ms: f64, max_ms:
             (true, None) => start = Some(i),
             (false, Some(s)) => {
                 start = None;
-                let ms = (i - s) as f64 * 10.0;
+                let ms = (i - s) as f64 * fs * 1000.0;
                 if ms >= min_ms && ms <= max_ms {
                     let seg = &x[(s * fl).min(x.len())..(i * fl).min(x.len())];
                     let rms = 10.0 * (seg.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / seg.len().max(1) as f64).max(1e-12).log10();
-                    out.push(Event { start_s: s as f64 * 0.01, end_s: i as f64 * 0.01, peak_db: db[s..i].iter().cloned().fold(f64::MIN, f64::max), rms_db: rms, spectrum: spectral_summary(seg, sr) });
+                    out.push(Event { start_s: s as f64 * fs, end_s: i as f64 * fs, peak_db: db[s..i].iter().cloned().fold(f64::MIN, f64::max), rms_db: rms, spectrum: spectral_summary(seg, sr) });
                 }
             }
             _ => {}
         }
     }
     out
+}
+
+/// Call-level summary of a window (taxonomy `call_level` descriptors): what a whole-window descriptor smears. Frame 1 ms when the file's Nyquist is above 48 kHz (ultrasonic pulses), else 10 ms.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct EventSummary {
+    pub frame_ms: f64,
+    pub count: usize,
+    pub rate_per_s: Option<f64>,
+    pub duration_ms_median: Option<f64>,
+    pub interval_s_median: Option<f64>,
+    pub band_lo_hz_median: Option<f64>,
+    pub band_hi_hz_median: Option<f64>,
+    pub peak_hz_median: Option<f64>,
+    pub rms_db_median: Option<f64>,
+}
+
+pub fn event_summary(x: &[f32], sr: u32) -> EventSummary {
+    let frame_ms = if sr > 96000 { 1.0 } else { 10.0 };
+    let ev = detect_events_frame(x, sr, 12.0, frame_ms, 10000.0, frame_ms);
+    let mut o = EventSummary { frame_ms, count: ev.len(), ..Default::default() };
+    if ev.is_empty() { return o; }
+    let dur = x.len() as f64 / sr as f64;
+    o.rate_per_s = Some(ev.len() as f64 / dur);
+    o.duration_ms_median = Some(pct(&ev.iter().map(|e| (e.end_s - e.start_s) * 1000.0).collect::<Vec<_>>(), 50.0));
+    if ev.len() >= 2 { o.interval_s_median = Some(pct(&ev.windows(2).map(|w| w[1].start_s - w[0].end_s).collect::<Vec<_>>(), 50.0)); }
+    let med = |f: &dyn Fn(&SpectralSummary) -> f64| -> Option<f64> { let v: Vec<f64> = ev.iter().filter_map(|e| e.spectrum.as_ref().map(|s| f(s))).collect(); if v.is_empty() { None } else { Some(pct(&v, 50.0)) } };
+    o.band_lo_hz_median = med(&|s| s.band_lo_hz);
+    o.band_hi_hz_median = med(&|s| s.band_hi_hz);
+    o.peak_hz_median = med(&|s| s.peak_hz);
+    o.rms_db_median = Some(pct(&ev.iter().map(|e| e.rms_db).collect::<Vec<_>>(), 50.0));
+    o
 }
 
 // ───────────────────────── speech study (port of tools/ears-mcp/speech_study.py + corpus_baseline.continuity) ─────────────────────────
@@ -665,6 +771,40 @@ mod tests {
         let sp = ev[0].spectrum.as_ref().unwrap();
         assert!((sp.peak_hz - 3000.0).abs() < 20.0, "{}", sp.peak_hz);
         assert!(ev[0].rms_db > -12.0 && ev[0].rms_db < -8.0, "{}", ev[0].rms_db);
+    }
+    #[test]
+    fn infrasonic_call_is_measurable_with_the_infrasonic_band() {
+        // a 15 Hz tone (baleen-whale range) recorded at 1 kHz: the audible band (F0 >= 60 Hz) cannot see it, the infrasonic band can
+        let x = sine(15.0, 1000, 20.0);
+        let d = describe_band(&x, 1000, &Band::preset("infrasonic", 1000).unwrap());
+        assert!((d.f0_median_hz.unwrap() - 15.0).abs() < 1.0, "{:?}", d.f0_median_hz);
+        assert!((d.peak_hz.unwrap() - 15.0).abs() < 1.0, "{:?}", d.peak_hz);
+        assert!(describe(&x, 1000).f0_median_hz.is_none());
+    }
+    #[test]
+    fn ultrasonic_call_is_measurable_with_the_ultrasonic_band() {
+        // a 40 kHz tone (bat range) at 250 kHz sampling
+        let x = sine(40000.0, 250000, 1.0);
+        let d = describe_band(&x, 250000, &Band::preset("ultrasonic", 250000).unwrap());
+        assert!((d.peak_hz.unwrap() - 40000.0).abs() < 200.0, "{:?}", d.peak_hz);
+        assert!((d.f0_median_hz.unwrap() - 40000.0).abs() < 1500.0, "{:?}", d.f0_median_hz);
+        assert!(d.band_lo_hz.unwrap() > 30000.0 && d.band_hi_hz.unwrap() < 50000.0);
+    }
+    #[test]
+    fn bands_follow_the_sample_rate() {
+        assert_eq!(Band::applicable(16000, 1.0).len(), 1);
+        assert!(Band::applicable(250000, 5.0).iter().any(|b| b.name == "ultrasonic") && Band::applicable(250000, 5.0).iter().any(|b| b.name == "infrasonic"));
+    }
+    #[test]
+    fn event_summary_counts_pulses_and_their_band() {
+        // five 2 ms, 40 kHz pulses at 250 kHz sampling, 100 ms apart: invisible to a 10 ms frame, found with the 1 ms frame
+        let mut x = vec![0.0001f32; 250000];
+        for k in 0..5 { let t = sine(40000.0, 250000, 0.002); for (i, v) in t.iter().enumerate() { x[25000 + k * 25000 + i] += *v; } }
+        let s = event_summary(&x, 250000);
+        assert_eq!(s.count, 5, "{s:?}");
+        assert!((s.interval_s_median.unwrap() - 0.098).abs() < 0.01, "{:?}", s.interval_s_median);
+        assert!((s.peak_hz_median.unwrap() - 40000.0).abs() < 1500.0, "{:?}", s.peak_hz_median);
+        assert!(s.duration_ms_median.unwrap() >= 1.0 && s.duration_ms_median.unwrap() <= 4.0);
     }
     #[test]
     fn short_window_gives_only_level() {

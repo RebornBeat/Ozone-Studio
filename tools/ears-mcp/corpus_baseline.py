@@ -41,7 +41,34 @@ def window_row(x, sr, meta):
         if k in fm: row[k.lower() + "_hz"] = fm[k]["median"]
     return row
 
-def measure(manifest, out, win_s=12.0, max_windows=3, nonspeech=False):
+def engine_rows(binp, m, win_s, max_windows, nonspeech):
+    """Rows for one manifest entry measured by the NATIVE engine (audio pipeline 103 `Describe`, shared/acoustics.rs): any format the engine decodes, the same descriptor names as window_row /
+    sound_window_row, plus the measurement spec and the codec so a baseline built by an older definition or through a lossy path is recognisable (reproducibility)."""
+    import subprocess
+    inp = {"action": {"type": "Describe", "audio_data": {"FilePath": m["path"]}, "window_s": win_s, "max_windows": max_windows, "speech": not nonspeech}}
+    r = subprocess.run([binp, "--input", json.dumps(inp)], capture_output=True, text=True, timeout=600)
+    try: j = json.loads(r.stdout); meta = j["result"]["metadata"]; wins = meta["windows"]
+    except Exception: return [dict(m, error=(r.stdout or r.stderr)[-160:] or "engine returned nothing")]
+    out = []
+    for k, w in enumerate(wins):
+        d = w["descriptors"]
+        if d["duration_s"] < 3.0 or d["level_dbfs"] < -60: continue
+        row = dict(m, window=k, engine="audio-103/Describe", spec=meta["spec"], codec=meta["codec"], source_rate_hz=meta["sample_rate_hz"])
+        if nonspeech:
+            row.update({k2: v for k2, v in d.items() if v is not None})
+        else:
+            sp = w["speech"]; row.update({"seconds": round(sp["seconds"], 2), "level_dbfs": round(sp["level_dbfs"], 2), "voiced_fraction": round(sp["voiced_fraction"], 3), "f0_raw_range_st": sp["f0_raw_range_st"], "f0_raw_median_hz": sp["f0_raw_median_hz"],
+                "octave_fixed_share": round(sp["octave_fixed_share"], 4), "octave_dropped_share": round(sp["octave_dropped_share"], 4), "f0_median_hz": sp["f0_median_hz"], "f0_range_st": sp["f0_range_st"], "tilt_db_oct": sp["tilt_db_oct"],
+                "syll_per_s": sp["syll_per_s"], "pause_share": sp["pause_share"], "f1_hz": sp["f1_hz"], "f2_hz": sp["f2_hz"], "f3_hz": sp["f3_hz"]})
+        out.append(row)
+    return out
+
+def measure(manifest, out, win_s=12.0, max_windows=3, nonspeech=False, engine=None):
+    if engine:
+        with open(out, "a") as fo:
+            for line in open(manifest):
+                for row in engine_rows(engine, json.loads(line), win_s, max_windows, nonspeech): fo.write(json.dumps(row) + "\n"); fo.flush()
+        return
     sr = S.SR
     with open(out, "a") as fo:
         for line in open(manifest):
@@ -150,6 +177,6 @@ def sound_window_row(x, sr, meta):
 
 if __name__ == "__main__":
     a = sys.argv
-    if len(a) >= 4 and a[1] == "measure": measure(a[2], a[3], nonspeech="--nonspeech" in a)
+    if len(a) >= 4 and a[1] == "measure": measure(a[2], a[3], nonspeech="--nonspeech" in a, engine=(a[a.index("--engine") + 1] if "--engine" in a else None))
     elif len(a) >= 4 and a[1] == "aggregate": print(json.dumps(aggregate(a[2], a[3], a[4] if len(a) > 4 else None)["overall"]))
     else: print(__doc__)

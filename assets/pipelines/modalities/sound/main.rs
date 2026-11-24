@@ -52,7 +52,7 @@ pub enum SoundReconstructionAction {
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// MEASURE a WAV recording (written 2026-11-24): native, real descriptors per window (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0) — the same record fields the baseline/taxonomy
     /// uses, spec-versioned. No species/class claim is made here (that needs a trained detector or a confirmed label); each window gets only a MEASURED descriptor domain hint. `max_windows` evenly spread.
-    Describe { file_path: String, #[serde(default)] window_s: Option<f32>, #[serde(default)] max_windows: Option<usize>, #[serde(default)] speech: Option<bool> },
+    Describe { file_path: String, #[serde(default)] window_s: Option<f32>, #[serde(default)] max_windows: Option<usize>, #[serde(default)] speech: Option<bool>, #[serde(default)] bands: Option<Vec<String>> },
     /// Full analysis of an audio recording for bioacoustic content
     Analyze {
         data: SoundDataSource,
@@ -1953,7 +1953,7 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                 Err(e) => Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
-        SoundReconstructionAction::Describe { file_path, window_s, max_windows, speech } => {
+        SoundReconstructionAction::Describe { file_path, window_s, max_windows, speech, bands } => {
             let bytes = match std::fs::read(&file_path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() }) };
             let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * m.sr as f32) as usize).max(1);
@@ -1962,7 +1962,10 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
             let rows: Vec<serde_json::Value> = (0..want).map(|i| {
                 let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
                 let end = (start + w).min(m.x.len());
-                let d = acoustics::describe(&m.x[start..end], m.sr);
+                // analysis bands: default = every band that exists for this rate/length (audible; + ultrasonic above 40 kHz sampling; + infrasonic for windows ≥ 2 s); explicit names allowed
+                let blist: Vec<acoustics::Band> = match &bands { Some(v) if !v.is_empty() => v.iter().filter_map(|n| acoustics::Band::preset(n, m.sr)).collect(), _ => acoustics::Band::applicable(m.sr, (end - start) as f64 / m.sr as f64) };
+                let by_band: Vec<acoustics::Descriptors> = blist.iter().map(|b| acoustics::describe_band(&m.x[start..end], m.sr, b)).collect();
+                let d = by_band.first().cloned().unwrap_or_else(|| acoustics::describe(&m.x[start..end], m.sr));
                 // descriptor domain HINT from measured values only (the taxonomy's three descriptor sets): periodic + wide F0 movement = speech-like; periodic otherwise = tonal; flat/aperiodic = noise-like
                 let domain = match (d.f0_median_hz, d.harmonic_ratio, d.spectral_flatness) {
                     (Some(_), _, _) if d.onset_rate_per_s.map_or(false, |o| o >= 2.0) => "speech_like",
@@ -1971,7 +1974,7 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                     _ => "undetermined",
                 };
                 let sp = if speech.unwrap_or(false) { Some(acoustics::speech_study(&acoustics::resample(&m.x[start..end], m.sr, 16000), 16000)) } else { None };
-                serde_json::json!({"start_s": start as f64 / m.sr as f64, "descriptors": d, "descriptor_domain_hint": domain, "speech": sp})
+                serde_json::json!({"start_s": start as f64 / m.sr as f64, "descriptors": d, "by_band": by_band, "call_level": acoustics::event_summary(&m.x[start..end], m.sr), "descriptor_domain_hint": domain, "speech": sp})
             }).collect();
             Ok(SoundReconstructionOutput { success: true, query_result: Some(serde_json::json!({"spec": acoustics::ACOUSTICS_SPEC, "file": file_path, "sample_rate_hz": m.sr, "channels_mixed_to_mono": m.channels, "codec": m.codec, "decode_errors": m.decode_errors, "duration_s": m.x.len() as f64 / m.sr as f64, "windows": rows, "note": "absent fields were not measurable on that window; no class/species is claimed"})), ..Default::default() })
         }
@@ -1988,7 +1991,8 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
             let bytes = match std::fs::read(&path) { Ok(b) => b, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
             let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let sr = (m.sr as f64 * tef).round() as u32;
-            let events: Vec<SoundEvent> = acoustics::detect_events(&m.x, m.sr, 12.0, 20.0, 10000.0).into_iter().map(|mut e| {
+            let fm = if m.sr > 96000 { 1.0 } else { 10.0 }; // ultrasonic pulses are 1–3 ms: a 10 ms frame cannot see them
+            let events: Vec<SoundEvent> = acoustics::detect_events_frame(&m.x, m.sr, 12.0, if fm < 5.0 { fm } else { 20.0 }, 10000.0, fm).into_iter().map(|mut e| {
                 // a time-expanded recording plays tef× slower than it was made: true times/frequencies are time ÷ tef and freq × tef
                 if tef > 1.0 { if let Some(s) = e.spectrum.as_mut() { s.band_lo_hz *= tef; s.band_hi_hz *= tef; s.peak_hz *= tef; s.centroid_hz *= tef; } e.start_s /= tef; e.end_s /= tef; }
                 PipelineExecutor::event_from_measured(e)
