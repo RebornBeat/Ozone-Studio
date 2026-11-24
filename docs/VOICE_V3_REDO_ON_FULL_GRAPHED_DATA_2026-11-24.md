@@ -39,3 +39,9 @@ Operator direction (verbatim intent): v2 page content (nine languages / nine hum
 | `zsei_data/voice/self_heard` (4 wavs) | Ozone hearing its own voice | not in any manifest; excluded from training |
 | Whisper | WER ruler | measurement only |
 | Baselines (`ozone-default`, LibriSpeech 40 speakers / 104 windows) | human, but a sampled window set | to be re-measured on every window, all corpora |
+
+## Human alignment with inter-word silence (2,010 utterances, 40 speakers, real Lexicon words only) — measured 2026-11-24
+- Likelihood non-decreasing over 8 EM iterations; 0 skipped; stats in `~/ozone-data/voicebox/align/human_sp/stats.json`.
+- **Pauses (usable):** 33,796 word gaps; 10.6 % are ≥100 ms real pauses (81 % of gaps are <60 ms); pause length p10/p50/p90 = 110 / 280 / 590 ms; pause share ≈10.5 % of aligned time — consistent with the earlier engine-measured read-speech pause share (~10–13 %).
+- **Phone durations (NOT yet usable):** many phones sit on the 10 ms one-frame floor (p10 = 10 ms for AH, AE, T, N, DH, ER; AH median 40 ms): the flat-start aligner lets short-duration phones collapse. Defect to fix before fitting durations: give each phone a minimum duration (≥3 frames / ~30 ms for vowels per the phone's measured floor) and/or use per-phone self-loop from the learned mean, then re-run the self-test gate and this analysis. Fitting the V1 constants waits on this.
+- Next: fix minimum-duration in `shared/align.rs`; re-run self-test (gate) and human alignment; write results back through the speech_corpus extractor (graph-mcp needs registering/starting in the running host); then fit duration/pause/range/variation per language from graph rows.
