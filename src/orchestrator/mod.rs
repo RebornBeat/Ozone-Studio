@@ -5169,6 +5169,12 @@ impl PromptOrchestrator {
         out
     }
 
+    /// PUBLIC strength-N yes/no judgment for callers outside the walk (the `/judge/yes_no` route used by corpus tools; written 2026-11-24): the same consecutive-vote chain every
+    /// confirmation uses, no confidence, returns (verdict, tokens).
+    pub async fn judge_yes_no(&self, prompt: String, n: u32) -> (bool, u64) {
+        self.confirm_yes_no_tokens(prompt, n).await
+    }
+
     /// The vote itself, state-free: returns (verdict, tokens used) so callers can account tokens on their own `state`.
     async fn confirm_yes_no_tokens(&self, prompt: String, n: u32) -> (bool, u64) {
         use std::sync::atomic::{AtomicU64, Ordering};

@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { guardOk } from "../shared/guard.mjs";
+import { guardOk, internalTokenValue } from "../shared/guard.mjs";
 import { recordGraph } from "../shared/graph_record.mjs";
 import { recordStudy } from "../shared/study_record.mjs";
 import { crosslink } from "./crosslink.mjs";
@@ -36,7 +36,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -53,6 +53,15 @@ async function handle(tool, input) {
     const out = JSON.parse(line); let rec = null;
     if (input.record !== false) rec = await recordStudy({ modality: a.modality, kind: tool, subject: path.basename(abs), summary: a.say(out), metrics: out });
     return { success: true, output: out, recorded_container_id: rec?.id ?? null };
+  }
+  if (tool === "judge_yes_no") {
+    // YES/NO judgment through the host's strength-N vote chain (POST /judge/yes_no, internal token held by this tool server, never by a script). Sites: corpus_category_relevance, sound_class_assignment,
+    // corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation. No confidence is produced or stored.
+    const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+    const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+    const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: input.site, question: input.question, context: input.context ?? "", n: input.n }), signal: AbortSignal.timeout(600000) });
+    const j = await res.json().catch(() => ({}));
+    return j.success ? { success: true, output: j } : { success: false, error: j.error ?? `host answered ${res.status}` };
   }
   if (tool === "graph_crosslink") return { success: true, output: await crosslink(input) };
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
