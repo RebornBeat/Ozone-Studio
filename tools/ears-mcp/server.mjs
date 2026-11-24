@@ -38,7 +38,7 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates", "voice_render"];
 const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
@@ -206,6 +206,29 @@ async function handle(tool, input) {
       let ok = 0, failed = 0;
       for (const r of rows) { const res = await postHost("/lexicon/learn", { language: r.language, word: r.word, phones: r.phones, notation: r.notation ?? "arpabet", source: "heard" }); if (res.ok && res.body?.success !== false) ok++; else failed++; }
       return { success: failed === 0, output: { ...out, applied: ok, failed } };
+    }
+    case "voice_render": {
+      // Render text with the Voice Box THROUGH OZONE (written 2026-11-24): the voice binary is started with the host's internal token like the host does, so the Lexicon is used (a bare CLI call has
+      // none and silently fell back to letter-to-sound — found 2026-11-24, it confounded the voice diagnosis). BATCH: items [{text, out}], `profile_params`, `voice` (default avb), `language`.
+      // Output files must be under ~/ozone-data. FAILS LOUDLY if any item reports an error/fallback (Lexicon unavailable, neural-fallback) — an evaluation must never be fed a silently degraded render.
+      const bin = process.env.OZONE_VOICE_BIN ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "voice");
+      if (!fs.existsSync(bin)) return { success: false, error: `voice binary missing (${bin})` };
+      const root = path.join(os.homedir(), "ozone-data") + path.sep;
+      const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+      const items = Array.isArray(input.items) ? input.items : [];
+      if (!items.length) throw new Error("`items` must be a non-empty array of {text, out}");
+      const res = [];
+      for (const it of items) {
+        const out = path.resolve(String(it.out ?? "")); if (!out.startsWith(root)) throw new Error("`out` must be under ~/ozone-data");
+        const action = { action: "Speak", text: String(it.text ?? ""), voice: input.voice ?? "avb", speed: 1.0, play_locally: false, profile_params: input.profile_params ?? undefined, language: input.language ?? undefined };
+        const r = await new Promise((resolve) => execFile(bin, ["--input", JSON.stringify(action)], { timeout: 300000, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env: { ...process.env, OZONE_INTERNAL_TOKEN: tok, OZONE_HOST: HOST } }, (e, so) => resolve({ e, so })));
+        let j = null; try { j = JSON.parse(String(r.so ?? "").trim().split("\n").pop()); } catch { /* unreadable */ }
+        if (!j || !j.audio_base64) { res.push({ out, ok: false, error: "no audio returned" }); continue; }
+        fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, Buffer.from(j.audio_base64, "base64"));
+        res.push({ out, ok: !j.error, error: j.error ?? null, engine: j.engine ?? null });
+      }
+      const bad = res.filter((x) => !x.ok);
+      return bad.length ? { success: false, error: `${bad.length} of ${res.length} renders used a fallback or failed: ${bad[0].error}`, output: { results: res } } : { success: true, output: { results: res } };
     }
     case "music_study": {
       // what music-theory / mixing guides teach a person to listen for, measured from the samples (tools/ears-mcp/music_study.py — sources and what is NOT computed are in its header)

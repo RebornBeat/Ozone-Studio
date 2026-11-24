@@ -272,14 +272,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
             // The host's NATIVE Lexicon supplies pronunciations + word classes (graphed text-modality data; the front-end embeds no dictionary). An unreachable
             // Lexicon or an uninstalled language is reported in `error`; the formant engine then uses its letter-to-sound fallback and says so.
             let lang = language.clone().or_else(|| voice_env("OZONE_VOICE_LANGUAGE")).unwrap_or_else(|| "en".to_string());
-            // OFFLINE LEXICON (found 2026-11-24: every CLI render in the diagnosis/ablation/paired set silently used the LETTER-TO-SOUND FALLBACK because a bare CLI call has no host token): when
-            // `OZONE_VOICE_LEXICON_DIR` names a Lexicon shard directory (entries.tsv + classes.tsv, as written by src/lexicon.rs) the dictionary is read from it directly — deterministic, no host, no token.
-            let lex_words = frontend::normalized_words(&text);
-            let lexicon_result = match voice_env("OZONE_VOICE_LEXICON_DIR") {
-                Some(dir) => load_lexicon_dir(&dir, &lex_words),
-                None => fetch_lexicon(&lang, &lex_words).await,
-            };
-            let (dict, dict_note) = match lexicon_result {
+            let (dict, dict_note) = match fetch_lexicon(&lang, &frontend::normalized_words(&text)).await {
                 Ok(d) => (d, None),
                 Err(e) => (frontend::Dict::new(), Some(format!("Lexicon unavailable ({e}) — letter-to-sound fallback used"))),
             };
@@ -985,24 +978,6 @@ async fn fetch_lexicon(language: &str, words: &[String]) -> Result<frontend::Dic
             if let Some(ph) = r.get("phones").and_then(|p| p.as_str()) {
                 d.insert(w.clone(), frontend::DictEntry { phones: ph.to_string(), function: r.get("class").and_then(|c| c.as_str()) == Some("function") });
             }
-        }
-    }
-    Ok(d)
-}
-
-/// Read a Lexicon shard directory (`entries.tsv`: word<TAB>phones<TAB>notation<TAB>source; optional `classes.tsv`: word<TAB>class) for the given words (offline mode, see `OZONE_VOICE_LEXICON_DIR`).
-fn load_lexicon_dir(dir: &str, words: &[String]) -> Result<frontend::Dict, String> {
-    let entries = std::fs::read_to_string(std::path::Path::new(dir).join("entries.tsv")).map_err(|e| format!("cannot read {dir}/entries.tsv: {e}"))?;
-    let want: std::collections::HashSet<&str> = words.iter().map(|w| w.as_str()).collect();
-    let classes: std::collections::HashMap<String, String> = std::fs::read_to_string(std::path::Path::new(dir).join("classes.tsv"))
-        .map(|t| t.lines().filter_map(|l| l.split_once('\t').map(|(w, c)| (w.to_string(), c.trim().to_string()))).collect())
-        .unwrap_or_default();
-    let mut d = frontend::Dict::new();
-    for line in entries.lines() {
-        let mut it = line.split('\t');
-        let (Some(w), Some(ph)) = (it.next(), it.next()) else { continue };
-        if want.contains(w) && !d.contains_key(w) {
-            d.insert(w.to_string(), frontend::DictEntry { phones: ph.to_string(), function: classes.get(w).map(|c| c == "function").unwrap_or(false) });
         }
     }
     Ok(d)

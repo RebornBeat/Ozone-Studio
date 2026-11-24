@@ -40,6 +40,7 @@ pub enum Command {
     },
     /// Operator vault commands (init | set | list | reveal | delete | audit) — act on the vault files directly, secrets typed at the terminal.
     Vault { args: Vec<String> },
+    Lexicon { args: Vec<String> },
     Help,
 }
 
@@ -111,6 +112,7 @@ pub fn parse(args: &[String]) -> Command {
             Command::Doctor { config_path }
         }
         "vault" => Command::Vault { args: args[1..].to_vec() },
+        "lexicon" => Command::Lexicon { args: args[1..].to_vec() },
         "mcp" if args.len() >= 2 => {
             let mut base =
                 std::env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".into());
@@ -243,6 +245,10 @@ pub async fn run(cmd: Command) -> Result<bool, String> {
         }
         Command::Vault { args } => {
             vault_cli(&args)?;
+            Ok(true)
+        }
+        Command::Lexicon { args } => {
+            lexicon_cli(&args)?;
             Ok(true)
         }
         Command::Help => {
@@ -467,6 +473,56 @@ fn read_secret_tty(prompt: &str) -> Result<String, String> {
     writeln!(tty).ok();
     r.map_err(|e| e.to_string())?;
     Ok(line.trim_end_matches(['\n', '\r']).to_string())
+}
+
+/// `ozone-studio lexicon …` — the NATIVE Lexicon's import commands (written 2026-11-24; works on the shard files under `<data-dir>/lexicon`, no host needed; the host reads the same shards and materialises
+/// Lexeme containers in the graph on hit). Subcommands: `languages`; `import-cmudict <lang> <file> <source>`; `import-wikipron <lang> <tsv> <source>`; `classes <lang> <file> <class>`;
+/// `profile-set <lang> <json-file>`; `profile-get <lang>`. Options: `--data-dir DIR`.
+fn lexicon_cli(args: &[String]) -> Result<(), String> {
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--data-dir" {
+            if let Some(v) = args.get(i + 1) {
+                std::env::set_var("OZONE_ZSEI_DATA_DIR", v);
+            }
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let arg = |n: usize, what: &str| rest.get(n).cloned().ok_or_else(|| format!("missing {what}"));
+    match rest.first().map(String::as_str) {
+        Some("languages") => {
+            for l in ozone_studio::lexicon::languages() {
+                println!("{l}");
+            }
+        }
+        Some("import-cmudict") => {
+            let n = ozone_studio::lexicon::import_cmudict(&arg(1, "<lang>")?, std::path::Path::new(&arg(2, "<file>")?), &arg(3, "<source>")?)?;
+            println!("imported {n} entries");
+        }
+        Some("import-wikipron") => {
+            let (n, skipped) = ozone_studio::lexicon::import_wikipron(&arg(1, "<lang>")?, std::path::Path::new(&arg(2, "<tsv>")?), &arg(3, "<source>")?)?;
+            println!("imported {n} entries ({skipped} lines skipped)");
+        }
+        Some("classes") => {
+            let n = ozone_studio::lexicon::import_classes(&arg(1, "<lang>")?, std::path::Path::new(&arg(2, "<file>")?), &arg(3, "<class>")?)?;
+            println!("imported {n} words into class");
+        }
+        Some("profile-set") => {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(arg(2, "<json-file>")?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            ozone_studio::lexicon::set_language_profile(&arg(1, "<lang>")?, &v)?;
+            println!("profile written");
+        }
+        Some("profile-get") => match ozone_studio::lexicon::language_profile(&arg(1, "<lang>")?) {
+            Some(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+            None => println!("no profile for that language"),
+        },
+        _ => println!("usage: ozone-studio lexicon <languages | import-cmudict <lang> <file> <source> | import-wikipron <lang> <tsv> <source> | classes <lang> <file> <class> | profile-set <lang> <json> | profile-get <lang>> [--data-dir DIR]"),
+    }
+    Ok(())
 }
 
 fn vault_cli(args: &[String]) -> Result<(), String> {
