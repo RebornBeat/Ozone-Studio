@@ -521,11 +521,11 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         // phrase-final lengthening: the last vowel and its coda (V1 rule R_PHRASE_FINAL_*; the earlier flat ×1.45 when `dur` is off)
         if let Some(k) = (first..segs.len()).rev().find(|&k| segs[k].u.amp >= 1.0 && !segs[k].pause) {
             if abl("dur") {
-                if let Some((inh, mf, pc)) = durs[k] { segs[k].u.ms = duration::apply(inh, mf, pc * duration::R_PHRASE_FINAL_VOWEL); }
-                else { segs[k].u.ms *= duration::R_PHRASE_FINAL_VOWEL; }
+                if let Some((inh, mf, pc)) = durs[k] { segs[k].u.ms = duration::apply(inh, mf, pc * duration::phrase_final_vowel()); }
+                else { segs[k].u.ms *= duration::phrase_final_vowel(); }
                 for j in (k + 1)..segs.len() {
                     if segs[j].pause { continue; }
-                    if let Some((inh, mf, pc)) = durs[j] { segs[j].u.ms = duration::apply(inh, mf, pc * duration::R_PHRASE_FINAL_CODA); }
+                    if let Some((inh, mf, pc)) = durs[j] { segs[j].u.ms = duration::apply(inh, mf, pc * duration::phrase_final_coda()); }
                 }
             } else {
                 segs[k].u.ms *= 1.45;
