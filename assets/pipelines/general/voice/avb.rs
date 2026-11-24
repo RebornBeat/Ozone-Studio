@@ -276,8 +276,23 @@ pub fn parse_tables(v: &serde_json::Value) -> std::collections::HashMap<String, 
 fn tables() -> &'static std::collections::HashMap<String, PhoneEntry> {
     static T: std::sync::OnceLock<std::collections::HashMap<String, PhoneEntry>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        std::env::var("OZONE_AVB_TABLES").ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_tables(&v)).unwrap_or_default()
+        tables_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_tables(&v)).unwrap_or_default()
     })
+}
+/// W3 (EDITED 2026-11-24, uncompiled/untested): where the fitted phone tables come from. `OZONE_AVB_TABLES=<file>` wins (experiments); otherwise `<data_dir>/voice/phone_tables/default.json` when it
+/// exists (written by tools/voicebox-presentation/fit_phone_acoustics.py from aligned REAL speech on the graph). `OZONE_AVB_OFF=tables` disables the default-path load (ablation only). No file = the hand
+/// table above, and `tables_source()` says so.
+fn tables_path() -> Option<String> {
+    if let Ok(p) = std::env::var("OZONE_AVB_TABLES") { return Some(p); }
+    if std::env::var("OZONE_AVB_OFF").map(|o| o.split(',').any(|x| x.trim() == "tables")).unwrap_or(false) { return None; }
+    let d = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let f = std::path::Path::new(&d).join("voice").join("phone_tables").join("default.json");
+    if f.exists() { Some(f.to_string_lossy().into_owned()) } else { None }
+}
+/// "fitted(<n> phones)" or "hand table" — render provenance.
+pub fn tables_source() -> String {
+    let n = tables().len();
+    if n > 0 { format!("fitted({n} phones)") } else { "hand table".to_string() }
 }
 /// Apply a measured entry to the units a phone expanded to (pure; the table is a parameter so it is testable).
 pub(crate) fn apply_table(sym: &str, units: &mut [Unit], t: &std::collections::HashMap<String, PhoneEntry>) {
@@ -342,7 +357,7 @@ fn is_vowel(sym: &str) -> bool {
 #[path = "ipa.rs"]
 pub mod ipa;
 #[path = "duration.rs"]
-mod duration;
+pub mod duration;
 #[path = "variation.rs"]
 pub mod variation;
 
@@ -460,6 +475,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         ends.push(ph.end);
         let first = segs.len();
         let mut since_pause = 0usize; // content words since the last pause (V2)
+        let mut words_since = 0usize; // ALL words since the last pause (W4 fitted hazard)
         for (wi, w) in ph.words.iter().enumerate() {
             let primary = w.phones.iter().position(|p| p.stress == 1).or_else(|| w.phones.iter().position(|p| is_vowel(&p.sym)));
             let mut last_vowel_seg: Option<usize> = None;
@@ -501,7 +517,29 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             }
             // V2: a pause inside a long phrase — after >= 3 content words, before a function word, only while the pause share stays at/below this utterance's drawn target
             if w.content { since_pause += 1; }
-            if let (Some(d), true) = (var.as_ref().and_then(|d| d.pause_share), abl("pause")) {
+            words_since += 1;
+            // W4: the FITTED pause model (hazard by words since the last pause + fitted pause lengths) when the baseline file has one — replaces the static rule below
+            let mut timing_pause = false;
+            if let (Some(t), true) = (var.as_ref().and_then(|d| d.timing.as_ref()), abl("pause")) {
+                timing_pause = true;
+                if wi + 1 < ph.words.len() {
+                    pause_rng ^= pause_rng << 13; pause_rng ^= pause_rng >> 7; pause_rng ^= pause_rng << 17;
+                    let u1 = (pause_rng % 10000) as f32 / 10000.0;
+                    let u2 = ((pause_rng >> 20) % 10000) as f32 / 10000.0;
+                    if u1 < t.p_pause(words_since) {
+                        let p_ms = t.len_ms(u2);
+                        pause_total_ms += p_ms;
+                        since_pause = 0;
+                        words_since = 0;
+                        labels.push("SIL".to_string());
+                        tones.push(Vec::new());
+                        nasal_v.push(false);
+                        durs.push(None);
+                        segs.push(Seg { u: Unit { ms: p_ms, ..SIL }, accent: 0, phrase: pi, pause: true });
+                    }
+                }
+            }
+            if let (Some(d), true, false) = (var.as_ref().and_then(|d| d.pause_share), abl("pause"), timing_pause) {
                 let next_is_function = ph.words.get(wi + 1).map_or(false, |nw| !nw.content);
                 if since_pause >= 3 && next_is_function && wi + 1 < ph.words.len() {
                     pause_rng ^= pause_rng << 13; pause_rng ^= pause_rng >> 7; pause_rng ^= pause_rng << 17;

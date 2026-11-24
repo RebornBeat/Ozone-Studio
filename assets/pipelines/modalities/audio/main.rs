@@ -105,6 +105,13 @@ pub enum AudioAction {
         out_model: Option<String>,
     },
 
+    /// W1 (EDITED 2026-11-24, uncompiled/untested): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
+    /// F0 / harmonic ratio / spectral tilt of the span's central half, and F1–F3 (LPC, 25 ms frames over the central half, median of frames with >=3 resonances; absent when none). Used by the acoustic fit
+    /// (per phone token from aligned human speech on the graph) and reusable for any modality with time spans (animal calls, music sections). Everything measured is returned; nothing is guessed or smoothed.
+    Measure {
+        items: Vec<MeasureItem>,
+    },
+
     /// Perform speaker diarization
     Diarize {
         audio_data: AudioData,
@@ -201,6 +208,20 @@ pub struct AudioModalityOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub metadata: OutputMetadata,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MeasureSpan {
+    pub label: String,
+    pub start_ms: f64,
+    pub end_ms: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MeasureItem {
+    pub id: String,
+    pub audio_path: String,
+    pub spans: Vec<MeasureSpan>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1088,6 +1109,52 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             meta.insert("duration_s".to_string(), Value::from(n as f64 / sr as f64));
             meta.insert("windows".to_string(), Value::Array(rows));
             ("Describe", AudioResult::Query(QueryResult { query_type: "describe".to_string(), nodes: vec![], edges: vec![], total_matches: want, metadata: meta }))
+        }
+
+        AudioAction::Measure { items } => {
+            let mut out_items: Vec<Value> = Vec::new();
+            let mut skipped: Vec<Value> = Vec::new();
+            let mut n_spans = 0usize;
+            for it in &items {
+                let pcm = match load_pcm(&AudioData::FilePath(it.audio_path.clone())).await { Ok(p) => p, Err(e) => { skipped.push(serde_json::json!({"id": it.id, "reason": e})); continue; } };
+                let n = pcm.frames();
+                let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
+                let x16 = acoustics::resample(&mono, pcm.sample_rate, 16000);
+                let rec_rms = ((x16.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x16.len().max(1) as f64).sqrt()).max(1e-9);
+                let mut spans_out: Vec<Value> = Vec::with_capacity(it.spans.len());
+                for sp in &it.spans {
+                    n_spans += 1;
+                    let a = ((sp.start_ms / 1000.0 * 16000.0) as usize).min(x16.len());
+                    let b = ((sp.end_ms / 1000.0 * 16000.0) as usize).min(x16.len());
+                    if b <= a { spans_out.push(serde_json::json!({"label": sp.label, "start_ms": sp.start_ms, "end_ms": sp.end_ms, "error": "empty span"})); continue; }
+                    let seg = &x16[a..b];
+                    let rms = ((seg.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / seg.len() as f64).sqrt()).max(1e-9);
+                    let q = seg.len() / 4;
+                    let core: &[f32] = if seg.len() >= 160 { &seg[q..seg.len() - q] } else { seg };
+                    let fl = 400usize; // 25 ms at 16 kHz
+                    let starts: Vec<usize> = if core.len() >= fl { (0..=core.len() - fl).step_by(160).collect() } else { vec![0] };
+                    let (mut f1, mut f2, mut f3): (Vec<f64>, Vec<f64>, Vec<f64>) = (vec![], vec![], vec![]);
+                    for st in starts {
+                        let fr = &core[st..(st + fl).min(core.len())];
+                        let f = acoustics::formants(fr, 16000);
+                        if f.len() >= 3 { f1.push(f[0]); f2.push(f[1]); f3.push(f[2]); }
+                    }
+                    let med = |v: &mut Vec<f64>| -> Option<f64> { if v.is_empty() { None } else { v.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)); Some(v[v.len() / 2]) } };
+                    let d = acoustics::describe(core, 16000);
+                    spans_out.push(serde_json::json!({
+                        "label": sp.label, "start_ms": sp.start_ms, "end_ms": sp.end_ms, "duration_ms": sp.end_ms - sp.start_ms,
+                        "rel_db": 20.0 * (rms / rec_rms).log10(),
+                        "f0_hz": d.f0_median_hz, "harmonic_ratio": d.harmonic_ratio, "tilt_db_oct": d.spectral_tilt_db_oct,
+                        "f1_hz": med(&mut f1), "f2_hz": med(&mut f2), "f3_hz": med(&mut f3), "formant_frames": f1.len()
+                    }));
+                }
+                out_items.push(serde_json::json!({"id": it.id, "spans": spans_out}));
+            }
+            let mut meta = HashMap::new();
+            meta.insert("spec".to_string(), Value::String(format!("measure-1 (2026-11-24) on {}", acoustics::ACOUSTICS_SPEC)));
+            meta.insert("items".to_string(), Value::Array(out_items));
+            meta.insert("skipped".to_string(), Value::Array(skipped));
+            ("Measure", AudioResult::Query(QueryResult { query_type: "measure".to_string(), nodes: vec![], edges: vec![], total_matches: n_spans, metadata: meta }))
         }
 
         AudioAction::Align { items, iterations, out_model } => {

@@ -18,6 +18,30 @@ pub struct Draw {
     pub range_st: Option<f32>,
     /// target share of the utterance time that is pauses (0..1)
     pub pause_share: Option<f32>,
+    /// W4: fitted pause model (from every aligned word gap of the real corpus); `None` = the baseline file has no `timing` section → the earlier static V2 rule applies
+    pub timing: Option<Timing>,
+}
+
+/// W4 (EDITED 2026-11-24, uncompiled/untested): the PAUSE MODEL fitted from the graph — hazard[k-1] = P(a pause (>=100 ms) follows a word | k words since the last pause or the utterance start), and the pause-length
+/// quantiles (p10, p50, p90 ms). Written by tools/voicebox-presentation/fit_variation.py into the baseline file's `timing` section. Variation stays ON; this replaces the hand rule where data exists.
+#[derive(Debug, Clone)]
+pub struct Timing {
+    pub hazard: Vec<f32>,
+    pub len: (f32, f32, f32),
+}
+impl Timing {
+    pub fn p_pause(&self, words_since: usize) -> f32 {
+        if self.hazard.is_empty() { return 0.0; }
+        self.hazard[words_since.saturating_sub(1).min(self.hazard.len() - 1)]
+    }
+    pub fn len_ms(&self, u: f32) -> f32 { sample(Q { p10: self.len.0, p50: self.len.1, p90: self.len.2 }, u) }
+}
+fn timing_of(v: &serde_json::Value) -> Option<Timing> {
+    let t = v.get("timing")?;
+    let hazard: Vec<f32> = t.get("pause_hazard_by_words_since")?.as_array()?.iter().filter_map(|x| x.as_f64()).map(|x| x.clamp(0.0, 1.0) as f32).collect();
+    let l = t.get("pause_len_ms")?;
+    if hazard.is_empty() { return None; }
+    Some(Timing { hazard, len: (l.get("p10")?.as_f64()? as f32, l.get("p50")?.as_f64()? as f32, l.get("p90")?.as_f64()? as f32) })
 }
 
 #[derive(Clone, Copy)]
@@ -61,5 +85,6 @@ pub fn draw(profile: &str, text: &str) -> Option<Draw> {
         rate_scale: if rate.p50 > 0.0 { (sample(rate, ur) / rate.p50).clamp(0.6, 1.6) } else { 1.0 },
         range_st: q_of(&v, "f0_range_st").map(|q| sample(q, ug)),
         pause_share: q_of(&v, "pause_share").map(|q| sample(q, up).clamp(0.0, 0.5)),
+        timing: timing_of(&v),
     })
 }
