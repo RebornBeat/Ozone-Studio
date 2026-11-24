@@ -87,41 +87,56 @@ pub struct Alignment {
     pub total_ll: f64,
 }
 
-/// Monotone, non-skipping Viterbi. `phones` are the utterance's phone symbols in order (callers add `SIL` ends). Needs `frames.len() >= phones.len()`.
+/// Sub-states per non-silence phone (tied Gaussian): a phone lasts at least MIN_STATES frames (30 ms) — without it the flat-start EM let short phones collapse to one frame (measured 2026-11-24: p10 = 10 ms for AH/T/N/DH on human speech).
+/// `SIL` keeps one state so a word gap can be 10 ms (a real pause takes many frames).
+pub const MIN_STATES: usize = 3;
+fn n_states(p: &str) -> usize { if p == "SIL" { 1 } else { MIN_STATES } }
+
+/// Monotone, non-skipping Viterbi over left-to-right tied sub-states. `phones` are the utterance's phone symbols in order (callers add `SIL` ends). Needs `frames.len() >= total sub-states`.
 pub fn viterbi(frames: &[[f64; DIM]], phones: &[String], model: &Model) -> Option<Alignment> {
-    let (t_n, p_n) = (frames.len(), phones.len());
-    if p_n == 0 || t_n < p_n { return None; }
-    let ms: Vec<&PhoneModel> = phones.iter().map(|p| model.phones.get(p)).collect::<Option<Vec<_>>>()?;
-    let lstay: Vec<f64> = ms.iter().map(|m| { let d = m.dur_frames.max(1.05); (1.0 - 1.0 / d).ln() }).collect();
-    let lmove: Vec<f64> = ms.iter().map(|m| { let d = m.dur_frames.max(1.05); (1.0 / d).ln() }).collect();
+    let t_n = frames.len();
+    if phones.is_empty() { return None; }
+    let ms_p: Vec<&PhoneModel> = phones.iter().map(|p| model.phones.get(p)).collect::<Option<Vec<_>>>()?;
+    // expand each phone into its sub-states
+    let mut st_phone: Vec<usize> = Vec::new();
+    for (i, p) in phones.iter().enumerate() { for _ in 0..n_states(p) { st_phone.push(i); } }
+    let s_n = st_phone.len();
+    if t_n < s_n { return None; }
+    let ms: Vec<&PhoneModel> = st_phone.iter().map(|&i| ms_p[i]).collect();
+    let dstate: Vec<f64> = st_phone.iter().map(|&i| (ms_p[i].dur_frames / n_states(&phones[i]) as f64).max(1.05)).collect();
+    let lstay: Vec<f64> = dstate.iter().map(|d| (1.0 - 1.0 / d).ln()).collect();
+    let lmove: Vec<f64> = dstate.iter().map(|d| (1.0 / d).ln()).collect();
     let neg = f64::NEG_INFINITY;
-    let mut q = vec![vec![neg; t_n]; p_n];
-    let mut from_prev = vec![vec![false; t_n]; p_n]; // true = entered from phone p-1 at t-1
+    let mut q = vec![vec![neg; t_n]; s_n];
+    let mut from_prev = vec![vec![false; t_n]; s_n]; // true = entered from state s-1 at t-1
     q[0][0] = ll(&frames[0], ms[0]);
     for t in 1..t_n {
-        // phone p can only be reached if p <= t (each earlier phone took >= 1 frame) and enough frames remain for the later phones
-        let p_lo = p_n.saturating_sub(t_n - t);
-        for p in p_lo..p_n.min(t + 1) {
+        let s_lo = s_n.saturating_sub(t_n - t);
+        for p in s_lo..s_n.min(t + 1) {
             let stay = q[p][t - 1] + lstay[p];
             let adv = if p > 0 { q[p - 1][t - 1] + lmove[p - 1] } else { neg };
             let (best, was_adv) = if adv > stay { (adv, true) } else { (stay, false) };
             if best > neg { q[p][t] = best + ll(&frames[t], ms[p]); from_prev[p][t] = was_adv; }
         }
     }
-    if q[p_n - 1][t_n - 1] == neg { return None; }
-    let mut spans = vec![(0usize, 0usize); p_n];
-    let (mut p, mut t) = (p_n - 1, t_n - 1);
-    spans[p].1 = t_n;
+    if q[s_n - 1][t_n - 1] == neg { return None; }
+    let mut sspans = vec![(0usize, 0usize); s_n];
+    let (mut p, mut t) = (s_n - 1, t_n - 1);
+    sspans[p].1 = t_n;
     loop {
-        if t == 0 { spans[p].0 = 0; break; }
+        if t == 0 { sspans[p].0 = 0; break; }
         if from_prev[p][t] {
-            spans[p].0 = t;
+            sspans[p].0 = t;
             p -= 1;
-            spans[p].1 = t;
+            sspans[p].1 = t;
         }
         t -= 1;
     }
-    Some(Alignment { spans, total_ll: q[p_n - 1][t_n - 1] })
+    // collapse sub-states back to phone spans
+    let mut spans = Vec::with_capacity(phones.len());
+    let mut k = 0usize;
+    for ph in phones { let n = n_states(ph); spans.push((sspans[k].0, sspans[k + n - 1].1)); k += n; }
+    Some(Alignment { spans, total_ll: q[s_n - 1][t_n - 1] })
 }
 
 /// Utterance for training: features + its phone sequence.
@@ -151,7 +166,7 @@ pub fn train(utts: &[Utt], iterations: usize) -> (Model, Vec<Option<Alignment>>,
     for it in 0..=iterations {
         // E step (iteration 0 = uniform split, no Viterbi)
         let aligns: Vec<Option<Alignment>> = utts.iter().map(|u| {
-            if u.frames.len() < u.phones.len() || u.phones.is_empty() { return None; }
+            if u.phones.is_empty() || u.frames.len() < u.phones.iter().map(|p| n_states(p)).sum::<usize>() { return None; }
             if it == 0 {
                 let (t_n, p_n) = (u.frames.len(), u.phones.len());
                 Some(Alignment { spans: (0..p_n).map(|i| (i * t_n / p_n, (i + 1) * t_n / p_n)).collect(), total_ll: 0.0 })

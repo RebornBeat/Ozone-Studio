@@ -19,15 +19,28 @@ def run_align(items, iterations, out_model=None):
 def selftest(n, iterations):
     os.makedirs(D, exist_ok=True); texts = (SENT * (n // len(SENT) + 1))[:n]
     P = {"breathiness": 0.08, "brightness": 0.5, "f0_hz": 130.0, "intensity": 0.8, "intonation": 1.0, "rate": 1.0, "roughness": 0.04, "tract": 1.0, "whisper": 0.0}
-    call("voice_render", {"items": [{"text": t, "out": f"{D}/st_{i}.wav"} for i, t in enumerate(texts)], "profile_params": P, "return_segments": True})
+    if not all(os.path.exists(f"{D}/st_{i}.segments.json") for i in range(len(texts))): call("voice_render", {"items": [{"text": t, "out": f"{D}/st_{i}.wav"} for i, t in enumerate(texts)], "profile_params": P, "return_segments": True})
     items = []
     for i in range(len(texts)):
         seg = json.load(open(f"{D}/st_{i}.segments.json"))
         items.append({"id": f"st_{i}", "audio_path": f"{D}/st_{i}.wav", "phones": [s["label"] for s in seg], "reference_start_ms": [s["start_ms"] for s in seg]})
     m = run_align(items, iterations, f"{D}/selftest_model.json")
     print(json.dumps({"loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"], "boundary_error_summary": m.get("boundary_error_summary"), "skipped": len(m["skipped"])}, indent=1))
+GRAPHS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "zsei_data", "graphs")
+def rows_from_graph(ids):
+    """Training rows READ FROM THE GRAPH (speech_corpus shards recorded by graph-mcp): Recording nodes (audio_path = FileReference, transcript) with their Speaker via the Contains edge. Every Recording of every
+    listed container, no sampling."""
+    rows = []
+    for gid in ids:
+        g = json.load(open(f"{GRAPHS}/structured_{gid}.json")); nodes = {n["node_id"]: n for n in g["nodes"]}
+        spk = {e["to_node"]: nodes[e["from_node"]] for e in g["edges"] if e["edge_type"] == "Contains" and nodes[e["from_node"]]["node_type"] == "Speaker"}
+        for n in g["nodes"]:
+            if n["node_type"] != "Recording": continue
+            p = n["properties"]; rows.append({"id": n["name"], "audio_path": p["audio_path"], "text": p["transcript"], "speaker": spk[n["node_id"]]["name"] if n["node_id"] in spk else "unknown", "graph_container": gid})
+    return rows
 def human(manifest, out_dir, iterations):
-    os.makedirs(out_dir, exist_ok=True); rows = [json.loads(l) for l in open(manifest)]
+    os.makedirs(out_dir, exist_ok=True)
+    rows = rows_from_graph(manifest[len("graph:"):].split(",")) if manifest.startswith("graph:") else [json.loads(l) for l in open(manifest)]
     words = sorted({w for r in rows for w in re.findall(r"[a-z']+", r["text"].lower())})
     ph = {}; miss = set(); cache = f"{out_dir}/phones_cache.json"
     if os.path.exists(cache): ph = json.load(open(cache))

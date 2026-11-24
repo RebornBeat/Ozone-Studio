@@ -74,6 +74,24 @@ async function handle(tool, input) {
   if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext)).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }
   if (!MODS[mod]) throw new Error(`unknown modality '${mod}' (${Object.keys(MODS).join(", ")})`);
   if (!MODS[mod].ext.includes(ext)) throw new Error(`${mod} accepts ${MODS[mod].ext.join(" ")}, not ${ext}`);
+  if (mod === "speech_corpus" && input.shard !== false) {
+    // NO CAP, NO REFUSAL (operator 2026-11-24 + doctrine "chunk, never refuse by size"): a corpus larger than the recorder's per-graph limit is recorded as SHARDS of whole speakers (each shard its own graph,
+    // same Corpus name so the shards relate); every row is kept. A shard is closed when its estimated node count (recording + words + phones) would pass 30 000.
+    const rows = fs.readFileSync(abs, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+    const bySpk = new Map(); for (const r of rows) { const k = `${r.corpus ?? "unspecified"}|${r.speaker ?? "unknown"}`; (bySpk.get(k) ?? bySpk.set(k, []).get(k)).push(r); }
+    const est = (rs) => rs.reduce((n, r) => n + 2 + String(r.text ?? "").split(/\s+/).filter(Boolean).length + (r.alignment?.length ?? 0), 0);
+    const shards = []; let cur = [], curN = 0;
+    for (const rs of bySpk.values()) { const n = est(rs); if (cur.length && curN + n > 30000) { shards.push(cur); cur = []; curN = 0; } cur.push(...rs); curN += n; }
+    if (cur.length) shards.push(cur);
+    const results = [];
+    for (let i = 0; i < shards.length; i++) {
+      const tmpd = fs.mkdtempSync(path.join(os.tmpdir(), "speech_corpus_")); const tmp = path.join(tmpd, `${path.basename(abs, ".jsonl")}.shard-${String(i).padStart(3, "0")}.jsonl`);
+      fs.writeFileSync(tmp, shards[i].map((r) => JSON.stringify(r)).join("\n") + "\n");
+      try { const o = await handle("graph_build", { ...input, path: tmp, shard: false }); results.push({ shard: i, ...(o.output ?? { error: o.error }), recordings: shards[i].length, subject_name: path.basename(abs) }); } finally { fs.rmSync(tmpd, { recursive: true, force: true }); }
+    }
+    const bad = results.filter((x) => !x.recorded_container_id);
+    return { success: bad.length === 0, ...(bad.length ? { error: `${bad.length} of ${results.length} shards were not recorded: ${bad[0].record_note ?? bad[0].error}` } : {}), output: { modality: mod, shards: results.length, recordings: rows.length, speakers: bySpk.size, containers: results.map((x) => x.recorded_container_id), shard_results: results } };
+  }
   const r = await run([path.join(HERE, "graph_extract.py"), mod, abs], 600000);
   const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
   if (!line) return { success: false, error: `extractor produced no result: ${r.err}` };
