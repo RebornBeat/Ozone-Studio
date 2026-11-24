@@ -336,8 +336,11 @@ fn aspiration(center: f32) -> Unit {
 }
 
 fn is_vowel(sym: &str) -> bool {
-    matches!(sym, "IY" | "IH" | "EH" | "AE" | "AA" | "AO" | "UH" | "UW" | "AH" | "ER" | "EY" | "AY" | "AW" | "OW" | "OY")
+    matches!(sym, "IY" | "IH" | "EH" | "AE" | "AA" | "AO" | "UH" | "UW" | "AH" | "ER" | "EY" | "AY" | "AW" | "OW" | "OY") || ipa::is_vowel(sym)
 }
+
+#[path = "ipa.rs"]
+pub mod ipa;
 
 /// ARPAbet phoneme (from the front-end) → acoustic target units (formants, voicing, noise, duration). Klatt-style targets; diphthongs are two glide targets;
 /// stops are closure + burst; affricates are stop + fricative.
@@ -409,7 +412,12 @@ fn phone_units(sym: &str, stress: u8, out: &mut Vec<Unit>) {
         "D" => out.extend(burst(3500.0, true)),
         "K" => { out.extend(burst(2000.0, false)); if abl("vot") { out.push(aspiration(2000.0)); } }
         "G" => out.extend(burst(1800.0, true)),
-        _ => {}
+        // anything else is an IPA phone (the native Lexicons of the other languages): rendered by ipa.rs, and a symbol it cannot render is COUNTED and reported — never dropped silently
+        other => {
+            if !ipa::units(other, out) {
+                ipa::note_unrendered(other);
+            }
+        }
     }
 }
 
@@ -669,6 +677,7 @@ pub fn synthesize(text: &str, profile: &Profile) -> Result<Vec<u8>, String> {
 
 /// text + profile + the host Lexicon's words → WAV.
 pub fn synthesize_with(text: &str, profile: &Profile, hints: &crate::frontend::Hints, dict: &crate::frontend::Dict) -> Result<Vec<u8>, String> {
+    ipa::reset_notes();
     let frames = plan_with_dict(text, profile, hints, dict);
     if frames.is_empty() {
         return Err("avb: nothing speakable in the text".to_string());

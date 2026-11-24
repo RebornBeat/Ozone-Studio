@@ -81,6 +81,9 @@ fn parse_phones(s: &str) -> Vec<Ph> {
         .map(|p| {
             let (sym, stress) = match p.chars().last() {
                 Some(c) if c.is_ascii_digit() => (&p[..p.len() - 1], c.to_digit(10).unwrap_or(0) as u8),
+                // IPA stress marks lead the token: ˈ primary (1), ˌ secondary (2) — the Lexicons of the other languages mark stress this way
+                _ if p.starts_with('ˈ') => (&p['ˈ'.len_utf8()..], 1),
+                _ if p.starts_with('ˌ') => (&p['ˌ'.len_utf8()..], 2),
                 _ => (p, 0),
             };
             Ph { sym: sym.to_string(), stress }
