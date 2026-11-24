@@ -38,7 +38,7 @@ const DATA = process.env.OZONE_ZSEI_DATA_DIR ?? path.join(HERE, "..", "..", "zse
 const PY = process.env.OZONE_EARS_PYTHON ?? path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python");
 const SCRIPT = process.env.OZONE_EARS_SCRIPT ?? path.join(HERE, "..", "ears", "yamnet_detect.py"); // ONE detector script (tools/ears/) — not copied
 const HOST = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
-const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study"];
+const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", "music_study", "speech_study", "baseline_study", "lexicon_candidates"];
 const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
@@ -178,6 +178,34 @@ async function handle(tool, input) {
         ] });
       }
       return { success: true, output: o, recorded_container_id: rec?.id ?? null };
+    }
+    case "baseline_study": {
+      // RECORD a baseline (corpus_baseline.py aggregate output) as a study container + summary (written 2026-11-23, NOT yet run). The graph form is built by graph-mcp's `baseline` extractor.
+      const file = path.resolve(String(input.path ?? ""));
+      if (!fs.existsSync(file) || !file.endsWith(".json")) throw new Error("`path` must be an existing baseline .json from corpus_baseline.py aggregate");
+      const b = JSON.parse(fs.readFileSync(file, "utf8"));
+      const o = b.overall ?? {};
+      const g = (k, f = 0) => (o[k] ? o[k].median.toFixed(f) : "n/a");
+      let rec = null;
+      if (input.record !== false) rec = await recordStudy({ modality: "audio", kind: "baseline_study", subject: path.basename(file), metrics: b, summary: [
+        `Baseline from ${b.speakers} speakers (${b.windows} windows); method: ${b.method}.`,
+        `Centre: F0 ${g("f0_median_hz")} Hz, pitch range ${g("f0_range_st", 1)} st, tilt ${g("tilt_db_oct", 1)} dB/oct, rate ${g("syll_per_s", 1)} syll/s.`,
+        `Octave errors corrected ${b.octave_fixed_share_mean}, dropped ${b.octave_dropped_share_mean} (shares of voiced frames); not computed: ${(b.not_computed ?? []).join("; ")}.`,
+      ] });
+      return { success: true, output: { speakers: b.speakers, windows: b.windows, languages: Object.keys(b.by_language ?? {}), overall: o }, recorded_container_id: rec?.id ?? null };
+    }
+    case "lexicon_candidates": {
+      // heard-pronunciation CANDIDATES from cross-speaker word tables (voicebox-presentation/word_table.py → JSONL rows {language, word, phones, notation, evidence}). Default = a read-only summary.
+      // `apply:true` posts each row to the host's /lexicon/learn as source `heard` and requires `confirmed:true` (the strength-N confirmation happened); a heard pronunciation outranks a rule-derived one.
+      const file = path.resolve(String(input.path ?? ""));
+      if (!fs.existsSync(file) || !file.endsWith(".jsonl")) throw new Error("`path` must be an existing candidates .jsonl");
+      const rows = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      const out = { rows: rows.length, languages: [...new Set(rows.map((r) => r.language))], sample: rows.slice(0, 5) };
+      if (!input.apply) return { success: true, output: out };
+      if (input.confirmed !== true) return { success: false, error: "apply needs confirmed:true — the candidates must have passed the strength-N confirmation first (never auto-apply)" };
+      let ok = 0, failed = 0;
+      for (const r of rows) { const res = await postHost("/lexicon/learn", { language: r.language, word: r.word, phones: r.phones, notation: r.notation ?? "arpabet", source: "heard" }); if (res.ok && res.body?.success !== false) ok++; else failed++; }
+      return { success: failed === 0, output: { ...out, applied: ok, failed } };
     }
     case "music_study": {
       // what music-theory / mixing guides teach a person to listen for, measured from the samples (tools/ears-mcp/music_study.py — sources and what is NOT computed are in its header)

@@ -21,7 +21,7 @@ const TOOLS_PY = path.join(os.homedir(), "ozone-models", "tools-venv", "bin", "p
 const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY : path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python"));
 const MODS = {
   mesh: { ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], graph: "3d" }, pcb: { ext: [".kicad_pcb"], graph: "structured" }, dna: { ext: [".fa", ".fasta", ".fna"], graph: "structured" }, protein: { ext: [".faa", ".fasta"], graph: "structured" },
-  radar: { ext: [".json"], graph: "structured" }, phylogeny: { ext: [".nwk", ".newick", ".tre", ".tree"], graph: "structured" }, expression: { ext: [".txt"], graph: "structured" }, regulatory: { ext: [".txt", ".tsv", ".csv"], graph: "structured" },
+  radar: { ext: [".json"], graph: "structured" }, baseline: { ext: [".json"], graph: "structured" }, phylogeny: { ext: [".nwk", ".newick", ".tre", ".tree"], graph: "structured" }, expression: { ext: [".txt"], graph: "structured" }, regulatory: { ext: [".txt", ".tsv", ".csv"], graph: "structured" },
   chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" }, network: { ext: [".csv", ".json", ".gml"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },
   signal: { ext: [".npz", ".npy", ".csv"], graph: "structured" }, grid: { ext: [".npy", ".csv", ".mat"], graph: "image" }, audio: { ext: [".wav", ".mp3", ".flac", ".ogg", ".m4a"], graph: "audio" }, video: { ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], graph: "video" },
   lines: { ext: [".png", ".jpg", ".jpeg"], graph: "image" }, hue: { ext: [".png", ".jpg", ".jpeg"], graph: "image" },

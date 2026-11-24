@@ -68,6 +68,8 @@ const FAMILIES = {
     ears_detectors: "sound detectors this device can run: bootstrap YAMNet + any trained detectors",
     ears_identify: "identify sound classes (time-localised) in a LOCAL audio file — 'YOLO for sound'",
     speech_study: "speech study of a local audio file (the Voice Box evaluation ruler): F0 median/range/variability, formants F1-F3 by LPC, spectral tilt, pauses, syllable rate; cycle-level jitter/shimmer, HNR, bandwidths not computed",
+    baseline_study: "RECORD a speech baseline (corpus_baseline.py aggregate JSON: per-speaker-first distributions per language/sex/corpus, continuity-corrected) as a study container with a summary; the graph form comes from graph-mcp modality `baseline`",
+    lexicon_candidates: "heard-pronunciation candidates from cross-speaker word tables (JSONL); read-only summary by default; apply:true + confirmed:true posts them to /lexicon/learn as source heard (never auto-applied)",
     music_study: "music/mix study of a local audio file: key, tempo (with octave alternatives), dynamics, clipping, noise floor, spectral balance, stereo width (LUFS, chords, form not computed)",
     ears_listen: "record from this device's microphone and identify (refused unless the device setting is on AND consent is acknowledged)",
   } },
