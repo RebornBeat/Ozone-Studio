@@ -22,3 +22,8 @@ Operator direction (verbatim intent): v2 page content (nine languages / nine hum
 | G | LID trained on VoxLingua107 + FLEURS (held-out gate) → per-language rules | to do |
 | H | Mammals (species baselines, harvest running/resumable), EEG language-linked labels | to do |
 | I | v3 presentation: keeps all v1 + v2 content, adds this; hear progression per stage | to do |
+
+## Update 2026-11-24 — human alignment result and a ruling
+- Own aligner on ALL 2,703 dev-clean utterances (stdin, no cap): 8 EM iterations, log-likelihood/frame non-decreasing (-52.05 → -49.91), 2,010 utterances aligned (all words have real Lexicon entries), 0 skipped.
+- **693 utterances (710 distinct words, mostly names) have words with no real Lexicon entry.** RULING (operator): they are NOT filled with the engine's letter-to-sound ("we will not corrupt"); training uses real data only. They are recorded as a named gap (`~/ozone-data/voicebox/align/human_all/lexicon_gap_words.json`) and closed by acquiring REAL pronunciation data (larger dictionaries, real recordings of the names). A letter-to-sound helper started for this was deleted before use.
+- Graph-first: new extractor `tools/graph-mcp/extractors/speech_corpus.py` (Corpus › Speaker › Recording › Word › Phone with Precedes/Contains/OccursDuring); the alignment output is to be written back through it so durations and pauses live on the graph. Registration of graph-mcp in the running host is still to be done (tool server not up after restart).
