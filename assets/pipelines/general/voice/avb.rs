@@ -252,6 +252,44 @@ pub struct Frame {
     pub nasal: f32,
 }
 
+
+// ── LEARNED ARTICULATION TABLES (S5 of the intelligibility plan; written 2026-11-24) ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// `OZONE_AVB_TABLES=<file>` points at a `phone_tables_<profile>.json` written by tools/voicebox-presentation/fit_phone_tables.py (per-phone medians measured on aligned REAL speech: duration and, for
+// vowels, F1–F3). A phone present in the table gets its measured duration (and, for a plain vowel, its measured formants); a phone ABSENT from the table keeps the hand table above — nothing is
+// invented. Diphthongs keep their two glide targets (the alignment measures one mid-vowel point). Stops keep their closure+burst structure (VOT/burst measurements are not in the tables yet).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhoneEntry {
+    pub ms: f32,
+    pub f: Option<[f32; 3]>,
+}
+pub fn parse_tables(v: &serde_json::Value) -> std::collections::HashMap<String, PhoneEntry> {
+    let mut out = std::collections::HashMap::new();
+    if let Some(ph) = v.get("phones").and_then(|p| p.as_object()) {
+        for (k, e) in ph {
+            let Some(ms) = e.get("ms").and_then(|x| x.as_f64()) else { continue };
+            let f = e.get("f").and_then(|x| x.as_array()).and_then(|a| if a.len() == 3 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) } else { None });
+            out.insert(k.clone(), PhoneEntry { ms: ms as f32, f });
+        }
+    }
+    out
+}
+fn tables() -> &'static std::collections::HashMap<String, PhoneEntry> {
+    static T: std::sync::OnceLock<std::collections::HashMap<String, PhoneEntry>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        std::env::var("OZONE_AVB_TABLES").ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_tables(&v)).unwrap_or_default()
+    })
+}
+/// Apply a measured entry to the units a phone expanded to (pure; the table is a parameter so it is testable).
+pub(crate) fn apply_table(sym: &str, units: &mut [Unit], t: &std::collections::HashMap<String, PhoneEntry>) {
+    let Some(e) = t.get(sym) else { return };
+    if units.len() != 1 { return } // diphthongs and stops keep their structure
+    let u = &mut units[0];
+    u.ms = e.ms.clamp(30.0, 300.0);
+    if is_vowel(sym) {
+        if let Some(f) = e.f { u.f = f; }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Unit {
     /// target formants (Hz); amp; voicing; noise (centre, level); duration (ms) at rate 1.0
@@ -398,6 +436,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             for (i, p) in w.phones.iter().enumerate() {
                 let mut us = Vec::new();
                 phone_units(&p.sym, p.stress, &mut us);
+                apply_table(&p.sym, &mut us, tables());
                 let v = is_vowel(&p.sym);
                 for mut u in us {
                     if v {
@@ -643,6 +682,18 @@ mod tests {
             }
         }
         SAMPLE_RATE as f32 / best_lag.max(1) as f32
+    }
+
+    #[test]
+    fn a_learned_table_overrides_a_plain_vowel_and_leaves_diphthongs_and_absent_phones_alone() {
+        let v = serde_json::json!({"phones": {"IY": {"ms": 88.0, "f": [300.0, 2400.0, 3200.0]}, "AY": {"ms": 50.0, "f": [1.0, 2.0, 3.0]}, "S": {"ms": 120.0}}});
+        let t = parse_tables(&v);
+        let mut iy = Vec::new(); phone_units("IY", 1, &mut iy); apply_table("IY", &mut iy, &t);
+        assert_eq!(iy[0].f, [300.0, 2400.0, 3200.0]); assert_eq!(iy[0].ms, 88.0);
+        let mut ay = Vec::new(); phone_units("AY", 1, &mut ay); let before = (ay[0].f, ay[0].ms); apply_table("AY", &mut ay, &t);
+        assert_eq!((ay[0].f, ay[0].ms), before, "a diphthong keeps its two glide targets");
+        let mut s_ = Vec::new(); phone_units("S", 1, &mut s_); apply_table("S", &mut s_, &t); assert_eq!(s_[0].ms, 120.0, "a consonant takes the measured duration");
+        let mut eh = Vec::new(); phone_units("EH", 1, &mut eh); let b = (eh[0].f, eh[0].ms); apply_table("EH", &mut eh, &t); assert_eq!((eh[0].f, eh[0].ms), b, "an absent phone is untouched — nothing invented");
     }
 
     #[test]
