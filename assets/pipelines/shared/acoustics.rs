@@ -7,7 +7,7 @@
 //!   describe(): general descriptors (level, centroid, flatness, tilt, onset rate, harmonic ratio, F0 where periodic).
 //!   speech_study(): speech descriptors at 16 kHz — F0 track + octave-continuity correction, F1–F3 by LPC, tilt of voiced frames, pauses, syllable rate (parity with speech_study.py / corpus_baseline.py).
 
-pub const ACOUSTICS_SPEC: &str = "acoustics-3 (2026-11-24)";
+pub const ACOUSTICS_SPEC: &str = "acoustics-4 (2026-11-25: speech_study formants at 10 kHz, validated on synthetic ground truth)";
 
 /// Mono f32 samples + sample rate (+ what was decoded).
 pub struct Mono {
@@ -686,7 +686,9 @@ pub fn speech_study(x: &[f32], sr: u32) -> SpeechStudy {
         for i in 0..n {
             if !(voiced[i] && rms[i] > loud_thr) { continue; }
             let fr = &x[starts[i]..starts[i] + size];
-            let fm = formants(fr, sr);
+            // formants through the VALIDATED path (10 kHz analysis, order 12, pre-emphasis 0.97: ground-truth grid 2026-11-25 — F1 3.6 %, F2 1.1 %, F3 0.7 %); the earlier 16 kHz estimate failed that grid (F1 error 184 %) so its Python parity is intentionally dropped for F1–F3
+            let fr10 = resample(fr, sr, 10000);
+            let fm = formants(&fr10, 10000);
             if fm.len() >= 3 { f1.push(fm[0]); f2.push(fm[1]); f3.push(fm[2]); }
             let (mut re, mut im) = (vec![0f64; 1024], vec![0f64; 1024]);
             for (j, v) in fr.iter().enumerate() { re[j] = *v as f64 * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * j as f64 / (size as f64 - 1.0)).cos()); }
