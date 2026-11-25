@@ -7844,3 +7844,6 @@ Findings: (1) crash = OOM (previous boot journal: memory-pressure notices then o
 
 ## 2026-11-25 (CC) — STUDY captured: why the graph Lexicon moved WER ~90→~50 and how full graph search can close toward 10–20 (docs only)
 docs/STUDY_WHY_THE_LEXICON_GRAPH_MOVED_WER_AND_WHAT_GRAPH_SEARCH_CAN_DO_NEXT_2026-11-25.md — the jump was pronunciation (letter-to-sound → graph Lexicon); later scalar fits moved ≤5 pts; the analogous per-token lookup for acoustics is (phone,context) cells; lever→query→relationship table; measurement ladder with gates; no projected figures.
+
+## 2026-11-25 (CC) — remaining-edits ledger K1–K22 captured: docs/REMAINING_EDITS_LEDGER_K1_K22_2026-11-25.md
+Voice/graph levers K1–K11, EEG/cross-modal K12–K15, all-modality emission K16–K18 (293 types), wiring K19–K21, UI last K22. Build state: host lib + audio/eeg/BCI/voice/spss compile (capped -j1); tests running.

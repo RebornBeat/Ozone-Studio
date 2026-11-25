@@ -2114,6 +2114,25 @@ mod tests {
         assert!(result.is_err() || result.as_ref().map(|v| v["success"] == serde_json::json!(false)).unwrap_or(false));
     }
 
+    /// J11: a pure 10 Hz sine (known amplitude 10 µV) must put its power in alpha and the right absolute power; a span shorter than the analysis window must be reported `too_short`; a file path must be refused (no invented data).
+    #[test]
+    fn measure_recovers_a_known_alpha_sine() {
+        let fs = 250.0f64; let n = (fs * 8.0) as usize;
+        let data: Vec<f64> = (0..n).map(|i| 10.0 * (2.0 * std::f64::consts::PI * 10.0 * i as f64 / fs).sin()).collect();
+        let eeg = EEGData::Raw { channels: vec![ChannelData { name: "Cz".into(), data, unit: "uV".into() }], sample_rate: fs as f32, start_time: None };
+        let items = vec![MeasureSpan { id: "a".into(), start_s: 0.0, end_s: 8.0 }, MeasureSpan { id: "short".into(), start_s: 0.0, end_s: 0.5 }];
+        let r = measure_spans(&eeg, &items, &[], None).unwrap();
+        let a = &r.spans[0]; assert_eq!(a.status, "ok");
+        let alpha = a.band_powers.iter().find(|b| b.band.name == "Alpha").unwrap();
+        let rest: f32 = a.band_powers.iter().filter(|b| b.band.name != "Alpha").map(|b| b.relative_power).sum();
+        assert!(alpha.relative_power > 80.0, "alpha share {}", alpha.relative_power);
+        assert!(rest < alpha.relative_power, "other bands {} vs alpha {}", rest, alpha.relative_power);
+        // sine of amplitude 10 has variance 50 µV²; the alpha band must hold ≈ that (Hann/Welch leakage tolerance 25 %)
+        assert!((alpha.absolute_power - 50.0).abs() < 12.5, "alpha power {}", alpha.absolute_power);
+        assert_eq!(r.spans[1].status, "too_short");
+        assert!(measure_spans(&EEGData::FilePath("x.edf".into()), &items, &[], None).is_err());
+    }
+
     #[test]
     fn test_frequency_bands() {
         let bands = FrequencyBand::standard_bands();
