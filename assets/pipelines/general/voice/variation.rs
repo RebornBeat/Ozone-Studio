@@ -10,7 +10,7 @@ pub fn set_seed(s: Option<u64>) {
     SEED.store(s.unwrap_or(0).max(if s.is_some() { 1 } else { 0 }), Ordering::Relaxed);
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Draw {
     /// multiply the profile rate by this (drawn syllable rate ÷ baseline median)
     pub rate_scale: f32,
@@ -87,4 +87,25 @@ pub fn draw(profile: &str, text: &str) -> Option<Draw> {
         pause_share: q_of(&v, "pause_share").map(|q| sample(q, up).clamp(0.0, 0.5)),
         timing: timing_of(&v),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn timing_parses_hazard_and_lengths_and_indexes_by_words_since() {
+        let j: serde_json::Value = serde_json::json!({"timing": {"pause_hazard_by_words_since": [0.02, 0.05, 0.12, 0.3], "pause_len_ms": {"p10": 110.0, "p50": 290.0, "p90": 610.0}}});
+        let t = timing_of(&j).expect("timing parsed");
+        assert_eq!(t.hazard.len(), 4);
+        assert!((t.p_pause(1) - 0.02).abs() < 1e-6);
+        assert!((t.p_pause(3) - 0.12).abs() < 1e-6);
+        assert!((t.p_pause(99) - 0.3).abs() < 1e-6, "beyond the last bin pools into the last bin");
+        assert!((t.len_ms(0.5) - 290.0).abs() < 1e-3);
+        assert!(t.len_ms(0.0) >= 110.0 - 1e-3 && t.len_ms(1.0) <= 610.0 + 1e-3, "a draw never leaves p10..p90");
+    }
+    #[test]
+    fn missing_or_empty_timing_is_none_never_invented() {
+        assert!(timing_of(&serde_json::json!({})).is_none());
+        assert!(timing_of(&serde_json::json!({"timing": {"pause_hazard_by_words_since": [], "pause_len_ms": {"p10": 1.0, "p50": 2.0, "p90": 3.0}}})).is_none());
+    }
 }

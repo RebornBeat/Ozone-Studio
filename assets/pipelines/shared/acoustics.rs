@@ -815,4 +815,32 @@ mod tests {
     fn non_wav_is_an_error() {
         assert!(parse_wav_mono(b"ID3\x04\0\0\0\0\0\0notwav").is_err());
     }
+
+    /// W1 (2026-11-24): the formant estimator `Measure` relies on recovers the resonances of a synthetic vowel (glottal pulse train through two resonators) within 12 %.
+    #[test]
+    fn formants_recover_a_synthetic_vowel() {
+        let sr = 16000u32;
+        let n = (sr as f64 * 0.4) as usize;
+        let f0 = 110.0;
+        let mut src = vec![0f64; n];
+        let period = (sr as f64 / f0) as usize;
+        for i in (0..n).step_by(period) { src[i] = 1.0; }
+        // two-pole resonators at F1 = 700 Hz (bw 90) and F2 = 1200 Hz (bw 110), in series
+        let res = |x: &[f64], f: f64, bw: f64| -> Vec<f64> {
+            let r = (-std::f64::consts::PI * bw / sr as f64).exp();
+            let th = 2.0 * std::f64::consts::PI * f / sr as f64;
+            let (a1, a2) = (2.0 * r * th.cos(), -r * r);
+            let mut y = vec![0f64; x.len()];
+            for i in 0..x.len() { let y1 = if i >= 1 { y[i - 1] } else { 0.0 }; let y2 = if i >= 2 { y[i - 2] } else { 0.0 }; y[i] = x[i] + a1 * y1 + a2 * y2; }
+            y
+        };
+        let y = res(&res(&src, 700.0, 90.0), 1200.0, 110.0);
+        let peak = y.iter().fold(0f64, |m, v| m.max(v.abs())).max(1e-9);
+        let x: Vec<f32> = y.iter().map(|v| (v / peak * 0.5) as f32).collect();
+        let frame = &x[2000..2400];
+        let f = formants(frame, sr);
+        assert!(f.len() >= 2, "expected >= 2 resonances, got {f:?}");
+        assert!((f[0] - 700.0).abs() < 0.12 * 700.0, "F1 {} vs 700", f[0]);
+        assert!((f[1] - 1200.0).abs() < 0.12 * 1200.0, "F2 {} vs 1200", f[1]);
+    }
 }

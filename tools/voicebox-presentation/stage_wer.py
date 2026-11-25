@@ -22,7 +22,7 @@ else:
     rows = [json.loads(l) for l in open(os.path.expanduser("~/ozone-data/voicebox/paired/paired_manifest.jsonl"))][:n]
 os.makedirs(f"{D}/{label}", exist_ok=True)
 P = {"breathiness": 0.08, "brightness": 0.5, "f0_hz": 130.0, "intensity": 0.8, "intonation": 1.0, "rate": 1.0, "roughness": 0.04, "tract": 1.0, "whisper": 0.0}
-if not all(os.path.exists(f"{D}/{label}/{r['id']}.wav") for r in rows): call("voice_render", {"items": [{"text": r["text"], "out": f"{D}/{label}/{r['id']}.wav"} for r in rows], "profile_params": P, "avb_off": off})
+if not all(os.path.exists(f"{D}/{label}/{r['id']}.wav") for r in rows): call("voice_render", {**({"table": os.path.expanduser(sys.argv[sys.argv.index("--table") + 1])} if "--table" in sys.argv else {}), "items": [{"text": r["text"], "out": f"{D}/{label}/{r['id']}.wav"} for r in rows], "profile_params": P, "avb_off": off})
 m = Model(os.path.expanduser("~/ozone-models/whisper/ggml-base.en.bin"), print_progress=False, n_threads=3)
 E=N=0; sents=[]; dur=0
 for r in rows:
