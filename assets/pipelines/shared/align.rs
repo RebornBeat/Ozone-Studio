@@ -11,13 +11,19 @@
 use super::acoustics::{fft, resample};
 
 pub const DIM: usize = 13;
-pub const HOP_MS: f64 = 10.0;
+/// X1 (EDITED 2026-11-25, uncompiled/untested): the feature hop is configurable (10 ms default; 5 ms gives phone durations/transition timing finer than the 10 ms quantisation that made medians land on multiples of 10).
+/// Process-wide because one `Align` call uses one hop for every utterance; `set_hop_ms` is called once at the start of the action.
+static HOP_X10: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+pub fn set_hop_ms(ms: f64) { HOP_X10.store((ms * 10.0).round().clamp(10.0, 200.0) as u32, std::sync::atomic::Ordering::Relaxed); }
+pub fn hop_ms() -> f64 { HOP_X10.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0 }
+/// minimum phone duration, ms (the number of tied sub-states follows from the hop: 30 ms = 3 states at 10 ms, 6 at 5 ms)
+pub const MIN_PHONE_MS: f64 = 30.0;
 const VAR_FLOOR: f64 = 1e-2;
 
 /// 13-dim mel-cepstra at 10 ms hop, 16 kHz, CMN applied.
 pub fn mfcc_frames(x: &[f32], sr: u32) -> Vec<[f64; DIM]> {
     let x16 = if sr == 16000 { x.to_vec() } else { resample(x, sr, 16000) };
-    let (win, hop, nfft, nmel) = (400usize, 160usize, 512usize, 40usize);
+    let (win, hop, nfft, nmel) = (400usize, ((hop_ms() * 16.0).round() as usize).max(16), 512usize, 40usize);
     if x16.len() < win { return vec![]; }
     let mel = |f: f64| 2595.0 * (1.0 + f / 700.0).log10();
     let inv = |m: f64| 700.0 * (10f64.powf(m / 2595.0) - 1.0);
@@ -89,8 +95,7 @@ pub struct Alignment {
 
 /// Sub-states per non-silence phone (tied Gaussian): a phone lasts at least MIN_STATES frames (30 ms) — without it the flat-start EM let short phones collapse to one frame (measured 2026-11-24: p10 = 10 ms for AH/T/N/DH on human speech).
 /// `SIL` keeps one state so a word gap can be 10 ms (a real pause takes many frames).
-pub const MIN_STATES: usize = 3;
-fn n_states(p: &str) -> usize { if p == "SIL" { 1 } else { MIN_STATES } }
+fn n_states(p: &str) -> usize { if p == "SIL" { 1 } else { ((MIN_PHONE_MS / hop_ms()).ceil() as usize).max(1) } }
 
 /// Monotone, non-skipping Viterbi over left-to-right tied sub-states. `phones` are the utterance's phone symbols in order (callers add `SIL` ends). Needs `frames.len() >= total sub-states`.
 pub fn viterbi(frames: &[[f64; DIM]], phones: &[String], model: &Model) -> Option<Alignment> {
@@ -207,7 +212,7 @@ pub fn train(utts: &[Utt], iterations: usize) -> (Model, Vec<Option<Alignment>>,
 /// Boundary error of an alignment against exact reference boundaries (ms): mean and median absolute difference of the START of every phone, plus the share within 20 ms and 50 ms.
 pub fn boundary_error(spans: &[(usize, usize)], reference_start_ms: &[f64]) -> Option<(f64, f64, f64, f64)> {
     if spans.len() != reference_start_ms.len() || spans.is_empty() { return None; }
-    let mut d: Vec<f64> = spans.iter().zip(reference_start_ms).map(|((s, _), r)| (*s as f64 * HOP_MS - r).abs()).collect();
+    let mut d: Vec<f64> = spans.iter().zip(reference_start_ms).map(|((s, _), r)| (*s as f64 * hop_ms() - r).abs()).collect();
     let mean = d.iter().sum::<f64>() / d.len() as f64;
     let w20 = d.iter().filter(|x| **x <= 20.0).count() as f64 / d.len() as f64;
     let w50 = d.iter().filter(|x| **x <= 50.0).count() as f64 / d.len() as f64;

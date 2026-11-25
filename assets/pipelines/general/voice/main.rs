@@ -332,7 +332,7 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 settings: None,
                 transcripts: None,
                 archived: None,
-                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: if engine_used == "formant" { Some(serde_json::json!({ "approximations": approximations, "tables": avb::tables_source(), "duration_rules": avb::duration::source(), "segments": if return_segments.unwrap_or(false) { avb::last_segments().into_iter().map(|(l, a, b)| serde_json::json!({ "label": l, "start_ms": a, "end_ms": b })).collect::<Vec<_>>() } else { vec![] } })) } else { None }, engine: Some(engine_used.clone()) })
+                error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: if engine_used == "formant" { Some(serde_json::json!({ "approximations": approximations, "tables": avb::tables_source(), "trajectories": avb::traj_source(), "duration_rules": avb::duration::source(), "segments": if return_segments.unwrap_or(false) { avb::last_segments().into_iter().map(|(l, a, b)| serde_json::json!({ "label": l, "start_ms": a, "end_ms": b })).collect::<Vec<_>>() } else { vec![] } })) } else { None }, engine: Some(engine_used.clone()) })
         }
         VoiceInput::StopSpeaking => {
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })

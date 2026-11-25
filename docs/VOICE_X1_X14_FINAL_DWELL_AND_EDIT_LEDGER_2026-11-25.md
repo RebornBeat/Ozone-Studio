@@ -41,3 +41,31 @@ Fit scripts new: `fit_trajectories.py` (X3/X8/X13), `fit_consonants.py` (X4/X10)
 - Variation stays ON (human-likeness goal); it costs WER while rate/pause/range are unfitted; hazard model written, data fit pending (needs the graph aligned set — present).
 - Everything is per language/speaker class; language rules only after LID; mammals/EEG reuse the same loop.
 - Operational: after S3 resume the xHCI controller degrades (USB flaky until rebind/cold boot); a health probe/sleep hook is captured. Host restart does not unlock the vault; judgments still blocked until the operator unlocks it from an operator session.
+
+## E. STATUS at end of the edit pass (2026-11-25) — all EDITED, NONE built or tested (as instructed)
+| id | status | files |
+|---|---|---|
+| X1 | EDITED | shared/align.rs (`set_hop_ms/hop_ms`, `MIN_PHONE_MS`, hop-dependent `n_states`), audio/main.rs (`Align {hop_ms}`), mas_align_run.py (`OZONE_ALIGN_HOP_MS`) |
+| X2 | CAPTURED only (boundary refinement) | — |
+| X3 | EDITED | audio/main.rs `Measure {track}`; fit_phone_acoustics.measure(track=) |
+| X4 | EDITED | audio/main.rs `Measure {moments}` + `spectral_moments`; fit_consonants.py |
+| X5 | EDITED (measures: tilt, harmonic ratio, F0 track) | fit_source.py |
+| X6 | EDITED | graph-mcp/extractors/phone_profile.py (+ graph_extract.py, server.mjs registration) |
+| X7 | CAPTURED (engine loads from graph route; needs host route) | — |
+| X8 | EDITED | voice/avb.rs `Traj`, `parse_traj`, `place_of`, fitted in/out transition times and onset/offset deflections in the frame loop; `OZONE_AVB_OFF=fittrans`; fit_trajectories.py |
+| X9 | EDITED | voice/avb.rs F0 model (`fitf0`); fit_source.py |
+| X10 | EDITED | voice/avb.rs `PhoneEntry.noise_hz/burst_hz` + `apply_table` (`fitcons`); fit_consonants.py |
+| X11 | CAPTURED (source tilt/breathiness into the engine after X5 data) | — |
+| X12 | EDITED | ears-mcp lexicon_phones returns `classes`; fit_reductions.py; fit_duration_rules_words.py |
+| X13 | EDITED | assemble_tables.py (per-group tables, `sexmap`), `--class` in fit_trajectories.py |
+| X14 | CAPTURED (operator decision on the statistical-parametric renderer after the lever results) | — |
+Compile risks to check at the build pass (voice/avb.rs): closures `t_in/t_out` capture `rate`, `coart`, `coart_stop`, `tj`, `fit_tr`; `labels[idx - 1]` while `labels` is also borrowed for LAST_SEGMENTS (borrow ends before the frame loop); `fit_f0.then_some(..).flatten()` typing; `PhoneEntry` literals (only in parse_tables); `apply_table` early `return` in the 2-unit arm; `pub fn place_of` visibility; main.rs adds `"trajectories"` to the render provenance. audio/main.rs: `Measure` destructure `{items, track, moments}`; `track.filter(|n| (2..=32).contains(n))`; `x10` per item; `row["track"] = …` needs `mut row`; `spectral_moments` placement before `decode_any`; `Align { …, hop_ms }` arm updated; `align::HOP_MS` references replaced by `align::hop_ms()`.
+
+## F. RUN ORDER for the next build + test pass (when the operator says go)
+1. cargo build audio + voice (+ unit tests: Measure track/moments on a synthetic vowel with a glide + a noise burst; `parse_traj`; `place_of`; `apply_table` noise/burst; hop 5 ms aligner self-test gate again).
+2. Align train-clean-100 + dev-other + dev-clean (graph containers) with hop 5 ms (`OZONE_ALIGN_HOP_MS=5`); write aligned shards (`graph_build` on aligned manifests); declare held-out = test-clean + test-other + 3 dev-clean speakers (`heldout_split.py` + the two test corpora).
+3. `assemble_tables.py sexmap`; fit per group (overall and `--class female|male`): fit_phone_acoustics (formants), fit_trajectories, fit_consonants, fit_source, fit_reductions, fit_variation, fit_duration_rules (ratios).
+4. Gate EACH group separately on the held-out speakers (hand baseline vs +group): formants → consonants → transitions → f0 → reductions → variation; install only winners (`assemble_tables.py --groups …` → default.json); record every number; write the winners to the graph (`phone_profile` extractor) and (X7) load from it.
+5. `wer_by_phone.py` on the installed state; then decision X14 with the operator.
+## G. Registries
+STATIC sites added (all flagged to-be-fitted or definitional): Measure track points 2–32 / 25 ms windows at 10 kHz / 40 ms F0 windows; moments above 100 Hz, head/tail 20 ms; transition convergence threshold 12 %; MIN_N 30 per cell; place classes (labial/alveolar/palatal/velar/glottal) = phonetic definition (correct static); F0 model medians; 100 ms pause threshold; hop 5/10 ms. CALL-SITE candidates: which class a word belongs to (Lexicon class, already native), whether a transition cell is trustworthy (counts, not scores), speaker class clustering (data-driven clusters instead of sex only).

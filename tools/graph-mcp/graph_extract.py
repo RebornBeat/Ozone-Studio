@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "extractors"))
 EXTRACTORS = {
+    "phone_profile": ("phone_profile", [".json"]),
     "lexicon_timing": ("lexicon_timing", [".jsonl"]),
     "speech_corpus": ("speech_corpus", [".jsonl"]),
     "mesh": ("mesh", [".obj", ".stl", ".glb", ".gltf", ".ply"]), "pcb": ("pcb", [".kicad_pcb"]), "dna": ("dna", [".fa", ".fasta", ".fna", ".txt"]), "protein": ("protein", [".fa", ".fasta", ".faa"]),

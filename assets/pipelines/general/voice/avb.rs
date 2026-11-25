@@ -259,16 +259,24 @@ pub struct Frame {
 // invented. Diphthongs keep their two glide targets (the alignment measures one mid-vowel point). Stops keep their closure+burst structure (VOT/burst measurements are not in the tables yet).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhoneEntry {
-    pub ms: f32,
+    /// measured duration — OPTIONAL: a table may carry formants only (the held-out gate 2026-11-24 rejected measured 10 ms-quantised durations as inherent durations: 55.3 % vs 45.8 % WER with the hand durations), in which case the hand duration stays
+    pub ms: Option<f32>,
     pub f: Option<[f32; 3]>,
+    /// X10: measured noise-band centre of a fricative (spectral centroid of the aligned span), Hz
+    pub noise_hz: Option<f32>,
+    /// X10: measured burst centre of a stop (centroid of the last 20 ms of its span), Hz
+    pub burst_hz: Option<f32>,
 }
 pub fn parse_tables(v: &serde_json::Value) -> std::collections::HashMap<String, PhoneEntry> {
     let mut out = std::collections::HashMap::new();
     if let Some(ph) = v.get("phones").and_then(|p| p.as_object()) {
         for (k, e) in ph {
-            let Some(ms) = e.get("ms").and_then(|x| x.as_f64()) else { continue };
+            let ms = e.get("ms").and_then(|x| x.as_f64()).map(|m| m as f32);
             let f = e.get("f").and_then(|x| x.as_array()).and_then(|a| if a.len() == 3 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) } else { None });
-            out.insert(k.clone(), PhoneEntry { ms: ms as f32, f });
+            let noise_hz = e.get("noise_hz").and_then(|x| x.as_f64()).map(|m| m as f32);
+            let burst_hz = e.get("burst_hz").and_then(|x| x.as_f64()).map(|m| m as f32);
+            if ms.is_none() && f.is_none() && noise_hz.is_none() && burst_hz.is_none() { continue; } // nothing measured for this phone
+            out.insert(k.clone(), PhoneEntry { ms, f, noise_hz, burst_hz });
         }
     }
     out
@@ -294,12 +302,80 @@ pub fn tables_source() -> String {
     let n = tables().len();
     if n > 0 { format!("fitted({n} phones)") } else { "hand table".to_string() }
 }
+/// X8/X9 (EDITED 2026-11-25, uncompiled/untested): FITTED TRAJECTORY + SOURCE sections of the same table file. `transitions`: per place class the measured transition time INTO a vowel (`in_ms`) and OUT of it (`out_ms`) — they replace the fixed
+/// 18 ms / 45 ms blends — and `onset` / `offset` deflections (Hz added to the vowel's nucleus formants right at its edge, per vowel and neighbouring place class; the locus effect measured, not assumed). `f0_model`: accent bump per stress,
+/// phrase declination, final fall, question rise (st). Every value is optional: absent = the hand constant stays; `OZONE_AVB_OFF=fittrans` / `fitf0` switch the groups off for comparison.
+#[derive(Clone, Debug, Default)]
+pub struct Traj {
+    pub in_ms: std::collections::HashMap<String, f32>,
+    pub out_ms: std::collections::HashMap<String, f32>,
+    pub default_in_ms: Option<f32>,
+    pub default_out_ms: Option<f32>,
+    pub onset: std::collections::HashMap<String, [f32; 3]>,
+    pub offset: std::collections::HashMap<String, [f32; 3]>,
+    pub bump_primary_st: Option<f32>,
+    pub bump_secondary_st: Option<f32>,
+    pub decl_statement_st: Option<f32>,
+    pub decl_continuation_st: Option<f32>,
+    pub final_fall_st: Option<f32>,
+    pub question_rise_st: Option<f32>,
+}
+pub fn parse_traj(v: &serde_json::Value) -> Traj {
+    let mut t = Traj::default();
+    let fnum = |x: Option<&serde_json::Value>| x.and_then(|y| y.as_f64()).map(|y| y as f32);
+    if let Some(tr) = v.get("transitions") {
+        for (src, dst) in [("in_ms", &mut t.in_ms), ("out_ms", &mut t.out_ms)] {
+            if let Some(o) = tr.get(src).and_then(|x| x.as_object()) { for (k, x) in o { if let Some(n) = x.as_f64() { dst.insert(k.clone(), n as f32); } } }
+        }
+        t.default_in_ms = fnum(tr.get("default_in_ms"));
+        t.default_out_ms = fnum(tr.get("default_out_ms"));
+        for (src, dst) in [("onset", &mut t.onset), ("offset", &mut t.offset)] {
+            if let Some(o) = tr.get(src).and_then(|x| x.as_object()) {
+                for (k, x) in o { if let Some(a) = x.as_array() { if a.len() == 3 { if let (Some(p), Some(q), Some(r)) = (a[0].as_f64(), a[1].as_f64(), a[2].as_f64()) { dst.insert(k.clone(), [p as f32, q as f32, r as f32]); } } } }
+            }
+        }
+    }
+    if let Some(m) = v.get("f0_model") {
+        t.bump_primary_st = fnum(m.get("accent_bump_primary_st"));
+        t.bump_secondary_st = fnum(m.get("accent_bump_secondary_st"));
+        t.decl_statement_st = fnum(m.get("declination_statement_st"));
+        t.decl_continuation_st = fnum(m.get("declination_continuation_st"));
+        t.final_fall_st = fnum(m.get("final_fall_st"));
+        t.question_rise_st = fnum(m.get("question_rise_st"));
+    }
+    t
+}
+fn traj() -> &'static Traj {
+    static T: std::sync::OnceLock<Traj> = std::sync::OnceLock::new();
+    T.get_or_init(|| tables_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_traj(&v)).unwrap_or_default())
+}
+/// place class of a phone symbol for the transition tables
+pub fn place_of(sym: &str) -> &'static str {
+    match sym {
+        "P" | "B" | "M" | "F" | "V" | "W" => "labial",
+        "T" | "D" | "N" | "S" | "Z" | "L" | "R" | "TH" | "DH" => "alveolar",
+        "SH" | "ZH" | "CH" | "JH" | "Y" => "palatal",
+        "K" | "G" | "NG" => "velar",
+        "HH" => "glottal",
+        _ => if is_vowel(sym) { "vowel" } else { "other" },
+    }
+}
+/// "fitted(trajectories …)" for the render provenance
+pub fn traj_source() -> String {
+    let t = traj();
+    let n = t.in_ms.len() + t.out_ms.len() + t.onset.len() + t.offset.len();
+    let f0 = [t.bump_primary_st, t.bump_secondary_st, t.decl_statement_st, t.decl_continuation_st, t.final_fall_st, t.question_rise_st].iter().filter(|x| x.is_some()).count();
+    if n + f0 > 0 { format!("fitted({} transition values, {} f0 values)", n, f0) } else { "hand constants".to_string() }
+}
 /// Apply a measured entry to the units a phone expanded to (pure; the table is a parameter so it is testable).
 pub(crate) fn apply_table(sym: &str, units: &mut [Unit], t: &std::collections::HashMap<String, PhoneEntry>) {
     let Some(e) = t.get(sym) else { return };
-    if units.len() != 1 { return } // diphthongs and stops keep their structure
+    // X10: a stop (closure + burst) takes its measured burst centre; structure and durations stay
+    if units.len() == 2 && abl("fitcons") { if let Some(hz) = e.burst_hz { if units[1].noise.1 > 0.0 { units[1].noise.0 = hz.clamp(300.0, 7500.0); } } return; }
+    if units.len() != 1 { return } // diphthongs keep their two glide targets
+    if abl("fitcons") && !is_vowel(sym) { if let Some(hz) = e.noise_hz { if units[0].noise.1 > 0.0 { units[0].noise.0 = hz.clamp(300.0, 7500.0); } } }
     let u = &mut units[0];
-    u.ms = e.ms.clamp(30.0, 300.0);
+    if let Some(ms) = e.ms { u.ms = ms.clamp(30.0, 300.0); }
     if is_vowel(sym) {
         if let Some(f) = e.f { u.f = f; }
     }
@@ -603,6 +679,18 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
     let semis = |s: f32| 2f32.powf(s / 12.0);
     let coart = 18.0 / rate.max(0.5);
     let coart_stop = if abl("locus") { 45.0 / rate.max(0.5) } else { coart };
+    // X8: fitted transition times (per neighbouring place class) replace the fixed values when the table has them
+    let tj = traj();
+    let fit_tr = abl("fittrans");
+    let t_in = |prev_label: &str, prev_is_burst: bool| -> f32 {
+        let fallback = if prev_is_burst { coart_stop } else { coart };
+        if !fit_tr { return fallback; }
+        tj.in_ms.get(place_of(prev_label)).copied().or(tj.default_in_ms).map(|m| m / rate.max(0.5)).unwrap_or(fallback)
+    };
+    let t_out = |next_label: &str| -> f32 {
+        if !fit_tr { return coart; }
+        tj.out_ms.get(place_of(next_label)).copied().or(tj.default_out_ms).map(|m| m / rate.max(0.5)).unwrap_or(coart)
+    };
     let is_burst = |u: &Unit| (u.ms - 22.0).abs() < 0.01 && u.amp == 0.1 || (u.ms - 40.0).abs() < 0.01 && u.amp == 0.25;
     let blend = |a: f32, b: f32, k: f32| a + (b - a) * k.clamp(0.0, 1.0);
     let mut frames = Vec::with_capacity(n_frames);
@@ -614,23 +702,33 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         let (t0, t1) = spans[idx];
         let (mut f, mut amp, mut voi, mut nz) = (cur.u.f, cur.u.amp, cur.u.voicing, cur.u.noise);
         let into = ms - t0;
-        let cin = if idx > 0 && is_burst(&segs[idx - 1].u) { coart_stop } else { coart };
+        let cin = if idx > 0 { t_in(&labels[idx - 1], is_burst(&segs[idx - 1].u)) } else { coart };
         if idx > 0 && into < cin && !cur.pause && !segs[idx - 1].pause {
             let k = 0.5 + 0.5 * (into / cin);
             let p = segs[idx - 1].u;
+            // X8: the measured onset deflection of this vowel after this place replaces the previous phone's steady targets as the start of the transition
+            let mut pf = p.f;
+            if fit_tr && is_vowel(&labels[idx]) {
+                if let Some(d) = tj.onset.get(&format!("{}|{}", labels[idx], place_of(&labels[idx - 1]))) { for j in 0..3 { pf[j] = cur.u.f[j] + d[j]; } }
+            }
             for j in 0..3 {
-                f[j] = blend(p.f[j], f[j], k);
+                f[j] = blend(pf[j], f[j], k);
             }
             amp = blend(p.amp, amp, k);
             voi = blend(p.voicing, voi, k);
             nz = (blend(p.noise.0, nz.0, k), blend(p.noise.1, nz.1, k));
         }
         let outof = t1 - ms;
-        if idx + 1 < segs.len() && outof < coart && !cur.pause && !segs[idx + 1].pause {
-            let k = 0.5 * (1.0 - outof / coart);
+        let cout = if idx + 1 < segs.len() { t_out(&labels[idx + 1]) } else { coart };
+        if idx + 1 < segs.len() && outof < cout && !cur.pause && !segs[idx + 1].pause {
+            let k = 0.5 * (1.0 - outof / cout);
             let nx = segs[idx + 1].u;
+            let mut nf = nx.f;
+            if fit_tr && is_vowel(&labels[idx]) {
+                if let Some(d) = tj.offset.get(&format!("{}|{}", labels[idx], place_of(&labels[idx + 1]))) { for j in 0..3 { nf[j] = cur.u.f[j] + d[j]; } }
+            }
             for j in 0..3 {
-                f[j] = blend(f[j], nx.f[j], k);
+                f[j] = blend(f[j], nf[j], k);
             }
             amp = blend(amp, nx.amp, k);
             voi = blend(voi, nx.voicing, k);
@@ -640,9 +738,10 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
         let (ps, pe) = (pt0[pi].min(pt1[pi]), pt1[pi].max(pt0[pi] + 1.0));
         let pos = ((ms - ps) / (pe - ps).max(1.0)).clamp(0.0, 1.0);
         let end = ends[pi];
+        let fit_f0 = abl("fitf0");
         let mut st = match end {
-            PhraseEnd::Continuation => -1.5 * pos,
-            _ => -3.0 * pos,
+            PhraseEnd::Continuation => -fit_f0.then_some(tj.decl_continuation_st).flatten().unwrap_or(1.5) * pos,
+            _ => -fit_f0.then_some(tj.decl_statement_st).flatten().unwrap_or(3.0) * pos,
         };
         if pi > 0 {
             st -= 0.4 * pi.min(4) as f32;
@@ -660,13 +759,13 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             st += (l - 3.0) * 3.0;
         } else if cur.accent > 0 {
             let w = (t1 - t0).max(1.0);
-            let bump = if cur.accent == 2 { 3.6 } else { 2.0 };
+            let bump = if cur.accent == 2 { fit_f0.then_some(tj.bump_primary_st).flatten().unwrap_or(3.6) } else { fit_f0.then_some(tj.bump_secondary_st).flatten().unwrap_or(2.0) };
             st += bump * (std::f32::consts::PI * ((ms - t0) / w).clamp(0.0, 1.0)).sin();
         }
         match end {
-            PhraseEnd::Question if pos > 0.75 => st += 5.0 * (pos - 0.75) / 0.25,
+            PhraseEnd::Question if pos > 0.75 => st += fit_f0.then_some(tj.question_rise_st).flatten().unwrap_or(5.0) * (pos - 0.75) / 0.25,
             PhraseEnd::Continuation if pos > 0.8 => st += 2.0 * (pos - 0.8) / 0.2,
-            PhraseEnd::Statement | PhraseEnd::Open if pos > 0.85 => st -= 2.0 * (pos - 0.85) / 0.15,
+            PhraseEnd::Statement | PhraseEnd::Open if pos > 0.85 => st -= fit_f0.then_some(tj.final_fall_st).flatten().unwrap_or(2.0) * (pos - 0.85) / 0.15,
             PhraseEnd::Exclamation if pos > 0.7 => st += 2.5 * ((pos - 0.7) / 0.3).min(1.0) - 4.0 * ((pos - 0.9) / 0.1).clamp(0.0, 1.0),
             _ => {}
         }
@@ -849,6 +948,10 @@ mod tests {
         let mut ay = Vec::new(); phone_units("AY", 1, &mut ay); let before = (ay[0].f, ay[0].ms); apply_table("AY", &mut ay, &t);
         assert_eq!((ay[0].f, ay[0].ms), before, "a diphthong keeps its two glide targets");
         let mut s_ = Vec::new(); phone_units("S", 1, &mut s_); apply_table("S", &mut s_, &t); assert_eq!(s_[0].ms, 120.0, "a consonant takes the measured duration");
+        let vf = serde_json::json!({"phones": {"AA": {"f": [700.0, 1100.0, 2600.0]}}});
+        let tf = parse_tables(&vf);
+        let mut aa = Vec::new(); phone_units("AA", 1, &mut aa); let ms0 = aa[0].ms; apply_table("AA", &mut aa, &tf);
+        assert_eq!(aa[0].f, [700.0, 1100.0, 2600.0]); assert_eq!(aa[0].ms, ms0, "a formants-only table keeps the hand duration");
         let mut eh = Vec::new(); phone_units("EH", 1, &mut eh); let b = (eh[0].f, eh[0].ms); apply_table("EH", &mut eh, &t); assert_eq!((eh[0].f, eh[0].ms), b, "an absent phone is untouched — nothing invented");
     }
 

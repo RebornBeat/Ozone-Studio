@@ -13,7 +13,8 @@ D = os.path.expanduser("~/ozone-data/voicebox/align")
 SENT = ["The birch canoe slid on the smooth planks.", "Glue the sheet to the dark blue background.", "It's easy to tell the depth of a well.", "These days a chicken leg is a rare dish.", "Rice is often served in round bowls.",
         "The juice of lemons makes fine punch.", "The box was thrown beside the parked truck.", "The hogs were fed chopped corn and garbage.", "Four hours of steady work faced us.", "A large size in stockings is hard to sell."]
 def run_align(items, iterations, out_model=None):
-    inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {})}}
+    hop = os.environ.get("OZONE_ALIGN_HOP_MS")   # X1: 5 for finer durations / transition timing (default 10)
+    inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {}), **({"hop_ms": float(hop)} if hop else {})}}
     r = subprocess.run([BIN], input=json.dumps(inp), capture_output=True, text=True, timeout=86400)  # stdin: the whole corpus never hits the argv limit (no cap)
     return json.loads(r.stdout)["result"]["metadata"]
 def selftest(n, iterations):

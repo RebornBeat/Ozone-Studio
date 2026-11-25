@@ -33,11 +33,12 @@ def load(ids, cache):
             toks = [{"ph": p["name"], "start_ms": p["properties"]["start_ms"], "end_ms": p["properties"]["end_ms"], "ms": p["properties"]["duration_ms"], "stress": stress_of.get(p["node_id"])} for p in pl if p["name"] != "SIL"]
             recs.append({"id": N[rid]["name"], "audio_path": r["audio_path"], "speaker": spk.get(rid, "unknown"), "tokens": toks})
     return recs
-def measure(recs):
+def measure(recs, track=None, moments=False):
     out = {}
     for k in range(0, len(recs), CHUNK):
         items = [{"id": r["id"], "audio_path": r["audio_path"], "spans": [{"label": t["ph"], "start_ms": t["start_ms"], "end_ms": t["end_ms"]} for t in r["tokens"]]} for r in recs[k:k + CHUNK]]
-        p = subprocess.run([BIN], input=json.dumps({"action": {"type": "Measure", "items": items}}), capture_output=True, text=True, timeout=86400)
+        act = {"type": "Measure", "items": items, **({"track": track} if track else {}), **({"moments": True} if moments else {})}   # X3/X4: trajectories + spectral moments on request
+        p = subprocess.run([BIN], input=json.dumps({"action": act}), capture_output=True, text=True, timeout=86400)
         m = json.loads(p.stdout)["result"]["metadata"]
         if m.get("skipped"): print("skipped:", m["skipped"][:3], file=sys.stderr)
         for it in m["items"]: out[it["id"]] = it["spans"]

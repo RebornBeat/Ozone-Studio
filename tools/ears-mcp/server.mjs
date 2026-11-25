@@ -239,9 +239,9 @@ async function handle(tool, input) {
       if (!words.length) throw new Error("`words` must be a non-empty array");
       const r = await postHost("/lexicon/resolve", { language: input.language ?? "en", words, context: "ears-mcp:lexicon_phones" });
       if (!r.ok || r.body?.success !== true) return { success: false, error: r.body?.error ?? r.error ?? "the Lexicon did not answer" };
-      const phones = {}, missing = [];
-      for (const w of words) { const e = r.body.words?.[w] ?? r.body.words?.[w.toLowerCase()]; if (e?.phones) phones[w] = e.phones; else missing.push(w); }
-      return { success: true, output: { language: input.language ?? "en", phones, missing } };
+      const phones = {}, classes = {}, missing = [];
+      for (const w of words) { const e = r.body.words?.[w] ?? r.body.words?.[w.toLowerCase()]; if (e?.phones) { phones[w] = e.phones; if (e.class) classes[w] = e.class; } else missing.push(w); }   // X12: the Lexicon's own word class (function / content …) rides along — no static word list anywhere
+      return { success: true, output: { language: input.language ?? "en", phones, classes, missing } };
     }
     case "baseline_apply": {
       // V10 (EDITED 2026-11-24, uncompiled/untested): turn an ENGINE-measured baseline (sound_baseline output, aggregate JSON) into the profile baseline file the Voice Box reads for sampled variation

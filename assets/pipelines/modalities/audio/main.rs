@@ -103,6 +103,9 @@ pub enum AudioAction {
         iterations: Option<usize>,
         #[serde(default)]
         out_model: Option<String>,
+        /// X1: feature hop in ms (default 10; 5 for finer durations)
+        #[serde(default)]
+        hop_ms: Option<f64>,
     },
 
     /// W1 (EDITED 2026-11-24, uncompiled/untested): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
@@ -110,6 +113,12 @@ pub enum AudioAction {
     /// (per phone token from aligned human speech on the graph) and reusable for any modality with time spans (animal calls, music sections). Everything measured is returned; nothing is guessed or smoothed.
     Measure {
         items: Vec<MeasureItem>,
+        /// X3: N-point TRAJECTORIES per span (F1–F3 at 10 kHz, F0, level) — formant transitions, not just a steady centre
+        #[serde(default)]
+        track: Option<usize>,
+        /// X4: spectral moments (centroid, spread, skew, flatness, level) of the whole span and of its first/last 20 ms (burst / aspiration / frication onset and offset)
+        #[serde(default)]
+        moments: Option<bool>,
     },
 
     /// Perform speaker diarization
@@ -1111,7 +1120,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Describe", AudioResult::Query(QueryResult { query_type: "describe".to_string(), nodes: vec![], edges: vec![], total_matches: want, metadata: meta }))
         }
 
-        AudioAction::Measure { items } => {
+        AudioAction::Measure { items, track, moments } => {
             let mut out_items: Vec<Value> = Vec::new();
             let mut skipped: Vec<Value> = Vec::new();
             let mut n_spans = 0usize;
@@ -1120,6 +1129,9 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 let n = pcm.frames();
                 let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
                 let x16 = acoustics::resample(&mono, pcm.sample_rate, 16000);
+                // formants are analysed at 10 kHz: LPC order 12 then spends its 6 pole pairs on 0–5 kHz (the usual speech setting); at 16 kHz the same order merges close F1/F2 of back vowels (measured 2026-11-24:
+                // AO F2 ≈ 1890 Hz instead of ≈ 900–1100, which the held-out WER gate rejected: 79.6 % vs 45.8 %)
+                let x10 = acoustics::resample(&mono, pcm.sample_rate, 10000);
                 let rec_rms = ((x16.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x16.len().max(1) as f64).sqrt()).max(1e-9);
                 let mut spans_out: Vec<Value> = Vec::with_capacity(it.spans.len());
                 for sp in &it.spans {
@@ -1131,22 +1143,53 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                     let rms = ((seg.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / seg.len() as f64).sqrt()).max(1e-9);
                     let q = seg.len() / 4;
                     let core: &[f32] = if seg.len() >= 160 { &seg[q..seg.len() - q] } else { seg };
-                    let fl = 400usize; // 25 ms at 16 kHz
-                    let starts: Vec<usize> = if core.len() >= fl { (0..=core.len() - fl).step_by(160).collect() } else { vec![0] };
+                    let (a10, b10) = (((sp.start_ms / 1000.0 * 10000.0) as usize).min(x10.len()), ((sp.end_ms / 1000.0 * 10000.0) as usize).min(x10.len()));
+                    let seg10: &[f32] = if b10 > a10 { &x10[a10..b10] } else { &[] };
+                    let q10 = seg10.len() / 4;
+                    let core10: &[f32] = if seg10.len() >= 100 { &seg10[q10..seg10.len() - q10] } else { seg10 };
+                    let fl = 250usize; // 25 ms at 10 kHz
+                    let starts: Vec<usize> = if core10.len() >= fl { (0..=core10.len() - fl).step_by(100).collect() } else { vec![0] };
                     let (mut f1, mut f2, mut f3): (Vec<f64>, Vec<f64>, Vec<f64>) = (vec![], vec![], vec![]);
                     for st in starts {
-                        let fr = &core[st..(st + fl).min(core.len())];
-                        let f = acoustics::formants(fr, 16000);
+                        let fr = &core10[st..(st + fl).min(core10.len())];
+                        let f = acoustics::formants(fr, 10000);
                         if f.len() >= 3 { f1.push(f[0]); f2.push(f[1]); f3.push(f[2]); }
                     }
                     let med = |v: &mut Vec<f64>| -> Option<f64> { if v.is_empty() { None } else { v.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)); Some(v[v.len() / 2]) } };
                     let d = acoustics::describe(core, 16000);
-                    spans_out.push(serde_json::json!({
+                    let mut row = serde_json::json!({
                         "label": sp.label, "start_ms": sp.start_ms, "end_ms": sp.end_ms, "duration_ms": sp.end_ms - sp.start_ms,
                         "rel_db": 20.0 * (rms / rec_rms).log10(),
                         "f0_hz": d.f0_median_hz, "harmonic_ratio": d.harmonic_ratio, "tilt_db_oct": d.spectral_tilt_db_oct,
                         "f1_hz": med(&mut f1), "f2_hz": med(&mut f2), "f3_hz": med(&mut f3), "formant_frames": f1.len()
-                    }));
+                    });
+                    // X3: trajectories — N analysis windows centred at (k+0.5)/N of the span, taken from the WHOLE recording (so the window may reach into the neighbouring phone: that is where the transition is)
+                    if let Some(np) = track.filter(|n| (2..=32).contains(n)) {
+                        let (mut t1, mut t2, mut t3, mut t0, mut tdb): (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>) = (vec![], vec![], vec![], vec![], vec![]);
+                        for k in 0..np {
+                            let c_ms = sp.start_ms + (k as f64 + 0.5) / np as f64 * (sp.end_ms - sp.start_ms);
+                            let c10 = (c_ms / 1000.0 * 10000.0) as isize;
+                            let (a10w, b10w) = ((c10 - 125).max(0) as usize, ((c10 + 125).max(0) as usize).min(x10.len()));
+                            let f = if b10w > a10w + 100 { acoustics::formants(&x10[a10w..b10w], 10000) } else { vec![] };
+                            if f.len() >= 3 { t1.push(Value::from(f[0])); t2.push(Value::from(f[1])); t3.push(Value::from(f[2])); } else { t1.push(Value::Null); t2.push(Value::Null); t3.push(Value::Null); }
+                            let c16 = (c_ms / 1000.0 * 16000.0) as isize;
+                            let (a16w, b16w) = ((c16 - 320).max(0) as usize, ((c16 + 320).max(0) as usize).min(x16.len()));
+                            if b16w > a16w + 160 {
+                                let dd = acoustics::describe(&x16[a16w..b16w], 16000);
+                                t0.push(serde_json::json!(dd.f0_median_hz));
+                                let (a2, b2) = (((c16 - 200).max(0) as usize).min(x16.len()), ((c16 + 200).max(0) as usize).min(x16.len()));
+                                let r2 = if b2 > a2 { ((x16[a2..b2].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / (b2 - a2) as f64).sqrt()).max(1e-9) } else { 1e-9 };
+                                tdb.push(Value::from(20.0 * (r2 / rec_rms).log10()));
+                            } else { t0.push(Value::Null); tdb.push(Value::Null); }
+                        }
+                        row["track"] = serde_json::json!({"points": np, "f1_hz": t1, "f2_hz": t2, "f3_hz": t3, "f0_hz": t0, "rel_db": tdb});
+                    }
+                    // X4: spectral moments of the span and of its first / last 20 ms
+                    if moments.unwrap_or(false) {
+                        let n320 = 320.min(seg.len());
+                        row["moments"] = serde_json::json!({"span": spectral_moments(seg, 16000), "head": spectral_moments(&seg[..n320], 16000), "tail": spectral_moments(&seg[seg.len() - n320..], 16000)});
+                    }
+                    spans_out.push(row);
                 }
                 out_items.push(serde_json::json!({"id": it.id, "spans": spans_out}));
             }
@@ -1157,7 +1200,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Measure", AudioResult::Query(QueryResult { query_type: "measure".to_string(), nodes: vec![], edges: vec![], total_matches: n_spans, metadata: meta }))
         }
 
-        AudioAction::Align { items, iterations, out_model } => {
+        AudioAction::Align { items, iterations, out_model, hop_ms } => {
+            align::set_hop_ms(hop_ms.unwrap_or(10.0));
             let mut utts: Vec<align::Utt> = Vec::new();
             let mut skipped: Vec<Value> = Vec::new();
             for it in &items {
@@ -1174,7 +1218,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let (mut means, mut w20s, mut w50s) = (vec![], vec![], vec![]);
             for (a, u) in aligns.iter().zip(&utts) {
                 let Some(a) = a else { continue };
-                let spans: Vec<Value> = u.phones.iter().zip(&a.spans).map(|(p, (s, e))| serde_json::json!({"phone": p, "start_ms": *s as f64 * align::HOP_MS, "end_ms": *e as f64 * align::HOP_MS})).collect();
+                let spans: Vec<Value> = u.phones.iter().zip(&a.spans).map(|(p, (s, e))| serde_json::json!({"phone": p, "start_ms": *s as f64 * align::hop_ms(), "end_ms": *e as f64 * align::hop_ms()})).collect();
                 let refs = items.iter().find(|i| i.id == u.id).map(|i| i.reference_start_ms.clone()).unwrap_or_default();
                 let err = align::boundary_error(&a.spans, &refs);
                 if let Some((mean, _med, w20, w50)) = err { means.push(mean); w20s.push(w20); w50s.push(w50); }
@@ -1197,7 +1241,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             if !means.is_empty() {
                 meta.insert("boundary_error_summary".to_string(), serde_json::json!({"items": means.len(), "mean_of_mean_ms": means.iter().sum::<f64>() / means.len() as f64, "mean_within_20ms": w20s.iter().sum::<f64>() / w20s.len() as f64, "mean_within_50ms": w50s.iter().sum::<f64>() / w50s.len() as f64}));
             }
-            meta.insert("phones".to_string(), serde_json::json!(model.phones.iter().map(|(k, m)| (k.clone(), serde_json::json!({"tokens": m.n_tokens, "mean_dur_ms": m.dur_frames * align::HOP_MS}))).collect::<std::collections::BTreeMap<_, _>>()));
+            meta.insert("phones".to_string(), serde_json::json!(model.phones.iter().map(|(k, m)| (k.clone(), serde_json::json!({"tokens": m.n_tokens, "mean_dur_ms": m.dur_frames * align::hop_ms()}))).collect::<std::collections::BTreeMap<_, _>>()));
             ("Align", AudioResult::Query(QueryResult { query_type: "align".to_string(), nodes: vec![], edges: vec![], total_matches: utts.len(), metadata: meta }))
         }
 
@@ -1432,6 +1476,21 @@ pub fn parse_wav(b: &[u8]) -> Result<Pcm, String> {
 }
 
 /// WAV first (keeps every channel for stereo analysis); anything else (FLAC, MP3, Ogg/Vorbis, AAC/M4A, ALAC, AIFF, CAF, MKV, Opus via ffmpeg fallback …) through the shared decoder (mono mix, own rate).
+/// X4 (EDITED 2026-11-25, uncompiled/untested): spectral moments of a window from its Welch spectrum above 100 Hz — centroid, spread (std), skew, flatness (geometric/arithmetic mean) and total level (dB). `None` for a window under 32 samples.
+fn spectral_moments(x: &[f32], sr: u32) -> Option<Value> {
+    let (f, p) = acoustics::welch(x, sr)?;
+    let (mut s0, mut s1, mut n, mut sl) = (0f64, 0f64, 0usize, 0f64);
+    for (fi, pi) in f.iter().zip(&p) { if *fi >= 100.0 { s0 += pi; s1 += fi * pi; n += 1; sl += pi.ln(); } }
+    if s0 <= 0.0 || n == 0 { return None; }
+    let c = s1 / s0;
+    let (mut s2, mut s3) = (0f64, 0f64);
+    for (fi, pi) in f.iter().zip(&p) { if *fi >= 100.0 { let d = fi - c; s2 += d * d * pi; s3 += d * d * d * pi; } }
+    let spread = (s2 / s0).sqrt();
+    let skew = if spread > 0.0 { s3 / s0 / spread.powi(3) } else { 0.0 };
+    let flat = (sl / n as f64).exp() / (s0 / n as f64);
+    Some(serde_json::json!({"centroid_hz": c, "spread_hz": spread, "skew": skew, "flatness": flat, "level_db": 10.0 * s0.log10()}))
+}
+
 fn decode_any(bytes: Vec<u8>) -> Result<Pcm, String> {
     match parse_wav(&bytes) {
         Ok(p) => Ok(p),
