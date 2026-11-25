@@ -7841,3 +7841,6 @@ G21: operator allows campaign calls through normal review (agent / OpenRouter), 
 
 ## 2026-11-25 (CC) — deep scan + security-mcp expanded (read-only): usb_ports, usb_events, crash_forensics, memory_pressure, build_guard
 Findings: (1) crash = OOM (previous boot journal: memory-pressure notices then oom-kill of gnome-shell during a -j3 host cargo check); builds now -j1 behind build_guard. (2) USB: all 7 hotplug ports (usb1 p1,p2,p5; usb2 p1,p2,p3,p5) 'not attached', over-current 0, no attach event since boot 08:10 — the phone is not detected at the controller level (xHCI 8086:9d2f). Not an adb/driver issue.
+
+## 2026-11-25 (CC) — STUDY captured: why the graph Lexicon moved WER ~90→~50 and how full graph search can close toward 10–20 (docs only)
+docs/STUDY_WHY_THE_LEXICON_GRAPH_MOVED_WER_AND_WHAT_GRAPH_SEARCH_CAN_DO_NEXT_2026-11-25.md — the jump was pronunciation (letter-to-sound → graph Lexicon); later scalar fits moved ≤5 pts; the analogous per-token lookup for acoustics is (phone,context) cells; lever→query→relationship table; measurement ladder with gates; no projected figures.
