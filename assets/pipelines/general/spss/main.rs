@@ -163,10 +163,10 @@ async fn speak(text: &str, model_p: &str, language: &str, speaker_class: &str, r
                 word_pos: if n == 1 { "single" } else if i == 0 { "initial" } else if i + 1 == n { "final" } else { "medial" }.into(), content: w.content, phrase_pos: pp.into(), speaker_class: speaker_class.into() }, dur_scale: 1.0 / rate.max(0.3), fixed_frames: None }); } }
         specs.push(spss::PhoneSpec { ctx: spss::Ctx { phone: "SIL".into(), speaker_class: speaker_class.into(), ..Default::default() }, dur_scale: 1.0, fixed_frames: Some(((ph.pause_ms as f64 / rate.max(0.3)) / 5.0).round().max(8.0) as usize) });
     }
-    let frames = spss::generate(&model, &specs)?; let audio = vocoder::synthesize(&frames); let wav = wav_bytes(&audio, vocoder::SR);
+    let floor = std::env::var("OZONE_SPSS_CELL_FLOOR").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.0); let cov = spss::coverage(&model, &specs, floor)?; let frames = spss::generate(&model, &specs)?; let audio = vocoder::synthesize(&frames); let wav = wav_bytes(&audio, vocoder::SR);
     if let Some(o) = out { std::fs::write(under_ozone(o)?, &wav).map_err(|e| e.to_string())?; }
     use base64::Engine as _;
-    Ok(json!({ "engine": "statistical-parametric", "model_id": model.id, "training_tokens": model.tokens, "audio_base64": base64::engine::general_purpose::STANDARD.encode(&wav), "sample_rate": vocoder::SR, "seconds": audio.len() as f64 / vocoder::SR as f64, "frames": frames.len(), "error": null }))
+    Ok(json!({ "cell_coverage": { "floor_tokens": floor, "phones": cov.phones, "states": cov.states, "thin_states": cov.thin_states, "thin_share": if cov.states > 0 { cov.thin_states as f64 / cov.states as f64 } else { 0.0 }, "min_leaf_tokens": cov.min_leaf_n, "median_leaf_tokens": cov.median_leaf_n, "thin_by_phone": cov.thin_by_phone }, "engine": "statistical-parametric", "model_id": model.id, "training_tokens": model.tokens, "audio_base64": base64::engine::general_purpose::STANDARD.encode(&wav), "sample_rate": vocoder::SR, "seconds": audio.len() as f64 / vocoder::SR as f64, "frames": frames.len(), "error": null }))
 }
 
 #[tokio::main]

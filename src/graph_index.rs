@@ -138,7 +138,7 @@ fn feed(s: &mut AggState, x: Option<f64>) {
         AggState::Count(n) => *n += 1,
         AggState::Sum(t) => if let Some(x) = x { *t += x }, AggState::Mean(t, n) => if let Some(x) = x { *t += x; *n += 1 },
         AggState::Min(m) => if let Some(x) = x { if x < *m { *m = x } }, AggState::Max(m) => if let Some(x) = x { if x > *m { *m = x } },
-        AggState::Hist { lo, hi, bins, under, over } => if let Some(x) = x { if x < *lo { *under += 1 } else if x >= *hi { *over += 1 } else { let k = (((x - *lo) / (*hi - *lo)) * bins.len() as f64) as usize; bins[k.min(bins.len() - 1)] += 1 } },
+        AggState::Hist { lo, hi, bins, under, over } => if let Some(x) = x { if x < *lo { *under += 1 } else if x >= *hi { *over += 1 } else { let k = (((x - *lo) / (*hi - *lo)) * bins.len() as f64) as usize; let last = bins.len() - 1; bins[k.min(last)] += 1 } },
         AggState::Quant { vals, .. } => if let Some(x) = x { vals.push(x) },
     }
 }

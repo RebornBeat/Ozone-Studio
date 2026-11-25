@@ -146,6 +146,23 @@ pub fn dur_stats(frames: f64) -> Stats { let mut s = Stats::new(); let mut x = v
 pub struct PhoneSpec { pub ctx: Ctx, pub dur_scale: f64, /// pauses etc. whose length is set by the caller (frames)
     pub fixed_frames: Option<usize> }
 /// GENERATE the frame sequence for a phone sequence: durations → state frames → banded-MLPG per dimension → vocoder frames
+/// K9 (EDITED 2026-11-25, uncompiled/untested): how much REAL data stood behind a render — for each phone state the leaf the decision tree reached carries the number of training tokens `n`; a leaf under `floor` tokens is THIN (the tree backed off as far as its pruning allows and the estimate is weak). Reported with every Speak so a WER change is attributable to graph coverage and thin contexts are visible, never hidden. Mirrors the rule engine's `cell_coverage` (same notion, same floor default 30).
+#[derive(Debug, Clone, Default)]
+pub struct Coverage { pub phones: usize, pub states: usize, pub thin_states: usize, pub min_leaf_n: f64, pub median_leaf_n: f64, pub thin_by_phone: std::collections::BTreeMap<String, usize> }
+pub fn coverage(model: &Model, specs: &[PhoneSpec], floor: f64) -> Result<Coverage, String> {
+    let mut c = Coverage { min_leaf_n: f64::INFINITY, ..Default::default() }; let mut ns: Vec<f64> = Vec::new();
+    for sp in specs {
+        let cx = &sp.ctx; c.phones += 1;
+        let trees = model.state_trees.get(&cx.phone).ok_or_else(|| format!("no model for phone {}", cx.phone))?;
+        for s in 0..NSTATE {
+            let leaf = trees[s].find(cx).ok_or_else(|| format!("no state leaf for phone {} state {s}", cx.phone))?;
+            c.states += 1; ns.push(leaf.n); if leaf.n < c.min_leaf_n { c.min_leaf_n = leaf.n; }
+            if leaf.n < floor { c.thin_states += 1; *c.thin_by_phone.entry(cx.phone.clone()).or_insert(0) += 1; }
+        }
+    }
+    ns.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); c.median_leaf_n = if ns.is_empty() { 0.0 } else { ns[ns.len() / 2] }; if !c.min_leaf_n.is_finite() { c.min_leaf_n = 0.0; }
+    Ok(c)
+}
 pub fn generate(model: &Model, specs: &[PhoneSpec]) -> Result<Vec<Frame>, String> {
     let mut means: Vec<Vec<f64>> = Vec::new(); let mut vars: Vec<Vec<f64>> = Vec::new(); let mut dmeans: Vec<Vec<f64>> = Vec::new(); let mut dvars: Vec<Vec<f64>> = Vec::new();
     for sp in specs {

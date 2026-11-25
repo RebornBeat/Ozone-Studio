@@ -279,6 +279,8 @@ async function handle(tool, input) {
         if (!j || !j.audio_base64) { res.push({ out, ok: false, error: "no audio returned" }); continue; }
         fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, Buffer.from(j.audio_base64, "base64"));
         if (input.return_segments && j.profiles?.segments) fs.writeFileSync(out.replace(/\.wav$/, "") + ".segments.json", JSON.stringify(j.profiles.segments));
+        // K4 (EDITED 2026-11-25, uncompiled/untested): the engine's render PROVENANCE (tables / trajectories source, profile source = graph container or files, trajectory-cell COVERAGE) is kept beside every render so a WER change can be attributed to graph coverage (ladder.py / stage_wer.py read it).
+        if (j.profiles) { const { segments, ...meta } = j.profiles; fs.writeFileSync(out.replace(/\.wav$/, "") + ".meta.json", JSON.stringify(meta)); }
         res.push({ out, ok: !j.error, error: j.error ?? null, engine: j.engine ?? null });
       }
       const bad = res.filter((x) => !x.ok);

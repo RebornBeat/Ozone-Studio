@@ -43,6 +43,8 @@ mod capture;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum HyperspectralModalityAction {
+    /// K14: native per-span measurement (see the K14 block at the end of this file).
+    Measure { items: Vec<SpectrumItem> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze a hyperspectral/multispectral image
@@ -778,6 +780,8 @@ pub enum HyperspectralOperation {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HyperspectralModalityOutput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<serde_json::Value>,
     pub success: bool,
     /// Set when a graph save failed. The graph built in this run is still returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2021,6 +2025,7 @@ impl PipelineExecutor {
                         Err(e) => Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }),
                     }
                 }
+                HyperspectralModalityAction::Measure { items } => Ok(HyperspectralModalityOutput { success: true, measured: Some(measure_spectra(&items)), ..Default::default() }),
                 HyperspectralModalityAction::Analyze {
                     data, extract_materials, extract_chemistry, extract_biology, extract_anomalies, unmix_pixels
                 } => {
@@ -2560,4 +2565,36 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
+#[allow(dead_code)]
+fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SpectrumItem { pub id: String, pub wavelengths_nm: Vec<f32>, pub values: Vec<f32> }
+/// Spectrum descriptors per item: band count / range, mean, value-weighted centroid (nm), least-squares slope (per µm), peak wavelength, and CONTINUUM-REMOVED absorption (upper convex hull continuum; depth = 1 − value/hull): deepest depth and its wavelength. Wavelengths must be strictly increasing and match `values`, else `invalid` with the reason.
+fn measure_spectra(items: &[SpectrumItem]) -> serde_json::Value {
+    let mut out = Vec::new();
+    for it in items {
+        let n = it.values.len();
+        if n < 3 || it.wavelengths_nm.len() != n { out.push(serde_json::json!({ "id": it.id, "status": "invalid", "reason": "need >= 3 bands and wavelengths_nm of equal length" })); continue; }
+        if it.wavelengths_nm.windows(2).any(|w| !(w[1] > w[0])) { out.push(serde_json::json!({ "id": it.id, "status": "invalid", "reason": "wavelengths_nm must be strictly increasing" })); continue; }
+        let x: Vec<f64> = it.wavelengths_nm.iter().map(|v| *v as f64).collect(); let y: Vec<f64> = it.values.iter().map(|v| *v as f64).collect();
+        let mean = y.iter().sum::<f64>() / n as f64; let sum_y: f64 = y.iter().sum();
+        let centroid = if sum_y > 0.0 { Some(x.iter().zip(y.iter()).map(|(a, b)| a * b).sum::<f64>() / sum_y) } else { None };
+        let um: Vec<f64> = x.iter().map(|v| v / 1000.0).collect(); let mu = um.iter().sum::<f64>() / n as f64;
+        let sxx: f64 = um.iter().map(|u| (u - mu).powi(2)).sum(); let sxy: f64 = um.iter().zip(y.iter()).map(|(u, v)| (u - mu) * (v - mean)).sum();
+        let slope = if sxx > 0.0 { Some(sxy / sxx) } else { None };
+        let pk = (0..n).max_by(|&i, &j| y[i].partial_cmp(&y[j]).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(0);
+        // upper hull (monotone chain)
+        let mut h: Vec<usize> = Vec::new();
+        for i in 0..n { while h.len() >= 2 { let (a, b) = (h[h.len() - 2], h[h.len() - 1]); let cross = (x[b] - x[a]) * (y[i] - y[a]) - (y[b] - y[a]) * (x[i] - x[a]); if cross >= 0.0 { h.pop(); } else { break; } } h.push(i); }
+        let (mut best, mut best_nm) = (0.0f64, None);
+        for w in h.windows(2) { for k in w[0]..=w[1] { let t = (x[k] - x[w[0]]) / (x[w[1]] - x[w[0]]); let hv = y[w[0]] + t * (y[w[1]] - y[w[0]]); if hv > 0.0 { let d = 1.0 - y[k] / hv; if d > best { best = d; best_nm = Some(x[k]); } } } }
+        out.push(serde_json::json!({ "id": it.id, "status": "ok", "bands": n, "range_nm": [x[0], x[n - 1]], "mean": mean, "centroid_nm": centroid, "slope_per_um": slope, "peak_nm": x[pk], "deepest_absorption_depth": best, "deepest_absorption_nm": best_nm }));
+    }
+    serde_json::json!({ "spectra": out, "method": "continuum removal against the upper convex hull of the spectrum; slope = least squares of value on wavelength in µm" })
 }

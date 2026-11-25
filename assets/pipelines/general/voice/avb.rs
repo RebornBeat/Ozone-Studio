@@ -113,6 +113,18 @@ pub fn load_custom_profiles(data_dir: &Path) -> (Vec<Profile>, Vec<String>) {
 
 /// Resolve a profile by name (built-in, then custom), then apply inline overrides (a JSON object of Profile fields).
 thread_local! { static PROFILE_NOTES: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new()); }
+thread_local! { static PROVENANCE: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None); }
+thread_local! { static CELL_COV: std::cell::RefCell<[u32; 3]> = std::cell::RefCell::new([0; 3]); }
+/// Where the last resolved profile came from (graph container id vs files/builtin).
+pub fn take_provenance() -> Option<String> { PROVENANCE.with(|c| c.borrow_mut().take()) }
+/// K3/K4 (EDITED 2026-11-25, uncompiled/untested): COVERAGE of the trajectory-cell lookups of the last render: how many vowel edges were served by a full context cell (own place × other-side place), by the coarser place cell, or by NO fitted cell (hand value) — so a WER change is attributable to graph coverage and thin cells are visible, never hidden.
+pub fn take_cell_coverage() -> serde_json::Value { CELL_COV.with(|c| { let v = *c.borrow_mut(); *c.borrow_mut() = [0; 3]; let n = (v[0] + v[1] + v[2]).max(1) as f64; serde_json::json!({ "full_cell": v[0], "place_cell": v[1], "no_fitted_cell": v[2], "fitted_share": ((v[0] + v[1]) as f64 / n * 1000.0).round() / 1000.0 }) }) }
+/// K3: BACKOFF lookup. Tables may carry context cells `V|own|other` (own = the neighbour on the transition side, other = the neighbour on the far side, both place classes) beside the place cells `V|own`; the most specific cell wins, else the coarser one, else None (hand value stays). Each lookup is counted.
+fn cell_lookup(map: &std::collections::HashMap<String, [f32; 3]>, v: &str, own: &str, other: &str) -> Option<[f32; 3]> {
+    if let Some(d) = map.get(&format!("{v}|{own}|{other}")) { CELL_COV.with(|c| c.borrow_mut()[0] += 1); return Some(*d); }
+    if let Some(d) = map.get(&format!("{v}|{own}")) { CELL_COV.with(|c| c.borrow_mut()[1] += 1); return Some(*d); }
+    CELL_COV.with(|c| c.borrow_mut()[2] += 1); None
+}
 /// Notes from the last profile resolution on this thread (a requested profile/class that was NOT found). Entries starting with `ERROR:` make the render fail loudly; others are reported beside the audio. Never silent.
 pub fn take_profile_notes() -> Vec<String> { PROFILE_NOTES.with(|c| std::mem::take(&mut *c.borrow_mut())) }
 pub fn resolve_profile(name: Option<&str>, overrides: Option<&serde_json::Value>, data_dir: &Path) -> Profile {
@@ -124,7 +136,8 @@ pub fn resolve_profile(name: Option<&str>, overrides: Option<&serde_json::Value>
     let want = match (&class, want.as_str()) { (Some(c), "ozone-default") => format!("ozone-{lang}-{c}"), _ => want };
     // X7 (EDITED 2026-11-25, uncompiled/untested): a profile the HOST resolved from the graph (`profile_params.profile_resolved` = {name, container_id, params}) wins over the cache files; its provenance (the container id) is noted beside the audio. Without it, the cache files are used as before.
     let resolved = overrides.and_then(|v| v.get("profile_resolved")).and_then(|r| { let mut p = serde_json::from_value::<Profile>(r.get("params")?.clone()).ok()?; p.name = r.get("name").and_then(|n| n.as_str()).unwrap_or(&p.name).to_string(); let cid = r.get("container_id").and_then(|c| c.as_u64()); Some((p, cid)) });
-    if let Some((p, cid)) = &resolved { PROFILE_NOTES.with(|c| c.borrow_mut().push(format!("profile '{}' from the graph (container {})", p.name, cid.map(|c| c.to_string()).unwrap_or_else(|| "?".into())))); }
+    // informational provenance (NOT an error note: the evaluation harness requires `error` empty) — returned in the render's `profiles.profile_source`
+    PROVENANCE.with(|c| *c.borrow_mut() = Some(match &resolved { Some((p, cid)) => format!("graph: profile '{}' (container {})", p.name, cid.map(|c| c.to_string()).unwrap_or_else(|| "?".into())), None => "files/builtin (no graph-resolved profile in the request)".to_string() }));
     let found = if let Some((p, _)) = resolved { Some(p) } else { builtin_profiles().into_iter().chain(load_custom_profiles(data_dir).0).find(|p| p.name.to_lowercase() == want) };
     if found.is_none() {
         PROFILE_NOTES.with(|c| c.borrow_mut().push(if class.is_some() { format!("ERROR: no class profile '{want}' (run make_class_profiles.py) — the pooled default is NOT used for a class request") } else { format!("profile '{want}' not found — the default profile was used") }));
@@ -359,6 +372,17 @@ fn traj() -> &'static Traj {
     static T: std::sync::OnceLock<Traj> = std::sync::OnceLock::new();
     T.get_or_init(|| tables_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_traj(&v)).unwrap_or_default())
 }
+/// K6 (EDITED 2026-11-25, uncompiled/untested): MEASURED function-word vowel CENTRALISATION. `<data_dir>/voice/reductions.json` = the output of fit_reductions.py (`{"reductions": {"function_word_formant_shift": s, ...}}`, s < 1 = pulled toward the schwa centre; measured as the mean distance of function-word vowel formants to the schwa centre relative to content-word tokens of the SAME vowel). Absent file / absent value = no change; `OZONE_AVB_OFF=reduce` switches it off for comparison.
+pub fn function_word_shift() -> Option<f32> {
+    static R: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *R.get_or_init(|| {
+        let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        std::fs::read_to_string(std::path::Path::new(&dir).join("voice").join("reductions.json")).ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("reductions").and_then(|r| r.get("function_word_formant_shift")).and_then(|x| x.as_f64()))
+            .map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.0 && *x <= 1.5)
+    })
+}
 /// place class of a phone symbol for the transition tables
 pub fn place_of(sym: &str) -> &'static str {
     match sym {
@@ -592,6 +616,13 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
                         u.ms *= if !w.content { 0.8 } else if p.stress == 1 { 1.15 } else if p.stress == 0 { 0.75 } else { 0.95 };
                     }
                     if let Some((inh, mf, pc)) = dctx { u.ms = duration::apply(inh, mf, pc); }
+                    // K6: a vowel of a FUNCTION word is pulled toward the schwa centre by the measured ratio (the centre = this engine's own schwa target, not an invented value)
+                    if v && !w.content && abl("reduce") && u.voicing >= 0.5 {
+                        if let Some(sh) = function_word_shift() {
+                            let mut cu = Vec::new(); phone_units("AH", 0, &mut cu);
+                            if let Some(c) = cu.first() { for j in 0..2 { u.f[j] = c.f[j] + (u.f[j] - c.f[j]) * sh; } }
+                        }
+                    }
                     if v { last_vowel_seg = Some(segs.len()); }
                     speech_ms += u.ms;
                     labels.push(p.sym.clone());
@@ -719,7 +750,8 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             // X8: the measured onset deflection of this vowel after this place replaces the previous phone's steady targets as the start of the transition
             let mut pf = p.f;
             if fit_tr && is_vowel(&labels[idx]) {
-                if let Some(d) = tj.onset.get(&format!("{}|{}", labels[idx], place_of(&labels[idx - 1]))) { for j in 0..3 { pf[j] = cur.u.f[j] + d[j]; } }
+                let far = if idx + 1 < labels.len() { place_of(&labels[idx + 1]) } else { "sil" };
+                if let Some(d) = cell_lookup(&tj.onset, &labels[idx], place_of(&labels[idx - 1]), far) { for j in 0..3 { pf[j] = cur.u.f[j] + d[j]; } }
             }
             for j in 0..3 {
                 f[j] = blend(pf[j], f[j], k);
@@ -735,7 +767,8 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
             let nx = segs[idx + 1].u;
             let mut nf = nx.f;
             if fit_tr && is_vowel(&labels[idx]) {
-                if let Some(d) = tj.offset.get(&format!("{}|{}", labels[idx], place_of(&labels[idx + 1]))) { for j in 0..3 { nf[j] = cur.u.f[j] + d[j]; } }
+                let far = if idx > 0 { place_of(&labels[idx - 1]) } else { "sil" };
+                if let Some(d) = cell_lookup(&tj.offset, &labels[idx], place_of(&labels[idx + 1]), far) { for j in 0..3 { nf[j] = cur.u.f[j] + d[j]; } }
             }
             for j in 0..3 {
                 f[j] = blend(f[j], nf[j], k);

@@ -2016,6 +2016,16 @@ async fn get_callgraph_files(
 /// GET /capability/gaps — EVERY recorded capability gap (`capability_gaps.json`), whatever its status: `missing`, `methodology_drafted`,
 /// `not_needed`, `wanted`. The Marketplace overview lists only the `wanted` ones; this is the full ledger (rows are returned as stored,
 /// including `details` and the `resolutions` history; nothing is derived or scored).
+/// POST /capability/gap — R7 / K19 (EDITED 2026-11-25, uncompiled/untested): the GRADUATION consumer for re-mcp. A verified reverse-engineering finding with `graduate_as` becomes a durable capability gap (kind `tool`, source `reverse-engineering`, detail = the finding + its deciding probe containers + the target) that the existing closure consumes (methodology draft + tool creation on identified need — nothing is built or executed here). Body: {name, detail?, target_container_id?, finding_container_id?, probe_container_ids?[]}. Idempotent: an existing gap of the same kind+name is not duplicated (`record_capability_gaps` dedupes). Internal-token gated like every non-public route.
+async fn post_capability_gap(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let name = body["name"].as_str().unwrap_or("").trim().to_string();
+    if name.is_empty() { return Json(serde_json::json!({ "success": false, "error": "`name` is required" })); }
+    let probes = body["probe_container_ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    let detail = format!("{} | discovered_via: reverse-engineering | target container {} | finding container {} | deciding probe containers [{}]", body["detail"].as_str().unwrap_or("verified reverse-engineering finding"), body["target_container_id"], body["finding_container_id"], probes);
+    let n = crate::orchestrator::tool_binding::record_capability_gaps(&[crate::orchestrator::tool_binding::GapInput { kind: "tool".to_string(), name, source: "reverse-engineering".to_string(), detail }]);
+    Json(serde_json::json!({ "success": true, "new": n }))
+}
+
 async fn get_capability_gaps() -> Json<serde_json::Value> {
     let gaps = crate::orchestrator::tool_binding::capability_gaps();
     let mut by_status = serde_json::Map::new();
@@ -6066,6 +6076,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/jurisdiction/erasure/plan", post(post_jurisdiction_erasure_plan))
         .route("/jurisdiction/erasure/apply", post(post_jurisdiction_erasure_apply))
         .route("/capability/gaps", get(get_capability_gaps))
+        .route("/capability/gap", post(post_capability_gap))
         .route("/callgraph/system", get(get_callgraph_system))
         .route("/callgraph/live", get(get_callgraph_live))
         .route("/callgraph/runs", get(get_callgraph_runs))

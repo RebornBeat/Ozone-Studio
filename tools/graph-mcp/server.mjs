@@ -42,7 +42,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -98,6 +98,23 @@ async function handle(tool, input) {
     const res = await fetch(`${host}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify(input) });
     const j = await res.json().catch(() => ({}));
     return j.success ? { success: true, output: j.result ?? j } : { success: false, error: j.error ?? `host answered ${res.status}` };
+  }
+  if (tool === "graph_tokens") {
+    // K5 (EDITED 2026-11-25, uncompiled/untested): SAME-WORD RETRIEVAL across speakers — the per-token lookup the acoustic side lacks. {word, graph_ids | corpus, per_speaker?} → for every aligned occurrence of the word (Word —Contains→ Phone) the phone-position statistics over ALL matching tokens, nothing sampled:
+    // per (phone, position): count, duration median/p10/p90 (exact quantiles) and a 1 ms duration histogram (mergeable). `per_speaker: true` also groups by the recording's speaker (Speaker —Contains→ Recording is reached by the `up` step). Graph ids come from the call or the corpus registry (~/ozone-data/voicebox/manifests/graph_containers.json).
+    const word = String(input.word ?? "").trim(); if (!word) throw new Error("`word` is required");
+    let ids = Array.isArray(input.graph_ids) ? input.graph_ids.map(Number) : null;
+    if (!ids && input.corpus) { try { ids = JSON.parse(fs.readFileSync(path.join(os.homedir(), "ozone-data/voicebox/manifests/graph_containers.json"), "utf8"))[input.corpus]?.containers ?? null; } catch { ids = null; } }
+    if (!ids?.length) throw new Error("give `graph_ids` or a `corpus` key present in graph_containers.json");
+    const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+    const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+    const forms = [...new Set([word, word.toLowerCase(), word.toUpperCase(), word[0].toUpperCase() + word.slice(1).toLowerCase()])];
+    const q = { graph_ids: ids, select: "Word", where: [{ field: "name", op: "in", value: forms }], steps: [{ edge: "Contains", dir: "out", type: "Phone" }],
+      group_by: ["step0.name", "step0.index", ...(input.per_speaker ? ["step0.speaker"] : [])],
+      aggregate: [{ op: "count" }, { op: "quantile", field: "step0.duration_ms", q: 0.1 }, { op: "quantile", field: "step0.duration_ms", q: 0.5 }, { op: "quantile", field: "step0.duration_ms", q: 0.9 }, { op: "hist", field: "step0.duration_ms", lo: 0, hi: 800, bins: 800 }] };
+    const res = await fetch(`${host}/graph/query`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify(q) });
+    const j = await res.json().catch(() => ({}));
+    return j.success ? { success: true, output: { word, forms, graph_ids: ids, result: j.result ?? j, note: "every aligned token of the word in these graphs; `step0.speaker` only exists when the extractor wrote a speaker property on Phone nodes — otherwise group by recording through the lineage links" } } : { success: false, error: j.error ?? `host answered ${res.status}` };
   }
   if (tool === "graph_link") {
     // J8 (EDITED 2026-11-25, uncompiled/untested): CONTAINER-LEVEL LINEAGE. Span-out walks relationships BETWEEN containers; the recorder only linked a graph to its subject file and to graphs with an identical subject. {links:[{from, to, type, inverse?}]} writes `type` on `from` (→ `to`) and, when `inverse` is given, the inverse on `to`

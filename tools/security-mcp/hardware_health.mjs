@@ -49,8 +49,20 @@ async function buildGuard(input) {
   const m = await memoryPressure(); const need = Number(input.need_mb ?? 4096); const some = Number((m.psi_memory ?? "").match(/some avg10=([\d.]+)/)?.[1] ?? 0);
   const ok = m.available_mb >= need && some < 5; return { ok, available_mb: m.available_mb, needed_mb: need, psi_some_avg10: some, advice: ok ? "enough free memory for a build of the stated size" : `do NOT build now: ${m.available_mb < need ? `only ${m.available_mb} MB available, ${need} MB needed` : "memory pressure already high"} — close the browser / stop heavy processes, build with -j1 (a -j3 host check on this 7.6 GB machine triggered the 2026-11-25 OOM session kill)` };
 }
-export const HW_TOOLS = ["usb_ports", "usb_events", "crash_forensics", "memory_pressure", "build_guard"];
+/** K20 (EDITED 2026-11-25, uncompiled/untested): which of the host's tool servers are UP, and each registry row's `auto_start` opt-in. The host's `McpTool::auto_start` is a per-tool OPERATOR opt-in ("never pre-decided by a registration call") — this tool only REPORTS; it never flips it. To opt a tool in: POST /mcp/tools/<name>/autostart {"enabled": true} (the operator, from an operator session). Rows come from GET /mcp/tools with the internal token this tool server holds. */
+import net from "node:net";
+import { internalTokenValue } from "../shared/guard.mjs";
+const tcp = (port) => new Promise((r) => { const s = net.connect({ host: "127.0.0.1", port, timeout: 800 }); s.on("connect", () => { s.destroy(); r(true); }); s.on("error", () => r(false)); s.on("timeout", () => { s.destroy(); r(false); }); });
+async function toolServers() {
+  const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051"; const tok = internalTokenValue(); let rows = null, rowsErr = null;
+  try { const res = await fetch(`${host}/mcp/tools`, { headers: tok ? { "x-oz-internal": tok } : {} }); const j = await res.json(); rows = Array.isArray(j) ? j : (j.tools ?? j.rows ?? null); if (!rows) rowsErr = "unrecognised /mcp/tools shape"; } catch (e) { rowsErr = String(e?.message ?? e); }
+  const known = { "re-mcp": 3260, "android-mcp": 3277, "browser-mcp": 3280, "browser-farm-mcp": 3281, "document-mcp": 3282, "ears-mcp": 3283, "graph-mcp": 3289, "security-mcp": 3240, "dna-mcp": 3271, "chemistry-mcp": 3272, "proteomics-mcp": 3273, "geospatial-mcp": 3274, "mesh-mcp": 3276, "cad-mcp": 3286, "ee-mcp": 3285, "craft-mcp": 3288 };
+  const out = [];
+  for (const [name, port] of Object.entries(known)) { const row = rows?.find((r) => r.name === name || String(r.endpoint ?? "").includes(`:${port}`)); out.push({ name, port, up: await tcp(port), registered: !!row, auto_start: row ? !!row.auto_start : null }); }
+  return { servers: out, down: out.filter((s) => !s.up).map((s) => s.name), down_and_not_autostart: out.filter((s) => !s.up && s.auto_start === false).map((s) => s.name), registry_rows_error: rowsErr, note: "auto_start is the operator's per-tool opt-in; this report never changes it" };
+}
+export const HW_TOOLS = ["usb_ports", "usb_events", "crash_forensics", "memory_pressure", "build_guard", "tool_servers"];
 export async function handle(tool, input) {
   if (tool === "usb_ports") return usbPorts(); if (tool === "usb_events") return usbEvents(input); if (tool === "crash_forensics") return crashForensics(input);
-  if (tool === "memory_pressure") return memoryPressure(); if (tool === "build_guard") return buildGuard(input); throw new Error(`unknown hardware tool ${tool}`);
+  if (tool === "memory_pressure") return memoryPressure(); if (tool === "build_guard") return buildGuard(input); if (tool === "tool_servers") return toolServers(); throw new Error(`unknown hardware tool ${tool}`);
 }

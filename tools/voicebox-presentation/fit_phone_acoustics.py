@@ -27,7 +27,7 @@ def iter_load(ids, cache):
             if len(lex) == len(pl):
                 for p, l in zip(pl, lex): stress_of[p["node_id"]] = int(l[-1]) if l[-1].isdigit() else None
         for rid, pl in phones.items():
-            if spk.get(rid) in EXCL or N[rid]["properties"].get("split") == "heldout": continue   # H12: held-out is a graph fact (Recording.split) as well as the declared speaker list
+            if spk.get(rid) in EXCL or N[rid]["properties"].get("split") in ("heldout", "reference"): continue   # K10: `reference` recordings (Piper/other voices) are COMPARISON ONLY — never fitted on   # H12: held-out is a graph fact (Recording.split) as well as the declared speaker list
             pl.sort(key=lambda n: n["properties"]["index"]); r = N[rid]["properties"]
             toks = [{"ph": p["name"], "start_ms": p["properties"]["start_ms"], "end_ms": p["properties"]["end_ms"], "ms": p["properties"]["duration_ms"], "stress": stress_of.get(p["node_id"])} for p in pl if p["name"] != "SIL"]
             yield {"id": N[rid]["name"], "audio_path": r["audio_path"], "speaker": spk.get(rid, "unknown"), "tokens": toks}

@@ -41,8 +41,11 @@ def worker(cid):
                 if not nb: continue
                 e = [edge(F[j], idxs) for j in range(3)]
                 if all(x is not None for x in e):
-                    key = f'{t["ph"]}|{place(nb)}'; cell = store.setdefault(key, [_sk(-2500, 2500), _sk(-2500, 2500), _sk(-2500, 2500)])
-                    for j in range(3): cell[j].add(e[j] - nuc[j])
+                    # K3 (EDITED 2026-11-25, uncompiled/untested): TWO cell levels per token — the place cell `V|own` (as before) and the CONTEXT cell `V|own|other` (own = the neighbour on this side, other = the neighbour on the far side, "sil" at an edge/silence), which the engine's backoff lookup tries first
+                    far = (place(right) if right else "sil") if side == "L" else (place(left) if left else "sil")
+                    for key in (f'{t["ph"]}|{place(nb)}', f'{t["ph"]}|{place(nb)}|{far}'):
+                        cell = store.setdefault(key, [_sk(-2500, 2500), _sk(-2500, 2500), _sk(-2500, 2500)])
+                        for j in range(3): cell[j].add(e[j] - nuc[j])
                 ti = conv_time(F[1], dur, nuc[1], from_end=(side == "R"))
                 if ti is not None: part[tk].setdefault(place(nb), _sk(0, 400, 800)).add(ti)
     return part
@@ -58,7 +61,7 @@ def main(a):
     med3 = lambda cell: [round(c.median(), 1) for c in cell]
     tin = {p: sk for p, sk in merged["in"].items()}; tout = {p: sk for p, sk in merged["out"].items()}
     res = {"transitions": {"in_ms": {p: round(sk.median(), 1) for p, sk in tin.items() if sk.n >= MIN_N}, "out_ms": {p: round(sk.median(), 1) for p, sk in tout.items() if sk.n >= MIN_N},
-                           "onset": {k: med3(c) for k, c in merged["onset"].items() if c[0].n >= MIN_N}, "offset": {k: med3(c) for k, c in merged["offset"].items() if c[0].n >= MIN_N}},
+                           "onset": {k: med3(c) for k, c in merged["onset"].items() if c[0].n >= MIN_N}, "offset": {k: med3(c) for k, c in merged["offset"].items() if c[0].n >= MIN_N}},   # keys `V|place` AND `V|place|farplace`; a context cell under MIN_N tokens is ABSENT so the engine backs off to the place cell
            "counts": {"in": {p: sk.n for p, sk in tin.items()}, "out": {p: sk.n for p, sk in tout.items()}, "onset_cells": len(merged["onset"]), "offset_cells": len(merged["offset"])},
            "class": cls, "source": "graph:" + ",".join(map(str, ids)), "recordings": merged["recordings"], "measure_spec": FA.SPEC, "method": "map–reduce, Measure track=9 (cached), mergeable sketches, medians per neighbour place class; cells under MIN_N absent"}
     from sketch import Sk

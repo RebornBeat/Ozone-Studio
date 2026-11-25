@@ -1600,6 +1600,15 @@ async fn create_graph(
         edge_id += 2; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER of the sonar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse (none: Sonar declares no inverse type) (inbound reachability). PartOf is carried by Contains.
+    {
+        let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+        for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
+        for (_, mut v) in by_kind { v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); for w in v.windows(2) {
+            edges.push(SonarGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: SonarEdgeType::Precedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated → save initial graph ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&SonarGraph {

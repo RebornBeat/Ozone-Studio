@@ -81,7 +81,7 @@ function reply(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
-import { guardOk } from "../shared/guard.mjs";
+import { guardOk, internalTokenValue } from "../shared/guard.mjs";
 const server = createServer((req, res) => {
   if (!guardOk(req, res)) return; // loopback guard (tools/shared/guard.mjs)
   if (req.method !== "POST" || !(req.url ?? "").startsWith("/call")) {
@@ -183,7 +183,16 @@ const server = createServer((req, res) => {
         c.local_state.context.relationships = input.probe_container_ids.map((x) => ({ target_id: Number(x), relation_type: "ValidatedBy", discovered_via: "ToolOutput", graph_hops: null }));
         const r = await zseiQuery({ CreateContainer: { parent_id: input.target_container_id, container: c } });
         if (!r.success) { reply(res, 200, { success: false, error: r.error ?? "finding failed" }); return; }
-        reply(res, 200, { success: true, output: { finding_container_id: r.result.ContainerID, verified: input.verified, graduate_as: input.verified ? input.graduate_as ?? null : null } });
+        // K19 (EDITED 2026-11-25, uncompiled/untested): graduation — a verified finding with `graduate_as` is handed to the host's capability-gap record (POST /capability/gap, internal token held by THIS tool server), which the tool-creation closure consumes.
+        let graduation = null;
+        if (input.verified && input.graduate_as) {
+          try {
+            const tok = internalTokenValue(); if (!tok) throw new Error("no internal token available");
+            const g = await fetch(`${OZONE_HOST}/capability/gap`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ name: input.graduate_as, detail: input.hypothesis, target_container_id: input.target_container_id, finding_container_id: r.result.ContainerID, probe_container_ids: input.probe_container_ids }) });
+            graduation = await g.json().catch(() => ({ success: false, error: `host answered ${g.status}` }));
+          } catch (e) { graduation = { success: false, error: String(e?.message ?? e) }; }
+        }
+        reply(res, 200, { success: true, output: { finding_container_id: r.result.ContainerID, verified: input.verified, graduate_as: input.verified ? input.graduate_as ?? null : null, graduation } });
       } else if (tool === "re_profile_get") {
         // R4: the profile + counts read live from the children.
         const t = await zseiQuery({ GetContainer: { container_id: input.target_container_id } }); const C = t?.result?.Container;

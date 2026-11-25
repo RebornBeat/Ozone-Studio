@@ -9,6 +9,7 @@ import fit_phone_acoustics as FA
 from host_call import call
 MIN_N = 30
 def main(a):
+    install = "--install" in a; a = [x for x in a if x != "--install"]   # K6: --install copies the result to <zsei_data>/voice/reductions.json, which the engine reads (OZONE_AVB_OFF=reduce switches it off)
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
     allw = sorted(cache.keys())
     cls = {}
@@ -36,4 +37,6 @@ def main(a):
                 if dc > 0: shifts.append(df / dc)
     res = {"reductions": {"function_word_vowel_ratio": round(st.median(ratios), 3) if len(ratios) >= MIN_N else None, "function_word_formant_shift": round(st.median(shifts), 3) if len(shifts) >= 5 else None, "n_tokens": len(ratios)}}
     json.dump(res, open(out, "w"), indent=1); print(json.dumps(res))
+    if install:
+        dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "zsei_data", "voice", "reductions.json"); os.makedirs(os.path.dirname(dst), exist_ok=True); json.dump(res, open(dst, "w"), indent=1); print("installed", os.path.abspath(dst))
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 4 else print(__doc__)

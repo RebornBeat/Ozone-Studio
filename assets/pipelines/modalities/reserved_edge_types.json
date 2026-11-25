@@ -25,6 +25,13 @@
    "DrivesMotorAction": "needs decoded-to-action tie",
    "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
    "CommandsRobotJoint": "written by the cross-modal command pass as CommandsKinematicJoint"
+  },
+  "radar": {
+   "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
+   "PartOf": "membership is carried by Contains/TracksTarget"
+  },
+  "sonar": {
+   "PartOf": "membership is carried by Contains"
   }
  },
  "to_emit_next": {

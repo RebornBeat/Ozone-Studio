@@ -44,6 +44,8 @@ mod capture;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum RadarModalityAction {
+    /// K14: native per-span measurement (see the K14 block at the end of this file).
+    Measure { detections: Vec<RadarDetection>, items: Vec<MeasureSpan> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze raw radar data: produce RadarAnalysisResult
@@ -888,6 +890,8 @@ pub enum RadarOperation {
 pub struct RadarModalityOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<serde_json::Value>,
     pub success: bool,
     pub graph_id: Option<u64>,
     pub graph: Option<RadarGraph>,
@@ -2012,6 +2016,16 @@ async fn create_graph(
     // ── ZSEI HOOK 1: OnGraphCreated ──
     // (graph container registration happens in persist_radar_graph)
     // Register in /Modalities/Radar root container
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER of the radar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse `TemporalFollows` (inbound reachability). `TemporalPrecedes` is the same relation as `Precedes` under another name and is reserved (not duplicated); `PartOf` is carried by `TracksTarget`/Contains.
+    {
+        let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+        for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
+        for (_, mut v) in by_kind { v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); for w in v.windows(2) {
+            edges.push(RadarGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: RadarEdgeType::Precedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            edges.push(RadarGraphEdge { edge_id, from_node: w[1].1, to_node: w[0].1, edge_type: RadarEdgeType::TemporalFollows, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } }
+    }
+
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&RadarGraph {
         zero_shot_relations: vec![],
@@ -2233,6 +2247,7 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
                 Err(e) => Ok(RadarModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
         }
+        RadarModalityAction::Measure { detections, items } => Ok(RadarModalityOutput { success: true, measured: Some(measure_radar(&detections, &items)), ..Default::default() }),
         RadarModalityAction::Analyze {
             data,
             extract_targets,
@@ -2859,4 +2874,24 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
+#[allow(dead_code)]
+fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+/// Radar spans (detections inside [start, end) by detection timestamp): count and rate, range / radial-velocity / RCS / SNR quantiles (p10, p50, p90, min, max), azimuth extent.
+fn measure_radar(dets: &[RadarDetection], items: &[MeasureSpan]) -> serde_json::Value {
+    let mut out = Vec::new();
+    for it in items {
+        let d: Vec<&RadarDetection> = dets.iter().filter(|x| x.timestamp >= it.start_s && x.timestamp < it.end_s).collect();
+        if d.is_empty() { out.push(serde_json::json!({ "id": it.id, "status": "empty", "n": 0 })); continue; }
+        let col = |f: &dyn Fn(&RadarDetection) -> f64| -> serde_json::Value { let mut v: Vec<f64> = d.iter().map(|x| f(x)).filter(|x| x.is_finite()).collect(); let (lo, hi) = (v.iter().cloned().fold(f64::INFINITY, f64::min), v.iter().cloned().fold(f64::NEG_INFINITY, f64::max)); serde_json::json!({ "min": lo, "p10": mz_q(&mut v, 0.1), "p50": mz_q(&mut v, 0.5), "p90": mz_q(&mut v, 0.9), "max": hi }) };
+        let (az_lo, az_hi) = (d.iter().map(|x| x.azimuth_deg as f64).fold(f64::INFINITY, f64::min), d.iter().map(|x| x.azimuth_deg as f64).fold(f64::NEG_INFINITY, f64::max));
+        let dur = (it.end_s - it.start_s).max(1e-9);
+        out.push(serde_json::json!({ "id": it.id, "status": "ok", "n": d.len(), "detections_per_s": d.len() as f64 / dur, "range_m": col(&|x| x.range_m as f64), "radial_velocity_ms": col(&|x| x.velocity_ms as f64), "rcs_dbsm": col(&|x| x.rcs_dbsm as f64), "snr_db": col(&|x| x.snr_db as f64), "azimuth_deg": { "min": az_lo, "max": az_hi } }));
+    }
+    serde_json::json!({ "spans": out, "method": "quantiles over the detections of each span (nearest-rank), no filtering beyond finite values" })
 }

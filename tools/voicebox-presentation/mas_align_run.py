@@ -37,7 +37,9 @@ def rows_from_graph(ids):
         spk = {e["to_node"]: nodes[e["from_node"]] for e in g["edges"] if e["edge_type"] == "Contains" and nodes[e["from_node"]]["node_type"] == "Speaker"}
         for n in g["nodes"]:
             if n["node_type"] != "Recording": continue
-            p = n["properties"]; rows.append({"id": n["name"], "audio_path": p["audio_path"], "text": p["transcript"], "speaker": spk[n["node_id"]]["name"] if n["node_id"] in spk else "unknown", "graph_container": gid})
+            p = n["properties"]
+            if p.get("split") == "reference": continue   # K10: comparison-only voices are never alignment/training rows
+            rows.append({"id": n["name"], "audio_path": p["audio_path"], "text": p["transcript"], "speaker": spk[n["node_id"]]["name"] if n["node_id"] in spk else "unknown", "graph_container": gid})
     return rows
 def human(manifest, out_dir, iterations):
     os.makedirs(out_dir, exist_ok=True)

@@ -7847,3 +7847,6 @@ docs/STUDY_WHY_THE_LEXICON_GRAPH_MOVED_WER_AND_WHAT_GRAPH_SEARCH_CAN_DO_NEXT_202
 
 ## 2026-11-25 (CC) — remaining-edits ledger K1–K22 captured: docs/REMAINING_EDITS_LEDGER_K1_K22_2026-11-25.md
 Voice/graph levers K1–K11, EEG/cross-modal K12–K15, all-modality emission K16–K18 (293 types), wiring K19–K21, UI last K22. Build state: host lib + audio/eeg/BCI/voice/spss compile (capped -j1); tests running.
+
+## 2026-11-25 (CC) — K1–K21 EDITED (no build, no test), K22 UI last; ledger STATUS in docs/REMAINING_EDITS_LEDGER_K1_K22_2026-11-25.md; triage docs/EMISSION_TRIAGE_K16_2026-11-25.md
+Voice: cell backoff + coverage + provenance, source inversion, reductions, ladder, second ruler, SPSS coverage, reference voices (never training), per-class timing. Graph/tools: graph_tokens, graph_link, /capability/gap graduation, tool_servers report, build_guarded.sh. EEG/IMU/radar/hyperspectral/video native Measure + EEG feature builder. Emissions: video/radar/sonar/DNA added (ratchet re-written). K17 remainder = geospatial/chemistry/thermal/… DERIVE + ANALYSIS + CROSS classes per triage. Host + all tool servers currently DOWN after the crash.

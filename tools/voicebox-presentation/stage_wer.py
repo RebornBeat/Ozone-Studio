@@ -23,7 +23,11 @@ else:
 os.makedirs(f"{D}/{label}", exist_ok=True)
 P = {"breathiness": 0.08, "brightness": 0.5, "f0_hz": 130.0, "intensity": 0.8, "intonation": 1.0, "rate": 1.0, "roughness": 0.04, "tract": 1.0, "whisper": 0.0}
 if not all(os.path.exists(f"{D}/{label}/{r['id']}.wav") for r in rows): call("voice_render", {**({"table": os.path.expanduser(sys.argv[sys.argv.index("--table") + 1])} if "--table" in sys.argv else {}), "items": [{"text": r["text"], "out": f"{D}/{label}/{r['id']}.wav"} for r in rows], "profile_params": P, "avb_off": off})
-m = Model(os.path.expanduser("~/ozone-models/whisper/ggml-base.en.bin"), print_progress=False, n_threads=3)
+# K8 (EDITED 2026-11-25, uncompiled/untested): `--model <ggml file>` selects a SECOND RULER (a different recogniser than base.en, e.g. a larger Whisper the operator downloaded through quarantine); `--ruler <name>` labels it in the result. Renders are reused (only scoring reruns) so the same audio is judged by both rulers.
+MODEL = os.path.expanduser(sys.argv[sys.argv.index("--model") + 1]) if "--model" in sys.argv else os.path.expanduser("~/ozone-models/whisper/ggml-base.en.bin")
+RULER = sys.argv[sys.argv.index("--ruler") + 1] if "--ruler" in sys.argv else os.path.basename(MODEL)
+if not os.path.exists(MODEL): sys.exit(f"ruler model not found: {MODEL} (download it through the quarantine/download_check path; nothing is substituted)")
+m = Model(MODEL, print_progress=False, n_threads=3)
 E=N=0; sents=[]; dur=0
 SEX = json.load(open(os.path.expanduser(sys.argv[sys.argv.index("--sexmap") + 1]))) if "--sexmap" in sys.argv else {}
 for r in rows:
@@ -44,6 +48,14 @@ by_spk = {}
 for x in sents:
     if x["speaker"]: a, b = by_spk.get(x["speaker"], (0, 0)); by_spk[x["speaker"]] = (a + x["errors"], b + x["words"])
 spk_wers = sorted(round(a / max(1, b), 4) for a, b in by_spk.values())
-res = {"label": label, "avb_off": off, "sentences": sents, "wer": E / N, "words": N, "audio_s": dur, "wer_ci95": boot([(x["errors"], x["words"]) for x in sents]), "by_sex": by_sex,
+def _cov():   # K4: sum the engine-reported trajectory-cell coverage over every render of this run (absent meta = not reported, never zero-filled)
+    tot = {"full_cell": 0, "place_cell": 0, "no_fitted_cell": 0}; seen = 0; srcs = set()
+    for r in rows:
+        mp = f"{D}/{label}/{r['id']}.meta.json"
+        if os.path.exists(mp):
+            mt = json.load(open(mp)); seen += 1; srcs.add(str(mt.get("profile_source")))
+            for k in tot: tot[k] += int((mt.get("cell_coverage") or {}).get(k, 0))
+    n = sum(tot.values()); return {"renders_with_meta": seen, "of": len(rows), **tot, "fitted_share": round((tot["full_cell"] + tot["place_cell"]) / n, 3) if n else None, "profile_sources": sorted(srcs)} if seen else None
+res = {"label": label, "ruler": RULER, "cell_coverage": _cov(), "avb_off": off, "sentences": sents, "wer": E / N, "words": N, "audio_s": dur, "wer_ci95": boot([(x["errors"], x["words"]) for x in sents]), "by_sex": by_sex,
        "speakers": len(by_spk), "per_speaker_wer": {"min": spk_wers[0] if spk_wers else None, "median": spk_wers[len(spk_wers) // 2] if spk_wers else None, "max": spk_wers[-1] if spk_wers else None}}
-json.dump(res, open(f"{D}/{label}.json", "w")); print(label, off or "(all stages on)", f"WER={E/N:.3f} words={N} audio={dur:.0f}s", "ci95", res["wer_ci95"], "by_sex", {k: v["wer"] for k, v in by_sex.items()}, "speakers", res["speakers"])
+json.dump(res, open(f"{D}/{label}" + ("" if RULER == "ggml-base.en.bin" else "." + re.sub(r"[^A-Za-z0-9._-]", "_", RULER)) + ".json", "w")); print(label, off or "(all stages on)", f"WER={E/N:.3f} words={N} audio={dur:.0f}s", "ci95", res["wer_ci95"], "by_sex", {k: v["wer"] for k, v in by_sex.items()}, "speakers", res["speakers"])

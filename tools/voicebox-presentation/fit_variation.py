@@ -8,6 +8,7 @@ import collections, json, os, statistics as st, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."); GR = os.path.join(ROOT, "zsei_data", "graphs"); K = 12; PAUSE_MS = 100
 def recs(ids):
     ex = set(json.load(open(os.environ["OZONE_EXCLUDE_SPEAKERS"]))) if os.environ.get("OZONE_EXCLUDE_SPEAKERS") else set()
+    cls = os.environ.get("OZONE_FIT_CLASS") or None; sexmap = json.load(open(os.environ["OZONE_FIT_SEXMAP"])) if os.environ.get("OZONE_FIT_SEXMAP") else {}   # K11: per-class fit (same flags as the other fitters)
     for gid in ids:
         g = json.load(open(f"{GR}/structured_{gid}.json")); N = {n["node_id"]: n for n in g["nodes"]}
         ph = collections.defaultdict(list); spk = {}
@@ -17,7 +18,8 @@ def recs(ids):
             if a["node_type"] == "Recording" and b["node_type"] == "Phone": ph[e["from_node"]].append(b)
             elif a["node_type"] == "Speaker" and b["node_type"] == "Recording": spk[e["to_node"]] = a["name"]
         for rid, pl in ph.items():
-            if spk.get(rid) in ex or N[rid]["properties"].get("split") == "heldout": continue   # H12: held-out as a graph fact too
+            if spk.get(rid) in ex or N[rid]["properties"].get("split") in ("heldout", "reference"): continue   # H12: held-out as a graph fact too; K10: reference voices never
+            if cls and sexmap.get(spk.get(rid)) != cls: continue
             pl.sort(key=lambda n: n["properties"]["index"]); yield spk.get(rid, "unknown"), pl
 def _sk(lo, hi, nb=1500):
     from sketch import Sk
@@ -39,7 +41,9 @@ def worker(cid):
     return part
 def main(a):
     install = "--install" in a; profile = a[a.index("--profile") + 1] if "--profile" in a else "ozone-default"
-    a = [x for i, x in enumerate(a) if x not in ("--install", "--profile") and not (i and a[i - 1] == "--profile")]
+    if "--class" in a: os.environ["OZONE_FIT_CLASS"] = a[a.index("--class") + 1]   # K11: --class female|male (+ --sexmap) fits ONE class's pause hazard/rate; --profile ozone-en-female --install merges it into THAT class's baseline file
+    if "--sexmap" in a: os.environ["OZONE_FIT_SEXMAP"] = os.path.abspath(os.path.expanduser(a[a.index("--sexmap") + 1]))
+    a = [x for i, x in enumerate(a) if x not in ("--install", "--profile", "--class", "--sexmap") and not (i and a[i - 1] in ("--profile", "--class", "--sexmap"))]
     out, ids = a[0], [int(x) for x in a[1:]]
     import fanout
     p = fanout.run("variation_" + os.path.basename(out).replace(".json", ""), ids, worker, workers=int(os.environ.get("OZONE_FIT_WORKERS", "4")))

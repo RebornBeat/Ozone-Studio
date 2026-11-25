@@ -133,9 +133,6 @@
   "NormalField"
  ],
  "dna": [
-  "ContainedBy",
-  "Overlaps",
-  "AdjacentTo",
   "TranscribesTo",
   "TranslatesTo",
   "RegulatedBy",
@@ -276,7 +273,6 @@
   "DerivedFromGene"
  ],
  "radar": [
-  "Precedes",
   "PartOf",
   "DetectedAtRange",
   "InterferesWith",
@@ -291,7 +287,6 @@
   "Summarizes",
   "Supports",
   "TemporalPrecedes",
-  "TemporalFollows",
   "CausedBy",
   "Enables",
   "Prevents",
@@ -303,7 +298,6 @@
   "ForkedFrom"
  ],
  "sonar": [
-  "Precedes",
   "PartOf",
   "DetectedAtRange",
   "ReconstructsTo",
@@ -342,9 +336,6 @@
   "EvolutionOf"
  ],
  "video": [
-  "ContainedBy",
-  "Follows",
-  "Overlaps",
   "AppearsIn",
   "SynchronizedWith",
   "SimilarTo",

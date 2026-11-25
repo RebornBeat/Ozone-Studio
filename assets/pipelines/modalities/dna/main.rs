@@ -1710,6 +1710,26 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): INTERVAL relationships between positioned nodes (coordinates inclusive, `SequencePosition`), derived only from start/end: `ContainedBy` (A lies inside B, not identical), `Overlaps` (partial overlap, neither contains the other), `AdjacentTo` (A ends at B.start − 1). The Sequence root is excluded. Sweep over start-sorted nodes with an early break, so cost follows the overlaps, not n². Functional relations (TranscribesTo, RegulatedBy, UpstreamOf …) need annotation products and stay in the triage (K16).
+    {
+        let mut iv: Vec<(usize, usize, u64)> = nodes.iter().filter(|n| n.node_type != DNANodeType::Sequence).filter_map(|n| n.position.as_ref().map(|p| (p.start, p.end, n.node_id))).collect();
+        iv.sort();
+        let push = |edges: &mut Vec<DNAGraphEdge>, a: u64, b: u64, t: DNAEdgeType| { let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
+        for i in 0..iv.len() {
+            for j in (i + 1)..iv.len() {
+                if iv[j].0 > iv[i].1 + 1 { break; }                                   // sorted by start: nothing later touches interval i
+                let (a, b) = (iv[i], iv[j]);
+                if b.0 == a.1 + 1 { push(&mut edges, a.2, b.2, DNAEdgeType::AdjacentTo); continue; }
+                if b.0 <= a.1 {
+                    if b.1 <= a.1 && !(a.0 == b.0 && a.1 == b.1) { push(&mut edges, b.2, a.2, DNAEdgeType::ContainedBy); }
+                    else if a.0 == b.0 && a.1 == b.1 { /* identical interval: neither contains the other; same span, no relation written */ }
+                    else if a.0 == b.0 && b.1 > a.1 { push(&mut edges, a.2, b.2, DNAEdgeType::ContainedBy); }
+                    else { push(&mut edges, a.2, b.2, DNAEdgeType::Overlaps); }
+                }
+            }
+        }
+    }
+
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(DNAGraph {

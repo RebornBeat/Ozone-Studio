@@ -25,7 +25,7 @@ def worker(cid):
     cells = {}
     for rid, ps in rec_ph.items():
         s = spk.get(rid)
-        if s in ex or N[rid]["properties"].get("split") == "heldout": continue
+        if s in ex or N[rid]["properties"].get("split") in ("heldout", "reference"): continue   # K10: reference voices are never training data
         sex = sexmap.get(s, "unknown"); ps.sort(key=lambda n: n["properties"]["index"]); rname = N[rid]["name"]
         for k, p in enumerate(ps):
             if p["name"] == "SIL": continue

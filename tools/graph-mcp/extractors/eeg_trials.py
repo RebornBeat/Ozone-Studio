@@ -21,7 +21,13 @@ def karaone(cfg, g):
     ei = sio.loadmat(os.path.join(root, "epoch_inds.mat"), squeeze_me=True, struct_as_record=False)
     clr, thk, spk = list(ei["clearing_inds"]), list(ei["thinking_inds"]), list(ei["speaking_inds"])
     n = len(prompts); rec = g.node("EEGRecording", cfg.get("subject", "MM05"), f"KaraOne {cfg.get('subject', 'MM05')} raw EEG", dataset="KaraOne imagined speech (Zhao & Rudzicz 2015)", channels=62, fs_hz=fs, raw_dir=root, trials=n)
-    gap = []; lex_ref = {}; ph_ref = {}; rest = g.node("State", "Rest", "clearing / rest period of the paradigm", label_kind="state"); prev_trial = None
+    # K13 (EDITED 2026-11-25, uncompiled/untested): optional `features` = the *_karaone_windows.jsonl written by build_eeg_features.py (native eeg Measure per window). A Window whose (trial, phase, start_sample) has a measured row gets its band power as properties: `band_relative_power_json` (channel → band → %) and the scalar band means over channels (`rel_delta`…`rel_gamma`) so the graph query can group/aggregate them. A window with no row stays WITHOUT features (reported in `windows_without_features`), never zero-filled.
+    meas = {}
+    if cfg.get("features"):
+        for l in open(os.path.expanduser(cfg["features"])):
+            r = json.loads(l)
+            if r.get("status") == "ok": meas[(r["trial"], r["phase"], r["start_sample"])] = r["band_relative_power"]
+    n_feat = 0; gap = []; lex_ref = {}; ph_ref = {}; rest = g.node("State", "Rest", "clearing / rest period of the paradigm", label_kind="state"); prev_trial = None
     def windows(start, end):
         a = start
         while a + int(ws * fs) <= end: yield a, a + int(ws * fs); a += max(1, int(hs * fs))
@@ -40,7 +46,13 @@ def karaone(cfg, g):
             if name == "clearing": g.edge(ph, rest, "RelatedTo")
             prevw = None
             for a, b in windows(s0, s1):
-                w = g.node("Window", f"w {i + 1}.{name}.{a}", f"{a}–{b}", start_sample=a, end_sample=b, phase=name, trial=i); g.edge(ph, w, "Contains"); g.edge(w, ph, "OccursDuring")
+                bp = meas.get((i, name, a)); extra = {}
+                if bp:
+                    n_feat += 1; extra["band_relative_power_json"] = json.dumps(bp)
+                    for band in ("Delta", "Theta", "Alpha", "Beta", "Gamma"):
+                        v = [c[band] for c in bp.values() if band in c]
+                        if v: extra["rel_" + band.lower()] = round(sum(v) / len(v), 4)
+                w = g.node("Window", f"w {i + 1}.{name}.{a}", f"{a}–{b}", start_sample=a, end_sample=b, phase=name, trial=i, **extra); g.edge(ph, w, "Contains"); g.edge(w, ph, "OccursDuring")
                 if prevw is not None: g.edge(prevw, w, "Precedes")
                 prevw = w
         pn.sort(key=lambda x: x[0])
@@ -55,7 +67,8 @@ def karaone(cfg, g):
             key = p.strip("/").lower()
             if key not in ph_ref: ph_ref[key] = g.node("PhonemeRef", p, f"prompt {p}", arpabet=PHON.get(key), arpabet_known=key in PHON)
             g.edge(t, ph_ref[key], "Realises")
-    return rec, {"gap_words": sorted(set(gap)), "trials": n}
+    n_win = sum(1 for nd in g.nodes if nd["node_type"] == "Window")
+    return rec, {"gap_words": sorted(set(gap)), "trials": n, "windows": n_win, "windows_with_features": n_feat, "windows_without_features": n_win - n_feat}
 def sentdex(cfg, g):
     import numpy as np
     root = os.path.expanduser(cfg["root"]); led = lexeme_ledger(cfg.get("lexicon_language", "en")); corp = g.node("EEGCorpus", "Sentdex BCI", "OpenBCI 16-channel sessions, left/right/none", dataset="Sentdex/BCI (recovered), OpenBCI Cyton 16 ch", shape="250 frames × 16 channels × 60 spectral bins", root=root)

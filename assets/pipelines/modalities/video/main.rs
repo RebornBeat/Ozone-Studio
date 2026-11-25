@@ -45,6 +45,8 @@ pub struct VideoModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum VideoAction {
+    /// K14: native per-span measurement (see the K14 block at the end of this file).
+    Measure { frames: Vec<MeasureFrame>, items: Vec<MeasureSpan> },
     /// Analyze video: scenes, shots, objects, timeline
     Analyze {
         video_data: VideoData,
@@ -156,6 +158,7 @@ pub struct VideoModalityOutput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum VideoResult {
+    Measured(serde_json::Value),
     Analysis(VideoAnalysisResult),
     Graph(VideoGraph),
     Query(QueryResult),
@@ -799,6 +802,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
+        VideoAction::Measure { frames, items } => { let v = measure_video(&frames, &items)?; ("Measure", VideoResult::Measured(v)) }
+
         VideoAction::Analyze {
             video_data,
             depth,
@@ -1699,6 +1704,19 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): time-derived relationships declared in `VideoEdgeType` but never written — `Follows` (stored inverse of every `Precedes`, so "what came before" is reachable inbound), `ContainedBy` (a node whose time range lies inside its parent kind's: Shot⊂Scene, Keyframe⊂Shot, ObjectAppearance⊂ObjectTrack, AudioSegment⊂AudioTrack) and `Overlaps` (two different nodes of the same kind whose ranges partially overlap: tracks, appearances, audio segments). All from measured start/end times. Cross-modal ones (DescribedBy, TranscribedAs, SynchronizedWith, SimilarTo) stay with the link passes (reserved_edge_types.json).
+    {
+        let timed: Vec<(u64, f32, f32, VideoNodeType)> = nodes.iter().filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start, t.end, n.node_type.clone()))).collect();
+        let push = |edges: &mut Vec<VideoGraphEdge>, a: u64, b: u64, t: VideoEdgeType| { let id = edges.len() as u64 + 1; edges.push(VideoGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
+        let prec: Vec<(u64, u64)> = edges.iter().filter(|e| e.edge_type == VideoEdgeType::Precedes).map(|e| (e.from_node, e.to_node)).collect();
+        for (a, b) in prec { push(&mut edges, b, a, VideoEdgeType::Follows); }
+        let child_of = |c: &VideoNodeType, p: &VideoNodeType| matches!((c, p), (VideoNodeType::Shot, VideoNodeType::Scene) | (VideoNodeType::Keyframe, VideoNodeType::Shot) | (VideoNodeType::ObjectAppearance, VideoNodeType::ObjectTrack) | (VideoNodeType::AudioSegment, VideoNodeType::AudioTrack));
+        for c in &timed { for p in &timed { if c.0 != p.0 && child_of(&c.3, &p.3) && c.1 >= p.1 && c.2 <= p.2 { push(&mut edges, c.0, p.0, VideoEdgeType::ContainedBy); } } }
+        for (i, a) in timed.iter().enumerate() { for b in &timed[i + 1..] {
+            if a.3 == b.3 && matches!(a.3, VideoNodeType::ObjectTrack | VideoNodeType::ObjectAppearance | VideoNodeType::AudioSegment) && a.1 < b.2 && b.1 < a.2 { push(&mut edges, a.0, b.0, VideoEdgeType::Overlaps); }
+        } }
+    }
+
     let edge_count = edges.len();
     let node_count = nodes.len();
     Ok(VideoGraph {
@@ -2485,4 +2503,38 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
+#[allow(dead_code)]
+fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureFrame { pub timestamp_s: f64, pub width: u32, pub height: u32, pub rgb_base64: String }
+/// Video spans from RAW RGB frames (decoded by the media tool; a frame whose byte count is not width×height×3 is an ERROR, never guessed): per frame mean luma (BT.601) and a 32-bin luma histogram; between consecutive frames the histogram distance d = ½ Σ|hᵢ − hᵢ₋₁| (0..1). SHOT BOUNDARIES = frame pairs with d above the clip's OWN threshold, median(d) + 4 × 1.4826 × MAD(d) (data-derived; needs ≥ 8 pairs, else no boundaries are reported and the reason says so). Per span: frames, estimated fps, median luma, median d (motion proxy), boundary timestamps inside the span.
+fn measure_video(frames: &[MeasureFrame], items: &[MeasureSpan]) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let mut fs: Vec<&MeasureFrame> = frames.iter().collect(); fs.sort_by(|a, b| a.timestamp_s.partial_cmp(&b.timestamp_s).unwrap_or(std::cmp::Ordering::Equal));
+    let mut hist: Vec<[f64; 32]> = Vec::new(); let mut luma: Vec<f64> = Vec::new();
+    for f in &fs {
+        let raw = base64::engine::general_purpose::STANDARD.decode(f.rgb_base64.as_bytes()).map_err(|e| format!("frame at {}s: base64: {e}", f.timestamp_s))?;
+        if raw.len() != (f.width as usize) * (f.height as usize) * 3 || raw.is_empty() { return Err(format!("frame at {}s: {} bytes != width×height×3 = {} — raw RGB required; nothing is guessed", f.timestamp_s, raw.len(), (f.width as usize) * (f.height as usize) * 3)); }
+        let mut h = [0.0f64; 32]; let mut sum = 0.0f64; let npx = raw.len() / 3;
+        for p in raw.chunks_exact(3) { let y = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64; sum += y; h[((y / 256.0) * 32.0) as usize] += 1.0; }
+        for v in h.iter_mut() { *v /= npx as f64; } hist.push(h); luma.push(sum / npx as f64);
+    }
+    let d: Vec<f64> = (1..hist.len()).map(|i| 0.5 * (0..32).map(|b| (hist[i][b] - hist[i - 1][b]).abs()).sum::<f64>()).collect();
+    let med = |v: &[f64]| { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); if s.is_empty() { f64::NAN } else { s[(s.len() - 1) / 2] } };
+    let (thr, why) = if d.len() >= 8 { let m = med(&d); let mad = med(&d.iter().map(|x| (x - m).abs()).collect::<Vec<_>>()); (Some(m + 4.0 * 1.4826 * mad), "median + 4 × 1.4826 × MAD of the clip's own frame-pair distances".to_string()) } else { (None, format!("only {} frame pairs (< 8): no boundary threshold can be derived", d.len())) };
+    let bounds: Vec<f64> = match thr { Some(t) => (0..d.len()).filter(|&i| d[i] > t).map(|i| fs[i + 1].timestamp_s).collect(), None => vec![] };
+    let mut out = Vec::new();
+    for it in items {
+        let idx: Vec<usize> = (0..fs.len()).filter(|&i| fs[i].timestamp_s >= it.start_s && fs[i].timestamp_s < it.end_s).collect();
+        if idx.len() < 2 { out.push(serde_json::json!({ "id": it.id, "status": "too_short", "frames": idx.len() })); continue; }
+        let dd: Vec<f64> = idx.windows(2).filter(|w| w[1] == w[0] + 1).map(|w| d[w[0]]).collect(); let t0 = fs[idx[0]].timestamp_s; let t1 = fs[idx[idx.len() - 1]].timestamp_s;
+        out.push(serde_json::json!({ "id": it.id, "status": "ok", "frames": idx.len(), "fps_estimate": if t1 > t0 { (idx.len() - 1) as f64 / (t1 - t0) } else { f64::NAN }, "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>() }));
+    }
+    Ok(serde_json::json!({ "spans": out, "boundary_threshold": thr, "boundary_threshold_basis": why, "frames": fs.len(), "frame_pairs": d.len(), "shot_boundaries_s": bounds }))
 }

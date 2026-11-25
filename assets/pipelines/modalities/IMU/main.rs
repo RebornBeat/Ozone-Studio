@@ -49,6 +49,8 @@ mod capture;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum IMUModalityAction {
+    /// K14: native per-span measurement (see the K14 block at the end of this file).
+    Measure { samples: Vec<IMUSample>, items: Vec<MeasureSpan> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze raw IMU data — produces IMUAnalysisResult
@@ -850,6 +852,8 @@ pub enum IMUOperation {
 pub struct IMUModalityOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<serde_json::Value>,
     pub success: bool,
     pub graph_id: Option<u64>,
     pub graph: Option<IMUGraph>,
@@ -1975,6 +1979,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
 
         }
 
+        IMUModalityAction::Measure { samples, items } => Ok(IMUModalityOutput { success: true, measured: Some(measure_imu(&samples, &items)), ..Default::default() }),
         IMUModalityAction::Analyze { data, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
@@ -2910,4 +2915,47 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+// ===== K14 (EDITED 2026-11-25, uncompiled/untested): native per-span `Measure` — same contract as the audio/EEG Measure: spans in, measured descriptors out, `too_short`/`empty`/`invalid` reported (never padded, never invented). =====
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
+#[allow(dead_code)]
+fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+fn mz_fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len(); let mut j = 0usize;
+    for i in 1..n { let mut bit = n >> 1; while j & bit != 0 { j ^= bit; bit >>= 1; } j ^= bit; if i < j { re.swap(i, j); im.swap(i, j); } }
+    let mut len = 2;
+    while len <= n { let ang = -2.0 * std::f64::consts::PI / len as f64; let (wr, wi) = (ang.cos(), ang.sin()); let mut i = 0;
+        while i < n { let (mut cr, mut ci) = (1.0f64, 0.0f64); for k in 0..len / 2 { let (a, b) = (i + k, i + k + len / 2); let (tr, ti) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr); re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; let nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } i += len; }
+        len <<= 1; }
+}
+/// IMU spans: sample rate and its irregularity (dt CV), mean |accel| (gravity included), dynamic accel RMS/peak (|a| minus its span mean), gyro RMS/peak, jerk RMS, dominant frequency and spectral centroid of the dynamic accel (Hann FFT; only reported when sampling is uniform, dt CV < 0.1).
+fn measure_imu(samples: &[IMUSample], items: &[MeasureSpan]) -> serde_json::Value {
+    let mut out = Vec::new();
+    for it in items {
+        let s: Vec<&IMUSample> = samples.iter().filter(|x| x.timestamp_sec >= it.start_s && x.timestamp_sec < it.end_s).collect();
+        if s.len() < 8 { out.push(serde_json::json!({ "id": it.id, "status": "too_short", "n": s.len() })); continue; }
+        let dts: Vec<f64> = s.windows(2).map(|w| w[1].timestamp_sec - w[0].timestamp_sec).collect();
+        let dt_mean = dts.iter().sum::<f64>() / dts.len() as f64;
+        let dt_cv = if dt_mean > 0.0 { (dts.iter().map(|d| (d - dt_mean).powi(2)).sum::<f64>() / dts.len() as f64).sqrt() / dt_mean } else { f64::NAN };
+        let rate = if dt_mean > 0.0 { 1.0 / dt_mean } else { f64::NAN };
+        let mag = |v: &[f32; 3]| ((v[0] as f64).powi(2) + (v[1] as f64).powi(2) + (v[2] as f64).powi(2)).sqrt();
+        let a: Vec<f64> = s.iter().map(|x| mag(&x.accel)).collect(); let g: Vec<f64> = s.iter().map(|x| mag(&x.gyro)).collect();
+        let am = a.iter().sum::<f64>() / a.len() as f64; let dynv: Vec<f64> = a.iter().map(|x| x - am).collect();
+        let rms = |v: &[f64]| if v.is_empty() { f64::NAN } else { (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt() };
+        let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        let jerk: Vec<f64> = a.windows(2).zip(dts.iter()).map(|(w, dt)| if *dt > 0.0 { (w[1] - w[0]) / dt } else { 0.0 }).collect();
+        let uniform = dt_cv.is_finite() && dt_cv < 0.1; let (mut dom, mut cen) = (None, None);
+        if uniform {
+            let mut n = 1usize; while n * 2 <= dynv.len() { n *= 2; }
+            let mut re: Vec<f64> = (0..n).map(|i| dynv[i] * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n as f64 - 1.0)).cos())).collect(); let mut im = vec![0.0f64; n];
+            mz_fft(&mut re, &mut im);
+            let ps: Vec<f64> = (1..n / 2).map(|k| re[k] * re[k] + im[k] * im[k]).collect(); let tot: f64 = ps.iter().sum();
+            if tot > 0.0 { let k = ps.iter().enumerate().max_by(|x, y| x.1.partial_cmp(y.1).unwrap_or(std::cmp::Ordering::Equal)).map(|(i, _)| i + 1).unwrap_or(1); dom = Some(k as f64 * rate / n as f64); cen = Some(ps.iter().enumerate().map(|(i, p)| (i + 1) as f64 * rate / n as f64 * p).sum::<f64>() / tot); }
+        }
+        out.push(serde_json::json!({ "id": it.id, "status": "ok", "n": s.len(), "duration_s": s[s.len() - 1].timestamp_sec - s[0].timestamp_sec, "sample_rate_hz": rate, "dt_cv": dt_cv, "uniform_sampling": uniform, "accel_mean_ms2": am, "accel_dynamic_rms_ms2": rms(&dynv), "accel_dynamic_peak_ms2": peak(&dynv), "gyro_rms_rads": rms(&g), "gyro_peak_rads": peak(&g), "jerk_rms_ms3": rms(&jerk), "dominant_freq_hz": dom, "spectral_centroid_hz": cen }));
+    }
+    serde_json::json!({ "spans": out, "method": "magnitude of the 3-axis vectors; spectrum = Hann-windowed radix-2 FFT of the dynamic accel magnitude (largest power-of-two prefix of the span); frequencies need uniform sampling and are otherwise null" })
 }
