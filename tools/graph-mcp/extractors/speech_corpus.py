@@ -7,10 +7,10 @@ import json, os, re
 from graph_extract import G
 def extract(path):
     g = G(); rows = [json.loads(l) for l in open(path) if l.strip()]
-    corp, spk, n_words, n_phones = {}, {}, 0, 0
+    corp, spk, n_words, n_phones = {}, {}, 0, 0; corp_names = []
     for r in rows:
         c = r.get("corpus") or "unspecified"
-        if c not in corp: corp[c] = g.node("Corpus", c, f"corpus {c}", license=r.get("license"), source=r.get("source"))
+        if c not in corp: corp_names.append(c); corp[c] = g.node("Corpus", c, f"corpus {c}", license=r.get("license"), source=r.get("source"))
         k = (c, r.get("speaker") or "unknown")
         if k not in spk: spk[k] = g.node("Speaker", k[1], f"speaker {k[1]} in {c}", sex=r.get("sex"), language=r.get("language")); g.edge(corp[c], spk[k], "Contains")
         rec = g.node("Recording", r.get("id") or os.path.basename(r["audio_path"]), (r.get("text") or "")[:200], audio_path=r["audio_path"], language=r.get("language"), license=r.get("license"), transcript=r.get("text"), split=r.get("split"))
@@ -28,4 +28,4 @@ def extract(path):
             pv = n
             wi = p.get("word_index")
             if wi is not None and 0 <= wi < len(wn): g.edge(wn[wi], n, "Contains"); g.edge(n, wn[wi], "OccursDuring")
-    return g.out([f"Speech corpus: {len(corp)} corpora, {len(spk)} speakers, {len(rows)} recordings, {n_words} words, {n_phones} phones."], domain="speech corpus", recordings=len(rows))
+    return g.out([f"Speech corpus: {len(corp)} corpora, {len(spk)} speakers, {len(rows)} recordings, {n_words} words, {n_phones} phones."], domain="speech corpus", recordings=len(rows), entry_points=list(corp_names))

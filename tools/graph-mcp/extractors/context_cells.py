@@ -14,4 +14,4 @@ def extract(path):
         base = (r["phone"], r["left_class"], r["stress"], r["word_pos"], r["phrase_final"], r["speaker_class"]); by_base.setdefault(base, []).append(c)
     for cells in by_base.values():
         for a, b in zip(cells, cells[1:]): g.edge(a, b, "RelatedTo", relation="same phone and left context, different right class")
-    return g.out([f"Context cells: {len(rows)} cells, {len(phones)} phones, {len(classes)} speaker classes."], domain="context cells", cells=len(rows))
+    return g.out([f"Context cells: {len(rows)} cells, {len(phones)} phones, {len(classes)} speaker classes."], domain="context cells", cells=len(rows), entry_points=list(phones))

@@ -1659,6 +1659,29 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         node_id += 1;
     }
 
+    // J4 (EDITED 2026-11-25, uncompiled/untested): trial-structure relationships declared in `BCIEdgeType` but never written (audit 2026-11-25). Derived from the analysis' own identifiers, no judgment:
+    //   SameTrialAs — a decoded output and a P300 response of the SAME epoch_id are different signals of one trial (both are already linked to the epoch node; this links them to EACH OTHER so the trial's signals are mutually reachable);
+    //   CorrelatesWithIntent — a decoded output whose class matched the epoch's cue (`correct == true`) → the epoch (the cued intent), property `cue_label`.
+    // Not written here and listed in reserved_edge_types.json with reasons: PhysiologicallyConnects (needs BrainRegion nodes), SpatialFilterOf / EncodesTuning / PhaseLockedTo / SSVEPDetectedAt / ErrorRelated / CognitiveStateFrom / DrivesMotorAction (need the corresponding analysis products to be tied to epochs/classes), ExtendedFromEEG (superseded by ExtendedFromEEGGraph), CommandsRobotJoint (written by the cross-modal command pass as CommandsKinematicJoint).
+    {
+        let p300_node: HashMap<u64, u64> = nodes.iter().filter(|n| matches!(n.node_type, BCINodeType::P300ResponseNode)).filter_map(|n| n.materialized_path.as_ref().and_then(|p| p.rsplit('/').next()).and_then(|id| id.parse::<u64>().ok()).map(|rid| (rid, n.node_id))).collect();
+        for dec in &analysis.decoded_motor_outputs {
+            let Some(&did) = decoded_node_ids.get(&dec.output_id) else { continue };
+            for p3 in analysis.p300_responses.iter().filter(|p| p.epoch_id == dec.epoch_id) {
+                if let Some(&pid) = p300_node.get(&p3.response_id) {
+                    edges.push(BCIGraphEdge { edge_id, from_node: did, to_node: pid, edge_type: BCIEdgeType::SameTrialAs, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("epoch_id".into(), serde_json::json!(dec.epoch_id)); p }, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+            if dec.is_correct == Some(true) {
+                if let (Some(&enid), Some(ep)) = (mi_epoch_node_ids.get(&dec.epoch_id), analysis.motor_imagery_epochs.iter().find(|e| e.epoch_id == dec.epoch_id)) {
+                    edges.push(BCIGraphEdge { edge_id, from_node: did, to_node: enid, edge_type: BCIEdgeType::CorrelatesWithIntent, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("cue_label".into(), serde_json::json!(ep.cue_label)); p }, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+        }
+    }
+
     // ── EEG cross-link: extended from EEG graph (108) ──
     edges.push(BCIGraphEdge {
         edge_id, from_node: root_id, to_node: root_id,

@@ -20,4 +20,4 @@ def extract(path):
             c = g.node("ContainerRef", str(cid), f"graph container {cid}", container_id=cid); g.edge(n, c, "DerivedFrom")
         if refs.get("profile"): p = g.node("ProfileRef", refs["profile"], f"profile {refs['profile']}", profile=refs["profile"]); g.edge(p, n, "ValidatedBy")
         if refs.get("table_sha256"): t = g.node("TableRef", refs["table_sha256"][:12], "table", sha256=refs["table_sha256"]); g.edge(t, n, "ValidatedBy")
-    return g.out([f"Run {run.get('name')}: {len(steps)} steps, {len(d.get('records', []))} records."], domain="run record")
+    return g.out([f"Run {run.get('name')}: {len(steps)} steps, {len(d.get('records', []))} records."], domain="run record", entry_points=[run.get("name", "run")])

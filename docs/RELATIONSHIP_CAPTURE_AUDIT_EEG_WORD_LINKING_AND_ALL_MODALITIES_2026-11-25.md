@@ -111,3 +111,27 @@ Graph query console (pattern builder → table/chart, saved queries); cell explo
 
 ## 10. State of everything relevant, one line each
 ✔ audit done (A, B, C) · ✔ EEG data inventory verified · ✔ hub design (Lexeme) · ✎ H1–H24 edits exist for query/index/cells/profile/run-record/span-events/speech-links but are unbuilt · ◻ J1–J16 not started (this document is their capture) · ◻ UI.
+
+## 11. CORRECTION on the Sentdex `none` label (operator 2026-11-25; web check same day)
+Operator: `none` may mean "clear mind / no thought" — or something the person subconsciously thought; unknown. Web check (Sentdex BCI project pages/transcripts via search; sources: github.com/Sentdex/BCI, the "Brain Computer Interface w/ Python, OpenBCI, and EEG data" series transcripts on rosetta.to, a Medium bedroom-BCI write-up of the same three classes): the dataset has three folders `left`, `right`, `none`; Sentdex added the third class so the network can tell real left/right from noise; **`none` is a rest / no-command class**; **no source found that states what the user was told to think during `none` collection** — "clear mind" is UNVERIFIED. DECISION (recorded): `left`/`right` = INTENT labels (motor-direction words; a `Mentions` link to the Lexeme of the word is a label link); `none` = a STATE label (`NoCommand`), NOT linked as if the person was thinking the English word "none": node type `State` with `label_kind: state`, `semantic: unverified (rest / no-command; possibly clear mind)`, no Lexeme edge by default (an optional `NamedBy` edge to the word's Lexeme as a NAME only). If the operator or the source later confirms the instruction, the node's `semantic` is updated, never overwritten silently. Analysis consequence: contrasts are `left` vs `right` (intent contrast) and `{left,right}` vs `none` (command vs no-command); the KaraOne `clearing` phase is the analogous rest period inside the imagined-speech paradigm (a real, timed rest window) and links to `State` nodes the same way.
+
+## 12. J-LEDGER STATUS (2026-11-25, edits only — NO build, NO test; every item below is UNCOMPILED / UNRUN)
+| J | status | where |
+|---|---|---|
+| J1 | EDITED + RUN once (script, baseline written); Rust ratchet test not written | tools/relationship_audit/ |
+| J2 | EDITED: `Follows`, `Overlaps`, `ContainedBy`, `BelongsToSection` from measured time ranges. `TranscribedTo/SynchronizedWith/DescribedBy/SimilarTo/RelatesTo` are cross-modal/judgment relations → listed in `reserved_edge_types.json` with reasons, written by speech_links / pairing / crosslink passes | audio/main.rs `create_graph` |
+| J3 | EDITED: `Precedes/Follows`, `Overlaps`, `OccursDuring`, `CorrelatesWith` (connectivity ≥ threshold, value on the edge). `RecordedBy/ConnectedTo/CausesChange/DescribedBy` reserved (need device/montage/causal result/text link) | eeg/main.rs `create_graph` |
+| J4 | EDITED: `SameTrialAs`, `CorrelatesWithIntent`. Other BCI types reserved with reasons (need analysis products tied to epochs/classes) | BCI/main.rs `create_graph` |
+| J5 | EDITED: extractor `eeg_trials` (KaraOne recording/trial/phase/window; Sentdex corpus/session/intent/State), registered in graph_extract.py + server.mjs MODS. Sentdex `none` = State `NoCommand` (label_kind=state, semantic=unverified), no Lexeme edge, optional `NamedBy` | tools/graph-mcp/extractors/eeg_trials.py |
+| J6 | EDITED: words go through the Lexicon ledger; unmaterialised word = no edge + `gap_words`; `link_prompt_words.py` materialises pat/pot/knew/gnaw/left/right/none | tools/voicebox-presentation/link_prompt_words.py |
+| J7 | EDITED: `verify_karaone_pairing.py` — structure + independent EEGLAB markers; never reports verified on structure alone | tools/voicebox-presentation/ |
+| J8 | EDITED: `graph_link` tool (relationship + inverse, missing containers reported), `corpus_index` hub extractor, `link_lineage.py` driver; tool registered | graph-mcp/server.mjs, extractors/corpus_index.py, register-browser-tools.mjs |
+| J9 | SATISFIED BY J8 (inverses stored both ways); analytic-index inbound reader remains available via H-edits | — |
+| J10 | EDITED: `entry_points` in speech_corpus, context_cells, profile, run_record, span_events, speech_links, phone_profile, lexicon_timing, eeg_trials, corpus_index | extractors/ |
+| J11 | CAPTURED ONLY (native EEG band-power Measure needs the symphonia/acoustics `#[path]` wiring in the eeg crate; next edit pass) | — |
+| J12 | PARTLY: audit report lists fixtures without recorded graphs (14 dirs); per-modality real-graph recording is a run step, not an edit | audit report |
+| J13 | EDITED: `fit_eeg_trials.py` (grouped folds, balanced accuracy, 1000-permutation null, pass only above null p95) | tools/voicebox-presentation/ |
+| J14 | EDITED: Lexeme-hub join in `crosslink.mjs` (`lexeme_container` property equality) | tools/graph-mcp/crosslink.mjs |
+| J15 | FINDING: the 4 zero-edge text graphs each hold ONE node (nothing to relate) — legitimate, no fix. The crosslink graph with zero edges = no exact-handle matches — legitimate | zsei_data/graphs |
+| J16 | CAPTURED (§8), implemented LAST | ui/src |
+Also edited: `graph_fanout::classify` (+SameTrialAs, CorrelatesWithIntent, NamedBy, OccursDuring, ReferencedBy → Flow). **Compile risks to check first**: audio `create_graph` closure `push` borrows `edges` mutably while `edges` is passed (check the `let mut push = |edges…|` shadowing compiles); eeg `n.node_type.clone()` / `time_range` f32→f64; BCI `matches!` on non-PartialEq enum (used `matches!` deliberately), `decoded_node_ids` / `mi_epoch_node_ids` in scope.

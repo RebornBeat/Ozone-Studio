@@ -27,4 +27,4 @@ def extract(path):
         m = g.node("F0Model", "f0_model", "fitted F0 model", **t["f0_model"]); g.edge(root, m, "Contains")
     for s in str(t.get("source", "")).replace("graph:", "").split(","):
         if s.strip(): c = g.node("Corpus", f"container {s.strip()}", f"source graph container {s.strip()}"); g.edge(root, c, "DerivedFrom")
-    return g.out([f"Phone profile {t.get('profile')}: {len(pn)} phones."], domain="phone profile")
+    return g.out([f"Phone profile {t.get('profile')}: {len(pn)} phones."], domain="phone profile", entry_points=[t.get("profile", "profile")])

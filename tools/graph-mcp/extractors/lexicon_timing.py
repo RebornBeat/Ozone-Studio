@@ -34,4 +34,4 @@ def extract(path):
         node[w] = g.node("Lexeme", w, f"{w}: {s['tokens']} aligned tokens", tokens=s["tokens"], recordings=s["recs"], utterance_final_tokens=s["final"], phone_timing=pos, language="en")
     for (a, b), e in pair.items():
         if a in node and b in node: g.edge(node[a], node[b], "Precedes", n=e["n"], pause_n=len(e["pauses"]), pause_ms_median=(st.median(e["pauses"]) if e["pauses"] else None))
-    return g.out([f"Lexicon timing: {len(node)} lexemes, {len(pair)} neighbour pairs from {len(rows)} aligned recordings."], domain="lexicon timing", recordings=len(rows))
+    return g.out([f"Lexicon timing: {len(node)} lexemes, {len(pair)} neighbour pairs from {len(rows)} aligned recordings."], domain="lexicon timing", recordings=len(rows), entry_points=[w for w in list(node)[:1]])

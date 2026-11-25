@@ -2744,6 +2744,27 @@ async fn create_graph(
         }
     }
 
+    // J2 (EDITED 2026-11-25, uncompiled/untested): the ORDER / CONTAINMENT relationships that follow from the nodes' own time ranges — declared in `AudioEdgeType` but never written before (audit 2026-11-25): `Follows` (the inverse of `Precedes`, stored so
+    // "what came before me" is reachable inbound), `Overlaps` (partial temporal overlap, e.g. simultaneous speakers), `ContainedBy` (a segment fully inside another), `BelongsToSection` (a segment inside a music section). All derived from measured start/end times, no judgment.
+    // `TranscribedTo` / `SynchronizedWith` / `DescribedBy` / `SimilarTo` / `RelatesTo` need another modality or a similarity judgment: they are written by the cross-modal passes (speech_links, eeg pairing, graph_crosslink), listed in reserved_edge_types.json.
+    {
+        let timed: Vec<(u64, f32, f32, bool)> = nodes.iter().filter(|n| matches!(n.node_type, AudioNodeType::Segment | AudioNodeType::MusicSection)).filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start, t.end, n.node_type == AudioNodeType::MusicSection))).collect();
+        let segs: Vec<&(u64, f32, f32, bool)> = timed.iter().filter(|t| !t.3).collect();
+        let secs: Vec<&(u64, f32, f32, bool)> = timed.iter().filter(|t| t.3).collect();
+        let mut push = |edges: &mut Vec<AudioGraphEdge>, a: u64, b: u64, t: AudioEdgeType| { let id = edges.len() as u64 + 1; edges.push(AudioGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
+        for w in 0..segs.len().saturating_sub(1) { push(&mut edges, segs[w + 1].0, segs[w].0, AudioEdgeType::Follows); }   // inverse of the Precedes chain above (segments are in creation = time order)
+        let mut order: Vec<usize> = (0..segs.len()).collect();
+        order.sort_by(|a, b| segs[*a].1.partial_cmp(&segs[*b].1).unwrap_or(std::cmp::Ordering::Equal));
+        for (oi, &i) in order.iter().enumerate() {
+            for &j in &order[oi + 1..] {
+                if segs[j].1 >= segs[i].2 { break; }                                   // sorted by start: nothing later can overlap segment i
+                if segs[j].2 <= segs[i].2 && !(segs[j].1 == segs[i].1 && segs[j].2 == segs[i].2) { push(&mut edges, segs[j].0, segs[i].0, AudioEdgeType::ContainedBy); }
+                else if segs[j].1 < segs[i].2 { push(&mut edges, segs[i].0, segs[j].0, AudioEdgeType::Overlaps); }
+            }
+        }
+        for s_ in &segs { for c in &secs { if s_.1 >= c.1 && s_.2 <= c.2 { push(&mut edges, s_.0, c.0, AudioEdgeType::BelongsToSection); } } }
+    }
+
     let edge_count = edges.len();
     Ok(AudioGraph {
         graph_id,

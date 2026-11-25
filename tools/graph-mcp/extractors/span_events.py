@@ -4,11 +4,11 @@ It supplies the RELATIONSHIP SKELETON the fan-out needs; the per-modality MEASUR
 import json
 from graph_extract import G
 def extract(path):
-    g = G(); n_seg = 0; n_rec = 0
+    g = G(); n_seg = 0; n_rec = 0; entries = []
     for l in open(path):
         if not l.strip(): continue
         r = json.loads(l); n_rec += 1
-        rec = g.node("Recording", r.get("id", f"rec{n_rec}"), r.get("path", ""), modality=r.get("modality"), unit=r.get("unit", "s"), cls=r.get("class"), subject=r.get("subject"))
+        entries.append(r.get("id", f"rec{n_rec}")); rec = g.node("Recording", r.get("id", f"rec{n_rec}"), r.get("path", ""), modality=r.get("modality"), unit=r.get("unit", "s"), cls=r.get("class"), subject=r.get("subject"))
         segs = sorted(r.get("spans", []), key=lambda s: (s["start"], s["end"])); ids = []
         for s in segs:
             nd = g.node("Segment", s["label"], f"{s['label']} {s['start']}–{s['end']}", start=s["start"], end=s["end"], duration=s["end"] - s["start"], **{k: v for k, v in (s.get("props") or {}).items() if not isinstance(v, (dict, list))})
@@ -19,4 +19,4 @@ def extract(path):
                 if c >= b: break
                 if c >= a and d <= b: g.edge(m, nd, "OccursDuring")
                 elif c < b and d > a: g.edge(nd, m, "Overlaps")
-    return g.out([f"Span events: {n_rec} recordings, {n_seg} segments."], domain="span events")
+    return g.out([f"Span events: {n_rec} recordings, {n_seg} segments."], domain="span events", entry_points=entries)

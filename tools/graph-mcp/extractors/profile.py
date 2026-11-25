@@ -26,4 +26,4 @@ def extract(path):
             g.edge(n, src[key], "Uses")
         for s in p.get("selects") or []:
             if s in pn: g.edge(n, pn[s], "Selects")
-    return g.out([f"Profiles: {len(pn)}."], domain="profile", profiles=len(pn))
+    return g.out([f"Profiles: {len(pn)}."], domain="profile", profiles=len(pn), entry_points=list(pn))

@@ -86,7 +86,7 @@ pub fn classify(rel: &str) -> EdgeClass {
         return Provenance;
     }
     // H9 (EDITED 2026-11-25, uncompiled/untested): the training / profile / run vocabulary — what a thing was gated by, selected by, realised as, validated by — is dependency (Flow); held-out marking is bookkeeping (Provenance)
-    if matches!(r, "Selects" | "Uses" | "GatedBy" | "RunOf" | "ValidatedBy" | "Realises" | "InContext" | "MeasuredIn" | "Variant" | "Overlaps") {
+    if matches!(r, "Selects" | "Uses" | "GatedBy" | "RunOf" | "ValidatedBy" | "Realises" | "InContext" | "MeasuredIn" | "Variant" | "Overlaps" | "SameTrialAs" | "CorrelatesWithIntent" | "NamedBy" | "OccursDuring" | "ReferencedBy") {
         return Flow;
     }
     if matches!(r, "HeldOut") {

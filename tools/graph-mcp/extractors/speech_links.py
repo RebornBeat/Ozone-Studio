@@ -4,7 +4,7 @@ References (Recording → File by audio_path). EEG pairing (KaraOne / Sentdex) i
 import json, os
 from graph_extract import G
 def extract(path):
-    g = G(); ledgers = {}; lex_ref = {}; n_words = n_links = n_gap = 0
+    g = G(); ledgers = {}; lex_ref = {}; n_words = n_links = n_gap = 0; rec_names = []
     def ledger(lang):
         if lang not in ledgers:
             p = os.path.join(os.environ.get("OZONE_LEXICON_DIR", os.path.join(os.environ.get("OZONE_ZSEI_DATA_DIR", "zsei_data"), "lexicon")), lang, "materialized.json")
@@ -13,7 +13,7 @@ def extract(path):
     for l in open(path):
         if not l.strip(): continue
         r = json.loads(l); lang = r.get("language", "en"); led = ledger(lang)
-        rec = g.node("Recording", r["id"], r.get("audio_path", ""), audio_path=r.get("audio_path"), speaker=r.get("speaker"), language=lang)
+        rec_names.append(r["id"]); rec = g.node("Recording", r["id"], r.get("audio_path", ""), audio_path=r.get("audio_path"), speaker=r.get("speaker"), language=lang)
         f = g.node("File", r.get("audio_path", ""), "audio file reference"); g.edge(rec, f, "References")
         words = (r.get("text") or "").lower().split(); phones_by_word = {}
         for p in r.get("alignment") or []:
@@ -26,4 +26,4 @@ def extract(path):
             g.edge(wn, lex_ref[cid], "Mentions"); n_links += 1
             for pos, p in enumerate(phones_by_word.get(i, [])):
                 rn = g.node("Realisation", p["label"], f"{w}[{pos}] = {p['label']}", position=pos, start_ms=p["start_ms"], end_ms=p["end_ms"], duration_ms=p["end_ms"] - p["start_ms"]); g.edge(rn, lex_ref[cid], "Realises"); g.edge(wn, rn, "Contains")
-    return g.out([f"Speech links: {n_words} words, {n_links} Mentions edges to Lexemes, {n_gap} words with no materialised Lexeme."], domain="speech links", gap_words=n_gap)
+    return g.out([f"Speech links: {n_words} words, {n_links} Mentions edges to Lexemes, {n_gap} words with no materialised Lexeme."], domain="speech links", gap_words=n_gap, entry_points=rec_names)

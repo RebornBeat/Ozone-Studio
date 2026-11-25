@@ -1691,6 +1691,30 @@ async fn create_graph(
         }
     }
 
+    // J3 (EDITED 2026-11-25, uncompiled/untested): the relationships this builder declared in `EEGEdgeType` but never wrote (audit 2026-11-25: only `Contains` was emitted). All derived from MEASURED times / the measured connectivity matrix, no judgment:
+    //   Precedes / Follows (events in start order; Follows stored as the inverse so "what came before me" is reachable inbound) · Overlaps (events/artifacts that overlap in time) · OccursDuring (an event or artifact inside a sleep-stage window)
+    //   · CorrelatesWith (channel pairs whose connectivity value reaches the analysis threshold; the VALUE rides on the edge as property `value`).
+    // Left to cross-modal / device passes and listed in reserved_edge_types.json: RecordedBy (needs a Device/Subject node), ConnectedTo (needs electrode positions), CausesChange, DescribedBy (prompt / text link, see eeg_trials).
+    {
+        let timed: Vec<(u64, f64, f64, EEGNodeType)> = nodes.iter().filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start as f64, t.end as f64, n.node_type.clone()))).collect();
+        let mut push = |edges: &mut Vec<EEGGraphEdge>, a: u64, b: u64, t: EEGEdgeType, props: HashMap<String, Value>| { let id = edges.len() as u64 + 1; edges.push(EEGGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: props }); };
+        let mut ev: Vec<&(u64, f64, f64, EEGNodeType)> = timed.iter().filter(|t| t.3 == EEGNodeType::Event).collect();
+        ev.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        for w in 0..ev.len().saturating_sub(1) { push(&mut edges, ev[w].0, ev[w + 1].0, EEGEdgeType::Precedes, HashMap::new()); push(&mut edges, ev[w + 1].0, ev[w].0, EEGEdgeType::Follows, HashMap::new()); }
+        let evart: Vec<&(u64, f64, f64, EEGNodeType)> = timed.iter().filter(|t| t.3 == EEGNodeType::Event || t.3 == EEGNodeType::Artifact).collect();
+        for (i, a) in evart.iter().enumerate() { for b in &evart[i + 1..] { if a.0 != b.0 && a.1 < b.2 && b.1 < a.2 { push(&mut edges, a.0, b.0, EEGEdgeType::Overlaps, HashMap::new()); } } }
+        let stages: Vec<&(u64, f64, f64, EEGNodeType)> = timed.iter().filter(|t| t.3 == EEGNodeType::SleepStage).collect();
+        for e in &evart { for st in &stages { if e.1 >= st.1 && e.2 <= st.2 { push(&mut edges, e.0, st.0, EEGEdgeType::OccursDuring, HashMap::new()); } } }
+        if let Some(cm) = &analysis.connectivity {
+            let ch_node: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.label.clone(), n.node_id)).collect();
+            let thr = cm.threshold.unwrap_or(0.0);
+            for i in 0..cm.channels.len() { for j in (i + 1)..cm.channels.len() {
+                let v = cm.matrix.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                if v.abs() >= thr && v != 0.0 { if let (Some(a), Some(b)) = (ch_node.get(&cm.channels[i]), ch_node.get(&cm.channels[j])) { let mut p = HashMap::new(); p.insert("value".to_string(), Value::from(v as f64)); p.insert("method".to_string(), Value::from(format!("{:?}", cm.method))); push(&mut edges, *a, *b, EEGEdgeType::CorrelatesWith, p); } }
+            } }
+        }
+    }
+
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(EEGGraph {
