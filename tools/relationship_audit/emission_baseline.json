@@ -230,21 +230,13 @@
   "NAT_ted_To"
  ],
  "proteomics": [
-  "HasMotif",
-  "HasSecondaryStructure",
-  "CleavedAt",
-  "DisulfideBridged",
-  "HasSignalPeptide",
   "Catalyzes",
   "Inhibits",
   "ColocalizesWithProtein",
-  "BindsLigand",
   "InhibitedBy",
   "ActivatedBy",
   "SubstrateOf",
   "CoexpressedWith",
-  "OrthologTo",
-  "ParalogTo",
   "DerivedFromGene"
  ],
  "radar": [

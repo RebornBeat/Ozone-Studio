@@ -21,13 +21,13 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | kinematics | 9 | 0 | 1 | 8 |
 | math | 12 | 0 | 0 | 12 |
 | network | 11 | 0 | 0 | 11 |
-| proteomics | 16 | 0 | 1 | 15 |
+| proteomics | 8 | 0 | 0 | 8 |
 | radar | 21 | 0 | 1 | 20 |
 | sonar | 12 | 0 | 2 | 10 |
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **233** | **0** | **17** | **216** |
+| **total** | **225** | **0** | **16** | **209** |
 
 ## 3D — 18 types
 
@@ -104,10 +104,9 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (11): RoutedThrough, ConnectedViaSwitch, LoadBalancedBy, AdvertisesPrefix, ResolvedBy, ForwardedBy, TunneledThrough, EncapsulatedIn, MirroredBy, BlockedBy, NAT_ted_To
 
-## proteomics — 16 types
+## proteomics — 8 types
 
-- **CROSS** (1): DisulfideBridged
-- **ANALYSIS** (15): HasMotif, HasSecondaryStructure, CleavedAt, HasSignalPeptide, Catalyzes, Inhibits, ColocalizesWithProtein, BindsLigand, InhibitedBy, ActivatedBy, SubstrateOf, CoexpressedWith, OrthologTo, ParalogTo, DerivedFromGene
+- **ANALYSIS** (8): Catalyzes, Inhibits, ColocalizesWithProtein, InhibitedBy, ActivatedBy, SubstrateOf, CoexpressedWith, DerivedFromGene
 
 ## radar — 21 types
 

@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-108 of 233 types have at least one same-word field in their modality source (candidates); 125 have none.
+101 of 225 types have at least one same-word field in their modality source (candidates); 124 have none.
 
 ## 3D
 
@@ -218,21 +218,13 @@
 
 ## proteomics
 
-- `HasMotif` → `binding_sequence_motif`, `motif_id`, `motif_type`, `structural_motifs`
-- `HasSecondaryStructure` → `predicted_structure`, `secondary_structure_regions`, `secondary_structure_summary`, `structure_id`, `structure_ids`, `structure_method`, `structures`
-- `CleavedAt` → **no field shares a word — product absent (measurement gap)**
-- `DisulfideBridged` → `disulfide_bonds`
-- `HasSignalPeptide` → `peptide_evidence`, `peptide_id`, `position_in_peptide`, `signal_peptides`, `signal_type`, `total_peptide_count`, `unique_peptides`
 - `Catalyzes` → **no field shares a word — product absent (measurement gap)**
 - `Inhibits` → **no field shares a word — product absent (measurement gap)**
 - `ColocalizesWithProtein` → `parent_protein_id`, `partner_protein_id`, `protein_a_accession`, `protein_a_id`, `protein_b_accession`, `protein_b_id`, `protein_dna_interactions`, `protein_id`
-- `BindsLigand` → `ligand_chembl`, `ligand_chembl_id`, `ligand_name`, `ligand_pubchem_cid`, `ligand_smiles`, `protein_ligand_interactions`
 - `InhibitedBy` → **no field shares a word — product absent (measurement gap)**
 - `ActivatedBy` → **no field shares a word — product absent (measurement gap)**
 - `SubstrateOf` → `substrate_specificity`, `substrates`
 - `CoexpressedWith` → **no field shares a word — product absent (measurement gap)**
-- `OrthologTo` → `ortholog_id`, `orthologs`, `orthology_type`
-- `ParalogTo` → `paralog_clusters`
 - `DerivedFromGene` → `gene_family`, `gene_name`
 
 ## radar

@@ -932,6 +932,7 @@ pub enum ProteomicsNodeType {
     ActiveSiteNode,                     // catalytic/active site
     BindingSiteNode,                    // ligand binding site
     StructuralMotifNode,                // structural motif
+    SecondaryStructureNode,             // secondary-structure region (K17)
     PTMNode,                            // post-translational modification
     GlycosylationNode,
     UbiquitinationNode,
@@ -2094,6 +2095,28 @@ async fn create_graph(
             ..Default::default()
         });
         edge_id += 1;
+    }
+
+    // K17 (EDITED 2026-11-25, uncompiled/untested): annotations the analysis carries but the builder never graphed, each as a node plus its relation, all by exact protein ids: StructuralMotifNode (`HasMotif`), SecondaryStructureNode (`HasSecondaryStructure`), DisulfideBondNode (`DisulfideBridged` protein → bond, and bond → partner protein for an intermolecular bond), CleavageSiteNode for each signal peptide (`HasSignalPeptide`, `CleavedAt`; residue = cleavage site), LigandNode per distinct ligand (`BindsLigand` protein → ligand with the interaction type on the edge), and between proteins `OrthologTo` (a → b, identity + type on the edge) and `ParalogTo` (every pair in a cluster, gene family on the edge). Ids that match no protein are skipped (never invented).
+    {
+        macro_rules! pnode { ($ty:expr, $content:expr, $path:expr, $kw:expr, $res:expr) => {{ let id = node_id; nodes.push(ProteomicsGraphNode { node_id: id, node_type: $ty, content: $content, residue_position: $res, materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
+        macro_rules! plink { ($a:expr, $b:expr, $t:expr, $props:expr) => {{ edges.push(ProteomicsGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: $props, ..Default::default() }); edge_id += 1; }}; }
+        let none = || HashMap::<String, serde_json::Value>::new();
+        for m in &analysis.structural_motifs { if let Some(&pn) = prot_nid.get(&m.protein_id) { let id = pnode!(ProteomicsNodeType::StructuralMotifNode, format!("Motif {} residues {}-{}", m.motif_type, m.start_residue, m.end_residue), format!("Motif/{}", m.motif_id), "motif", Some(m.start_residue)); plink!(pn, id, ProteomicsEdgeType::HasMotif, none()); } }
+        for r in &analysis.secondary_structure_regions { if let Some(&pn) = prot_nid.get(&r.protein_id) { let id = pnode!(ProteomicsNodeType::SecondaryStructureNode, format!("SecondaryStructure region {} residues {}-{}", r.region_id, r.start_residue, r.end_residue), format!("SecondaryStructure/{}", r.region_id), "secondary-structure", Some(r.start_residue)); plink!(pn, id, ProteomicsEdgeType::HasSecondaryStructure, none()); } }
+        for d in &analysis.disulfide_bonds { if let Some(&pn) = prot_nid.get(&d.protein_id) {
+            let id = pnode!(ProteomicsNodeType::DisulfideBondNode, format!("Disulfide Cys{}-Cys{} intermolecular={}", d.cys_position_a, d.cys_position_b, d.is_intermolecular), format!("Disulfide/{}", d.bond_id), "disulfide", Some(d.cys_position_a)); plink!(pn, id, ProteomicsEdgeType::DisulfideBridged, none());
+            if let Some(pp) = d.partner_protein_id { if let Some(&qn) = prot_nid.get(&pp) { plink!(id, qn, ProteomicsEdgeType::DisulfideBridged, none()); } }
+        } }
+        for sp in &analysis.signal_peptides { if let Some(&pn) = prot_nid.get(&sp.protein_id) { let id = pnode!(ProteomicsNodeType::CleavageSiteNode, format!("SignalPeptide {:?} residues {}-{} cleaved after {}", sp.signal_type, sp.start, sp.end, sp.cleavage_site), format!("SignalPeptide/{}", sp.sp_id), "signal-peptide", Some(sp.cleavage_site)); plink!(pn, id, ProteomicsEdgeType::HasSignalPeptide, none()); plink!(pn, id, ProteomicsEdgeType::CleavedAt, none()); } }
+        let mut lig_nid: HashMap<String, u64> = HashMap::new();
+        for li in &analysis.protein_ligand_interactions { if let Some(&pn) = prot_nid.get(&li.protein_id) {
+            let key = li.ligand_chembl_id.clone().or_else(|| li.ligand_pubchem_cid.clone()).unwrap_or_else(|| li.ligand_name.to_lowercase());
+            let ln = match lig_nid.get(&key) { Some(&n) => n, None => { let id = pnode!(ProteomicsNodeType::LigandNode, format!("Ligand {}", li.ligand_name), format!("Ligand/{}", key), "ligand", None); lig_nid.insert(key, id); id } };
+            let mut pr = none(); pr.insert("interaction_type".into(), serde_json::json!(format!("{:?}", li.interaction_type))); plink!(pn, ln, ProteomicsEdgeType::BindsLigand, pr);
+        } }
+        for o in &analysis.orthologs { if let (Some(&a), Some(&b)) = (prot_nid.get(&o.protein_a_id), prot_nid.get(&o.protein_b_id)) { let mut pr = none(); pr.insert("sequence_identity".into(), serde_json::json!(o.sequence_identity)); pr.insert("orthology_type".into(), serde_json::json!(format!("{:?}", o.orthology_type))); plink!(a, b, ProteomicsEdgeType::OrthologTo, pr); } }
+        for c in &analysis.paralog_clusters { let ids: Vec<u64> = c.protein_ids.iter().filter_map(|p| prot_nid.get(p).copied()).collect(); for i in 0..ids.len() { for j in (i + 1)..ids.len() { let mut pr = none(); pr.insert("gene_family".into(), serde_json::json!(c.gene_family)); plink!(ids[i], ids[j], ProteomicsEdgeType::ParalogTo, pr); } } }
     }
 
     // ── HOOK 1: OnGraphCreated ──
