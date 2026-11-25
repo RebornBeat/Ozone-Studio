@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""W9 (written 2026-11-24, EDITED — not run): DECLARE the held-out evaluation split on the graph — whole SPEAKERS (never utterances of a trained-on speaker), chosen by a stable hash of the speaker name so it is
+reproducible, ~10 % of the speakers per corpus, sizes stated. Fitters honour it through OZONE_EXCLUDE_SPEAKERS=<out file>; `stage_wer.py --heldout` evaluates ONLY on those speakers' recordings (all of them, no sampling).
+This is an evaluation design, not a cap on training data: every other speaker's every recording is used. Usage: heldout_split.py <out.json> <graph_container_id> [...]"""
+import hashlib, json, os, sys
+GR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "zsei_data", "graphs")
+out, ids = sys.argv[1], sys.argv[2:]
+spk = {}; nrec = {}
+for gid in ids:
+    g = json.load(open(f"{GR}/structured_{gid}.json")); N = {n["node_id"]: n for n in g["nodes"]}
+    for e in g["edges"]:
+        if e["edge_type"] == "Contains" and N[e["from_node"]]["node_type"] == "Speaker" and N[e["to_node"]]["node_type"] == "Recording":
+            s = N[e["from_node"]]["name"]; spk[s] = True; nrec[s] = nrec.get(s, 0) + 1
+held = sorted(s for s in spk if int(hashlib.sha256(s.encode()).hexdigest(), 16) % 10 == 0)
+json.dump(held, open(out, "w")); print(f"{len(held)} of {len(spk)} speakers held out ({sum(nrec[s] for s in held)} of {sum(nrec.values())} recordings): {out}")

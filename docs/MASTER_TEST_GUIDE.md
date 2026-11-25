@@ -597,3 +597,6 @@ Authoritative detail: `docs/LIVE_SURGERY_TEST_PLAN_2026-11-14.md` (stages, repli
 
 ## 2026-11-24 addendum — voice/aligner tests
 Gates: aligner self-test (`mas_align_run.py selftest 30 8`: likelihood non-decreasing, mean boundary error ≤30 ms, ≥80 % within 50 ms; last 19.0 ms / 92.6 %); stage WER (`stage_wer.py <label> <avb_off flags>` through `voice_render`, same Whisper ruler, 61 sentences); fitted-rule fit (`fit_duration_rules.py` from graph containers). A render that used a fallback fails the run. Details: GRAPH_FIRST_TRAINING_AND_TESTING doc §3.
+
+## 2026-11-24 addendum 2 — gates for the W-pass
+Acoustic fit gate: fitted tables must beat the hand tables on held-out-speaker WER AND distance to the held-out human descriptors (formants/tilt/rel dB) before `--install`; variation gate: WER with variation ON on held-out speakers must not regress against the previous accepted record while the rate/pause/range descriptors stay inside the human p10–p90; Measure unit test: synthetic vowel with known F1/F2 recovered within tolerance; Timing/tables loader tests; every render asserts `error` empty and reports `tables` + `duration_rules` provenance.

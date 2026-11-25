@@ -13,8 +13,13 @@ def ed(r, h):
         p = d[:]; d[0] = i
         for j in range(1, len(h) + 1): d[j] = min(p[j] + 1, d[j-1] + 1, p[j-1] + (r[i-1] != h[j-1]))
     return d[len(h)]
-label, off = sys.argv[1], sys.argv[2]; n = int(sys.argv[3]) if len(sys.argv) > 3 else 61
-rows = [json.loads(l) for l in open(os.path.expanduser("~/ozone-data/voicebox/paired/paired_manifest.jsonl"))][:n]
+label, off = sys.argv[1], sys.argv[2]; n = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else 61
+if "--heldout" in sys.argv:   # W9: ALL recordings of the declared held-out speakers (heldout_split.py), read from the graph containers given after --graph; no sampling
+    ids = sys.argv[sys.argv.index("--graph") + 1].split(","); held = set(json.load(open(os.path.expanduser(sys.argv[sys.argv.index("--heldout") + 1]))))
+    from mas_align_run import rows_from_graph
+    rows = [r for r in rows_from_graph(ids) if r["speaker"] in held]
+else:
+    rows = [json.loads(l) for l in open(os.path.expanduser("~/ozone-data/voicebox/paired/paired_manifest.jsonl"))][:n]
 os.makedirs(f"{D}/{label}", exist_ok=True)
 P = {"breathiness": 0.08, "brightness": 0.5, "f0_hz": 130.0, "intensity": 0.8, "intonation": 1.0, "rate": 1.0, "roughness": 0.04, "tract": 1.0, "whisper": 0.0}
 if not all(os.path.exists(f"{D}/{label}/{r['id']}.wav") for r in rows): call("voice_render", {"items": [{"text": r["text"], "out": f"{D}/{label}/{r['id']}.wav"} for r in rows], "profile_params": P, "avb_off": off})

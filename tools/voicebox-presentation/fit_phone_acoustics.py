@@ -12,6 +12,7 @@ VOW = set("IY IH EH AE AA AO UH UW AH ER EY AY AW OW OY".split()); MIN_N = 30; M
 def load(ids, cache):
     """-> list of recordings {id, audio_path, speaker, tokens:[{ph, start_ms, end_ms, ms, stress}]} (SIL excluded)."""
     recs = []
+    EXCL = set(json.load(open(os.environ["OZONE_EXCLUDE_SPEAKERS"]))) if os.environ.get("OZONE_EXCLUDE_SPEAKERS") else set()   # declared held-out speakers (W9)
     for gid in ids:
         g = json.load(open(f"{GR}/structured_{gid}.json")); N = {n["node_id"]: n for n in g["nodes"]}
         phones = collections.defaultdict(list); word_phones = collections.defaultdict(list); spk = {}
@@ -27,6 +28,7 @@ def load(ids, cache):
             if len(lex) == len(pl):
                 for p, l in zip(pl, lex): stress_of[p["node_id"]] = int(l[-1]) if l[-1].isdigit() else None
         for rid, pl in phones.items():
+            if spk.get(rid) in EXCL: continue
             pl.sort(key=lambda n: n["properties"]["index"]); r = N[rid]["properties"]
             toks = [{"ph": p["name"], "start_ms": p["properties"]["start_ms"], "end_ms": p["properties"]["end_ms"], "ms": p["properties"]["duration_ms"], "stress": stress_of.get(p["node_id"])} for p in pl if p["name"] != "SIL"]
             recs.append({"id": N[rid]["name"], "audio_path": r["audio_path"], "speaker": spk.get(rid, "unknown"), "tokens": toks})

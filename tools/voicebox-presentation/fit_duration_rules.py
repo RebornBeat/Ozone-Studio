@@ -7,6 +7,7 @@ import json, os, sys, statistics as st, collections
 GR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "zsei_data", "graphs")
 VOW = set("IY IH EH AE AA AO UH UW AH ER EY AY AW OW OY".split()); VCD = set("B D G V Z ZH JH DH".split()); VCL = set("P T K F S SH CH TH HH".split())
 cache = json.load(open(sys.argv[1])); out = sys.argv[2]; ids = sys.argv[3:]
+EXCL = set(json.load(open(os.environ["OZONE_EXCLUDE_SPEAKERS"]))) if os.environ.get("OZONE_EXCLUDE_SPEAKERS") else set()   # declared held-out speakers are never fitted on (W9)
 tok = []   # (phone, ms, ctx)
 for gid in ids:
     g = json.load(open(f"{GR}/structured_{gid}.json")); N = {n["node_id"]: n for n in g["nodes"]}
@@ -33,8 +34,10 @@ for gid in ids:
     for w, plist in wp.items():
         plist.sort(key=lambda n: n["properties"]["index"]); lex = cache.get(N[w]["name"].strip(".,;:!?\"'()-").lower(), "").split() if N[w]["name"] else []
         for i, p in enumerate(plist): phone_word[p["node_id"]] = (w, i, len(plist), lex[i] if len(lex) == len(plist) else None)
+    rid_spk = {e["to_node"]: N[e["from_node"]]["name"] for e in g["edges"] if e["edge_type"] == "Contains" and N[e["from_node"]]["node_type"] == "Speaker"}
     for rid, ps in rec_phones.items():
         ps.sort(key=lambda n: n["properties"]["index"])
+        if rid_spk.get(rid) in EXCL: continue
         for k, p in enumerate(ps):
             if p["name"] == "SIL": continue
             nxt = ps[k + 1] if k + 1 < len(ps) else None; prv = ps[k - 1] if k else None
