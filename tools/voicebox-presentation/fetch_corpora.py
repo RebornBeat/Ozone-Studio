@@ -15,7 +15,11 @@ def md5_of(p):
 def fetch(name):
     fn = LISTING[name]; d = f"{Q}/librispeech_{name.replace('-', '_')}"; os.makedirs(d, exist_ok=True); arc = f"{d}/{fn}"
     sums = {l.split()[1].lstrip("*"): l.split()[0] for l in urllib.request.urlopen(BASE + "md5sum.txt", timeout=60).read().decode().splitlines() if l.strip()}
-    subprocess.run(["curl", "-sSL", "-C", "-", "--retry", "5", "-o", arc, BASE + fn], check=True)
+    for attempt in range(1, 41):   # the server resets long transfers: resume (-C -) until complete; every failed attempt is printed
+        r = subprocess.run(["curl", "-sSL", "-C", "-", "--retry", "5", "--connect-timeout", "30", "-o", arc, BASE + fn])
+        if r.returncode == 0: break
+        print(f"{name}: attempt {attempt} failed (curl exit {r.returncode}); resuming", flush=True)
+    else: raise SystemExit(f"{name}: download did not complete after 40 attempts — partial file left in quarantine, NOT used")
     if md5_of(arc) != sums[fn]: raise SystemExit(f"{name}: md5 mismatch (publisher {sums[fn]}) — left in quarantine, NOT used")
     out = f"{d}/extract"; shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
     with tarfile.open(arc) as t:
@@ -26,4 +30,8 @@ def fetch(name):
     dest = f"{R}/librispeech_{name.replace('-', '_')}"; shutil.rmtree(dest, ignore_errors=True); shutil.move(out, dest); os.remove(arc)
     print(name, "ok ->", dest)
 if __name__ == "__main__":
-    for n in sys.argv[1:]: fetch(n)
+    failed = []
+    for n in sys.argv[1:]:
+        try: fetch(n)
+        except SystemExit as e: print("FAILED", n, e, flush=True); failed.append(n)
+    print("done; failed:", failed or "none")
