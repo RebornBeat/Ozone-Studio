@@ -47,7 +47,8 @@ const FAMILIES = {
     farm_metrics: "profile memory/cpu/uptime", farm_state_get: "read farm shared state", farm_state_set: "write farm shared state (object)",
     farm_command: "issue a COMMAND to the Command Center profile via shared state", farm_result: "read the Command Center's RESULT record",
   } },
-  android: { port: Number(process.env.OZONE_ANDROID_PORT ?? 3277), version: "0.2.0", tools: {
+  android: { port: Number(process.env.OZONE_ANDROID_PORT ?? 3277), version: "0.3.0", tools: {
+    android_otg_status: "OTG mode readiness: scrcpy present/--otg support, USB devices seen (probable phones), running state — no adb/USB debugging needed", android_otg_start: "start `scrcpy --otg` (this computer acts as USB keyboard+mouse for a phone with USB debugging OFF; fixed command, needs the desktop session)", android_otg_stop: "stop the managed scrcpy --otg", android_otg_log: "recent scrcpy --otg output",
     android_preflight: "adb/SDK/KVM/policy readiness (honest)", android_avd_list: "list emulator AVDs",
     android_emulator_start: "start a headless emulator AVD (OZONE_ANDROID_ALLOW_EMULATOR=1, needs usable KVM)", android_emulator_stop: "stop an emulator-NNNN (never a physical device)",
     android_shell: "run ONE allowlisted device command (locked unless OZONE_ANDROID_SHELL_ALLOW; confirm:true)",

@@ -38,10 +38,10 @@
 // Env: OZONE_ANDROID_PORT (default 3277), OZONE_ANDROID_DATA_DIR, OZONE_ADB.
 
 import { createServer } from "node:http";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, writeFile, realpath } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,7 @@ const SERIAL_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 class InputError extends Error {}
+let otg = null; // the single managed `scrcpy --otg` child (android_otg_*)
 
 // ---- Shell policy (locked by default, same doctrine as terminal-mcp) ----------
 // The old android_shell ran ANY device command given confirm:true — "nothing here
@@ -293,6 +294,62 @@ const tools = {
     const lines = input.lines === undefined ? 200 : intIn("lines", input.lines, 1, 2000);
     const out = await adb(["-s", input.serial, "shell", `logcat -d -t ${lines}`]);
     return { serial: input.serial, lines, text: out };
+  },
+
+  // ---- OTG mode (2026-11-24): drive a phone whose USB debugging is OFF with THIS computer's keyboard/mouse ------------------------------------------------------------------------------
+  // `scrcpy --otg` (Linux/Windows) makes the computer act as a physical USB keyboard + mouse over the Android Open Accessory protocol: NO adb, NO USB debugging, NO mirroring (you look at the phone's own
+  // screen). That is the way to unlock a phone and switch USB debugging ON when its screen is cracked but visible and no OTG adapter is at hand. FIXED command (`scrcpy --otg`, optionally `--serial <usb serial>`);
+  // nothing caller-supplied is ever executed. It needs the user's graphical session (SDL window must have focus to capture the keys/mouse) — if this server has no DISPLAY, status says so and gives the exact line to run.
+  async android_otg_status() {
+    const found = await new Promise((resolve) => execFile("scrcpy", ["--version"], { timeout: 5000 }, (e, so, se) => resolve(e ? null : String(so || se).split("\n")[0].trim())));
+    const usb = [];
+    try {
+      for (const d of readdirSync("/sys/bus/usb/devices")) {
+        const base = `/sys/bus/usb/devices/${d}`; const rd = (f) => { try { return readFileSync(`${base}/${f}`, "utf8").trim(); } catch { return null; } };
+        const vid = rd("idVendor"), pid = rd("idProduct"); if (!vid || rd("bDeviceClass") === "09") continue; // skip hubs
+        usb.push({ bus_id: d, vendor_id: vid, product_id: pid, manufacturer: rd("manufacturer"), product: rd("product"), serial: rd("serial"), accessory_mode: vid === "18d1" && /^2d0[0-5]$/.test(pid ?? "") });
+      }
+    } catch { /* no sysfs usb */ }
+    const phones = usb.filter((u) => u.accessory_mode || /android|phone|infinix|tecno|itel|transsion|samsung|xiaomi|oppo|vivo|realme|motorola|google|huawei|oneplus|nokia|mediatek|mtp|ptp/i.test(`${u.manufacturer ?? ""} ${u.product ?? ""}`));
+    return {
+      scrcpy: { found: Boolean(found), version: found, otg_supported: found ? /^scrcpy\s+(\d+)\.(\d+)/.test(found) && (() => { const m = found.match(/^scrcpy\s+(\d+)\.(\d+)/); return Number(m[1]) > 1 || Number(m[2]) >= 20; })() : false },
+      install_hint: found ? null : "sudo apt install -y scrcpy adb   (Ubuntu 24.04 ships scrcpy 1.25, which has --otg)",
+      display: process.env.DISPLAY ?? process.env.WAYLAND_DISPLAY ?? null,
+      usb_devices: usb, probable_phones: phones,
+      running: otg ? { pid: otg.child.pid, started_at: otg.started_at, serial: otg.serial } : null,
+      run_manually: "scrcpy --otg    (add --serial <usb serial> if several devices) — click the scrcpy window, then use the keyboard/mouse; the phone shows a pointer",
+      notes: ["no adb/USB debugging needed in this mode; no screen mirroring", "set the phone's USB mode to File transfer (not 'charging only') if prompted", "a PIN/password is typed on this computer's keyboard (type it yourself); a pattern is drawn with the mouse", "some phones refuse accessory input on the lock screen until unlocked once — then an OTG adapter + mouse is the fallback"],
+    };
+  },
+
+  async android_otg_start(input) {
+    if (otg) throw new InputError(`OTG already running (pid ${otg.child.pid}) — android_otg_stop first`);
+    const args = ["--otg"];
+    if (input?.serial !== undefined) { if (!SERIAL_RE.test(String(input.serial))) throw new InputError("serial must match [A-Za-z0-9._:-]{1,80}"); args.push("--serial", String(input.serial)); }
+    const st = await tools.android_otg_status();
+    if (!st.scrcpy.found) throw new InputError(`scrcpy is not installed — ${st.install_hint}`);
+    if (!st.scrcpy.otg_supported) throw new InputError(`this scrcpy (${st.scrcpy.version}) has no --otg (needs 1.20+)`);
+    if (!st.display) throw new InputError("no graphical session (DISPLAY/WAYLAND_DISPLAY) reaches this server — run `scrcpy --otg` yourself in a terminal on the desktop");
+    const log = [];
+    const child = spawn("scrcpy", args, { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const push = (b) => { for (const l of String(b).split("\n")) if (l.trim()) { log.push(l.trim().slice(0, 300)); if (log.length > 200) log.shift(); } };
+    child.stdout.on("data", push); child.stderr.on("data", push);
+    child.on("exit", (code) => { log.push(`scrcpy exited (${code})`); if (otg && otg.child === child) otg = null; });
+    child.on("error", (e) => { log.push(`spawn error: ${e.message}`); if (otg && otg.child === child) otg = null; });
+    otg = { child, log, started_at: new Date().toISOString(), serial: input?.serial ?? null };
+    await new Promise((r) => setTimeout(r, 1500));
+    return { started: Boolean(otg), pid: child.pid, args, log: log.slice(-20), hint: "click the scrcpy window to capture the keyboard/mouse; a pointer should appear on the phone" };
+  },
+
+  async android_otg_log() {
+    return otg ? { running: true, pid: otg.child.pid, log: otg.log.slice(-60) } : { running: false, log: [] };
+  },
+
+  async android_otg_stop() {
+    if (!otg) return { stopped: false, note: "OTG was not running" };
+    const pid = otg.child.pid; otg.child.kill("SIGTERM"); const c = otg.child; otg = null;
+    await new Promise((r) => setTimeout(r, 300)); if (c.exitCode === null) c.kill("SIGKILL");
+    return { stopped: true, pid };
   },
 
   async android_preflight() {

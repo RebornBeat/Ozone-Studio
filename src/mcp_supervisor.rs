@@ -286,7 +286,7 @@ pub fn device_available(requirement: &str) -> bool {
     match requirement {
         "android" => {
             let bin = adb_binary();
-            match std::process::Command::new(&bin).arg("devices").output() {
+            let adb_sees = match std::process::Command::new(&bin).arg("devices").output() {
                 Ok(out) if out.status.success() => {
                     let text = String::from_utf8_lossy(&out.stdout);
                     text.lines()
@@ -294,10 +294,27 @@ pub fn device_available(requirement: &str) -> bool {
                         .any(|line| line.split_whitespace().nth(1) == Some("device"))
                 }
                 _ => false,
-            }
+            };
+            // OTG mode (2026-11-24): a phone with USB debugging OFF is invisible to adb but is still a USB device `scrcpy --otg` can drive — so a phone-like USB device also satisfies the requirement
+            adb_sees || usb_phone_present()
         }
         _ => false,
     }
+}
+
+/// A USB device that looks like a phone/Android accessory (Linux sysfs): Android Open Accessory ids (18d1:2d00-2d05) or a manufacturer/product string naming a phone brand or MTP/PTP. Hubs are skipped.
+fn usb_phone_present() -> bool {
+    let Ok(rd) = std::fs::read_dir("/sys/bus/usb/devices") else { return false };
+    for e in rd.flatten() {
+        let base = e.path();
+        let get = |f: &str| std::fs::read_to_string(base.join(f)).ok().map(|t| t.trim().to_string());
+        let (Some(vid), Some(pid)) = (get("idVendor"), get("idProduct")) else { continue };
+        if get("bDeviceClass").as_deref() == Some("09") { continue; }
+        if vid == "18d1" && matches!(pid.as_str(), "2d00" | "2d01" | "2d02" | "2d03" | "2d04" | "2d05") { return true; }
+        let text = format!("{} {}", get("manufacturer").unwrap_or_default(), get("product").unwrap_or_default()).to_lowercase();
+        if ["android", "phone", "infinix", "tecno", "itel", "transsion", "samsung", "xiaomi", "oppo", "vivo", "realme", "motorola", "google", "huawei", "oneplus", "nokia", "mediatek", "mtp", "ptp"].iter().any(|k| text.contains(k)) { return true; }
+    }
+    false
 }
 
 /// Real credential-presence check — both the OAuth client id/secret env
