@@ -1699,6 +1699,23 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         edge_id += 1; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TOPOLOGY from exact identifiers the analysis carries. `InVLAN` subnet → VLAN (`Subnet.vlan_id` matches a VLAN node). `ConnectedViaRouter` router → each subnet whose CIDR string equals an entry of `Router.connected_subnets` (exact string match; unmatched entries are not guessed), and `TopologicallyConnected` between every pair of subnets that share such a router (one edge per pair, router id on the edge). `ConnectedViaSwitch` / `LoadBalancedBy` / `AdvertisesPrefix` need port/host membership products the analysis does not carry as ids (triage).
+    {
+        let cidr_nid: HashMap<&str, u64> = analysis.subnets.iter().filter_map(|sn| subnet_id_to_nid.get(&sn.subnet_id).map(|n| (sn.cidr.as_str(), *n))).collect();
+        for sn in &analysis.subnets { if let (Some(v), Some(&sn_nid)) = (sn.vlan_id, subnet_id_to_nid.get(&sn.subnet_id)) { if let Some(&vn) = vlan_id_to_nid.get(&v) {
+            edges.push(NetworkGraphEdge { edge_id, from_node: sn_nid, to_node: vn, edge_type: NetworkEdgeType::InVLAN, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } } }
+        for r in &analysis.routers {
+            let needle = format!("/Router/{}", r.router_id);
+            let Some(rn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&needle))).map(|n| n.node_id) else { continue };
+            let subs: Vec<u64> = r.connected_subnets.iter().filter_map(|c| cidr_nid.get(c.as_str()).copied()).collect();
+            for sn in &subs { edges.push(NetworkGraphEdge { edge_id, from_node: rn, to_node: *sn, edge_type: NetworkEdgeType::ConnectedViaRouter, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            for i in 0..subs.len() { for j in (i + 1)..subs.len() {
+                edges.push(NetworkGraphEdge { edge_id, from_node: subs[i], to_node: subs[j], edge_type: NetworkEdgeType::TopologicallyConnected, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("via_router_id".into(), serde_json::json!(r.router_id)); p }, ..Default::default() }); edge_id += 1;
+            } }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&NetworkGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });

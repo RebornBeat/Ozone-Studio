@@ -1786,6 +1786,22 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` link(parent) → link(child) through each joint (the joint id rides on the edge); `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
+    {
+        let mut by_child: HashMap<u64, u64> = HashMap::new();                         // child_link_id → joint node id
+        for j in &analysis.joints { if let Some(&jn) = joint_id_to_nid.get(&j.joint_id) { by_child.insert(j.child_link_id, jn); } }
+        for j in &analysis.joints {
+            let Some(&jn) = joint_id_to_nid.get(&j.joint_id) else { continue };
+            if let (Some(&pl), Some(&cl)) = (link_id_to_nid.get(&j.parent_link_id), link_id_to_nid.get(&j.child_link_id)) {
+                edges.push(KinematicsGraphEdge { edge_id, from_node: pl, to_node: cl, edge_type: KinematicsEdgeType::LinkConnects, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("via_joint_id".into(), serde_json::json!(j.joint_id)); p }, ..Default::default() }); edge_id += 1;
+            }
+            if let Some(&above) = by_child.get(&j.parent_link_id) {
+                edges.push(KinematicsGraphEdge { edge_id, from_node: jn, to_node: above, edge_type: KinematicsEdgeType::ParentJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+                edges.push(KinematicsGraphEdge { edge_id, from_node: above, to_node: jn, edge_type: KinematicsEdgeType::ChildJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&KinematicsGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });

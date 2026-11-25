@@ -5,38 +5,38 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | modality | never emitted | DERIVE | CROSS | ANALYSIS |
 |---|---|---|---|---|
 | 3D | 18 | 0 | 4 | 14 |
-| CAD | 14 | 0 | 0 | 14 |
+| CAD | 9 | 0 | 0 | 9 |
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 24 | 0 | 0 | 24 |
 | chemistry | 7 | 0 | 1 | 6 |
 | code | 9 | 0 | 0 | 9 |
 | control | 9 | 0 | 1 | 8 |
 | depth | 8 | 0 | 0 | 8 |
-| dna | 11 | 0 | 1 | 10 |
+| dna | 8 | 0 | 1 | 7 |
 | electromagnetic | 8 | 0 | 0 | 8 |
 | geospatial | 9 | 0 | 1 | 8 |
 | haptic | 8 | 0 | 0 | 8 |
 | hyperspectral | 5 | 0 | 0 | 5 |
 | image | 5 | 0 | 1 | 4 |
-| kinematics | 12 | 0 | 1 | 11 |
+| kinematics | 9 | 0 | 1 | 8 |
 | math | 12 | 0 | 0 | 12 |
-| network | 14 | 0 | 0 | 14 |
+| network | 11 | 0 | 0 | 11 |
 | proteomics | 16 | 0 | 1 | 15 |
 | radar | 21 | 0 | 1 | 20 |
 | sonar | 12 | 0 | 2 | 10 |
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **247** | **0** | **17** | **230** |
+| **total** | **233** | **0** | **17** | **216** |
 
 ## 3D — 18 types
 
 - **CROSS** (4): TextureUses, ExportsToMJCF, SoundDescribes, MaterialFrom126
 - **ANALYSIS** (14): BoundTo, ShapeKeyAffects, DrivenBy, Animates, Drives, KeyframeAt, NLABlends, ModifiesAnimation, CollidesWith, CachedAs, HasModifier, ShaderConnectsTo, UVLayerOf, SimilarTo
 
-## CAD — 14 types
+## CAD — 9 types
 
-- **ANALYSIS** (14): ParametricDrivesFeature, FeatureCreatesBody, FeatureCreatesFace, FeatureConsumesBody, BoundsFace, ConnectsVertex, ConstrainsComponent, ToleranceChain, GDTAppliesTo, DatumOf, RequiresMaterial, ConstraintLimitsDeformation, ToleranceAffectsAssemblyFit, MatesWidth
+- **ANALYSIS** (9): ParametricDrivesFeature, ConstrainsComponent, ToleranceChain, GDTAppliesTo, DatumOf, RequiresMaterial, ConstraintLimitsDeformation, ToleranceAffectsAssemblyFit, MatesWidth
 
 ## IMU — 4 types
 
@@ -64,10 +64,10 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (8): DistanceTo, SurfaceGeometryOf, FillsVolume, AbovePlane, BelowPlane, ReconstructedFrom, ScanCoverage, NormalField
 
-## dna — 11 types
+## dna — 8 types
 
 - **CROSS** (1): DescribedBy
-- **ANALYSIS** (10): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, UpstreamOf, DownstreamOf, SplicedTo, HomologousTo, SimilarTo, ImplementedBy
+- **ANALYSIS** (7): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, HomologousTo, SimilarTo, ImplementedBy
 
 ## electromagnetic — 8 types
 
@@ -91,18 +91,18 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (4): SimilarTo, Describes, ImplementedBy, Represents
 
-## kinematics — 12 types
+## kinematics — 9 types
 
 - **CROSS** (1): KinematicallyLinked
-- **ANALYSIS** (11): LinkConnects, ParentJoint, ChildJoint, DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, SegmentProximal, SegmentDistal, StepEventOccursIn, GRFAppliesAt
+- **ANALYSIS** (8): DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, SegmentProximal, SegmentDistal, StepEventOccursIn, GRFAppliesAt
 
 ## math — 12 types
 
 - **ANALYSIS** (12): Derives, Requires, Implies, References, BindsVariable, UsesVariable, Generalizes, Specializes, Contradicts, SimilarTo, ImplementedBy, RepresentedBy
 
-## network — 14 types
+## network — 11 types
 
-- **ANALYSIS** (14): TopologicallyConnected, RoutedThrough, ConnectedViaSwitch, ConnectedViaRouter, LoadBalancedBy, InVLAN, AdvertisesPrefix, ResolvedBy, ForwardedBy, TunneledThrough, EncapsulatedIn, MirroredBy, BlockedBy, NAT_ted_To
+- **ANALYSIS** (11): RoutedThrough, ConnectedViaSwitch, LoadBalancedBy, AdvertisesPrefix, ResolvedBy, ForwardedBy, TunneledThrough, EncapsulatedIn, MirroredBy, BlockedBy, NAT_ted_To
 
 ## proteomics — 16 types
 

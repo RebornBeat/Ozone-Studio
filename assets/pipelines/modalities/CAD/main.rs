@@ -1779,6 +1779,34 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         edge_id += 1; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): the B-REP, which the analysis carries (`bodies`, `faces`, `edges`, `vertices`) but the builder never graphed. Product step: SolidBodyNode / FaceNode / EdgeNode / VertexNode (every one, nothing capped), `Contains` part→body→face/edge/vertex, then the relations the ids give exactly: `AdjacentFace` (face↔face from `adjacent_face_ids`, once per pair), `BoundsFace` (edge → face from `face.bounding_edge_ids` and `edge.adjacent_face_ids`, once per pair), `ConnectsVertex` (edge → its start and end vertex), `FeatureCreatesFace` (feature → each face in `faces_created` that exists), `FeatureCreatesBody` (feature → the body of a face it created) and `FeatureConsumesBody` (feature → the body of a face it consumed, only when that face is still present in the analysis). Ids that resolve to no node are skipped (never invented). `ParametricDrivesFeature` means a parametric EQUATION drives a feature parameter (not sketch→feature) and needs the parametric-relations product — left in the triage.
+    {
+        let mut body_nid: HashMap<u64, u64> = HashMap::new(); let mut face_nid: HashMap<u64, u64> = HashMap::new(); let mut edge_nid: HashMap<u64, u64> = HashMap::new(); let mut vert_nid: HashMap<u64, u64> = HashMap::new();
+        macro_rules! mk { ($ty:expr, $label:expr, $kw:expr, $path:expr) => {{ let id = node_id; nodes.push(CADGraphNode { node_id: id, node_type: $ty, content: $label, materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
+        macro_rules! link { ($a:expr, $b:expr, $t:expr) => {{ edges.push(CADGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }}; }
+        for b in &analysis.bodies { let id = mk!(CADNodeType::SolidBodyNode, format!("Body {} solid={} faces={} edges={} vertices={}", b.name, b.is_solid, b.face_count, b.edge_count, b.vertex_count), "body", format!("Body/{}", b.body_id)); body_nid.insert(b.body_id, id); if let Some(&p) = part_id_to_nid.get(&b.part_id) { link!(p, id, CADEdgeType::Contains); } }
+        for f in &analysis.faces { let id = mk!(CADNodeType::FaceNode, format!("Face {} {:?}", f.face_id, f.surface_type), "face", format!("Face/{}", f.face_id)); face_nid.insert(f.face_id, id); if let Some(&b) = body_nid.get(&f.body_id) { link!(b, id, CADEdgeType::Contains); } }
+        for e in &analysis.edges { let id = mk!(CADNodeType::EdgeNode, format!("Edge {} {:?} {:.2}mm", e.edge_id, e.curve_type, e.length_mm), "edge", format!("Edge/{}", e.edge_id)); edge_nid.insert(e.edge_id, id); if let Some(&b) = body_nid.get(&e.body_id) { link!(b, id, CADEdgeType::Contains); } }
+        for v in &analysis.vertices { let id = mk!(CADNodeType::VertexNode, format!("Vertex {} ({:.2},{:.2},{:.2})mm", v.vertex_id, v.position_mm[0], v.position_mm[1], v.position_mm[2]), "vertex", format!("Vertex/{}", v.vertex_id)); vert_nid.insert(v.vertex_id, id); }
+        let mut seen_adj: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new(); let mut seen_bound: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for f in &analysis.faces { if let Some(&a) = face_nid.get(&f.face_id) {
+            for o in &f.adjacent_face_ids { if let Some(&b) = face_nid.get(o) { let key = (f.face_id.min(*o), f.face_id.max(*o)); if f.face_id != *o && seen_adj.insert(key) { link!(a, b, CADEdgeType::AdjacentFace); } } }
+            for eid in &f.bounding_edge_ids { if let Some(&en) = edge_nid.get(eid) { if seen_bound.insert((*eid, f.face_id)) { link!(en, a, CADEdgeType::BoundsFace); } } }
+        } }
+        for e in &analysis.edges { if let Some(&en) = edge_nid.get(&e.edge_id) {
+            for fid in &e.adjacent_face_ids { if let Some(&fnid) = face_nid.get(fid) { if seen_bound.insert((e.edge_id, *fid)) { link!(en, fnid, CADEdgeType::BoundsFace); } } }
+            for vid in [e.start_vertex_id, e.end_vertex_id] { if let Some(&vn) = vert_nid.get(&vid) { link!(en, vn, CADEdgeType::ConnectsVertex); } }
+        } }
+        let face_body: HashMap<u64, u64> = analysis.faces.iter().map(|f| (f.face_id, f.body_id)).collect();
+        for feat in &analysis.features { if let Some(&fnode) = feat_id_to_nid.get(&feat.feature_id) {
+            let mut bodies_c: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new(); let mut bodies_x: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            for fid in &feat.faces_created { if let Some(&fnid) = face_nid.get(fid) { link!(fnode, fnid, CADEdgeType::FeatureCreatesFace); if let Some(b) = face_body.get(fid) { bodies_c.insert(*b); } } }
+            for fid in &feat.faces_consumed { if let Some(b) = face_body.get(fid) { bodies_x.insert(*b); } }
+            for b in bodies_c { if let Some(&bn) = body_nid.get(&b) { link!(fnode, bn, CADEdgeType::FeatureCreatesBody); } }
+            for b in bodies_x { if let Some(&bn) = body_nid.get(&b) { link!(fnode, bn, CADEdgeType::FeatureConsumesBody); } }
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.as_deref().unwrap_or("")), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

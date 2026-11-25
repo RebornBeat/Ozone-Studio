@@ -330,7 +330,7 @@ impl Gene {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq)]
 pub enum Strand {
     #[default]
     Forward,
@@ -1727,6 +1727,23 @@ async fn create_graph(
                     else { push(&mut edges, a.2, b.2, DNAEdgeType::Overlaps); }
                 }
             }
+        }
+    }
+
+    // K17 (EDITED 2026-11-25, uncompiled/untested): SEQUENCE-ORDER relations from position + strand. `UpstreamOf` (A → B) / `DownstreamOf` (B → A) between CONSECUTIVE Gene nodes on the same strand, in transcription direction (Forward: lower start is upstream; Reverse: higher start is upstream; Unknown strand: no relation). `SplicedTo` between CONSECUTIVE Exon nodes lying inside the same Gene, in the gene's transcription direction. Positions are the measured intervals; nothing else is inferred (TranscribesTo/TranslatesTo/RegulatedBy need annotation products and stay in the triage).
+    {
+        let push = |edges: &mut Vec<DNAGraphEdge>, a: u64, b: u64, t: DNAEdgeType| { let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: HashMap::new() }); };
+        let genes: Vec<(u64, usize, usize, Strand)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Gene).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end, n.strand.clone().unwrap_or(Strand::Unknown)))).collect();
+        for st in [Strand::Forward, Strand::Reverse] {
+            let mut g: Vec<&(u64, usize, usize, Strand)> = genes.iter().filter(|x| x.3 == st).collect(); g.sort_by_key(|x| (x.1, x.2));
+            if st == Strand::Reverse { g.reverse(); }                                // transcription order: highest start first
+            for w in g.windows(2) { push(&mut edges, w[0].0, w[1].0, DNAEdgeType::UpstreamOf); push(&mut edges, w[1].0, w[0].0, DNAEdgeType::DownstreamOf); }
+        }
+        let exons: Vec<(u64, usize, usize)> = nodes.iter().filter(|n| n.node_type == DNANodeType::Exon).filter_map(|n| n.position.as_ref().map(|p| (n.node_id, p.start, p.end))).collect();
+        for ge in &genes {
+            let mut ex: Vec<&(u64, usize, usize)> = exons.iter().filter(|x| x.1 >= ge.1 && x.2 <= ge.2).collect(); ex.sort_by_key(|x| (x.1, x.2));
+            if ge.3 == Strand::Reverse { ex.reverse(); } else if ge.3 == Strand::Unknown { continue; }
+            for w in ex.windows(2) { push(&mut edges, w[0].0, w[1].0, DNAEdgeType::SplicedTo); }
         }
     }
 

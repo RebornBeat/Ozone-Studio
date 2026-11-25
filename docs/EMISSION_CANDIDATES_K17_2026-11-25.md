@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-119 of 247 types have at least one same-word field in their modality source (candidates); 128 have none.
+108 of 233 types have at least one same-word field in their modality source (candidates); 125 have none.
 
 ## 3D
 
@@ -26,11 +26,6 @@
 ## CAD
 
 - `ParametricDrivesFeature` → `child_feature_ids`, `feature_count`, `feature_id`, `feature_type`, `features`, `is_parametric`, `lhs_feature_id`, `parametric_relations`
-- `FeatureCreatesBody` → `body_count`, `body_id`, `child_feature_ids`, `feature_count`, `feature_id`, `feature_type`, `features`, `lhs_feature_id`
-- `FeatureCreatesFace` → `adjacent_face_ids`, `applies_to_face_ids`, `child_feature_ids`, `face_count`, `face_id`, `face_ids`, `faces`, `faces_consumed`
-- `FeatureConsumesBody` → `body_count`, `body_id`, `child_feature_ids`, `feature_count`, `feature_id`, `feature_type`, `features`, `lhs_feature_id`
-- `BoundsFace` → `adjacent_face_ids`, `applies_to_face_ids`, `face_count`, `face_id`, `face_ids`, `faces`, `faces_consumed`, `faces_created`
-- `ConnectsVertex` → `end_vertex_id`, `start_vertex_id`, `vertex_count`, `vertex_id`
 - `ConstrainsComponent` → `component_a_id`, `component_b_id`, `component_count`, `components`
 - `ToleranceChain` → `angle_tolerance_deg`, `chord_tolerance_mm`, `projected_tolerance_zone`, `tolerance_chain`, `tolerance_class`, `tolerance_id`, `tolerance_type`, `tolerance_value_mm`
 - `GDTAppliesTo` → `applies_to_face_ids`, `gdt_frame_id`, `gdt_frames`
@@ -125,9 +120,6 @@
 - `TranslatesTo` → **no field shares a word — product absent (measurement gap)**
 - `RegulatedBy` → **no field shares a word — product absent (measurement gap)**
 - `Regulates` → **no field shares a word — product absent (measurement gap)**
-- `UpstreamOf` → **no field shares a word — product absent (measurement gap)**
-- `DownstreamOf` → **no field shares a word — product absent (measurement gap)**
-- `SplicedTo` → **no field shares a word — product absent (measurement gap)**
 - `HomologousTo` → **no field shares a word — product absent (measurement gap)**
 - `SimilarTo` → `similarity`
 - `DescribedBy` → **no field shares a word — product absent (measurement gap)**
@@ -186,9 +178,6 @@
 ## kinematics
 
 - `KinematicallyLinked` → **no field shares a word — product absent (measurement gap)**
-- `LinkConnects` → `child_link`, `child_link_id`, `link_a`, `link_a_id`, `link_b`, `link_b_id`, `link_id`, `link_ids`
-- `ParentJoint` → `base_joint_id`, `child_joint_ids`, `distal_joint_id`, `input_joint_id`, `joint_angle_means`, `joint_angles_current`, `joint_angles_home`, `joint_angles_rad`
-- `ChildJoint` → `base_joint_id`, `child_joint_ids`, `child_link`, `child_link_id`, `distal_joint_id`, `input_joint_id`, `joint_angle_means`, `joint_angles_current`
 - `DrivesJoint` → `base_joint_id`, `child_joint_ids`, `distal_joint_id`, `input_joint_id`, `joint_angle_means`, `joint_angles_current`, `joint_angles_home`, `joint_angles_rad`
 - `GearMatesTo` → `gear_ratio`
 - `TransmittedThrough` → **no field shares a word — product absent (measurement gap)**
@@ -215,12 +204,9 @@
 
 ## network
 
-- `TopologicallyConnected` → `connected_subnets`
 - `RoutedThrough` → **no field shares a word — product absent (measurement gap)**
 - `ConnectedViaSwitch` → `connected_subnets`, `switch_id`, `switches`
-- `ConnectedViaRouter` → `connected_subnets`, `origin_router_id`, `router_id`, `routers`
 - `LoadBalancedBy` → `load_balancers`
-- `InVLAN` → `vlan_count`, `vlan_id`, `vlans`
 - `AdvertisesPrefix` → `prefix`, `prefixes_received`, `prefixes_sent`
 - `ResolvedBy` → **no field shares a word — product absent (measurement gap)**
 - `ForwardedBy` → **no field shares a word — product absent (measurement gap)**
