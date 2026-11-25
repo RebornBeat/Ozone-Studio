@@ -74,7 +74,7 @@ fn aperiodicity(frame: &[f32], lag: usize) -> [f64; NBAND] {
     for b in 0..NBAND {
         let (lo, hi) = (b * (NFFT / 2) / NBAND, (b + 1) * (NFFT / 2) / NBAND);
         let (mut br, mut bi) = (vec![0f64; NFFT], vec![0f64; NFFT]);
-        for k in lo..hi { br[k] = re[k]; bi[k] = im[k]; br[NFFT - k] = re[NFFT - k]; bi[NFFT - k] = im[NFFT - k]; }
+        for k in lo..hi { let m = (NFFT - k) % NFFT; br[k] = re[k]; bi[k] = im[k]; br[m] = re[m]; bi[m] = im[m]; }
         ifft(&mut br, &mut bi);
         let x = &br[..WIN]; let e0: f64 = x.iter().map(|v| v * v).sum::<f64>() + 1e-12;
         let ac: f64 = x[..WIN - lag].iter().zip(&x[lag..]).map(|(a, b)| a * b).sum::<f64>() / e0;
