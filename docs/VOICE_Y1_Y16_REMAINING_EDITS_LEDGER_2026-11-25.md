@@ -1,0 +1,46 @@
+# Y1–Y16 — every remaining edit, CAPTURED FIRST (operator 2026-11-25: "capture all remaining edits first so we don't need to come back; sanity check once all edits are captured; you decide on the statistical-parametric renderer; yes for graph Lexicon and all")
+
+## 0. New results since the X ledger
+- Held-out gate (3 dev-clean speakers, 93 utterances, 1,822 words, Whisper base.en, all stages on, variation ON): hand table **45.8 %** · first fitted table **79.6 %** (rejected) · durations-only table **55.3 %** (rejected) · formants-only table from the 10 kHz-corrected fit **54.2 %** (rejected). Reading: steady-state vowel targets from a pooled, mixed-sex, mixed-dialect set are WORSE than the hand targets even when measurement is now closer to reference values (AO 560/1044, AA 667/1303 vs reference 570/840, 730/1090): pooling blurs distinct speaker classes; the engine also depends on its other hand parameters being consistent with the vowel targets (bandwidths, amplitudes, F4/F5). ⇒ steady-state tables are NOT the lever; per-class + trajectories + the statistical-parametric route are. The hand table stays.
+- All corpora graphed (no cap): dev-clean (51847–51849 + aligned 51852–51859), dev-other 51945–51946, test-clean 51949–51950, test-other 51968–51969, train-clean-100 = 38 shards 51972–52011 (ids 51977 and 51983 in that range are other containers) = **28,539 recordings, 251 speakers**; ids in `~/ozone-data/voicebox/manifests/graph_containers.json`. The graph_build response for the 38-shard call was lost (timeout/size) although every shard recorded — driver must chunk calls and recover ids from the graph (Y7).
+- Machine: 7 GB RAM (~4 GB available), 4 cores, 22 GB disk. train-clean-100 ≈ 36 M frames @10 ms: f64×13 = 3.8 GB (too tight), f32 = 1.9 GB; @5 ms f32 = 3.8 GB (too tight) ⇒ streaming features from disk (Y9). No subsampling to fit memory.
+
+## 1. DECISION X14 (operator delegated): BUILD the statistical-parametric renderer (HTS-style), owned, from scratch
+Why: the formant renderer's ceiling is its hand model; the aligned graph now holds ~125 k (dev-clean) → ~3 M phone tokens (train-clean-100) with context. A statistical-parametric renderer learns spectrum, F0, aperiodicity and duration per context directly from them. It shares the Lexicon (words→phones), the aligned graph, the held-out gate, the profile/graph conventions and provenance; the formant engine stays as the interpretable per-profile engine (animals/other voices/diagnostics) and as the fallback that must say it is the fallback. No third-party model, code or weights; Piper/VITS/HTS used only as published insight.
+Design (all owned):
+1. **Vocoder** (`assets/pipelines/shared/vocoder.rs`): analysis = F0 track (shared/acoustics f0_track) + spectral envelope per 5 ms frame (cepstral-smoothed log magnitude, mel-warped, 25 coefficients) + band aperiodicity (5 bands from harmonic/noise ratio); synthesis = pulse/noise excitation shaped by the minimum-phase filter derived from the envelope (overlap-add), aperiodicity mixing, per-frame gain. Round-trip distortion self-test (mel-cepstral distance, F0 RMSE) is the vocoder gate — must pass before any model is trained on its features.
+2. **Features per aligned phone token** from the graph: 3 sub-states (hop-derived, like the aligner), per sub-state mean spectrum/F0/aperiodicity + delta/delta-delta; duration per phone.
+3. **Context** (all from the graph/Lexicon): left/right phone classes (2 each side), stress, position in syllable/word/phrase, word class (Lexicon), phrase length, speaker class (sex).
+4. **Models**: context-dependent single-Gaussian (diagonal) per (phone, sub-state); decision-tree clustering by binary context questions (MDL-style stopping) separately for spectrum, F0 (voiced/unvoiced space handled by a voicing stream) and duration; trained on the full graph (held-out speakers excluded).
+5. **Generation**: duration from the duration tree (mean, scaled by the profile rate), state sequence → parameter sequence by maximum-likelihood parameter generation with dynamic features (MLPG: banded solve), F0 interpolated across unvoiced, global variance correction; → vocoder.
+6. **Pipeline** `assets/pipelines/general/spss/` (new crate): actions `Train {graph_ids, classes, out_dir}`, `Speak {text, profile}` (Lexicon resolve through the host as the voice pipeline does; no letter-to-sound; unknown word = reported error), `Describe`. Output same WAV contract; provenance `engine: statistical-parametric(model id, n tokens, classes)`.
+7. **Gates**: vocoder round-trip → held-out WER vs formant engine and vs hand baseline → per-descriptor distance to human → variation (rate/pause/range draws shared with V4 baselines). Operator decides promotion to default.
+8. Memory/time: all statistics accumulated streaming; features cached on disk in f32; trees built per class.
+
+## 2. The Y ledger
+| id | edit | files | this pass |
+|---|---|---|---|
+| Y1 | statistical-parametric renderer design (§1) + vocoder module (analysis/synthesis/round-trip metrics) | shared/vocoder.rs | EDIT (module) |
+| Y1b | SPSS core: context features, question set, decision-tree clustering, per-state Gaussian training from graph tokens, MLPG generation | shared/spss.rs | EDIT (module; compile at build pass) |
+| Y1c | SPSS pipeline crate (Train/Speak/Describe) + registration | assets/pipelines/general/spss/{Cargo.toml,main.rs} | EDIT (skeleton wired to Y1/Y1b) |
+| Y2 | graph → engine profile export: graph-mcp tool `phone_profile_export {graph_ids, out}` writes the table file the engine reads from the graph's PhoneProfile nodes (graph = source of truth, file = cache) (X7) | graph-mcp/server.mjs | EDIT |
+| Y3 | SANITY CHECK of all measures against published reference ranges BEFORE any fit is trusted: vowel F1/F2 (Peterson & Barney / Hillenbrand ranges by sex), fricative/burst centroids, F0 median by sex, level, durations; per-measure pass/fail report, run at the start of every fit and as a standing test | voicebox-presentation/sanity_check_measures.py | EDIT |
+| Y4 | boundary refinement (X2): snap aligned boundaries to the energy-slope maximum within ±20 ms for silence/stop/fricative edges | shared/align.rs, audio/main.rs (`refine` option) | EDIT |
+| Y5 | engine self-calibration (X11): render known profiles, measure them with the SAME `Measure`, build the mapping profile parameter → measured value (tilt/brightness, breathiness/harmonic ratio) and invert for fitted human values | voicebox-presentation/calibrate_source.py | EDIT |
+| Y6 | held-out declarations extended: all test-clean + test-other speakers + 3 dev-clean speakers; `heldout_split.py --add-containers` | voicebox-presentation/heldout_split.py | EDIT |
+| Y7 | graph_build driver: chunked calls (≤ 40 speakers), response loss recovery by scanning the graph dir, container-id registry | voicebox-presentation/graph_corpus.py | EDIT |
+| Y8 | Lexicon pronunciations for all new corpora words: batched resolve with cache; new unknowns captured natively as gap words (existing mechanism); exclusion list per corpus | voicebox-presentation/lexicon_resolve_corpus.py | EDIT |
+| Y9 | streaming aligner features: per-utterance f32 features cached on disk, EM streams utterances per iteration (sufficient statistics), no in-memory corpus; hop 5 ms feasible | shared/align.rs, audio/main.rs (`feature_dir`) | EDIT |
+| Y10 | orchestrator `run_fit_all.sh`: the §F run order as one logged, resumable script with per-group gate calls | voicebox-presentation/run_fit_all.sh | EDIT |
+| Y11 | automatic group gate: `gate_group.py` renders held-out texts with hand vs table (+group), writes acceptance JSON (WER, distance to human descriptors, provenance), and installs only on pass (explicit flag) | voicebox-presentation/gate_group.py | EDIT |
+| Y12 | per-speaker-class clustering beyond sex: cluster speakers by their measured F0 / vowel-space (k-means on log-mean formants) and fit per cluster; the profile picks the cluster | voicebox-presentation/speaker_classes.py | EDIT |
+| Y13 | Piper/other-voice comparison from graph rows: reference voices as graph Recording entities (reference measurements only, not training), same Measure pipeline | docs + graph_corpus.py | CAPTURED (data not yet rendered) |
+| Y14 | health probes: USB `xHC error in resume` count since cold boot (device-present vs not-detected), ears-mcp/graph-mcp/android-mcp autostart after host restart | tools/ozone-mcp or host | CAPTURED |
+| Y15 | RE/Android: re-mcp R1–R10 (see RE_PROFILES… doc) + OTG; phone access parked until the cable/phone side is resolved | — | CAPTURED |
+| Y16 | docs/registries/guides: STATIC_LOGIC_REGISTRY, CALL_SITE_EXPANSION_REVIEW, MASTER_TEST_GUIDE (gates), CHECKLIST, memory | docs | EDIT |
+
+## 3. Sanity-check protocol (run after the edits, before any trust — operator instruction)
+1. Build audio + voice + spss + host; unit tests (new + existing).
+2. `sanity_check_measures.py` on a sample of aligned recordings from EVERY corpus (male + female): each measure must fall inside its published range or the check says which measure and which speaker class is off; failures block fitting.
+3. Vocoder round-trip gate; aligner self-test gate again (hop 5/10 ms, streaming).
+4. Only then the fit/gate loop (X1–X14 §F) and SPSS training.
