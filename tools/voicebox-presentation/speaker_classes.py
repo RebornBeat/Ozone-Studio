@@ -23,10 +23,9 @@ def silhouette(X, L, k):
 def main(a):
     maxk = int(a[a.index("--max-k") + 1]) if "--max-k" in a else 6; a = [x for i, x in enumerate(a) if x != "--max-k" and not (i and a[i - 1] == "--max-k")]
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    recs = FA.load(ids, cache); meas = FA.measure(recs)
     per = collections.defaultdict(lambda: collections.defaultdict(list)); f0 = collections.defaultdict(list)
-    for r in recs:
-        for t, m in zip(r["tokens"], meas.get(r["id"], [])):
+    for r, ms in FA.stream(ids, cache):                    # STREAMING
+        for t, m in zip(r["tokens"], ms):
             if t["ph"] in ("IY", "AA", "UW") and m.get("f1_hz") and m.get("f2_hz"): per[r["speaker"]][t["ph"]].append((m["f1_hz"], m["f2_hz"]))
             if t["ph"] in FA.VOW and m.get("f0_hz"): f0[r["speaker"]].append(m["f0_hz"])
     spk = [s for s in per if all(len(per[s][p]) >= 10 for p in ("IY", "AA", "UW")) and len(f0[s]) >= 30]

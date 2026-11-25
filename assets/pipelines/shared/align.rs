@@ -318,6 +318,26 @@ mod tests {
             assert!(mean < 40.0, "mean boundary error {mean} ms");
         }
     }
+    /// Y9: streaming training must give the SAME model, alignments and likelihood curve as the in-memory training on the same data
+    #[test]
+    fn streaming_training_matches_in_memory_training() {
+        let truth = [[0.3, 0.5, 0.4], [0.5, 0.3, 0.6], [0.4, 0.6, 0.3], [0.6, 0.4, 0.5]];
+        let mut utts = Vec::new(); let mut metas = Vec::new();
+        for (i, d) in truth.iter().enumerate() {
+            let mut x = tone(300.0, 16000, d[0]); x.extend(tone(1500.0, 16000, d[1])); x.extend(tone(3200.0, 16000, d[2]));
+            let fr = mfcc_frames(&x, 16000); let ph: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
+            metas.push(UttMeta { id: format!("u{i}"), phones: ph.clone(), n_frames: fr.len() }); utts.push(Utt { id: format!("u{i}"), frames: fr, phones: ph });
+        }
+        let (m1, a1, c1) = train(&utts, 5);
+        let frames: Vec<Vec<[f64; DIM]>> = utts.iter().map(|u| u.frames.clone()).collect();
+        let load = |i: usize| -> Option<Vec<[f64; DIM]>> { frames.get(i).cloned() };
+        let (m2, a2, c2) = train_streaming(&metas, &load, 5);
+        assert_eq!(c1.len(), c2.len());
+        for (x, y) in c1.iter().zip(&c2) { assert!((x - y).abs() < 1e-6, "likelihood curves differ: {x} vs {y}"); }
+        for (x, y) in a1.iter().zip(&a2) { assert_eq!(x.as_ref().map(|a| a.spans.clone()), y.as_ref().map(|a| a.spans.clone()), "alignments differ"); }
+        for (k, p) in &m1.phones { let q = &m2.phones[k]; assert!((p.dur_frames - q.dur_frames).abs() < 1e-9 && p.n_tokens == q.n_tokens); for d in 0..DIM { assert!((p.mean[d] - q.mean[d]).abs() < 1e-6); } }
+    }
+
     #[test]
     fn too_few_frames_gives_no_alignment() {
         let m = Model::default();

@@ -14,7 +14,7 @@ SENT = ["The birch canoe slid on the smooth planks.", "Glue the sheet to the dar
         "The juice of lemons makes fine punch.", "The box was thrown beside the parked truck.", "The hogs were fed chopped corn and garbage.", "Four hours of steady work faced us.", "A large size in stockings is hard to sell."]
 def run_align(items, iterations, out_model=None):
     hop = os.environ.get("OZONE_ALIGN_HOP_MS")   # X1: 5 for finer durations / transition timing (default 10)
-    inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {}), **({"hop_ms": float(hop)} if hop else {}), **({"feature_dir": os.environ["OZONE_ALIGN_FEATURE_DIR"]} if os.environ.get("OZONE_ALIGN_FEATURE_DIR") else {}), **({"refine": True} if os.environ.get("OZONE_ALIGN_REFINE") else {})}}
+    inp = {"action": {"type": "Align", "items": items, "iterations": iterations, **({"out_model": out_model} if out_model else {}), **({"hop_ms": float(hop)} if hop else {}), **({"feature_dir": os.environ["OZONE_ALIGN_FEATURE_DIR"]} if os.environ.get("OZONE_ALIGN_FEATURE_DIR") else {}), **({"refine": True} if os.environ.get("OZONE_ALIGN_REFINE") else {}), **({"out_items": os.environ["OZONE_ALIGN_OUT_ITEMS"]} if os.environ.get("OZONE_ALIGN_OUT_ITEMS") else {})}}
     r = subprocess.run([BIN], input=json.dumps(inp), capture_output=True, text=True, timeout=86400)  # stdin: the whole corpus never hits the argv limit (no cap)
     return json.loads(r.stdout)["result"]["metadata"]
 def selftest(n, iterations):
@@ -60,8 +60,10 @@ def human(manifest, out_dir, iterations):
         seq.append("SIL")
         items.append({"id": r["id"], "audio_path": r["audio_path"], "phones": seq})
     m = run_align(items, iterations, f"{out_dir}/model.json")
-    json.dump({"curve": m["loglik_per_frame_by_iteration"], "items": m["items"], "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"]}, open(f"{out_dir}/alignments.json", "w"))
-    print(json.dumps({"aligned": len(m["items"]), "dropped": len(dropped), "loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"]}, indent=1))
+    # STREAMING: with OZONE_ALIGN_OUT_ITEMS the engine wrote one JSON line per item to that file and the response carries only the summary; the sidecar keeps everything else and points at the file
+    items_file = os.environ.get("OZONE_ALIGN_OUT_ITEMS"); n_items = m.get("items_written_to_file") if items_file else len(m["items"])
+    json.dump({"curve": m["loglik_per_frame_by_iteration"], **({"items_file": items_file} if items_file else {"items": m["items"]}), "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"], "boundaries_refined": m.get("boundaries_refined")}, open(f"{out_dir}/alignments.json", "w"))
+    print(json.dumps({"aligned": n_items, "dropped": len(dropped), "loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"]}, indent=1))
 if __name__ == "__main__":
     a = sys.argv
     if len(a) >= 3 and a[1] == "selftest": selftest(int(a[2]), int(a[3]) if len(a) > 3 else 8)

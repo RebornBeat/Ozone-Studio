@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Y10 (written 2026-11-25, EDITED — not run): the whole fit + gate order as ONE logged, resumable script (docs/VOICE_X1_X14_FINAL_DWELL_AND_EDIT_LEDGER §F + Y-ledger §3). Each step writes its output under ~/ozone-data/voicebox/run_<date>/ and is SKIPPED when its output exists
+# Y10 + Z3/Z4 (written 2026-11-25, EDITED — not run): held-out = WHOLE test corpora (test-clean + test-other) + hash-split dev speakers; the group gate uses a paired bootstrap interval, per-sex reporting;: the whole fit + gate order as ONE logged, resumable script (docs/VOICE_X1_X14_FINAL_DWELL_AND_EDIT_LEDGER §F + Y-ledger §3). Each step writes its output under ~/ozone-data/voicebox/run_<date>/ and is SKIPPED when its output exists
 # (resume). Nothing is installed unless the group gate accepts it. Usage: run_fit_all.sh <train_graph_ids,comma> <heldout_graph_ids,comma> <phones_cache.json> <sexmap.json> <heldout_speakers.json>
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; TRAIN="$1"; HELD="$2"; CACHE="$3"; SEX="$4"; HELDSPK="$5"

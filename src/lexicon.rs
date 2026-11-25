@@ -49,6 +49,8 @@ struct Shard {
     entries: HashMap<String, Pron>,
     classes: HashMap<String, String>,
     learned: HashMap<String, Pron>,
+    /// Z6 (EDITED 2026-11-25, uncompiled/untested): ALTERNATE pronunciations kept from the source dictionaries (CMUdict `word(2)`, WikiPron repeated words). Real speech uses variants (the → DH AH / DH IY, reductions); dropping them forced alignments and the front-end onto one variant
+    alternates: HashMap<String, Vec<Pron>>,
 }
 
 fn shards() -> &'static Mutex<HashMap<String, Arc<Shard>>> {
@@ -80,7 +82,13 @@ fn load_shard(lang: &str) -> Shard {
             learned.insert(r[0].clone(), Pron { phones: r[1].clone(), notation: r[2].clone(), source: r[3].clone() });
         }
     }
-    Shard { entries, classes, learned }
+    let mut alternates: HashMap<String, Vec<Pron>> = HashMap::new();
+    for r in read_tsv(&d.join("alternates.tsv")) {
+        if r.len() >= 4 {
+            alternates.entry(r[0].clone()).or_default().push(Pron { phones: r[1].clone(), notation: r[2].clone(), source: r[3].clone() });
+        }
+    }
+    Shard { entries, classes, learned, alternates }
 }
 
 /// Import a CMU-format dictionary (`word PH1 PH2 …`, `word(2)` alternates skipped — the first pronunciation is kept) as the shard for `lang`. Returns entries written.
@@ -89,7 +97,9 @@ pub fn import_cmudict(lang: &str, source: &Path, source_name: &str) -> Result<us
     let d = lang_dir(lang);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let mut out = String::with_capacity(text.len());
+    let mut alt = String::new();
     let mut seen = std::collections::HashSet::new();
+    let mut seen_alt = std::collections::HashSet::new();
     let mut n = 0usize;
     for line in text.lines() {
         let line = match line.find(" #") {
@@ -97,13 +107,22 @@ pub fn import_cmudict(lang: &str, source: &Path, source_name: &str) -> Result<us
             None => line,
         };
         let Some((w, p)) = line.split_once(' ') else { continue };
-        if w.contains('(') || !seen.insert(w.to_string()) {
+        if let Some(i) = w.find('(') {
+            // an alternate pronunciation `word(2)`: kept in alternates.tsv under the base word (distinct pronunciations only)
+            let base = &w[..i];
+            if seen_alt.insert(format!("{base}\t{}", p.trim())) {
+                alt.push_str(&format!("{base}\t{}\tarpabet\t{source_name}\n", p.trim()));
+            }
+            continue;
+        }
+        if !seen.insert(w.to_string()) {
             continue;
         }
         out.push_str(&format!("{w}\t{}\tarpabet\t{source_name}\n", p.trim()));
         n += 1;
     }
     std::fs::write(d.join("entries.tsv"), out).map_err(|e| e.to_string())?;
+    std::fs::write(d.join("alternates.tsv"), alt).map_err(|e| e.to_string())?;
     register_language(lang, source_name, n);
     shards().lock().unwrap_or_else(|e| e.into_inner()).remove(&clean_lang(lang));
     Ok(n)
@@ -118,17 +137,24 @@ pub fn import_wikipron(lang: &str, source: &Path, source_name: &str) -> Result<(
     let d = lang_dir(lang);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let mut out = String::with_capacity(text.len());
+    let mut alt = String::new();
+    let mut seen_alt = std::collections::HashSet::new();
     let mut seen = std::collections::HashSet::new();
     let (mut n, mut skipped) = (0usize, 0usize);
     for line in text.lines() {
         let Some((w, p)) = line.split_once('\t') else { skipped += 1; continue };
         let (w, p) = (w.trim().to_lowercase(), p.trim());
         if w.is_empty() || p.is_empty() || w.contains('\t') { skipped += 1; continue }
-        if !seen.insert(w.clone()) { continue }
+        if !seen.insert(w.clone()) {
+            // Z6: a repeated headword is an ALTERNATE pronunciation — kept (distinct ones only), not dropped
+            if seen_alt.insert(format!("{w}\t{p}")) { alt.push_str(&format!("{w}\t{p}\tipa\t{source_name}\n")); }
+            continue;
+        }
         out.push_str(&format!("{w}\t{p}\tipa\t{source_name}\n"));
         n += 1;
     }
     std::fs::write(d.join("entries.tsv"), out).map_err(|e| e.to_string())?;
+    std::fs::write(d.join("alternates.tsv"), alt).map_err(|e| e.to_string())?;
     register_language(lang, source_name, n);
     shards().lock().unwrap_or_else(|e| e.into_inner()).remove(&clean_lang(lang));
     Ok((n, skipped))
@@ -209,6 +235,16 @@ pub fn lookup(lang: &str, word: &str) -> Option<Pron> {
     let s = shard(lang)?;
     let w = word.trim().to_lowercase();
     s.learned.get(&w).or_else(|| s.entries.get(&w)).cloned()
+}
+
+/// Z6: ALL pronunciations of a word, primary first (learned overlay, else the shard entry), then the distinct alternates from the source dictionary. Empty = unknown word.
+pub fn variants(lang: &str, word: &str) -> Vec<Pron> {
+    let Some(s) = shard(lang) else { return vec![] };
+    let w = word.trim().to_lowercase();
+    let mut out: Vec<Pron> = Vec::new();
+    if let Some(p) = s.learned.get(&w).or_else(|| s.entries.get(&w)) { out.push(p.clone()); }
+    if let Some(a) = s.alternates.get(&w) { for p in a { if !out.iter().any(|q| q.phones == p.phones) { out.push(p.clone()); } } }
+    out
 }
 
 /// V8 (written 2026-11-24; EDITED, not yet compiled or tested): SEGMENT a string of a language written WITHOUT spaces (profile `segmentation: none` — Japanese, Chinese) into Lexicon words by
@@ -301,6 +337,8 @@ pub struct Resolved {
     pub source: Option<String>,
     pub class: Option<String>,
     pub lexeme_container: Option<u64>,
+    /// Z6: the alternate pronunciations (phones strings) besides the primary one
+    pub variants: Vec<String>,
 }
 
 /// Resolve words for use (speaking, text analysis, hearing): lookup + class + a HIT per resolved word + the Lexeme container materialised on first use +
@@ -319,7 +357,7 @@ pub async fn resolve_words(store: &Arc<dyn StoreAccess>, lang: &str, words: &[St
         let class = class_of(&key, &w).map(String::from);
         if pron.is_none() {
             record_capture(&key, &w, context);
-            out.insert(w, Resolved { phones: None, notation: None, source: None, class, lexeme_container: None });
+            out.insert(w, Resolved { phones: None, notation: None, source: None, class, lexeme_container: None, variants: vec![] });
             continue;
         }
         let p = pron.unwrap();
@@ -347,7 +385,8 @@ pub async fn resolve_words(store: &Arc<dyn StoreAccess>, lang: &str, words: &[St
         if let Some(id) = cid {
             crate::keyword_program::record_event("lexeme_use", id, &[w.clone()], json!({ "lang": key, "context": context }));
         }
-        out.insert(w, Resolved { phones: Some(p.phones), notation: Some(p.notation), source: Some(p.source), class, lexeme_container: cid });
+        let alt: Vec<String> = variants(&key, &w).into_iter().skip(1).map(|v| v.phones).collect();
+        out.insert(w, Resolved { phones: Some(p.phones), notation: Some(p.notation), source: Some(p.source), class, lexeme_container: cid, variants: alt });
     }
     if ledger_changed {
         let _ = std::fs::create_dir_all(lang_dir(&key));

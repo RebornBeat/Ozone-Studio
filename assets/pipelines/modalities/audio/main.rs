@@ -112,6 +112,9 @@ pub enum AudioAction {
         /// Y4: snap silence/obstruent boundaries to the energy edge within ±3 frames after EM (reported as `boundaries_refined`)
         #[serde(default)]
         refine: Option<bool>,
+        /// Y9: write each item's result as one JSON line to this file (under ~/ozone-data) INSTEAD of returning all items in the response — a 28 k-utterance corpus (3 M phone spans) must not be assembled as one response
+        #[serde(default)]
+        out_items: Option<String>,
     },
 
     /// W1 (EDITED 2026-11-24, uncompiled/untested): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
@@ -1206,7 +1209,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Measure", AudioResult::Query(QueryResult { query_type: "measure".to_string(), nodes: vec![], edges: vec![], total_matches: n_spans, metadata: meta }))
         }
 
-        AudioAction::Align { items, iterations, out_model, hop_ms, feature_dir, refine } => {
+        AudioAction::Align { items, iterations, out_model, hop_ms, feature_dir, refine, out_items } => {
             align::set_hop_ms(hop_ms.unwrap_or(10.0));
             let mut utts: Vec<align::Utt> = Vec::new();
             let mut metas: Vec<align::UttMeta> = Vec::new();
@@ -1247,6 +1250,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let mut per_item: Vec<Value> = Vec::new();
             let (mut means, mut w20s, mut w50s) = (vec![], vec![], vec![]);
             let mut refined_total = 0usize;
+            let mut n_items_written = 0usize;
+            let mut items_out: Option<std::io::BufWriter<std::fs::File>> = match &out_items { Some(p) => { let root = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("ozone-data"); let pb = std::path::PathBuf::from(p); if !pb.starts_with(&root) { return Err("`out_items` must be under ~/ozone-data".to_string()); } if let Some(d) = pb.parent() { let _ = std::fs::create_dir_all(d); } Some(std::io::BufWriter::new(std::fs::File::create(&pb).map_err(|e| e.to_string())?)) } None => None };
             for (ui, (a, u)) in aligns.iter().zip(&utts).enumerate() {
                 let Some(a) = a else { continue };
                 let mut sp = a.spans.clone();
@@ -1255,7 +1260,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 let refs = items.iter().find(|i| i.id == u.id).map(|i| i.reference_start_ms.clone()).unwrap_or_default();
                 let err = align::boundary_error(&sp, &refs);
                 if let Some((mean, _med, w20, w50)) = err { means.push(mean); w20s.push(w20); w50s.push(w50); }
-                per_item.push(serde_json::json!({"id": u.id, "spans": spans, "ll": a.total_ll, "boundary_error": err.map(|(m, md, w20, w50)| serde_json::json!({"mean_ms": m, "median_ms": md, "within_20ms": w20, "within_50ms": w50}))}));
+                let rowv = serde_json::json!({"id": u.id, "spans": spans, "ll": a.total_ll, "boundary_error": err.map(|(m, md, w20, w50)| serde_json::json!({"mean_ms": m, "median_ms": md, "within_20ms": w20, "within_50ms": w50}))});
+                if let Some(w) = items_out.as_mut() { use std::io::Write; let _ = writeln!(w, "{}", rowv); n_items_written += 1; } else { per_item.push(rowv); }
             }
             if let Some(path) = &out_model {
                 let root = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("ozone-data");
@@ -1271,6 +1277,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             meta.insert("loglik_non_decreasing".to_string(), Value::Bool(rising));
             meta.insert("items".to_string(), Value::Array(per_item));
             meta.insert("skipped".to_string(), Value::Array(skipped));
+            if let Some(mut w) = items_out.take() { use std::io::Write; let _ = w.flush(); }
+            meta.insert("items_written_to_file".to_string(), Value::from(n_items_written));
             meta.insert("boundaries_refined".to_string(), Value::from(refined_total));
             if !means.is_empty() {
                 meta.insert("boundary_error_summary".to_string(), serde_json::json!({"items": means.len(), "mean_of_mean_ms": means.iter().sum::<f64>() / means.len() as f64, "mean_within_20ms": w20s.iter().sum::<f64>() / w20s.len() as f64, "mean_within_50ms": w50s.iter().sum::<f64>() / w50s.len() as f64}));

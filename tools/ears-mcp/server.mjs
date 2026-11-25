@@ -252,7 +252,7 @@ async function handle(tool, input) {
       const profile = String(input.profile ?? "").replace(/[^A-Za-z0-9_.-]/g, "");
       if (!profile) throw new Error("`profile` (voice profile name) is required");
       const b = JSON.parse(fs.readFileSync(src, "utf8"));
-      const group = input.group ? (b.by_language?.[input.group] ?? b.by_corpus?.[input.group]) : null; // optional partition (e.g. a language) instead of the overall distribution
+      const group = input.group ? (b.by_language?.[input.group] ?? b.by_corpus?.[input.group] ?? b.by_language_sex?.[input.group] ?? b.by_category?.[input.group]) : null;   // Z12: per-class partitions (language|sex, category) so a voice is built from ITS class, not a pooled distribution // optional partition (e.g. a language) instead of the overall distribution
       const overall = group ?? b.overall; if (!overall) throw new Error("the baseline has no `overall` distributions");
       const keep = ["syll_per_s", "f0_range_st", "pause_share", "f0_median_hz", "tilt_db_oct", "f1_hz", "f2_hz", "f3_hz"];
       const out = { profile, source: src, partition: input.group ?? "overall", spec: input.spec ?? null, individuals: b.speakers ?? null, windows: b.windows ?? null, method: b.method ?? null, applied_at: new Date().toISOString(), overall: Object.fromEntries(keep.filter((k) => overall[k]).map((k) => [k, overall[k]])) };

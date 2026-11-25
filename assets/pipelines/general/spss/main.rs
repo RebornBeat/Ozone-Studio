@@ -87,8 +87,10 @@ fn train(graph_ids: &[u64], cache_p: &str, out_dir: &str, classes_p: Option<&str
     let classes: HashMap<String, String> = classes_p.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let sexmap: HashMap<String, String> = sexmap_p.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let excl: HashSet<String> = excl_p.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok()).map(|v| v.into_iter().collect()).unwrap_or_default();
-    let recs = load_graph_records(graph_ids)?; let mut writers: HashMap<String, std::io::BufWriter<std::fs::File>> = HashMap::new();
+    let mut writers: HashMap<String, std::io::BufWriter<std::fs::File>> = HashMap::new();
     let (mut tokens, mut skipped_rec, mut used_rec, mut total_frames) = (0u64, 0usize, 0usize, 0f64); let mut phone_set: HashSet<String> = HashSet::new(); let mut cls_set: HashSet<String> = HashSet::new();
+    for gid in graph_ids {   // STREAMING: one graph container's records in memory at a time (a 100 h corpus is 38 containers)
+    let recs = load_graph_records(&[*gid])?;
     for r in &recs {
         if excl.contains(&r.speaker) { continue; }
         let Ok(bytes) = std::fs::read(&r.audio) else { skipped_rec += 1; continue }; let Ok(m) = acoustics::decode(bytes) else { skipped_rec += 1; continue };
@@ -111,6 +113,7 @@ fn train(graph_ids: &[u64], cache_p: &str, out_dir: &str, classes_p: Option<&str
             let w = match writers.entry(t.ph.clone()) { std::collections::hash_map::Entry::Occupied(o) => o.into_mut(), std::collections::hash_map::Entry::Vacant(v) => v.insert(std::io::BufWriter::new(std::fs::File::create(out.join("items").join(format!("{}.bin", t.ph))).map_err(|e| e.to_string())?)) };
             write_record(w, &ctx, b - a, &st).map_err(|e| e.to_string())?; tokens += 1; total_frames += (b - a) as f64;
         }
+    }
     }
     for (_, mut w) in writers { w.flush().map_err(|e| e.to_string())?; }
     // stage 2: per phone, build the trees (one phone's records in memory at a time)

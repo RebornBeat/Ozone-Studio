@@ -9,10 +9,10 @@ import fit_phone_acoustics as FA
 MIN_N = 30; FRIC = set("F V S Z SH ZH TH DH HH CH JH".split()); STOP = set("P B T D K G".split())
 def main(a):
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    recs = FA.load(ids, cache); meas = FA.measure(recs, moments=True)
-    by = collections.defaultdict(list)
-    for r in recs:
-        for t, m in zip(r["tokens"], meas.get(r["id"], [])):
+    by = collections.defaultdict(list); n_rec = 0
+    for r, ms in FA.stream(ids, cache, moments=True):      # STREAMING
+        n_rec += 1
+        for t, m in zip(r["tokens"], ms):
             if t["ph"] in FRIC | STOP and m.get("moments"): by[t["ph"]].append(m["moments"])
     med = lambda xs: round(st.median(xs), 1) if xs else None
     phones = {}
@@ -26,6 +26,6 @@ def main(a):
             tl = [m["tail"] for m in ms if m.get("tail")]
             if len(tl) >= MIN_N: e.update({"burst_hz": med([x["centroid_hz"] for x in tl]), "burst_spread_hz": med([x["spread_hz"] for x in tl]), "burst_level_db": med([x["level_db"] for x in tl])})
         if len(e) > 1: phones[ph] = e
-    json.dump({"profile": "consonants", "source": "graph:" + ",".join(ids), "recordings": len(recs), "phones": phones, "method": "Measure moments on aligned real speech; medians; absent = under MIN_N"}, open(out, "w"), indent=1)
+    json.dump({"profile": "consonants", "source": "graph:" + ",".join(ids), "recordings": n_rec, "phones": phones, "method": "Measure moments on aligned real speech; medians; absent = under MIN_N"}, open(out, "w"), indent=1)
     print(len(phones), "consonants fitted;", {p: (e.get("noise_hz") or e.get("burst_hz")) for p, e in phones.items()})
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 4 else print(__doc__)

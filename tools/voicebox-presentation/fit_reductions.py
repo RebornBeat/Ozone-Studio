@@ -10,7 +10,6 @@ from host_call import call
 MIN_N = 30
 def main(a):
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    recs = FA.load(ids, cache)
     allw = sorted(cache.keys())
     cls = {}
     for k in range(0, len(allw), 1500):
@@ -18,10 +17,9 @@ def main(a):
     # word of each token: the recording graph does not carry it on the token; recompute from the aligned manifest words via the graph word nodes
     import fit_duration_rules_words as W   # helper returning {recording_id: [(word, [token indices])]}
     wordmap = W.word_tokens(ids)
-    meas = FA.measure(recs)
     fn, ct = collections.defaultdict(list), collections.defaultdict(list)
-    for r in recs:
-        mm = meas.get(r["id"], []); ww = wordmap.get(r["id"], {})
+    for r, mm in FA.stream(ids, cache):                    # STREAMING
+        ww = wordmap.get(r["id"], {})
         for k, (t, m) in enumerate(zip(r["tokens"], mm)):
             if t["ph"] not in FA.VOW or "f1_hz" not in m: continue
             w = ww.get(k); c = cls.get(w) if w else None

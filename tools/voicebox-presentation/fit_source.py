@@ -11,10 +11,9 @@ VOW = FA.VOW; MIN_N = 30
 def semi(f, ref): return 12 * math.log2(f / ref)
 def main(a):
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    recs = FA.load(ids, cache); meas = FA.measure(recs, track=5)
-    bump1, bump2, decl_s, decl_c, fall, tilt, hnr = [], [], [], [], [], [], []
-    for r in recs:
-        toks = r["tokens"]; ms = meas.get(r["id"], [])
+    bump1, bump2, decl_s, decl_c, fall, tilt, hnr = [], [], [], [], [], [], []; n_rec = 0
+    for r, ms in FA.stream(ids, cache, track=5):           # STREAMING
+        n_rec += 1; toks = r["tokens"]
         pts = []   # (time_ms, st_rel, stress, phrase_idx)
         f0s = [x for t, m in zip(toks, ms) if t["ph"] in VOW and "track" in m for x in m["track"]["f0_hz"] if x]
         if len(f0s) < 20: continue
@@ -40,6 +39,6 @@ def main(a):
         if len(last) >= 8: fall.append(st.median([x[1] for x in last[: len(last) // 2]]) - st.median([x[1] for x in last[-max(2, int(0.15 * len(last))):]]))
     m = lambda v: round(st.median(v), 2) if len(v) >= MIN_N else None
     f0 = {k: v for k, v in {"accent_bump_primary_st": m(bump1), "accent_bump_secondary_st": m(bump2), "declination_statement_st": m(decl_s), "declination_continuation_st": m(decl_c), "final_fall_st": m(fall)}.items() if v is not None}
-    res = {"f0_model": f0, "source": {"tilt_db_oct": m(tilt), "harmonic_ratio": m(hnr)}, "counts": {"bump1": len(bump1), "bump2": len(bump2), "decl_statement": len(decl_s), "decl_continuation": len(decl_c), "final_fall": len(fall), "tilt": len(tilt)}, "source_graph": ",".join(ids), "recordings": len(recs)}
+    res = {"f0_model": f0, "source": {"tilt_db_oct": m(tilt), "harmonic_ratio": m(hnr)}, "counts": {"bump1": len(bump1), "bump2": len(bump2), "decl_statement": len(decl_s), "decl_continuation": len(decl_c), "final_fall": len(fall), "tilt": len(tilt)}, "source_graph": ",".join(ids), "recordings": n_rec}
     json.dump(res, open(out, "w"), indent=1); print(json.dumps(res))
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 4 else print(__doc__)

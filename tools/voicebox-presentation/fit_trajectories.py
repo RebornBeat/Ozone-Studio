@@ -21,12 +21,10 @@ def main(a):
     sexmap = json.load(open(os.path.expanduser(a[a.index("--sexmap") + 1]))) if "--sexmap" in a else {}
     if "--sexmap" in a: i = a.index("--sexmap"); a = a[:i] + a[i + 2:]
     cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    recs = FA.load(ids, cache)
-    if cls: recs = [r for r in recs if sexmap.get(r["speaker"]) == cls]
-    meas = FA.measure(recs, track=N)
-    onset = collections.defaultdict(list); offset = collections.defaultdict(list); tin = collections.defaultdict(list); tout = collections.defaultdict(list)
-    for r in recs:
-        ms = meas.get(r["id"], []); toks = r["tokens"]
+    onset = collections.defaultdict(list); offset = collections.defaultdict(list); tin = collections.defaultdict(list); tout = collections.defaultdict(list); n_rec = 0
+    for r, ms in FA.stream(ids, cache, track=N):          # STREAMING: one container + one chunk of recordings in memory at a time
+        if cls and sexmap.get(r["speaker"]) != cls: continue
+        n_rec += 1; toks = r["tokens"]
         for k, (t, m) in enumerate(zip(toks, ms)):
             if t["ph"] not in VOW or "track" not in m: continue
             tr = m["track"]; F = [tr["f1_hz"], tr["f2_hz"], tr["f3_hz"]]
@@ -51,7 +49,7 @@ def main(a):
     res = {"transitions": {"in_ms": {p: round(st.median(v), 1) for p, v in tin.items() if len(v) >= MIN_N}, "out_ms": {p: round(st.median(v), 1) for p, v in tout.items() if len(v) >= MIN_N},
                            "onset": {k: med3(v) for k, v in onset.items() if len(v) >= MIN_N}, "offset": {k: med3(v) for k, v in offset.items() if len(v) >= MIN_N}},
            "counts": {"in": {p: len(v) for p, v in tin.items()}, "out": {p: len(v) for p, v in tout.items()}, "onset_cells": len(onset), "offset_cells": len(offset)},
-           "class": cls, "source": "graph:" + ",".join(ids), "recordings": len(recs), "method": "Measure track=9 on aligned real speech; medians per neighbour place class; cells under MIN_N absent"}
+           "class": cls, "source": "graph:" + ",".join(ids), "recordings": n_rec, "method": "Measure track=9 on aligned real speech; medians per neighbour place class; cells under MIN_N absent"}
     allin = [x for v in tin.values() for x in v]; allout = [x for v in tout.values() for x in v]
     if len(allin) >= MIN_N: res["transitions"]["default_in_ms"] = round(st.median(allin), 1)
     if len(allout) >= MIN_N: res["transitions"]["default_out_ms"] = round(st.median(allout), 1)
