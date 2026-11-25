@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk, internalTokenValue } from "../shared/guard.mjs";
-import { recordGraph } from "../shared/graph_record.mjs";
+import { recordGraph, dataDir } from "../shared/graph_record.mjs";
 import { recordStudy } from "../shared/study_record.mjs";
 import { crosslink } from "./crosslink.mjs";
 
@@ -39,7 +39,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -65,6 +65,28 @@ async function handle(tool, input) {
     const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: input.site, question: input.question, context: input.context ?? "", n: input.n }), signal: AbortSignal.timeout(600000) });
     const j = await res.json().catch(() => ({}));
     return j.success ? { success: true, output: j } : { success: false, error: j.error ?? `host answered ${res.status}` };
+  }
+  if (tool === "phone_profile_export") {
+    // Y2 / X7 (EDITED 2026-11-25, uncompiled/untested): the GRAPH is the source of truth for fitted phone profiles; this writes the table file the Voice Box reads FROM the PhoneProfile graphs (modality `phone_profile`, written by the extractor of the same name) — a cache,
+    // not a second copy of the truth. {graph_ids:[container ids of PhoneProfile graphs], out:"<path under ~/ozone-data or <data_dir>/voice/phone_tables>"}. Later ids override earlier ones phone by phone; nothing is invented (a Descriptor absent from the graph stays absent).
+    const ids = Array.isArray(input.graph_ids) ? input.graph_ids.map(Number).filter(Number.isFinite) : [];
+    if (!ids.length) throw new Error("`graph_ids` must be a non-empty array of PhoneProfile graph container ids");
+    const out = path.resolve(String(input.out ?? "")); const okRoots = [path.join(os.homedir(), "ozone-data"), path.join(dataDir(), "voice")];
+    if (!okRoots.some((r) => out.startsWith(r + path.sep))) throw new Error("`out` must be under ~/ozone-data or <data_dir>/voice");
+    const table = { profile: `graph:${ids.join(",")}`, phones: {}, transitions: { in_ms: {}, out_ms: {}, onset: {}, offset: {} }, f0_model: {}, exported_from_graph: ids };
+    for (const id of ids) {
+      const gp = path.join(dataDir(), "graphs", `structured_${id}.json`); if (!fs.existsSync(gp)) throw new Error(`graph ${id} not found at ${gp}`);
+      const g = JSON.parse(fs.readFileSync(gp, "utf8")); const N = new Map(g.nodes.map((n) => [n.node_id, n]));
+      if (!g.nodes.some((n) => n.node_type === "PhoneProfile")) throw new Error(`graph ${id} is not a PhoneProfile graph`);
+      for (const n of g.nodes) {
+        if (n.node_type === "Phone") { const p = n.properties ?? {}; const e = {}; if (Array.isArray(p.formants_hz) && p.formants_hz.length === 3) e.f = p.formants_hz; for (const k of ["ms", "noise_hz", "burst_hz"]) if (typeof p[k] === "number") e[k] = p[k]; if (Object.keys(e).length) table.phones[n.name] = { ...(table.phones[n.name] ?? {}), ...e }; }
+        else if (n.node_type === "Transition") { const p = n.properties ?? {}; if (p.kind === "default") table.transitions[n.name] = p.value; else if (table.transitions[p.kind] && p.key !== undefined) table.transitions[p.kind][p.key] = p.value; }
+        else if (n.node_type === "F0Model") Object.assign(table.f0_model, Object.fromEntries(Object.entries(n.properties ?? {}).filter(([, v]) => typeof v === "number")));
+      }
+    }
+    if (!Object.keys(table.f0_model).length) delete table.f0_model; if (!Object.values(table.transitions).some((v) => (typeof v === "object" ? Object.keys(v).length : v !== undefined))) delete table.transitions;
+    fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(table, null, 1));
+    return { success: true, output: { out, phones: Object.keys(table.phones).length, has_transitions: Boolean(table.transitions), has_f0_model: Boolean(table.f0_model), from_graphs: ids } };
   }
   if (tool === "graph_crosslink") return { success: true, output: await crosslink(input) };
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };

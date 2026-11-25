@@ -209,6 +209,80 @@ pub fn train(utts: &[Utt], iterations: usize) -> (Model, Vec<Option<Alignment>>,
     (model, last, curve)
 }
 
+/// Y9 (EDITED 2026-11-25, uncompiled/untested): STREAMING training — the corpus never sits in memory. Features of each utterance live in a file (f32, `DIM` per frame, CMN already applied by `mfcc_frames`); every EM iteration reads utterances one at a time through `load`
+/// and accumulates sufficient statistics, so 100+ hours fit in a few hundred MB (this machine has ~4 GB available; train-clean-100 at 10 ms is 36 M frames). Same algorithm as `train` (flat start from streamed global statistics, uniform-split iteration 0, Viterbi E step with tied
+/// sub-states, ML M step with the variance floor), same likelihood curve. No utterance is dropped for memory.
+pub struct UttMeta { pub id: String, pub phones: Vec<String>, pub n_frames: usize }
+pub fn train_streaming(metas: &[UttMeta], load: &dyn Fn(usize) -> Option<Vec<[f64; DIM]>>, iterations: usize) -> (Model, Vec<Option<Alignment>>, Vec<f64>) {
+    // global statistics (flat start)
+    let (mut gm, mut gv, mut n) = ([0f64; DIM], [0f64; DIM], 0f64);
+    for i in 0..metas.len() { if let Some(fr) = load(i) { for f in &fr { for k in 0..DIM { gm[k] += f[k]; gv[k] += f[k] * f[k]; } n += 1.0; } } }
+    if n == 0.0 { return (Model::default(), vec![], vec![]); }
+    for k in 0..DIM { gm[k] /= n; gv[k] = (gv[k] / n - gm[k] * gm[k]).max(VAR_FLOOR); }
+    let mut model = Model::default();
+    for m in metas { for p in &m.phones { model.phones.entry(p.clone()).or_insert_with(|| PhoneModel { mean: gm.to_vec(), var: gv.to_vec(), dur_frames: 6.0, n_frames: 0, n_tokens: 0 }); } }
+    let mut curve = Vec::new();
+    let mut last: Vec<Option<Alignment>> = Vec::new();
+    for it in 0..=iterations {
+        let mut acc: std::collections::BTreeMap<String, ([f64; DIM], [f64; DIM], usize, usize)> = std::collections::BTreeMap::new();
+        let (mut tot_ll, mut tot_frames) = (0f64, 0usize);
+        let mut aligns: Vec<Option<Alignment>> = Vec::with_capacity(metas.len());
+        for (i, m) in metas.iter().enumerate() {
+            let need: usize = m.phones.iter().map(|p| n_states(p)).sum();
+            let fr = match load(i) { Some(f) if !m.phones.is_empty() && f.len() >= need => f, _ => { aligns.push(None); continue; } };
+            let a = if it == 0 {
+                let (t_n, p_n) = (fr.len(), m.phones.len());
+                Some(Alignment { spans: (0..p_n).map(|k| (k * t_n / p_n, (k + 1) * t_n / p_n)).collect(), total_ll: 0.0 })
+            } else { viterbi(&fr, &m.phones, &model) };
+            if let Some(al) = &a {
+                if it > 0 { tot_ll += al.total_ll; tot_frames += fr.len(); }
+                for (p, (s, e)) in m.phones.iter().zip(&al.spans) {
+                    let en = acc.entry(p.clone()).or_insert(([0.0; DIM], [0.0; DIM], 0, 0));
+                    for t in *s..*e { for k in 0..DIM { en.0[k] += fr[t][k]; en.1[k] += fr[t][k] * fr[t][k]; } }
+                    en.2 += e - s; en.3 += 1;
+                }
+            }
+            aligns.push(a);
+        }
+        if it > 0 { curve.push(if tot_frames > 0 { tot_ll / tot_frames as f64 } else { f64::NAN }); }
+        for (p, (sum, sq, nf, nt)) in acc {
+            if nf == 0 { continue; }
+            if let Some(m) = model.phones.get_mut(&p) {
+                for k in 0..DIM { m.mean[k] = sum[k] / nf as f64; m.var[k] = (sq[k] / nf as f64 - m.mean[k] * m.mean[k]).max(VAR_FLOOR); }
+                m.dur_frames = nf as f64 / nt as f64; m.n_frames = nf; m.n_tokens = nt;
+            }
+        }
+        last = aligns;
+    }
+    (model, last, curve)
+}
+
+/// Y4 (EDITED 2026-11-25, uncompiled/untested): short-time energy in dB per feature frame (25 ms window, hop = the aligner hop) at 16 kHz — the signal boundary refinement looks at.
+pub fn energy_db(x: &[f32], sr: u32) -> Vec<f64> {
+    let x16 = if sr == 16000 { x.to_vec() } else { resample(x, sr, 16000) };
+    let (win, hop) = (400usize, ((hop_ms() * 16.0).round() as usize).max(16));
+    let mut out = Vec::new(); let mut st = 0usize;
+    while st + win <= x16.len() { let e = x16[st..st + win].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / win as f64; out.push(10.0 * (e + 1e-12).log10()); st += hop; }
+    out
+}
+fn is_obstruent_or_sil(p: &str) -> bool { matches!(p, "SIL" | "P" | "B" | "T" | "D" | "K" | "G" | "CH" | "JH" | "S" | "Z" | "SH" | "ZH" | "F" | "V" | "TH" | "DH" | "HH") }
+/// Y4: BOUNDARY REFINEMENT. The EM boundaries land on a feature grid and are smoothed by the 25 ms analysis window; a boundary where one side is silence or an obstruent (stop / fricative / affricate) has a real acoustic edge — an energy step. Each such boundary
+/// moves to the frame of steepest energy change (|E[t+1] − E[t−1]|) within ±`max_shift` frames, never crossing its neighbours (every phone keeps >= 1 frame). Vowel–sonorant boundaries (no energy edge) are left where the model put them. Returns how many boundaries moved.
+pub fn refine_boundaries(spans: &mut [(usize, usize)], phones: &[String], energy: &[f64], max_shift: usize) -> usize {
+    let mut moved = 0;
+    for i in 0..spans.len().saturating_sub(1) {
+        if !(is_obstruent_or_sil(&phones[i]) || is_obstruent_or_sil(&phones[i + 1])) { continue; }
+        let b = spans[i].1; // == spans[i + 1].0
+        if b == 0 || b + 1 >= energy.len() { continue; }
+        let lo = (spans[i].0 + 1).max(b.saturating_sub(max_shift)); let hi = (spans[i + 1].1.saturating_sub(1)).min(b + max_shift);
+        if lo >= hi { continue; }
+        let mut best = (b, -1.0f64);
+        for t in lo..=hi { if t + 1 < energy.len() && t >= 1 { let s = (energy[t + 1] - energy[t - 1]).abs(); if s > best.1 { best = (t, s); } } }
+        if best.0 != b { spans[i].1 = best.0; spans[i + 1].0 = best.0; moved += 1; }
+    }
+    moved
+}
+
 /// Boundary error of an alignment against exact reference boundaries (ms): mean and median absolute difference of the START of every phone, plus the share within 20 ms and 50 ms.
 pub fn boundary_error(spans: &[(usize, usize)], reference_start_ms: &[f64]) -> Option<(f64, f64, f64, f64)> {
     if spans.len() != reference_start_ms.len() || spans.is_empty() { return None; }

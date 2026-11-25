@@ -106,6 +106,12 @@ pub enum AudioAction {
         /// X1: feature hop in ms (default 10; 5 for finer durations)
         #[serde(default)]
         hop_ms: Option<f64>,
+        /// Y9: directory (under ~/ozone-data) for per-utterance f32 feature files — EM then STREAMS utterances from disk instead of holding the corpus in memory
+        #[serde(default)]
+        feature_dir: Option<String>,
+        /// Y4: snap silence/obstruent boundaries to the energy edge within ±3 frames after EM (reported as `boundaries_refined`)
+        #[serde(default)]
+        refine: Option<bool>,
     },
 
     /// W1 (EDITED 2026-11-24, uncompiled/untested): MEASURE labelled time spans natively (shared/acoustics, any decodable format, no Python). Per span: duration, level relative to the whole recording (dB),
@@ -1200,27 +1206,54 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Measure", AudioResult::Query(QueryResult { query_type: "measure".to_string(), nodes: vec![], edges: vec![], total_matches: n_spans, metadata: meta }))
         }
 
-        AudioAction::Align { items, iterations, out_model, hop_ms } => {
+        AudioAction::Align { items, iterations, out_model, hop_ms, feature_dir, refine } => {
             align::set_hop_ms(hop_ms.unwrap_or(10.0));
             let mut utts: Vec<align::Utt> = Vec::new();
+            let mut metas: Vec<align::UttMeta> = Vec::new();
+            let mut energies: Vec<Vec<f64>> = Vec::new(); // Y4: one value per frame (small), parallel to `utts`
             let mut skipped: Vec<Value> = Vec::new();
             for it in &items {
                 let pcm = match load_pcm(&AudioData::FilePath(it.audio_path.clone())).await { Ok(p) => p, Err(e) => { skipped.push(serde_json::json!({"id": it.id, "reason": e})); continue; } };
                 let n = pcm.frames();
                 let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
                 let frames = align::mfcc_frames(&mono, pcm.sample_rate);
+                let energy = if refine.unwrap_or(false) { align::energy_db(&mono, pcm.sample_rate) } else { Vec::new() };
                 if frames.len() < it.phones.len() { skipped.push(serde_json::json!({"id": it.id, "reason": format!("{} frames for {} phones", frames.len(), it.phones.len())})); continue; }
-                utts.push(align::Utt { id: it.id.clone(), frames, phones: it.phones.clone() });
+                energies.push(energy);
+                if let Some(fd) = &feature_dir {
+                    // Y9: features go to disk (f32) and the utterance keeps only its metadata in memory
+                    let root = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("ozone-data");
+                    let dir = std::path::PathBuf::from(fd);
+                    if !dir.starts_with(&root) { return Err("`feature_dir` must be under ~/ozone-data".to_string()); }
+                    let _ = std::fs::create_dir_all(&dir);
+                    let mut bytes: Vec<u8> = Vec::with_capacity(frames.len() * align::DIM * 4);
+                    for f in &frames { for v in f { bytes.extend_from_slice(&(*v as f32).to_le_bytes()); } }
+                    std::fs::write(dir.join(format!("{}.f32", utts.len())), &bytes).map_err(|e| e.to_string())?;
+                    metas.push(align::UttMeta { id: it.id.clone(), phones: it.phones.clone(), n_frames: frames.len() });
+                    utts.push(align::Utt { id: it.id.clone(), frames: Vec::new(), phones: it.phones.clone() });
+                } else {
+                    utts.push(align::Utt { id: it.id.clone(), frames, phones: it.phones.clone() });
+                }
             }
             if utts.is_empty() { return Err(format!("nothing to align ({} items skipped)", skipped.len())); }
-            let (model, aligns, curve) = align::train(&utts, iterations.unwrap_or(8).clamp(1, 50));
+            let (model, aligns, curve) = if let Some(fd) = &feature_dir {
+                let dir = std::path::PathBuf::from(fd);
+                let load = move |i: usize| -> Option<Vec<[f64; align::DIM]>> {
+                    let b = std::fs::read(dir.join(format!("{i}.f32"))).ok()?;
+                    Some(b.chunks_exact(align::DIM * 4).map(|c| { let mut f = [0f64; align::DIM]; for k in 0..align::DIM { f[k] = f32::from_le_bytes([c[k * 4], c[k * 4 + 1], c[k * 4 + 2], c[k * 4 + 3]]) as f64; } f }).collect())
+                };
+                align::train_streaming(&metas, &load, iterations.unwrap_or(8).clamp(1, 50))
+            } else { align::train(&utts, iterations.unwrap_or(8).clamp(1, 50)) };
             let mut per_item: Vec<Value> = Vec::new();
             let (mut means, mut w20s, mut w50s) = (vec![], vec![], vec![]);
-            for (a, u) in aligns.iter().zip(&utts) {
+            let mut refined_total = 0usize;
+            for (ui, (a, u)) in aligns.iter().zip(&utts).enumerate() {
                 let Some(a) = a else { continue };
-                let spans: Vec<Value> = u.phones.iter().zip(&a.spans).map(|(p, (s, e))| serde_json::json!({"phone": p, "start_ms": *s as f64 * align::hop_ms(), "end_ms": *e as f64 * align::hop_ms()})).collect();
+                let mut sp = a.spans.clone();
+                if refine.unwrap_or(false) && !energies[ui].is_empty() { refined_total += align::refine_boundaries(&mut sp, &u.phones, &energies[ui], 3); }
+                let spans: Vec<Value> = u.phones.iter().zip(&sp).map(|(p, (s, e))| serde_json::json!({"phone": p, "start_ms": *s as f64 * align::hop_ms(), "end_ms": *e as f64 * align::hop_ms()})).collect();
                 let refs = items.iter().find(|i| i.id == u.id).map(|i| i.reference_start_ms.clone()).unwrap_or_default();
-                let err = align::boundary_error(&a.spans, &refs);
+                let err = align::boundary_error(&sp, &refs);
                 if let Some((mean, _med, w20, w50)) = err { means.push(mean); w20s.push(w20); w50s.push(w50); }
                 per_item.push(serde_json::json!({"id": u.id, "spans": spans, "ll": a.total_ll, "boundary_error": err.map(|(m, md, w20, w50)| serde_json::json!({"mean_ms": m, "median_ms": md, "within_20ms": w20, "within_50ms": w50}))}));
             }
@@ -1238,6 +1271,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             meta.insert("loglik_non_decreasing".to_string(), Value::Bool(rising));
             meta.insert("items".to_string(), Value::Array(per_item));
             meta.insert("skipped".to_string(), Value::Array(skipped));
+            meta.insert("boundaries_refined".to_string(), Value::from(refined_total));
             if !means.is_empty() {
                 meta.insert("boundary_error_summary".to_string(), serde_json::json!({"items": means.len(), "mean_of_mean_ms": means.iter().sum::<f64>() / means.len() as f64, "mean_within_20ms": w20s.iter().sum::<f64>() / w20s.len() as f64, "mean_within_50ms": w50s.iter().sum::<f64>() / w50s.len() as f64}));
             }

@@ -4,7 +4,11 @@ reproducible, ~10 % of the speakers per corpus, sizes stated. Fitters honour it 
 This is an evaluation design, not a cap on training data: every other speaker's every recording is used. Usage: heldout_split.py <out.json> <graph_container_id> [...]"""
 import hashlib, json, os, sys
 GR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "zsei_data", "graphs")
-out, ids = sys.argv[1], sys.argv[2:]
+out = sys.argv[1]; args = sys.argv[2:]
+whole = []   # Y6: containers whose EVERY speaker is held out (standard test sets: test-clean, test-other) — `--all-speakers-of <ids,...>`
+if "--all-speakers-of" in args:
+    i = args.index("--all-speakers-of"); whole = args[i + 1].split(","); args = args[:i] + args[i + 2:]
+ids = args
 spk = {}; nrec = {}
 for gid in ids:
     g = json.load(open(f"{GR}/structured_{gid}.json")); N = {n["node_id"]: n for n in g["nodes"]}
@@ -12,4 +16,7 @@ for gid in ids:
         if e["edge_type"] == "Contains" and N[e["from_node"]]["node_type"] == "Speaker" and N[e["to_node"]]["node_type"] == "Recording":
             s = N[e["from_node"]]["name"]; spk[s] = True; nrec[s] = nrec.get(s, 0) + 1
 held = sorted(s for s in spk if int(hashlib.sha256(s.encode()).hexdigest(), 16) % 10 == 0)
-json.dump(held, open(out, "w")); print(f"{len(held)} of {len(spk)} speakers held out ({sum(nrec[s] for s in held)} of {sum(nrec.values())} recordings): {out}")
+for gid in whole:
+    g = json.load(open(f"{GR}/structured_{gid}.json")); held += [n["name"] for n in g["nodes"] if n["node_type"] == "Speaker"]
+held = sorted(set(held))
+json.dump(held, open(out, "w")); print(f"{len(held)} speakers held out ({len(whole)} whole-corpus container(s) + the hash split of the others): {out}")
