@@ -78,6 +78,7 @@ pub mod work_order; // the work-order tree: walk → AMT branches → steps, cap
 pub mod tool_binding; // per-rule tool bindings, missing-capability capture, tool health (2026-11-04)
 pub mod tool_creation; // a tool created on an identified need (E30 `capability_tool_draft`): validated spec, own-folder artifact, stdio registry row, published as a finding (2026-11-10)
 pub mod ripple_class; // meta ripple: categories, dispatcher, event-driven loop gates (2026-11-04)
+pub mod training_seeds; // H7 (2026-11-25): span-out seeds for training campaigns (EDITED, not yet compiled)
 pub mod graph_fanout; // per-modality fan-out rule: edge classes, entries, flow sequence (2026-11-03)
 pub mod chat_store; // scoped chat persistence: ChatSession/ChatTurn containers, full text (2026-11-02)
 pub mod awaiting; // durable awaiting items for meta/consciousness gates (2026-11-01 doctrine); file created by the gate fork

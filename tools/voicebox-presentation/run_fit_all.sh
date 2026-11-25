@@ -7,6 +7,9 @@ R="$HOME/ozone-data/voicebox/run_$(date +%Y%m%d)"; mkdir -p "$R"; PY=python3; PY
 IDS="${TRAIN//,/ }"
 step() { local out="$1"; shift; if [ -s "$out" ]; then echo "[skip] $out"; else echo "[run ] $*"; "$@" || { echo "[FAIL] $*"; return 1; }; fi; }
 step "$R/sanity.json"       $PY "$HERE/sanity_check_measures.py" "$CACHE" "$SEX" "$R/sanity.json" $IDS || { echo "sanity check failed — fitting blocked (see $R/sanity.json)"; exit 3; }
+step "$R/cells.done"        bash -c "$PY $HERE/build_context_cells.py $CACHE $SEX $R/cells $IDS && touch $R/cells.done"
+step "$R/thin_cells.json"   $PY "$HERE/thin_cells_report.py" "$R/cells" "$R/thin_cells.json"
+step "$R/duration.json"     $PY "$HERE/fit_duration_rules.py" "$CACHE" "$R/duration.json" $IDS
 step "$R/formants.json"     $PY "$HERE/fit_phone_acoustics.py" "$CACHE" "$R/formants.json" $IDS
 step "$R/trajectories.json" $PY "$HERE/fit_trajectories.py" "$CACHE" "$R/trajectories.json" $IDS
 step "$R/consonants.json"   $PY "$HERE/fit_consonants.py" "$CACHE" "$R/consonants.json" $IDS
@@ -17,4 +20,7 @@ for G in formants consonants transitions f0; do
   T="$R/table_$G.json"; step "$T" $PY "$HERE/assemble_tables.py" "$T" --formants "$R/formants.json" --consonants "$R/consonants.json" --transitions "$R/trajectories.json" --source "$R/source.json" --groups "$G"
   $PY "$HERE/gate_group.py" "$G" "$T" "$HELDSPK" "$HELD" --install || echo "[gate] $G not accepted"
 done
-echo "done — records in ~/ozone-data/voicebox/gates/"
+# H11/H20: record every gate and the sanity report as graph entities (Run/Record with provenance) and keep the campaign state
+for g in "$HOME"/ozone-data/voicebox/gates/*.json; do [ -f "$g" ] && $PY "$HERE/record_run.py" gate "$g" --containers "$TRAIN" --run-name "fit_all_$(date +%Y%m%d)" || true; done
+$PY "$HERE/record_run.py" sanity "$R/sanity.json" --containers "$TRAIN" --run-name "fit_all_$(date +%Y%m%d)" || true
+echo "done — records in ~/ozone-data/voicebox/gates/ and in the graph (run_record)"

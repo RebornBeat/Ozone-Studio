@@ -85,6 +85,13 @@ pub fn classify(rel: &str) -> EdgeClass {
     if matches!(r, "VersionOf" | "ForkedFrom" | "Unknown") {
         return Provenance;
     }
+    // H9 (EDITED 2026-11-25, uncompiled/untested): the training / profile / run vocabulary — what a thing was gated by, selected by, realised as, validated by — is dependency (Flow); held-out marking is bookkeeping (Provenance)
+    if matches!(r, "Selects" | "Uses" | "GatedBy" | "RunOf" | "ValidatedBy" | "Realises" | "InContext" | "MeasuredIn" | "Variant" | "Overlaps") {
+        return Flow;
+    }
+    if matches!(r, "HeldOut") {
+        return Provenance;
+    }
     // --- Cross-modal (links that leave the modality graph) ---
     const CROSS_EXACT: &[&str] = &[
         "DescribedBy", "DescribedByText", "Describes", "ImplementedBy", "ImplementedInCode", "RepresentedBy", "Represents",

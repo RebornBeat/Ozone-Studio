@@ -1,0 +1,175 @@
+{
+ "name": "voice-and-sound-training-on-the-graph",
+ "description": "How a profile (a voice, a speaker class, a species, an instrument, an environment, a language) is trained and tested from real recorded data ON THE GRAPH, per profile and per modality: acquire verified real data, graph it, align or segment it, measure it natively with a validated instrument, fit parameter groups by fan-out over containers with mergeable summaries, gate each group on held-out whole test corpora with intervals and per-class reporting, install only winners, and record profiles, gates, measurements and runs back into the graph with provenance. Numeric steps use the complete analytic graph reader; LLM steps use span-out digests seeded from the campaign.",
+ "principles": [
+  "Real data only: nothing engine-made enters training; words without a real Lexicon entry stay out and are recorded as gaps natively.",
+  "No caps and no silent sampling: counts and fits cover every record; a held-out split is a declared graph fact, not a cap.",
+  "Validate the instrument against ground truth that matches the physics of the real signal before any fit uses it; report a defect only after ruling out the test's own artefacts.",
+  "Per class, never silently pooled: fit and gate per speaker/species/language class; a parameter group is installed only when its own gate accepts it.",
+  "The graph is the memory: corpora, alignments, context cells, profiles, tables, gates, measurements and runs are graph entities with provenance edges; usage is recorded as hits.",
+  "A failure pauses at its step and resumes from exactly there (campaign state), never continues silently."
+ ],
+ "heuristics": [
+  {
+   "name": "Measure once",
+   "description": "Store every native measurement keyed by (recording, measure spec, options) and reuse it for every fit.",
+   "when_to_apply": "Any fit that needs spectral or formant measurements.",
+   "examples": [
+    "Measure(track=9) cached for trajectories; Measure(moments) cached for consonants."
+   ]
+  },
+  {
+   "name": "Fan out, merge exactly",
+   "description": "Map over containers on all cores with mergeable sketches; merge in a reducer; checkpoint each container.",
+   "when_to_apply": "Fits over more than one container.",
+   "examples": [
+    "fit_phone_acoustics, fit_trajectories, fit_consonants, fit_source, fit_variation, fit_duration_rules."
+   ]
+  },
+  {
+   "name": "Thin cells drive acquisition",
+   "description": "Rank context cells by evidence; the thinnest, most-needed cells name the real data to acquire next.",
+   "when_to_apply": "After cells are materialised.",
+   "examples": [
+    "thin_cells_report.py \u2192 Wanted record."
+   ]
+  }
+ ],
+ "decision_rules": [
+  {
+   "condition": "Real recordings must be acquired for the profile.",
+   "action": "Fetch from a verified listing into quarantine, verify checksums and licence, extract safely, then build the corpus manifest.",
+   "priority": 1,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "capability",
+     "name": "verified corpus download (listing, md5, safe extraction)"
+    }
+   ]
+  },
+  {
+   "condition": "A corpus manifest exists.",
+   "action": "Record it as a speech_corpus (or span_events) graph, sharded by whole speakers/subjects; no sampling; recover container ids from the graph if a response is lost.",
+   "priority": 2,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "provider",
+     "name": "graph-mcp"
+    }
+   ]
+  },
+  {
+   "condition": "Words of the corpus need pronunciations.",
+   "action": "Resolve through the native Lexicon (with alternates); unknown words are captured as gaps and their utterances excluded; never letter-to-sound.",
+   "priority": 3,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "provider",
+     "name": "ears-mcp"
+    }
+   ]
+  },
+  {
+   "condition": "Phone or segment boundaries are needed.",
+   "action": "Align with the own streaming aligner (features on disk, items streamed, boundary refinement, pronunciation variants); pass the self-test gate for the setting first.",
+   "priority": 4,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "pipeline",
+     "name": "audio"
+    }
+   ]
+  },
+  {
+   "condition": "Before any fit trusts a measurement.",
+   "action": "Run the ground-truth validation and the sanity check against published ranges on every corpus; a critical failure blocks fitting.",
+   "priority": 5,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "pipeline",
+     "name": "audio"
+    }
+   ]
+  },
+  {
+   "condition": "Parameter groups are to be fitted.",
+   "action": "Materialise context cells, then fit each group per class by fan-out with mergeable sketches; record measurements in the cache.",
+   "priority": 6,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "provider",
+     "name": "graph-mcp"
+    },
+    {
+     "kind": "pipeline",
+     "name": "audio"
+    }
+   ]
+  },
+  {
+   "condition": "A fitted group exists.",
+   "action": "Gate it on the held-out whole test corpora with a paired bootstrap interval, per-sex reporting and a second independent ASR; install only when the whole interval clears the minimum gain and no class worsens.",
+   "priority": 7,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "provider",
+     "name": "ears-mcp"
+    },
+    {
+     "kind": "pipeline",
+     "name": "voice"
+    }
+   ]
+  },
+  {
+   "condition": "A gate has decided.",
+   "action": "Record the run, the gate, the validation and the profile/table in the graph with provenance edges, and record usage hits for the cells and profiles used.",
+   "priority": 8,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "provider",
+     "name": "graph-mcp"
+    }
+   ]
+  },
+  {
+   "condition": "A statistical-parametric renderer is trained.",
+   "action": "Check the vocoder round trip on real speech first, train per speaker class streaming per container, then compare held-out WER against the formant engine; the operator decides the default.",
+   "priority": 9,
+   "exceptions": [],
+   "requires": [
+    {
+     "kind": "pipeline",
+     "name": "spss"
+    }
+   ]
+  }
+ ],
+ "keywords": [
+  "training",
+  "voice",
+  "profile",
+  "baseline",
+  "corpus",
+  "alignment",
+  "lexicon",
+  "fit",
+  "gate",
+  "held-out",
+  "graph",
+  "fan-out",
+  "span-out",
+  "speech",
+  "sound",
+  "species",
+  "bias"
+ ]
+}

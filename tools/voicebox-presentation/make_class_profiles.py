@@ -17,5 +17,7 @@ def main(a):
         json.dump(prof, open(os.path.join(pdir, name + ".json"), "w"), indent=1)
         json.dump({"profile": name, "partition": cls, "speakers": g.get("speakers"), "source": a[0], "overall": {k: g[k] for k in keep if g.get(k)}}, open(os.path.join(bdir, name + ".json"), "w"), indent=1)
         print(name, prof, "speakers", g.get("speakers"))
+    for cat, g in (b.get("by_category") or {}).items():   # H16: species / instrument / environment classes (taxonomy domain/class/profile) get the same per-class baseline file
+        name = "class-" + str(cat).replace("|", "-").replace("/", "-"); json.dump({"profile": name, "partition": cat, "speakers": g.get("speakers"), "source": a[0], "overall": {k: g[k] for k in g if isinstance(g[k], dict)}}, open(os.path.join(bdir, name + ".json"), "w"), indent=1); print(name, "baseline written")
     json.dump({"profile": "ozone-default", "partition": "POOLED (reference only — pools sexes; not for synthesis)", "speakers": b.get("speakers"), "source": a[0], "overall": {k: pooled[k] for k in keep if pooled.get(k)}}, open(os.path.join(bdir, "ozone-default.json"), "w"), indent=1)
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 2 else print(__doc__)

@@ -17,28 +17,36 @@ def recs(ids):
             if a["node_type"] == "Recording" and b["node_type"] == "Phone": ph[e["from_node"]].append(b)
             elif a["node_type"] == "Speaker" and b["node_type"] == "Recording": spk[e["to_node"]] = a["name"]
         for rid, pl in ph.items():
-            if spk.get(rid) in ex: continue
+            if spk.get(rid) in ex or N[rid]["properties"].get("split") == "heldout": continue   # H12: held-out as a graph fact too
             pl.sort(key=lambda n: n["properties"]["index"]); yield spk.get(rid, "unknown"), pl
-def main(a):
-    install = "--install" in a; profile = a[a.index("--profile") + 1] if "--profile" in a else "ozone-default"
-    a = [x for i, x in enumerate(a) if x not in ("--install", "--profile") and not (i and a[i - 1] == "--profile")]
-    out, ids = a[0], a[1:]
-    gaps = collections.Counter(); pauses_at = collections.Counter(); lens = []; spk_speech = collections.defaultdict(float); spk_ph = collections.Counter(); n_rec = 0
-    for spk, pl in recs(ids):
-        n_rec += 1; since = 0
+def _sk(lo, hi, nb=1500):
+    from sketch import Sk
+    return Sk(lo, hi, nb)
+def worker(cid):
+    """ONE container (whole speakers): word-gap counts by words-since-pause, pause lengths, per-speaker speech rate."""
+    part = {"gaps": {str(k): 0 for k in range(1, K + 1)}, "pauses_at": {str(k): 0 for k in range(1, K + 1)}, "len": _sk(0, 3000, 1500), "rate": _sk(0, 30, 1500), "recordings": 0, "speakers": 0}
+    spk_speech = collections.defaultdict(float); spk_ph = collections.Counter()
+    for spk, pl in recs([cid]):
+        part["recordings"] += 1; since = 0
         for i, p in enumerate(pl):
             L = p["properties"]["duration_ms"]
             if p["name"] != "SIL": spk_speech[spk] += L / 1000.0; spk_ph[spk] += 1; continue
-            if i == 0 or i == len(pl) - 1: continue            # utterance edges are not word gaps
-            since += 1; k = min(since, K); gaps[k] += 1
-            if L >= PAUSE_MS: pauses_at[k] += 1; lens.append(L); since = 0
-    q = lambda v, p: sorted(v)[int(p * (len(v) - 1))]
-    rates = [spk_ph[s] / spk_speech[s] for s in spk_speech if spk_speech[s] > 5.0]
-    res = {"profile": profile, "recordings": n_rec, "word_gaps": sum(gaps.values()), "pauses": len(lens), "speakers": len(spk_speech),
-           "pause_hazard_by_words_since": [round(pauses_at[k] / gaps[k], 4) if gaps[k] else 0.0 for k in range(1, K + 1)], "hazard_n": [gaps[k] for k in range(1, K + 1)],
-           "pause_len_ms": {"p10": q(lens, .1), "p50": q(lens, .5), "p90": q(lens, .9), "n": len(lens)},
-           "rate_ph_per_s": {"p10": round(q(rates, .1), 2), "p50": round(q(rates, .5), 2), "p90": round(q(rates, .9), 2), "speakers": len(rates)},
-           "method": "every aligned word gap on the graph (own aligner, real speech); gap = silence slot between words; pause = slot >= 100 ms"}
+            if i == 0 or i == len(pl) - 1: continue
+            since += 1; k = str(min(since, K)); part["gaps"][k] += 1
+            if L >= PAUSE_MS: part["pauses_at"][k] += 1; part["len"].add(L); since = 0
+    for s, sec in spk_speech.items():
+        if sec > 5.0: part["rate"].add(spk_ph[s] / sec); part["speakers"] += 1
+    return part
+def main(a):
+    install = "--install" in a; profile = a[a.index("--profile") + 1] if "--profile" in a else "ozone-default"
+    a = [x for i, x in enumerate(a) if x not in ("--install", "--profile") and not (i and a[i - 1] == "--profile")]
+    out, ids = a[0], [int(x) for x in a[1:]]
+    import fanout
+    p = fanout.run("variation_" + os.path.basename(out).replace(".json", ""), ids, worker, workers=int(os.environ.get("OZONE_FIT_WORKERS", "4")))
+    haz = [round(p["pauses_at"][str(k)] / p["gaps"][str(k)], 4) if p["gaps"][str(k)] else 0.0 for k in range(1, K + 1)]
+    res = {"profile": profile, "recordings": p["recordings"], "word_gaps": sum(p["gaps"].values()), "pauses": p["len"].n, "speakers": p["speakers"], "pause_hazard_by_words_since": haz, "hazard_n": [p["gaps"][str(k)] for k in range(1, K + 1)],
+           "pause_len_ms": {"p10": p["len"].quantile(.1), "p50": p["len"].quantile(.5), "p90": p["len"].quantile(.9), "n": p["len"].n}, "rate_ph_per_s": {"p10": round(p["rate"].quantile(.1), 2), "p50": round(p["rate"].quantile(.5), 2), "p90": round(p["rate"].quantile(.9), 2), "speakers": p["rate"].n},
+           "method": "map–reduce over containers; every aligned word gap; mergeable sketches; gap = silence slot between words; pause = slot >= 100 ms"}
     json.dump(res, open(out, "w"), indent=1); print(json.dumps({k: res[k] for k in ("recordings", "word_gaps", "pauses", "pause_hazard_by_words_since", "pause_len_ms", "rate_ph_per_s")}))
     if install:
         f = os.path.join(ROOT, "zsei_data", "voice", "baselines", f"{profile}.json"); b = json.load(open(f)); b["timing"] = {k: res[k] for k in ("pause_hazard_by_words_since", "pause_len_ms", "rate_ph_per_s", "recordings", "word_gaps", "method")}

@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import corpus_baseline as CB
 BIN = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
 def main(a):
+    nonspeech = "--nonspeech" in a; a = [x for x in a if x != "--nonspeech"]   # H16: non-speech classes (species, environments, instruments) measured through the same all-windows path with the band-aware descriptors
     w = int(a[a.index("--workers") + 1]) if "--workers" in a else 4; win = float(a[a.index("--win-s") + 1]) if "--win-s" in a else 12.0
     a = [x for i, x in enumerate(a) if x not in ("--workers", "--win-s") and not (i and a[i - 1] in ("--workers", "--win-s"))]
     rows_p, base_p, mans = os.path.expanduser(a[0]), os.path.expanduser(a[1]), [os.path.expanduser(x) for x in a[2:]]
@@ -21,9 +22,9 @@ def main(a):
         for l in open(mp):
             r = json.loads(l)
             if r["speaker"] in ex or r["audio_path"] in done: continue
-            todo.append({"path": r["audio_path"], "speaker": r["speaker"], "language": r.get("language", "en"), "sex": r.get("sex"), "corpus": r.get("corpus"), "license": r.get("license")})
+            todo.append({"path": r["audio_path"], "speaker": r["speaker"], "language": r.get("language", "en"), "sex": r.get("sex"), "corpus": r.get("corpus"), "license": r.get("license"), **{k: r[k] for k in ("domain", "class", "profile") if r.get(k)}})
     print(len(todo), "recordings to measure (all windows; held-out excluded:", len(ex), "speakers)", flush=True)
-    def one(m): return CB.engine_rows(BIN, m, win, 1000, False)   # 1000 windows >= any utterance: NO cap
+    def one(m): return CB.engine_rows(BIN, m, win, 1000, nonspeech)   # 1000 windows >= any utterance: NO cap
     n = 0
     with open(rows_p, "a") as fo, cf.ThreadPoolExecutor(max_workers=w) as ex_:
         for rows in ex_.map(one, todo):

@@ -16,15 +16,17 @@ def conv_time(track, dur_ms, nuc, from_end=False):
     for i, v in enumerate(pts):
         if v is not None and abs(v - nuc) < 0.12 * nuc: return dur_ms * (i + 0.5) / len(pts)
     return None
-def main(a):
-    cls = a[a.index("--class") + 1] if "--class" in a else None; a = [x for i, x in enumerate(a) if x != "--class" and not (i and a[i - 1] == "--class")]
-    sexmap = json.load(open(os.path.expanduser(a[a.index("--sexmap") + 1]))) if "--sexmap" in a else {}
-    if "--sexmap" in a: i = a.index("--sexmap"); a = a[:i] + a[i + 2:]
-    cache = json.load(open(a[0])); out = a[1]; ids = a[2:]
-    onset = collections.defaultdict(list); offset = collections.defaultdict(list); tin = collections.defaultdict(list); tout = collections.defaultdict(list); n_rec = 0
-    for r, ms in FA.stream(ids, cache, track=N):          # STREAMING: one container + one chunk of recordings in memory at a time
+def _sk(lo, hi, nb=1500):
+    from sketch import Sk
+    return Sk(lo, hi, nb)
+def worker(cid):
+    """partial result for ONE container: per-cell sketches of onset/offset F1–F3 deflections and per-place transition times (all vowel tokens; class filter from OZONE_FIT_CLASS + OZONE_FIT_SEXMAP)."""
+    cache = json.load(open(os.environ["OZONE_FIT_CACHE"])); cls = os.environ.get("OZONE_FIT_CLASS") or None
+    sexmap = json.load(open(os.environ["OZONE_FIT_SEXMAP"])) if os.environ.get("OZONE_FIT_SEXMAP") else {}
+    part = {"onset": {}, "offset": {}, "in": {}, "out": {}, "recordings": 0}
+    for r, ms in FA.stream([cid], cache, track=N):
         if cls and sexmap.get(r["speaker"]) != cls: continue
-        n_rec += 1; toks = r["tokens"]
+        part["recordings"] += 1; toks = r["tokens"]
         for k, (t, m) in enumerate(zip(toks, ms)):
             if t["ph"] not in VOW or "track" not in m: continue
             tr = m["track"]; F = [tr["f1_hz"], tr["f2_hz"], tr["f3_hz"]]
@@ -35,23 +37,35 @@ def main(a):
             left = toks[k - 1]["ph"] if k and abs(toks[k - 1]["end_ms"] - t["start_ms"]) < 1.0 else None
             right = toks[k + 1]["ph"] if k + 1 < len(toks) and abs(toks[k + 1]["start_ms"] - t["end_ms"]) < 1.0 else None
             dur = t["end_ms"] - t["start_ms"]
-            if left:
-                e = [edge(F[j], (0, 1)) for j in range(3)]
-                if all(x is not None for x in e): onset[f'{t["ph"]}|{place(left)}'].append([e[j] - nuc[j] for j in range(3)])
-                ti = conv_time(F[1], dur, nuc[1]);  
-                if ti is not None: tin[place(left)].append(ti)
-            if right:
-                e = [edge(F[j], (7, 8)) for j in range(3)]
-                if all(x is not None for x in e): offset[f'{t["ph"]}|{place(right)}'].append([e[j] - nuc[j] for j in range(3)])
-                to = conv_time(F[1], dur, nuc[1], from_end=True)
-                if to is not None: tout[place(right)].append(to)
-    med3 = lambda xs: [round(st.median([x[j] for x in xs]), 1) for j in range(3)]
-    res = {"transitions": {"in_ms": {p: round(st.median(v), 1) for p, v in tin.items() if len(v) >= MIN_N}, "out_ms": {p: round(st.median(v), 1) for p, v in tout.items() if len(v) >= MIN_N},
-                           "onset": {k: med3(v) for k, v in onset.items() if len(v) >= MIN_N}, "offset": {k: med3(v) for k, v in offset.items() if len(v) >= MIN_N}},
-           "counts": {"in": {p: len(v) for p, v in tin.items()}, "out": {p: len(v) for p, v in tout.items()}, "onset_cells": len(onset), "offset_cells": len(offset)},
-           "class": cls, "source": "graph:" + ",".join(ids), "recordings": n_rec, "method": "Measure track=9 on aligned real speech; medians per neighbour place class; cells under MIN_N absent"}
-    allin = [x for v in tin.values() for x in v]; allout = [x for v in tout.values() for x in v]
-    if len(allin) >= MIN_N: res["transitions"]["default_in_ms"] = round(st.median(allin), 1)
-    if len(allout) >= MIN_N: res["transitions"]["default_out_ms"] = round(st.median(allout), 1)
+            for side, nb, idxs, store, tk in (("L", left, (0, 1), part["onset"], "in"), ("R", right, (7, 8), part["offset"], "out")):
+                if not nb: continue
+                e = [edge(F[j], idxs) for j in range(3)]
+                if all(x is not None for x in e):
+                    key = f'{t["ph"]}|{place(nb)}'; cell = store.setdefault(key, [_sk(-2500, 2500), _sk(-2500, 2500), _sk(-2500, 2500)])
+                    for j in range(3): cell[j].add(e[j] - nuc[j])
+                ti = conv_time(F[1], dur, nuc[1], from_end=(side == "R"))
+                if ti is not None: part[tk].setdefault(place(nb), _sk(0, 400, 800)).add(ti)
+    return part
+def main(a):
+    cls = a[a.index("--class") + 1] if "--class" in a else None; a = [x for i, x in enumerate(a) if x != "--class" and not (i and a[i - 1] == "--class")]
+    sexmap_p = a[a.index("--sexmap") + 1] if "--sexmap" in a else None
+    if "--sexmap" in a: i = a.index("--sexmap"); a = a[:i] + a[i + 2:]
+    os.environ["OZONE_FIT_CACHE"] = os.path.abspath(os.path.expanduser(a[0])); out = a[1]; ids = [int(x) for x in a[2:]]
+    if cls: os.environ["OZONE_FIT_CLASS"] = cls
+    if sexmap_p: os.environ["OZONE_FIT_SEXMAP"] = os.path.abspath(os.path.expanduser(sexmap_p))
+    import fanout
+    merged = fanout.run("trajectories_" + os.path.basename(out).replace(".json", "") + (f"_{cls}" if cls else ""), ids, worker, workers=int(os.environ.get("OZONE_FIT_WORKERS", "4")))
+    med3 = lambda cell: [round(c.median(), 1) for c in cell]
+    tin = {p: sk for p, sk in merged["in"].items()}; tout = {p: sk for p, sk in merged["out"].items()}
+    res = {"transitions": {"in_ms": {p: round(sk.median(), 1) for p, sk in tin.items() if sk.n >= MIN_N}, "out_ms": {p: round(sk.median(), 1) for p, sk in tout.items() if sk.n >= MIN_N},
+                           "onset": {k: med3(c) for k, c in merged["onset"].items() if c[0].n >= MIN_N}, "offset": {k: med3(c) for k, c in merged["offset"].items() if c[0].n >= MIN_N}},
+           "counts": {"in": {p: sk.n for p, sk in tin.items()}, "out": {p: sk.n for p, sk in tout.items()}, "onset_cells": len(merged["onset"]), "offset_cells": len(merged["offset"])},
+           "class": cls, "source": "graph:" + ",".join(map(str, ids)), "recordings": merged["recordings"], "measure_spec": FA.SPEC, "method": "map–reduce, Measure track=9 (cached), mergeable sketches, medians per neighbour place class; cells under MIN_N absent"}
+    from sketch import Sk
+    allin = Sk(0, 400, 800); allout = Sk(0, 400, 800)
+    for sk in tin.values(): allin.merge(sk)
+    for sk in tout.values(): allout.merge(sk)
+    if allin.n >= MIN_N: res["transitions"]["default_in_ms"] = round(allin.median(), 1)
+    if allout.n >= MIN_N: res["transitions"]["default_out_ms"] = round(allout.median(), 1)
     json.dump(res, open(out, "w"), indent=1); print(json.dumps({"in_ms": res["transitions"]["in_ms"], "out_ms": res["transitions"]["out_ms"], "onset_cells": len(res["transitions"]["onset"]), "offset_cells": len(res["transitions"]["offset"])}))
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 4 else print(__doc__)

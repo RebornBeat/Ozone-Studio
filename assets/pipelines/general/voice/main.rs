@@ -317,6 +317,8 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
             let dict_note = match (dict_note, seg_note) { (Some(a), Some(b)) => Some(format!("{a}; {b}")), (a, b) => a.or(b) };
             let err = match (err, dict_note) { (Some(a), Some(b)) => Some(format!("{a}; {b}")), (a, b) => a.or(b) };
             // IPA symbols the engine could not render at all are an ERROR (never dropped silently); approximations (nasalisation, tones, place refinements) are reported beside the audio
+            let notes = avb::take_profile_notes();   // H13: a missing requested profile / class is reported (a class request without its profile is an error)
+            let err = if notes.is_empty() { err } else { let n = notes.join("; "); Some(match err { Some(a) => format!("{a}; {n}"), None => n }) };
             let (unrendered, approximations) = avb::ipa::take_notes();
             let err = if unrendered.is_empty() { err } else {
                 let list = unrendered.iter().map(|(k, n)| format!("{k}×{n}")).collect::<Vec<_>>().join(" ");

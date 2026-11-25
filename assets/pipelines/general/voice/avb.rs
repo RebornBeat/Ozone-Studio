@@ -112,14 +112,21 @@ pub fn load_custom_profiles(data_dir: &Path) -> (Vec<Profile>, Vec<String>) {
 }
 
 /// Resolve a profile by name (built-in, then custom), then apply inline overrides (a JSON object of Profile fields).
+thread_local! { static PROFILE_NOTES: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new()); }
+/// Notes from the last profile resolution on this thread (a requested profile/class that was NOT found). Entries starting with `ERROR:` make the render fail loudly; others are reported beside the audio. Never silent.
+pub fn take_profile_notes() -> Vec<String> { PROFILE_NOTES.with(|c| std::mem::take(&mut *c.borrow_mut())) }
 pub fn resolve_profile(name: Option<&str>, overrides: Option<&serde_json::Value>, data_dir: &Path) -> Profile {
     let want = name.unwrap_or("ozone-default").trim().trim_start_matches("avb:").to_lowercase();
     let want = if want.is_empty() || want == "avb" || want == "default" { "ozone-default".to_string() } else { want };
-    let mut p = builtin_profiles()
-        .into_iter()
-        .chain(load_custom_profiles(data_dir).0)
-        .find(|p| p.name.to_lowercase() == want)
-        .unwrap_or_default();
+    // H13 (EDITED 2026-11-25, uncompiled/untested): a requested SPEAKER CLASS (profile_params.speaker_class, e.g. "female") selects the CLASS profile `ozone-<language>-<class>` (made from measured class medians by make_class_profiles.py) instead of the pooled default; a class that has no profile is an ERROR, not the pooled voice
+    let class = overrides.and_then(|v| v.get("speaker_class")).and_then(|v| v.as_str()).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let lang = overrides.and_then(|v| v.get("language")).and_then(|v| v.as_str()).unwrap_or("en").to_lowercase();
+    let want = match (&class, want.as_str()) { (Some(c), "ozone-default") => format!("ozone-{lang}-{c}"), _ => want };
+    let found = builtin_profiles().into_iter().chain(load_custom_profiles(data_dir).0).find(|p| p.name.to_lowercase() == want);
+    if found.is_none() {
+        PROFILE_NOTES.with(|c| c.borrow_mut().push(if class.is_some() { format!("ERROR: no class profile '{want}' (run make_class_profiles.py) — the pooled default is NOT used for a class request") } else { format!("profile '{want}' not found — the default profile was used") }));
+    }
+    let mut p = found.unwrap_or_default();
     if let Some(o) = overrides.and_then(|v| v.as_object()) {
         let mut v = serde_json::to_value(&p).unwrap_or_default();
         if let Some(m) = v.as_object_mut() {

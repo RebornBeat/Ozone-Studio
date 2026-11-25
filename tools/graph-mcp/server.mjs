@@ -20,6 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_PY = path.join(os.homedir(), "ozone-models", "tools-venv", "bin", "python");   // numpy + sympy + shapely + trimesh + biopython + rdkit + opencv + scenedetect + tree-sitter (user-level venv)
 const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY : path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python"));
 const MODS = {
+  context_cells: { ext: [".jsonl"], graph: "structured" }, profile: { ext: [".json"], graph: "structured" }, run_record: { ext: [".json"], graph: "structured" }, span_events: { ext: [".jsonl"], graph: "structured" }, speech_links: { ext: [".jsonl"], graph: "structured" },
   phone_profile: { ext: [".json"], graph: "structured" },
   lexicon_timing: { ext: [".jsonl"], graph: "structured" },
   speech_corpus: { ext: [".jsonl"], graph: "structured" },
@@ -39,7 +40,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${Object.keys(m.functional_groups).join(", ") || "none"}.`) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -88,6 +89,14 @@ async function handle(tool, input) {
     fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(table, null, 1));
     return { success: true, output: { out, phones: Object.keys(table.phones).length, has_transitions: Boolean(table.transitions), has_f0_model: Boolean(table.f0_model), from_graphs: ids } };
   }
+  if (tool === "graph_query" || tool === "graph_index" || tool === "graph_hit") {
+    // H1/H2/H18 (EDITED 2026-11-25, uncompiled/untested): the host's node-level graph query / index / usage-hit routes, reached with the internal token this tool server holds (never a script). graph_query {graph_ids, select, where, steps, group_by, aggregate, rows?, row_limit?}; graph_index {graph_ids}; graph_hit {container_id, keywords, context}.
+    const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+    const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051"; const route = { graph_query: "/graph/query", graph_index: "/graph/index", graph_hit: "/graph/hit" }[tool];
+    const res = await fetch(`${host}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify(input) });
+    const j = await res.json().catch(() => ({}));
+    return j.success ? { success: true, output: j.result ?? j } : { success: false, error: j.error ?? `host answered ${res.status}` };
+  }
   if (tool === "graph_crosslink") return { success: true, output: await crosslink(input) };
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
@@ -122,7 +131,7 @@ async function handle(tool, input) {
   const g = JSON.parse(line);
   const out = { modality: mod, nodes: g.nodes.length, edges: g.edges.length, summary: g.summary, node_types: Object.fromEntries(g.nodes.reduce((m, n) => m.set(n.node_type, (m.get(n.node_type) ?? 0) + 1), new Map())) };
   if (input.record !== false) {
-    const rec = await recordGraph({ modality: MODS[mod].graph, kind: mod, subject: path.basename(abs), nodes: g.nodes, edges: g.edges, summary: g.summary, analysis: g.analysis, entry_points: g.analysis?.entry_points });
+    const rec = await recordGraph({ modality: MODS[mod].graph, kind: mod, subject: path.basename(abs), nodes: g.nodes, edges: g.edges, summary: g.summary, analysis: g.analysis, entry_points: g.analysis?.entry_points, ...(Number.isFinite(Number(input.parent_id)) && input.parent_id !== undefined ? { parent_id: Number(input.parent_id) } : {}) });   // H22: record under the given parent (project/workspace scope) instead of the shared root
     out.recorded_container_id = rec.id; out.graph_file = rec.file ?? null; out.linked = rec.linked ?? null; if (!rec.id) out.record_note = rec.reason;
   }
   return { success: true, output: out };

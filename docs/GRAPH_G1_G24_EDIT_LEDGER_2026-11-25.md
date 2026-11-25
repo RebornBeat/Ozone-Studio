@@ -30,3 +30,36 @@ Parent: docs/GRAPH_NATIVE_FANOUT_SPANOUT_SEARCH_FOR_ALL_TRAINING_2026-11-25.md (
 
 ## Risk register for the next build/test pass (compile-review notes written in advance)
 `src/graph_index.rs`: new module (serde_json Value access, `Mutex<HashMap<…>>` cache, LRU bookkeeping, predicate evaluation on `serde_json::Value`); `src/grpc/mod.rs` routes (auth helper reuse, JSON body parse); `src/orchestrator/training_seeds.rs` (SpanSeed API); `graph_fanout::classify` match arms; `avb.rs::resolve_profile` signature unchanged (reads an extra override key); Python modules (`sketch`, `fanout`, extractors) are syntax-checked only. Tests to write at the build pass: index/query equivalence vs a naive scan on a real shard; sketch merge exactness vs sorted-list quantiles; fanout resume; extractor outputs vs counts; parity checker on two containers.
+
+## STATUS at end of the edit pass (2026-11-25) — ALL H1–H24 either EDITED or explicitly CAPTURED with reason; none built, none tested (as instructed)
+| H | status | what exists now |
+|---|---|---|
+| H1 | EDITED | `src/graph_index.rs::run_query` (select/where/steps/group_by/aggregate with count,sum,mean,min,max,hist,quantile; nothing capped, `row_limit` only limits returned rows) + host route `/graph/query` + graph-mcp tool `graph_query` + 1 unit test |
+| H2 | EDITED (in-memory) / CAPTURED (sidecar) | lazily built per-graph index (node positions, by-type, out/in adjacency by edge type), mtime-checked cache with a byte budget (`OZONE_GRAPH_INDEX_MB`, LRU), `/graph/index`, tool `graph_index` |
+| H3 | EDITED | `build_context_cells.py` (map–reduce, mergeable duration sketches, ids of EVERY contributing recording, files split ≤ 20 000 cells) + extractor `context_cells.py` (Phone/SpeakerClass › ContextCell, `Contains`, `RelatedTo`) |
+| H4 | EDITED (cache) / CAPTURED (columnar store) | spec-versioned `Measure` cache in `fit_phone_acoustics.measure` (shared by every fitter) |
+| H5 | EDITED | `sketch.py` (exact mergeable summaries; self-test passes: merged median exact to bin width, JSON round trip), `fanout.py` (process pool over containers, per-container checkpoints, resume, loud failure), fitters ported: acoustics, trajectories, consonants, source, variation, duration rules (two jobs); `reductions` and `speaker_classes` stay streaming-serial (per-speaker/word joins) — captured as the remaining ports |
+| H6 | EDITED | `assets/methodologies/voice-and-sound-training-on-the-graph.json` (9 rules, each with `requires` providers/pipelines/capabilities) |
+| H7 | EDITED | `src/orchestrator/training_seeds.rs` (+ test) |
+| H8 | EDITED (docs) | module headers of `graph_index.rs` / `training_seeds.rs` state the two-readers rule |
+| H9 | EDITED | `graph_fanout::classify`: Selects/Uses/GatedBy/RunOf/ValidatedBy/Realises/InContext/MeasuredIn/Variant/Overlaps → Flow; HeldOut → Provenance (Has* already Structure) |
+| H10 | EDITED | extractor `profile.py` + `migrate_profiles.py` (voice profiles, baselines, class profiles, tables with sha256, gates, language profiles; `--extra` for RE targets / taxonomy classes) |
+| H11 | EDITED | extractor `run_record.py` + `record_run.py` (gate/validation/sanity/bias/campaign → graph) + wired into `run_fit_all.sh` |
+| H12 | EDITED | `speech_corpus` records `Recording.split`; `heldout_split.py --annotate`; fitters/loaders skip `split == heldout` by property in addition to the declared speaker list |
+| H13 | EDITED | `avb.rs::resolve_profile` honours `profile_params.speaker_class` → `ozone-<lang>-<class>`; a missing class profile is an ERROR note (never the pooled voice); any missing named profile is reported (it was silent before); `main.rs` attaches the notes to the render's error |
+| H14 | EDITED (generic skeleton) / CAPTURED (per-modality measurement) | extractor `span_events.py` (Recording › Segment, Contains/Precedes/OccursDuring/Overlaps) |
+| H15 | EDITED / CAPTURED (EEG pairing) | extractor `speech_links.py` (Word —Mentions→ LexemeRef from the Lexicon's materialised ledger; Realisation —Realises→ Lexeme; Recording —References→ File; unknown words listed as gaps, no edge) |
+| H16 | EDITED | `remeasure_baselines.py --nonspeech`; `make_class_profiles.py` writes per-category baseline files |
+| H17 | CAPTURED | EEG/IMU/radar: generic signal core + span `Measure` (builds on H14); data pairing not inspected |
+| H18 | EDITED | host `/graph/hit` → keyword program hit log; tool `graph_hit`; `graph_hits.py` |
+| H19 | EDITED | `thin_cells_report.py` (thin and class-unbalanced cells → wanted-data report; real data only) |
+| H20 | EDITED | `campaign.py` (steps pending/running/done/failed, resume) + fanout checkpoints |
+| H21 | CAPTURED — OPERATOR DECISION | standing logged approval scope for a declared campaign (tool allow-list, data roots, time limit, per-call log) |
+| H22 | EDITED | `graph_build` accepts `parent_id` (project/workspace scope) and passes it to the recorder (also for sharded corpora) |
+| H23 | CAPTURED | UI shows cells/aggregates from `/graph/query` group-by, never raw nodes |
+| H24 | EDITED | `check_graph_reader_parity.py` (file counts vs `graph_query` vs `graph_index`) |
+Also edited: `register-browser-tools.mjs` (graph_query/graph_index/graph_hit), `graph_extract.py` + `server.mjs` MODS (context_cells, profile, run_record, span_events, speech_links), `/graph/` added to the session-gated route prefixes.
+## Compile / run risks to check first at the build+test pass
+Rust: `graph_index.rs` (closure passed as `&mut dyn FnMut(&[usize])` capturing `groups`/`rows`/`matches` mutably while `g: Arc<Graph>` is borrowed; `Value` comparisons in `Pred::test`; test uses `set_var`), `grpc/mod.rs` three handlers (`spawn_blocking` moves), `training_seeds.rs` (closure `push` capturing `seeds`/`seen`), `graph_fanout::classify` (arm order), `avb.rs::resolve_profile` (`PROFILE_NOTES` thread-local, `class` borrowed before use), `lib.rs`/`orchestrator/mod.rs` module lines. Python: all modules syntax-checked; `sketch.py` self-test passes; `fanout.py` uses `ProcessPoolExecutor` with module-level workers (fork start method on Linux); the ported fitters import `fanout` lazily; `build_context_cells.py` returns plain dict/lists + Sk (serialised by fanout); extractors untested on real files.
+## Build + test order (when the operator says go)
+1) `cargo build` host (graph_index, routes, training_seeds, classify) → unit tests (graph_index query test, training_seeds test) → `cargo build` voice (H13) + tests → restart host; 2) `python3 sketch.py`; fanout dry run on one small container (`fit_phone_acoustics.py` → compare against the previous serial result on container 51859: identical phones within sketch resolution); 3) `check_graph_reader_parity.py` on 3 containers; 4) `build_context_cells.py` on the aligned dev-clean containers → graph_build each → `graph_query` the same cell counts back; 5) `migrate_profiles.py` + `profile` graph_build; `record_run.py` on an existing gate file; 6) methodology registration through `methodology_create`/the repo loader and a dry-run blueprint of the first rules.

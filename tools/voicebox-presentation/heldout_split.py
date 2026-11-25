@@ -8,6 +8,7 @@ out = sys.argv[1]; args = sys.argv[2:]
 whole = []   # Y6: containers whose EVERY speaker is held out (standard test sets: test-clean, test-other) — `--all-speakers-of <ids,...>`
 if "--all-speakers-of" in args:
     i = args.index("--all-speakers-of"); whole = args[i + 1].split(","); args = args[:i] + args[i + 2:]
+if "--annotate" in args: args = args[:args.index("--annotate")]
 ids = args
 spk = {}; nrec = {}
 for gid in ids:
@@ -20,3 +21,10 @@ for gid in whole:
     g = json.load(open(f"{GR}/structured_{gid}.json")); held += [n["name"] for n in g["nodes"] if n["node_type"] == "Speaker"]
 held = sorted(set(held))
 json.dump(held, open(out, "w")); print(f"{len(held)} speakers held out ({len(whole)} whole-corpus container(s) + the hash split of the others): {out}")
+if "--annotate" in sys.argv:   # H12 (EDITED 2026-11-25): held-out as a GRAPH FACT — write `<manifest>.split.jsonl` with a `split` field (heldout | train) on every row; graph_build then records Recording.split and fitters skip split == heldout by property
+    for mp in sys.argv[sys.argv.index("--annotate") + 1:]:
+        mp = os.path.expanduser(mp); hs = set(held)
+        with open(mp.replace(".jsonl", ".split.jsonl"), "w") as fo:
+            for l in open(mp):
+                r = json.loads(l); r["split"] = "heldout" if r["speaker"] in hs else "train"; fo.write(json.dumps(r) + "\n")
+        print("annotated", mp)

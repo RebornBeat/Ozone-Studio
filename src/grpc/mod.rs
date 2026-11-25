@@ -728,6 +728,8 @@ async fn session_gate(
         "/vault/",
         // The native Lexicon (src/lexicon.rs): pipelines (voice front-end, text modality) resolve words through it with the internal token.
         "/lexicon/",
+        // H1/H2/H18 (2026-11-25): the node-level graph query / index / usage hits (src/graph_index.rs) — internal token or operator session, never open on a strict host.
+        "/graph/",
         "/judge/",
         // The Ears: identify sounds in a local audio file and record them in the graph (operator session or internal token).
         "/ears/",
@@ -6129,6 +6131,9 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/modality/affinity", get(modality_affinity_get).post(modality_affinity_set))
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/segment", post(lexicon_segment))
+        .route("/graph/query", post(graph_query_route))
+        .route("/graph/index", post(graph_index_route))
+        .route("/graph/hit", post(graph_hit_route))
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
         .route("/judge/yes_no", post(judge_yes_no))
@@ -7150,6 +7155,45 @@ async fn lexicon_resolve(State(state): State<Arc<AppState>>, headers: axum::http
     let ctx = body.get("context").and_then(|v| v.as_str()).unwrap_or("api").to_string();
     let resolved = crate::lexicon::resolve_words(&store, &lang, &words, &ctx).await;
     Json(serde_json::json!({ "success": true, "language": lang, "words": resolved }))
+}
+
+/// POST /graph/query {graph_ids, select, where, steps, group_by, aggregate, rows?, row_limit?} — H1 (2026-11-25, EDITED, not yet compiled/tested): the node-level ANALYTIC reader over modality graph files (src/graph_index.rs). Internal token or operator session.
+/// Runs on a blocking thread (a query may scan millions of nodes); nothing is capped — counts/aggregates cover every match.
+async fn graph_query_route(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("the graph query is reachable with the host's internal token (tools/pipelines) or an operator session");
+    }
+    match tokio::task::spawn_blocking(move || crate::graph_index::run_query(&body)).await {
+        Ok(Ok(v)) => Json(serde_json::json!({ "success": true, "result": v })),
+        Ok(Err(e)) => jx_err(e),
+        Err(e) => jx_err(format!("graph query task failed: {e}")),
+    }
+}
+
+/// POST /graph/index {graph_ids} — H2: build/refresh the in-memory indexes of the given graph files and report counts by node type, edges and cache state.
+async fn graph_index_route(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("the graph index is reachable with the host's internal token or an operator session");
+    }
+    let ids: Vec<u64> = body.get("graph_ids").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
+    if ids.is_empty() { return jx_err("`graph_ids` must be a non-empty array"); }
+    match tokio::task::spawn_blocking(move || crate::graph_index::index_stats(&ids)).await {
+        Ok(Ok(v)) => Json(serde_json::json!({ "success": true, "result": v })),
+        Ok(Err(e)) => jx_err(e),
+        Err(e) => jx_err(format!("graph index task failed: {e}")),
+    }
+}
+
+/// POST /graph/hit {container_id, keywords:[..], context} — H18: a USAGE HIT for a graph entity that a fit / gate / render used (a profile, a context cell, a table), recorded in the keyword program's hit log so the system learns which entities matter (hits feed ML; docs/KEYWORD_CAPTURE_AND_ML_GUIDE.md).
+async fn graph_hit_route(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("graph hits are accepted with the host's internal token or an operator session");
+    }
+    let Some(id) = body.get("container_id").and_then(|x| x.as_u64()) else { return jx_err("`container_id` is required") };
+    let kw: Vec<String> = body.get("keywords").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    if kw.is_empty() { return jx_err("`keywords` must be a non-empty array"); }
+    crate::keyword_program::record_event("graph_use", id, &kw, serde_json::json!({ "context": body.get("context").and_then(|x| x.as_str()).unwrap_or("") }));
+    Json(serde_json::json!({ "success": true, "hits_enabled": crate::keyword_program::hits_enabled() }))
 }
 
 /// POST /lexicon/segment {language, text} — longest-match segmentation of a space-less script into Lexicon words (V8, EDITED 2026-11-24, not yet compiled/tested). Returns the words and the

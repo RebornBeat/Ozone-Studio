@@ -99,6 +99,7 @@ pub mod context_mirror;
 /// GRAPH EVENT ripple — the living-graph nervous system: every graph write
 /// publishes a scoped event; websockets, monitor, and hooks subscribe.
 pub mod graph_events;
+pub mod graph_index; // H1/H2 (2026-11-25): node-level graph query + index over modality graph files — the complete analytic reader (EDITED, not yet compiled)
 pub mod orchestration_events;
 
 /// QR DEVICE pairing — the phone as authenticator, multi-device onboarding.
