@@ -32,6 +32,29 @@
   },
   "sonar": {
    "PartOf": "membership is carried by Contains"
+  },
+  "hyperspectral": {
+   "Precedes": "nodes carry no time (chunk index only)",
+   "SpatiallyAdjacentTo": "nodes carry no spatial extent"
+  },
+  "kinematics": {
+   "GaitPhaseContainsEvent": "the analysis carries no gait events (only phases)"
+  },
+  "3D": {
+   "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry"
+  },
+  "network": {
+   "AuthenticatedBy": "needs an authentication product from the traffic analysis"
+  },
+  "geospatial": {
+   "Intersects": "on bounding boxes it equals Overlaps \u222a Borders \u222a Within (not duplicated); exact polygon intersection needs geometry",
+   "Adjacent": "synonym of Borders without a distance rule",
+   "NeighborOf": "needs a distance rule not in the analysis"
+  },
+  "thermal": {
+   "AdjacentColdRegion": "needs region geometry",
+   "GradientBetween": "needs a gradient product between regions",
+   "IsothermEncloses": "needs isotherm contour geometry"
   }
  },
  "to_emit_next": {

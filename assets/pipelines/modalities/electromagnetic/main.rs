@@ -1468,6 +1468,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         edge_id += 1; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): FREQUENCY ADJACENCY — nodes of the same kind sorted by their measured `freq_hz`; consecutive ones get `FrequencyAdjacentTo` (one edge per neighbouring pair, from the lower to the higher frequency). Derived only from the measured centre frequencies.
+    {
+        let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+        for n in &nodes { if let Some(f) = n.freq_hz { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((f, n.node_id)); } }
+        for (_, mut v) in by_kind { v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); for w in v.windows(2) {
+            edges.push(EMGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: EMEdgeType::FrequencyAdjacentTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&EMGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

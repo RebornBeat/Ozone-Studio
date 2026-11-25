@@ -1553,6 +1553,17 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         edge_id += 1; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): `AdjacentCluster` between point-cluster nodes whose 3D axis-aligned bounding boxes touch or overlap (gap <= 0 on every axis). Boxes are the measured `bounding_box.min/max`; this is a box test, not a surface-contact test (stated, not hidden).
+    {
+        let boxes: Vec<(u64, [f64; 3], [f64; 3])> = nodes.iter().filter(|n| matches!(n.node_type, DepthNodeType::PointClusterNode)).filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.min, b.max))).collect();
+        for i in 0..boxes.len() { for j in (i + 1)..boxes.len() {
+            let (a, b) = (&boxes[i], &boxes[j]);
+            if (0..3).all(|k| a.1[k] <= b.2[k] && b.1[k] <= a.2[k]) {
+                edges.push(DepthGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: DepthEdgeType::AdjacentCluster, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            }
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&DepthGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

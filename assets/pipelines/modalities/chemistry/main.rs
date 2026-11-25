@@ -1860,6 +1860,24 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): PATHWAYS and part-whole. (1) each `analysis.pathways` entry becomes a Pathway node; its reaction strings are matched to Reaction nodes by label or reaction SMILES (exact); matched reactions are Contained by the pathway in order and consecutive ones get `PrecedesIn` (a→b) and the stored inverse `FollowsIn` (b→a). A reaction string with no node is listed in the pathway's `unmatched_reactions` property — no node is invented. (2) `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound.
+    for pw in &analysis.pathways {
+        let pid = node_id_counter; node_id_counter += 1;
+        let (mut matched, mut unmatched): (Vec<u64>, Vec<String>) = (Vec::new(), Vec::new());
+        for r in &pw.reactions { match nodes.iter().find(|n| n.node_type == ChemistryNodeType::Reaction && (n.label == *r || n.content == *r)) { Some(n) => matched.push(n.node_id), None => unmatched.push(r.clone()) } }
+        let mut props = HashMap::new(); props.insert("unmatched_reactions".to_string(), Value::from(unmatched)); props.insert("total_steps".to_string(), Value::from(pw.total_steps as u64));
+        nodes.push(ChemistryGraphNode { node_id: pid, node_type: ChemistryNodeType::Pathway, label: pw.name.clone(), content: format!("{:?} pathway, {} reactions", pw.pathway_type, pw.reactions.len()), smiles: None, confidence: 1.0, properties: props, annotations: vec![] });
+        for m in &matched { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: pid, to_node: *m, edge_type: ChemistryEdgeType::Contains, weight: 1.0, properties: HashMap::new() }); }
+        for w in matched.windows(2) {
+            let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: w[0], to_node: w[1], edge_type: ChemistryEdgeType::PrecedesIn, weight: 1.0, properties: HashMap::new() });
+            let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: w[1], to_node: w[0], edge_type: ChemistryEdgeType::FollowsIn, weight: 1.0, properties: HashMap::new() });
+        }
+    }
+    {
+        let parts: Vec<(u64, u64)> = edges.iter().filter(|e| e.edge_type == ChemistryEdgeType::Contains).map(|e| (e.to_node, e.from_node)).collect();
+        for (child, parent) in parts { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: child, to_node: parent, edge_type: ChemistryEdgeType::PartOf, weight: 1.0, properties: HashMap::new() }); }
+    }
+
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(ChemistryGraph {

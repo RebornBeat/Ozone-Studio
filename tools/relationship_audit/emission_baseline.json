@@ -88,14 +88,11 @@
   "InhabitedBy"
  ],
  "chemistry": [
-  "PartOf",
   "ReactsWith",
   "Produces",
   "CatalyzedBy",
   "SimilarTo",
   "IsomerOf",
-  "PrecedesIn",
-  "FollowsIn",
   "DescribedBy",
   "ImplementedBy"
  ],
@@ -127,7 +124,6 @@
   "FillsVolume",
   "AbovePlane",
   "BelowPlane",
-  "AdjacentCluster",
   "ReconstructedFrom",
   "ScanCoverage",
   "NormalField"
@@ -158,14 +154,11 @@
   "TDOALocalizes",
   "AntennaPatternOf",
   "TemporallyCorrelatedWith",
-  "FrequencyAdjacentTo",
   "SameEmitterAs",
   "PropagationModelOf"
  ],
  "geospatial": [
   "LocatedAt",
-  "Borders",
-  "Overlaps",
   "Intersects",
   "Adjacent",
   "ConnectsTo",
@@ -176,8 +169,6 @@
   "DerivedFromTerrain",
   "OnRoute",
   "HasElevationProfile",
-  "Within",
-  "Encloses",
   "NearTo"
  ],
  "haptic": [
@@ -192,7 +183,6 @@
  ],
  "hyperspectral": [
   "Precedes",
-  "PartOf",
   "SimilarSpectralCurve",
   "TemporalChangeFrom",
   "SpatiallyAdjacentTo",
@@ -201,7 +191,6 @@
   "StressIndicatorOf"
  ],
  "image": [
-  "ContainedBy",
   "SimilarTo",
   "DescribedBy",
   "Describes",
@@ -332,7 +321,6 @@
   "GradientBetween",
   "IsothermEncloses",
   "HeatFluxThrough",
-  "TemporallyPrecedes",
   "EvolutionOf"
  ],
  "video": [

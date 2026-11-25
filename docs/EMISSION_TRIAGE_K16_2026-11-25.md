@@ -4,34 +4,33 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 | modality | never emitted | DERIVE | CROSS | ANALYSIS |
 |---|---|---|---|---|
-| 3D | 19 | 1 | 4 | 14 |
+| 3D | 18 | 0 | 4 | 14 |
 | CAD | 14 | 0 | 0 | 14 |
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 24 | 0 | 0 | 24 |
-| chemistry | 10 | 3 | 1 | 6 |
+| chemistry | 7 | 0 | 1 | 6 |
 | code | 9 | 0 | 0 | 9 |
 | control | 9 | 0 | 1 | 8 |
-| depth | 9 | 1 | 0 | 8 |
+| depth | 8 | 0 | 0 | 8 |
 | dna | 11 | 0 | 1 | 10 |
-| electromagnetic | 9 | 1 | 0 | 8 |
-| geospatial | 16 | 7 | 1 | 8 |
+| electromagnetic | 8 | 0 | 0 | 8 |
+| geospatial | 9 | 0 | 1 | 8 |
 | haptic | 8 | 0 | 0 | 8 |
-| hyperspectral | 8 | 3 | 0 | 5 |
-| image | 6 | 1 | 1 | 4 |
-| kinematics | 13 | 1 | 1 | 11 |
+| hyperspectral | 5 | 0 | 0 | 5 |
+| image | 5 | 0 | 1 | 4 |
+| kinematics | 12 | 0 | 1 | 11 |
 | math | 12 | 0 | 0 | 12 |
-| network | 15 | 1 | 0 | 14 |
+| network | 14 | 0 | 0 | 14 |
 | proteomics | 16 | 0 | 1 | 15 |
 | radar | 21 | 0 | 1 | 20 |
 | sonar | 12 | 0 | 2 | 10 |
 | sound | 8 | 0 | 0 | 8 |
-| thermal | 10 | 4 | 1 | 5 |
+| thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **270** | **23** | **17** | **230** |
+| **total** | **247** | **0** | **17** | **230** |
 
-## 3D — 19 types
+## 3D — 18 types
 
-- **DERIVE** (1): VertexGroupWeights
 - **CROSS** (4): TextureUses, ExportsToMJCF, SoundDescribes, MaterialFrom126
 - **ANALYSIS** (14): BoundTo, ShapeKeyAffects, DrivenBy, Animates, Drives, KeyframeAt, NLABlends, ModifiesAnimation, CollidesWith, CachedAs, HasModifier, ShaderConnectsTo, UVLayerOf, SimilarTo
 
@@ -47,9 +46,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (24): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, AssociatedWith, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf, DrugTargetedBy, PolllinatesOrDispurses, InhabitedBy
 
-## chemistry — 10 types
+## chemistry — 7 types
 
-- **DERIVE** (3): PartOf, PrecedesIn, FollowsIn
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (6): ReactsWith, Produces, CatalyzedBy, SimilarTo, IsomerOf, ImplementedBy
 
@@ -62,9 +60,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): CascadeOuter
 - **ANALYSIS** (8): Stabilizes, OutputsTrajectory, FeedforwardTo, MeasuredBy, NoisyFrom, OutputToZero, SetPointFor, GainScheduledBy
 
-## depth — 9 types
+## depth — 8 types
 
-- **DERIVE** (1): AdjacentCluster
 - **ANALYSIS** (8): DistanceTo, SurfaceGeometryOf, FillsVolume, AbovePlane, BelowPlane, ReconstructedFrom, ScanCoverage, NormalField
 
 ## dna — 11 types
@@ -72,14 +69,12 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (10): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, UpstreamOf, DownstreamOf, SplicedTo, HomologousTo, SimilarTo, ImplementedBy
 
-## electromagnetic — 9 types
+## electromagnetic — 8 types
 
-- **DERIVE** (1): FrequencyAdjacentTo
 - **ANALYSIS** (8): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, SameEmitterAs, PropagationModelOf
 
-## geospatial — 16 types
+## geospatial — 9 types
 
-- **DERIVE** (7): Borders, Overlaps, Intersects, Adjacent, NeighborOf, Within, Encloses
 - **CROSS** (1): GeocodedFrom
 - **ANALYSIS** (8): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, HasElevationProfile, NearTo
 
@@ -87,20 +82,17 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (8): FeelsForce, CausesVibration, CharacterizesMaterial, CorrelatesWithNormal, SlidesOn, IdentifiesMaterial, DeformsUnder, ContactLocatedAt
 
-## hyperspectral — 8 types
+## hyperspectral — 5 types
 
-- **DERIVE** (3): Precedes, PartOf, SpatiallyAdjacentTo
 - **ANALYSIS** (5): SimilarSpectralCurve, TemporalChangeFrom, ClassifiedAs, VegetationIndexOf, StressIndicatorOf
 
-## image — 6 types
+## image — 5 types
 
-- **DERIVE** (1): ContainedBy
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (4): SimilarTo, Describes, ImplementedBy, Represents
 
-## kinematics — 13 types
+## kinematics — 12 types
 
-- **DERIVE** (1): GaitPhaseContainsEvent
 - **CROSS** (1): KinematicallyLinked
 - **ANALYSIS** (11): LinkConnects, ParentJoint, ChildJoint, DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, SegmentProximal, SegmentDistal, StepEventOccursIn, GRFAppliesAt
 
@@ -108,9 +100,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (12): Derives, Requires, Implies, References, BindsVariable, UsesVariable, Generalizes, Specializes, Contradicts, SimilarTo, ImplementedBy, RepresentedBy
 
-## network — 15 types
+## network — 14 types
 
-- **DERIVE** (1): AuthenticatedBy
 - **ANALYSIS** (14): TopologicallyConnected, RoutedThrough, ConnectedViaSwitch, ConnectedViaRouter, LoadBalancedBy, InVLAN, AdvertisesPrefix, ResolvedBy, ForwardedBy, TunneledThrough, EncapsulatedIn, MirroredBy, BlockedBy, NAT_ted_To
 
 ## proteomics — 16 types
@@ -132,9 +123,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (8): ReconstructsTo, DerivedFromRawWaveform, ExpressesState, SameIndividualAs, PropagatesVia, MaskingOf, AmplitudeModulatedBy, HarmonicOf
 
-## thermal — 10 types
+## thermal — 6 types
 
-- **DERIVE** (4): AdjacentColdRegion, GradientBetween, IsothermEncloses, TemporallyPrecedes
 - **CROSS** (1): ThermalBridgeTo
 - **ANALYSIS** (5): AffectsBiologicalProcess, CausesExpansion, CausesContraction, HeatFluxThrough, EvolutionOf
 

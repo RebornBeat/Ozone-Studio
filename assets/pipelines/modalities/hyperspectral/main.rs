@@ -1932,6 +1932,12 @@ impl PipelineExecutor {
                 edge_id += 1;
             }
 
+            // K17 (EDITED 2026-11-25, uncompiled/untested): `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound. `Precedes` / `SpatiallyAdjacentTo` are NOT derivable: the nodes carry no time or spatial geometry (chunk index only) — reserved in reserved_edge_types.json until the analysis records tile/scene extents.
+            {
+                let parts: Vec<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, HyperspectralEdgeType::Contains)).map(|e| (e.to_node, e.from_node)).collect();
+                for (child, parent) in parts { edges.push(HyperspectralGraphEdge { edge_id, from_node: child, to_node: parent, edge_type: HyperspectralEdgeType::PartOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            }
+
             // ── HOOK 1: OnGraphCreated → save initial ──
             let mut save_errors: Vec<String> = Vec::new();
             if let Err(e) = executor.save_graph(&HyperspectralGraph {

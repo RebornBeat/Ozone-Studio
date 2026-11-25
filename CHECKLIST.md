@@ -7850,3 +7850,5 @@ Voice/graph levers K1–K11, EEG/cross-modal K12–K15, all-modality emission K1
 
 ## 2026-11-25 (CC) — K1–K21 EDITED (no build, no test), K22 UI last; ledger STATUS in docs/REMAINING_EDITS_LEDGER_K1_K22_2026-11-25.md; triage docs/EMISSION_TRIAGE_K16_2026-11-25.md
 Voice: cell backoff + coverage + provenance, source inversion, reductions, ladder, second ruler, SPSS coverage, reference voices (never training), per-class timing. Graph/tools: graph_tokens, graph_link, /capability/gap graduation, tool_servers report, build_guarded.sh. EEG/IMU/radar/hyperspectral/video native Measure + EEG feature builder. Emissions: video/radar/sonar/DNA added (ratchet re-written). K17 remainder = geospatial/chemistry/thermal/… DERIVE + ANALYSIS + CROSS classes per triage. Host + all tool servers currently DOWN after the crash.
+
+## 2026-11-25 (CC) — K17 DERIVE class completed (no build, no test): thermal, EM, depth, geospatial, image, chemistry, hyperspectral emissions; underivable types reserved with reasons; worklist docs/EMISSION_CANDIDATES_K17_2026-11-25.md

@@ -1578,6 +1578,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER — for every node kind with >= 2 timestamped nodes, consecutive nodes (by timestamp) get `TemporallyPrecedes` ("earlier frame of the same region/kind"). Spatial ones (AdjacentColdRegion, IsothermEncloses, GradientBetween) need the region geometry / gradient products and stay in the triage.
+    {
+        let mut by_kind: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+        for n in &nodes { if let Some(t) = n.timestamp { by_kind.entry(format!("{:?}", n.node_type)).or_default().push((t, n.node_id)); } }
+        for (_, mut v) in by_kind { v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); for w in v.windows(2) {
+            edges.push(ThermalGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: ThermalEdgeType::TemporallyPrecedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&ThermalGraph { zero_shot_relations: vec![], zero_shot_rejected: vec![], graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });

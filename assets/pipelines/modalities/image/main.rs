@@ -2244,6 +2244,14 @@ async fn create_graph(
         }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): `ContainedBy` between nodes that carry a bounding box — A's box lies inside B's (not identical) and A is not the root image node. Derived from the measured boxes only.
+    {
+        let bx: Vec<(u64, f32, f32, f32, f32)> = nodes.iter().filter(|n| n.node_type != ImageNodeType::Image).filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.x, b.y, b.x + b.width, b.y + b.height))).collect();
+        for a in &bx { for b in &bx { if a.0 != b.0 && b.1 <= a.1 && b.2 <= a.2 && a.3 <= b.3 && a.4 <= b.4 && !(a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) {
+            let id = edges.len() as u64 + 1; edges.push(ImageGraphEdge { edge_id: id, from_node: a.0, to_node: b.0, edge_type: ImageEdgeType::ContainedBy, weight: 1.0, properties: HashMap::new() });
+        } } }
+    }
+
     let edge_count = edges.len();
     Ok(ImageGraph {
         graph_id,
