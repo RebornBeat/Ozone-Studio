@@ -7838,3 +7838,6 @@ Audio/EEG/BCI graph builders emit their declared order/containment/trial relatio
 
 ## 2026-11-25 (CC) — G21 DECIDED, re-mcp R1–R7 edited, J11 + J1 test edited (no build, no test)
 G21: operator allows campaign calls through normal review (agent / OpenRouter), no standing scope, bottleneck accepted. re-mcp: profile fields, probe gate+log, yes/no findings, profile get, confidence removed, registered (R8–R10 parked with phone). EEG native `Measure` (Welch band power per span). Rust ratchet test for emission. Remaining: J16 UI; builds/tests when the operator says go.
+
+## 2026-11-25 (CC) — deep scan + security-mcp expanded (read-only): usb_ports, usb_events, crash_forensics, memory_pressure, build_guard
+Findings: (1) crash = OOM (previous boot journal: memory-pressure notices then oom-kill of gnome-shell during a -j3 host cargo check); builds now -j1 behind build_guard. (2) USB: all 7 hotplug ports (usb1 p1,p2,p5; usb2 p1,p2,p3,p5) 'not attached', over-current 0, no attach event since boot 08:10 — the phone is not detected at the controller level (xHCI 8086:9d2f). Not an adb/driver issue.

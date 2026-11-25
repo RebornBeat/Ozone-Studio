@@ -37,6 +37,7 @@ import { handle as downloadHandle } from "./download_check.mjs";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { handle as containerHandle } from "./container_inspect.mjs";
+import { handle as hwHandle, HW_TOOLS } from "./hardware_health.mjs";
 
 const PORT = Number(process.env.OZONE_SECURITY_PORT ?? 3240);
 
@@ -250,7 +251,7 @@ const server = createServer((req, res) => {
           },
         });
       } else if (tool === "security_status") {
-        reply(res, 200, { success: true, output: { tool: "security-mcp", read_only: true, privileged: process.getuid?.() === 0, tools: ["net_connections", "listening_ports", "firewall_status", "exposure_report", "process_top"] } });
+        reply(res, 200, { success: true, output: { tool: "security-mcp", read_only: true, privileged: process.getuid?.() === 0, tools: ["net_connections", "listening_ports", "firewall_status", "exposure_report", "process_top", "usb_ports", "usb_events", "crash_forensics", "memory_pressure", "build_guard"] } });
       } else if (tool === "process_top") {
         const sortField = input.sort === "mem" ? "-%mem" : "-%cpu";
         const limit = Math.max(1, Math.min(100, Number(input.limit ?? 15)));
@@ -268,10 +269,12 @@ const server = createServer((req, res) => {
             note: "cpu_percent is a real usage proxy, not measured wattage — no RAPL/powertop backing on this host",
           },
         });
+      } else if (HW_TOOLS.includes(tool)) {
+        reply(res, 200, { success: true, output: await hwHandle(tool, input) });
       } else {
         reply(res, 200, {
           success: false,
-          error: `unknown security tool '${tool}' (net_connections, listening_ports, firewall_status, exposure_report, security_status, process_top)`,
+          error: `unknown security tool '${tool}' (net_connections, listening_ports, firewall_status, exposure_report, security_status, process_top, usb_ports, usb_events, crash_forensics, memory_pressure, build_guard)`,
         });
       }
     } catch (e) {

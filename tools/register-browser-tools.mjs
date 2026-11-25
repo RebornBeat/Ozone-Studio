@@ -151,7 +151,12 @@ const FAMILIES = {
     cad_clock_generate: "solid-model (CAD / OpenCascade) clock -> STEP + STL {radius_mm?, output_dir?}; separate process from Blender, run them one at a time",
   } },
   security: { port: Number(process.env.OZONE_SECURITY_PORT ?? 3240), version: "0.2.0", tools: {
-    exposure_report: "listeners split loopback/external, risky ports flagged", security_status: "security-mcp self posture (privileged?, tools)",
+    exposure_report: "listeners split loopback/external, risky ports flagged",
+    usb_ports: "read-only USB state from sysfs: every controller and port (connect_type, attached/not attached, over-current count, device) plus a hotplug-attached summary — answers 'is the cable detected at all?'",
+    usb_events: "kernel USB/xHCI events for this or the previous boot: new-device, disconnect, xHC resume errors, port-disabled, enumeration failures, over-current, plus lsusb",
+    crash_forensics: "why the last boot ended: OOM kills, memory-pressure notices, machine-check, thermal, kernel faults, clean-shutdown evidence, last lines — with a verdict",
+    memory_pressure: "RAM/swap, PSI memory pressure and the top resident processes",
+    build_guard: "go/no-go before a heavy build: available memory vs the stated need and current pressure, with -j1 advice", security_status: "security-mcp self posture (privileged?, tools)",
     net_connections: "active TCP/UDP connections (ss -tunap), read-only",
     listening_ports: "listening sockets only (ss -tulnp), read-only",
     firewall_status: "nft/iptables firewall state, or an honest permission-denied report; never changes rules",
