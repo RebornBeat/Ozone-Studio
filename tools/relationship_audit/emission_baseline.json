@@ -21,7 +21,6 @@
   "SimilarTo"
  ],
  "BCI": [
-  "CorrelatesWithIntent",
   "DrivesMotorAction",
   "CommandsRobotJoint",
   "ExtendedFromEEG",
@@ -31,8 +30,7 @@
   "ErrorRelated",
   "CognitiveStateFrom",
   "EncodesTuning",
-  "PhysiologicallyConnects",
-  "SameTrialAs"
+  "PhysiologicallyConnects"
  ],
  "CAD": [
   "ParametricDrivesFeature",
@@ -57,10 +55,6 @@
   "SensorMeasures"
  ],
  "audio": [
-  "ContainedBy",
-  "Follows",
-  "Overlaps",
-  "BelongsToSection",
   "SimilarTo",
   "RelatesTo",
   "TranscribedTo",
@@ -156,14 +150,9 @@
  ],
  "eeg": [
   "RecordedBy",
-  "Precedes",
-  "Follows",
-  "Overlaps",
-  "OccursDuring",
   "ConnectedTo",
   "CausesChange",
-  "DescribedBy",
-  "CorrelatesWith"
+  "DescribedBy"
  ],
  "electromagnetic": [
   "ObstructedBy",

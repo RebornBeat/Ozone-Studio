@@ -7835,3 +7835,6 @@ Host: `graph_index.rs` node-level graph query + index + routes (`/graph/query`, 
 
 ## 2026-11-25 (CC) — J1–J15 relationship-capture EDITS made (no build, no test): docs/RELATIONSHIP_CAPTURE_AUDIT_EEG_WORD_LINKING_AND_ALL_MODALITIES_2026-11-25.md §12
 Audio/EEG/BCI graph builders emit their declared order/containment/trial relations from measured data; `reserved_edge_types.json` lists the deliberately-unwritten types with reasons. New: `eeg_trials` + `corpus_index` extractors, `graph_link` lineage tool, `link_lineage.py`, `verify_karaone_pairing.py`, `link_prompt_words.py`, `fit_eeg_trials.py`, Lexeme-hub join in crosslink, `entry_points` everywhere. Sentdex `none` = State (unverified), not a word. J11 (native EEG Measure) and J16 (UI) remain captured only. All UNCOMPILED/UNRUN.
+
+## 2026-11-25 (CC) — G21 DECIDED, re-mcp R1–R7 edited, J11 + J1 test edited (no build, no test)
+G21: operator allows campaign calls through normal review (agent / OpenRouter), no standing scope, bottleneck accepted. re-mcp: profile fields, probe gate+log, yes/no findings, profile get, confidence removed, registered (R8–R10 parked with phone). EEG native `Measure` (Welch band power per span). Rust ratchet test for emission. Remaining: J16 UI; builds/tests when the operator says go.

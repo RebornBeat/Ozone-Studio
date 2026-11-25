@@ -47,6 +47,16 @@ pub struct EEGModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EEGAction {
+    /// J11 (EDITED 2026-11-25, uncompiled/untested): NATIVE per-span measurement. For each span {id,start_s,end_s} and each channel: Welch band power (Hann, 50 % overlap, own radix-2 FFT) in the requested bands — absolute (µV²) and relative to total 0.5–45 Hz power. Raw data only (a FilePath/Url
+    /// is refused with a reason: decode through the EEG tool that owns the format, never guessed). Spans shorter than two analysis segments are reported as `too_short`, not padded; nothing is sampled or capped.
+    Measure {
+        eeg_data: EEGData,
+        items: Vec<MeasureSpan>,
+        #[serde(default)]
+        bands: Vec<FrequencyBand>,
+        #[serde(default)]
+        segment_seconds: Option<f32>,
+    },
     /// Full EEG analysis
     Analyze {
         eeg_data: EEGData,
@@ -171,6 +181,7 @@ pub enum EEGResult {
     Analysis(EEGAnalysisResult),
     Events(EventDetectionResult),
     Bands(BandExtractionResult),
+    Measured(MeasureResult),
     Connectivity(ConnectivityResult),
     Sleep(SleepStagingResult),
     Epochs(EpochExtractionResult),
@@ -919,6 +930,11 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("ExtractBands", EEGResult::Bands(result))
         }
 
+        EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
+            let result = measure_spans(&eeg_data, &items, &bands, segment_seconds)?;
+            ("Measure", EEGResult::Measured(result))
+        }
+
         EEGAction::ComputeConnectivity {
             eeg_data,
             method,
@@ -1204,6 +1220,76 @@ async fn detect_events(
         events_by_type,
         detection_params: HashMap::new(),
     })
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SpanMeasure { pub id: String, pub status: String, pub band_powers: Vec<BandPower>, pub n_segments: usize }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeasureResult { pub sample_rate: f32, pub spans: Vec<SpanMeasure>, pub note: String }
+
+/// In-place radix-2 complex FFT (re, im), length a power of two.
+fn fft_inplace(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len(); let mut j = 0usize;
+    for i in 1..n { let mut bit = n >> 1; while j & bit != 0 { j ^= bit; bit >>= 1; } j ^= bit; if i < j { re.swap(i, j); im.swap(i, j); } }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f64::consts::PI / len as f64; let (wr, wi) = (ang.cos(), ang.sin());
+        let mut i = 0;
+        while i < n {
+            let (mut cr, mut ci) = (1.0f64, 0.0f64);
+            for k in 0..len / 2 {
+                let (a, b) = (i + k, i + k + len / 2);
+                let (tr, ti) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr);
+                re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+                let nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+}
+
+/// J11: Welch band power per span per channel. PSD in µV²/Hz (one-sided); band power = ∫ PSD over [low, high) by the rectangle rule; relative = band / total power 0.5–45 Hz (percent).
+fn measure_spans(eeg: &EEGData, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
+    let (channels, fs) = match eeg {
+        EEGData::Raw { channels, sample_rate, .. } => (channels, *sample_rate as f64),
+        _ => return Err("Measure needs raw channel data (EEGData::Raw); a file path or URL must be decoded by the tool that owns the format first — nothing is guessed here".to_string()),
+    };
+    if fs <= 0.0 || channels.is_empty() { return Err("Measure needs a positive sample_rate and at least one channel".to_string()); }
+    let bands: Vec<FrequencyBand> = if bands.is_empty() { FrequencyBand::standard_bands() } else { bands.to_vec() };
+    let seg_len = { let want = (segment_seconds.unwrap_or(1.0) as f64 * fs).round().max(8.0) as usize; want.next_power_of_two() / if want.is_power_of_two() { 1 } else { 2 } }.max(8);
+    let hann: Vec<f64> = (0..seg_len).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (seg_len as f64 - 1.0)).cos()).collect();
+    let wpow: f64 = hann.iter().map(|w| w * w).sum();
+    let df = fs / seg_len as f64; let mut spans = Vec::with_capacity(items.len());
+    for it in items {
+        let a = (it.start_s * fs).floor().max(0.0) as usize; let b = (it.end_s * fs).floor() as usize;
+        let mut powers: Vec<BandPower> = Vec::new(); let mut nseg_used = 0usize; let mut status = "ok".to_string();
+        for ch in channels {
+            let end = b.min(ch.data.len());
+            if end <= a || end - a < seg_len * 3 / 2 { status = "too_short".to_string(); continue; }
+            let x = &ch.data[a..end]; let hop = seg_len / 2; let mut psd = vec![0.0f64; seg_len / 2 + 1]; let mut nseg = 0usize; let mut pos = 0usize;
+            while pos + seg_len <= x.len() {
+                let mean = x[pos..pos + seg_len].iter().sum::<f64>() / seg_len as f64;
+                let mut re: Vec<f64> = (0..seg_len).map(|i| (x[pos + i] - mean) * hann[i]).collect(); let mut im = vec![0.0f64; seg_len];
+                fft_inplace(&mut re, &mut im);
+                for k in 0..=seg_len / 2 { let p = (re[k] * re[k] + im[k] * im[k]) / (fs * wpow); psd[k] += if k == 0 || k == seg_len / 2 { p } else { 2.0 * p }; }
+                nseg += 1; pos += hop;
+            }
+            if nseg == 0 { status = "too_short".to_string(); continue; }
+            for v in psd.iter_mut() { *v /= nseg as f64; }
+            nseg_used = nseg_used.max(nseg);
+            let integ = |lo: f64, hi: f64| -> f64 { (0..psd.len()).filter(|k| { let f = *k as f64 * df; f >= lo && f < hi }).map(|k| psd[k] * df).sum() };
+            let total = integ(0.5, 45.0);
+            for band in &bands {
+                let ab = integ(band.low_freq as f64, band.high_freq as f64);
+                powers.push(BandPower { band: band.clone(), channel: ch.name.clone(), absolute_power: ab as f32, relative_power: if total > 0.0 { (100.0 * ab / total) as f32 } else { 0.0 }, psd: None, time_window: Some(TimeWindow { start: it.start_s as f32, end: it.end_s as f32 }) });
+            }
+        }
+        spans.push(SpanMeasure { id: it.id.clone(), status, band_powers: powers, n_segments: nseg_used });
+    }
+    Ok(MeasureResult { sample_rate: fs as f32, spans, note: format!("Welch, Hann, 50% overlap, segment {} samples ({:.3} s); power = integral of the one-sided PSD (units² per Hz × Hz); relative = percent of 0.5–45 Hz total", seg_len, seg_len as f64 / fs) })
 }
 
 async fn extract_bands(

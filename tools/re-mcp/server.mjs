@@ -117,6 +117,13 @@ const server = createServer((req, res) => {
           `scope:${input.scope}`,
           `jurisdiction:${input.jurisdiction_basis}`,
           `approval:${input.approval_ref ?? "(none recorded — operator approval pending)"}`,
+          // R1 (EDITED 2026-11-25, uncompiled/untested): the PROFILE — per kind of target. No allowed_probes list => nothing is probe-able (the gate in re_probe_record refuses).
+          `kind:${["software", "game", "mobile_app", "phone", "car", "tv", "device", "other"].includes(input.kind) ? input.kind : "other"}`,
+          `openness:${["open", "closed", "partial"].includes(input.openness) ? input.openness : "closed"}`,
+          `owner:${input.owner ?? "(undeclared)"}`,
+          `purpose:${input.purpose ?? "(undeclared)"}`,
+          ...(Array.isArray(input.surfaces) ? input.surfaces.map((x) => `surface_declared:${x}`) : []),
+          ...(Array.isArray(input.allowed_probes) ? input.allowed_probes.map((x) => `probe_allowed:${x}`) : []),
         ];
         const result = await zseiQuery({ CreateContainer: { parent_id: SHARED_CONTEXT_ROOT_ID, container } });
         if (!result.success) { reply(res, 200, { success: false, error: result.error ?? "container creation failed" }); return; }
@@ -148,14 +155,44 @@ const server = createServer((req, res) => {
         const container = buildContainer({ parentId: input.target_container_id, containerType: "Derived", modality: "External", name: label });
         container.local_state.context.topics = [
           `surface:${input.surface}`,
-          `confidence:${input.confidence ?? "unverified"}`,
-          "status:unverified",
+          "status:unverified", // R5: no confidence field — a hypothesis is unverified until a finding says yes/no
         ];
         const result = await zseiQuery({ CreateContainer: { parent_id: input.target_container_id, container } });
         if (!result.success) { reply(res, 200, { success: false, error: result.error ?? "container creation failed" }); return; }
         reply(res, 200, { success: true, output: { hypothesis_container_id: result.result.ContainerID, surface: input.surface, claim: input.claim, status: "unverified" } });
+      } else if (tool === "re_probe_record") {
+        // R2 (EDITED 2026-11-25, uncompiled/untested): the GATE + LOG for a probe. It does NOT run the probe (the governed tool for that surface does); it refuses unless the target has a recorded approval, the surface is declared, and the probe is in the target's allowed_probes — then logs one container per probe.
+        for (const k of ["target_container_id", "surface", "probe", "outcome"]) if (!input[k]) { reply(res, 200, { success: false, error: `${k} is required` }); return; }
+        const t = await zseiQuery({ GetContainer: { container_id: input.target_container_id } }); const topics = t?.result?.Container?.local_state?.context?.topics ?? [];
+        if (!t?.success || !topics.some((x) => x.startsWith("scope:"))) { reply(res, 200, { success: false, error: "target not found (not an RETarget)" }); return; }
+        const approved = topics.find((x) => x.startsWith("approval:")) ?? ""; const why = [];
+        if (!approved || approved.includes("(none recorded")) why.push("no approval recorded for this target");
+        if (!topics.includes(`surface_declared:${input.surface}`)) why.push(`surface '${input.surface}' is not declared on the profile`);
+        if (!topics.includes(`probe_allowed:${input.probe}`)) why.push(`probe '${input.probe}' is not in the profile's allowed_probes`);
+        if (why.length) { reply(res, 200, { success: false, error: `probe REFUSED: ${why.join("; ")}` }); return; }
+        const c = buildContainer({ parentId: input.target_container_id, containerType: "Derived", modality: "External", name: `REProbe[${input.surface}/${input.probe}]: ${input.outcome}` });
+        c.local_state.context.topics = [`surface:${input.surface}`, `probe:${input.probe}`, `outcome:${input.outcome}`, ...(input.result_ref ? [`result_ref:${input.result_ref}`] : []), ...(input.hypothesis ? [`hypothesis:${input.hypothesis}`] : [])];
+        const r = await zseiQuery({ CreateContainer: { parent_id: input.target_container_id, container: c } });
+        if (!r.success) { reply(res, 200, { success: false, error: r.error ?? "probe log failed" }); return; }
+        reply(res, 200, { success: true, output: { probe_container_id: r.result.ContainerID, logged: true } });
+      } else if (tool === "re_finding_add") {
+        // R3: yes/no only, cites the deciding probes. R7: `graduate_as` marks the finding for the tool-creation path (provenance discovered_via: reverse-engineering; citations = the probe trail).
+        if (!input.target_container_id || !input.hypothesis || typeof input.verified !== "boolean" || !Array.isArray(input.probe_container_ids) || !input.probe_container_ids.length) { reply(res, 200, { success: false, error: "target_container_id, hypothesis, verified (true|false) and at least one probe_container_id are required — a finding cites its deciding probes; no confidence" }); return; }
+        const c = buildContainer({ parentId: input.target_container_id, containerType: "Derived", modality: "External", name: `REFinding[${input.verified ? "yes" : "no"}]: ${input.hypothesis}` });
+        c.local_state.context.topics = [`verified:${input.verified}`, `hypothesis:${input.hypothesis}`, ...input.probe_container_ids.map((x) => `probe_container:${x}`), ...(input.graduate_as && input.verified ? [`graduate_as:${input.graduate_as}`, "discovered_via:reverse-engineering"] : [])];
+        c.local_state.context.relationships = input.probe_container_ids.map((x) => ({ target_id: Number(x), relation_type: "ValidatedBy", discovered_via: "ToolOutput", graph_hops: null }));
+        const r = await zseiQuery({ CreateContainer: { parent_id: input.target_container_id, container: c } });
+        if (!r.success) { reply(res, 200, { success: false, error: r.error ?? "finding failed" }); return; }
+        reply(res, 200, { success: true, output: { finding_container_id: r.result.ContainerID, verified: input.verified, graduate_as: input.verified ? input.graduate_as ?? null : null } });
+      } else if (tool === "re_profile_get") {
+        // R4: the profile + counts read live from the children.
+        const t = await zseiQuery({ GetContainer: { container_id: input.target_container_id } }); const C = t?.result?.Container;
+        if (!C) { reply(res, 200, { success: false, error: "target not found" }); return; }
+        const counts = { hypotheses: 0, probes: 0, findings_yes: 0, findings_no: 0 };
+        for (const id of C.global_state.child_ids) { const n = (await zseiQuery({ GetContainer: { container_id: id } }))?.result?.Container?.local_state?.metadata?.name ?? ""; if (n.startsWith("REHypothesis")) counts.hypotheses++; else if (n.startsWith("REProbe")) counts.probes++; else if (n.startsWith("REFinding[yes]")) counts.findings_yes++; else if (n.startsWith("REFinding[no]")) counts.findings_no++; }
+        reply(res, 200, { success: true, output: { target_container_id: input.target_container_id, topics: C.local_state.context.topics, counts } });
       } else {
-        reply(res, 200, { success: false, error: `unknown re tool '${tool}' (re_target_create, re_target_list, re_hypothesis_add)` });
+        reply(res, 200, { success: false, error: `unknown re tool '${tool}' (re_target_create, re_target_list, re_hypothesis_add, re_probe_record, re_finding_add, re_profile_get)` });
       }
     } catch (e) {
       reply(res, 200, { success: false, error: e instanceof Error ? e.message : String(e) });

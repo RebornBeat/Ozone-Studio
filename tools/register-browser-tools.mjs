@@ -123,6 +123,14 @@ const FAMILIES = {
     craft_modalities: "which modalities the craft-study tool can study and the file types each accepts",
     craft_study: "guide-derived study of a local file: video, geospatial (GeoJSON/GPX), dna (FASTA), proteomics (protein FASTA), chemistry (XYZ), kinematics (DH JSON/URDF), control (transfer function JSON), network (edge list), thermal (temperature CSV/NPY), depth (metre matrix), hyperspectral (NPZ cube), radar (FMCW NPZ), sonar (NPZ), imu (CSV/NPZ), eeg (CSV/NPZ), haptic (NPZ), electromagnetic (antenna pattern CSV), tolerance (stack-up JSON); recorded to the graph",
   } },
+  re: { port: Number(process.env.OZONE_RE_PORT ?? 3260), version: "0.2.0", tools: {
+    re_target_create: "declare a reverse-engineering TARGET with its PROFILE (kind, openness, owner, purpose, declared surfaces, allowed probes) and the jurisdiction/approval basis; no allowed probes => nothing is probe-able",
+    re_target_list: "list declared RE targets",
+    re_hypothesis_add: "record an unverified hypothesis about a target surface (no confidence field)",
+    re_probe_record: "GATE + LOG one probe of a target: refused unless approval is recorded, the surface is declared and the probe is allowed; does not run the probe",
+    re_finding_add: "record a yes/no FINDING citing its deciding probe containers; optional graduate_as hands a verified finding to the tool-creation path",
+    re_profile_get: "a target's profile plus live counts of hypotheses, probes and findings",
+  } },
   graph: { port: Number(process.env.OZONE_GRAPH_PORT ?? 3289), version: "0.1.0", tools: {
     graph_link: "container-level LINEAGE: write relationships between recorded graph containers (DerivedFrom, RelatedTo, PartOf, Mentions, ValidatedBy …) with their inverses so span-out can walk between graphs in both directions", graph_query: "node-level graph query over modality graph files: select by type/property, walk edges, group, aggregate (count/mean/hist/quantile) — the complete analytic reader (no caps)", graph_index: "build/refresh the in-memory index of graph files and report counts by node type", graph_hit: "record a usage hit for a graph entity (profile, context cell, table) so the system learns which matter",
     phone_profile_export: "write the Voice Box phone table file FROM PhoneProfile graph containers (graph = source of truth, file = cache); nothing invented", judge_yes_no: "YES/NO judgment by the host's strength-N vote chain for corpus and sound work (sites: corpus_category_relevance, sound_class_assignment, corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation); no confidence",
