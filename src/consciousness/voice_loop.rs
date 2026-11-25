@@ -567,7 +567,17 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
             write_ledger(&l);
         }
     }
-    let mut speak = json!({ "action": "Speak", "text": record["content"], "voice": "avb", "speed": 1.0, "profile_params": Value::Object(choice.params.clone()), "play_locally": mode == "local" });
+    // X7 (EDITED 2026-11-25, uncompiled/untested): the HOST reads the class profile from the graph (its own authority) and hands the values to the pipeline inside `profile_params.profile_resolved` = {name, container_id, params}; the pipeline never touches the gated /graph/* routes.
+    // Only when the choice names a speaker class and a profile container `ozone-<language>-<class>` exists in the profile ledger; otherwise nothing is added and the pipeline falls back to its cache files (and says so).
+    let mut pp = choice.params.clone();
+    if let Some(class) = pp.get("speaker_class").and_then(|v| v.as_str()).map(|c| c.trim().to_lowercase()).filter(|c| !c.is_empty()) {
+        let lang = pp.get("language").and_then(|v| v.as_str()).unwrap_or("en").to_lowercase();
+        let name = format!("ozone-{lang}-{class}");
+        if let Some(&cid) = profiles.get(&name) {
+            if let Some(params) = profile_params(store, cid).await { pp.insert("profile_resolved".to_string(), json!({ "name": name, "container_id": cid, "params": params })); }
+        }
+    }
+    let mut speak = json!({ "action": "Speak", "text": record["content"], "voice": "avb", "speed": 1.0, "profile_params": Value::Object(pp), "play_locally": mode == "local" });
     if mode != "local" {
         speak["play_locally"] = json!(false);
     }

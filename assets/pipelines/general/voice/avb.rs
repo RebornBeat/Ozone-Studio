@@ -122,7 +122,10 @@ pub fn resolve_profile(name: Option<&str>, overrides: Option<&serde_json::Value>
     let class = overrides.and_then(|v| v.get("speaker_class")).and_then(|v| v.as_str()).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let lang = overrides.and_then(|v| v.get("language")).and_then(|v| v.as_str()).unwrap_or("en").to_lowercase();
     let want = match (&class, want.as_str()) { (Some(c), "ozone-default") => format!("ozone-{lang}-{c}"), _ => want };
-    let found = builtin_profiles().into_iter().chain(load_custom_profiles(data_dir).0).find(|p| p.name.to_lowercase() == want);
+    // X7 (EDITED 2026-11-25, uncompiled/untested): a profile the HOST resolved from the graph (`profile_params.profile_resolved` = {name, container_id, params}) wins over the cache files; its provenance (the container id) is noted beside the audio. Without it, the cache files are used as before.
+    let resolved = overrides.and_then(|v| v.get("profile_resolved")).and_then(|r| { let mut p = serde_json::from_value::<Profile>(r.get("params")?.clone()).ok()?; p.name = r.get("name").and_then(|n| n.as_str()).unwrap_or(&p.name).to_string(); let cid = r.get("container_id").and_then(|c| c.as_u64()); Some((p, cid)) });
+    if let Some((p, cid)) = &resolved { PROFILE_NOTES.with(|c| c.borrow_mut().push(format!("profile '{}' from the graph (container {})", p.name, cid.map(|c| c.to_string()).unwrap_or_else(|| "?".into())))); }
+    let found = if let Some((p, _)) = resolved { Some(p) } else { builtin_profiles().into_iter().chain(load_custom_profiles(data_dir).0).find(|p| p.name.to_lowercase() == want) };
     if found.is_none() {
         PROFILE_NOTES.with(|c| c.borrow_mut().push(if class.is_some() { format!("ERROR: no class profile '{want}' (run make_class_profiles.py) — the pooled default is NOT used for a class request") } else { format!("profile '{want}' not found — the default profile was used") }));
     }
