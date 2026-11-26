@@ -86,3 +86,12 @@
 - Voice ArchiveInteraction is real.
 - The 50-row default caps on GetTranscripts / GetArchived are removed.
 - The UI no longer calls the two listening no-ops.
+
+
+## 7. Progress (2026-11-26, later; EDITED)
+- **ForProject:** span-out from the project's references (done earlier).
+- **ForTask / ForQuery / Custom / ForBlueprint:** now through the host span-out (shared `span_out_ctx`), whole items, no mid-text cut. ForQuery's words are keyword seeds, searched host-side, so they are still recorded as hits.
+- **ForStep:** UNCHANGED; its keyword path is kept per the operator's ruling.
+- **Coordination layer:** now states how many older events the budget left out.
+- **Session reconstruction "drop" (recorded, not changed):** the units past W/8 belong to the prompt's chunk graphs, which `span_out_for_step` seeds at 0.9, so they remain reachable through span-out rather than lost.
+- **Pending decision:** host-native step-context assembly (ALL_REMAINING_WORK §0).

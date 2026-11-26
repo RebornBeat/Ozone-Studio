@@ -319,6 +319,8 @@ async fn traverse_from_seeds(seed_ids: &[u64], token_budget: u32) -> Vec<u64> {
     discovered
 }
 
+/// No caller since 2026-11-26 (ForQuery / ForProject span out instead); kept, not deleted.
+#[allow(dead_code)]
 async fn fetch_project_context(project_id: u64) -> Option<serde_json::Value> {
     let result = zsei_query(serde_json::json!({"GetProjectContext": {"project_id": project_id}}))
         .await
@@ -673,46 +675,68 @@ async fn build_coordination_layer(
     // Budgeted by the CALLER'S token budget (≈ 4 chars per token; floor 400 chars), not the old fixed 1,600 bytes (doctrine audit #9)
     let max_chars: usize = (token_budget as usize).saturating_mul(4).max(400); // tokens -> chars (~4 chars/token), as the comment above says
     let mut layer = String::from("[Coordination context — agent notes/decisions, newest first]\n");
+    let total = rows.len();
+    let mut included = 0usize;
     for (_, line) in rows {
         if layer.len() + line.len() + 1 > max_chars {
             break;
         }
         layer.push_str(&line);
         layer.push('\n');
+        included += 1;
+    }
+    // 2026-11-26: what the budget left out is STATED (it stopped silently before): the older events are still in the /SharedContext graph.
+    if included < total {
+        layer.push_str(&format!("[{} older coordination events not shown (budget); they remain in the SharedContext graph]\n", total - included));
     }
     Some(layer)
+}
+
+/// SPAN-OUT through the host (`POST /context/span_out`, the ONE context fan-out: best-first along captured relationships, whole items, token
+/// budget, optional project scope; keyword seeds are searched — and recorded as hits — host-side). Shared by every action except ForStep
+/// (which receives span-out text from the host's own `span_out_for_step`). Returns (text, sources, budget_filled).
+async fn span_out_ctx(seeds: &[u64], keywords: &[String], token_budget: u32, project_id: Option<u64>) -> Result<(String, Vec<ContextSource>, bool), String> {
+    if seeds.is_empty() && keywords.is_empty() { return Err("nothing to span out from (no container ids, no keywords)".into()); }
+    let resp = http_client().post(format!("{}/context/span_out", ozone_host()))
+        .header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
+        .header("x-ozone-trace", std::env::var("OZONE_TRACE_ID").unwrap_or_default())
+        .json(&serde_json::json!({"seeds": seeds, "keywords": keywords, "budget_tokens": token_budget, "include_text": true, "project_id": project_id}))
+        .send().await.map_err(|e| format!("span-out request failed: {e}"))?;
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("span-out response parse failed: {e}"))?;
+    if v.get("success").and_then(|b| b.as_bool()) != Some(true) { return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("span-out failed").to_string()); }
+    let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let sources = v.get("items").and_then(|a| a.as_array()).map(|a| a.iter().map(|it| ContextSource {
+        container_id: it.get("id").and_then(|x| x.as_u64()).unwrap_or(0),
+        container_type: it.get("container_type").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        name: it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        relevance: it.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, // span-out path score (ordinal), not a confidence
+        tokens_used: it.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        snippet: String::new(),
+        source: format!("span-out {}", it.get("via").and_then(|x| x.as_str()).unwrap_or("")),
+    }).collect()).unwrap_or_default();
+    Ok((text, sources, v.get("budget_filled").and_then(|b| b.as_bool()).unwrap_or(false)))
 }
 
 pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String> {
     match input {
         ContextAggInput::ForTask { task_id, token_budget, include_consciousness, .. } => {
-            let containers = match fetch_container(task_id).await {
-                Some(c) => vec![c],
-                None => Vec::new(),
-            };
-            let (context_text, sources, truncated) = build_context_from_containers(&containers, token_budget);
-
+            // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
+            // (The consciousness layer below — default ON for this action — is a CONSCIOUSNESS-review item: direction rule; left as is.)
+            let (context_text, sources, truncated) = match span_out_ctx(&[task_id], &[], token_budget, None).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
             let consciousness_context = if include_consciousness.unwrap_or(true) {
                 let consciousness_data = call_consciousness_query()?;
                 build_consciousness_context(&consciousness_data)
             } else { None };
-
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForQuery { query, token_budget, container_ids, project_id } => {
-            let mut all_containers: Vec<serde_json::Value> = Vec::new();
-            if let Some(ids) = container_ids {
-                all_containers.extend(resolve_containers(&ids, Some(token_budget)).await);
-            }
-            if let Some(pid) = project_id {
-                if let Some(project) = fetch_project_context(pid).await {
-                    all_containers.push(project);
-                }
-            }
-            let (mut context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-            context_text = format!("Query: {}\n\n{}", query, context_text);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
+            // The query's words are KEYWORD seeds: searched host-side (recorded as hits), scoped to `project_id` when given.
+            let keywords: Vec<String> = query.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).filter(|w| !w.is_empty()).collect();
+            let (text, sources, truncated) = match span_out_ctx(&container_ids.unwrap_or_default(), &keywords, token_budget, project_id).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
+            let context_text = format!("Query: {}\n\n{}", query, text);
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForProject { project_id, token_budget, include_files, include_urls } => {
@@ -776,18 +800,16 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
         //     Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         // }
         ContextAggInput::Custom { container_ids, token_budget, .. } => {
-            let all_containers = resolve_containers(&container_ids, Some(token_budget)).await;
-            let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
+            let (context_text, sources, truncated) = match span_out_ctx(&container_ids, &[], token_budget, None).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForBlueprint { blueprint_id, step_index, token_budget } => {
-            let containers = match fetch_container(blueprint_id).await {
-                Some(c) => vec![c],
-                None => Vec::new(),
-            };
-            let (context_text, sources, truncated) = build_context_from_containers(&containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: format!("Blueprint step {} context:\n{}", step_index, context_text), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
+            let (text, sources, truncated) = match span_out_ctx(&[blueprint_id], &[], token_budget, None).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
+            let context_text = format!("Blueprint step {} context:\n{}", step_index, text);
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
         ContextAggInput::ForStep {
