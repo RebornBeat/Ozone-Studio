@@ -1975,10 +1975,7 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
                         graph.version += 1;
                         graph.version_notes.push(VersionNote { version: graph.version, note: format!("Recomputed anomalies: method={:?} threshold={:.1}K", method, threshold_k), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
                     }
-                    ThermalOperation::UpdateEmissivity { reference_points } => {
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: format!("Emissivity updated from {} reference points", reference_points.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                    }
+                    ThermalOperation::UpdateEmissivity { reference_points } => { let _ = (&reference_points,); not_done.push("UpdateEmissivity: not done — the stored graph holds RESULTS, not the source data / model this needs; run the thermal analysis with the radiometric frame (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::CrossLinkWithVisible { image_path } => {
                         let ref_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
                         let next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;

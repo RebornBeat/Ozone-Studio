@@ -2457,16 +2457,8 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                             }
                         }
                     }
-                    BiologyOperation::ClusterCellTypes => {
-                        // In production: re-cluster cell type nodes using expression similarity
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Cell type clustering re-run".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    BiologyOperation::InferSignalingPaths => {
-                        // In production: run NicheNet / CellChat-style L-R inference
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Signaling path inference run".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
+                    BiologyOperation::ClusterCellTypes => { not_done.push("ClusterCellTypes: not done — the stored graph holds RESULTS, not the source data / model this needs; run an expression-matrix analysis with the data (the previous body only wrote a version note claiming the work)".to_string()); }
+                    BiologyOperation::InferSignalingPaths => { not_done.push("InferSignalingPaths: not done — the stored graph holds RESULTS, not the source data / model this needs; run a pathway analysis with the source data (the previous body only wrote a version note claiming the work)".to_string()); }
                     BiologyOperation::CrossLinkToGenomics { dna_graph_id } => { let _ = (&dna_graph_id,); not_done.push("CrossLinkToGenomics: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                     BiologyOperation::CrossLinkToProteomics { prot_graph_id } => { let _ = (&prot_graph_id,); not_done.push("CrossLinkToProteomics: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                     BiologyOperation::CrossLinkToChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossLinkToChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }

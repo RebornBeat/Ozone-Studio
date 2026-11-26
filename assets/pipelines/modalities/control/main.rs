@@ -3054,20 +3054,12 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
         ControlModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    ControlOperation::ReanalyzeStability => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Stability re-analyzed headless".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    ControlOperation::RetunePID { method } => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("PID retuned: {:?}", method), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    ControlOperation::ResimulateStep => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Step response re-simulated".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
+                    ControlOperation::ReanalyzeStability => { not_done.push("ReanalyzeStability: not done — the stored graph holds RESULTS, not the source data / model this needs; run AnalyzeStability with the system model (the previous body only wrote a version note claiming the work)".to_string()); }
+                    ControlOperation::RetunePID { method } => { let _ = (&method,); not_done.push("RetunePID: not done — the stored graph holds RESULTS, not the source data / model this needs; run TunePID with the plant model (the previous body only wrote a version note claiming the work)".to_string()); }
+                    ControlOperation::ResimulateStep => { not_done.push("ResimulateStep: not done — the stored graph holds RESULTS, not the source data / model this needs; run the step simulation with the system model (the previous body only wrote a version note claiming the work)".to_string()); }
                     ControlOperation::CrossLinkToKinematics { kin_graph_id } => {
                         let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                         let root_id = graph.root_node_id;
@@ -3098,7 +3090,7 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(ControlModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ControlModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

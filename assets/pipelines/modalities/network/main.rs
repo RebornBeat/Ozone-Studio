@@ -2588,17 +2588,11 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
 
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
+
             for op in operations {
                 match op {
-                    NetworkOperation::RefreshHostInventory => {
-                        // Re-classify host types and criticality from current node data
-                        let host_nodes: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, NetworkNodeType::HostNode))
-                            .map(|n| n.node_id)
-                            .collect();
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Refreshed {} host nodes", host_nodes.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
+                    NetworkOperation::RefreshHostInventory => { not_done.push("RefreshHostInventory: not done — the stored graph holds RESULTS, not the source data / model this needs; run Analyze with the capture / inventory source (the previous body only wrote a version note claiming the work)".to_string()); }
                     NetworkOperation::RecomputePaths => {
                         // Rebuild spatial/shortest-path index over current edges
                         graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Path index recomputed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
@@ -2667,11 +2661,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                         graph.version += 1;
                         graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to 3D graph {}", three_d_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });
                     }
-                    NetworkOperation::DetectSegmentation => {
-                        // Run community detection heuristic and add segment nodes
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Segmentation analysis run".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::EnrichedBySemantic });
-                        graph.version += 1;
-                    }
+                    NetworkOperation::DetectSegmentation => { not_done.push("DetectSegmentation: not done — the stored graph holds RESULTS, not the source data / model this needs; run the topology analysis (the previous body only wrote a version note claiming the work)".to_string()); }
                     NetworkOperation::ComputeResilienceMetrics => {
                         let metrics = PipelineExecutor::compute_resilience_metrics(&graph.nodes, &graph.edges);
                         // Store metrics as properties on root node
@@ -2688,28 +2678,12 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                         graph.version += 1;
                         graph.version_notes.push(VersionNote { version: graph.version, note: "Resilience metrics computed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::EnrichedBySemantic });
                     }
-                    NetworkOperation::ExportTopologyFile => {
-                        // Trigger default DOT export
-                        let mut dot = format!("digraph net_{} {{\n", graph_id);
-                        for n in graph.nodes.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                            let label = n.content.chars().take(25).collect::<String>().replace('"', "'");
-                            dot.push_str(&format!("  n{} [label=\"{}\"];\n", n.node_id, label));
-                        }
-                        for e in graph.edges.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                            dot.push_str(&format!("  n{} -> n{};\n", e.from_node, e.to_node));
-                        }
-                        dot.push_str("}\n");
-                        let export_path = format!("/tmp/net_topology_{}.dot", graph_id);
-                        let _ = std::fs::write(&export_path, dot);
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Topology exported to {}", export_path), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                }
+                    NetworkOperation::ExportTopologyFile => { not_done.push("ExportTopologyFile: not done — the stored graph holds RESULTS, not the source data / model this needs; run the network export action (real writers) (the previous body only wrote a version note claiming the work)".to_string()); }
             }
 
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(NetworkModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

@@ -2464,21 +2464,8 @@ impl PipelineExecutor {
                     let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
                     for op in operations {
                         match op {
-                            HyperspectralOperation::ComputeAllIndices => {
-                                // Compute all standard indices and add as nodes
-                                graph.version_notes.push(VersionNote {
-                                    version: graph.version + 1, note: "Computed all spectral indices".into(),
-                                    step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                                });
-                                graph.version += 1;
-                            }
-                            HyperspectralOperation::UpdateMaterialMap => {
-                                graph.version_notes.push(VersionNote {
-                                    version: graph.version + 1, note: "Material map updated".into(),
-                                    step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                                });
-                                graph.version += 1;
-                            }
+                            HyperspectralOperation::ComputeAllIndices => { not_done.push("ComputeAllIndices: not done — the stored graph holds RESULTS, not the source data / model this needs; run ComputeCubeIndex with the cube (the previous body only wrote a version note claiming the work)".to_string()); }
+                            HyperspectralOperation::UpdateMaterialMap => { not_done.push("UpdateMaterialMap: not done — the stored graph holds RESULTS, not the source data / model this needs; run the cube analysis with the cube (the previous body only wrote a version note claiming the work)".to_string()); }
                             HyperspectralOperation::CrossValidateWithChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossValidateWithChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                             HyperspectralOperation::CrossValidateWithRadar { radar_graph_id } => { let _ = (&radar_graph_id,); not_done.push("CrossValidateWithRadar: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                             HyperspectralOperation::ExportMaterialReport => {

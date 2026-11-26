@@ -2796,16 +2796,11 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
 
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
+
             for op in operations {
                 match op {
-                    IMUOperation::RerunAHRS { algorithm } => {
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: format!("Reran AHRS with {:?}", algorithm),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
+                    IMUOperation::RerunAHRS { algorithm } => { let _ = (&algorithm,); not_done.push("RerunAHRS: not done — the stored graph holds RESULTS, not the source data / model this needs; run the orientation fusion action with the raw IMU samples (the previous body only wrote a version note claiming the work)".to_string()); }
                     IMUOperation::RecomputeTrajectory => {
                         graph.version_notes.push(VersionNote {
                             version: graph.version + 1,
@@ -2814,14 +2809,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                         });
                         graph.version += 1;
                     }
-                    IMUOperation::ReclassifyMotion => {
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: "Reclassified motion windows".into(),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
+                    IMUOperation::ReclassifyMotion => { not_done.push("ReclassifyMotion: not done — the stored graph holds RESULTS, not the source data / model this needs; run the motion analysis with the raw samples (the previous body only wrote a version note claiming the work)".to_string()); }
                     IMUOperation::CrossLinkToGeo { geo_graph_id } => {
                         let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                         let root_id = graph.root_node_id;
@@ -2858,7 +2846,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
 
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(IMUModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(IMUModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

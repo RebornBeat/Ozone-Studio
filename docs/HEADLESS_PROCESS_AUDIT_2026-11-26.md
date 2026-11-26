@@ -21,6 +21,11 @@ EMPTY and FABRICATED-SELF-LOOP ops in biology, hyperspectral, proteomics, radar,
 - `bci_graph_1790732863163279061`: `ExtendedFromEEGGraph` (1);
 - `cad_graph_1790724944603334182`: `ParametricGeneratesMesh` (1).
 
+## Also fixed 2026-11-26 (EDITED): the 13 NOTE-ONLY ops
+IMU RerunAHRS / ReclassifyMotion; biology ClusterCellTypes / InferSignalingPaths; control ReanalyzeStability / RetunePID / ResimulateStep; hyperspectral ComputeAllIndices / UpdateMaterialMap; network RefreshHostInventory / DetectSegmentation / ExportTopologyFile; thermal UpdateEmissivity.
+
+The stored graphs hold RESULTS, not the source data or model these need. Checked for control: nodes carry is_stable / margins / kp-ki-kd, not plant coefficients, while the real `routh_hurwitz` / `simulate_lti` / TunePID take the system. So each op is now an honest `not_done` naming the real action to run with the source; the version note that claimed the work is gone.
+
 ## Still to review op by op (the salvage rule: read each, make real where data allows, otherwise honest)
 - **NOTE-ONLY ops:**
   - IMU: RerunAHRS, ReclassifyMotion;
