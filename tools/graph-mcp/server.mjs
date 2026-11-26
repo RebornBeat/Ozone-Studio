@@ -153,7 +153,9 @@ async function handle(tool, input) {
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
-  if (fs.statSync(abs).size > 512 * 1024 * 1024) throw new Error("file is over the 512 MB cap");
+  // 2026-11-26: the 512 MB refusal is REMOVED (operator doctrine "chunk, never refuse by size"). graph_build never reads the file itself; each
+  // extractor does. Extractors that still load a file whole are the CAPLESS OPEN rows (streaming / sharded recording per extractor), tracked in
+  // CAPLESS_HANDLING_REVIEW — a size limit here only hid them.
   const ext = path.extname(abs).toLowerCase();
   let mod = input.modality;
   if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext) && v.auto !== false).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }

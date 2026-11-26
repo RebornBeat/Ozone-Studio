@@ -35,7 +35,7 @@
 //! this module's own, not read from the container.
 
 use crate::orchestrator::StoreAccess;
-use crate::types::container::{Container, ContainerType};
+use crate::types::container::Container;
 use crate::types::zsei::{ContainerUpdate, ZSEIQuery, ZSEIQueryResult};
 use std::collections::HashMap;
 use std::sync::Arc;

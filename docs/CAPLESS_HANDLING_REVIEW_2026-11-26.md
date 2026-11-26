@@ -49,3 +49,12 @@ No caps means every item is processed, so it is not enough to delete a limit. Ea
 2. **Processing granularity is not a cap:** 60 s chunks and 500 bp windows are fine, because every sample is still used.
 3. **Output size proportional to input is fine.** When a result is large, it is **recorded in shards**, never cut.
 4. **A caller-set limit stays allowed:** e.g. `max_cells` passed explicitly. A **default** refusal is not.
+
+## Added 2026-11-26 (later)
+| removed cap / refusal | where | status |
+|---|---|---|
+| `graph_build` 512 MB file refusal | graph-mcp server.mjs | **REMOVED.** Large files now reach the extractors; those that load whole files (dna / protein / text / geo / net / chem_legacy / sigseries) are the OPEN streaming rows above |
+| chemistry `infer_bonds` "more than 5000 atoms: skipped" + O(n²) | native molparse | **FIXED:** exact cell grid, every atom |
+| chem.py 400-atom refusal | graph-mcp extractor | **FIXED:** converged onto native (chem_legacy keeps the old behaviour for comparison only) |
+| security-mcp `process_top` default 15 / clamp 100 | security-mcp | **FIXED:** a caller limit only |
+| voice GetTranscripts / GetArchived default 50 | voice pipeline | **FIXED** |
