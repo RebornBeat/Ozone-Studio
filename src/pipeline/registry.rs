@@ -46,11 +46,11 @@ lazy_static::lazy_static! {
         m.insert(16, info(16, "ZeroShotSimulation", "zero_shot_simulation", "core", false, false, "Zero-shot simulation"));
         m.insert(17, info(17, "TraversalML", "traversal_ml", "core", false, false, "ML traversal"));
         m.insert(18, info(18, "CodeAnalysis", "code_analysis", "core", false, false, "Code analysis"));
-        m.insert(19, info(19, "PackageContext", "package_context", "core", false, false, "Package context"));
+        // 19 PackageContext REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
         m.insert(20, info(20, "TextAnalysis", "text_analysis", "core", false, false, "Text analysis"));
         m.insert(21, info(21, "ContextAggregation", "context_aggregation", "core", false, false, "Context aggregation"));
-        m.insert(22, info(22, "GraphVisualization", "graph_visualization", "core", false, false, "Graph visualization"));
-        m.insert(23, info(23, "TaskRecommendation", "task_recommendation", "core", false, false, "Task recommendations"));
+        // 22 GraphVisualization REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
+        // 23 TaskRecommendation REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
         m.insert(24, info(24, "Reordering", "reordering", "core", false, false, "Reordering"));
         m.insert(25, info(25, "BrowserNavigation", "browser_navigation", "core", false, false, "Browser navigation"));
         m.insert(26, info(26, "IntegrityCheck", "integrity_check", "core", false, false, "Integrity verification"));
@@ -64,7 +64,7 @@ lazy_static::lazy_static! {
         m.insert(34, info(34, "DeviceRegister", "device_register", "core", false, false, "Device registration"));
         m.insert(35, info(35, "HomeReturn", "home_return", "core", false, false, "Return to home"));
         m.insert(36, info(36, "TaskViewer", "task_viewer", "core", false, false, "DEPRECATED - merged into TaskManager"));
-        m.insert(37, info(37, "LogViewer", "log_viewer", "core", false, false, "View system logs"));
+        // 37 LogViewer REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
         m.insert(38, info(38, "DeviceStatus", "device_status", "core", false, false, "Device status"));
 
         // Consciousness Pipelines (39-54)

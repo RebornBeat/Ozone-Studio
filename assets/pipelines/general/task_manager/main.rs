@@ -790,7 +790,6 @@ fn pipeline_name(id: u64) -> String {
         16 => "ZeroShotSimulationPipeline",
         17 => "TraversalMLPipeline",
         18 => "CodeAnalysisPipeline",
-        19 => "PackageContextPipeline",
         20 => "TextAnalysisPipeline",
         21 => "ContextAggregationPipeline",
         _ => "UnknownPipeline",

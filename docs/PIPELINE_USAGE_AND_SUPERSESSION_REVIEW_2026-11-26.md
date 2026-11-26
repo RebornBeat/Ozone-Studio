@@ -146,3 +146,15 @@ Steps 1 and 2 for each DECIDE row are the next EDIT. Done so far:
 ## 6. Side findings
 - The host `list_devices` scans only user ids 1..999 (a hidden cap). **EDIT:** iterate the real user set.
 - `task_recommendation` is called on every response delivery and its result is discarded. Wasted work and canned output.
+
+## 7. Operator decisions 2026-11-26 (second pass): removed with capture
+| id | removed | its features | where each lives now |
+|---|---|---|---|
+| 19 PackageContext | crate, registry / bootstrap / enum / theme_loader / task_manager rows, index entry | Fetch {registry, name, version} → a package record (description, keywords, dependencies, API summary, usage patterns, last updated). All CANNED (an empty "Package X"); other actions returned success with nothing | API context for linked packages: **package_link (32)**, real. Package, library, upgrade, connection and download analysis: **security-mcp**, design in `docs/SECURITY_MCP_PACKAGES_AND_LOGS_CAPTURE_2026-11-26.md` §2–3 (package_inventory, lockfile_audit, advisory_check, upgrade_diff, package_connections). Downloads: security-mcp `download_check` (EXISTS) |
+| 22 GraphVisualization | same rows | GetGraph {center_id} → one "Center" node, no edges (canned) | The native engines and the UI graph views: GraphNativeWorkspace, CallGraphView, graph_events stream, `/graph/*` and `/callgraph/*` routes |
+| 23 TaskRecommendation | same rows + the host call in `response.rs` Stage 13 | GetRecommendations {workspace, project, limit}, GetSimilarTasks {task, limit}, GetNextSteps {task}: one canned "code_review" row. The host sent action "Suggest", which the crate never had → it failed on every response (runtime: 1 recorded call, 0 successes), with the result discarded | Dynamic tab switching / injection: ThemeArea `orchestration_stage` → engines-tab attention, project live activity, `onStepActive` pipeline-UI injection, `createDynamicTab`. Proposals of what to do next: assistant proposals as review rows (`consciousness/proposals.rs`). Next steps: task / blueprint steps (`stages.rs`, `/tasks` next_step). **Recorded GAP:** "similar past tasks" has no host route; if wanted, it is `shared/similarity.rs` over task keyword sets (an EDIT, not a pipeline). `types/ui.rs::TaskRecommendation` (§21.3) is now unused. It is left in place and listed here |
+| 37 LogViewer | same rows | GetLogs → two canned 2023 lines | Ozone-Studio logs: `/callgraph/live`, `/runs`, `/system`, `/meta`, `call_spans.jsonl`, `walk_metrics.jsonl`, UI CallGraphView / ModelSwitchTimeline / the Meta pane. Security logs: security-mcp (`crash_forensics` kernel journal EXISTS; auth_events / kernel_watch / audit_log / package_events = design §4). **UI GAP:** a plain filtered log list over the callgraph routes (UI-last) |
+
+The runtime index is now 78 entries.
+
+Still awaiting a decision: 24 / 27 / 29 (rebuilt), 3 / 4 / 11 / 13 / 16 / 18 / 20 / 25 / 26 / 28 / 33 / 38 / 55, the consciousness DECIDE rows, the ROW-only ids 35 / 36 / 48 / 49, and the six crates with no id.

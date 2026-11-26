@@ -421,17 +421,10 @@ Return ONLY the rendered text. No explanation. No markdown."#
         // store (`GET /consciousness/state`: counts, last gate, awaiting items), so there is
         // nothing to push; the dispatch is removed rather than left failing silently.
 
-        // Task recommendations for next steps (Pipeline 23) — unchanged.
-        let recommend_input = serde_json::json!({
-            "action": "Suggest",
-            // Whole prompt, no 200-char cut: pipeline 23 reads it as context
-            // and no window is known here (see the walk's context-fit note above).
-            "context": state.cleaned_prompt,
-            "completed_task_id": state.task_id,
-            "topics": state.topics.clone(),
-            "keywords": state.keywords.iter().cloned().collect::<Vec<_>>()
-        });
-        let _ = self.executor.execute(23, recommend_input).await;
+        // Task recommendations (Pipeline 23) REMOVED 2026-11-26 (operator). The call sent action "Suggest", which the crate never had
+        // (GetRecommendations / GetSimilarTasks / GetNextSteps), so it failed on every response and its result was discarded; the crate
+        // returned one canned "code_review" row. Superseded by: dynamic tab attention / injection (ThemeArea: orchestration_stage events,
+        // onStepActive), assistant proposals as review rows (consciousness/proposals.rs), task steps (stages.rs). Capture: pipeline review §7.
 
         self.record_stage_timed(
             state,

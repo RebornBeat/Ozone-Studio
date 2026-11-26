@@ -158,11 +158,8 @@ fn get_pipeline_info(id: u64) -> (&'static str, &'static str) {
         16 => ("core", "zero_shot_simulation"),
         17 => ("core", "traversal_ml"),
         18 => ("core", "code_analysis"),
-        19 => ("core", "package_context"),
         20 => ("core", "text_analysis"),
         21 => ("core", "context_aggregation"),
-        22 => ("core", "graph_visualization"),
-        23 => ("core", "task_recommendation"),
         24 => ("core", "reordering"),
         25 => ("core", "browser_navigation"),
         26 => ("core", "integrity_check"),
@@ -176,7 +173,6 @@ fn get_pipeline_info(id: u64) -> (&'static str, &'static str) {
         34 => ("core", "device_register"),
         35 => ("core", "home_return"),
         36 => ("core", "task_viewer"),  // DEPRECATED - merged into task_manager
-        37 => ("core", "log_viewer"),
         38 => ("core", "device_status"),
         // Consciousness Pipelines (39-54)
         39 => ("consciousness", "consciousness_decision_gate"),

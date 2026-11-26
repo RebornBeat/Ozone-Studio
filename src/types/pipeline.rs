@@ -285,11 +285,11 @@ pub enum BuiltinPipeline {
     ZeroShotSimulation = 16,
     TraversalML = 17,
     CodeAnalysis = 18,
-    PackageContext = 19,
+    // PackageContext = 19: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
     TextAnalysis = 20,
     ContextAggregation = 21,
-    GraphVisualization = 22,
-    TaskRecommendation = 23,
+    // GraphVisualization = 22: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
+    // TaskRecommendation = 23: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
     Reordering = 24,
     BrowserNavigation = 25,
     IntegrityCheck = 26,
@@ -303,7 +303,7 @@ pub enum BuiltinPipeline {
     DeviceRegister = 34,
     HomeReturn = 35,
     TaskViewer = 36,
-    LogViewer = 37,
+    // LogViewer = 37: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
     DeviceStatus = 38,
 
     // Consciousness Pipelines (39-54) - only with feature
@@ -366,11 +366,8 @@ impl BuiltinPipeline {
             Self::ZeroShotSimulation => "ZeroShotSimulationPipeline",
             Self::TraversalML => "TraversalMLPipeline",
             Self::CodeAnalysis => "CodeAnalysisPipeline",
-            Self::PackageContext => "PackageContextPipeline",
             Self::TextAnalysis => "TextAnalysisPipeline",
             Self::ContextAggregation => "ContextAggregationPipeline",
-            Self::GraphVisualization => "GraphVisualizationPipeline",
-            Self::TaskRecommendation => "TaskRecommendationPipeline",
             Self::Reordering => "ReorderingPipeline",
             Self::BrowserNavigation => "BrowserNavigationPipeline",
             Self::IntegrityCheck => "IntegrityCheckPipeline",
@@ -384,7 +381,6 @@ impl BuiltinPipeline {
             Self::DeviceRegister => "DeviceRegisterPipeline",
             Self::HomeReturn => "HomeReturnPipeline",
             Self::TaskViewer => "TaskViewerPipeline",
-            Self::LogViewer => "LogViewerPipeline",
             Self::DeviceStatus => "DeviceStatusPipeline",
             Self::ConsciousnessDecisionGate => "ConsciousnessDecisionGatePipeline",
             Self::ExperienceCategorization => "ExperienceCategorizationPipeline",
