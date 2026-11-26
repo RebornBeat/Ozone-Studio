@@ -1819,6 +1819,11 @@ async fn create_graph(
                 if v.abs() >= thr && v != 0.0 { if let (Some(a), Some(b)) = (ch_node.get(&cm.channels[i]), ch_node.get(&cm.channels[j])) { let mut p = HashMap::new(); p.insert("value".to_string(), Value::from(v as f64)); p.insert("method".to_string(), Value::from(format!("{:?}", cm.method))); push(&mut edges, *a, *b, EEGEdgeType::CorrelatesWith, p); } }
             } }
         }
+        // F6 (EDITED 2026-11-25): BAD-CHANNEL EVIDENCE from the connectivity graph — a channel with NO CorrelatesWith edge while connectivity was computed is flagged `suspect_channel` on its node (evidence for review; nothing is re-referenced or dropped)
+        if analysis.connectivity.is_some() {
+            let linked: std::collections::HashSet<u64> = edges.iter().filter(|e| e.edge_type == EEGEdgeType::CorrelatesWith).flat_map(|e| [e.from_node, e.to_node]).collect();
+            for n in nodes.iter_mut().filter(|n| n.node_type == EEGNodeType::Channel) { if !linked.contains(&n.node_id) { n.properties.insert("suspect_channel".to_string(), Value::from("no connectivity above threshold with any other channel")); } }
+        }
     }
 
     let nodes_len = nodes.len();

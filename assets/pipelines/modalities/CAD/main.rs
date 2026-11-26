@@ -2351,9 +2351,13 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         SolidBodyInfo { body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: f64::NAN, is_closed: bd.closed, bounding_box: bb }
     }).collect();
     let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
+    // F9 (EDITED 2026-11-25): TOPOLOGY CHECKS (never a repair) — in a CLOSED solid every edge is shared by exactly two faces: edges with 1 face = open (gap), > 2 = non-manifold
+    let closed_bodies: std::collections::HashSet<u64> = b.bodies.iter().filter(|bd| bd.closed).map(|bd| bd.id).collect();
+    let bad: Vec<String> = b.edges.iter().filter(|e| e.faces.iter().any(|f| closed_bodies.contains(face_body.get(f).unwrap_or(&0))) && e.faces.len() != 2).map(|e| format!("edge #{} in {} face(s)", e.id, e.faces.len())).collect();
     let mut notes = b.notes.clone();
     notes.push(format!("engine: native STEP Part-21 reader; {} entities; length unit {} (×{} → mm)", b.entity_count, b.unit, b.unit_to_mm));
     notes.push("face center_mm = mean of boundary vertices (not the surface centroid); body bounding box = vertex bounding box (curved faces may bulge beyond it)".into());
+    notes.push(if bad.is_empty() { "topology check: every edge of the closed solids is shared by exactly two faces".to_string() } else { format!("topology check: {} edges of closed solids are open or non-manifold (evidence, not repaired): {}", bad.len(), bad.join("; ")) });
     if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
     if !b.parse_errors.is_empty() { notes.push(format!("{} instances could not be parsed (kept out of the topology, listed): {}", b.parse_errors.len(), b.parse_errors.join(" | "))); }
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
