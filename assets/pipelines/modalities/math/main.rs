@@ -338,6 +338,8 @@ pub struct MathModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum MathAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE per-line expression study for the math graph (replaces sympy in graph-mcp mathdoc.py): each line parsed (equation `lhs = rhs` or expression), simplified with the rule log, identifiers, the full tree, exact LINEAR solutions per symbol, and for each `diffs` request the symbolic derivative plus which earlier equations it is equivalent to (symbolic / numeric-evidence / different / undecided).
+    ExprStudy { lines: Vec<String>, #[serde(default)] diffs: Vec<(String, String)> },
     /// Parse mathematical expression
     ParseExpression {
         expression: String,
@@ -483,6 +485,8 @@ pub enum MathResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    /// 2026-11-25: native expression study (catch-all value kept LAST in this untagged enum)
+    Json(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1449,6 +1453,27 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
+        MathAction::ExprStudy { lines, diffs } => {
+            let mut eqs: Vec<(usize, mexpr::Expr)> = Vec::new(); let mut rows = Vec::new();
+            for (k, line) in lines.iter().enumerate() {
+                let (lhs_s, rhs_s) = match line.split_once('=') { Some((l, r)) if !r.starts_with('=') && !l.ends_with(['<', '>', '!']) => (l.trim(), Some(r.trim())), _ => (line.trim(), None) };
+                let lhs = match mexpr::parse(lhs_s) { Ok(e) => e, Err(e) => { rows.push(serde_json::json!({"line": k, "text": line, "status": "unparsed", "error": e})); continue; } };
+                let rhs = match rhs_s.map(mexpr::parse) { Some(Ok(e)) => Some(e), Some(Err(e)) => { rows.push(serde_json::json!({"line": k, "text": line, "status": "unparsed", "error": e})); continue; } None => None };
+                let whole = match &rhs { Some(r) => mexpr::Expr::Bin('-', Box::new(lhs.clone()), Box::new(r.clone())), None => lhs.clone() };
+                let mut lg = Vec::new(); let simp = mexpr::simplify(&whole, &mut lg);
+                let mut ids = Vec::new(); mexpr::identifiers(&whole, &mut ids); ids.sort(); ids.dedup();
+                let mut t = Vec::new(); mexpr::tree(&lhs, None, &mut t); if let Some(r) = &rhs { let root = t.len(); mexpr::tree(r, None, &mut t); let _ = root; }
+                let sols: Vec<serde_json::Value> = match &rhs { Some(r) => ids.iter().map(|v| match mexpr::solve_linear(&lhs, r, v) { Some(x) => serde_json::json!({"symbol": v, "solution": mexpr::to_string(&x), "method": "exact linear"}), None => serde_json::json!({"symbol": v, "solution": null, "reason": "not linear in this symbol (nonlinear solving not native yet)"}) }).collect(), None => vec![] };
+                rows.push(serde_json::json!({"line": k, "text": line, "status": "ok", "is_equation": rhs.is_some(), "lhs": mexpr::to_string(&lhs), "rhs": rhs.as_ref().map(mexpr::to_string), "simplified": mexpr::to_string(&simp), "simplify_log": lg, "symbols": ids, "tree": t.iter().map(|(i, p, l)| serde_json::json!({"i": i, "parent": p, "label": l})).collect::<Vec<_>>(), "solutions": sols}));
+                eqs.push((k, whole));
+            }
+            let dres: Vec<serde_json::Value> = diffs.iter().map(|(ex, var)| match mexpr::parse(ex) {
+                Err(e) => serde_json::json!({"expr": ex, "wrt": var, "status": "unparsed", "error": e}),
+                Ok(e) => match mexpr::diff(&e, var) { Err(er) => serde_json::json!({"expr": ex, "wrt": var, "status": "no rule", "error": er}), Ok(d) => { let mut lg = Vec::new(); let ds = mexpr::simplify(&d, &mut lg);
+                    let same: Vec<serde_json::Value> = eqs.iter().map(|(k, w)| serde_json::json!({"line": k, "equivalence_to_source": mexpr::equivalent(&e, w)})).filter(|v| v["equivalence_to_source"] != "different").collect();
+                    serde_json::json!({"expr": ex, "wrt": var, "status": "ok", "derivative": mexpr::to_string(&ds), "source_candidates": same}) } } }).collect();
+            ("ExprStudy", MathResult::Json(serde_json::json!({"lines": rows, "diffs": dres, "engine": "native mexpr (parse, rule-logged simplify, symbolic diff, exact linear solve, equivalence: symbolic or numeric evidence)"})))
+        }
         MathAction::ParseExpression {
             expression,
             format,
@@ -2300,6 +2325,56 @@ mod mexpr {
                 out
             }
         }
+    }
+
+    // ===== 2026-11-25 (EDITED, uncompiled/untested): CALCULUS + SOLVING + EQUIVALENCE, native (the sympy path in graph-mcp extractors/mathdoc.py is removed) =====
+    fn b(o: char, x: Expr, y: Expr) -> Expr { Expr::Bin(o, Box::new(x), Box::new(y)) }
+    pub fn has_var(e: &Expr, v: &str) -> bool { let mut ids = Vec::new(); identifiers(e, &mut ids); ids.iter().any(|x| x == v) }
+    pub fn subst(e: &Expr, v: &str, w: &Expr) -> Expr { match e { Expr::Var(x) if x == v => w.clone(), Expr::Neg(a) => Expr::Neg(Box::new(subst(a, v, w))), Expr::Bin(o, x, y) => b(*o, subst(x, v, w), subst(y, v, w)), Expr::Call(f, a) => Expr::Call(f.clone(), a.iter().map(|z| subst(z, v, w)).collect()), _ => e.clone() } }
+    /// Symbolic derivative d e / d v (sum, product, quotient, power and chain rules; elementary functions sin cos tan exp ln/log sqrt). Unknown functions → Err (named).
+    pub fn diff(e: &Expr, v: &str) -> Result<Expr, String> {
+        Ok(match e {
+            Expr::Num(_) => Expr::Num(0.0),
+            Expr::Var(x) => Expr::Num(if x == v { 1.0 } else { 0.0 }),
+            Expr::Neg(a) => Expr::Neg(Box::new(diff(a, v)?)),
+            Expr::Bin('+', x, y) => b('+', diff(x, v)?, diff(y, v)?),
+            Expr::Bin('-', x, y) => b('-', diff(x, v)?, diff(y, v)?),
+            Expr::Bin('*', x, y) => b('+', b('*', diff(x, v)?, (**y).clone()), b('*', (**x).clone(), diff(y, v)?)),
+            Expr::Bin('/', x, y) => b('/', b('-', b('*', diff(x, v)?, (**y).clone()), b('*', (**x).clone(), diff(y, v)?)), b('^', (**y).clone(), Expr::Num(2.0))),
+            Expr::Bin('^', x, y) if !has_var(y, v) => b('*', b('*', (**y).clone(), b('^', (**x).clone(), b('-', (**y).clone(), Expr::Num(1.0)))), diff(x, v)?),
+            Expr::Bin('^', x, y) => b('*', e.clone(), b('+', b('*', diff(y, v)?, Expr::Call("ln".into(), vec![(**x).clone()])), b('/', b('*', (**y).clone(), diff(x, v)?), (**x).clone()))),
+            Expr::Bin(o, _, _) => return Err(format!("no derivative rule for operator '{o}'")),
+            Expr::Call(f, a) if a.len() == 1 => { let u = &a[0]; let du = diff(u, v)?; let one = |n: &str| Expr::Call(n.into(), vec![u.clone()]);
+                match f.as_str() { "sin" => b('*', one("cos"), du), "cos" => Expr::Neg(Box::new(b('*', one("sin"), du))), "tan" => b('/', du, b('^', one("cos"), Expr::Num(2.0))), "exp" => b('*', one("exp"), du), "ln" | "log" => b('/', du, u.clone()), "sqrt" => b('/', du, b('*', Expr::Num(2.0), one("sqrt"))), _ => return Err(format!("no derivative rule for function '{f}'")) } }
+            Expr::Call(f, _) => return Err(format!("no derivative rule for multi-argument function '{f}'")),
+        })
+    }
+    /// Solve lhs = rhs for v EXACTLY when the equation is LINEAR in v (f = lhs − rhs = a·v + c with a free of v and not identically 0): v = −c / a. Nonlinear → None (named by the caller as not native yet).
+    pub fn solve_linear(lhs: &Expr, rhs: &Expr, v: &str) -> Option<Expr> {
+        let f = b('-', lhs.clone(), rhs.clone()); let mut lg = Vec::new();
+        let a = simplify(&diff(&f, v).ok()?, &mut lg); if has_var(&a, v) { return None; }
+        if let Expr::Num(n) = a { if n == 0.0 { return None; } }
+        let c = simplify(&subst(&f, v, &Expr::Num(0.0)), &mut lg);
+        Some(simplify(&b('/', Expr::Neg(Box::new(c)), a), &mut lg))
+    }
+    /// Are two expressions the same function? "symbolic" when simplify(a − b) is 0; else "numeric" when they agree (relative 1e-9) at 7 deterministic sample assignments
+    /// of every identifier (evidence, NOT a proof — the label says which); "different" when any sample disagrees; "undecided" when no sample could be evaluated.
+    pub fn equivalent(x: &Expr, y: &Expr) -> &'static str {
+        let mut lg = Vec::new();
+        if let Expr::Num(n) = simplify(&b('-', x.clone(), y.clone()), &mut lg) { if n == 0.0 { return "symbolic"; } }
+        let mut ids = Vec::new(); identifiers(x, &mut ids); identifiers(y, &mut ids); ids.sort(); ids.dedup();
+        let pts = [0.37, 1.13, 2.71, -0.59, 3.3, 0.83, 1.97]; let mut ok = 0;
+        for (k, p) in pts.iter().enumerate() {
+            let env = |name: &str| ids.iter().position(|i| i == name).map(|j| p + 0.11 * j as f64 + 0.01 * k as f64);
+            match (eval(x, &env), eval(y, &env)) { (Ok(a), Ok(c)) if a.is_finite() && c.is_finite() => { if (a - c).abs() > 1e-9 * a.abs().max(c.abs()).max(1.0) { return "different"; } ok += 1; } _ => {} }
+        }
+        if ok == 0 { "undecided" } else { "numeric" }
+    }
+    /// The full expression tree as (node index, parent, label) rows — every node, no depth cap.
+    pub fn tree(e: &Expr, parent: Option<usize>, out: &mut Vec<(usize, Option<usize>, String)>) {
+        let id = out.len(); let label = match e { Expr::Num(n) => num_str(*n), Expr::Var(v) => v.clone(), Expr::Neg(_) => "neg".into(), Expr::Bin(o, _, _) => o.to_string(), Expr::Call(f, _) => f.clone() };
+        out.push((id, parent, label));
+        match e { Expr::Neg(a) => tree(a, Some(id), out), Expr::Bin(_, x, y) => { tree(x, Some(id), out); tree(y, Some(id), out); } Expr::Call(_, a) => for z in a { tree(z, Some(id), out) }, _ => {} }
     }
 }
 
