@@ -373,6 +373,19 @@ fn traj() -> &'static Traj {
     T.get_or_init(|| tables_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_traj(&v)).unwrap_or_default())
 }
 /// K6 (EDITED 2026-11-25, uncompiled/untested): MEASURED function-word vowel CENTRALISATION. `<data_dir>/voice/reductions.json` = the output of fit_reductions.py (`{"reductions": {"function_word_formant_shift": s, ...}}`, s < 1 = pulled toward the schwa centre; measured as the mean distance of function-word vowel formants to the schwa centre relative to content-word tokens of the SAME vowel). Absent file / absent value = no change; `OZONE_AVB_OFF=reduce` switches it off for comparison.
+/// L5 SAME-WORD RETRIEVAL (2026-11-26): the measured p50 duration (ms) of `phone` at position `pos` of `word`, from
+/// `<OZONE_ZSEI_DATA_DIR>/voice/same_word.json` (written by install_same_word.py from graph_tokens results). Only an EXACT (word, position,
+/// phone) measurement is returned — no nearest word, no other phone; None keeps the rule duration.
+pub fn same_word_ms(word: &str, pos: usize, phone: &str) -> Option<f32> {
+    static T: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        std::fs::read_to_string(std::path::Path::new(&dir).join("voice").join("same_word.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
+    }).as_ref()?;
+    let sym = phone.trim_end_matches(|c: char| c.is_ascii_digit()).to_uppercase();
+    t.get("words")?.get(word.to_lowercase())?.get(pos.to_string())?.get(&sym)?.get("p50_ms")?.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.0)
+}
+
 pub fn function_word_shift() -> Option<f32> {
     static R: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *R.get_or_init(|| {
@@ -610,6 +623,10 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
                     next_consonant: w.phones.get(i + 1).map_or(false, |n| !is_vowel(&n.sym) && ipa::tone_level(&n.sym).is_none()),
                     word_initial: i == 0,
                 };
+                // L5: a measured same-word duration for this exact (word, position, phone) — when present, the phone's units are scaled so
+                // their total equals the measured p50 (proportions between the units kept). Applied after the rule durations below.
+                let sw_ms = if abl("sameword") { same_word_ms(&w.text, i, &p.sym) } else { None };
+                let sw_first = segs.len();
                 for mut u in us {
                     let dctx = if abl("dur") && duration::carries_duration(&u) { Some((u.ms, duration::min_fraction(&u, v), duration::prcnt(&ctx))) } else { None };
                     if dctx.is_none() && v && !abl("dur") {
@@ -630,6 +647,13 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
                     nasal_v.push(nasalised);
                     durs.push(dctx);
                     segs.push(Seg { u, accent: if v && Some(i) == primary && w.accent > 0 { w.accent } else { 0 }, phrase: pi, pause: false });
+                }
+                if let Some(target) = sw_ms {
+                    let total: f32 = segs[sw_first..].iter().map(|sg| sg.u.ms).sum();
+                    if total > 0.0 {
+                        let k = target / total;
+                        for sg in &mut segs[sw_first..] { speech_ms += sg.u.ms * (k - 1.0); sg.u.ms *= k; }
+                    }
                 }
             }
             // V2: a pause inside a long phrase — after >= 3 content words, before a function word, only while the pause share stays at/below this utterance's drawn target

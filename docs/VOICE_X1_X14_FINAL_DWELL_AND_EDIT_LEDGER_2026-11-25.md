@@ -83,3 +83,9 @@ Data already exists in the pipeline: audio `Measure` returns per-span `tilt` (sp
 - X11c (engine): `avb.rs`/Klatt source: tilt → the source's low-pass tilt filter (Klatt TL), breathiness → aspiration noise mixed into voiced frames (Klatt AH) and open-quotient. Ablation flag `OZONE_AVB_OFF=source` restores the constants.
 - X11d (gate): the same held-out WER gate + sanity ranges (published tilt/HNR ranges) + per-sex reporting; accepted only if it does not regress the pooled WER; reject is recorded like the rejected tables.
 Order: needs X7b (class profiles registered) and a Measure run over the aligned shards (operator-controlled run). Engine edit (X11b/c) to follow once the class table has the two columns, so the new fields are fitted, not invented.
+
+## Status correction (2026-11-26)
+X7 is EDITED, not "CAPTURED (needs route)".
+- `voice_loop.rs` (~585) has the HOST read the class profile from the graph (`profile_params`) and pass `profile_resolved` = {name, container_id, params}.
+- `avb.rs::resolve_profile` prefers it over the cache files and records `profiles.profile_source = "graph: profile '<name>' (container N)"`.
+- No separate route is needed: the host is the reader.
