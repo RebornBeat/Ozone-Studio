@@ -13,13 +13,19 @@ PHON = {"iy": "IY", "uw": "UW", "m": "M", "n": "N", "piy": "P IY", "tiy": "T IY"
 def lexeme_ledger(lang):
     p = os.path.join(os.environ.get("OZONE_ZSEI_DATA_DIR", "zsei_data"), "lexicon", lang, "materialized.json")
     return json.load(open(p)) if os.path.exists(p) else {}
+def _native_karaone(root):
+    """NATIVE .mat reads (2026-11-25, replaces scipy.io.loadmat): prompts (cell of strings) and the epoch index pairs, via the EEG pipeline's ReadMat."""
+    import sys as _s, numpy as _np
+    _s.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared") if "graph-mcp" in os.path.abspath(__file__) else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+    from native_mat import loadmat
+    af = loadmat(os.path.join(root, "all_features_simple.mat"))["all_features"]
+    prompts = [p if isinstance(p, str) else str(_np.ravel(p)[0]) for p in af["prompts"]]
+    ei = loadmat(os.path.join(root, "epoch_inds.mat"))
+    rows = lambda x: [_np.ravel(v) for v in x] if isinstance(x, list) else [_np.ravel(r) for r in _np.asarray(x)]
+    return prompts, rows(ei["clearing_inds"]), rows(ei["thinking_inds"]), rows(ei["speaking_inds"])
 def karaone(cfg, g):
-    import scipy.io as sio
     root = os.path.expanduser(cfg["root"]); fs = int(cfg.get("fs_hz", 1000)); ws, hs = float(cfg.get("window_s", 1.0)), float(cfg.get("hop_s", 0.5)); led = lexeme_ledger(cfg.get("lexicon_language", "en"))
-    af = sio.loadmat(os.path.join(root, "all_features_simple.mat"))["all_features"][0, 0]
-    prompts = [str(p[0]) if hasattr(p, "__len__") and len(p) else str(p) for p in af["prompts"].flatten()]
-    ei = sio.loadmat(os.path.join(root, "epoch_inds.mat"), squeeze_me=True, struct_as_record=False)
-    clr, thk, spk = list(ei["clearing_inds"]), list(ei["thinking_inds"]), list(ei["speaking_inds"])
+    prompts, clr, thk, spk = _native_karaone(root)   # native .mat reads (scipy removed 2026-11-25)
     n = len(prompts); rec = g.node("EEGRecording", cfg.get("subject", "MM05"), f"KaraOne {cfg.get('subject', 'MM05')} raw EEG", dataset="KaraOne imagined speech (Zhao & Rudzicz 2015)", channels=62, fs_hz=fs, raw_dir=root, trials=n)
     # K13 (EDITED 2026-11-25, uncompiled/untested): optional `features` = the *_karaone_windows.jsonl written by build_eeg_features.py (native eeg Measure per window). A Window whose (trial, phase, start_sample) has a measured row gets its band power as properties: `band_relative_power_json` (channel → band → %) and the scalar band means over channels (`rel_delta`…`rel_gamma`) so the graph query can group/aggregate them. A window with no row stays WITHOUT features (reported in `windows_without_features`), never zero-filled.
     meas = {}

@@ -6,7 +6,7 @@ import numpy as np
 from graph_extract import G
 def extract(path):
     if path.endswith(".mat"):
-        from scipy.io import loadmat      # MATLAB arrays (e.g. the real Indian Pines hyperspectral cube): the first non-metadata array; 3-D cubes are averaged over the last axis
+        import sys as _s; _s.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared")); from native_mat import loadmat   # native (scipy removed 2026-11-25)      # MATLAB arrays (e.g. the real Indian Pines hyperspectral cube): the first non-metadata array; 3-D cubes are averaged over the last axis
         d = loadmat(path); k = [k for k in d if not k.startswith("__")][0]; a = np.asarray(d[k], float)
     else:
         a = np.load(path) if path.endswith(".npy") else np.genfromtxt(path, delimiter=",")

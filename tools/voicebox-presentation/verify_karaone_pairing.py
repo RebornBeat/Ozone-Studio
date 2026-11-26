@@ -3,12 +3,20 @@
 (2) INDEPENDENT MARKERS — the EEGLAB `.set` file's own event list (type/latency), if present: the event TYPES in order must equal the prompts in order and the latencies must fall inside the corresponding trial's windows; (3) the cerebrix worker's own assumption (`eeg_features` and `prompts` sibling fields of one struct). Writes a Validation record (JSON; record_run.py can graph it): verified = every trial passes (1) and, when markers exist, (2).
 Without independent markers the result is "structure consistent, pairing NOT independently verified" — it never says verified on structure alone. Usage: verify_karaone_pairing.py <MM05 dir> <out.json> [--record]"""
 import json, os, subprocess, sys
-import numpy as np, scipy.io as sio
+import numpy as np
+def _native_karaone(root):
+    """NATIVE .mat reads (2026-11-25, replaces scipy.io.loadmat): prompts (cell of strings) and the epoch index pairs, via the EEG pipeline's ReadMat."""
+    import sys as _s, numpy as _np
+    _s.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared") if False else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+    from native_mat import loadmat
+    af = loadmat(os.path.join(root, "all_features_simple.mat"))["all_features"]
+    prompts = [p if isinstance(p, str) else str(_np.ravel(p)[0]) for p in af["prompts"]]
+    ei = loadmat(os.path.join(root, "epoch_inds.mat"))
+    rows = lambda x: [_np.ravel(v) for v in x] if isinstance(x, list) else [_np.ravel(r) for r in _np.asarray(x)]
+    return prompts, rows(ei["clearing_inds"]), rows(ei["thinking_inds"]), rows(ei["speaking_inds"])
 def main(a):
     root = os.path.expanduser(a[0]); out = os.path.expanduser(a[1]); rep = {"subject_dir": root, "checks": {}}
-    af = sio.loadmat(os.path.join(root, "all_features_simple.mat"))["all_features"][0, 0]
-    prompts = [str(p[0]) if hasattr(p, "__len__") and len(p) else str(p) for p in af["prompts"].flatten()]
-    ei = sio.loadmat(os.path.join(root, "epoch_inds.mat"), squeeze_me=True, struct_as_record=False); clr, thk, spk = list(ei["clearing_inds"]), list(ei["thinking_inds"]), list(ei["speaking_inds"])
+    prompts, clr, thk, spk = _native_karaone(root)   # native .mat reads (scipy removed 2026-11-25)
     n = len(prompts); rep["checks"]["counts"] = {"prompts": n, "clearing": len(clr), "thinking": len(thk), "speaking": len(spk), "ok": n == len(clr) == len(thk) and len(spk) == 2 * n}
     bad = []; durs = {"clearing": [], "stimulus": [], "thinking": [], "speaking": []}
     for i in range(n):
@@ -21,20 +29,16 @@ def main(a):
     rep["checks"]["order"] = {"violations": bad[:20], "n_violations": len(bad), "ok": not bad}; rep["checks"]["durations_s"] = {k: {"median": float(np.median(v)) if v else None, "min": float(min(v)) if v else None, "max": float(max(v)) if v else None} for k, v in durs.items()}
     # independent markers in the EEGLAB .set
     markers = None
+    # independent EEGLAB event markers, read NATIVELY (scipy + the h5py fallback removed 2026-11-25; a v7.3/HDF5 .set is refused by the native reader with that reason and recorded)
+    import sys as _s
+    _s.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")); from native_mat import loadmat
     for f in sorted(os.listdir(root)):
-        if f.endswith(".set"):
-            try:
-                s = sio.loadmat(os.path.join(root, f), squeeze_me=True, struct_as_record=False); e = s.get("EEG", None) or s; ev = getattr(e, "event", None)
-                if ev is not None and hasattr(ev, "__len__") and len(ev): markers = [(str(getattr(x, "type", "")), float(getattr(x, "latency", 0))) for x in ev]; rep["checks"]["markers_file"] = f; break
-            except Exception as ex:
-                rep["checks"].setdefault("marker_read_errors", []).append(f"{f}: {ex!r}"[:160])
-                # K15 (EDITED 2026-11-25, uncompiled/untested): MATLAB v7.3 `.set` files are HDF5 and scipy cannot read them — fall back to h5py (event type/latency are stored as object references); a failure here is REPORTED, the pairing stays "not independently verified"
-                try:
-                    import h5py
-                    with h5py.File(os.path.join(root, f), "r") as h:
-                        ev = h["EEG"]["event"]; types = ["".join(chr(int(c)) for c in h[r][()].flatten()) for r in ev["type"][()].flatten()]; lats = [float(h[r][()].flatten()[0]) for r in ev["latency"][()].flatten()]
-                    markers = list(zip(types, lats)); rep["checks"]["markers_file"] = f + " (h5py)"; break
-                except Exception as ex2: rep["checks"].setdefault("marker_read_errors", []).append(f"{f} h5py: {ex2!r}"[:160])
+        if not f.endswith(".set"): continue
+        try:
+            s_ = loadmat(os.path.join(root, f)); eeg = s_.get("EEG", s_); ev = eeg.get("event") if isinstance(eeg, dict) else None
+            ev = ev if isinstance(ev, list) else ([ev] if isinstance(ev, dict) else [])
+            if ev: markers = [(str(x.get("type", "")), float(np.ravel(x.get("latency", [0]))[0])) for x in ev]; rep["checks"]["markers_file"] = f + " (native)"; break
+        except Exception as ex: rep["checks"].setdefault("marker_read_errors", []).append(f"{f}: {ex!r}"[:300])
     if markers:
         types = [t for t, _ in markers]; rep["checks"]["markers"] = {"n": len(markers), "first_types": types[:12]}
         seq = [t.strip("/ ").lower() for t in types]; pr = [p.strip("/ ").lower() for p in prompts]
