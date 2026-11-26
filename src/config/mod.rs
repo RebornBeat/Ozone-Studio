@@ -671,6 +671,11 @@ pub struct NetworkConfig {
     /// `marketplace_accept_offers`. The name is historical — nothing syncs automatically; use the two explicit switches. Default false.
     #[serde(default)]
     pub auto_broadcast_sync: bool,
+    /// BOOTSTRAP PEERS (2026-11-26; gap recorded when the Sync pipeline 33 was removed — its ConnectBootstrap only wrote a flag file).
+    /// libp2p multiaddrs (with /p2p/<peer id>) the host DIALS after the network starts. Dialling only connects: pairing / approval of a peer
+    /// stays the operator's (`/network/approve-peer`), and marketplace offers stay notify-and-gate. Empty by default.
+    #[serde(default)]
+    pub bootstrap_peers: Vec<String>,
 }
 
 impl NetworkConfig {
@@ -698,6 +703,7 @@ impl Default for NetworkConfig {
             marketplace_publish: true,
             marketplace_accept_offers: true,
             auto_broadcast_sync: false,
+            bootstrap_peers: Vec::new(),
         }
     }
 }

@@ -1113,6 +1113,13 @@ impl OzoneRuntime {
         )
         .await?;
         network.initialize().await?;
+        // Bootstrap peers (config `network.bootstrap_peers`): dialled once at start; a failure is logged per peer and never blocks startup.
+        for addr in config.network.bootstrap_peers.clone() {
+            match network.connect_peer(&addr).await {
+                Ok(()) => tracing::info!(peer = %addr, "bootstrap peer dialled"),
+                Err(e) => tracing::warn!(peer = %addr, error = %e, "bootstrap peer dial failed (startup continues; retry with /network/connect-peer)"),
+            }
+        }
 
         // Initialize consciousness if enabled in config
         let consciousness = if config.consciousness.enabled {
