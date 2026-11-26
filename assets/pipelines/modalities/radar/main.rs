@@ -438,8 +438,13 @@ pub enum TrackQuality {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackPosition {
     pub timestamp: f64,
-    pub lat: f64,
-    pub lon: f64,
+    /// 2026-11-26: geodetic position needs the SENSOR's own position and heading, which this action does not receive — absent (None), never derived from azimuth
+    /// (the previous lat = azimuth/360, lon = azimuth/180 were fabricated numbers)
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+    /// height RELATIVE TO THE SENSOR = range · sin(elevation) (2026-11-26; the previous value was the elevation ANGLE written as metres)
     pub alt_m: f32,
     pub range_m: f32,
     pub azimuth_deg: f32,
@@ -2412,9 +2417,9 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
                     track_state: TrackState::Tentative,
                     positions: vec![TrackPosition {
                         timestamp: frame_timestamp,
-                        lat: det.azimuth_deg as f64 / 360.0,
-                        lon: det.azimuth_deg as f64 / 180.0,
-                        alt_m: det.elevation_deg,
+                        lat: None,
+                        lon: None,
+                        alt_m: det.range_m * det.elevation_deg.to_radians().sin(),
                         range_m: det.range_m,
                         azimuth_deg: det.azimuth_deg,
                     }],

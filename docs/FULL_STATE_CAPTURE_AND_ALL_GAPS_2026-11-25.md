@@ -314,3 +314,16 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
     - LRA of a 20 s tone with a 10 dB step, about 10 LU;
     - `x^2 = 2` gives ±√2 with residual ≈ 0;
     - `x^3 - x = 0` gives -1, 0, 1.
+- **F5 gate (written, 2026-11-26):** `tools/voicebox-presentation/eval_diarization_flags.py`, against RTTM truth.
+  - Per segment, the true speaker is the one with the largest overlap; system labels map to true speakers by majority overlap.
+  - It measures how often flagged segments are wrong compared with segments in general (flag precision minus the base error rate), with a file-level bootstrap 95 % interval. `flags_informative` (= `accept`) is true when the interval lies above 0. The run is recorded.
+- **FINDING (F5 and F10 cannot fire natively today):**
+  - Audio: `diarize_audio` returns ABSENT_DIARIZATION, so no native Segment has a `speaker_id`, and the F5 flag never fires. The gate reports "not applicable" with that reason rather than a pass or fail over nothing.
+  - Radar: `TrackTargets` creates tentative tracks with NO association, so `RadarTarget.track_id` is never set natively and F10 `candidate_track` never fires. Sonar is the same.
+  - **New capability items (open EDITS):**
+    - **CAP-diar:** native speaker diarization (segment embeddings from the native acoustics → clustering → speaker labels; gated by this F5 gate's truth sets).
+    - **CAP-track:** native target association for radar and sonar (prediction + gating + assignment over frames → track_id; its own gate needs tracked truth). The capture's F10 line for thermal / EM / IMU / depth ("needs a track product") now covers radar and sonar too.
+  - E1 and the F5 / F10 flags are correct but dormant until these exist.
+- **Fabrication found and removed (radar `TrackTargets`):** `lat = azimuth/360` and `lon = azimuth/180` were invented, and `alt_m` was the elevation ANGLE written as metres.
+  - `TrackPosition.lat` / `lon` are now `Option<f64>` = None: geodesy needs the sensor's own position, which the action does not receive.
+  - `alt_m` = range · sin(elevation), the height relative to the sensor, stated.

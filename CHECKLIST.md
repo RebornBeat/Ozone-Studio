@@ -7881,3 +7881,6 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - I9: identity_index.json, a derived node → hub lookup.
   - I10: a speaker hub (corpus-scoped id). Place, Material and Emitter wait for registry DATA.
 - **2026-11-26 native items:** CAD C6/C7 (.brp shell volume and centroid); chemistry fingerprint similarity and SMILES-syntax substructure search; audio EBU Tech 3342 loudness range; math polynomial roots. Detail in capture §11.
+- **2026-11-26 F5 gate written** (`eval_diarization_flags.py`).
+- **Finding:** native diarization and native radar/sonar association are absent, so the F5 and F10 flags are dormant. New items: CAP-diar, CAP-track.
+- **Radar TrackTargets:** the invented lat/lon/alt are removed (lat/lon are None; alt is the height relative to the sensor).
