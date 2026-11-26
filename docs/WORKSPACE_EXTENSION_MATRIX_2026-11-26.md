@@ -50,3 +50,9 @@
 - **Graph-mcp-only formats:** kicad_pcb, newick, npy / npz. These need the workspace → extractor fallback.
 - Each is an open EDIT, listed in the table above.
 - **eeg `.edf` / `.bdf` (EDF+ included):** now READ through a native reader (`eeg/edf.rs`): every signal at its own rate, EDF+ annotations as events, Welch band powers per sampling-rate group. `Measure` reads EDF/BDF too. The remaining EEG formats (gdf, fif, vhdr, cnt, mff, the Neuralynx and Blackrock files) still REFUSE.
+- **depth `.pcd` / `.las`:** now READ through native readers (`depth/pointcloud.rs`):
+  - PCD ascii, binary and binary_compressed (native LZF);
+  - LAS 1.0–1.4, any point format, header scale and offset, every point.
+  - Measured: bounding box, exact mean nearest-neighbour spacing (cell grid) and XY bounding-box density.
+  - `.laz` still REFUSES (the LASzip decoder is not native yet).
+  - The coordinate reference in LAS VLRs is not interpreted. The analysis keeps the default `SensorLocal` label: a known limitation, recorded here.

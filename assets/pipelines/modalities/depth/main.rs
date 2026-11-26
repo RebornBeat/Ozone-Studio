@@ -37,6 +37,7 @@ mod ozone_serve;
 
 #[path = "../../shared/capture.rs"]
 mod capture;
+mod pointcloud;   // 2026-11-26: native PCD / LAS readers
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -1672,6 +1673,23 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
         DepthModalityAction::Analyze { data, extract_surfaces, extract_objects, extract_normals, compute_topology, compute_occlusion } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
+            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — PCD and LAS are READ NATIVELY (pointcloud.rs): every point; bounding box; mean
+            // nearest-neighbour spacing over every point (cell grid, exact); XY-footprint density (points / bounding-box XY area — stated as a bounding-box density).
+            // Attribute presence comes from the file's own fields / point format. LAZ is refused by name (LASzip not native). Other sources keep the refusal below.
+            let cloud = match &data { DepthDataSource::PCDFile { file_path, .. } => Some(pointcloud::read_pcd(file_path)), DepthDataSource::LiDARFile { file_path, .. } => Some(pointcloud::read_las(file_path)), _ => None };
+            if let Some(c) = cloud {
+                let c = match c { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
+                let mut res = DepthAnalysisResult { analysis_id: executor.generate_id(), point_count: c.points.len() as u64, has_rgb: c.has_rgb, has_intensity: c.has_intensity, has_normals: c.has_normals, has_classification: c.has_classification, ..Default::default() };
+                if let Some((lo, hi, spacing)) = pointcloud::geometry(&c.points) {
+                    let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+                    res.bounding_box = BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size };
+                    res.mean_point_spacing_m = Some(spacing as f32);
+                    if size[0] * size[1] > 0.0 { res.point_density_per_m2 = Some((c.points.len() as f64 / (size[0] * size[1])) as f32); }
+                }
+                res.source_description = format!("native point-cloud read: {} points; {}", c.points.len(), c.notes.join("; "));
+                let _ = (extract_surfaces, extract_objects, extract_normals, compute_topology, compute_occlusion);
+                return Ok(DepthModalityOutput { success: true, analysis: Some(res), ..Default::default() });
+            }
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
