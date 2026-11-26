@@ -2000,7 +2000,11 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
 
         CADModalityAction::CheckInterference { graph_id, part_ids } => {
             let graph = executor.load_graph(graph_id)?;
-            // In production: run AABB overlap check then exact B-rep intersection
+            // 2026-11-26 (audit): HONEST LABELS + a corrected clearance. This is an axis-aligned BOUNDING-BOX test only (no exact B-rep
+            // intersection is run): `interfering_pairs` = pairs whose boxes OVERLAP, i.e. interference CANDIDATES. `clearance_pairs` = the
+            // Euclidean distance between the two boxes, sqrt(sum of squared per-axis gaps), a LOWER BOUND on the true part-to-part clearance.
+            // (It was the minimum per-axis gap, which is 0 whenever the boxes overlap on any one axis: a wrong number.) Parts without a
+            // bounding box are listed, not silently skipped.
             let part_nodes: Vec<&CADGraphNode> = graph.nodes.iter()
                 .filter(|n| part_ids.contains(&n.node_id) || part_ids.is_empty())
                 .filter(|n| matches!(n.node_type, CADNodeType::PartNode))
@@ -2015,14 +2019,22 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
                             interfering.push((part_nodes[i].node_id, part_nodes[j].node_id));
                         } else {
                             let min_clearance = (0..3).map(|k| {
-                                (bb_a.min_mm[k] - bb_b.max_mm[k]).max(bb_b.min_mm[k] - bb_a.max_mm[k]).max(0.0)
-                            }).fold(f64::INFINITY, f64::min);
+                                let g = (bb_a.min_mm[k] - bb_b.max_mm[k]).max(bb_b.min_mm[k] - bb_a.max_mm[k]).max(0.0);
+                                g * g
+                            }).sum::<f64>().sqrt();
                             clearance.push((part_nodes[i].node_id, part_nodes[j].node_id, min_clearance));
                         }
                     }
                 }
             }
-            Ok(CADModalityOutput { success: true, interference: Some(InterferenceResult { interfering_pairs: interfering, clearance_pairs: clearance }), ..Default::default() })
+            let no_bbox: Vec<u64> = part_nodes.iter().filter(|n| n.bounding_box.is_none()).map(|n| n.node_id).collect();
+            Ok(CADModalityOutput { success: true, interference: Some(InterferenceResult { interfering_pairs: interfering, clearance_pairs: clearance }),
+                query_result: Some(serde_json::json!({
+                    "method": "axis-aligned bounding boxes only (no exact B-rep intersection)",
+                    "interfering_pairs_mean": "bounding boxes overlap: interference CANDIDATES, not confirmed contact",
+                    "clearance_pairs_mean": "Euclidean distance between the boxes (mm): a lower bound on the true clearance",
+                    "parts_without_bounding_box": no_bbox,
+                })), ..Default::default() })
         }
 
         CADModalityAction::AnalyzeToleranceChain { graph_id, dimension_ids } => {
