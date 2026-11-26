@@ -2296,22 +2296,10 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                     }
 
                     EMOperation::UpdateCoverage { transmitter_id } => {
-                        // Re-compute coverage for a specific transmitter node
-                        // In production: find transmitter node, extract parameters, re-run ComputeCoverage
-                        if let Some(tx_node) = graph.nodes.iter().find(|n| n.node_id == transmitter_id) {
-                            // The actual re-computation would extract TransmitterSpec from node properties
-                            // and call the ComputeCoverage sub-routine, then update the CoverageMapNode
-                            graph.version += 1;
-                            graph.version_notes.push(VersionNote {
-                                version: graph.version,
-                                note: format!("Coverage updated for transmitter node {}", transmitter_id),
-                                step_index: None,
-                                timestamp: now.clone(),
-                                change_type: ChangeType::Updated,
-                            });
-                        }
+                        // 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage").
+                        // The stored node does not carry the TransmitterSpec ComputeCoverage needs: honest report.
+                        not_done.push(format!("UpdateCoverage({transmitter_id}): not done — the stored transmitter node lacks the TransmitterSpec; run ComputeCoverage with the spec (the previous body only wrote a version note)"));
                     }
-
                     EMOperation::CrossLinkToGeo { geo_graph_id } => { let _ = (&geo_graph_id,); not_done.push("CrossLinkToGeo: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }

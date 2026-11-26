@@ -3063,8 +3063,8 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
                     ControlOperation::CrossLinkToKinematics { kin_graph_id } => { let _ = (&kin_graph_id,); not_done.push("CrossLinkToKinematics: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                     ControlOperation::CrossLinkToIMU { imu_graph_id } => { let _ = (&imu_graph_id,); not_done.push("CrossLinkToIMU: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                     ControlOperation::ExportToMatlab => {
-                        // Not implemented: refuse instead of silently succeeding.
-                        return Ok(ControlModalityOutput { success: false, error: Some("ExportToMatlab is not implemented".into()), ..Default::default() });
+                        // 2026-11-26: reported in not_done instead of an early return that discarded the other operations' changes.
+                        not_done.push("ExportToMatlab: not implemented (no .mat writer)".to_string());
                     }
                 }
             }
