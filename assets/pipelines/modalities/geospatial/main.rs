@@ -947,6 +947,87 @@ pub struct GraphStateTransition { pub from: GraphStateType, pub to: GraphStateTy
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Haversine distance in meters between two WGS84 points
+/// Node position for indexing / matching: its point, else its bounding-box centre.
+fn node_pos(n: &GeoGraphNode) -> Option<GeoPoint> {
+    n.point.clone().or_else(|| n.bounding_box.as_ref().map(|b| GeoPoint { lon: (b.min_lon + b.max_lon) / 2.0, lat: (b.min_lat + b.max_lat) / 2.0, alt_m: None, crs: None }))
+}
+
+/// Feature-level change between two graphs (TemporalChange). Identity = (node type, name) when named, else exact coordinates.
+fn temporal_change(before: &[GeoGraphNode], after: &[GeoGraphNode], kind: &GeoChangeType) -> serde_json::Value {
+    let want = match kind {
+        GeoChangeType::Unknown => None,
+        GeoChangeType::LandUseChange => Some("landuse".to_string()),
+        GeoChangeType::BuildingChange => Some("building".to_string()),
+        GeoChangeType::VegetationChange => Some("vegetation".to_string()),
+        GeoChangeType::WaterBodyChange => Some("water".to_string()),
+        GeoChangeType::RoadChange => Some("road".to_string()),
+        GeoChangeType::InfrastructureChange => Some("infrastructure".to_string()),
+        GeoChangeType::Custom(s) => Some(s.to_lowercase()),
+    };
+    let keep = |n: &GeoGraphNode| match &want {
+        None => true,
+        Some(w) => [&n.region_type, &n.poi_type, &n.route_type].iter().any(|t| t.as_deref().map_or(false, |t| t.to_lowercase().contains(w.as_str()))),
+    };
+    let key = |n: &GeoGraphNode| -> Option<String> {
+        let ty = format!("{:?}", n.node_type);
+        if let Some(name) = n.name.as_deref().filter(|x| !x.trim().is_empty()) { return Some(format!("{ty}|name|{}", name.trim())); }
+        n.point.as_ref().map(|p| format!("{ty}|pt|{:.9}|{:.9}", p.lon, p.lat))
+    };
+    let index = |v: &[GeoGraphNode]| {
+        let mut m: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut nokey = Vec::new();
+        for (i, n) in v.iter().enumerate() { if !keep(n) { continue; } match key(n) { Some(k) => m.entry(k).or_default().push(i), None => nokey.push(n.node_id) } }
+        (m, nokey)
+    };
+    let (bm, b_nokey) = index(before);
+    let (am, a_nokey) = index(after);
+    let (mut added, mut removed, mut changed, mut ambiguous) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (k, bi) in &bm {
+        match am.get(k) {
+            None => for &i in bi { removed.push(serde_json::json!({"node_id": before[i].node_id, "name": before[i].name, "type": format!("{:?}", before[i].node_type)})); },
+            Some(ai) if ai.len() == 1 && bi.len() == 1 => {
+                let (b, a) = (&before[bi[0]], &after[ai[0]]);
+                let moved = match (node_pos(b), node_pos(a)) { (Some(p), Some(q)) => Some(haversine_distance_m(&p, &q)), _ => None };
+                let d = |x: Option<f64>, y: Option<f64>| match (x, y) { (Some(x), Some(y)) => Some(y - x), _ => None };
+                let (da, dl, de) = (d(b.area_km2, a.area_km2), d(b.length_m, a.length_m), d(b.elevation_m, a.elevation_m));
+                if moved.map_or(false, |m| m > 0.0) || [da, dl, de].iter().any(|v| v.map_or(false, |v| v != 0.0)) {
+                    changed.push(serde_json::json!({"before_node": b.node_id, "after_node": a.node_id, "name": a.name, "moved_m": moved, "area_km2_delta": da, "length_m_delta": dl, "elevation_m_delta": de}));
+                }
+            }
+            Some(ai) => ambiguous.push(serde_json::json!({"identity": k, "before_nodes": bi.len(), "after_nodes": ai.len()})),
+        }
+    }
+    for (k, ai) in &am { if !bm.contains_key(k) { for &i in ai { added.push(serde_json::json!({"node_id": after[i].node_id, "name": after[i].name, "type": format!("{:?}", after[i].node_type)})); } } }
+    serde_json::json!({
+        "filter": want, "added": added, "removed": removed, "changed": changed,
+        "ambiguous_identity": ambiguous,
+        "unmatched_no_identity": {"before": b_nokey, "after": a_nokey},
+        "basis": "identity = (node type, name) when named, else exact coordinates; movement = haversine metres between points (or bounding-box centres); no nearest-neighbour guessing"
+    })
+}
+
+/// Uniform grid index over node positions; cell size derived from the data (extent / ceil(sqrt(n)) per axis).
+fn grid_index(nodes: &[GeoGraphNode]) -> serde_json::Value {
+    let pts: Vec<(u64, GeoPoint)> = nodes.iter().filter_map(|n| node_pos(n).map(|p| (n.node_id, p))).collect();
+    let unplaced: Vec<u64> = nodes.iter().filter(|n| node_pos(n).is_none()).map(|n| n.node_id).collect();
+    if pts.is_empty() { return serde_json::json!({"cells": {}, "indexed": 0, "unplaced": unplaced, "basis": "no node has a point or bounding box"}); }
+    let (mut lo0, mut la0, mut lo1, mut la1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (_, p) in &pts { lo0 = lo0.min(p.lon); la0 = la0.min(p.lat); lo1 = lo1.max(p.lon); la1 = la1.max(p.lat); }
+    let side = (pts.len() as f64).sqrt().ceil().max(1.0);
+    let (cw, ch) = (((lo1 - lo0) / side).max(f64::MIN_POSITIVE), ((la1 - la0) / side).max(f64::MIN_POSITIVE));
+    let mut cells: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
+    for (id, p) in &pts {
+        let cx = (((p.lon - lo0) / cw).floor() as i64).min(side as i64 - 1);
+        let cy = (((p.lat - la0) / ch).floor() as i64).min(side as i64 - 1);
+        cells.entry(format!("{cx},{cy}")).or_default().push(*id);
+    }
+    serde_json::json!({
+        "index_type": "Grid", "extent": {"min_lon": lo0, "min_lat": la0, "max_lon": lo1, "max_lat": la1},
+        "cells_per_axis": side as u64, "cell_deg": {"lon": cw, "lat": ch}, "indexed": pts.len(), "unplaced": unplaced, "cells": cells,
+        "basis": "cell = floor((coord - min) / cell size); cell size = extent / ceil(sqrt(n)) per axis (derived from the data)"
+    })
+}
+
 pub fn haversine_distance_m(a: &GeoPoint, b: &GeoPoint) -> f64 {
     const R: f64 = 6_371_000.0; // Earth radius in meters
     let dlat = (b.lat - a.lat).to_radians();
@@ -2237,17 +2318,25 @@ Return ONLY valid JSON:
         }
 
         GeoModalityAction::TemporalChange { before_graph_id, after_graph_id, change_type } => {
+            // 2026-11-26 (fake-success audit): this computed a node-COUNT difference, discarded it and returned success with nothing.
+            // Now a real feature-level diff: features are matched by a STABLE identity — (node type, name) when named, otherwise identical
+            // coordinates — never by "nearest" guessing. Matched pairs report geodesic movement and area / length / elevation deltas;
+            // unmatched features are reported as added / removed; features with no stable identity are listed as unmatched (not guessed).
+            // `change_type` other than Unknown keeps only features whose region / poi / route type names that kind (stated rule).
             let before = executor.load_graph(before_graph_id)?;
             let after = executor.load_graph(after_graph_id)?;
-            // Compare region count as a simple proxy for change detection
-            let change_count = (after.nodes.len() as i64 - before.nodes.len() as i64).abs();
-            Ok(GeoModalityOutput { success: true, ..Default::default() })
+            Ok(GeoModalityOutput { success: true, query_result: Some(temporal_change(&before.nodes, &after.nodes, &change_type)), ..Default::default() })
         }
 
         GeoModalityAction::BuildSpatialIndex { graph_id, index_type } => {
+            // 2026-11-26 (fake-success audit): returned success with no index. Now a real uniform GRID index over every node's point (or its
+            // bounding-box centre): the cell size is DERIVED from the data (extent / ceil(sqrt(n)) per axis, so about one feature per cell on
+            // average) — no invented constant. RTree / Quadtree / Hilbert / KDTree are not built natively: refused by name.
             let graph = executor.load_graph(graph_id)?;
-            // In production: build R-tree or quadtree over node bounding boxes/points
-            Ok(GeoModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+            match index_type {
+                GeoIndexType::Grid => Ok(GeoModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(grid_index(&graph.nodes)), ..Default::default() }),
+                other => Ok(GeoModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("{other:?} index is not built natively; Grid is (index_type: \"Grid\")")), ..Default::default() }),
+            }
         }
 
         GeoModalityAction::QueryGraph { graph_id, query } => {

@@ -89,6 +89,9 @@ pub enum DepthModalityAction {
         min_cluster_size: u32,
         max_cluster_size: Option<u32>,
         distance_threshold_m: f32,
+        /// 2026-11-26: the point cloud (PCD / LAS) to segment — the depth graph stores cluster CENTROIDS, not raw points.
+        #[serde(default)]
+        source_path: Option<String>,
     },
     /// Register two point clouds (ICP / global registration)
     Register {
@@ -108,6 +111,9 @@ pub enum DepthModalityAction {
         graph_id: u64,
         grid_resolution_m: f32,
         field_type: OccupancyFieldType,
+        /// 2026-11-26: the point cloud (PCD / LAS) to voxelize (the graph stores centroids only).
+        #[serde(default)]
+        source_path: Option<String>,
     },
     /// Extract planar surfaces (floor, walls, ceiling)
     ExtractPlanes {
@@ -1788,10 +1794,38 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
-        DepthModalityAction::Segment { graph_id, method, min_cluster_size, max_cluster_size, distance_threshold_m } => {
-            let graph = executor.load_graph(graph_id)?;
-            // In production: load point cloud from ZSEI, run selected segmentation algorithm
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), clusters: Some(vec![]), ..Default::default() })
+        DepthModalityAction::Segment { graph_id, method, min_cluster_size, max_cluster_size, distance_threshold_m, source_path } => {
+            // 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real
+            // Euclidean cluster extraction over the RAW points of `source_path` (native PCD / LAS reader): two points are connected when their
+            // distance is <= distance_threshold_m (caller's), clusters = connected components (exact, grid neighbour search, every point used).
+            // Clusters outside [min_cluster_size, max_cluster_size] are REPORTED (counts + ids), never silently dropped. Other methods refused.
+            let _ = graph_id;
+            if !matches!(method, SegmentationMethod::EuclideanClustering) {
+                return Ok(DepthModalityOutput { success: false, error: Some(format!("segmentation method {method:?} is not native; EuclideanClustering is")), ..Default::default() });
+            }
+            let Some(path) = source_path else {
+                return Ok(DepthModalityOutput { success: false, error: Some("the depth graph stores cluster centroids, not raw points: pass source_path (a .pcd or .las file)".into()), ..Default::default() });
+            };
+            let cloud = if path.to_lowercase().ends_with(".las") { pointcloud::read_las(&path) } else { pointcloud::read_pcd(&path) };
+            let cloud = match cloud { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
+            if !(distance_threshold_m > 0.0) { return Ok(DepthModalityOutput { success: false, error: Some("distance_threshold_m must be > 0".into()), ..Default::default() }); }
+            let comps = euclidean_clusters(&cloud.points, distance_threshold_m as f64);
+            let (mut kept, mut small, mut large) = (Vec::new(), 0usize, 0usize);
+            for (i, idx) in comps.iter().enumerate() {
+                let n = idx.len() as u32;
+                if n < min_cluster_size { small += 1; continue; }
+                if max_cluster_size.map_or(false, |m| n > m) { large += 1; continue; }
+                let (mut lo, mut hi, mut sum) = ([f64::MAX; 3], [f64::MIN; 3], [0.0f64; 3]);
+                for &k in idx { let p = cloud.points[k]; for a in 0..3 { lo[a] = lo[a].min(p[a]); hi[a] = hi[a].max(p[a]); sum[a] += p[a]; } }
+                let c = [sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64];
+                kept.push(PointCluster { cluster_id: i as u64, point_count: n, centroid: c,
+                    bounding_box: BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] },
+                    label_confidence_note: "no label: clustering is geometric only".into(), ..Default::default() });
+            }
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), clusters: Some(kept), query_result: Some(serde_json::json!({
+                "points": cloud.points.len(), "components": comps.len(), "below_min_size": small, "above_max_size": large,
+                "basis": format!("connected components with edges at distance <= {distance_threshold_m} m (exact; cell-grid neighbour search); reader notes: {}", cloud.notes.join("; "))
+            })), ..Default::default() })
         }
 
         DepthModalityAction::Register { source_graph_id, target_graph_id, method, initial_transform } => {
@@ -1827,10 +1861,28 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
-        DepthModalityAction::ComputeOccupancy { graph_id, grid_resolution_m, field_type } => {
-            let graph = executor.load_graph(graph_id)?;
-            // In production: voxelize point cloud into occupancy/TSDF/ESDF grid
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+        DepthModalityAction::ComputeOccupancy { graph_id, grid_resolution_m, field_type, source_path } => {
+            // 2026-11-26 (fake-success audit): returned success with no grid. Now: Binary = the OCCUPIED voxels of the raw points at the caller's
+            // resolution (sparse: voxel index -> point count). FREE space cannot be derived from points alone (it needs the sensor pose for ray
+            // casting), so every non-occupied voxel is UNKNOWN, stated. Probabilistic / TSDF / ESDF need sensor poses + a sensor model: refused.
+            if !matches!(field_type, OccupancyFieldType::Binary) {
+                return Ok(DepthModalityOutput { success: false, error: Some(format!("{field_type:?} needs sensor poses and a sensor model (ray casting); only Binary occupied-voxel occupancy is native")), ..Default::default() });
+            }
+            let Some(path) = source_path else {
+                return Ok(DepthModalityOutput { success: false, error: Some("the depth graph stores cluster centroids, not raw points: pass source_path (a .pcd or .las file)".into()), ..Default::default() });
+            };
+            if !(grid_resolution_m > 0.0) { return Ok(DepthModalityOutput { success: false, error: Some("grid_resolution_m must be > 0".into()), ..Default::default() }); }
+            let cloud = if path.to_lowercase().ends_with(".las") { pointcloud::read_las(&path) } else { pointcloud::read_pcd(&path) };
+            let cloud = match cloud { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
+            let r = grid_resolution_m as f64;
+            let mut vox: std::collections::BTreeMap<(i64, i64, i64), u64> = std::collections::BTreeMap::new();
+            for p in &cloud.points { *vox.entry(((p[0] / r).floor() as i64, (p[1] / r).floor() as i64, (p[2] / r).floor() as i64)).or_insert(0) += 1; }
+            let occupied: Vec<serde_json::Value> = vox.iter().map(|((x, y, z), n)| serde_json::json!([x, y, z, n])).collect();
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(serde_json::json!({
+                "field": "Binary (occupied voxels only)", "resolution_m": grid_resolution_m, "points": cloud.points.len(), "occupied_voxels": occupied.len(),
+                "voxels": occupied, "voxel_format": "[ix, iy, iz, point_count]; voxel = floor(coord / resolution)",
+                "unknown": "every other voxel: free space needs the sensor pose (ray casting), which a point file does not carry"
+            })), ..Default::default() })
         }
 
         DepthModalityAction::ExtractPlanes { graph_id, min_inlier_count, max_distance_m, max_planes } => {
@@ -2066,6 +2118,37 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
 // ─────────────────────────────────────────────────────────────────────────────
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Connected components of points under a distance threshold (exact): a uniform grid with cell = d, each point compared with the points of
+/// its 27 neighbouring cells; breadth-first over the resulting graph. Every point lands in exactly one component.
+fn euclidean_clusters(pts: &[[f64; 3]], d: f64) -> Vec<Vec<usize>> {
+    let cell = |p: &[f64; 3]| ((p[0] / d).floor() as i64, (p[1] / d).floor() as i64, (p[2] / d).floor() as i64);
+    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for (i, p) in pts.iter().enumerate() { grid.entry(cell(p)).or_default().push(i); }
+    let d2 = d * d;
+    let mut seen = vec![false; pts.len()];
+    let mut out = Vec::new();
+    for s in 0..pts.len() {
+        if seen[s] { continue; }
+        seen[s] = true;
+        let mut comp = vec![s];
+        let mut q = std::collections::VecDeque::from([s]);
+        while let Some(i) = q.pop_front() {
+            let (cx, cy, cz) = cell(&pts[i]);
+            for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+                if let Some(v) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                    for &j in v {
+                        if seen[j] { continue; }
+                        let (a, b) = (pts[i], pts[j]);
+                        if (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) <= d2 { seen[j] = true; comp.push(j); q.push_back(j); }
+                    }
+                }
+            } } }
+        }
+        out.push(comp);
+    }
+    out
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
