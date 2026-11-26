@@ -281,7 +281,7 @@ pub enum BuiltinPipeline {
     MethodologyCreate = 12,
     BlueprintSearch = 13,
     BlueprintCreate = 14,
-    PipelineCreation = 15,
+    // 15 PipelineCreation removed 2026-11-26 (deprecated stub; capability creation = tool_creation + methodology_create)
     ZeroShotSimulation = 16,
     TraversalML = 17,
     CodeAnalysis = 18,
@@ -363,7 +363,6 @@ impl BuiltinPipeline {
             Self::MethodologyCreate => "MethodologyCreatePipeline",
             Self::BlueprintSearch => "BlueprintSearchPipeline",
             Self::BlueprintCreate => "BlueprintCreatePipeline",
-            Self::PipelineCreation => "PipelineCreationPipeline",
             Self::ZeroShotSimulation => "ZeroShotSimulationPipeline",
             Self::TraversalML => "TraversalMLPipeline",
             Self::CodeAnalysis => "CodeAnalysisPipeline",

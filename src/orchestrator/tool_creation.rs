@@ -14,7 +14,7 @@
 //!   * REGISTRATION: one row in the MCP registry with transport `stdio` and `auto_start = false`. The host NEVER spawns a stdio tool:
 //!     `McpRegistry::invoke` answers a stdio call with "delegated to the owning agent session" and `mcp_supervisor` only starts the fixed table
 //!     of known tool servers by port. So NOTHING the model wrote is executed by the host — not at creation, not at call time, not at boot.
-//!   * It is NOT a custom pipeline: pipeline 15 (`PipelineCreation`) is a stub (Create returns an id and writes nothing), and a real custom
+//!   * It is NOT a custom pipeline: pipeline 15 (`PipelineCreation`) was a stub (Create returned an id and wrote nothing) and was REMOVED 2026-11-26, and a real custom
 //!     pipeline (`register_custom` + a file under `custom_path`) is run by `executor::invoke_pipeline` as an UNSANDBOXED child process with
 //!     the host's privileges and `OZONE_INTERNAL_TOKEN` in its environment — creating one from model text would be arbitrary code execution
 //!     at host privilege, so this module does not do that. (A blueprint step also cannot call a custom pipeline: non-provider steps are

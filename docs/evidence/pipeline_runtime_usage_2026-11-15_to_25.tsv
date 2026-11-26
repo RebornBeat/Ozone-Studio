@@ -1,0 +1,15 @@
+pipeline_id	calls	success	last_seen	span_kinds
+9	186846	4842	2026-11-25	{'executor-call': 186568, 'executor-root': 278}
+10	64	64	2026-11-25	{'executor-root': 64}
+12	136	77	2026-11-24	{'external-pipeline': 57, 'executor-call': 79}
+17	843	843	2026-11-25	{'executor-call': 843}
+21	21	21	2026-11-23	{'executor-call': 21}
+23	1	0	2026-11-15	{'executor-call': 1}
+39	172	172	2026-11-25	{'executor-root': 88, 'executor-call': 84}
+46	27	27	2026-11-25	{'executor-call': 2, 'executor-root': 25}
+47	2	2	2026-11-17	{'executor-call': 2}
+100	415	413	2026-11-25	{'executor-call': 415}
+103	4	4	2026-11-24	{'executor-root': 4}
+120	4	2	2026-11-23	{'executor-call': 4}
+901	8	0	2026-11-17	{'executor-call': 8}
+902	1	0	2026-11-15	{'executor-call': 1}

@@ -469,3 +469,37 @@ Unchanged from §6–§8, plus:
   - `.cif` (text vs mmCIF content sniff);
   - whether proprietary CAD stays `awaiting_extractor` or is marked "not readable".
 - **The capped build** (`tools/build_guarded.sh`) waits for the operator; nothing has been compiled since 6545cec.
+
+### 12.5 Commit ledger 2026-11-26 (every commit of the day, so no work is uncaptured)
+- `d890893` CC: operator decisions (.pdb→proteomics, proprietary CAD→awaiting extractor); capless handling — EDF streaming reader + chunked whole-recording powers (EDF + EEGLAB), ICP exact grid NN; CAPLESS_HANDLING_REVIEW; call-site review §A 33-56; no 
+- `3fff095` CC: FULL STATE capture §12 (end of 2026-11-26): model changes, all done, complete open list in priority order, runs/data/decisions; CHECKLIST; no build, no test
+- `ce09753` CC: converge kin extractor onto native URDF (ported visual/collision/inertial flags + robot name into urdf.rs/Link first); no build, no test
+- `ad97546` CC: extractor convergence port list (measurement native, graph building in graph tool; port-first rule); extractor fixed values removed (net 20k cap, grn top-5 hub + 500 motifs, sigseries invented 250 Hz, chem <=8 rings + invented 0.8 Å radius); m
+- `5c29eb9` CC: linking != extraction (operator) — acceptance==readability reverted (not the operator's rule): linkable() + one route() table (Host / GraphTool / NoExtractorYet); graph_on_link calls graph-mcp graph_build for graph-tool formats; awaiting_extr
+- `555fb26` CC: graph-tool fallback step 1 (graph_extractor_for_extension + rejection names the graph_build route); Simulink + host-hook decisions recorded; no build, no test
+- `016b711` CC: hyperspectral .hdr accepted + AnalyzeEnvi path-only native read (host file_reader + file_link); ReadEnviCube 64M refusal removed; pattern for real.rs handlers decided + recorded; no build, no test
+- `1e5daf1` CC: rewrite sense-of-direction study from web research with sources; operator's words verbatim; correction of my earlier ears/inner-ear framing; still deferred; no build, no test
+- `805aebd` CC: matrix next-in-line list + CHECKLIST; no build, no test
+- `3754f2a` CC: native point-cloud readers (depth/pointcloud.rs: PCD ascii/binary/binary_compressed+LZF, LAS 1.0-1.4; exact NN spacing via cell grid); depth Analyze reads .pcd/.las; matrix; no build, no test
+- `f985e70` CC: native EDF/EDF+/BDF reader (eeg/edf.rs: all records, physical scaling, TAL annotations, per-rate groups); EEG Analyze + Measure read .edf/.bdf; matrix updated; no build, no test
+- `901dce1` CC: capture deferred study — sense of direction / sense of being (Bearings meta component, consent-gated); master §14.2 + CHECKLIST; no build, no test
+- `255cd49` CC: extension consistency — .brp/.ent/.occ/bvh/c3d/osim in ModalityType lists; file_link dispatches Proteomics (mmcif/ent) + Geospatial (geojson/gpx/kml) to the native Analyze readers (same as host graph_on_link); .brp in file_link CAD map, cad-m
+- `28a0da8` CC: shared native XML reader (shared/xml.rs, text + namespaces) used by URDF; geospatial Analyze reads GPX + KML natively (→ GeoJSON → geodesy mapping); matrix + CHECKLIST; no build, no test
+- `3b4de7b` CC: workspace link — eeg Analyze reads EEGLAB .set natively (channels, events, whole-recording band powers); geospatial Analyze reads GeoJSON natively (locations/routes/regions with geodesic measures); matrix updated; no build, no test
+- `267631b` CC: salvage ledger (51 verdicts) + workspace extension matrix; kinematics native URDF reader (urdf.rs) replaces empty success, other kinematic formats refuse honestly; proteomics Analyze reads PDB/mmCIF/AlphaFold/FASTA natively; .brp/.ent accepted 
+- `5d7c4d6` CC: salvage part 3 — 14 analysis arms keep their real input-description match in the honest error (fabricated rest dropped, verdicts in ledger); CAD plain .brp routed to the native BRep reader (shared brep_into); no build, no test
+- `b63787e` CC: salvage part 2 — 5 never-wired real.rs native handlers WIRED (IMU FuseOrientation, haptic ComputeContactFrame, hyperspectral ReadEnviCube/ComputeCubeIndex, radar RangeDopplerCfar, thermal ComputeGridRegions) + their caps removed; protein_stru
+- `a215909` CC: salvage pass part 1 — network export revived (+GraphML/GEXF/GeoJSON, real errors), BCI real LOO diagonal-LDA calibration, depth real ICP + Register revived, control JSON export revived, proteomics structure.rs WIRED (was never declared) + Ali
+- `7070912` CC: record revert of the 51-block deletion + salvage-pass method; no build, no test
+- `0c29a8b` Revert "CC: delete 51 unreachable canned/fabricated bodies behind honest early returns (18 crates, -1261 lines; lexer-guarded, brace balance verified) + EEG rand_float; no build, no test"
+- `a175220` CC: delete 51 unreachable canned/fabricated bodies behind honest early returns (18 crates, -1261 lines; lexer-guarded, brace balance verified) + EEG rand_float; no build, no test
+- `cb5011d` CC: constants-as-judgements sweep — BCI cognitive state = published raw indices only (invented composites/thresholds removed), haptic KNN measured |ΔRa| not 0.8/0.7, image analysis confidence removed, network 0.7 weight removed; remaining LLM-sc
+- `cd294ef` CC: SimilarTo expansion (shared similarity.rs; dna k-mer + code shingle SimilarityNeighbours; nominate_similar.py chemistry/dna/code/features) + stale-cap sweep (~25 fixed data limits removed in extractors, studies, pipelines, eval); docs; no build
+- `363fdd9` CC: master §14.1 — later-26th progress + complete remaining-edit list; no build, no test
+- `331c6d8` CC: generic relationship-judgement call site (relationship_judgement site, judge_relationships.py, typed YES edges in evidence_review graph) + chemistry SimilarityNeighbours action + SimilarTo nominator; docs; no build, no test
+- `d0a48c7` CC: F5 gate (eval_diarization_flags.py, RTTM truth, lift CI); finding: native diarization + radar/sonar association absent → F5/F10 dormant (CAP-diar, CAP-track recorded); radar TrackTargets fabricated lat/lon/alt removed; no build, no test
+- `83335c4` CC: native fingerprint similarity (circular, unfolded; Tanimoto/Dice/cosine) + SMILES-syntax substructure search (SMARTS refused by name) + EBU 3342 loudness range + polynomial roots (Taylor coefficients, Durand–Kerner, Newton; residuals); not_na
+- `bebe5f7` CC: C6/C7 — closed-shell volume + centroid from stored .brp triangulations (weld, closedness, orientation propagation, divergence theorem); FCStd bodies filled; reasons stated when not computed; no build, no test
+- `031fab4` CC: I2b cis/trans double-bond stereo (bond_dir, double_bond_configs, mapped comparison; ring-closure marks → undecided) + I8b apply name-without-id YES + I9 derived identity index + I10 speaker hub (corpus-scoped id); docs; no build, no test
+- `75c7d2f` CC: H-conf2 — DNA/chemistry analysis + annotation + query confidence removed, canned unreachable DNA stubs deleted, fabricated confidence constants removed from 4 consciousness crates; fleet inventory doc (H-conf-fleet open); no build, no test
+- `7f88312` CC: E1/E2 evidence-review call site (6 judge sites, YES-only evidence_review graph, capability_gap tool) + hygiene H-conf/H-cinema2/H-imu/H-dep/H-empty; docs §11/§14/CHECKLIST; no build, no test

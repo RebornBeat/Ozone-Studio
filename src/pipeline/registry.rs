@@ -42,7 +42,7 @@ lazy_static::lazy_static! {
         m.insert(12, info(12, "MethodologyCreate", "methodology_create", "core", false, false, "Create methodologies"));
         m.insert(13, info(13, "BlueprintSearch", "blueprint_search", "core", false, false, "Search blueprints"));
         m.insert(14, info(14, "BlueprintCreate", "blueprint_create", "core", false, false, "Create blueprints"));
-        m.insert(15, info(15, "PipelineCreation", "pipeline_creation", "core", false, false, "Create pipelines"));
+        // 15 PipelineCreation REMOVED 2026-11-26 (operator): a stale stub nothing used; creating capabilities is the meta path (tool_creation + methodology_create)
         m.insert(16, info(16, "ZeroShotSimulation", "zero_shot_simulation", "core", false, false, "Zero-shot simulation"));
         m.insert(17, info(17, "TraversalML", "traversal_ml", "core", false, false, "ML traversal"));
         m.insert(18, info(18, "CodeAnalysis", "code_analysis", "core", false, false, "Code analysis"));

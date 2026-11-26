@@ -1,0 +1,82 @@
+id	name	folder	host	ui	tools	pipelines	modality_route
+1	Auth	auth	0:	0:	1:web-mcp/server.mjs	0:	
+2	ThemeLoader	theme_loader	0:	0:	0:	0:	
+3	ZSEIQuery	zsei_query	0:	0:	1:third-party-verify/jurisdiction/j6-phase3.mjs	0:	
+4	ZSEIWrite	zsei_write	0:	0:	0:	0:	
+5	TaskManager	task_manager	1:orchestrator/graphs.rs	1:pipeline-ui.tsx	0:	0:	
+6	WorkspaceTab	workspace_tab	0:	2:pipeline-ui.tsx,components/MetaPortion.tsx	0:	0:	
+7	LibraryTab	library_tab	0:	1:pipeline-ui.tsx	0:	0:	
+8	SettingsTab	settings_tab	0:	1:pipeline-ui.tsx	0:	0:	
+9	Prompt	prompt	15:consciousness/voice_loop.rs,consciousness/assistant.rs,orchestrator/decision_review.rs	1:services/store.ts	3:third-party-verify/jurisdiction/j6-phase3.mjs,third-party-verify/jurisdiction/j3-outbound-gate.mjs	2:math,text	
+10	Voice	voice	2:consciousness/voice_loop.rs,orchestrator/mod.rs	2:hooks/useVoiceIO.ts,components/MetaPortion.tsx	0:	0:	
+11	MethodologyFetch	methodology_fetch	0:	0:	0:	0:	
+12	MethodologyCreate	methodology_create	3:orchestrator/meta_loop.rs,orchestrator/mod.rs,orchestrator/stages.rs	0:	4:methodology-from-prompts/apply.mjs,e2e/provider-step.mjs	0:	
+13	BlueprintSearch	blueprint_search	0:	0:	0:	0:	
+14	BlueprintCreate	blueprint_create	0:	0:	0:	0:	
+16	ZeroShotSimulation	zero_shot_simulation	0:	0:	0:	0:	
+17	TraversalML	traversal_ml	1:keyword_program.rs	0:	1:e2e/keyword-program.mjs	0:	
+18	CodeAnalysis	code_analysis	0:	0:	0:	0:	
+19	PackageContext	package_context	0:	0:	0:	0:	
+20	TextAnalysis	text_analysis	0:	0:	0:	0:	
+21	ContextAggregation	context_aggregation	0:	0:	0:	0:	
+22	GraphVisualization	graph_visualization	0:	0:	0:	0:	
+23	TaskRecommendation	task_recommendation	1:orchestrator/response.rs	0:	1:browser-mcp/server.mjs	0:	
+24	Reordering	reordering	0:	0:	0:	0:	
+25	BrowserNavigation	browser_navigation	0:	0:	0:	0:	
+26	IntegrityCheck	integrity_check	0:	0:	0:	0:	
+27	Consensus	consensus	0:	0:	0:	0:	
+28	ExternalReference	external_reference	0:	0:	1:e2e/workspaces.mjs	0:	
+29	PackageRelationship	package_relationship	0:	0:	0:	0:	
+30	FileLink	file_link	0:	0:	1:ozone-mcp/server.mjs	0:	
+31	URLLink	url_link	0:	0:	0:	0:	
+32	PackageLink	package_link	0:	0:	0:	0:	
+33	Sync	sync	0:	0:	0:	0:	
+34	DeviceRegister	device_register	0:	0:	0:	0:	
+35	HomeReturn	home_return	0:	0:	0:	0:	
+36	TaskViewer	task_viewer	0:	0:	0:	0:	
+37	LogViewer	log_viewer	0:	0:	0:	0:	
+38	DeviceStatus	device_status	0:	0:	0:	0:	
+39	ConsciousnessDecisionGate	decision_gate	3:orchestrator/jurisdiction.rs,orchestrator/decision_review.rs,orchestrator/stages.rs	0:	1:call-graph/extract_system_call_graph.mjs	0:	
+40	ExperienceCategorization	experience_memory	0:	0:	0:	0:	
+41	CoreMemoryFormation	experience_memory	0:	0:	0:	0:	
+42	ExperienceRetrieval	experience_search	0:	0:	0:	0:	
+43	EmotionalBaselineUpdate	emotional_state	0:	2:hooks/useVoiceIO.ts,components/MetaPortion.tsx	0:	0:	
+44	ILoop	reflection	0:	0:	0:	0:	
+45	InternalLanguage	self_model	0:	0:	0:	0:	
+46	NarrativeConstruction	self_model	2:consciousness/voice_loop.rs,orchestrator/response.rs	0:	0:	0:	
+47	RelationshipDevelopment	relationship	1:orchestrator/stages.rs	0:	1:e2e/keyword-program.mjs	0:	
+48	EthicalAssessment	ethical_assessment	0:	0:	0:	0:	
+49	EthicalSimulation	ethical_simulation	0:	0:	0:	0:	
+50	PlaybackReview	experience_playback	0:	0:	0:	0:	
+51	UserFeedback	emotional_response	0:	0:	0:	0:	
+52	CollectiveConsciousness	collective_consciousness	0:	0:	0:	0:	
+53	VoiceIdentity	self_model	0:	0:	0:	0:	
+54	MetaPortionConsciousness	consciousness_dashboard	0:	0:	0:	0:	
+55	ContextViewer	context_viewer	0:	0:	0:	0:	
+100	text	text	3:orchestrator/chat_store.rs,orchestrator/file_reader.rs,orchestrator/mod.rs	0:	1:document-mcp/server.mjs	0:	yes
+101	code	code	3:orchestrator/decision_review.rs,orchestrator/file_reader.rs,orchestrator/graphs.rs	0:	2:e2e/fanout.mjs,e2e/span-walk.mjs	0:	yes
+102	image	image	1:grpc/mod.rs	0:	0:	0:	yes
+103	audio	audio	2:consciousness/voice_loop.rs,grpc/mod.rs	0:	3:ears-mcp/server.mjs,ears-mcp/test_engine_parity.py	0:	yes
+104	video	video	0:	0:	0:	0:	yes
+105	math	math	2:orchestrator/file_reader.rs,orchestrator/graphs.rs	0:	0:	0:	yes
+106	chemistry	chemistry	0:	0:	0:	0:	yes
+107	dna	dna	0:	0:	0:	0:	yes
+108	eeg	eeg	0:	0:	0:	0:	yes
+110	sound	sound	0:	0:	0:	0:	yes
+111	biology	biology	0:	0:	0:	0:	yes
+112	proteomics	proteomics	0:	0:	0:	0:	yes
+113	haptic	haptic	0:	0:	0:	0:	yes
+114	thermal	thermal	0:	0:	0:	0:	yes
+115	depth	depth	0:	0:	0:	0:	yes
+116	imu	imu	0:	0:	0:	0:	yes
+117	geospatial	geospatial	0:	0:	0:	0:	yes
+118	electromagnetic	electromagnetic	0:	0:	0:	0:	yes
+119	bci	bci	0:	0:	0:	0:	yes
+120	parametric_cad	parametric_cad	0:	0:	0:	0:	yes
+121	kinematics	kinematics	0:	0:	0:	0:	yes
+122	control_systems	control	0:	0:	0:	0:	yes
+123	network_topology	network	0:	0:	0:	0:	yes
+124	radar	radar	0:	0:	0:	0:	yes
+125	sonar	sonar	0:	0:	0:	0:	yes
+126	hyperspectral	hyperspectral	0:	0:	0:	0:	yes
+127	uidocument	uidocument	1:grpc/mod.rs	0:	0:	0:	yes

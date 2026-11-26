@@ -787,7 +787,6 @@ fn pipeline_name(id: u64) -> String {
         12 => "MethodologyCreatePipeline",
         13 => "BlueprintSearchPipeline",
         14 => "BlueprintCreatePipeline",
-        15 => "PipelineCreationPipeline",
         16 => "ZeroShotSimulationPipeline",
         17 => "TraversalMLPipeline",
         18 => "CodeAnalysisPipeline",

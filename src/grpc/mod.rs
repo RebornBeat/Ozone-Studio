@@ -7889,7 +7889,7 @@ async fn jurisdiction_review_for_call(
 /// plumbing) is not a jurisdictional action and is not reviewed (it is still logged as allowed).
 fn call_is_jurisdictional_action(tool: &str, entry: &str) -> bool {
     if tool.starts_with("pipeline-") {
-        // 12 methodology_create, 14 blueprint_create, 56 web search, 9 prompt (outbound content), 32 pipeline_creation
+        // 12 methodology_create, 14 blueprint_create, 56 web search, 9 prompt (outbound content), 32 package_link (comment corrected 2026-11-26: 32 is PackageLink; 15 PipelineCreation was removed)
         return matches!(tool.trim_start_matches("pipeline-").parse::<u64>().unwrap_or(0), 9 | 12 | 14 | 32 | 56);
     }
     // MCP tool calls (including agent providers) and everything routed through /mcp/call are actions that reach tools.

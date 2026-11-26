@@ -1,0 +1,83 @@
+crate	lines	purpose	refusals	success_true	canned_markers	unreachable_blocks
+consciousness/collective_consciousness	989	CollectiveConsciousnessPipeline - Pipeline #52  Connect individual consciousness instances to share wisdom, ethical insi	0	13	1	0
+consciousness/consciousness_config	454	ConsciousnessConfigPipeline - Supporting Pipeline  Manages consciousness system configuration across all pipelines. Cent	0	4	0	0
+consciousness/consciousness_dashboard	647	ConsciousnessDashboardPipeline - Pipeline #54  Meta Portion UI provides transparent access to consciousness state and co	0	10	0	0
+consciousness/consciousness_integrity	447	ConsciousnessIntegrityPipeline - Supporting Pipeline  Ensures integrity of consciousness data across all pipelines. Veri	0	6	0	0
+consciousness/consciousness_query	338	ConsciousnessQueryPipeline - Supporting Pipeline  Provides unified query interface across all consciousness data. Enable	0	4	0	0
+consciousness/consciousness_sync	320	ConsciousnessSyncPipeline - Supporting Pipeline  Synchronizes consciousness state across storage and pipelines. Ensures 	0	2	0	0
+consciousness/decision_gate	563	DecisionGatePipeline - Pipeline #39 Consciousness Decision Gate per spec §33  Critical Function: Before any task executi	0	5	0	0
+consciousness/emotional_calibration	567	EmotionalCalibrationPipeline - Pipeline #43 (Emotional Baseline Update)  Maintain baseline emotional state representing 	0	9	0	0
+consciousness/emotional_response	658	EmotionalResponsePipeline - Pipeline #46 (User Feedback Integration)  Process and integrate feedback from users to impro	0	7	0	0
+consciousness/emotional_state	543	EmotionalStatePipeline - Pipeline #40  Model, track, and respond to emotional states that influence consciousness. Per s	0	7	0	0
+consciousness/experience_memory	674	ExperienceMemoryPipeline - Pipelines #40-42 (Categorization, Core Memory, Retrieval)  Store and retrieve experiences tha	0	8	0	0
+consciousness/experience_playback	765	ExperiencePlaybackPipeline - Pipeline #45  Enable consciousness to review past experiences in detail for learning and gr	0	12	0	0
+consciousness/experience_search	422	ExperienceSearchPipeline - Pipeline #38  Search and retrieve relevant past experiences for consciousness processing. Per	0	6	0	0
+consciousness/reflection	872	ReflectionPipeline - Pipeline #44 (I-Loop)  Self-reflection on experiences and decisions. Per spec §42 (referenced by §3	0	14	0	0
+consciousness/relationship	752	RelationshipPipeline - Pipeline #48  Develop authentic, meaningful relationships with users over time. Per spec §48: Rel	0	9	0	0
+consciousness/self_awareness	916	SelfAwarenessPipeline - Pipeline #53 (Meta-Cognitive Monitoring)  Enable consciousness to observe, understand, and modif	0	11	0	0
+consciousness/self_model	1034	SelfModelPipeline - Pipelines #45-46 (Internal Language, Narrative Construction)  Maintain coherent, evolving sense of s	0	20	0	0
+general/auth	420	AuthPipeline - Pipeline #1  Handles user authentication using Ed25519 challenge-response. No passwords - cryptographic k	0	5	0	0
+general/blueprint_create	323	BlueprintCreatePipeline - Pipeline #14 Create and update task blueprints. Per spec §14.	0	4	0	0
+general/blueprint_search	259	BlueprintSearchPipeline - Pipeline #13 Search task blueprints based on input/output types, keywords, constraints. Per sp	0	5	0	0
+general/browser_navigation	1040	BrowserNavigationPipeline - Pipeline #25 Automated browser navigation for extracting web content context. Per spec §24: 	0	15	0	0
+general/code_analysis	2158	CodeAnalysisPipeline - Pipeline #18  STRUCTURAL code analysis - extracts syntax, dependencies, complexity. This is a GEN	0	13	0	0
+general/consensus	103	ConsensusPipeline - Pipeline #27 Network consensus for sharing methodologies/blueprints. Per spec §20: Voting-based cons	0	1	1	0
+general/context_aggregation	961	ContextAggregationPipeline - Pipeline #21  Aggregate context from ZSEI for LLM prompts within token budget. Key for effe	0	7	0	0
+general/context_viewer	541	ContextViewerPipeline — Pipeline #55  Provides the Context Viewer UI with graph metadata, task-to-graph mappings, AMT br	0	8	0	0
+general/device_register	100	DeviceRegisterPipeline - Pipeline #34 Register and manage devices for multi-device support.	0	1	1	0
+general/device_status	74	DeviceStatusPipeline - Pipeline #38 Get device status and resource usage.	0	1	1	0
+general/external_reference	332	ExternalReferencePipeline - Pipeline #28 Manage external references (files, URLs, packages). Per spec §23: Context not c	0	7	0	0
+general/file_link	1578	FileLinkPipeline - Pipeline #30 Link local files to projects. Files are referenced, not copied.  STORAGE: Persists file 	0	6	0	0
+general/graph_visualization	78	GraphVisualizationPipeline - Pipeline #22 Visualize ZSEI knowledge graph relationships.	0	1	0	0
+general/integrity_check	427	IntegrityCheckPipeline - Pipeline #26 Verify ZSEI integrity, detect corruption, enable rollback. Per spec §25: No inform	0	3	0	0
+general/library_tab	190	LibraryTabPipeline - Pipeline #7  Browse and search the library of: - Methodologies (reusable approaches)	0	1	1	0
+general/log_viewer	60	LogViewerPipeline - Pipeline #37 View system and task logs.	0	1	0	0
+general/methodology_create	745	MethodologyCreatePipeline - Pipeline #12 Create and update methodologies in ZSEI. Methodologies are reusable approaches 	1	3	5	0
+general/methodology_fetch	271	MethodologyFetchPipeline - Pipeline #11 Retrieve methodologies from ZSEI based on task context, keywords, or categories.	0	5	0	0
+general/package_context	96	PackageContextPipeline - Pipeline #19 Extract context from external packages (npm, cargo, pip, etc.) Per spec §34: Packa	0	2	0	0
+general/package_link	725	PackageLinkPipeline - Pipeline #32 Link external packages to projects. API context extracted, not copied.  STORAGE: Pers	0	6	0	0
+general/package_relationship	110	PackageRelationshipPipeline - Pipeline #29 Analyze relationships between packages.	0	1	0	0
+general/prompt	2232	PromptPipeline - Pipeline #9  The core LLM interface that handles all model interactions. Supports: API (Claude, OpenAI,	0	0	1	0
+general/reordering	97	ReorderingPipeline - Pipeline #24 Optimize container ordering for faster traversal.	0	0	0	0
+general/settings_tab	774	SettingsTabPipeline - Pipeline #8  Manages all system configuration including: - Model selection (API/GGUF/ONNX/BitNet)	0	9	0	0
+general/spss	186	Y1c — SPSS pipeline: OWN statistical-parametric speech synthesis (written 2026-11-25; EDITED, not yet compiled or tested	0	0	0	0
+general/sync	424	SyncPipeline - Pipeline #33 Sync with distributed P2P network.  Per spec §19: Multi-Device Resource Management	0	8	0	0
+general/task_manager	1983	TaskManagerPipeline - Pipeline #5  Task creation, tracking, and management. Tasks execute BLUEPRINTS (not pipelines dire	0	22	0	0
+general/task_recommendation	75	TaskRecommendationPipeline - Pipeline #23 Recommend tasks based on current context, history, and patterns.	0	1	0	0
+general/text_analysis	1408	TextAnalysisPipeline - Pipeline #20  STRUCTURAL text analysis - extracts stats, keywords, patterns. This is a GENERAL-PU	0	11	0	0
+general/theme_loader	424	ThemeLoaderPipeline - Pipeline #2  Loads and manages UI themes. Themes define what appears in the ThemeArea. The home_da	0	9	0	0
+general/traversal_ml	581	TraversalMLPipeline - Pipeline #17  ML-guided traversal of ZSEI containers. Per spec §16: ML Traversal System	0	5	0	0
+general/url_link	658	URLLinkPipeline - Pipeline #31 Link URLs to projects. Content is extracted and indexed, not copied.  STORAGE: Persists U	0	6	0	0
+general/voice	1047	VoicePipeline - Pipeline #10  Voice input/output handling with text transcript support. - Speech-to-text for voice input	0	12	3	0
+general/web_search	242	OZONE Studio - Web Search Pipeline (ID: 56)  Real web search via a configured external provider (Brave Search API by def	0	2	0	0
+general/workspace_tab	856	WorkspaceTabPipeline - Pipeline #6  Workspace and project management UI. Workspaces contain projects which contain file/	0	12	1	0
+general/zero_shot_simulation	550	ZeroShotSimulationPipeline - Pipeline #16  Simulate task execution to validate approach before actual execution. Key for	0	5	0	0
+general/zsei_query	602	ZSEIQueryPipeline - Pipeline #3  Queries the ZSEI knowledge fabric via DIRECT library calls. This is the read-only inter	0	9	0	0
+general/zsei_write	925	ZSEIWritePipeline - Pipeline #4  Write operations to ZSEI. For read operations, use ZSEIQueryPipeline (#3). 	0	10	0	0
+modalities/3D	2972	ThreeDEngine — Pipeline #109  AGI-first 3D scene analysis, manipulation, and simulation engine. Replaces and surpasses B	6	23	8	2
+modalities/BCI	2824	BCIPipeline — Pipeline #119  Brain-Computer Interface signal processing: neural spike sorting, motor imagery decoding, c	3	19	4	1
+modalities/CAD	2447	ParametricCAD — Pipeline #120  B-rep solid geometry, feature-based parametric modeling, assembly constraints, tolerance 	2	24	3	1
+modalities/IMU	2981	IMUSensing — Pipeline #116  Inertial Measurement Unit: accelerometer, gyroscope, magnetometer processing, sensor fusion 	2	21	2	1
+modalities/audio	3617	OZONE Studio - Pipeline 103: Audio Analysis  Modality pipeline for audio processing and structural graph creation. Analy	3	2	0	0
+modalities/biology	2555	MultiScaleBiology — Pipeline #111  Multi-scale biological systems analysis: molecular pathways, cellular processes, tiss	3	15	4	2
+modalities/chemistry	2357	OZONE Studio - Pipeline 106: Chemistry Analysis  Modality pipeline for chemical structure and reaction analysis. Analyze	4	2	0	0
+modalities/code	3879	OZONE Studio - Code Modality Pipeline (ID: 101)  Analyzes code and creates structural graphs for: - AST/parse tree struc	0	17	0	0
+modalities/control	3610	ControlSystems — Pipeline #122  Classical and modern control theory: plant modeling, controller design, stability analys	7	20	3	0
+modalities/depth	2132	DepthSensing — Pipeline #115  Depth and 3D surface reconstruction from active/passive range sensors: structured light, t	6	21	8	4
+modalities/dna	2127	OZONE Studio - Pipeline 107: DNA Analysis  Modality pipeline for DNA/RNA sequence analysis and structural graph creation	5	2	6	0
+modalities/eeg	2315	OZONE Studio - Pipeline 108: EEG Analysis  Modality pipeline for EEG/neurophysiological signal analysis. Analyzes brain 	1	2	2	6
+modalities/electromagnetic	2462	ElectromagneticSensing — Pipeline #118  Passive EM sensing: spectrum monitoring, signal detection and classification, pr	4	15	3	1
+modalities/geospatial	2578	GeospatialSensing — Pipeline #117  Geographic and spatial intelligence: vector features, raster terrain, routing, spatia	3	22	5	2
+modalities/haptic	2472	HapticSensing — Pipeline #113  Contact mechanics, pressure distribution, vibration spectroscopy, texture classification,	2	17	3	1
+modalities/hyperspectral	2642	HyperspectralImaging — Pipeline #126  Spatial + spectral data (hundreds of bands) for material/chemical/biological prope	3	20	3	1
+modalities/image	3178	OZONE Studio - Pipeline 102: Image Analysis  Modality pipeline for image processing and structural graph creation. Analy	1	2	4	0
+modalities/kinematics	3011	Kinematics — Pipeline #121  Kinematic chain analysis: forward/inverse kinematics, workspace analysis, joint limits, sing	5	19	12	3
+modalities/math	4247	OZONE Studio - Pipeline 105: Math Analysis  Modality pipeline for mathematical content processing and structural graph c	4	2	4	0
+modalities/network	2803	NetworkTopology — Pipeline #123  Logical and physical network topology analysis: host discovery, service mapping, flow a	3	18	4	2
+modalities/proteomics	2682	Proteomics — Pipeline #112  Protein-level analysis: structure, function, interactions, post-translational modifications,	3	20	3	2
+modalities/radar	2916	ActiveRadarSensing — Pipeline #124  Active EM ranging pipeline: chirp/pulse signals, range-Doppler maps, SAR imaging, po	6	13	2	1
+modalities/sonar	2102	ActiveSonarSensing — Pipeline #125  Active acoustic ranging: time-of-flight, echo strength, phase, Doppler, beamforming,	2	17	2	1
+modalities/sound	2520	SoundReconstructionPipeline — Pipeline #110  Species vocalization reconstruction, sound source modeling, acoustic scene 	1	18	2	0
+modalities/text	8882	OZONE Studio - Text Modality Pipeline (ID: 100)  Analyzes text and creates structural graphs for: - Entities (people, pl	0	21	1	0
+modalities/thermal	2060	ThermalSensing — Pipeline #114  Thermal infrared imaging and analysis: temperature mapping, heat source detection, mater	2	17	4	1
+modalities/video	2683	OZONE Studio - Pipeline 104: Video Analysis  Modality pipeline for video processing and structural graph creation. Analy	0	2	0	0

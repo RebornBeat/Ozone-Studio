@@ -26,7 +26,7 @@
 //! 
 //! Themes can be:
 //! - Built-in (shipped with Ozone Studio)
-//! - Custom (created by users via PipelineCreationPipeline)
+//! - Custom (registered through the host: tool creation / /pipelines/register — the old PipelineCreationPipeline was removed 2026-11-26)
 //! - Network (downloaded from the distributed network)
 
 use serde::{Deserialize, Serialize};
@@ -155,7 +155,6 @@ fn get_pipeline_info(id: u64) -> (&'static str, &'static str) {
         12 => ("core", "methodology_create"),
         13 => ("core", "blueprint_search"),
         14 => ("core", "blueprint_create"),
-        15 => ("core", "pipeline_creation"),
         16 => ("core", "zero_shot_simulation"),
         17 => ("core", "traversal_ml"),
         18 => ("core", "code_analysis"),

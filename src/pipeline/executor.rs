@@ -646,7 +646,7 @@ impl PipelineExecutor {
     /// (compile-time PIPELINE_INFO or runtime-loaded from index.json) ships
     /// with the product and is dispatched by path lookup; ids that are NOT in
     /// the registry are ad-hoc pipelines registered at runtime via
-    /// register_custom (e.g. through pipeline 15/PipelineCreation) and are
+    /// register_custom (through the host's registration / tool-creation path; the old pipeline 15/PipelineCreation stub was removed 2026-11-26) and are
     /// dispatched by name from custom_path instead. The old hardcoded
     /// `pipeline_id <= 54` cutoff misrouted every modality pipeline (100+)
     /// and pipeline 55 into execute_custom, where they could never resolve.

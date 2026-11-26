@@ -802,7 +802,6 @@ impl BootstrapManager {
             json!({"pipeline_id":12,"name":"MethodologyCreate","folder_name":"methodology_create","category":"general","modality":null,"description":"Create and update methodologies","version":"0.4.0"}),
             json!({"pipeline_id":13,"name":"BlueprintSearch","folder_name":"blueprint_search","category":"general","modality":null,"description":"Search blueprints by keyword/signature","version":"0.4.0"}),
             json!({"pipeline_id":14,"name":"BlueprintCreate","folder_name":"blueprint_create","category":"general","modality":null,"description":"Create and update blueprints","version":"0.4.0"}),
-            json!({"pipeline_id":15,"name":"PipelineCreation","folder_name":"pipeline_creation","category":"general","modality":null,"description":"Create custom pipelines","version":"0.4.0"}),
             json!({"pipeline_id":16,"name":"ZeroShotSimulation","folder_name":"zero_shot_simulation","category":"general","modality":null,"description":"Zero-shot inference simulation","version":"0.4.0"}),
             json!({"pipeline_id":17,"name":"TraversalML","folder_name":"traversal_ml","category":"general","modality":null,"description":"ML-assisted traversal optimization","version":"0.4.0"}),
             json!({"pipeline_id":18,"name":"CodeAnalysis","folder_name":"code_analysis","category":"general","modality":null,"description":"Code structure analysis (uses Pipeline 101)","version":"0.4.0"}),

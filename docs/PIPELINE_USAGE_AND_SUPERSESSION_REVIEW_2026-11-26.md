@@ -1,0 +1,148 @@
+# Pipeline usage and supersession review: every pipeline (2026-11-26)
+
+> **Operator:** "let's do a full review of all pipelines being used or not and what is deprecated, stale and/or superseded and to be removed or not … ensure we capture anything and don't drop anything needed."
+
+**Status:** a REVIEW with PROPOSED verdicts. Nothing is removed by this document. Removals happen only after the operator confirms each one, and only after the pipeline's features are captured here (section 4) with where each now lives. The one removal already made (15 PipelineCreation, the operator's instruction) is captured in full in section 3.
+
+## 1. Evidence (all files committed beside this document)
+| source | file | what it shows |
+|---|---|---|
+| static callers | `docs/evidence/pipeline_static_callers_2026-11-26.tsv` | host `.execute(N)` / named constants / `pipeline_id ==`; UI `executePipeline(N)` / `pipelineId:` / tab list; tool servers (`pipeline_id: N`, "#N)"); other pipelines; the modality routing table (100–127) |
+| runtime use | `docs/evidence/pipeline_runtime_usage_2026-11-15_to_25.tsv` | 188,564 recorded spans in `zsei_data/capture/call_spans.jsonl` (2026-11-15 → 11-25): calls and successes per pipeline id |
+| implementation profile | `docs/evidence/pipeline_implementation_profile_2026-11-26.tsv` | purpose line, honest refusals, `success: true` arms, canned markers, unreachable blocks |
+| bodies read | this review | the small general pipelines read in full (section 2 notes) |
+
+**Limits of the evidence:**
+- Static search cannot see a pipeline chosen at run time from data: blueprint steps (non-provider steps are coerced to 9), a UI call whose id comes from the server, or links run through generic `/pipeline/execute` (30 / 31 / 32 via `ozone_link` and the UI).
+- The runtime log covers only 11 days and only executor spans.
+- So "no caller found" means **no evidence of use**, not proof of non-use. That is why removals are proposals.
+
+**Runtime use observed (11 days):**
+- 9 prompt (186,846)
+- 17 traversal_ml (843)
+- 100 text (415)
+- 39 decision_gate (172, intercepted by the host's `decision_review`)
+- 12 methodology_create (136)
+- 10 voice (64)
+- 46 self_model / narrative (27)
+- 21 context_aggregation (21)
+- 901 / 902 OMEX (9)
+- 103 audio (4)
+- 120 CAD (4)
+- 47 relationship (2)
+- 23 task_recommendation (1; result discarded)
+
+## 2. Every pipeline: evidence and PROPOSED verdict
+Verdicts:
+- **KEEP:** used, or recent work.
+- **FIX:** used but canned or partly fake; an EDIT.
+- **DECIDE-KEEP:** no caller, real logic; keep and wire it, or remove.
+- **DECIDE-REMOVE:** no caller, canned or superseded; remove after the capture.
+- **ROW:** a registry row with no crate; remove the row.
+- **UNREG:** a crate with no registry id, unreachable by id; register it or remove it.
+
+| id | crate | purpose | callers / runtime | implementation | proposed verdict + where its job lives |
+|---|---|---|---|---|---|
+| 1 | general/auth | Ed25519 challenge auth | host auth module (in-process); tools ref | real | KEEP (verify: is the host's in-process auth the only path? then the pipeline is a second copy: DECIDE) |
+| 2 | general/theme_loader | UI themes / pipeline UI registry | none found (the UI reads `/pipeline/registry`) | real file reads | DECIDE-KEEP: the UI ThemeArea / pipeline-ui may load it dynamically (check the UI before removing) |
+| 3 | general/zsei_query | ZSEI reads | tools ref; pipelines call host `/zsei/query` directly | real | DECIDE: superseded by the host route `/zsei/query`, which every pipeline uses |
+| 4 | general/zsei_write | ZSEI writes | none | real | DECIDE: superseded by `/zsei/query` write variants (Create / UpdateContainer …) |
+| 5 | general/task_manager | tasks | host graphs.rs + UI tab | real | KEEP |
+| 6 | general/workspace_tab | workspaces UI | UI (tab, MetaPortion) | real (one canned marker: "would call ContextAggregation") | KEEP + FIX the marker |
+| 7 | general/library_tab | library UI | UI tab | was 100 % canned | KEEP: **rebuilt 2026-11-26** on ZSEI + the host registry + a favorites store (uncommitted rebuild now committed) |
+| 8 | general/settings_tab | settings UI | UI tab | real | KEEP |
+| 9 | general/prompt | LLM interface | host (15 files), runtime 186,846 | real | KEEP |
+| 10 | general/voice | voice I/O | host + UI, runtime 64 | real; StartListening / StopListening / StopSpeaking / ArchiveInteraction were empty successes | KEEP + FIX those four arms (listening is the Ears; consent-gated) |
+| 11 | general/methodology_fetch | methodology retrieval | none | real | DECIDE: the host stages / AMT fetch methodologies directly (check `stages.rs` before removing) |
+| 12 | general/methodology_create | create methodologies | host, runtime 136 | real | KEEP (the meta path; it also supersedes 15) |
+| 13 | general/blueprint_search | blueprint search | none | real | DECIDE: the host stages search blueprints (`SearchBlueprints` ZSEI query) |
+| 14 | general/blueprint_create | create blueprints | none by id (host zsei/storage refs by name) | real | DECIDE-KEEP: the meta path may create blueprints in-process; check |
+| 15 | general/pipeline_creation | create custom pipelines | none | STUB | **REMOVED 2026-11-26** (the operator's instruction); full capture in section 3 |
+| 16 | general/zero_shot_simulation | pre-execution simulation | no id call; runtime 0 | real | DECIDE: the host's own simulation stage may supersede it (check decision_review / stages) |
+| 17 | general/traversal_ml | ML traversal | host keyword_program, runtime 843 | real | KEEP |
+| 18 | general/code_analysis | general structural code analysis | none | real (2158 lines) | DECIDE: superseded by modality **code (101)**? Compare features before removing (port any missing) |
+| 19 | general/package_context | package context | none | **canned** (empty "Package X") | DECIDE-REMOVE or rebuild: package_link already extracts linked-manifest context; registry metadata is DATA |
+| 20 | general/text_analysis | general structural text analysis | none | real (1408 lines) | DECIDE: superseded by modality **text (100)**? Compare features (port first) |
+| 21 | general/context_aggregation | context for LLM prompts | host (7 files), runtime 21 | real | KEEP |
+| 22 | general/graph_visualization | graph view | none | **canned** (one "Center" node) | DECIDE-REMOVE: the UI graph views read the host graph routes (graph_events, callgraph, `/graph/query`) |
+| 23 | general/task_recommendation | recommend tasks | host response.rs (result DISCARDED), runtime 1 | **canned** ("code_review", blueprint 1) | FIX (recommend from real methodology / blueprint matches on the walk's keywords and topics) or DECIDE-REMOVE together with the discarded host call |
+| 24 | general/reordering | container ordering | none | was canned (invented scores) | DECIDE: **rebuilt 2026-11-26** (stored usage / embedding cosine); keep or remove |
+| 25 | general/browser_navigation | browser extraction | no id call (jurisdiction policy ref) | real | DECIDE: superseded by **browser-mcp** (tools/browser-mcp, driven through Ozone MCP)? |
+| 26 | general/integrity_check | ZSEI integrity | none | real | DECIDE: superseded by the ZSEI `VerifyIntegrity` query + `src/integrity`? |
+| 27 | general/consensus | §20 proposals / votes | none | was canned ("user1", 5 / 1) | DECIDE: **rebuilt 2026-11-26** (local proposal store, notify-and-gate); keep, or remove with the gap "consensus = future host / P2P feature" recorded |
+| 28 | general/external_reference | external refs | tools ref | real | DECIDE: overlaps the file / url / package link pipelines (30 / 31 / 32) |
+| 29 | general/package_relationship | package relations | none | was "nothing" without looking | DECIDE: **rebuilt 2026-11-26** (dependents / conflicts / graph from the package_link store) |
+| 30 | general/file_link | link files | ozone_link MCP + UI (generic execute) | real | KEEP (linking ≠ extraction; it now links any existing file) |
+| 31 | general/url_link | link URLs | UI | real | KEEP |
+| 32 | general/package_link | link packages | UI | real | KEEP |
+| 33 | general/sync | P2P sync | none by id | real (424 lines) | DECIDE: the host sync / P2P modules (`src/network`, marketplace) may supersede it; check |
+| 34 | general/device_register | devices | none | was canned ("Desktop") | DECIDE: the host `/devices` (from auth `registered_devices`) LISTS devices. Is REGISTRATION also host-side (auth device keys `/devices/keys`, `decide`)? If yes → remove; my 2026-11-26 rebuild is then a duplicate |
+| 35 | (no crate) | HomeReturn | — | — | ROW: remove the registry row (no implementation exists) |
+| 36 | (no crate) | TaskViewer | — | — | ROW |
+| 37 | general/log_viewer | logs | none | **canned** (two 2023 log lines) | DECIDE-REMOVE or rebuild over the host's real logs (callgraph / walk_metrics / model_calls) |
+| 38 | general/device_status | device status | no id call | **canned** ("Desktop", CPU 25 %, uptime 86400) | DECIDE-REMOVE: the host health / monitor routes give real resource use (`/health`, monitor) |
+| 39 | consciousness/decision_gate | decision gate | host (intercepted), runtime 172 | canned ethics (the binary path) | KEEP the id (the host `decision_review` intercepts it). FIX: the binary's own Evaluate should refuse and name the host path |
+| 40–42 | consciousness/experience_memory, experience_search | experience memory / retrieval | no id call | real | DECIDE: the consciousness store (`src/consciousness/store.rs`) handles experiences in-process? |
+| 43 | consciousness/emotional_state | emotional baseline | UI `executePipeline(43)` | real (constants removed 2026-11-26) | KEEP |
+| 44 | consciousness/reflection | I-loop | no id call (host `i_loop.rs` in-process) | real | DECIDE: superseded by the host I-loop? |
+| 45 / 46 / 53 | consciousness/self_model | internal language / narrative / voice identity | 46: host + runtime 27 | real | KEEP |
+| 47 | consciousness/relationship | relationship development | host stages, runtime 2 | real | KEEP |
+| 48 | (no crate) | EthicalAssessment | — | — | ROW (the ethics function lives in the host decision_review) |
+| 49 | (no crate) | EthicalSimulation | — | — | ROW |
+| 50 | consciousness/experience_playback | playback | none | real | DECIDE |
+| 51 | consciousness/emotional_response | user feedback | none | real | DECIDE |
+| 52 | consciousness/collective_consciousness | shared wisdom | none | real (one canned marker) | DECIDE |
+| 54 | consciousness/consciousness_dashboard | Meta Portion data | host response.rs ref | real | KEEP? (check whether the UI MetaPortion reads it or host routes) |
+| 55 | general/context_viewer | Context Viewer UI data | none | real | DECIDE (the UI context viewer may use host routes) |
+| 56 | general/web_search | web search | host + runtime (jurisdiction search) | real | KEEP |
+| — | consciousness/consciousness_config, consciousness_integrity, consciousness_query, consciousness_sync, emotional_calibration, self_awareness | supporting pipelines | **no registry id at all** | real (self_awareness: constant formula) | UNREG: unreachable by id; register them or remove them (their functions overlap the host consciousness modules) |
+| — | general/spss | own statistical-parametric synthesis (Y1c, 2026-11-25) | no registry id | new work | KEEP (recent voice work; register it when the voice campaign uses it) |
+| 100–127 | modalities/* | modality engines | the host routing table (graph_on_link / file_reader); runtime 100, 103, 120 | real + honest refusals | KEEP all (linkable formats in WORKSPACE_EXTENSION_MATRIX) |
+| 900–902 | OMEX text parser / knowledge linker / realizer | executor tiers | host constants; runtime 901 / 902 | — | KEEP (check the crates' location: not under assets/pipelines) |
+
+## 3. Removed: 15 PipelineCreation. FULL capture (its features, and where each lives now)
+Source: `git show 7f88312:assets/pipelines/general/pipeline_creation/main.rs` (it is kept in git history). It was a STUB: Create returned a minted id and wrote nothing; Validate reported no errors without validating; Test returned a canned "test passed"; ListTemplates listed three templates that do not exist; every other action returned success doing nothing. Already recorded as a stub in `docs/STATUS_2026-11-10.md` §S, line 221.
+
+| its feature (the input contract) | where the real capability lives now |
+|---|---|
+| Create {name, description, language (rust / python / javascript / typescript), input_schema [SchemaField {name, field_type, required, description}], output_schema, source_code?, template?} | **Capability creation on an identified need** = `src/orchestrator/tool_creation.rs` (the `capability_tool_draft` call site, E30): drafts a tool spec, validates it by real parsing, writes `<data_dir>/created_tools/<name>/{tool.json, implementation.mjs, origin.json}`, registers one MCP row (stdio, `auto_start = false`), records provenance on the gap, and hands the finding to the marketplace (a manifest only). **Methodologies:** `methodology_create` (12, runtime 136). **Remote / native pipelines:** `/pipelines/register` (scoped credentials, R64) and `tools/gen_pipeline_crates.py` (the crate layout) |
+| language choice | Created tools are Node ES modules (`implementation.mjs`). Rust / Python / TS custom pipelines from model text are deliberately NOT created: `executor::invoke_pipeline` would run them unsandboxed with host privileges (tool_creation.rs header). **GAP (recorded):** a sandboxed path for other languages |
+| input / output schema | The tool spec carries its own schema (tool.json). **CHECK in the build pass** that the drafted spec has input / output schema parity with SchemaField {name, type, required, description} |
+| Update / Delete | Tool rows: `/mcp/tools/register`, `/mcp/tools/unregister`; artifact removal `tool_creation::remove_artifact`. **GAP:** an "update a created tool's implementation" route; today it is unregister + recreate |
+| Validate | tool_creation validates by REAL parsing at creation |
+| Test | Nothing model-written is executed by the host. Running a created tool is the operator's explicit opt-in (`/mcp/tools/:name/autostart`, `/start`) |
+| Export / Import | Export = the tool.json manifest through the marketplace bridge. Import = the P2P marketplace reviewed fetch (`/marketplace/offers/decide`; notify-and-gate, never auto-apply) |
+| ListTemplates | No templates exist. The guides and the generator are the reference: `docs/guides/DEVELOPER_GUIDE.md`, `tools/gen_pipeline_crates.py` (TEMPLATE) |
+| as a CALL SITE | Capability creation is a JUDGEMENT ("is a tool needed for this gap?"), handled by the capability closure (`stages::close_capability_gaps`, strength-5) plus tool_creation. Recorded in the call-site review (§A #42) |
+
+**Removed with it:**
+- registry row 15, the bootstrap row, `PipelineType::PipelineCreation`, theme_loader's and task_manager's 15 → name mappings, and the runtime index entry (`zsei_data/pipelines/index.json`: 83 → 82);
+- comments corrected in tool_creation.rs, executor.rs and grpc (the "32 pipeline_creation" comment was wrong: 32 is PackageLink).
+
+## 4. Before ANY further removal (rule for every DECIDE row)
+1. Read the crate fully and list every action and feature.
+2. Find where each feature lives now (a host route, module or other pipeline), or record the GAP.
+3. Port anything real that has no other home first.
+4. Then remove the crate, its registry / bootstrap / enum / index / UI / theme_loader / task_manager rows, and correct the comments.
+
+Steps 1 and 2 for each DECIDE row are the next EDIT. Done so far:
+- 15 (section 3).
+- 7, 23, 24, 27, 29, 34, read in full while auditing the live fake successes (see the live-fake audit below).
+
+## 5. Live fake successes found by the same audit (they stay listed until fixed or removed)
+- **3D:** StepSimulation, ExportScene (a /tmp path that is never written), ApplyModifier, BooleanOperation, ComputeLOD.
+- **Depth:** Segment (empty clusters), ComputeOccupancy.
+- **Geospatial:** TemporalChange (compares node counts, then returns nothing), BuildSpatialIndex.
+- **Sound:** ExportProduct (a /tmp path).
+- **StreamToUI:** success without streaming in 16 crates.
+- **Voice:** StartListening / StopListening / StopSpeaking / ArchiveInteraction.
+- **Canned general pipelines:** 19, 22, 23, 37, 38 (and 7, 24, 27, 29, 34, now rebuilt).
+
+**Per-arm handling (the operator's rule: review each like the 51 blocks):**
+- Implement it where real data allows. For example: TemporalChange → a real node-by-node diff of the two graphs; BuildSpatialIndex → a real grid index written to the graph; depth Segment → clustering of node centroids (stated); ExportScene / sound export → real writers for formats the graph can supply.
+- Otherwise state exactly what is missing.
+- StreamToUI: decide what streaming means for a pipeline. The host graph_events stream already carries graph updates, so the arm should either push the graph to that stream or say it does nothing.
+
+## 6. Side findings
+- The host `list_devices` scans only user ids 1..999 (a hidden cap). **EDIT:** iterate the real user set.
+- `task_recommendation` is called on every response delivery and its result is discarded. Wasted work and canned output.
