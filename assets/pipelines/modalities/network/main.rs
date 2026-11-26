@@ -1562,7 +1562,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         if let (Some(&up_nid), Some(&down_nid)) = (svc_id_to_nid.get(&dep.upstream_service_id), svc_id_to_nid.get(&dep.downstream_service_id)) {
             edges.push(NetworkGraphEdge {
                 edge_id, from_node: down_nid, to_node: up_nid,
-                edge_type: NetworkEdgeType::DependsOnService, weight: if dep.is_critical { 1.0 } else { 0.7 },
+                edge_type: NetworkEdgeType::DependsOnService, weight: 1.0,   /* 2026-11-26: the 0.7 weight for non-critical dependencies was an invented constant — criticality is the `is_critical` fact on the edge */
                 provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
                 properties: {
                     let mut p = HashMap::new();

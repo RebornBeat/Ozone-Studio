@@ -668,14 +668,25 @@ pub struct CognitiveStateEstimate {
     pub estimate_id: u64,
     pub timestamp_sec: f64,
     pub window_duration_sec: f32,
-    pub mental_workload: f32,          // 0.0 (low) – 1.0 (high)
-    pub attention_level: f32,
-    pub vigilance: f32,
-    pub fatigue_index: f32,
-    pub emotional_valence: f32,        // -1.0 (negative) – 1.0 (positive)
-    pub arousal: f32,
-    pub mind_wandering: bool,
-    pub flow_state: bool,
+    // 2026-11-26 (EDITED, uncompiled): only PUBLISHED indices, as raw values — the previous 0–1 scalings, fixed-weight composites (attention 0.6/0.4, fatigue
+    // 0.4/0.4/-0.2/+0.2, arousal 0.6/0.4, vigilance 0.8/0.2) and threshold booleans (flow / mind-wandering) were invented and are removed (absent = None).
+    /// θ/α power ratio (raw; a workload correlate — NOT scaled to 0–1)
+    pub mental_workload: f32,
+    /// engagement index β/(α+θ) (Pope et al. 1995), raw; None when α+θ = 0
+    #[serde(default)]
+    pub attention_level: Option<f32>,
+    #[serde(default)]
+    pub vigilance: Option<f32>,
+    #[serde(default)]
+    pub fatigue_index: Option<f32>,
+    /// frontal alpha asymmetry as measured (sign: right > left → negative), raw — not clamped
+    pub emotional_valence: f32,
+    #[serde(default)]
+    pub arousal: Option<f32>,
+    #[serde(default)]
+    pub mind_wandering: Option<bool>,
+    #[serde(default)]
+    pub flow_state: Option<bool>,
     pub model_used: String,
     pub raw_features: CognitiveFeatures,
 }
@@ -1282,8 +1293,9 @@ Return ONLY valid JSON array:
     fn compute_engagement_index(features: &CognitiveFeatures) -> f32 {
         // Engagement Index = beta / (alpha + theta)
         let denominator = features.parietal_alpha_power + features.frontal_theta_power;
-        if denominator.abs() < 1e-6 { return 0.5; }
-        (features.prefrontal_beta_power / denominator).clamp(0.0, 1.0)
+        // 2026-11-26: undefined (α+θ = 0) is NaN, not a made-up 0.5; the published index is a ratio, not clamped to [0, 1]
+        if denominator.abs() < 1e-6 { return f32::NAN; }
+        features.prefrontal_beta_power / denominator
     }
 }
 
@@ -1576,14 +1588,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         let cid = node_id;
         nodes.push(BCIGraphNode {
             node_id: cid, node_type: BCINodeType::CognitiveStateNode,
-            content: format!("CogState: wl={:.2} att={:.2} fat={:.2} flow={} wandering={}",
+            content: format!("CogState: theta/alpha={:.2} engagement={:?} fatigue={:?} flow={:?} wandering={:?}",
                 cog.mental_workload, cog.attention_level, cog.fatigue_index, cog.flow_state, cog.mind_wandering),
             mental_workload: Some(cog.mental_workload),
-            attention_level: Some(cog.attention_level),
+            attention_level: cog.attention_level,
             timestamp_sec: Some(cog.timestamp_sec),
             materialized_path: Some(format!("/Modalities/BCI/Project_{}/Graph_{}/Cog/{}", project_id, graph_id, cog.estimate_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: vec!["cognitive-state".into(), if cog.flow_state { "flow".into() } else { "non-flow".into() }],
+            keywords: vec!["cognitive-state".into(), match cog.flow_state { Some(true) => "flow".into(), Some(false) => "non-flow".into(), None => "flow-not-assessed".into() }],
             hotness_score: 0.0, ..Default::default()
         });
         cog_node_ids.push(cid);
@@ -2291,28 +2303,9 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
         BCIModalityAction::EstimateCognitiveState { features, state_model } => {
             let engagement = PipelineExecutor::compute_engagement_index(&features);
 
-            // Workload: high theta/alpha ratio = high workload (known from neuroscience)
-            let workload = features.theta_alpha_ratio.min(3.0) / 3.0;
-
-            // Attention: engagement index + inverse alpha
-            let attention = (engagement * 0.6 + (1.0 - features.parietal_alpha_power.clamp(0.0, 1.0)) * 0.4).clamp(0.0, 1.0);
-
-            // Fatigue: high theta + high alpha + low beta = fatigue
-            let fatigue = (features.frontal_theta_power * 0.4 + features.parietal_alpha_power * 0.4
-                - features.prefrontal_beta_power * 0.2 + 0.2).clamp(0.0, 1.0);
-
-            // Emotional valence: frontal alpha asymmetry (right > left → negative valence)
-            let emotional_valence = (-features.frontal_asymmetry_alpha).clamp(-1.0, 1.0);
-
-            // Arousal: beta + high_gamma proxy
-            let arousal = (features.prefrontal_beta_power * 0.6 + features.hjorth_activity * 0.4).clamp(0.0, 1.0);
-
-            // Flow state heuristic: high engagement + moderate workload + low fatigue
-            let flow_state = engagement > 0.7 && workload < 0.7 && fatigue < 0.3;
-
-            // Mind wandering: low engagement + high alpha + high sample entropy
-            let mind_wandering = engagement < 0.3 && features.parietal_alpha_power > 0.6 && features.sample_entropy > 0.7;
-
+            // 2026-11-26: published indices only (see CognitiveStateEstimate); composites with invented weights/thresholds are absent
+            let workload = features.theta_alpha_ratio;
+            let emotional_valence = -features.frontal_asymmetry_alpha;
             Ok(BCIModalityOutput {
                 success: true,
                 cognitive_state: Some(CognitiveStateEstimate {
@@ -2320,14 +2313,14 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                     timestamp_sec: 0.0,
                     window_duration_sec: 1.0,
                     mental_workload: workload,
-                    attention_level: attention,
-                    vigilance: attention * 0.8 + (1.0 - fatigue) * 0.2,
-                    fatigue_index: fatigue,
+                    attention_level: if engagement.is_finite() { Some(engagement) } else { None },
+                    vigilance: None,
+                    fatigue_index: None,
                     emotional_valence,
-                    arousal,
-                    mind_wandering,
-                    flow_state,
-                    model_used: format!("{:?}", state_model),
+                    arousal: None,
+                    mind_wandering: None,
+                    flow_state: None,
+                    model_used: format!("{:?} — published indices only (engagement β/(α+θ), θ/α ratio, frontal alpha asymmetry; raw values)", state_model),
                     raw_features: features,
                 }),
                 ..Default::default()

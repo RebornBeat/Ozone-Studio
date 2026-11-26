@@ -1066,7 +1066,7 @@ Return ONLY valid JSON array of material candidates (most likely first):
                             "Paper" => MaterialCategory::Paper, "Composite" => MaterialCategory::Composite,
                             _ => MaterialCategory::Unknown,
                         },
-                        match_score: v["match_score"].as_f64().unwrap_or(0.5) as f32,
+                        match_score: v["match_score"].as_f64().map(|x| x as f32).unwrap_or(f32::NAN),   /* 2026-11-26: a missing score is absent (NaN → null), not a default 0.5 */
                         supporting_evidence: v["supporting_evidence"].as_array()
                             .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                             .unwrap_or_default(),
@@ -1178,7 +1178,7 @@ Return ONLY valid JSON:
                             _              => RoughnessClass::Unknown,
                         },
                         method: TextureClassificationMethod::SpectralSignature,
-                        match_score: v["match_score"].as_f64().unwrap_or(0.5) as f32,
+                        match_score: v["match_score"].as_f64().map(|x| x as f32).unwrap_or(f32::NAN),   /* 2026-11-26: a missing score is absent (NaN → null), not a default 0.5 */
                         top_candidates: v["top_candidates"].as_array()
                             .unwrap_or(&vec![])
                             .iter()
@@ -2155,8 +2155,10 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
                         _             => RoughnessClass::VeryRough,
                     },
                     method: TextureClassificationMethod::KNN_Reference,
-                    match_score: 0.8,
-                    top_candidates: lib.iter().take(3).map(|t| (t.material_name.clone(), 0.7)).collect(),
+                    // 2026-11-26 (EDITED, uncompiled): no invented scores — the previous match_score 0.8 and a flat 0.7 for every candidate were constants. The nearest-Ra
+                    // match has no score (NaN → null); EVERY reference is listed with its MEASURED |ΔRa| in µm, nearest first.
+                    match_score: f32::NAN,
+                    top_candidates: { let mut c: Vec<(String, f32)> = lib.iter().map(|t| (t.material_name.clone(), (t.roughness_ra_um - ra).abs())).collect(); c.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)); c },
                 })
             } else {
                 executor.classify_texture_llm(&[descriptor.clone()]).await

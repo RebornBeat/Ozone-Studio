@@ -368,3 +368,12 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
     - uidocument: 20 CSS declarations per rule.
   - **Eval:** intelligibility_wer's 10-speaker / first-utterance LibriSpeech sample is now every utterance.
   - **Kept, by doctrine:** Describe / prompt summary lists (`take(20)` in text sent to a model or a person), identifier sanitizers, the chunk-carry tail and the consciousness recent-windows (design parameters, listed for the consciousness audit).
+- **Fixed constants presented as judgements, sweep 2 (2026-11-26, EDITED):**
+  - **BCI `EstimateCognitiveState`:** only PUBLISHED indices remain, as raw values: engagement β/(α+θ) (Pope 1995; NaN → None when α+θ = 0, where it used to be an invented 0.5, and no longer clamped), θ/α ratio (no longer scaled to 0–1), and frontal alpha asymmetry (no longer clamped). Removed and now None: attention (0.6/0.4 weights), fatigue (0.4/0.4/-0.2/+0.2), arousal (0.6/0.4), vigilance (0.8/0.2), and the flow / mind-wandering threshold booleans. CognitiveStateEstimate fields became Options; the graph node says "not assessed".
+  - **Haptic KNN texture match:** `match_score` 0.8 and a flat 0.7 for every candidate were constants. Now there is no score (NaN → null), and every reference is listed with its measured |ΔRa| in µm. An LLM-returned score that is missing is absent, no longer a default 0.5.
+  - **Image:** `ImageAnalysisResult.confidence` (1.0 with pixel stats, an invented 0.5 without) is removed.
+  - **Network:** the DependsOnService weight 0.7 for non-critical dependencies is now 1.0, with `is_critical` as the fact on the edge.
+  - **Open, listed for H-conf-fleet and the consciousness audit:**
+    - LLM self-reported scores: haptic `match_score` from the model; BCI `estimate_cognitive_states_llm`; EEG / radar / sonar / EM "inferred" classes with scores.
+    - Consciousness constants: decision_gate alignment_score 0.88–0.95; experience_memory importance 0.7 / 0.8 and novelty 0.4; collective quality 0.5; emotional_calibration resilience 0.6; relationship mutual_understanding 0.3; experience_playback decision_quality 0.85; the self_awareness awareness formula.
+    - The EEG unreachable canned body (quality_score 0.95 / 0.92 / 0.98) is dead code to delete, as was done for DNA.

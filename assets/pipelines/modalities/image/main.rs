@@ -227,8 +227,7 @@ pub struct ImageAnalysisResult {
     pub quality: ImageQuality,
     /// EXIF and other metadata
     pub metadata: HashMap<String, Value>,
-    /// Analysis confidence overall
-    pub confidence: f32,
+    // 2026-11-26 (EDITED, uncompiled): `confidence` removed — it was 1.0 when pixel statistics were computed and an invented 0.5 when not (whether stats exist is a fact the quality fields already carry)
     /// Drawing/painting fundamentals measured from the pixels, incl. value ZONES found by a tile traversal (art_study.rs); becomes graph nodes + relationships in CreateGraph
     #[serde(default)]
     pub art_study: Option<art_study::ArtStudyResult>,
@@ -1489,7 +1488,6 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
         composition: CompositionAnalysis::default(),
         quality,
         metadata,
-        confidence: if stats.is_some() { 1.0 } else { 0.5 },
         art_study: art,
     })
 }
@@ -1954,7 +1952,7 @@ async fn create_graph(
             height: analysis.height as f32,
             rotation: 0.0,
         }),
-        confidence: analysis.confidence,
+        confidence: 1.0,   // legacy ImageGraphNode field (H-conf-fleet removes it); the root node states facts, not a score
         properties: {
             let mut props = HashMap::new();
             props.insert("width".to_string(), Value::from(analysis.width));
@@ -2901,7 +2899,6 @@ mod tests {
             composition: CompositionAnalysis::default(),
             quality: ImageQuality::default(),
             metadata: HashMap::new(),
-            confidence: 0.9,
             art_study: None,
         };
 
