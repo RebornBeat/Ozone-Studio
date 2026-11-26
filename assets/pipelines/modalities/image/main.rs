@@ -39,6 +39,8 @@ pub const MODALITY: &str = "image";
 // ============================================================================
 
 mod art_study;
+#[path = "../../shared/feedback.rs"]
+mod feedback;   // F1 (2026-11-25): shared graph-feedback contract
 mod vision;   // 2026-11-25: native vision primitives (replaces OpenCV in the Python extractors/autotools)
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1143,7 +1145,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 let b = vision::gauss(&g, w, h, 3, None); let e = vision::canny(&b, w, h, 50.0, 150.0); let m = w.min(h) as f32;
                 let (minlen, gap) = ((0.05 * m).floor(), (0.015 * m).floor().max(2.0));
                 let segs = vision::hough_segments(&e, w, h, 360, (minlen as usize).max(30), minlen, gap);
-                let refined = if refine_lines && std::env::var("OZONE_FEEDBACK").map(|v| v != "off").unwrap_or(true) { let (r, it) = vision::refine_collinear(&segs, &e, w, 2.0, 2.0, gap); Some(serde_json::json!({"lines": r.iter().map(|(l, m)| serde_json::json!({"segment": l, "members": m})).collect::<Vec<_>>(), "iterations": it, "rule": "collinear (angle ≤ 2°, offset ≤ 2 px, gap ≤ max_gap) → total-least-squares re-fit through all member edge pixels; originals kept"})) } else { None };
+                let refined = if refine_lines && (feedback::enabled("lines") || std::env::var("OZONE_FEEDBACK").map(|v| v != "off").unwrap_or(true)) { let (r, it) = vision::refine_collinear(&segs, &e, w, 2.0, 2.0, gap); let mut run = feedback::Run::new("lines", vec!["collinear relationship between segments (a GLOBAL structure the local Hough vote does not use)".into(), "edge pixels of the image".into()], 50, Some("tools/voicebox-presentation/eval_lines_feedback.py"))?; run.iterations = it; run.converged = it < 50; Some(serde_json::json!({"feedback_run": run, "lines": r.iter().map(|(l, m)| serde_json::json!({"segment": l, "members": m})).collect::<Vec<_>>(), "iterations": it, "rule": "collinear (angle ≤ 2°, offset ≤ 2 px, gap ≤ max_gap) → total-least-squares re-fit through all member edge pixels; originals kept"})) } else { None };
                 out.insert("lines".into(), serde_json::json!({"refined": refined, "segments": segs, "total": segs.len(), "edge_pixels": e.iter().filter(|x| **x).count(), "min_len_px": minlen, "max_gap_px": gap, "method": "deterministic Hough (OpenCV's probabilistic Hough is randomised — not segment-identical)"}));
             }
             if vfx {
