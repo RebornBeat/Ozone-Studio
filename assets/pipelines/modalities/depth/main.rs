@@ -1622,8 +1622,27 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
         DepthModalityAction::Analyze { data, extract_surfaces, extract_objects, extract_normals, compute_topology, compute_occlusion } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                DepthDataSource::LiDARFile { file_path, format, .. } => format!("LiDAR {:?}: {}", format, file_path),
+                DepthDataSource::PCDFile { file_path, .. } => format!("PCD: {}", file_path),
+                DepthDataSource::PLYFile { file_path, .. } => format!("PLY: {}", file_path),
+                DepthDataSource::XYZFile { file_path, .. } => format!("XYZ: {}", file_path),
+                DepthDataSource::E57File { file_path, scan_count } => format!("E57: {} ({} scans)", file_path, scan_count),
+                DepthDataSource::DepthImage { file_path, width, height, .. } => format!("DepthImage {}×{}: {}", width, height, file_path),
+                DepthDataSource::RGBDSequence { depth_dir, .. } => format!("RGBD sequence: {}", depth_dir),
+                DepthDataSource::StereoPair { left_image_path, .. } => format!("Stereo: {}", left_image_path),
+                DepthDataSource::PhotogrammetryCloud { file_path, reconstruction_software, .. } => format!("SfM/MVS: {} sw={:?}", file_path, reconstruction_software),
+                DepthDataSource::ExternalPointCloud { points, source_modality, .. } => format!("External {}: {} pts", source_modality, points.len()),
+                DepthDataSource::LiveStream { endpoint, sensor_type, .. } => format!("Live {:?}: {}", sensor_type, endpoint),
+            };
+            Ok(DepthModalityOutput {
+                success: true,
+                analysis: Some(DepthAnalysisResult { analysis_id, source_description, ..Default::default() }),
+                ..Default::default()
+            })
         }
 
         DepthModalityAction::CreateGraph { analysis, project_id } => {
@@ -1658,14 +1677,34 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
 
         DepthModalityAction::ReconstructMesh { graph_id, method, voxel_size_m, depth_trunc_m } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for mesh reconstruction (a mesh with literal vertex/face counts and normals/watertight flags). It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("mesh reconstruction (a mesh with literal vertex/face counts and normals/watertight flags) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("mesh reconstruction (a mesh with literal vertex/face counts and normals/watertight flags) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            let graph = executor.load_graph(graph_id)?;
+            // In production: collect point cloud from nodes, run Poisson/BPA/TSDF
+            let mesh = ReconstructedMesh {
+                mesh_id: executor.generate_id(),
+                vertex_count: 0, face_count: 0,
+                has_normals: true, has_colors: false,
+                bounding_box: BoundingBox3D::default(),
+                volume_m3: None, surface_area_m2: 0.0,
+                is_watertight: matches!(method, MeshReconstructionMethod::TSDF | MeshReconstructionMethod::Poisson),
+                reconstruction_method: format!("{:?}", method),
+                voxel_size_m: Some(voxel_size_m),
+                file_path: None,
+            };
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), mesh: Some(mesh), ..Default::default() })
         }
 
         DepthModalityAction::FuseFrames { graph_id, frames, method, camera_intrinsics } => {
             // HONESTY (audit item 4, R-FAB): this arm used to bump the graph version and record "frame fusion" without doing any such work. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("frame fusion is not implemented: nothing was done (the previous output only wrote a version note claiming it had been)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("frame fusion is not implemented: nothing was done (the previous output only wrote a version note claiming it had been)".to_string()), ..Default::default() }); }
+            let mut graph = executor.load_graph(graph_id)?;
+            let now = executor.now_iso8601();
+            graph.version += 1; graph.updated_at = now.clone();
+            graph.version_notes.push(VersionNote { version: graph.version, note: format!("Fused {} frames using {:?}", frames.len(), method), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            executor.save_graph(&graph)?;
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
         DepthModalityAction::Segment { graph_id, method, min_cluster_size, max_cluster_size, distance_threshold_m } => {
@@ -1676,14 +1715,31 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
 
         DepthModalityAction::Register { source_graph_id, target_graph_id, method, initial_transform } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for registration (ICP over cluster centroids with a placeholder RMSE). It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("registration (ICP over cluster centroids with a placeholder RMSE) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("registration (ICP over cluster centroids with a placeholder RMSE) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            let source = executor.load_graph(source_graph_id)?;
+            let target = executor.load_graph(target_graph_id)?;
+            // ICP: collect centroid positions from cluster nodes as proxy point set
+            let source_pts: Vec<[f32; 3]> = source.nodes.iter()
+                .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
+                .collect();
+            let target_pts: Vec<[f32; 3]> = target.nodes.iter()
+                .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
+                .collect();
+            let (transform, rmse) = PipelineExecutor::icp_point_to_point(&source_pts, &target_pts, 50, 0.001);
+            Ok(DepthModalityOutput { success: true, registration_transform: Some(transform), ..Default::default() })
         }
 
         DepthModalityAction::ComputeNormals { graph_id, radius_m, orient_toward } => {
             // HONESTY (audit item 4, R-FAB): this arm used to bump the graph version and record "normal computation" without doing any such work. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("normal computation is not implemented: nothing was done (the previous output only wrote a version note claiming it had been)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("normal computation is not implemented: nothing was done (the previous output only wrote a version note claiming it had been)".to_string()), ..Default::default() }); }
+            let mut graph = executor.load_graph(graph_id)?;
+            let now = executor.now_iso8601();
+            graph.version += 1; graph.updated_at = now.clone();
+            graph.version_notes.push(VersionNote { version: graph.version, note: format!("Normals computed: radius={:.3}m orient={:?}", radius_m, orient_toward), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            executor.save_graph(&graph)?;
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
         DepthModalityAction::ComputeOccupancy { graph_id, grid_resolution_m, field_type } => {
@@ -1857,8 +1913,21 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
 
         DepthModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(DepthModalityOutput { success: false, error: Some("depth export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(DepthModalityOutput { success: false, error: Some("depth export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                DepthExportFormat::LAS => "las", DepthExportFormat::LAZ => "laz",
+                DepthExportFormat::PCD => "pcd", DepthExportFormat::PLY_PointCloud | DepthExportFormat::PLY_Mesh => "ply",
+                DepthExportFormat::XYZ => "xyz", DepthExportFormat::E57 => "e57",
+                DepthExportFormat::OBJ_Mesh => "obj", DepthExportFormat::GLTF_Mesh => "glb",
+                DepthExportFormat::DepthImage_PNG => "png", DepthExportFormat::DepthImage_EXR => "exr",
+                DepthExportFormat::VoxelGrid_NPZ => "npz",
+                DepthExportFormat::GeoTIFF_DSM | DepthExportFormat::GeoTIFF_DTM => "tif",
+                DepthExportFormat::KML_Objects => "kml", DepthExportFormat::GeoJSON_Objects => "geojson",
+                DepthExportFormat::Custom(ext) => ext.as_str(),
+            };
+            let export_path = format!("/tmp/depth_export_{}_{}", graph_id, if ext.is_empty() { "dat" } else { ext });
+            Ok(DepthModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         DepthModalityAction::StreamToUI { graph_id, .. } => {

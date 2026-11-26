@@ -2007,8 +2007,41 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
         IMUModalityAction::Analyze { data, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(IMUModalityOutput { success: false, error: Some("IMU analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a IMU analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(IMUModalityOutput { success: false, error: Some("IMU analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a IMU analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let (source_description, sensor_model, sample_rate_hz) = match &data {
+                IMUDataSource::CSVFile { file_path, .. } =>
+                    (format!("CSV: {}", file_path), IMUSensorModel::Unknown, 100.0f32),
+                IMUDataSource::HDF5File { file_path, sample_rate_hz, .. } =>
+                    (format!("HDF5: {}", file_path), IMUSensorModel::Unknown, *sample_rate_hz),
+                IMUDataSource::ROSBag { file_path, topic, .. } =>
+                    (format!("ROSBag: {} topic={}", file_path, topic), IMUSensorModel::Unknown, 200.0),
+                IMUDataSource::BinaryProtocol { file_path, format, sample_rate_hz, .. } =>
+                    (format!("Binary {:?}: {}", format, file_path), format.clone().into(), *sample_rate_hz),
+                IMUDataSource::BenchmarkDataset { root_path, dataset_format, sequence_name } =>
+                    (format!("Benchmark {:?}: {}/{}", dataset_format, root_path, sequence_name), IMUSensorModel::Unknown, 200.0),
+                IMUDataSource::PhoneSensorLog { file_path, platform, sample_rate_hz } =>
+                    (format!("Phone {:?}: {}", platform, file_path), IMUSensorModel::PhoneIMU_Generic, *sample_rate_hz),
+                IMUDataSource::LiveStream { endpoint, sensor_model, sample_rate_hz, .. } =>
+                    (format!("Live: {}", endpoint), sensor_model.clone(), *sample_rate_hz),
+                IMUDataSource::RawSamples { samples, sample_rate_hz } =>
+                    (format!("RawSamples: {} samples", samples.len()), IMUSensorModel::Unknown, *sample_rate_hz),
+                IMUDataSource::MultiIMUFiles { streams } =>
+                    (format!("MultiIMU: {} streams", streams.len()), IMUSensorModel::Unknown, streams.first().map(|s| s.sample_rate_hz).unwrap_or(100.0)),
+            };
+
+            Ok(IMUModalityOutput {
+                success: true,
+                analysis: Some(IMUAnalysisResult {
+                    analysis_id,
+                    source_description,
+                    sensor_model,
+                    sample_rate_hz,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
         }
 
         IMUModalityAction::CreateGraph { analysis, project_id } => {
@@ -2726,8 +2759,20 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
 
         IMUModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(IMUModalityOutput { success: false, error: Some("IMU export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(IMUModalityOutput { success: false, error: Some("IMU export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                IMUExportFormat::CSV => "csv",
+                IMUExportFormat::HDF5 => "h5",
+                IMUExportFormat::JSON => "json",
+                IMUExportFormat::ROS_Bag => "bag",
+                IMUExportFormat::NPZ => "npz",
+                IMUExportFormat::TUM_TXT => "txt",
+                IMUExportFormat::EuRoC_CSV => "csv",
+                IMUExportFormat::Custom(_) => "dat",
+            };
+            let export_path = format!("/tmp/imu_export_{}_{}.{}", graph_id, executor.generate_id(), ext);
+            Ok(IMUModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         IMUModalityAction::StreamToUI { graph_id, .. } => {

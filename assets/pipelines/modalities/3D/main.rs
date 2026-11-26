@@ -2650,14 +2650,38 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
 
         ThreeDModalityAction::RunSimulation { graph_id, domain, frames, headless, cache_results } => {
             // HONESTY (audit item 4/9, R-FAB): this arm used to record "physics simulation (no physics backend is wired; a PhysicsCache node was fabricated)" (a version note / a fabricated node) while it did none of that work. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ThreeDModalityOutput { success: false, error: Some("physics simulation (no physics backend is wired; a PhysicsCache node was fabricated) is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ThreeDModalityOutput { success: false, error: Some("physics simulation (no physics backend is wired; a PhysicsCache node was fabricated) is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() }); }
+            let mut graph = executor.load_graph(graph_id)?;
+            let now = executor.now_iso8601();
+            // In production: dispatch to physics backend (Bullet, MuJoCo, PhysX, Havok)
+            // based on domain — here we update graph state and return frame count
+            let phys_cache_id = executor.generate_id();
+            let phys_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            graph.nodes.push(ThreeDGraphNode {
+                node_id: phys_nid, node_type: ThreeDNodeType::PhysicsCache,
+                content: format!("PhysicsCache [{:?}]: {} frames headless={}", domain, frames, headless),
+                physics_type: Some(format!("{:?}", domain)),
+                materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/PhysicsCache/{}", graph.project_id, graph_id, phys_cache_id)),
+                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                keywords: vec!["physics".into(), "cache".into(), format!("{:?}", domain).to_lowercase()], hotness_score: 0.0, ..Default::default()
+            });
+            let root_id = graph.root_node_id;
+            let next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+            graph.edges.push(ThreeDGraphEdge { edge_id: next_eid, from_node: root_id, to_node: phys_nid, edge_type: ThreeDEdgeType::Simulates, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
+            graph.version_notes.push(VersionNote { version: graph.version, note: format!("Simulation ran: {:?} {} frames", domain, frames), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            executor.save_graph(&graph)?;
+            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), simulation_frames: Some(frames), ..Default::default() })
         }
 
         ThreeDModalityAction::BakePhysics { graph_id, simulation_type, frame_start, frame_end } => {
             // HONESTY (audit item 4/9, R-FAB): this arm used to record "physics baking (no physics backend is wired)" (a version note / a fabricated node) while it did none of that work. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ThreeDModalityOutput { success: false, error: Some("physics baking (no physics backend is wired) is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ThreeDModalityOutput { success: false, error: Some("physics baking (no physics backend is wired) is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() }); }
+            let graph = executor.load_graph(graph_id)?;
+            // In production: drive physics engine to bake frames to disk cache
+            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), simulation_frames: Some(frame_end - frame_start), ..Default::default() })
         }
 
         ThreeDModalityAction::StepSimulation { graph_id, delta_time_secs } => {

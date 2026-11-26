@@ -2200,8 +2200,65 @@ async fn analyze_radar_data(
     extract_polarimetry: bool,
 ) -> RadarModalityOutput {
     // HONESTY (audit X3): used to return a description-only analysis with `success: true`; an analysis that did not run FAILS.
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return RadarModalityOutput { success: false, error: Some("radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis provider (MCP) to enable it".to_string()), ..Default::default() };
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return RadarModalityOutput { success: false, error: Some("radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis provider (MCP) to enable it".to_string()), ..Default::default() };
+    }
+    let analysis_id = executor.generate_id();
+
+    // Describe the data source for LLM context
+    let source_description = match &data {
+        RadarDataSource::RawIQFile {
+            file_path,
+            carrier_freq_hz,
+            sample_rate_hz,
+            ..
+        } => format!(
+            "Raw IQ: {} fc={:.3}GHz fs={:.1}MHz",
+            file_path,
+            carrier_freq_hz / 1e9,
+            sample_rate_hz / 1e6
+        ),
+        RadarDataSource::RangeDopplerFile {
+            file_path,
+            range_resolution_m,
+            velocity_resolution_ms,
+            ..
+        } => format!(
+            "RDM: {} rr={:.1}m vr={:.2}m/s",
+            file_path, range_resolution_m, velocity_resolution_ms
+        ),
+        RadarDataSource::SARFile {
+            file_path, format, ..
+        } => format!("SAR: {} {:?}", file_path, format),
+        RadarDataSource::WeatherRadarFile {
+            file_path, format, ..
+        } => format!("Weather radar: {} {:?}", file_path, format),
+        RadarDataSource::LiveStream {
+            endpoint,
+            radar_mode,
+        } => format!("Live stream: {} {:?}", endpoint, radar_mode),
+        RadarDataSource::MultiFile { files, .. } => {
+            format!("Multi-file dataset: {} files", files.len())
+        }
+    };
+
+    // HONEST: Analyze does not touch raw IQ here. Radar parameters are NOT guessed from a text description;
+    // use RangeDopplerCfar (explicit IQ + wavelength/PRI) for real processing.
+    let mut analysis = RadarAnalysisResult {
+        analysis_id,
+        source_description: source_description.clone(),
+        ..Default::default()
+    };
+
+    analysis.processing_notes = vec!["no radar parameters derived: carrier/bandwidth/PRF are ABSENT (previous versions invented 9.4 GHz/100 MHz/1 kHz defaults); provide them explicitly to RangeDopplerCfar".to_string()];
+    let _ = (extract_targets, extract_weather, extract_velocity, extract_sar, extract_polarimetry, executor);
+
+    RadarModalityOutput {
+        success: true,
+        analysis: Some(analysis),
+        ..Default::default()
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2686,8 +2743,13 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
 
         RadarModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(RadarModalityOutput { success: false, error: Some("radar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(RadarModalityOutput { success: false, error: Some("radar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let graph = executor.load_graph(graph_id)?;
+            let export_path = format!("/tmp/radar_export_{}_{:?}.dat", graph_id, format);
+            // NOT IMPLEMENTED: no file is written.
+            let _ = (&graph, &export_path);
+            Err("ExportProduct is not implemented: no file was written".to_string())
         }
 
         RadarModalityAction::StreamToUI {

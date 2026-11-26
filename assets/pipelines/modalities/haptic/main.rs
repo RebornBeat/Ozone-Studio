@@ -2059,8 +2059,30 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
         HapticModalityAction::Analyze { data, extract_contact_events, extract_texture, extract_force_profiles, extract_vibration, classify_material } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(HapticModalityOutput { success: false, error: Some("haptic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a haptic analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(HapticModalityOutput { success: false, error: Some("haptic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a haptic analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let (source_description, sensor_model) = match &data {
+                HapticDataSource::TactileArrayFile { file_path, sensor_model, array_rows, array_cols, sample_rate_hz, .. } =>
+                    (format!("TactileArray: {} {:?} {}×{} @{:.0}Hz", file_path, sensor_model, array_rows, array_cols, sample_rate_hz), sensor_model.clone()),
+                HapticDataSource::ForceTorqueFile { file_path, sensor_model, sample_rate_hz, .. } =>
+                    (format!("ForceTorque: {} {} @{:.0}Hz", file_path, sensor_model, sample_rate_hz), TactileSensorModel::Unknown),
+                HapticDataSource::FSRFile { file_path, sample_rate_hz, max_force_n, .. } =>
+                    (format!("FSR: {} @{:.0}Hz max={:.0}N", file_path, sample_rate_hz, max_force_n), TactileSensorModel::Unknown),
+                HapticDataSource::PiezoFile { file_path, sample_rate_hz, .. } =>
+                    (format!("Piezo: {} @{:.0}Hz", file_path, sample_rate_hz), TactileSensorModel::Unknown),
+                HapticDataSource::OpticalTactileFile { file_path, frame_rate_hz, .. } =>
+                    (format!("OpticalTactile: {} @{:.0}fps", file_path, frame_rate_hz), TactileSensorModel::GelSight_Mini),
+                HapticDataSource::GloveFile { file_path, sensor_count, .. } =>
+                    (format!("Glove: {} {} sensors", file_path, sensor_count), TactileSensorModel::Unknown),
+                HapticDataSource::MultiModalFile { file_path, channels, .. } =>
+                    (format!("MultiModal: {} {} channels", file_path, channels.len()), TactileSensorModel::Unknown),
+                HapticDataSource::LiveStream { endpoint, sensor_type, sample_rate_hz } =>
+                    (format!("Live {:?}: {} @{:.0}Hz", sensor_type, endpoint, sample_rate_hz), sensor_type.clone()),
+                HapticDataSource::RawData { pressure_maps, force_torque, .. } =>
+                    (format!("RawData: {} pmaps {} ft samples", pressure_maps.len(), force_torque.len()), TactileSensorModel::Unknown),
+            };
+            Ok(HapticModalityOutput { success: true, analysis: Some(HapticAnalysisResult { analysis_id, source_description, sensor_model, sample_rate_hz: 1000.0, ..Default::default() }), ..Default::default() })
         }
 
         HapticModalityAction::CreateGraph { analysis, project_id } => {
@@ -2331,8 +2353,10 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
 
         HapticModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(HapticModalityOutput { success: false, error: Some("haptic export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(HapticModalityOutput { success: false, error: Some("haptic export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let export_path = format!("/tmp/haptic_export_{}_{:?}.dat", graph_id, format);
+            Ok(HapticModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         HapticModalityAction::StreamToUI { graph_id, .. } => {

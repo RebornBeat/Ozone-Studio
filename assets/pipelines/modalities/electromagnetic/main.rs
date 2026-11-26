@@ -1543,8 +1543,26 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
         EMModalityAction::Analyze { data, detect_signals, classify_modulations, locate_emitters, model_propagation } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(EMModalityOutput { success: false, error: Some("electromagnetic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a electromagnetic analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(EMModalityOutput { success: false, error: Some("electromagnetic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a electromagnetic analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                EMDataSource::IQFile { file_path, center_freq_hz, sample_rate_hz, .. } =>
+                    format!("IQ: {} fc={:.1}MHz sr={:.1}MSPS", file_path, center_freq_hz / 1e6, sample_rate_hz / 1e6),
+                EMDataSource::SpectrumFile { file_path, freq_start_hz, freq_end_hz, .. } =>
+                    format!("Spectrum: {} {:.0}–{:.0}MHz", file_path, freq_start_hz / 1e6, freq_end_hz / 1e6),
+                EMDataSource::SpectrumScan { file_path, scan_start_hz, scan_stop_hz, .. } =>
+                    format!("Scan: {} {:.0}–{:.0}MHz", file_path, scan_start_hz / 1e6, scan_stop_hz / 1e6),
+                EMDataSource::LiveSDR { endpoint, center_freq_hz, .. } =>
+                    format!("LiveSDR: {} fc={:.1}MHz", endpoint, center_freq_hz / 1e6),
+                EMDataSource::TDOAMeasurements { sensor_files, .. } =>
+                    format!("TDOA: {} sensors", sensor_files.len()),
+                EMDataSource::AntennaPattern { file_path, frequency_hz, .. } =>
+                    format!("Antenna: {} {:.0}MHz", file_path, frequency_hz / 1e6),
+                EMDataSource::ArrayCapture { element_files, center_freq_hz, .. } =>
+                    format!("Array: {} elements fc={:.1}MHz", element_files.len(), center_freq_hz / 1e6),
+            };
+            Ok(EMModalityOutput { success: true, analysis: Some(EMAnalysisResult { analysis_id, source_description, ..Default::default() }), ..Default::default() })
         }
 
         EMModalityAction::CreateGraph { analysis, project_id } => {
@@ -2100,8 +2118,31 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
 
         EMModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(EMModalityOutput { success: false, error: Some("electromagnetic export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(EMModalityOutput { success: false, error: Some("electromagnetic export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let graph = executor.load_graph(graph_id)?;
+            let ext = match &format {
+                EMExportFormat::GeoJSON  => "geojson",
+                EMExportFormat::KML      => "kml",
+                EMExportFormat::CSV      => "csv",
+                EMExportFormat::SigMF    => "sigmf-meta",
+                EMExportFormat::HDF5     => "h5",
+                EMExportFormat::WigleCSV => "csv",
+                EMExportFormat::GNSS_XML => "xml",
+                EMExportFormat::Custom(s) => "dat",
+            };
+            let export_path = format!("/tmp/em_export_{}_{:?}.{}", graph_id, format, ext);
+
+            // NOT IMPLEMENTED: no file is written; success is false (the path below is never created).
+            // Target formats (future): GeoJSON/KML/CSV/SigMF/HDF5.
+            // GeoJSON: emitter nodes with location → FeatureCollection
+            // KML: coverage maps + emitter placemarks
+            // CSV: signal table with freq/power/modulation/protocol columns
+            // SigMF: signal metadata annotation file
+            // HDF5: PSD arrays, coverage grids, raw processed data
+
+            let _ = &export_path;
+            Ok(EMModalityOutput { success: false, graph_id: Some(graph_id), error: Some("ExportProduct is not implemented: no file was written".to_string()), ..Default::default() })
         }
 
         EMModalityAction::StreamToUI { graph_id, session_id, display_mode } => {

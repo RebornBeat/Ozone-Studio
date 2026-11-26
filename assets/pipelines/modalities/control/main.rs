@@ -2277,8 +2277,27 @@ pub async fn execute(input: ControlModalityAction) -> Result<ControlModalityOutp
         ControlModalityAction::Analyze { data, analyze_stability, analyze_performance, analyze_robustness, identify_system } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ControlModalityOutput { success: false, error: Some("control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ControlModalityOutput { success: false, error: Some("control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                ControlDataSource::MatlabFile { file_path, .. }        => format!("MATLAB: {}", file_path),
+                ControlDataSource::Simulink { file_path, .. }          => format!("Simulink: {}", file_path),
+                ControlDataSource::ModelicaFMU { file_path, model_name } => format!("FMU: {} ({})", file_path, model_name),
+                ControlDataSource::PythonControl { file_path, .. }     => format!("Python: {}", file_path),
+                ControlDataSource::StateSpaceMatrices { a_file, .. }   => format!("SS matrices: {}", a_file),
+                ControlDataSource::TransferFunctionCoefficients { file_path, .. } => format!("TF: {}", file_path),
+                ControlDataSource::TimeSeries { file_path, .. }        => format!("TimeSeries: {}", file_path),
+                ControlDataSource::RobotDescription { file_path, format, .. } => format!("Robot {:?}: {}", format, file_path),
+                ControlDataSource::ROS2Bag { file_path, topics }       => format!("ROS2Bag: {} ({} topics)", file_path, topics.len()),
+                ControlDataSource::InlinePlant { plant }               => format!("InlinePlant: {}", plant.name),
+                ControlDataSource::LiveStream { endpoint, .. }         => format!("LiveStream: {}", endpoint),
+            };
+            Ok(ControlModalityOutput {
+                success: true,
+                analysis: Some(ControlAnalysisResult { analysis_id, source_description, ..Default::default() }),
+                ..Default::default()
+            })
         }
 
         ControlModalityAction::CreateGraph { analysis, project_id } => {
@@ -2985,8 +3004,29 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
 
         ControlModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ControlModalityOutput { success: false, error: Some("control export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ControlModalityOutput { success: false, error: Some("control export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                ControlExportFormat::MATLAB_M         => "m",
+                ControlExportFormat::Python_Control   => "py",
+                ControlExportFormat::Simulink_SLX     => "slx",
+                ControlExportFormat::ACADO            => "cpp",
+                ControlExportFormat::Casadi_Python    => "py",
+                ControlExportFormat::JSON_Schema      => "json",
+                ControlExportFormat::CSV_Bode         => "csv",
+                ControlExportFormat::CSV_StepResponse => "csv",
+                ControlExportFormat::Custom(s)        => "dat",
+            };
+            // Only the JSON export is implemented; every other format answers honestly instead of
+            // returning a path to a file that was never written.
+            if !matches!(format, ControlExportFormat::JSON_Schema) {
+                return Ok(ControlModalityOutput { success: false, error: Some(format!("export format {:?} is not implemented; no file was written", format)), ..Default::default() });
+            }
+            let graph = executor.load_graph(graph_id)?;
+            let export_path = std::env::temp_dir().join(format!("ctrl_export_{}.{}", graph_id, ext)).to_string_lossy().to_string();
+            let body = serde_json::to_string_pretty(&graph).map_err(|e| format!("export serialization failed: {}", e))?;
+            std::fs::write(&export_path, body).map_err(|e| format!("export write failed: {}", e))?;
+            Ok(ControlModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         ControlModalityAction::StreamToUI { graph_id, .. } => {

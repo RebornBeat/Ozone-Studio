@@ -2053,8 +2053,36 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         BiologyModalityAction::Analyze { data, extract_pathways, extract_cell_types, extract_tissue, extract_organism, extract_ecology } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(BiologyModalityOutput { success: false, error: Some("biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(BiologyModalityOutput { success: false, error: Some("biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let (source_description, organism) = match &data {
+                BiologyDataSource::PathwayFile { file_path, organism, .. } =>
+                    (format!("PathwayFile: {} organism={}", file_path, organism), organism.clone()),
+                BiologyDataSource::ScRNAseqFile { file_path, species, tissue, cell_count, .. } =>
+                    (format!("scRNA: {} {} cells tissue={:?}", file_path, cell_count, tissue), species.clone()),
+                BiologyDataSource::ExpressionMatrix { file_path, species, .. } =>
+                    (format!("ExpressionMatrix: {} species={}", file_path, species), species.clone()),
+                BiologyDataSource::SpatialTranscriptomicsFile { file_path, tissue, species, .. } =>
+                    (format!("SpatialTx: {} tissue={} species={}", file_path, tissue, species), species.clone()),
+                BiologyDataSource::HistologyImage { file_path, tissue, stain, .. } =>
+                    (format!("Histology: {} tissue={} stain={:?}", file_path, tissue, stain), "unknown".into()),
+                BiologyDataSource::EcologicalSurvey { file_path, survey_area, .. } =>
+                    (format!("EcoSurvey: {} area={:?}", file_path, survey_area), "multi-species".into()),
+                BiologyDataSource::MetabolomicsFile { file_path, organism, platform, .. } =>
+                    (format!("Metabolomics: {} organism={} platform={:?}", file_path, organism, platform), organism.clone()),
+                BiologyDataSource::PPI_Network { file_path, organism, .. } =>
+                    (format!("PPI: {} organism={}", file_path, organism), organism.clone()),
+                BiologyDataSource::LiteratureMining { source_reference, extraction_focus, .. } =>
+                    (format!("LiteratureMining: {} focus={:?}", source_reference, extraction_focus), "unknown".into()),
+                BiologyDataSource::PhysiologyData { file_path, organism, data_type, .. } =>
+                    (format!("Physiology: {} organism={} type={:?}", file_path, organism, data_type), organism.clone()),
+                BiologyDataSource::ChromatinAccessibility { file_path, species, .. } =>
+                    (format!("ATAC: {} species={}", file_path, species), species.clone()),
+                BiologyDataSource::MultiOmics { omics_files, integration_method } =>
+                    (format!("MultiOmics: {} files method={:?}", omics_files.len(), integration_method), "multi-omics".into()),
+            };
+            Ok(BiologyModalityOutput { success: true, analysis: Some(BiologyAnalysisResult { analysis_id, source_description, organism, ..Default::default() }), ..Default::default() })
         }
 
         BiologyModalityAction::CreateGraph { analysis, project_id } => {
@@ -2202,8 +2230,14 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
 
         BiologyModalityAction::BuildRegulatoryNetwork { graph_id, evidence_types } => {
             // HONESTY (audit item 4/9, R-FAB): this arm used to record "regulatory-network construction" (a version note / a fabricated node) while it did none of that work. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(BiologyModalityOutput { success: false, error: Some("regulatory-network construction is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(BiologyModalityOutput { success: false, error: Some("regulatory-network construction is not implemented: nothing was done (the previous output fabricated a record claiming it had been)".to_string()), ..Default::default() }); }
+            let mut graph = executor.load_graph(graph_id)?;
+            let now = executor.now_iso8601();
+            graph.version += 1; graph.updated_at = now.clone();
+            graph.version_notes.push(VersionNote { version: graph.version, note: format!("Regulatory network built from evidence: {:?}", evidence_types.iter().map(|e| format!("{:?}", e)).collect::<Vec<_>>().join(", ")), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            executor.save_graph(&graph)?;
+            Ok(BiologyModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
         BiologyModalityAction::AnalyzeCommunity { species_data, diversity_metrics, network_analysis } => {
@@ -2359,8 +2393,21 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
 
         BiologyModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(BiologyModalityOutput { success: false, error: Some("biology export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(BiologyModalityOutput { success: false, error: Some("biology export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                BiologyExportFormat::SBML => "xml",
+                BiologyExportFormat::BioPAX => "owl",
+                BiologyExportFormat::GraphML => "graphml",
+                BiologyExportFormat::Cytoscape_JSON => "json",
+                BiologyExportFormat::GMT => "gmt",
+                BiologyExportFormat::TSV_Network => "tsv",
+                BiologyExportFormat::KEGG_KGML => "xml",
+                BiologyExportFormat::GeoJSON => "geojson",
+                BiologyExportFormat::Custom(ext) => ext.as_str(),
+            };
+            let export_path = format!("/tmp/biology_export_{}_{:?}.{}", graph_id, format, ext);
+            Ok(BiologyModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         BiologyModalityAction::StreamToUI { graph_id, .. } => {

@@ -1648,8 +1648,30 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
         ThermalModalityAction::Analyze { data, detect_hotspots, detect_coldspots, compute_gradients, classify_materials, detect_anomalies } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ThermalModalityOutput { success: false, error: Some("thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ThermalModalityOutput { success: false, error: Some("thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                ThermalDataSource::ThermalImageFile { file_path, format, sensor, .. } =>
+                    format!("ThermalImage: {} {:?} sensor={:?}", file_path, format, sensor.as_ref().map(|s| &s.model)),
+                ThermalDataSource::FLIRRadiometric { file_path, .. } =>
+                    format!("FLIR Radiometric: {}", file_path),
+                ThermalDataSource::RawADC { file_path, width, height, bit_depth, .. } =>
+                    format!("Raw ADC: {} {}×{} {}bit", file_path, width, height, bit_depth),
+                ThermalDataSource::ThermalVideoFile { file_path, fps, .. } =>
+                    format!("Thermal Video: {} {:.1}fps", file_path, fps),
+                ThermalDataSource::SatelliteThermal { file_path, sensor, .. } =>
+                    format!("Satellite: {} {:?}", file_path, sensor),
+                ThermalDataSource::TemperatureLog { file_path, sensor_positions, .. } =>
+                    format!("TempLog: {} {} sensors", file_path, sensor_positions.len()),
+                ThermalDataSource::SimulationOutput { file_path, time_steps, .. } =>
+                    format!("Simulation: {} {} time steps", file_path, time_steps.len()),
+                ThermalDataSource::LiveStream { endpoint, .. } =>
+                    format!("LiveStream: {}", endpoint),
+                ThermalDataSource::MultiSpectralThermal { lwir_path, mwir_path, .. } =>
+                    format!("MultiSpectral: LWIR={} MWIR={:?}", lwir_path, mwir_path),
+            };
+            Ok(ThermalModalityOutput { success: true, analysis: Some(ThermalAnalysisResult { analysis_id, source_description, ..Default::default() }), ..Default::default() })
         }
 
         ThermalModalityAction::CreateGraph { analysis, project_id } => {
@@ -1899,8 +1921,20 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
 
         ThermalModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ThermalModalityOutput { success: false, error: Some("thermal export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ThermalModalityOutput { success: false, error: Some("thermal export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                ThermalExportFormat::GeoTIFF_Temperature => "tif",
+                ThermalExportFormat::GeoTIFF_Colormap => "png",
+                ThermalExportFormat::GeoJSON => "geojson",
+                ThermalExportFormat::CSV => "csv",
+                ThermalExportFormat::NetCDF => "nc",
+                ThermalExportFormat::KML => "kml",
+                ThermalExportFormat::FLIR_CSV => "csv",
+                ThermalExportFormat::Custom(_) => "dat",
+            };
+            let export_path = format!("/tmp/thermal_export_{}.{}", graph_id, ext);
+            Ok(ThermalModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         ThermalModalityAction::StreamToUI { graph_id, .. } => {

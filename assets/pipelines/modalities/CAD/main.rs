@@ -1879,8 +1879,28 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
             if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(executor, file_path)); }
             if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(executor, file_path)); }
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let (source_format, source_path, is_assembly) = match &data {
+                CADDataSource::STEP { file_path } => ("STEP".into(), Some(file_path.clone()), false),
+                CADDataSource::IGES { file_path } => ("IGES".into(), Some(file_path.clone()), false),
+                CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } => ("BRep".into(), Some(file_path.clone()), false),
+                CADDataSource::F3D { file_path } => ("F3D".into(), Some(file_path.clone()), true),
+                CADDataSource::FCStd { file_path } => ("FCStd".into(), Some(file_path.clone()), true),
+                CADDataSource::SLDPRT { file_path } => ("SLDPRT".into(), Some(file_path.clone()), false),
+                CADDataSource::SLDASM { file_path } => ("SLDASM".into(), Some(file_path.clone()), true),
+                CADDataSource::IPT { file_path } => ("IPT".into(), Some(file_path.clone()), false),
+                CADDataSource::IAM { file_path } => ("IAM".into(), Some(file_path.clone()), true),
+                CADDataSource::CATPART { file_path } => ("CATPART".into(), Some(file_path.clone()), false),
+                CADDataSource::CATPRODUCT { file_path } => ("CATPRODUCT".into(), Some(file_path.clone()), true),
+                CADDataSource::X_T { file_path } | CADDataSource::X_B { file_path } => ("Parasolid".into(), Some(file_path.clone()), false),
+                CADDataSource::SAT { file_path } => ("ACIS".into(), Some(file_path.clone()), false),
+                CADDataSource::JT { file_path } => ("JT".into(), Some(file_path.clone()), false),
+                CADDataSource::Parametric { name, .. } => ("Parametric".into(), None, false),
+                CADDataSource::AssemblyManifest { manifest_path } => ("Manifest".into(), Some(manifest_path.clone()), true),
+            };
+            Ok(CADModalityOutput { success: true, analysis: Some(CADAnalysisResult { analysis_id, source_format, source_path, is_assembly, ..Default::default() }), ..Default::default() })
         }
 
         CADModalityAction::CreateGraph { analysis, project_id } => {

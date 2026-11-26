@@ -7890,4 +7890,3 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-11-26 SimilarTo expansion:** shared `similarity.rs`; dna (k-mers) and code (shingles) `SimilarityNeighbours`; `nominate_similar.py` for chemistry, dna, code and features.
 - **2026-11-26 stale-cap sweep:** about 25 fixed data limits removed across the extractors, studies, pipelines and the eval script (list in capture §11).
 - **2026-11-26 constants-as-judgements sweep:** BCI cognitive state now reports only published indices; haptic KNN reports measured |ΔRa| (no invented scores); image analysis confidence removed; network 0.7 weight removed. The remaining LLM-score and consciousness-constant items are listed in capture §11.
-- **2026-11-26:** deleted 51 unreachable canned/fabricated bodies (1261 lines, 18 crates) behind the honest early returns, plus EEG `rand_float`. Brace balance verified.

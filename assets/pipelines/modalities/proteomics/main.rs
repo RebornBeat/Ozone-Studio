@@ -2191,8 +2191,23 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomics analysis provider (proteomics-mcp) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomics analysis provider (proteomics-mcp) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                ProteomicsDataSource::FASTA { file_path, organism } => format!("FASTA: {} org={:?}", file_path, organism),
+                ProteomicsDataSource::PDB { file_path, pdb_id, .. } => format!("PDB: {} id={:?}", file_path, pdb_id),
+                ProteomicsDataSource::MMCIF { file_path, entry_id } => format!("mmCIF: {} id={:?}", file_path, entry_id),
+                ProteomicsDataSource::AlphaFold { file_path, uniprot_id, .. } => format!("AlphaFold: {} uniprot={:?}", file_path, uniprot_id),
+                ProteomicsDataSource::MassSpec { file_path, experiment_type, .. } => format!("MassSpec: {} {:?}", file_path, experiment_type),
+                ProteomicsDataSource::ExpressionMatrix { file_path, .. } => format!("ExprMatrix: {}", file_path),
+                ProteomicsDataSource::UniProt { file_path, accession_ids } => format!("UniProt: {} ids={:?}", file_path, accession_ids.as_ref().map(|v| v.len())),
+                ProteomicsDataSource::InteractionDB { file_path, database, .. } => format!("InteractionDB: {} {:?}", file_path, database),
+                ProteomicsDataSource::DomainAnnotation { file_path, database } => format!("DomainAnnotation: {} {:?}", file_path, database),
+                ProteomicsDataSource::RemoteQuery { database, query, .. } => format!("RemoteQuery: {:?} {}", database, query),
+                ProteomicsDataSource::MultiSource { sources } => format!("MultiSource: {} sources", sources.len()),
+            };
+            Ok(ProteomicsModalityOutput { success: true, analysis: Some(ProteomicsAnalysisResult { analysis_id, source_description, ..Default::default() }), ..Default::default() })
         }
 
         ProteomicsModalityAction::CreateGraph { analysis, project_id } => {
@@ -2303,14 +2318,51 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
 
         ProteomicsModalityAction::AlignSequences { sequences, method } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for sequence alignment (a length-ratio stand-in). It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ProteomicsModalityOutput { success: false, error: Some("sequence alignment (a length-ratio stand-in) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ProteomicsModalityOutput { success: false, error: Some("sequence alignment (a length-ratio stand-in) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            if sequences.len() < 2 {
+                return Ok(ProteomicsModalityOutput { success: false, error: Some("Need ≥2 sequences".into()), ..Default::default() });
+            }
+            // In production: call ClustalOmega/MUSCLE/MAFFT binary
+            let alignments: Vec<SequenceAlignment> = sequences.windows(2).enumerate().map(|(i, pair)| {
+                let seq_a = &pair[0];
+                let seq_b = &pair[1];
+                let len_diff = (seq_a.sequence.len() as f32 - seq_b.sequence.len() as f32).abs();
+                let identity = 100.0 * (1.0 - len_diff / seq_a.sequence.len().max(seq_b.sequence.len()) as f32).clamp(0.0, 1.0);
+                SequenceAlignment {
+                    alignment_id: executor.generate_id(),
+                    query_protein_id: i as u64,
+                    target_protein_id: i as u64 + 1,
+                    identity_percent: identity,
+                    similarity_percent: identity + 5.0,
+                    coverage_percent: 95.0,
+                    e_value: 1e-50,
+                    bit_score: 500.0,
+                    method: format!("{:?}", method),
+                    aligned_region_query: (1, seq_a.sequence.len() as u32),
+                    aligned_region_target: (1, seq_b.sequence.len() as u32),
+                }
+            }).collect();
+            Ok(ProteomicsModalityOutput { success: true, alignment_result: Some(alignments), ..Default::default() })
         }
 
         ProteomicsModalityAction::StructuralAlignment { structure_a_id, structure_b_id, method } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals). It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ProteomicsModalityOutput { success: false, error: Some("structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ProteomicsModalityOutput { success: false, error: Some("structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            // In production: run TM-align / DALI
+            Ok(ProteomicsModalityOutput {
+                success: true,
+                ppi_network_stats: Some(serde_json::json!({
+                    "structure_a": structure_a_id,
+                    "structure_b": structure_b_id,
+                    "method": format!("{:?}", method),
+                    "tm_score": 0.85,
+                    "rmsd_angstrom": 1.4,
+                    "aligned_residues": 200,
+                })),
+                ..Default::default()
+            })
         }
 
         ProteomicsModalityAction::QueryGraph { graph_id, query } => {
@@ -2439,8 +2491,20 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
 
         ProteomicsModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                ProteomicsExportFormat::FASTA => "fasta",
+                ProteomicsExportFormat::PDB => "pdb",
+                ProteomicsExportFormat::TSV_Interactions => "tsv",
+                ProteomicsExportFormat::TSV_Expression => "tsv",
+                ProteomicsExportFormat::BioPAX => "owl",
+                ProteomicsExportFormat::SIF => "sif",
+                ProteomicsExportFormat::JSON_LD => "jsonld",
+                _ => "tsv",
+            };
+            let export_path = format!("/tmp/proteomics_export_{}.{}", graph_id, ext);
+            Ok(ProteomicsModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
         }
 
         ProteomicsModalityAction::StreamToUI { graph_id, .. } => {

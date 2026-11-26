@@ -1883,8 +1883,35 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
         NetworkModalityAction::Analyze { data, discover_hosts, map_services, analyze_flows, detect_anomalies, compute_resilience } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(NetworkModalityOutput { success: false, error: Some("network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network analysis provider (MCP) to enable it".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(NetworkModalityOutput { success: false, error: Some("network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+            let analysis_id = executor.generate_id();
+            let source_description = match &data {
+                NetworkDataSource::NmapXML { file_path } => format!("nmap: {}", file_path),
+                NetworkDataSource::PcapFile { file_path, link_type } => format!("pcap: {} link={:?}", file_path, link_type),
+                NetworkDataSource::NetFlowFile { file_path, format } => format!("netflow: {} {:?}", file_path, format),
+                NetworkDataSource::SNMPWalk { file_path, .. } => format!("snmp: {}", file_path),
+                NetworkDataSource::BGPDump { file_path, format } => format!("bgp: {} {:?}", file_path, format),
+                NetworkDataSource::CloudTopology { provider, config_path } => format!("cloud: {:?} {}", provider, config_path),
+                NetworkDataSource::KubernetesTopology { namespace, .. } => format!("k8s: ns={:?}", namespace),
+                NetworkDataSource::LLDPNeighbors { file_path } => format!("lldp: {}", file_path),
+                NetworkDataSource::ZeekLogs { log_dir } => format!("zeek: {}", log_dir),
+                NetworkDataSource::FirewallRules { file_path, format } => format!("fw: {} {:?}", file_path, format),
+                NetworkDataSource::SDNController { endpoint, controller_type } => format!("sdn: {:?} {}", controller_type, endpoint),
+                NetworkDataSource::IPv6Neighbors { file_path } => format!("ipv6-nd: {}", file_path),
+                NetworkDataSource::LiveCapture { interface, filter } => format!("live: {} filter={:?}", interface, filter),
+                NetworkDataSource::MultiSource { sources, .. } => format!("multi: {} sources", sources.len()),
+            };
+            Ok(NetworkModalityOutput {
+                success: true,
+                analysis: Some(NetworkAnalysisResult {
+                    analysis_id, source_description,
+                    topology_type: TopologyType::Unknown,
+                    capture_timestamp: executor.generate_id() as f64 / 1e9,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
         }
 
         NetworkModalityAction::CreateGraph { analysis, project_id } => {
@@ -2013,14 +2040,34 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
 
         NetworkModalityAction::DiscoverNetwork { target, scan_type, port_range, timeout_ms } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for network discovery (hosts the arm did not discover were returned). It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(NetworkModalityOutput { success: false, error: Some("network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(NetworkModalityOutput { success: false, error: Some("network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            // In production: invoke nmap/masscan with constructed arguments, parse output
+            // Here we return an empty discovery result with a description
+            let cidr = target.cidr.as_deref().unwrap_or("0.0.0.0/0");
+            let hosts: Vec<NetworkHost> = target.host_list.iter().enumerate().map(|(i, ip)| NetworkHost {
+                host_id: executor.generate_id(),
+                ip_addresses: vec![ip.clone()],
+                host_type: HostType::Unknown,
+                criticality: HostCriticality::Unknown,
+                is_internal: true,
+                last_seen: executor.generate_id() as f64 / 1e9,
+                ..Default::default()
+            }).collect();
+            Ok(NetworkModalityOutput { success: true, discovered_hosts: Some(hosts), ..Default::default() })
         }
 
         NetworkModalityAction::AnalyzeCapture { pcap_path, flow_timeout_sec, layer_depth } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for packet-capture analysis. It FAILS instead.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(NetworkModalityOutput { success: false, error: Some("packet-capture analysis is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(NetworkModalityOutput { success: false, error: Some("packet-capture analysis is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            // In production: use libpcap/dpkt/scapy via subprocess to reconstruct flows
+            let analysis = NetworkAnalysisResult {
+                analysis_id: executor.generate_id(),
+                source_description: format!("pcap: {} layer={}", pcap_path, layer_depth),
+                ..Default::default()
+            };
+            Ok(NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
         NetworkModalityAction::AnalyzeRoutingTopology { routing_data, include_as_paths } => {
@@ -2460,8 +2507,78 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
 
         NetworkModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(NetworkModalityOutput { success: false, error: Some("network export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(NetworkModalityOutput { success: false, error: Some("network export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            let ext = match &format {
+                NetworkExportFormat::GraphML => "graphml",
+                NetworkExportFormat::Cytoscape_JSON => "json",
+                NetworkExportFormat::D3_JSON => "json",
+                NetworkExportFormat::GEXF => "gexf",
+                NetworkExportFormat::GeoJSON => "geojson",
+                NetworkExportFormat::CSV_Edgelist => "csv",
+                NetworkExportFormat::DOT => "dot",
+                NetworkExportFormat::Nmap_XML => "xml",
+                NetworkExportFormat::NetFlow_CSV => "csv",
+                NetworkExportFormat::Custom(ref s) => "dat",
+            };
+            let graph = executor.load_graph(graph_id)?;
+            let export_path = format!("/tmp/net_export_{}_{:?}.{}", graph_id, format, ext);
+
+            // Produce actual content for text-based formats
+            match &format {
+                NetworkExportFormat::CSV_Edgelist => {
+                    let mut csv = String::from("from_node_id,to_node_id,edge_type,weight\n");
+                    for e in &graph.edges {
+                        csv.push_str(&format!("{},{},{:?},{:.3}\n", e.from_node, e.to_node, e.edge_type, e.weight));
+                    }
+                    let _ = std::fs::write(&export_path, csv);
+                }
+                NetworkExportFormat::DOT => {
+                    let mut dot = format!("digraph network_{} {{\n", graph_id);
+                    dot.push_str("  graph [layout=neato];\n");
+                    for n in graph.nodes.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                        let label = n.content.chars().take(30).collect::<String>().replace('"', "'");
+                        dot.push_str(&format!("  {} [label=\"{}\"];\n", n.node_id, label));
+                    }
+                    for e in graph.edges.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                        dot.push_str(&format!("  {} -> {} [label=\"{:?}\"];\n", e.from_node, e.to_node, e.edge_type));
+                    }
+                    dot.push_str("}\n");
+                    let _ = std::fs::write(&export_path, dot);
+                }
+                NetworkExportFormat::D3_JSON => {
+                    let d3 = serde_json::json!({
+                        "nodes": graph.nodes.iter().map(|n| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                            "id": n.node_id, "label": n.content.chars().take(30).collect::<String>(),
+                            "type": format!("{:?}", n.node_type), "group": format!("{:?}", n.node_type),
+                            "ip": n.ip_address, "criticality": n.criticality, "hotness": n.hotness_score,
+                        })).collect::<Vec<_>>(),
+                        "links": graph.edges.iter().map(|e| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                            "source": e.from_node, "target": e.to_node,
+                            "type": format!("{:?}", e.edge_type), "weight": e.weight,
+                        })).collect::<Vec<_>>(),
+                    });
+                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&d3).unwrap_or_default());
+                }
+                NetworkExportFormat::Cytoscape_JSON => {
+                    let cyto = serde_json::json!({
+                        "elements": {
+                            "nodes": graph.nodes.iter().map(|n| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                                "data": { "id": n.node_id.to_string(), "label": n.content.chars().take(30).collect::<String>(), "type": format!("{:?}", n.node_type) }
+                            })).collect::<Vec<_>>(),
+                            "edges": graph.edges.iter().map(|e| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
+                                "data": { "id": e.edge_id.to_string(), "source": e.from_node.to_string(), "target": e.to_node.to_string(), "type": format!("{:?}", e.edge_type) }
+                            })).collect::<Vec<_>>(),
+                        }
+                    });
+                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&cyto).unwrap_or_default());
+                }
+                _ => {
+                    // For other formats: write graph as JSON fallback
+                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&graph).unwrap_or_default());
+                }
+            }
+            Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(export_path), ..Default::default() })
         }
 
         NetworkModalityAction::StreamToUI { graph_id, session_id, display_mode } => {

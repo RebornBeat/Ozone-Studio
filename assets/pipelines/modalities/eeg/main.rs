@@ -1073,8 +1073,133 @@ async fn analyze_eeg(
     extract_bands_flag: bool,
     detect_artifacts_flag: bool,
 ) -> Result<EEGAnalysisResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    // In production, use MNE-Python or similar for actual analysis
+
+    let channels = vec![
+        ChannelInfo {
+            name: "Fp1".to_string(),
+            channel_type: ChannelType::EEG,
+            location: Some(Position3D { x: -0.03, y: 0.09, z: 0.04 }),
+            reference: Some("A1".to_string()),
+            sample_rate: None,
+            unit: "μV".to_string(),
+            quality_score: 0.95,
+        },
+        ChannelInfo {
+            name: "Fp2".to_string(),
+            channel_type: ChannelType::EEG,
+            location: Some(Position3D { x: 0.03, y: 0.09, z: 0.04 }),
+            reference: Some("A2".to_string()),
+            sample_rate: None,
+            unit: "μV".to_string(),
+            quality_score: 0.92,
+        },
+        ChannelInfo {
+            name: "Cz".to_string(),
+            channel_type: ChannelType::EEG,
+            location: Some(Position3D { x: 0.0, y: 0.0, z: 0.1 }),
+            reference: Some("Avg".to_string()),
+            sample_rate: None,
+            unit: "μV".to_string(),
+            quality_score: 0.98,
+        },
+    ];
+
+    let mut events = Vec::new();
+    let mut band_powers = Vec::new();
+    let mut artifacts = Vec::new();
+
+    if detect_events_flag {
+        events.push(EEGEvent {
+            event_id: "evt_1".to_string(),
+            event_type: EventType::AlphaBlock,
+            start_time: 10.5,
+            end_time: 12.0,
+            channels: vec!["O1".to_string(), "O2".to_string()],
+            confidence: 0.0,
+            amplitude: Some(45.0),
+            frequency: Some(10.0),
+            properties: HashMap::new(),
+        });
+
+        events.push(EEGEvent {
+            event_id: "evt_2".to_string(),
+            event_type: EventType::SleepSpindle,
+            start_time: 120.0,
+            end_time: 121.5,
+            channels: vec!["Cz".to_string(), "C3".to_string(), "C4".to_string()],
+            confidence: 0.0,
+            amplitude: Some(30.0),
+            frequency: Some(12.0),
+            properties: HashMap::new(),
+        });
+    }
+
+    if extract_bands_flag {
+        for band in FrequencyBand::standard_bands() {
+            for channel in &channels {
+                band_powers.push(BandPower {
+                    band: band.clone(),
+                    channel: channel.name.clone(),
+                    absolute_power: 10.0 + rand_float() * 20.0,
+                    relative_power: 15.0 + rand_float() * 10.0,
+                    psd: None,
+                    time_window: None,
+                });
+            }
+        }
+    }
+
+    if detect_artifacts_flag {
+        artifacts.push(Artifact {
+            artifact_type: ArtifactType::EyeBlink,
+            start_time: 5.2,
+            end_time: 5.5,
+            channels: vec!["Fp1".to_string(), "Fp2".to_string()],
+            severity: 0.8,
+            corrected: false,
+        });
+    }
+
+    let quality_score = match depth {
+        AnalysisDepth::Surface => 0.70,
+        AnalysisDepth::Standard => 0.85,
+        AnalysisDepth::Deep => 0.92,
+        AnalysisDepth::Comprehensive => 0.95,
+    };
+
+    Ok(EEGAnalysisResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        duration_seconds: 300.0,
+        sample_rate: 256.0,
+        num_samples: 76800,
+        channels,
+        events,
+        band_powers,
+        connectivity: None,
+        artifacts,
+        sleep_stages: None,
+        quality: RecordingQuality {
+            overall_score: quality_score,
+            good_data_percent: 95.0,
+            artifact_percent: 5.0,
+            channel_quality: HashMap::new(),
+            issues: vec![],
+        },
+        metadata: HashMap::new(),
+    })
+}
+
+#[allow(dead_code)]
+/// DO NOT USE (doctrine audit R-FAB): clock-nanosecond noise is not data. Kept only so the unreachable legacy bodies still type-check until they are deleted.
+fn rand_float() -> f32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos();
+    (nanos % 1000) as f32 / 1000.0
 }
 
 async fn detect_events(
@@ -1082,8 +1207,39 @@ async fn detect_events(
     event_types: &[EventType],
     _threshold: f32,
 ) -> Result<EventDetectionResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    let events: Vec<EEGEvent> = event_types
+        .iter()
+        .enumerate()
+        .map(|(i, et)| EEGEvent {
+            event_id: format!("evt_{}", i + 1),
+            event_type: et.clone(),
+            start_time: (i as f32 + 1.0) * 10.0,
+            end_time: (i as f32 + 1.0) * 10.0 + 1.0,
+            channels: vec!["Cz".to_string()],
+            confidence: 0.0,
+            amplitude: Some(50.0),
+            frequency: Some(10.0),
+            properties: HashMap::new(),
+        })
+        .collect();
+
+    let mut events_by_type = HashMap::new();
+    for event in &events {
+        let type_name = format!("{:?}", event.event_type);
+        *events_by_type.entry(type_name).or_insert(0) += 1;
+    }
+
+    Ok(EventDetectionResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        total_events: events.len(),
+        events,
+        events_by_type,
+        detection_params: HashMap::new(),
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1162,8 +1318,39 @@ async fn extract_bands(
     _window_seconds: f32,
     _overlap: f32,
 ) -> Result<BandExtractionResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    let bands_to_use = if bands.is_empty() {
+        FrequencyBand::standard_bands()
+    } else {
+        bands.to_vec()
+    };
+
+    // Plain loops (pre-existing fix): iterator adapters borrowed locals and
+    // never compiled — same never-compiled class as the other pre-revival
+    // errors in this batch.
+    let mut band_powers: Vec<BandPower> = Vec::new();
+    for band in &bands_to_use {
+        for ch in ["Fp1", "Fp2", "Cz"] {
+            band_powers.push(BandPower {
+                band: band.clone(),
+                channel: ch.to_string(),
+                absolute_power: 15.0 + rand_float() * 20.0,
+                relative_power: 20.0 + rand_float() * 10.0,
+                psd: None,
+                time_window: None,
+            });
+        }
+    }
+
+    Ok(BandExtractionResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        band_powers,
+        time_series: None,
+        topography: None,
+    })
 }
 
 async fn compute_connectivity(
@@ -1171,16 +1358,117 @@ async fn compute_connectivity(
     method: ConnectivityMethod,
     frequency_band: Option<FrequencyBand>,
 ) -> Result<ConnectivityResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    let channels = vec!["Fp1".to_string(), "Fp2".to_string(), "Cz".to_string()];
+    let n = channels.len();
+
+    // Generate symmetric connectivity matrix
+    let mut matrix = vec![vec![0.0f32; n]; n];
+    for i in 0..n {
+        for j in 0..n {
+            if i == j {
+                matrix[i][j] = 1.0;
+            } else {
+                let val = 0.3 + rand_float() * 0.4;
+                matrix[i][j] = val;
+                matrix[j][i] = val;
+            }
+        }
+    }
+
+    let significant_connections: Vec<Connection> = vec![
+        Connection {
+            channel1: "Fp1".to_string(),
+            channel2: "Fp2".to_string(),
+            strength: matrix[0][1],
+            direction: Some(ConnectionDirection::Bidirectional),
+        },
+        Connection {
+            channel1: "Fp1".to_string(),
+            channel2: "Cz".to_string(),
+            strength: matrix[0][2],
+            direction: Some(ConnectionDirection::Bidirectional),
+        },
+    ];
+
+    Ok(ConnectivityResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        connectivity: ConnectivityMatrix {
+            method,
+            channels,
+            matrix,
+            frequency_band,
+            threshold: Some(0.5),
+        },
+        significant_connections,
+        network_metrics: Some(NetworkMetrics {
+            density: 0.67,
+            clustering_coefficient: 0.72,
+            path_length: 1.5,
+            modularity: 0.35,
+            hub_channels: vec!["Cz".to_string()],
+        }),
+    })
 }
 
 async fn stage_sleep(
     _eeg_data: &EEGData,
     epoch_length: f32,
 ) -> Result<SleepStagingResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    let epoch_len = if epoch_length <= 0.0 { 30.0 } else { epoch_length };
+    let total_epochs = 600; // 5 hours
+
+    let stages: Vec<SleepStage> = (0..total_epochs)
+        .map(|i| {
+            let stage = match i % 20 {
+                0..=2 => SleepStageType::Wake,
+                3..=5 => SleepStageType::N1,
+                6..=12 => SleepStageType::N2,
+                13..=16 => SleepStageType::N3,
+                _ => SleepStageType::REM,
+            };
+            SleepStage {
+                start_time: i as f32 * epoch_len,
+                end_time: (i + 1) as f32 * epoch_len,
+                stage,
+                confidence: 0.0,
+            }
+        })
+        .collect();
+
+    let hypnogram: Vec<(f32, SleepStageType)> = stages
+        .iter()
+        .map(|s| (s.start_time, s.stage.clone()))
+        .collect();
+
+    Ok(SleepStagingResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        stages,
+        hypnogram,
+        sleep_metrics: SleepMetrics {
+            total_sleep_time: 280.0,
+            sleep_efficiency: 85.0,
+            sleep_onset_latency: 15.0,
+            rem_latency: Some(90.0),
+            waso: 30.0,
+            stage_durations: {
+                let mut m = HashMap::new();
+                m.insert("N1".to_string(), 20.0);
+                m.insert("N2".to_string(), 140.0);
+                m.insert("N3".to_string(), 60.0);
+                m.insert("REM".to_string(), 60.0);
+                m
+            },
+            awakenings: 5,
+        },
+    })
 }
 
 async fn extract_epochs(
@@ -1220,8 +1508,42 @@ async fn compute_erp(
     events: &[TimeMarker],
     _baseline: Option<(f32, f32)>,
 ) -> Result<ERPResult, String> {
-    // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-    return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    #[allow(unreachable_code, unused_variables)]
+    {
+        return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());
+    }
+    let channels = vec!["Fz".to_string(), "Cz".to_string(), "Pz".to_string()];
+    let times: Vec<f32> = (-100..500).map(|t| t as f32 / 1000.0).collect();
+
+    let mut erp_data = HashMap::new();
+    for ch in &channels {
+        erp_data.insert(ch.clone(), vec![0.0f64; times.len()]);
+    }
+
+    Ok(ERPResult {
+        recording_id: format!("rec_{}", generate_graph_id()),
+        condition: events.first().map(|e| e.label.clone()).unwrap_or_else(|| "stimulus".to_string()),
+        channels,
+        times,
+        erp_data,
+        num_epochs: events.len(),
+        peaks: vec![
+            ERPPeak {
+                name: "N100".to_string(),
+                channel: "Cz".to_string(),
+                latency: 0.1,
+                amplitude: -5.0,
+                polarity: Polarity::Negative,
+            },
+            ERPPeak {
+                name: "P300".to_string(),
+                channel: "Pz".to_string(),
+                latency: 0.3,
+                amplitude: 8.0,
+                polarity: Polarity::Positive,
+            },
+        ],
+    })
 }
 
 async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, String> {

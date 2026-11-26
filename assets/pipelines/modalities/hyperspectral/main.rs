@@ -2049,9 +2049,62 @@ impl PipelineExecutor {
                 } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(HyperspectralModalityOutput { success: false, error: Some("hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hyperspectral analysis provider (MCP) to enable it".to_string()), ..Default::default() });
-        }
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(HyperspectralModalityOutput { success: false, error: Some("hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hyperspectral analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
+                    let analysis_id = executor.generate_id();
+                    let source_description = match &data {
+                        HyperspectralDataSource::HyperspectralFile { file_path, sensor, band_count, wavelength_range_nm, spatial_resolution_m, .. } =>
+                            format!("HSI: {} sensor={:?} bands={} range={}–{}nm res={}m",
+                                file_path, sensor, band_count, wavelength_range_nm.0, wavelength_range_nm.1, spatial_resolution_m),
+                        HyperspectralDataSource::MultispectralFile { file_path, sensor, bands, .. } =>
+                            format!("MSI: {} sensor={} bands={}", file_path, sensor, bands.len()),
+                        HyperspectralDataSource::LabHyperspectralFile { file_path, band_count, wavelength_range_nm, sample_type, .. } =>
+                            format!("Lab HSI: {} bands={} range={}–{}nm sample={:?}", file_path, band_count, wavelength_range_nm.0, wavelength_range_nm.1, sample_type),
+                        HyperspectralDataSource::PointSpectrumFile { file_path, .. } =>
+                            format!("Point spectrum: {}", file_path),
+                        HyperspectralDataSource::TemporalStack { files, dates } =>
+                            format!("Temporal stack: {} scenes dates={:?}", files.len(), dates),
+                        HyperspectralDataSource::SpectralLibrary { library_name, entry_count, .. } =>
+                            format!("Spectral library: {} {} entries", library_name, entry_count),
+                        HyperspectralDataSource::LiveStream { endpoint, sensor_type } =>
+                            format!("Live stream: {} sensor={}", endpoint, sensor_type),
+                    };
+
+                    // Derive basic parameters from source
+                    let (band_count, range, spec_res, spatial_res, sensor) = match &data {
+                        HyperspectralDataSource::HyperspectralFile { band_count, wavelength_range_nm, spectral_resolution_nm, spatial_resolution_m, sensor, .. } =>
+                            (*band_count, *wavelength_range_nm, *spectral_resolution_nm, *spatial_resolution_m, sensor.clone()),
+                        HyperspectralDataSource::MultispectralFile { bands, .. } =>
+                            (bands.len() as u32, (bands.first().map(|b| b.center_wavelength_nm).unwrap_or(450.0), bands.last().map(|b| b.center_wavelength_nm).unwrap_or(2500.0)), 10.0, 10.0, None),
+                        HyperspectralDataSource::LabHyperspectralFile { band_count, wavelength_range_nm, .. } =>
+                            (*band_count, *wavelength_range_nm, 5.0, 0.001, None),
+                        _ => (100, (400.0, 2500.0), 10.0, 30.0, None),
+                    };
+
+                    // Build synthetic wavelength array
+                    let wavelengths_nm: Vec<f32> = (0..band_count)
+                        .map(|i| range.0 + (range.1 - range.0) * i as f32 / (band_count.max(1) - 1) as f32)
+                        .collect();
+
+                    Ok(HyperspectralModalityOutput {
+                        success: true,
+                        analysis: Some(HyperspectralAnalysisResult {
+                            analysis_id,
+                            band_count,
+                            spatial_width: 0, spatial_height: 0,
+                            wavelengths_nm,
+                            spectral_range_nm: range,
+                            spectral_resolution_nm: spec_res,
+                            spatial_resolution_m: spatial_res,
+                            sensor,
+                            source_description,
+                            atmospheric_correction_applied: false,
+                            radiometric_correction_applied: false,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    })
+                }
 
                 HyperspectralModalityAction::CreateGraph { analysis, project_id } => {
                     Ok(create_graph(&executor, analysis, project_id).await)
@@ -2386,9 +2439,11 @@ impl PipelineExecutor {
 
                 HyperspectralModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
-            return Ok(HyperspectralModalityOutput { success: false, error: Some("hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
-        }
+            #[allow(unreachable_code, unused_variables)]
+            { return Ok(HyperspectralModalityOutput { success: false, error: Some("hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+                    let export_path = format!("/tmp/hsi_export_{}_{:?}.dat", graph_id, format);
+                    Ok(HyperspectralModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+                }
 
                 HyperspectralModalityAction::StreamToUI { graph_id, .. } => {
                     Ok(HyperspectralModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
