@@ -1073,6 +1073,23 @@ async fn analyze_eeg(
     extract_bands_flag: bool,
     detect_artifacts_flag: bool,
 ) -> Result<EEGAnalysisResult, String> {
+    // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — an EEGLAB .set (+ .fdt) is READ NATIVELY (read_eeglab, the reader Measure already uses): every
+    // channel, every event marker (its EEGLAB type kept as Custom), duration / rate / samples, and Welch band powers of the WHOLE recording per channel (measure_eeglab
+    // over one span, standard bands). Quality scores are absent (NaN) — nothing judges the recording here. Other formats (EDF/BDF/…) keep the honest refusal below.
+    if let EEGData::FilePath(p) = _eeg_data {
+        if p.to_lowercase().ends_with(".set") {
+            let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
+            let r = read_eeglab(p)?; let dur = r.pnts as f64 / r.srate;
+            let m = measure_eeglab(p, &[MeasureSpan { id: "whole".into(), start_s: 0.0, end_s: dur }], &FrequencyBand::standard_bands(), None)?;
+            let band_powers = m.spans.into_iter().next().map(|s| s.band_powers).unwrap_or_default();
+            let channels: Vec<ChannelInfo> = r.labels.iter().map(|l| ChannelInfo { name: l.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: None, unit: "uV".into(), quality_score: f32::NAN }).collect();
+            let events: Vec<EEGEvent> = r.events.iter().enumerate().map(|(i, (ty, lat))| { let t = ((lat - 1.0) / r.srate) as f32; EEGEvent { event_id: format!("evt_{}", i + 1), event_type: EventType::Custom(ty.clone()), start_time: t, end_time: t, channels: vec![], confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("latency_samples".to_string(), Value::from(*lat)), ("source".to_string(), Value::from("EEGLAB event marker"))]) } }).collect();
+            let mut metadata = HashMap::new(); metadata.insert("engine".to_string(), Value::from("native EEGLAB reader (shared/matfile.rs + .fdt); Welch band powers over the whole recording"));
+            return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32, sample_rate: r.srate as f32, num_samples: r.pnts as u64,
+                channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
+                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+        }
+    }
     #[allow(unreachable_code, unused_variables)]
     {
         return Err(EEG_ANALYSIS_NOT_IMPLEMENTED.to_string());

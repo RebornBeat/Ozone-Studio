@@ -1853,6 +1853,44 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
         GeoModalityAction::Analyze { data, extract_features, build_topology, compute_terrain, extract_routes } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
+            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — GeoJSON (file or inline text) is READ NATIVELY into a real GeoAnalysisResult with the same
+            // geodesy GeoStudy uses: Point / MultiPoint → locations; LineString / MultiLineString → routes (geodesic length, Vincenty with the counted haversine fallback);
+            // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
+            // properties are carried. Other sources (KML, GPX, Shapefile, OSM …) keep the honest refusal below until their readers exist.
+            let _ = (extract_features, build_topology, compute_terrain, extract_routes);
+            let gj_text = match &data { GeoDataSource::GeoJSON { file_path } => Some(std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?), GeoDataSource::GeoJSONText { text } => Some(text.clone()), _ => None };
+            if let Some(t) = gj_text {
+                let d: serde_json::Value = serde_json::from_str(&t).map_err(|e| format!("GeoJSON is not JSON: {e}"))?;
+                let feats: Vec<serde_json::Value> = match d["type"].as_str() { Some("FeatureCollection") => d["features"].as_array().cloned().unwrap_or_default(), Some("Feature") => vec![d.clone()], _ => vec![serde_json::json!({"type": "Feature", "geometry": d, "properties": {}})] };
+                let pts = |v: &serde_json::Value| -> Vec<[f64; 2]> { v.as_array().map(|a| a.iter().filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).collect()).unwrap_or_default() };
+                let gp = |p: &[f64; 2]| GeoPoint { lon: p[0], lat: p[1], alt_m: None, crs: Some("EPSG:4326".into()) };
+                let mut res = GeoAnalysisResult { analysis_id: executor.generate_id(), crs: "EPSG:4326 (GeoJSON RFC 7946)".into(), ..Default::default() };
+                let (mut fallbacks, mut invalid) = (0usize, Vec::new()); let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                for f in &feats {
+                    let g = &f["geometry"]; let props: HashMap<String, serde_json::Value> = f["properties"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+                    let name = ["name", "NAME", "ADMIN", "title"].iter().find_map(|k| props.get(*k).and_then(|x| x.as_str())).map(|x| x.to_string());
+                    let gt = g["type"].as_str().unwrap_or("");
+                    let mut seen = |p: &[f64; 2]| { for k in 0..2 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } };
+                    match gt {
+                        "Point" | "MultiPoint" => { let list = if gt == "Point" { pts(&serde_json::Value::Array(vec![g["coordinates"].clone()])) } else { pts(&g["coordinates"]) };
+                            for p in list { seen(&p); res.locations.push(GeoLocation { location_id: executor.generate_id(), name: name.clone(), point: gp(&p), properties: props.clone(), ..Default::default() }); } }
+                        "LineString" | "MultiLineString" => { let lines: Vec<Vec<[f64; 2]>> = if gt == "LineString" { vec![pts(&g["coordinates"])] } else { g["coordinates"].as_array().map(|a| a.iter().map(|x| pts(x)).collect()).unwrap_or_default() };
+                            for l in lines { for p in &l { seen(p); } let len = geodesy::path_length_m(&l, &mut fallbacks);
+                                res.routes.push(GeoRoute { route_id: executor.generate_id(), name: name.clone(), geometry: GeoLineString { points: l.iter().map(|p| gp(p)).collect(), length_m: len }, length_m: len, ..Default::default() }); } }
+                        "Polygon" | "MultiPolygon" => { let polys: Vec<Vec<Vec<[f64; 2]>>> = if gt == "Polygon" { vec![g["coordinates"].as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()] } else { g["coordinates"].as_array().map(|a| a.iter().map(|pp| pp.as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()).collect()).unwrap_or_default() };
+                            for pl in &polys { if pl.is_empty() { continue; } for p in &pl[0] { seen(p); }
+                                if let Err(why) = geodesy::polygon_validity(pl) { invalid.push(format!("{}: {why}", name.clone().unwrap_or_else(|| "(unnamed)".into()))); }
+                                let area = (geodesy::ring_area_m2(&pl[0]) - pl[1..].iter().map(|h| geodesy::ring_area_m2(h)).sum::<f64>()).abs();
+                                let c = geodesy::centroid(&[pl.clone()]).map(|c| gp(&c)).unwrap_or_default();
+                                res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks), centroid: c }, area_km2: area / 1e6, properties: props.clone(), ..Default::default() }); } }
+                        other => invalid.push(format!("geometry type '{other}' is not mapped (kept out, counted)")),
+                    }
+                }
+                res.feature_count = feats.len() as u64;
+                if lo[0].is_finite() { res.bounding_box = GeoBoundingBox { min_lon: lo[0], min_lat: lo[1], max_lon: hi[0], max_lat: hi[1], min_alt: None, max_alt: None }; }
+                res.source_description = format!("native GeoJSON read: {} features → {} locations, {} routes, {} regions; {} geodesic fallbacks (haversine where Vincenty did not converge); invalid / unmapped: {:?}", feats.len(), res.locations.len(), res.routes.len(), res.regions.len(), fallbacks, invalid);
+                return Ok(GeoModalityOutput { success: true, analysis: Some(res), ..Default::default() });
+            }
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
