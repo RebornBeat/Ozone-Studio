@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod geodesy;   // 2026-11-25: native geodesy + GeoJSON validity (replaces pyproj/shapely in autotool_geo)
 use std::env;
 
 /// Byte-bounded prefix that never splits a UTF-8 character. A raw byte slice
@@ -52,6 +53,9 @@ use geometry::SpatialParams;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum GeoModalityAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE GeoJSON study — EVERY feature (no cap): geometry type, shapely-style validity with the reason, WGS84 area (authalic
+    /// sphere) and perimeter/length (Vincenty), planar centroid. Replaces pyproj + shapely in graph-mcp autotool_geo.
+    GeoStudy { file_path: String },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze geospatial data
@@ -892,6 +896,9 @@ pub struct GeoModalityOutput {
     /// Set when a graph save failed. The graph built in this run is still returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_error: Option<String>,
+    /// 2026-11-25: native GeoJSON study (GeoStudy)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geo_study: Option<serde_json::Value>,
     pub graph_id: Option<u64>,
     pub graph: Option<GeoGraph>,
     pub analysis: Option<GeoAnalysisResult>,
@@ -958,20 +965,9 @@ pub fn bearing_deg(a: &GeoPoint, b: &GeoPoint) -> f64 {
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
-/// Compute polygon area using Shoelace formula (approximate, WGS84 → meters²)
+/// Polygon area (m²) — EDITED 2026-11-25: was a degrees² shoelace scaled by a mean-latitude factor (approximate); now the authalic-sphere area of geodesy.rs (WGS84 equal-area latitude).
 pub fn polygon_area_m2(ring: &[GeoPoint]) -> f64 {
-    if ring.len() < 3 { return 0.0; }
-    let mut area = 0.0;
-    let n = ring.len();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        area += ring[i].lon * ring[j].lat - ring[j].lon * ring[i].lat;
-    }
-    // Convert from degree² to m² (approximate, using mean latitude)
-    let mean_lat = ring.iter().map(|p| p.lat).sum::<f64>() / n as f64;
-    let m_per_deg_lat = 111_320.0_f64;
-    let m_per_deg_lon = 111_320.0_f64 * mean_lat.to_radians().cos();
-    (area.abs() / 2.0) * m_per_deg_lat * m_per_deg_lon
+    geodesy::ring_area_m2(&ring.iter().map(|p| [p.lon, p.lat]).collect::<Vec<_>>()).abs()
 }
 
 /// Point-in-polygon test (ray casting, WGS84)
@@ -1796,6 +1792,33 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
     let executor = PipelineExecutor::new();
 
     match input {
+        GeoModalityAction::GeoStudy { file_path } => {
+            let d: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?).map_err(|e| format!("{file_path}: not JSON: {e}"))?;
+            let feats: Vec<serde_json::Value> = if d["type"] == "FeatureCollection" { d["features"].as_array().cloned().unwrap_or_default() } else { vec![d.clone()] };
+            let pts = |v: &serde_json::Value| -> Vec<[f64; 2]> { v.as_array().map(|a| a.iter().filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).collect()).unwrap_or_default() };
+            let mut out = Vec::with_capacity(feats.len()); let mut fallbacks = 0usize;
+            for f in &feats {
+                let geom = if f["type"] == "Feature" { &f["geometry"] } else { f }; let props = &f["properties"];
+                let name = ["NAME", "name", "ADMIN"].iter().find_map(|k| props.get(*k).and_then(|x| x.as_str())).unwrap_or("").to_string();
+                let gt = geom["type"].as_str().unwrap_or("Unknown").to_string();
+                let polys: Vec<Vec<Vec<[f64; 2]>>> = match gt.as_str() { "Polygon" => vec![geom["coordinates"].as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()], "MultiPolygon" => geom["coordinates"].as_array().map(|ps| ps.iter().map(|p| p.as_array().map(|r| r.iter().map(|x| pts(x)).collect()).unwrap_or_default()).collect()).unwrap_or_default(), _ => vec![] };
+                let mut item = serde_json::json!({"name": name, "type": gt});
+                if !polys.is_empty() {
+                    let why: Vec<String> = polys.iter().filter_map(|p| geodesy::polygon_validity(p).err()).collect();
+                    item["valid"] = serde_json::json!(why.is_empty()); if !why.is_empty() { item["why"] = serde_json::json!(why.join("; ")); }
+                    let (mut area, mut per) = (0.0, 0.0);
+                    for p in &polys { for (k, r) in p.iter().enumerate() { let a = geodesy::ring_area_m2(r).abs(); area += if k == 0 { a } else { -a }; per += geodesy::path_length_m(r, &mut fallbacks); } }
+                    item["geodesic_area_km2"] = serde_json::json!((area / 1e6 * 10.0).round() / 10.0); item["perimeter_km"] = serde_json::json!((per / 1e3 * 10.0).round() / 10.0);
+                    item["centroid"] = serde_json::json!(geodesy::centroid(&polys).map(|c| [(c[0] * 1e4).round() / 1e4, (c[1] * 1e4).round() / 1e4]));
+                } else if gt == "LineString" || gt == "MultiLineString" {
+                    let lines: Vec<Vec<[f64; 2]>> = if gt == "LineString" { vec![pts(&geom["coordinates"])] } else { geom["coordinates"].as_array().map(|ls| ls.iter().map(|l| pts(l)).collect()).unwrap_or_default() };
+                    item["valid"] = serde_json::json!(lines.iter().all(|l| l.len() >= 2)); item["length_km"] = serde_json::json!(lines.iter().map(|l| geodesy::path_length_m(l, &mut fallbacks)).sum::<f64>() / 1e3);
+                } else { item["valid"] = serde_json::json!(true); }
+                out.push(item);
+            }
+            let invalid = out.iter().filter(|i| i["valid"] == false).count();
+            Ok(GeoModalityOutput { success: true, geo_study: Some(serde_json::json!({"features": out, "invalid": invalid, "total": feats.len(), "vincenty_fallback_segments": fallbacks, "method": "area: WGS84 authalic sphere (equal-area latitude; great-circle edges in that space — differs slightly from ellipsoidal-geodesic edges on very long edges); length: Vincenty inverse (WGS84), non-converging segments on the authalic sphere (counted); validity: closure, ring size, self-intersection, holes in shell, crossing holes; centroid: planar lon/lat"})), ..Default::default() })
+        }
         GeoModalityAction::LinkToModality { source_graph_id, target_graph_id, target_modality, relationship } => {
             match link_handler::link_bidirectional(&zsei_query, source_graph_id, target_graph_id).await {
                 Ok(outcome) => Ok(GeoModalityOutput {

@@ -2,7 +2,7 @@
 """Auto-run analysis tools: independent open-source libraries (user-level venv ~/ozone-models/tools-venv) that CROSS-CHECK and ENRICH the graph extractors. autotool.py <tool> <path> -> JSON on the last stdout line.
   scenes      NATIVE video MeasureFile (every frame; ffmpeg decoder labelled; clip-derived threshold) — PySceneDetect removed
   mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio listed not_computed) — trimesh removed
-  geo         shapely + pyproj: per-feature validity (with reason), GEODESIC area (km2) and perimeter, centroid
+  geo         NATIVE geospatial GeoStudy: validity (with reason), WGS84 area (authalic) + Vincenty perimeter, centroid — every feature (pyproj/shapely removed)
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
               (distance from each transition to the nearest audio onset)
@@ -40,23 +40,14 @@ def mesh_check(path):
     return r
 
 def geo(path):
-    from pyproj import Geod
-    from shapely.geometry import shape
-    from shapely.validation import explain_validity
-    g = Geod(ellps="WGS84"); d = json.load(open(path)); feats = d["features"] if d.get("type") == "FeatureCollection" else [d]
-    out = []
-    for f in feats[:3000]:
-        s = shape(f["geometry"]); p = f.get("properties") or {}
-        name = str(p.get("NAME") or p.get("name") or p.get("ADMIN") or "")
-        item = {"name": name, "type": s.geom_type, "valid": bool(s.is_valid)}
-        if not s.is_valid: item["why"] = explain_validity(s)
-        if s.geom_type in ("Polygon", "MultiPolygon"):
-            polys = [s] if s.geom_type == "Polygon" else list(s.geoms); area = per = 0.0
-            for pg in polys:
-                a, pm = g.geometry_area_perimeter(pg); area += abs(a); per += pm
-            item["geodesic_area_km2"] = round(area / 1e6, 1); item["perimeter_km"] = round(per / 1e3, 1)
-        c = s.centroid; item["centroid"] = [round(c.x, 4), round(c.y, 4)]; out.append(item)
-    return {"features": out, "invalid": sum(1 for i in out if not i["valid"])}
+    """NATIVE (2026-11-25): the geospatial pipeline's `GeoStudy` over EVERY feature (the old path stopped at 3000) — WGS84 area (authalic sphere), Vincenty perimeter /
+    length, shapely-style validity with the reason, planar centroid. pyproj and shapely removed."""
+    import subprocess
+    binp = os.environ.get("OZONE_GEO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "geospatial"))
+    p = subprocess.run([binp], input=json.dumps({"action": {"type": "GeoStudy", "file_path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=86400)
+    j = json.loads(p.stdout)
+    if not j.get("success"): raise RuntimeError(f"native GeoStudy failed: {j.get('error')}")
+    return j["geo_study"]
 
 def protein(path):
     """NATIVE (2026-11-25): every FASTA record measured by the proteomics PIPELINE's `SequenceProperties` (ported ProtParam methods: average-mass MW, charge-bisection pI,
