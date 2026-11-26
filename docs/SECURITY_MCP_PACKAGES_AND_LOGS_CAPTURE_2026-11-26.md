@@ -52,3 +52,21 @@ The crate was canned: Fetch returned "Package X" with empty fields, and the othe
 ## 5. Recorded so nothing is dropped
 - Download gate items 8 (inventory) and 10 (retro-audit of tools venvs / Flatpak) stay open in `SECURITY_DOWNLOAD_GATE_OPEN_ITEM_2026-11-19.md`; §3 is their tool design.
 - The USB xHCI resume fault (RE_PROFILES_AND_ANDROID_OTG_CAPTURE §) was found by `usb_events` / `crash_forensics`. Its fixes need root, and none is applied.
+
+## 6. BUILT (EDITED; parse-checked with `node --check`, not run) 2026-11-26
+`tools/security-mcp/packages_logs.mjs`, registered in `server.mjs` (PKG_TOOLS):
+- package_inventory, lockfile_audit, upgrade_diff;
+- advisory_check: exact version matches against a LOCAL OSV snapshot; ranges are counted, not evaluated;
+- package_connections;
+- auth_events, package_events;
+- kernel_events: poll by cursor, so continuous watching = operator-scheduled calls;
+- audit_log.
+
+All read-only and never escalating; unreadable sources are reported.
+
+**Also:** `process_top`'s hidden cap (default 15, clamp 100) is removed; a caller limit is honoured as given.
+
+**Still open:**
+- recording these results as graphs (§3.6);
+- a version-RANGE engine for advisory_check;
+- the advisory snapshot DATA (through download_check).

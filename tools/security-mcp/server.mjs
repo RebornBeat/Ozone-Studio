@@ -38,6 +38,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { handle as containerHandle } from "./container_inspect.mjs";
 import { handle as hwHandle, HW_TOOLS } from "./hardware_health.mjs";
+import { handle as pkgHandle, PKG_TOOLS } from "./packages_logs.mjs";
 
 const PORT = Number(process.env.OZONE_SECURITY_PORT ?? 3240);
 
@@ -251,10 +252,11 @@ const server = createServer((req, res) => {
           },
         });
       } else if (tool === "security_status") {
-        reply(res, 200, { success: true, output: { tool: "security-mcp", read_only: true, privileged: process.getuid?.() === 0, tools: ["net_connections", "listening_ports", "firewall_status", "exposure_report", "process_top", "usb_ports", "usb_events", "crash_forensics", "memory_pressure", "build_guard", "tool_servers"] } });
+        reply(res, 200, { success: true, output: { tool: "security-mcp", read_only: true, privileged: process.getuid?.() === 0, tools: ["net_connections", "listening_ports", "firewall_status", "exposure_report", "process_top", "usb_ports", "usb_events", "crash_forensics", "memory_pressure", "build_guard", "tool_servers", ...PKG_TOOLS] } });
       } else if (tool === "process_top") {
         const sortField = input.sort === "mem" ? "-%mem" : "-%cpu";
-        const limit = Math.max(1, Math.min(100, Number(input.limit ?? 15)));
+        // 2026-11-26: no default cap (was 15, clamped to 100); a caller-given limit is honoured as given
+        const limit = input.limit == null ? Infinity : Math.max(1, Number(input.limit));
         const r = await run("ps", ["-eo", "pid,ppid,%cpu,%mem,etime,comm", "--sort=" + sortField]);
         if (!r.ok) {
           reply(res, 200, { success: false, error: r.stderr || "ps failed" });
@@ -271,6 +273,9 @@ const server = createServer((req, res) => {
         });
       } else if (HW_TOOLS.includes(tool)) {
         reply(res, 200, { success: true, output: await hwHandle(tool, input) });
+      } else if (PKG_TOOLS.includes(tool)) {
+        // packages / supply chain / security logs (2026-11-26, packages_logs.mjs; read-only)
+        reply(res, 200, { success: true, output: await pkgHandle(tool, input) });
       } else {
         reply(res, 200, {
           success: false,
