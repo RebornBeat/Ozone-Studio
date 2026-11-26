@@ -789,26 +789,11 @@ fn pipeline_name(id: u64) -> String {
 }
 
 /// Convert StoredTask to TaskData
-fn to_task_data(task_id: u64, stored: &StoredTask) -> TaskData {
-    // Count children by scanning task store
-    let tasks_dir = env::var("OZONE_TASKS_PATH").unwrap_or_else(|_| "./ozone_tasks".to_string());
-
-    let child_count = std::fs::read_dir(&tasks_dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .filter(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "json")
-                        .unwrap_or(false)
-                })
-                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-                .filter_map(|content| serde_json::from_str::<StoredTask>(&content).ok())
-                .filter(|t| t.parent_task_id == Some(task_id))
-                .count() as u32
-        })
-        .unwrap_or(0);
+fn to_task_data(task_id: u64, stored: &StoredTask, all: &HashMap<u64, StoredTask>) -> TaskData {
+    // 2026-11-26: children are counted in the REAL store (`OZONE_TASK_PATH` → tasks.json, already loaded). The old count scanned
+    // per-task JSON files in `OZONE_TASKS_PATH` (default ./ozone_tasks), a directory this pipeline never writes and that does not exist,
+    // so child_count was always 0 without saying so.
+    let child_count = all.values().filter(|t| t.parent_task_id == Some(task_id)).count() as u32;
 
     TaskData {
         task_id,
@@ -927,7 +912,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
             // Return task data
             let task = {
                 let store = TASK_STORE.lock().unwrap();
-                store.get_task(task_id).map(|t| to_task_data(task_id, t))
+                store.get_task(task_id).map(|t| to_task_data(task_id, t, &store.tasks))
             };
 
             Ok(TaskManagerOutput {
@@ -950,7 +935,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
         TaskManagerInput::Get { task_id } => {
             // Direct retrieval from TASK_STORE
             let store = TASK_STORE.lock().unwrap();
-            let task = store.get_task(task_id).map(|t| to_task_data(task_id, t));
+            let task = store.get_task(task_id).map(|t| to_task_data(task_id, t, &store.tasks));
 
             if task.is_some() {
                 Ok(TaskManagerOutput {
@@ -1025,7 +1010,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
                     }
                     true
                 })
-                .map(|(id, t)| to_task_data(*id, t))
+                .map(|(id, t)| to_task_data(*id, t, &store.tasks))
                 .take(limit.unwrap_or(50) as usize)
                 .collect();
 
@@ -1279,7 +1264,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
                 .tasks
                 .iter()
                 .filter(|(_, t)| t.parent_task_id == Some(task_id))
-                .map(|(id, t)| to_task_data(*id, t))
+                .map(|(id, t)| to_task_data(*id, t, &store.tasks))
                 .collect();
 
             Ok(TaskManagerOutput {

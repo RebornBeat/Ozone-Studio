@@ -254,43 +254,41 @@ impl IntegrityMonitor {
     
     /// Find tasks that depend on a container
     async fn find_dependent_tasks(&self, container_id: ContainerID) -> Vec<u64> {
-        let tasks_dir = std::env::var("OZONE_TASKS_PATH")
-            .unwrap_or_else(|_| "./ozone_tasks".to_string());
-        
-        let mut dependent_tasks = Vec::new();
-        
-        if let Ok(entries) = std::fs::read_dir(&tasks_dir) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let path = entry.path();
-                if path.extension().map(|e| e == "json").unwrap_or(false) {
-                    if let Ok(content) = std::fs::read_to_string(&path) {
-                        if let Ok(task) = serde_json::from_str::<serde_json::Value>(&content) {
-                            // Check if task is active and references this container
-                            let status = task.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                            let is_active = status == "queued" || status == "running";
-                            
-                            if is_active {
-                                // Check if container_id is in task inputs
-                                if let Some(inputs) = task.get("inputs") {
-                                    let inputs_str = serde_json::to_string(inputs).unwrap_or_default();
-                                    if inputs_str.contains(&container_id.to_string()) {
-                                        // Extract task_id from filename
-                                        if let Some(task_id) = path.file_stem()
-                                            .and_then(|s| s.to_str())
-                                            .and_then(|s| s.strip_prefix("task_"))
-                                            .and_then(|s| s.parse::<u64>().ok()) {
-                                            dependent_tasks.push(task_id);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        // 2026-11-26: reads the REAL host task store (`<OZONE_ZSEI_DATA_DIR>/tasks/tasks.json`, the JsonFileStore snapshot). The old body
+        // scanned per-task files in `OZONE_TASKS_PATH` (default ./ozone_tasks), a directory nothing writes, so it always found 0 dependent
+        // tasks; it also matched ids by SUBSTRING of the serialised inputs (container 12 matched 123). A task now depends on the container
+        // when it is active (Queued / Running) and the id appears EXACTLY in an input's `source`, its pipeline container, task context,
+        // workspace or project. An unreadable store is logged, never read as "no dependents" silently.
+        let data = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let path = std::path::Path::new(&data).join("tasks").join("tasks.json");
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(path = %path.display(), error = %e, "integrity: task store unreadable — dependent tasks unknown");
                 }
+                return Vec::new();
             }
-        }
-        
-        dependent_tasks
+        };
+        let snap: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => { tracing::warn!(path = %path.display(), error = %e, "integrity: task store does not parse — dependent tasks unknown"); return Vec::new(); }
+        };
+        let tasks: Vec<&serde_json::Value> = match snap.get("tasks") {
+            Some(serde_json::Value::Object(m)) => m.values().collect(),
+            Some(serde_json::Value::Array(a)) => a.iter().collect(),
+            _ => Vec::new(),
+        };
+        let is = |v: Option<&serde_json::Value>| v.and_then(|x| x.as_u64()) == Some(container_id);
+        let mut out: Vec<u64> = tasks.into_iter().filter(|t| {
+            let st = t.get("status").and_then(|s| s.as_str()).unwrap_or("");
+            (st == "Queued" || st == "Running")
+                && (t.get("inputs").and_then(|i| i.as_array()).map_or(false, |a| a.iter().any(|inp| is(inp.get("source"))))
+                    || is(t.get("pipeline_container")) || is(t.get("task_context_id")) || is(t.get("workspace_id")) || is(t.get("project_id")))
+        }).filter_map(|t| t.get("task_id").and_then(|x| x.as_u64())).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
     /// Get version history for a container: `(version, unix seconds)`.
     pub async fn get_version_history(&self, container_id: ContainerID) -> Vec<(u32, u64)> {

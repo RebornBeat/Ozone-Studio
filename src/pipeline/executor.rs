@@ -1032,6 +1032,23 @@ impl PipelineExecutor {
                 }
             }
         }
+        // #505 (2026-11-26): the host passes its DATA ROOTS to every pipeline child as ABSOLUTE paths. Pipelines fell back to "./zsei_data",
+        // "./data", "./zsei_data/consciousness", "./zsei_data/tasks" resolved against whatever directory they inherited — right only by
+        // coincidence when the host ran from the repo root. Same defaults as the pipelines' own fallbacks (behaviour unchanged when the host
+        // runs from the repo root), now independent of the working directory. An operator-set value in the host's environment wins.
+        {
+            let abs = |p: std::path::PathBuf| if p.is_absolute() { p } else { std::env::current_dir().map(|c| c.join(&p)).unwrap_or(p) };
+            let zsei = abs(std::path::PathBuf::from(std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())));
+            for (key, val) in [
+                ("OZONE_ZSEI_PATH", zsei.clone()),
+                ("OZONE_DATA_PATH", abs(std::path::PathBuf::from("data"))),
+                ("OZONE_CONSCIOUSNESS_PATH", zsei.join("consciousness")),
+                ("OZONE_TASKS_PATH", abs(std::path::PathBuf::from("ozone_tasks"))), // its pipeline default is ./ozone_tasks (NOT zsei_data/tasks)
+                ("OZONE_TASK_PATH", zsei.join("tasks")),
+            ] {
+                if std::env::var_os(key).is_none() { cmd.env(key, val); }
+            }
+        }
         if std::env::var_os("OZONE_LIMITER_DIR").is_none() {
             let data = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
             let dir = std::path::Path::new(&data).join("model_calls");
