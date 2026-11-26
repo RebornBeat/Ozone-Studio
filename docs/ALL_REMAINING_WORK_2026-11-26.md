@@ -201,3 +201,20 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - **Voice:** Y17 calibration grid + fit provenance; K1 profile refresh; X7 confirmed built; L5 same-word consumer.
 
 **Still NOT edited** (in order): modality convergence (§1.7–1.8), awaiting-extractor readers (§1.9), capless OPEN rows (§1.10), sidecar (§1.11), CAD C5b / C8 / IGES / PMI (§1.13), parsers (§1.14), chemistry (§1.15), salvage leftovers (§1.16), CAP-diar / CAP-track (§1.17), K17 ANALYSIS (216 types) + CROSS (17), relationships kinds 2–4, confidence cleanup (§1.29), browser-mcp Xvfb, similar past tasks, the living-baseline / LID designs (docs-only by operator ruling).
+
+## 11. Same-bug-class sweep (operator: "identify where else such a bug may have occurred"), 2026-11-26
+**Fixed (EDITED):**
+- **Stress** carried through the whole speech graph: alignment → manifest → graph → graph_tokens → same-word → engine.
+- **Index semantics:** `pos_in_word` (`index` was the recording position); `aligned_words` (extractors used a different tokenizer from the aligner, which misattached phones).
+- **lexicon_timing** keyed by stress; speech_links Realisations carry stress.
+- **dna extractor:** records FASTA soft-masking before upper-casing.
+- **file_beacon:** missing files recorded (was silent).
+
+**Still OPEN (each an EDIT):**
+- **Native DNA engine** (`dna/main.rs` 973 / 1105 / 1106 / 1210) also upper-cases FASTA, erasing soft-masking: record the masked intervals in the native analysis before upper-casing (then the extractor's own record converges onto it).
+- **Aligner tokenizer** `[a-z']+` is ASCII-only: accented / non-Latin letters are cut ("café" → "caf"). Fix before any non-English alignment, as a Unicode letter class, recorded in the manifest (`word_tokenizer`); old runs keep their rule.
+- **corpus_baseline:** split its manifest / window helpers into a shared module (remeasure_baselines needs them), then retire its speech_study measurement path. Re-measure the baselines it produced.
+- **file_beacon `KNOWN_USER_IDS`** (0, 1): enumerate users from the store.
+- **word_table** uses one pronunciation per word (the Lexicon cache): words with several pronunciations get variants only for the primary one. Recorded.
+
+**Register:** `docs/SUPERSEDED_CODE_REGISTER_2026-11-26.md` is the one place for superseded code (removed / parity reference / port pending) and the surgery re-index note.
