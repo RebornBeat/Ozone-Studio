@@ -1747,6 +1747,19 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): ROUTE CONNECTIVITY — two routes `ConnectsTo` each other when an ENDPOINT of one equals an endpoint of the other EXACTLY
+    // (same lon/lat as stored; no snapping tolerance — a near-miss is not asserted as a junction). The shared point is kept on the edge. Interior crossings are not tested
+    // here (they need segment intersection and the operator's call on whether a crossing without a node is a junction — over/underpasses).
+    {
+        let ends: Vec<(u64, [(f64, f64); 2])> = analysis.routes.iter().filter_map(|r| { let c = &r.geometry.points; let (f, l) = (c.first()?, c.last()?); let nid = route_node_ids.iter().find(|(id, _)| *id == r.route_id)?.1; Some((nid, [(f.lon, f.lat), (l.lon, l.lat)])) }).collect();
+        for i in 0..ends.len() { for j in (i + 1)..ends.len() {
+            if let Some(p) = ends[i].1.iter().find(|p| ends[j].1.contains(p)) {
+                let mut pr = HashMap::new(); pr.insert("junction_lon_lat".to_string(), serde_json::json!([p.0, p.1]));
+                edges.push(GeoGraphEdge { edge_id, from_node: ends[i].0, to_node: ends[j].0, edge_type: GeoEdgeType::ConnectsTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() }); edge_id += 1;
+            }
+        } }
+    }
+
     // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — `elevation_profiles` are in the analysis but were never graphed: one ElevationProfileNode each (length, min/max elevation, cumulative gain/loss, sample count) and `HasElevationProfile` route → profile when `profile.route_id` matches a route node (exact id). A profile with no route id stays linked only to the root.
     for ep in &analysis.elevation_profiles {
         let pid = node_id; node_id += 1;
