@@ -4,7 +4,7 @@ language|sex, measured by the NATIVE engine (`Describe`, acoustics-4: validated 
 Usage: remeasure_baselines.py <out_rows.jsonl> <out_baseline.json> <manifest.jsonl> [...] [--workers 4] [--win-s 12]"""
 import json, os, sys, concurrent.futures as cf
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ears-mcp"))
-import corpus_baseline as CB
+import baseline_native as CB   # 2026-11-26: the NATIVE helpers only (was corpus_baseline, which imports the legacy Python measurement)
 BIN = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
 def main(a):
     nonspeech = "--nonspeech" in a; a = [x for x in a if x != "--nonspeech"]   # H16: non-speech classes (species, environments, instruments) measured through the same all-windows path with the band-aware descriptors

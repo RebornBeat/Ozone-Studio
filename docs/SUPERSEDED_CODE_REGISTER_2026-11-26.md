@@ -69,3 +69,10 @@ Ozone indexes the repo as a CODE workspace (`ozone_link` / graph_on_link, `code_
 **Retirement gate:** the native binaries are built and both extractors run on the same files; the graphs are compared (node / edge counts by type + bond / joint values) and recorded. Every later convergence (geo, dna, protein, text, audio, sigseries, grid) follows the same rule: the Python version becomes `<name>_legacy.py`, it is never deleted on convergence day.
 
 **Also found:** `graph_build` refuses files over 512 MB ("over the 512 MB cap"). That is a size refusal, against "chunk, never refuse by size": an EDIT, streaming / sharded recording.
+
+
+## corpus_baseline split (2026-11-26, EDITED)
+- The native helpers (`engine_rows`, `aggregate`, `q`, `dist`, `DESC`, `NONSPEECH_DESC`, `svg_strip`, `draw`) moved to `tools/ears-mcp/baseline_native.py`.
+- `remeasure_baselines.py` imports ONLY that module now.
+- `corpus_baseline.py` keeps its CLI (re-imports the helpers) and is LEGACY for its Python measurement (`window_row` / `sound_window_row` via speech_study).
+- `paired_set.py` still uses that legacy measurement (Piper / engine comparison rows): LEGACY consumer, retired with corpus_baseline after the native comparison run.
