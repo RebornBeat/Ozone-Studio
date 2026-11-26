@@ -227,3 +227,8 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | #313, #316, #504, #506(part), #503, #111, #110, #90, #227, #415(part), #129 | COMPILED + lib/pipeline tests where they exist; NOT individually live-observed | commits 3e9c92a, 1e81462, 1d79c4e |
 | #108(part) | COMPILED, lib tests; live wait event not yet observed | gate G1 |
 | #95 (guard default ON) | node --check only; NOT run live | gate G3 |
+
+2026-11-26 note (additive):
+- **#504:** zsei_write is removed. The durability is ported into the host store writer (`src/zsei/storage.rs::apply_local_op`); the test is T-S2(a/b).
+- **#503:** the text_analysis half is moot (crate removed); the context_aggregation half stands.
+- **#505:** now traversal_ml + any remaining `./` default.

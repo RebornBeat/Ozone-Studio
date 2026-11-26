@@ -715,19 +715,66 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
         }
 
-        ContextAggInput::ForProject { project_id, token_budget, include_files: _, include_urls: _ } => {
-            // File/URL reference expansion needs GetFileReferences/
-            // GetExternalReferences (real ZSEIQuery variants) — not wired up
-            // yet, so this currently returns the project container itself
-            // only. Better to under-return than to fabricate references.
-            let mut all_containers: Vec<serde_json::Value> = Vec::new();
-            if let Some(project) = fetch_project_context(project_id).await {
-                all_containers.push(project);
+        ContextAggInput::ForProject { project_id, token_budget, include_files, include_urls } => {
+            // 2026-11-26 — PER-PROJECT context made real (context-flow review §5.2). It returned only the project container (which span-out
+            // treats as infrastructure: no content), waiting for GetFileReferences / GetExternalReferences, which the host now answers. Now:
+            // seeds = the project's linked references (files when include_files != false; URLs + packages when include_urls != false), then
+            // the host's ONE span-out (POST /context/span_out) walks their captured relationships best-first, SCOPED to this project, whole
+            // items, until token_budget (the caller's). `project_id` = the project's ZSEI container id (what the UI and file_link use).
+            // The previous arm is kept below as a comment (nothing lost). This arm makes NO keyword searches, so no hit rows change.
+            let refs = match zsei_query(serde_json::json!({"GetExternalReferences": {"project_id": project_id}})).await {
+                Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(format!("project {project_id}: {e}")) }),
+            };
+            let all: Vec<u64> = refs.get("Containers").or(Some(&refs)).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
+            let (want_files, want_urls) = (include_files != Some(false), include_urls != Some(false));
+            let mut seeds: Vec<u64> = Vec::new();
+            for id in all {
+                let t = fetch_container(id).await.and_then(|c| c.pointer("/local_state/metadata/container_type").and_then(|v| v.as_str()).map(String::from)).unwrap_or_default();
+                let keep = if t == "FileReference" { want_files } else { want_urls };
+                if keep { seeds.push(id); }
             }
-            let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            if seeds.is_empty() {
+                return Ok(ContextAggOutput { success: false, context: None, error: Some(format!("project {project_id} has no linked references of the requested kinds: nothing to span out from")) });
+            }
+            let resp = http_client().post(format!("{}/context/span_out", ozone_host()))
+                .header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
+                .json(&serde_json::json!({"seeds": seeds, "budget_tokens": token_budget, "include_text": true, "project_id": project_id}))
+                .send().await.map_err(|e| format!("span-out request failed: {e}"))?;
+            let v: serde_json::Value = resp.json().await.map_err(|e| format!("span-out response parse failed: {e}"))?;
+            if v.get("success").and_then(|b| b.as_bool()) != Some(true) {
+                return Ok(ContextAggOutput { success: false, context: None, error: Some(v.get("error").and_then(|e| e.as_str()).unwrap_or("span-out failed").to_string()) });
+            }
+            let context_text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            let sources: Vec<ContextSource> = v.get("items").and_then(|a| a.as_array()).map(|a| a.iter().map(|it| ContextSource {
+                container_id: it.get("id").and_then(|x| x.as_u64()).unwrap_or(0),
+                container_type: it.get("container_type").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                name: it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                relevance: it.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, // the span-out path score (ordinal), not a confidence
+                tokens_used: it.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                snippet: String::new(),
+                source: format!("span-out {}", it.get("via").and_then(|x| x.as_str()).unwrap_or("")),
+            }).collect()).unwrap_or_default();
+            let budget_filled = v.get("budget_filled").and_then(|b| b.as_bool()).unwrap_or(false);
+            let ok = !context_text.trim().is_empty();
+            Ok(ContextAggOutput {
+                success: ok,
+                error: if ok { None } else { Some(format!("span-out from {} references packed nothing", seeds.len())) },
+                context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated: budget_filled, coverage_score: None, consciousness_context: None, coordination_context: None }),
+            })
         }
-
+        // PREVIOUS ForProject arm (kept, not compiled), 2026-11-26:
+        // ContextAggInput::ForProject { project_id, token_budget, include_files: _, include_urls: _ } => {
+        //     // File/URL reference expansion needs GetFileReferences/
+        //     // GetExternalReferences (real ZSEIQuery variants) — not wired up
+        //     // yet, so this currently returns the project container itself
+        //     // only. Better to under-return than to fabricate references.
+        //     let mut all_containers: Vec<serde_json::Value> = Vec::new();
+        //     if let Some(project) = fetch_project_context(project_id).await {
+        //         all_containers.push(project);
+        //     }
+        //     let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
+        //     Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+        // }
         ContextAggInput::Custom { container_ids, token_budget, .. } => {
             let all_containers = resolve_containers(&container_ids, Some(token_budget)).await;
             let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);

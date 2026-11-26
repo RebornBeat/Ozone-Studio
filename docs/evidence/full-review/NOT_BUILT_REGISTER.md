@@ -288,3 +288,7 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 | #566 | P1 | awaiting loader tolerant of concatenated rows + writer emits row+newline as one write (crash tore a newline: two awaiting rows on one line) |
 | #567 | P1 | test isolation: MADE — lib tests no longer touch the real store (init_array hook, temp data dir, task storage default follows OZONE_ZSEI_DATA_DIR); pollution already in the real store (644 mock rows + 10 garbled lines in zero_shot_calls.jsonl, test-created consciousness files) NOT cleaned — operator decision |
 | #568 | P2 | zero_shot_calls.jsonl writers: concurrent unsynchronised appends interleave characters (2026-11-04 rows) — write each row as ONE write / through durable_write::append |
+
+2026-11-26 note:
+- **#505:** sync, context_viewer, methodology_fetch, zsei_query and zsei_write were removed (review `SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md` §2); the item remains for traversal_ml.
+- **#504** is ported to the host writer (not built).

@@ -117,3 +117,12 @@ Modality bodies only grepped (radar, sonar, thermal, depth, hyperspectral, EM, B
 | T-S11 | POST invalid JSON to /execute | expected handler runs on `{}` pre-#510 |
 
 Correction (2026-11-14): `assets/pipelines/shared` is not empty and WAS reviewed (FINDINGS_FINAL_PASS FP-6); it is removed from the deferred list. R13 now includes pipeline-layer /execute.
+
+## 11. Updates from 2026-11-26 (additive; source `docs/SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md` §5)
+- **T-S2 retargeted:** ZSEIWrite (4) was removed. #504's durability (fsync tmp → rename → fsync dir) is now in the host store writer `src/zsei/storage.rs::apply_local_op`.
+  - Test (a): a read-only data dir → the write is retried / reported, never a phantom success.
+  - Test (b): `strace -e trace=fsync,rename` shows fsync → rename → fsync(dir) for a container write.
+- **T-G1:** writes go through `/zsei/query` write variants (there is no `/zsei/write` route).
+- **Wave A** durable writes: #504 lives at its new location (host). #505 now covers traversal_ml and any remaining `./` default.
+- **Wave 0:** 24 general crates were removed this day (15, 19, 22, 23, 37, 1, 2, 3, 4, 11, 13, 16, 18, 20, 24–29, 33, 34, 38, 55). They are not in the compile set; each is recoverable from git (review §2).
+- **New rows (not RUN):** T-CTX1–4, T-ZQ1–3, T-AUTH1, T-DEV1, T-JUR1, T-PKG1, T-TXT1, T-CODE1, T-VOICE1, T-STORE1 (definitions in the review §5).

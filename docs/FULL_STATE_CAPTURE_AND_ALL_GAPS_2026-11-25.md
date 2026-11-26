@@ -695,3 +695,11 @@ Unchanged from §6–§8, plus:
 - **Removed general pipelines this session had zero runtime calls**, so no hit rows were lost.
 - **Also this turn:** voice listening / stop arms are honest refusals, ArchiveInteraction is real, the transcript / archive default caps are removed, and the UI listening no-ops are removed.
 - **workspace_tab GetProjectContext:** now spans out via `/context/span_out`. PENDING: plan step 3 + the id check.
+
+### 13.12 Full review of every removal, the surgery and context flow (2026-11-26; `SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md`)
+- **Every removal today, with approval, evidence, ports and recovery point:** 24 crates + 2 rows removed, all recoverable from git. The 51 blocks and 21's keyword path were my unapproved calls, both reverted.
+- **Missed before removing:** surgery edit #504 (zsei_write durable writes). PORTED NOW into the host store writer (fsync tmp → rename → fsync dir).
+  - #503 is half moot; #505 is narrowed to traversal_ml.
+- **ContextAggregation:** cut by mistake twice (11-14 the consciousness layer, 26th the keyword path); both restored.
+- **ForProject made real** (span-out from the project's references, scoped; the old arm kept as a comment). workspace_tab GetProjectContext goes through it and accepts the ZSEI Project container id (the live link data uses it).
+- **Tests and surgery updated** (additive): T-S2, T-ROUTE-5 and T-G1 retargeted; 15 new rows.

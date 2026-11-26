@@ -600,3 +600,8 @@ Gates: aligner self-test (`mas_align_run.py selftest 30 8`: likelihood non-decre
 
 ## 2026-11-24 addendum 2 — gates for the W-pass
 Acoustic fit gate: fitted tables must beat the hand tables on held-out-speaker WER AND distance to the held-out human descriptors (formants/tilt/rel dB) before `--install`; variation gate: WER with variation ON on held-out speakers must not regress against the previous accepted record while the rate/pause/range descriptors stay inside the human p10–p90; Measure unit test: synthetic vowel with known F1/F2 recovered within tolerance; Timing/tables loader tests; every render asserts `error` empty and reports `tables` + `duration_rules` provenance.
+
+**§2026-11-26 updates (additive):**
+- **T-ROUTE-5 retarget:** pipeline 16 was removed. The stage-4 `zero_shot_simulation` CALL SITE must go through `metered_execute_resilient` → pipeline 9 (limiter line), with no direct provider POST.
+- **AG8:** "traversal → traversal_ml / context_aggregation" stands (21 is kept); "consensus" there means the strength-N multi-pass, not the removed pipeline 27.
+- **New rows:** T-CTX1–4, T-ZQ1–3, T-AUTH1, T-DEV1, T-JUR1, T-PKG1, T-TXT1, T-CODE1, T-VOICE1, T-STORE1 (`docs/SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md` §5).

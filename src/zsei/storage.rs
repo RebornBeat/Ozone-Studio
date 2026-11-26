@@ -60,14 +60,30 @@ fn lock_ignoring_poison<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard
 /// Apply one operation to disk. A write goes to a temp file in the same
 /// directory and is then renamed over the target, so a crash leaves either the
 /// old file or the complete new one, never a truncated JSON.
+/// DURABILITY (2026-11-26, ported from the removed ZSEIWrite pipeline's #504 `atomic_write`, surgery prep 2026-11-14): the temp file is
+/// fsync'd BEFORE the rename and the directory is fsync'd AFTER it, so a power loss cannot leave a renamed-but-empty file or lose the
+/// rename itself. (Without the fsyncs, rename alone is atomic only against a process crash, not against the machine stopping.)
 fn apply_local_op(op: &LocalOp) -> std::io::Result<()> {
     match op {
         LocalOp::Write(path, contents) => {
+            use std::io::Write;
             let mut tmp = path.clone().into_os_string();
             tmp.push(".tmp");
             let tmp = PathBuf::from(tmp);
-            fs::write(&tmp, contents)?;
-            fs::rename(&tmp, path)
+            {
+                let mut f = fs::File::create(&tmp)?;
+                f.write_all(contents.as_bytes())?;
+                f.sync_all()?;
+            }
+            if let Err(e) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
+            #[cfg(unix)]
+            if let Some(dir) = path.parent() {
+                fs::File::open(dir)?.sync_all()?;
+            }
+            Ok(())
         }
         LocalOp::Remove(path) => match fs::remove_file(path) {
             Ok(()) => Ok(()),
