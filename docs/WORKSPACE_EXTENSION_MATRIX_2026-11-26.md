@@ -49,3 +49,4 @@
 - **Not accepted because parameters are missing:** radar, sonar, EM, IMU, haptic, BCI. These need the sidecar design.
 - **Graph-mcp-only formats:** kicad_pcb, newick, npy / npz. These need the workspace → extractor fallback.
 - Each is an open EDIT, listed in the table above.
+- **eeg `.edf` / `.bdf` (EDF+ included):** now READ through a native reader (`eeg/edf.rs`): every signal at its own rate, EDF+ annotations as events, Welch band powers per sampling-rate group. `Measure` reads EDF/BDF too. The remaining EEG formats (gdf, fif, vhdr, cnt, mff, the Neuralynx and Blackrock files) still REFUSE.

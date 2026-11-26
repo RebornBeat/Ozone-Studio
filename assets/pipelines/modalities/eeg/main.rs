@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[path = "../../shared/matfile.rs"]
+mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
 mod matfile;   // 2026-11-25: native MATLAB Level-5 reader (replaces scipy.io.loadmat for EEGLAB .set)
 use std::collections::HashMap;
 use std::env;
@@ -951,7 +952,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 
         EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
             // 2026-11-25: an EEGLAB .set file path is read NATIVELY, span by span (only each item's samples are read from the .fdt — bounded memory, every item measured)
-            let result = if let EEGData::FilePath(p) = &eeg_data { if p.to_lowercase().ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
+            let result = if let EEGData::FilePath(p) = &eeg_data { let low = p.to_lowercase(); if low.ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else if low.ends_with(".edf") || low.ends_with(".bdf") { measure_edf(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
             ("Measure", EEGResult::Measured(result))
         }
 
@@ -1073,6 +1074,29 @@ async fn analyze_eeg(
     extract_bands_flag: bool,
     detect_artifacts_flag: bool,
 ) -> Result<EEGAnalysisResult, String> {
+    // 2026-11-26 (EDITED, uncompiled/untested): EDF / EDF+ / BDF are READ NATIVELY (edf.rs): every signal (its own rate, unit, transducer, prefilter), every
+    // EDF+ annotation as an event, and whole-recording Welch band powers measured per sampling-rate group (signals at different rates are never resampled or dropped).
+    if let EEGData::FilePath(p) = _eeg_data {
+        let low = p.to_lowercase();
+        if low.ends_with(".edf") || low.ends_with(".bdf") {
+            let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
+            let e = edf::read(p)?; let dur = e.records as f64 * e.record_s;
+            let data_sigs: Vec<&edf::Signal> = e.signals.iter().filter(|s| !s.label.ends_with("Annotations")).collect();
+            let channels: Vec<ChannelInfo> = data_sigs.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone(), quality_score: f32::NAN }).collect();
+            let events: Vec<EEGEvent> = e.annotations.iter().enumerate().map(|(i, (on, du, text))| EEGEvent { event_id: format!("ann_{}", i + 1), event_type: EventType::Custom(text.clone()), start_time: *on as f32, end_time: (*on + du.unwrap_or(0.0)) as f32, channels: vec![], confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("EDF+ annotation"))]) }).collect();
+            let mut band_powers = Vec::new();
+            let m = measure_edf(p, &[MeasureSpan { id: "whole".into(), start_s: 0.0, end_s: dur }], &FrequencyBand::standard_bands(), None)?;
+            for sp in m.spans { band_powers.extend(sp.band_powers); }
+            let rates: std::collections::BTreeSet<String> = data_sigs.iter().map(|s| format!("{}", s.fs)).collect();
+            let mut metadata = HashMap::new();
+            metadata.insert("engine".to_string(), Value::from(format!("native {} reader{}", if e.bdf { "BDF" } else { "EDF" }, e.plus.as_deref().map(|x| format!(" ({x})")).unwrap_or_default())));
+            metadata.insert("start".to_string(), Value::from(e.start.clone())); metadata.insert("sampling_rates_hz".to_string(), serde_json::json!(rates)); metadata.insert("reader_notes".to_string(), serde_json::json!(e.notes));
+            return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
+                sample_rate: data_sigs.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: data_sigs.first().map(|s| s.data.len() as u64).unwrap_or(0),
+                channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
+                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+        }
+    }
     // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — an EEGLAB .set (+ .fdt) is READ NATIVELY (read_eeglab, the reader Measure already uses): every
     // channel, every event marker (its EEGLAB type kept as Custom), duration / rate / samples, and Welch band powers of the WHOLE recording per channel (measure_eeglab
     // over one span, standard bands). Quality scores are absent (NaN) — nothing judges the recording here. Other formats (EDF/BDF/…) keep the honest refusal below.
@@ -2233,6 +2257,26 @@ impl EegLab {
         Ok(out)
     }
 }
+/// 2026-11-26: EDF / BDF spans measured with the same Welch path, per SAMPLING-RATE GROUP (each group is one Raw recording at its own rate; nothing resampled or dropped).
+fn measure_edf(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
+    let e = edf::read(path)?;
+    let mut groups: std::collections::BTreeMap<u64, Vec<&edf::Signal>> = std::collections::BTreeMap::new();
+    for s in e.signals.iter().filter(|s| !s.label.ends_with("Annotations")) { groups.entry(s.fs.to_bits()).or_default().push(s); }
+    let mut spans: Vec<SpanMeasure> = Vec::new(); let mut rates = Vec::new();
+    for (bits, sigs) in groups {
+        let fs = f64::from_bits(bits); rates.push(fs);
+        for it in items {
+            let (a, b) = ((it.start_s * fs).floor().max(0.0) as usize, (it.end_s * fs).floor() as usize);
+            let raw = EEGData::Raw { channels: sigs.iter().map(|s| ChannelData { name: s.label.clone(), data: s.data[a.min(s.data.len())..b.min(s.data.len())].to_vec(), unit: s.unit.clone() }).collect(), sample_rate: fs as f32, start_time: None };
+            let one = MeasureSpan { id: format!("{}@{}Hz", it.id, fs), start_s: 0.0, end_s: it.end_s - it.start_s };
+            let mut m = measure_spans(&raw, &[one], bands, segment_seconds)?;
+            for bp in m.spans[0].band_powers.iter_mut() { bp.time_window = Some(TimeWindow { start: it.start_s as f32, end: it.end_s as f32 }); }
+            spans.push(m.spans.remove(0));
+        }
+    }
+    Ok(MeasureResult { sample_rate: rates.first().copied().unwrap_or(f64::NAN) as f32, spans, note: format!("{} {} read natively ({} records of {} s; rate groups {:?} Hz); Welch per span per rate group", if e.bdf { "BDF" } else { "EDF" }, path, e.records, e.record_s, rates) })
+}
+
 fn measure_eeglab(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
     let r = read_eeglab(path)?; let fs = r.srate; let mut spans = Vec::with_capacity(items.len());
     for it in items {
