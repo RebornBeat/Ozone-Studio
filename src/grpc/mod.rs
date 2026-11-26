@@ -7238,6 +7238,8 @@ const JUDGE_SITES: &[(&str, &str)] = &[
     ("corpus_discovery_assist", "You judge whether a proposed archive root is likely to hold real recordings of the stated class. A listing will confirm it exists; this only orders what to look at."),
     ("baseline_outlier_review", "You judge whether a measured clip is an OUTLIER because it is a different kind of sound (music under speech, noise, wrong class) rather than natural variation. Unsure means NO (the clip is kept)."),
     ("lexeme_pronunciation", "You judge whether a proposed heard pronunciation of a word is a real, consistent pronunciation by speakers, given the evidence counts."),
+    // I8 (EDITED 2026-11-25): identity-hub equivalence review — a candidate (same name / different ids, a name without an id, one id with different names) is merged ONLY on YES
+    ("identity_equivalence", "You judge whether two records name the SAME real-world entity (the same species, gene, protein, drug or compound), from their names, identifiers and the graphs they come from. Different identifiers in the same authoritative namespace mean different entities unless one is a documented synonym/obsolete id of the other. Answer YES only if they are clearly the same entity."),
 ];
 
 /// POST /judge/yes_no {site, question, context, n?} — INTERNAL TOKEN ONLY (a tool server asks on behalf of a corpus tool). Runs the strength-N yes/no vote chain on the site's fixed instruction + the given

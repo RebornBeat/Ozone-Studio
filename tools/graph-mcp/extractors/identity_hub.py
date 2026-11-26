@@ -12,10 +12,13 @@ def extract(path):
         if m["id"] not in ref: ref[m["id"]] = g.node("MemberRef", m["id"], m.get("smiles", ""), notation=m.get("smiles"), names=m.get("names"))
         return ref[m["id"]]
     for k, grp in enumerate(d["groups"]):
-        c = g.node("Compound", grp["identity_key"], f"{len(grp['members'])} notation(s)", identity_key=grp["identity_key"], alternates=sorted({m.get("smiles", "") for m in grp["members"]}), basis="molecular-graph isomorphism (constitution)")
+        ent = d.get("entity", "Compound")   # 2026-11-25: generic — Compound | Taxon | Gene | Protein | Drug
+        c = g.node(ent, grp["identity_key"], f"{len(grp['members'])} notation(s)", identity_key=grp["identity_key"], alternates=sorted({m.get("smiles") or m.get("name") or "" for m in grp["members"]}), basis=d.get("basis", "molecular-graph isomorphism (constitution)"))
         g.edge(hub, c, "Contains")
         for m in grp["members"]: g.edge(c, mref(m), "Mentions")
     for r in d.get("rejected", []): u = g.node("Unresolved", r.get("id", "?"), r.get("smiles", ""), error=r.get("error")); g.edge(hub, u, "Contains")
+    for rc in d.get("review_candidates", []):   # I8: name-level equivalences waiting for a yes/no review — never merged
+        u = g.node("ReviewCandidate", rc.get("label", "?"), rc.get("reason", ""), status=rc.get("status", "pending review"), reason=rc.get("reason")); g.edge(hub, u, "Contains")
     for p in d.get("undecided_pairs", []):
         u = g.node("UndecidedPair", f"{p['a']} ? {p['b']}", "isomorphism search budget exhausted — review"); g.edge(hub, u, "Contains")
         for x in (p["a"], p["b"]):
