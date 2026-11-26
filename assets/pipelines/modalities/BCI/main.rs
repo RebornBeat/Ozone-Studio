@@ -2663,100 +2663,22 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
 
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
+
             for op in operations {
                 match op {
-                    BCIHeadlessOp::ReDecodeAllEpochs => {
-                        // In production: re-run decoder on all MI epoch nodes
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: "Re-decoded all motor imagery epochs".into(),
-                            step_index: None,
-                            timestamp: now.clone(),
-                            change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    BCIHeadlessOp::RecomputeCognitiveStates => {
-                        // Re-estimate cognitive states for all windows
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: "Recomputed cognitive state estimates".into(),
-                            step_index: None,
-                            timestamp: now.clone(),
-                            change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    BCIHeadlessOp::CrossLinkToKinematics { kine_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        // Add cross-modal edges from all BCI command nodes to kinematics
-                        let cmd_node_ids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, BCINodeType::BCICommandNode))
-                            .map(|n| n.node_id).collect();
-                        for cmd_nid in cmd_node_ids {
-                            graph.edges.push(BCIGraphEdge {
-                                edge_id: next_eid,
-                                from_node: cmd_nid, to_node: cmd_nid,
-                                edge_type: BCIEdgeType::CommandsKinematicJoint,
-                                weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal,
-                                version: 1,
-                                properties: {
-                                    let mut p = HashMap::new();
-                                    p.insert("kine_graph_id".into(), serde_json::json!(kine_graph_id));
-                                    p.insert("target_modality".into(), serde_json::json!("kinematics"));
-                                    p
-                                },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                    }
-                    BCIHeadlessOp::CrossLinkToControlSystem { ctrl_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let cmd_node_ids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, BCINodeType::BCICommandNode))
-                            .map(|n| n.node_id).collect();
-                        for cmd_nid in cmd_node_ids {
-                            graph.edges.push(BCIGraphEdge {
-                                edge_id: next_eid,
-                                from_node: cmd_nid, to_node: cmd_nid,
-                                edge_type: BCIEdgeType::FeedsControlSystem,
-                                weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal,
-                                version: 1,
-                                properties: {
-                                    let mut p = HashMap::new();
-                                    p.insert("ctrl_graph_id".into(), serde_json::json!(ctrl_graph_id));
-                                    p.insert("target_modality".into(), serde_json::json!("control_system"));
-                                    p
-                                },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                    }
-                    BCIHeadlessOp::ExportCommandsToROS => {
-                        // In production: serialize BCI command nodes to ROS bag
-                    }
-                    BCIHeadlessOp::UpdateDecoderFromNewTrials { new_trials } => {
-                        // In production: retrain decoder with new trial data
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: format!("Decoder updated with {} new calibration trials", new_trials.len()),
-                            step_index: None,
-                            timestamp: now.clone(),
-                            change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
+                    BCIHeadlessOp::ReDecodeAllEpochs => { not_done.push("ReDecodeAllEpochs: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    BCIHeadlessOp::RecomputeCognitiveStates => { not_done.push("RecomputeCognitiveStates: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    BCIHeadlessOp::CrossLinkToKinematics { kine_graph_id } => { let _ = (&kine_graph_id,); not_done.push("CrossLinkToKinematics: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    BCIHeadlessOp::CrossLinkToControlSystem { ctrl_graph_id } => { let _ = (&ctrl_graph_id,); not_done.push("CrossLinkToControlSystem: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    BCIHeadlessOp::ExportCommandsToROS => { not_done.push("ExportCommandsToROS: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    BCIHeadlessOp::UpdateDecoderFromNewTrials { new_trials } => { let _ = (&new_trials,); not_done.push("UpdateDecoderFromNewTrials: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                 }
             }
 
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(BCIModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(BCIModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

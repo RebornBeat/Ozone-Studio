@@ -2801,46 +2801,10 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
             for op in operations {
                 match op {
                     IMUOperation::RerunAHRS { algorithm } => { let _ = (&algorithm,); not_done.push("RerunAHRS: not done — the stored graph holds RESULTS, not the source data / model this needs; run the orientation fusion action with the raw IMU samples (the previous body only wrote a version note claiming the work)".to_string()); }
-                    IMUOperation::RecomputeTrajectory => {
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: "Recomputed trajectory".into(),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
+                    IMUOperation::RecomputeTrajectory => { not_done.push("RecomputeTrajectory: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                     IMUOperation::ReclassifyMotion => { not_done.push("ReclassifyMotion: not done — the stored graph holds RESULTS, not the source data / model this needs; run the motion analysis with the raw samples (the previous body only wrote a version note claiming the work)".to_string()); }
-                    IMUOperation::CrossLinkToGeo { geo_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(IMUGraphEdge {
-                            edge_id: next_eid, from_node: root_id, to_node: root_id,
-                            edge_type: IMUEdgeType::PlottedOnGeoMap, weight: 1.0,
-                            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                            properties: { let mut p = HashMap::new(); p.insert("geo_graph_id".into(), serde_json::json!(geo_graph_id)); p },
-                            ..Default::default()
-                        });
-                        graph.state = GraphStateType::CrossLinked;
-                    }
-                    IMUOperation::CrossLinkToKinematics { kine_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        // Link all joint angle nodes to kinematics
-                        let joint_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, IMUNodeType::JointAngleNode))
-                            .map(|n| n.node_id)
-                            .collect();
-                        for nid in joint_nids {
-                            graph.edges.push(IMUGraphEdge {
-                                edge_id: next_eid, from_node: nid, to_node: nid,
-                                edge_type: IMUEdgeType::FeedsKinematicModel, weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                                properties: { let mut p = HashMap::new(); p.insert("kine_graph_id".into(), serde_json::json!(kine_graph_id)); p },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                    }
+                    IMUOperation::CrossLinkToGeo { geo_graph_id } => { let _ = (&geo_graph_id,); not_done.push("CrossLinkToGeo: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    IMUOperation::CrossLinkToKinematics { kine_graph_id } => { let _ = (&kine_graph_id,); not_done.push("CrossLinkToKinematics: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
 

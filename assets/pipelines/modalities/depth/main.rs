@@ -2098,43 +2098,21 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
         DepthModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    DepthHeadlessOp::ReconstructMesh { method } => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Headless: mesh reconstruction {:?}", method), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    DepthHeadlessOp::ComputeNormals { radius_m } => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Headless: normals r={:.3}m", radius_m), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    DepthHeadlessOp::SegmentClusters { method } => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Headless: segmentation {:?}", method), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    DepthHeadlessOp::ExtractPlanes { max_planes } => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Headless: plane extraction max={}", max_planes), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    DepthHeadlessOp::FuseWithDepth { other_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        graph.edges.push(DepthGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: graph.root_node_id, edge_type: DepthEdgeType::RegisteredTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("other_graph_id".into(), serde_json::json!(other_graph_id)); p }, ..Default::default() });
-                    }
-                    DepthHeadlessOp::ExportMesh { format, path } => {
-                        // In production: serialize mesh to path
-                    }
-                    DepthHeadlessOp::CrossRegisterWith3D { graph_id_3d } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, DepthNodeType::ReconstructedMeshNode)) {
-                            graph.edges.push(DepthGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: DepthEdgeType::ContributesTo3DScene, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("graph_id_3d".into(), serde_json::json!(graph_id_3d)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
+                    DepthHeadlessOp::ReconstructMesh { method } => { let _ = (&method,); not_done.push("ReconstructMesh: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    DepthHeadlessOp::ComputeNormals { radius_m } => { let _ = (&radius_m,); not_done.push("ComputeNormals: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    DepthHeadlessOp::SegmentClusters { method } => { let _ = (&method,); not_done.push("SegmentClusters: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    DepthHeadlessOp::ExtractPlanes { max_planes } => { let _ = (&max_planes,); not_done.push("ExtractPlanes: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    DepthHeadlessOp::FuseWithDepth { other_graph_id } => { let _ = (&other_graph_id,); not_done.push("FuseWithDepth: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    DepthHeadlessOp::ExportMesh { format, path } => { let _ = (&format, &path,); not_done.push("ExportMesh: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    DepthHeadlessOp::CrossRegisterWith3D { graph_id_3d } => { let _ = (&graph_id_3d,); not_done.push("CrossRegisterWith3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(DepthModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

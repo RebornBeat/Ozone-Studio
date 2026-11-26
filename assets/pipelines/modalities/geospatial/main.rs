@@ -2487,21 +2487,12 @@ Return ONLY valid JSON:
         GeoModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    GeoHeadlessOp::BuildRoutingGraph => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Routing graph built".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    GeoHeadlessOp::ComputeAllElevationProfiles => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Elevation profiles computed for all routes".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    GeoHeadlessOp::RebuildSpatialIndex { index_type } => {
-                        graph.version_notes.push(VersionNote { version: graph
-                            .version + 1, note: format!("Spatial index rebuilt: {:?}", index_type), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
+                    GeoHeadlessOp::BuildRoutingGraph => { not_done.push("BuildRoutingGraph: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    GeoHeadlessOp::ComputeAllElevationProfiles => { not_done.push("ComputeAllElevationProfiles: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    GeoHeadlessOp::RebuildSpatialIndex { index_type } => { let _ = (&index_type,); not_done.push("RebuildSpatialIndex: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                     GeoHeadlessOp::CrossOverlayWith { other_graph_id, operation } => {
                         let mut next_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
                         let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
@@ -2528,45 +2519,13 @@ Return ONLY valid JSON:
                         });
                         graph.version += 1;
                     }
-                    GeoHeadlessOp::ExportLayer { layer_type, format, path } => {
-                        // In production: serialize the specified layer type to the given path
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: format!("Exported {} layer as {:?} to {}", layer_type, format, path),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    GeoHeadlessOp::AnnotateFromText { text_node_ids } => {
-                        // Cross-modal: annotate geo nodes from text descriptions
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for text_nid in &text_node_ids {
-                            graph.edges.push(GeoGraphEdge {
-                                edge_id: next_eid, from_node: graph.root_node_id, to_node: graph.root_node_id,
-                                edge_type: GeoEdgeType::DescribedByText, weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                                properties: {
-                                    let mut p = HashMap::new();
-                                    p.insert("text_node_id".into(), serde_json::json!(text_nid));
-                                    p.insert("target_modality".into(), serde_json::json!("text"));
-                                    p
-                                },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1,
-                            note: format!("Annotated from {} text nodes", text_node_ids.len()),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked,
-                        });
-                        graph.version += 1;
-                    }
+                    GeoHeadlessOp::ExportLayer { layer_type, format, path } => { let _ = (&layer_type, &format, &path,); not_done.push("ExportLayer: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    GeoHeadlessOp::AnnotateFromText { text_node_ids } => { let _ = (&text_node_ids,); not_done.push("AnnotateFromText: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(GeoModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), ..Default::default() })
+            Ok(GeoModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph.graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

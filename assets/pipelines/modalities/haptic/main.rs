@@ -2390,36 +2390,19 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
         HapticModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    HapticOperation::ReClassifyTexture => {
-                        // Re-run LLM texture classification
-                    }
-                    HapticOperation::ReComputeCompliance => {
-                        // Re-fit compliance model
-                    }
-                    HapticOperation::CrossLinkTo3D { graph_id_3d } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for n in graph.nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ContactGeometryNode | HapticNodeType::ContactEventNode)).map(|n| n.node_id).collect::<Vec<_>>() {
-                            graph.edges.push(HapticGraphEdge { edge_id: next_eid, from_node: n, to_node: n, edge_type: HapticEdgeType::CorrelatesWithSurface3D, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("graph_id_3d".into(), serde_json::json!(graph_id_3d)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    HapticOperation::CrossLinkToControl { control_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for n in graph.nodes.iter().filter(|n| matches!(n.node_type, HapticNodeType::ForceProfileNode | HapticNodeType::SlipEventNode)).map(|n| n.node_id).collect::<Vec<_>>() {
-                            graph.edges.push(HapticGraphEdge { edge_id: next_eid, from_node: n, to_node: n, edge_type: HapticEdgeType::FeedsControlSystem, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("control_graph_id".into(), serde_json::json!(control_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    HapticOperation::DetectAllSlipEvents => {
-                        // Re-detect slip events from shear profiles if available
-                    }
+                    HapticOperation::ReClassifyTexture => { not_done.push("ReClassifyTexture: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    HapticOperation::ReComputeCompliance => { not_done.push("ReComputeCompliance: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    HapticOperation::CrossLinkTo3D { graph_id_3d } => { let _ = (&graph_id_3d,); not_done.push("CrossLinkTo3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    HapticOperation::CrossLinkToControl { control_graph_id } => { let _ = (&control_graph_id,); not_done.push("CrossLinkToControl: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    HapticOperation::DetectAllSlipEvents => { not_done.push("DetectAllSlipEvents: not implemented (its body was empty; it used to count as success)".to_string()); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(HapticModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(HapticModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

@@ -2468,12 +2468,8 @@ impl PipelineExecutor {
                             HyperspectralOperation::UpdateMaterialMap => { not_done.push("UpdateMaterialMap: not done — the stored graph holds RESULTS, not the source data / model this needs; run the cube analysis with the cube (the previous body only wrote a version note claiming the work)".to_string()); }
                             HyperspectralOperation::CrossValidateWithChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossValidateWithChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                             HyperspectralOperation::CrossValidateWithRadar { radar_graph_id } => { let _ = (&radar_graph_id,); not_done.push("CrossValidateWithRadar: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
-                            HyperspectralOperation::ExportMaterialReport => {
-                                // Report generation is not implemented: no report is produced (ABSENT)
-                            }
-                            HyperspectralOperation::RefineAnomalyDetection { method } => {
-                                // Re-run detection with stricter params
-                            }
+                            HyperspectralOperation::ExportMaterialReport => { not_done.push("ExportMaterialReport: not implemented (its body was empty; it used to count as success)".to_string()); }
+                            HyperspectralOperation::RefineAnomalyDetection { method } => { let _ = (&method,); not_done.push("RefineAnomalyDetection: not implemented (its body was empty; it used to count as success)".to_string()); }
                         }
                     }
                     graph.updated_at = now;

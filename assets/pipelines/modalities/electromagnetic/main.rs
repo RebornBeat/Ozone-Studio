@@ -2176,6 +2176,8 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
 
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
+
             for op in operations {
                 match op {
                     EMOperation::ReClassifySignals => {
@@ -2302,81 +2304,14 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                         }
                     }
 
-                    EMOperation::CrossLinkToGeo { geo_graph_id } => {
-                        // Add PlottedOnGeoMap edges for all emitter nodes that have a location
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let emitter_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, EMNodeType::SignalEmitterNode) && n.location.is_some())
-                            .map(|n| n.node_id)
-                            .collect();
-                        for em_nid in emitter_nids {
-                            let already = graph.edges.iter().any(|e|
-                                e.from_node == em_nid && matches!(e.edge_type, EMEdgeType::PlottedOnGeoMap)
-                            );
-                            if !already {
-                                graph.edges.push(EMGraphEdge {
-                                    edge_id: next_eid,
-                                    from_node: em_nid, to_node: em_nid,
-                                    edge_type: EMEdgeType::PlottedOnGeoMap,
-                                    weight: 1.0,
-                                    provenance: EdgeProvenance::DerivedFromCrossModal,
-                                    version: 1,
-                                    properties: {
-                                        let mut p = HashMap::new();
-                                        p.insert("target_modality".into(), serde_json::json!("geospatial"));
-                                        p.insert("geo_graph_id".into(), serde_json::json!(geo_graph_id));
-                                        p
-                                    },
-                                    ..Default::default()
-                                });
-                                next_eid += 1;
-                            }
-                        }
-                        // Also add coverage maps
-                        let coverage_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, EMNodeType::CoverageMapNode))
-                            .map(|n| n.node_id)
-                            .collect();
-                        for cov_nid in coverage_nids {
-                            let already = graph.edges.iter().any(|e|
-                                e.from_node == cov_nid && matches!(e.edge_type, EMEdgeType::PlottedOnGeoMap)
-                            );
-                            if !already {
-                                graph.edges.push(EMGraphEdge {
-                                    edge_id: next_eid,
-                                    from_node: cov_nid, to_node: cov_nid,
-                                    edge_type: EMEdgeType::PlottedOnGeoMap,
-                                    weight: 1.0,
-                                    provenance: EdgeProvenance::DerivedFromCrossModal,
-                                    version: 1,
-                                    properties: {
-                                        let mut p = HashMap::new();
-                                        p.insert("target_modality".into(), serde_json::json!("geospatial"));
-                                        p.insert("geo_graph_id".into(), serde_json::json!(geo_graph_id));
-                                        p
-                                    },
-                                    ..Default::default()
-                                });
-                                next_eid += 1;
-                            }
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version,
-                            note: format!("Cross-linked to geospatial graph {}", geo_graph_id),
-                            step_index: None,
-                            timestamp: now.clone(),
-                            change_type: ChangeType::CrossLinked,
-                        });
-                    }
+                    EMOperation::CrossLinkToGeo { geo_graph_id } => { let _ = (&geo_graph_id,); not_done.push("CrossLinkToGeo: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
 
             graph.updated_at = now;
             executor.save_graph(&graph)?;
             Ok(EMModalityOutput {
-                success: true,
+                success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) },
                 graph_id: Some(graph_id),
                 graph: Some(graph),
                 ..Default::default()

@@ -2893,63 +2893,21 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
         KinematicsModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    KinematicsHeadlessOp::ComputeAllFK => {
-                        // In production: run FK for all chains with their current joint angles
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1, note: "FK computed for all chains".into(),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    KinematicsHeadlessOp::ComputeWorkspaceAll => {
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1, note: "Workspace computed for all chains".into(),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    KinematicsHeadlessOp::DetectAllSingularities => {
-                        graph.version_notes.push(VersionNote {
-                            version: graph.version + 1, note: "Singularity detection completed".into(),
-                            step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                        });
-                        graph.version += 1;
-                    }
-                    KinematicsHeadlessOp::ExportURDF { output_path } => {
-                        // In production: serialize graph to URDF XML
-                    }
-                    KinematicsHeadlessOp::ExportMJCF { output_path } => {
-                        // In production: serialize graph to MJCF XML
-                    }
-                    KinematicsHeadlessOp::SyncWith3D { graph_id_3d } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(KinematicsGraphEdge {
-                            edge_id: next_eid, from_node: root_id, to_node: root_id,
-                            edge_type: KinematicsEdgeType::MapsToArmatureIn3D, weight: 1.0,
-                            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                            properties: { let mut p = HashMap::new(); p.insert("graph_id_3d".into(), serde_json::json!(graph_id_3d)); p },
-                            ..Default::default()
-                        });
-                    }
-                    KinematicsHeadlessOp::SyncWithControl { control_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(KinematicsGraphEdge {
-                            edge_id: next_eid, from_node: root_id, to_node: root_id,
-                            edge_type: KinematicsEdgeType::FeedsControlSystem, weight: 1.0,
-                            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                            properties: { let mut p = HashMap::new(); p.insert("control_graph_id".into(), serde_json::json!(control_graph_id)); p },
-                            ..Default::default()
-                        });
-                    }
+                    KinematicsHeadlessOp::ComputeAllFK => { not_done.push("ComputeAllFK: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    KinematicsHeadlessOp::ComputeWorkspaceAll => { not_done.push("ComputeWorkspaceAll: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    KinematicsHeadlessOp::DetectAllSingularities => { not_done.push("DetectAllSingularities: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    KinematicsHeadlessOp::ExportURDF { output_path } => { let _ = (&output_path,); not_done.push("ExportURDF: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    KinematicsHeadlessOp::ExportMJCF { output_path } => { let _ = (&output_path,); not_done.push("ExportMJCF: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    KinematicsHeadlessOp::SyncWith3D { graph_id_3d } => { let _ = (&graph_id_3d,); not_done.push("SyncWith3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    KinematicsHeadlessOp::SyncWithControl { control_graph_id } => { let _ = (&control_graph_id,); not_done.push("SyncWithControl: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(KinematicsModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

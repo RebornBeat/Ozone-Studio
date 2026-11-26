@@ -2471,9 +2471,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                             graph.version += 1;
                         }
                     }
-                    BiologyOperation::ExportNetworkFile => {
-                        // In production: write SBML/BioPAX/GraphML to disk
-                    }
+                    BiologyOperation::ExportNetworkFile => { not_done.push("ExportNetworkFile: not implemented (its body was empty; it used to count as success)".to_string()); }
                 }
             }
             graph.updated_at = now;

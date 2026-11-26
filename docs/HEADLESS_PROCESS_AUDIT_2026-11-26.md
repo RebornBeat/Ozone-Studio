@@ -124,3 +124,38 @@ The stored graphs hold RESULTS, not the source data or model these need. Checked
   ComputeHeatBalance                 SOMETHING (read)
   CrossValidateWithHSI               FABRICATED-SELF-LOOP
 ```
+
+## Second pass 2026-11-26 (EDITED): every crate, one transformer (`headless_fix.py`, kept in this doc's history)
+A full parse of every HeadlessProcess arm. My first scan had marked many ops "SOMETHING"; they were self-loops or empty. Rules:
+- **SELF-LOOP** (an edge from a node to itself): `not_done`.
+  - These wrote a "cross-modal" or derived relationship on every node of a type WITHOUT checking anything in the other graph.
+  - Some carried the target graph id in the edge properties. That is still an unverified claim (e.g. "every protein's coding sequence is in DNA graph X"), so it is treated the same, and the 9 converted in the first pass follow the same rule.
+  - The real version is evidence-based matching: K17 emission, the CROSS class of the K16 triage.
+- **EMPTY / comment-only:** `not_done`.
+- **NOTE-ONLY** (a version note claiming the work): `not_done`. The stored graph holds results, not the source data.
+- **`_ => {}`** (silently ignored ops): `other => not_done("{other:?}: not implemented")`.
+- **Anything else:** untouched, to be read op by op. Remaining "real-looking" ops: biology RunPathwayEnrichment / ComputeBiodiversity; electromagnetic ReClassifySignals / ReLocalizeEmitters / ComputeInterference / UpdateCoverage; haptic (none left); IMU / network / control exports; network ComputeResilienceMetrics; thermal CrossLinkWithVisible; …
+
+**Producer of a stored self-loop found:** CAD `TessellateAll` wrote `ParametricGeneratesMesh` self-edges. That is the edge in `cad_graph_1790724944603334182`. It is now made honest. The stored edge stays (no data is deleted without review); it is recorded here.
+
+Applied:
+```
+('3D', [('CrossFuseRadar', 'SELF-LOOP'), ('ExportToFormat', 'EMPTY'), ('SolveIK', 'EMPTY'), ('_', 'CATCH-ALL')])
+('BCI', [('CrossLinkToControlSystem', 'SELF-LOOP'), ('CrossLinkToKinematics', 'SELF-LOOP'), ('ExportCommandsToROS', 'EMPTY'), ('ReDecodeAllEpochs', 'NOTE-ONLY'), ('RecomputeCognitiveStates', 'NOTE-ONLY'), ('UpdateDecoderFromNewTrials', 'NOTE-ONLY')])
+('CAD', [('CrossLinkTo3D', 'SELF-LOOP'), ('GenerateBOM', 'EMPTY'), ('RebuildAllFeatures', 'NOTE-ONLY'), ('TessellateAll', 'SELF-LOOP'), ('_', 'CATCH-ALL')])
+('IMU', [('CrossLinkToGeo', 'SELF-LOOP'), ('CrossLinkToKinematics', 'SELF-LOOP'), ('RecomputeTrajectory', 'NOTE-ONLY')])
+('biology', [('ExportNetworkFile', 'EMPTY')])
+('control', [('CrossLinkToIMU', 'SELF-LOOP'), ('CrossLinkToKinematics', 'SELF-LOOP')])
+('depth', [('ComputeNormals', 'NOTE-ONLY'), ('CrossRegisterWith3D', 'SELF-LOOP'), ('ExportMesh', 'EMPTY'), ('ExtractPlanes', 'NOTE-ONLY'), ('FuseWithDepth', 'SELF-LOOP'), ('ReconstructMesh', 'NOTE-ONLY'), ('SegmentClusters', 'NOTE-ONLY')])
+('electromagnetic', [('CrossLinkToGeo', 'SELF-LOOP')])
+('geospatial', [('AnnotateFromText', 'SELF-LOOP'), ('BuildRoutingGraph', 'NOTE-ONLY'), ('ComputeAllElevationProfiles', 'NOTE-ONLY'), ('ExportLayer', 'NOTE-ONLY'), ('RebuildSpatialIndex', 'NOTE-ONLY')])
+('haptic', [('CrossLinkTo3D', 'SELF-LOOP'), ('CrossLinkToControl', 'SELF-LOOP'), ('DetectAllSlipEvents', 'EMPTY'), ('ReClassifyTexture', 'EMPTY'), ('ReComputeCompliance', 'EMPTY')])
+('hyperspectral', [('ExportMaterialReport', 'EMPTY'), ('RefineAnomalyDetection', 'EMPTY')])
+('kinematics', [('ComputeAllFK', 'NOTE-ONLY'), ('ComputeWorkspaceAll', 'NOTE-ONLY'), ('DetectAllSingularities', 'NOTE-ONLY'), ('ExportMJCF', 'EMPTY'), ('ExportURDF', 'EMPTY'), ('SyncWith3D', 'SELF-LOOP'), ('SyncWithControl', 'SELF-LOOP')])
+('network', [('CrossLinkTo3D', 'SELF-LOOP'), ('CrossLinkToEM', 'SELF-LOOP'), ('CrossLinkToGeo', 'SELF-LOOP'), ('RecomputePaths', 'NOTE-ONLY')])
+('proteomics', 'no change')
+('radar', [('CrossMatchWith3D', 'SELF-LOOP')])
+('sonar', 'no change')
+('sound', [('CrossLinkToBiology', 'SELF-LOOP'), ('CrossLinkToGeo', 'SELF-LOOP'), ('ExtractAllSignatures', 'NOTE-ONLY'), ('ReRunSpeciesID', 'NOTE-ONLY'), ('_', 'CATCH-ALL')])
+('thermal', [('ComputeHeatBalance', 'NOTE-ONLY'), ('RecomputeAnomalies', 'NOTE-ONLY')])
+```

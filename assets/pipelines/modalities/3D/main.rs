@@ -2909,6 +2909,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         ThreeDModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
                     ThreeDHeadlessOp::ComputeSpatial => {
@@ -2951,23 +2952,15 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                             }
                         }
                     }
-                    ThreeDHeadlessOp::ExportToFormat { format, path } => {
-                        // In production: serialize scene to format at path
-                    }
-                    ThreeDHeadlessOp::CrossFuseRadar { radar_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(ThreeDGraphEdge { edge_id: next_eid, from_node: root_id, to_node: root_id, edge_type: ThreeDEdgeType::FusedFromRadar, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("radar_graph_id".into(), serde_json::json!(radar_graph_id)); p }, ..Default::default() });
-                    }
-                    ThreeDHeadlessOp::SolveIK { armature_node_id, target_positions } => {
-                        // In production: run IK solver and update bone pose matrices
-                    }
-                    _ => {}
+                    ThreeDHeadlessOp::ExportToFormat { format, path } => { let _ = (&format, &path,); not_done.push("ExportToFormat: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    ThreeDHeadlessOp::CrossFuseRadar { radar_graph_id } => { let _ = (&radar_graph_id,); not_done.push("CrossFuseRadar: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    ThreeDHeadlessOp::SolveIK { armature_node_id, target_positions } => { let _ = (&armature_node_id, &target_positions,); not_done.push("SolveIK: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    other => { not_done.push(format!("{other:?}: not implemented (it was silently ignored by a catch-all arm)")); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ThreeDModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

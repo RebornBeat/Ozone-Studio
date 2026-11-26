@@ -2487,36 +2487,19 @@ Return ONLY valid JSON:
         SoundReconstructionAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    SoundHeadlessOp::ReRunSpeciesID => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Re-ran species ID".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    SoundHeadlessOp::ExtractAllSignatures => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Extracted all signatures".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    SoundHeadlessOp::CrossLinkToBiology { bio_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, SoundNodeType::SpeciesNode)) {
-                            graph.edges.push(SoundGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: SoundEdgeType::LinksToSpeciesBiology, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("bio_graph_id".into(), serde_json::json!(bio_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    SoundHeadlessOp::CrossLinkToGeo { geo_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| n.geo_location.is_some()) {
-                            graph.edges.push(SoundGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: SoundEdgeType::PlottedOnGeoMap, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("geo_graph_id".into(), serde_json::json!(geo_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    _ => {}
+                    SoundHeadlessOp::ReRunSpeciesID => { not_done.push("ReRunSpeciesID: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    SoundHeadlessOp::ExtractAllSignatures => { not_done.push("ExtractAllSignatures: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    SoundHeadlessOp::CrossLinkToBiology { bio_graph_id } => { let _ = (&bio_graph_id,); not_done.push("CrossLinkToBiology: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    SoundHeadlessOp::CrossLinkToGeo { geo_graph_id } => { let _ = (&geo_graph_id,); not_done.push("CrossLinkToGeo: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    other => { not_done.push(format!("{other:?}: not implemented (it was silently ignored by a catch-all arm)")); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(SoundReconstructionOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(SoundReconstructionOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

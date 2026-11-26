@@ -1971,10 +1971,7 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
             let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    ThermalOperation::RecomputeAnomalies { method, threshold_k } => {
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: format!("Recomputed anomalies: method={:?} threshold={:.1}K", method, threshold_k), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                    }
+                    ThermalOperation::RecomputeAnomalies { method, threshold_k } => { let _ = (&method, &threshold_k,); not_done.push("RecomputeAnomalies: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::UpdateEmissivity { reference_points } => { let _ = (&reference_points,); not_done.push("UpdateEmissivity: not done — the stored graph holds RESULTS, not the source data / model this needs; run the thermal analysis with the radiometric frame (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::CrossLinkWithVisible { image_path } => {
                         let ref_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
@@ -1989,10 +1986,7 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
                         graph.state = GraphStateType::CrossLinked;
                     }
                     ThermalOperation::ExportHotspotReport => { not_done.push("ExportHotspotReport: not implemented (its body was empty; it used to count as success)".to_string()); }
-                    ThermalOperation::ComputeHeatBalance => {
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: "Heat balance computed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                    }
+                    ThermalOperation::ComputeHeatBalance => { not_done.push("ComputeHeatBalance: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::CrossValidateWithHSI { hsi_graph_id } => { let _ = (&hsi_graph_id,); not_done.push("CrossValidateWithHSI: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                 }
             }

@@ -2269,33 +2269,19 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
         CADModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    CADHeadlessOp::RebuildAllFeatures => {
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Rebuilt all features".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    CADHeadlessOp::GenerateBOM { output_path } => {
-                        // In production: generate CSV/Excel BOM
-                    }
-                    CADHeadlessOp::TessellateAll { chord_tol_mm } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, CADNodeType::PartNode)) {
-                            graph.edges.push(CADGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: CADEdgeType::ParametricGeneratesMesh, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("chord_tolerance_mm".into(), serde_json::json!(chord_tol_mm)); p.insert("target_modality".into(), serde_json::json!("3d")); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    CADHeadlessOp::CrossLinkTo3D { graph_id_3d } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(CADGraphEdge { edge_id: next_eid, from_node: root_id, to_node: root_id, edge_type: CADEdgeType::ParametricGeneratesMesh, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("graph_id_3d".into(), serde_json::json!(graph_id_3d)); p }, ..Default::default() });
-                    }
-                    _ => {}
+                    CADHeadlessOp::RebuildAllFeatures => { not_done.push("RebuildAllFeatures: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    CADHeadlessOp::GenerateBOM { output_path } => { let _ = (&output_path,); not_done.push("GenerateBOM: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    CADHeadlessOp::TessellateAll { chord_tol_mm } => { let _ = (&chord_tol_mm,); not_done.push("TessellateAll: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    CADHeadlessOp::CrossLinkTo3D { graph_id_3d } => { let _ = (&graph_id_3d,); not_done.push("CrossLinkTo3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    other => { not_done.push(format!("{other:?}: not implemented (it was silently ignored by a catch-all arm)")); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(CADModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(CADModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

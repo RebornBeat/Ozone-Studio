@@ -2593,74 +2593,10 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             for op in operations {
                 match op {
                     NetworkOperation::RefreshHostInventory => { not_done.push("RefreshHostInventory: not done — the stored graph holds RESULTS, not the source data / model this needs; run Analyze with the capture / inventory source (the previous body only wrote a version note claiming the work)".to_string()); }
-                    NetworkOperation::RecomputePaths => {
-                        // Rebuild spatial/shortest-path index over current edges
-                        graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Path index recomputed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        graph.version += 1;
-                    }
-                    NetworkOperation::CrossLinkToGeo { geo_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        // Add GeoReferenced edges for all host nodes with geo_location
-                        let geo_host_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, NetworkNodeType::HostNode) && n.geo_location.is_some())
-                            .map(|n| n.node_id)
-                            .collect();
-                        for h_nid in geo_host_nids {
-                            graph.edges.push(NetworkGraphEdge {
-                                edge_id: next_eid, from_node: h_nid, to_node: h_nid,
-                                edge_type: NetworkEdgeType::GeoReferenced, weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                                properties: { let mut p = HashMap::new(); p.insert("geo_graph_id".into(), serde_json::json!(geo_graph_id)); p },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to geo graph {}", geo_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });
-                    }
-                    NetworkOperation::CrossLinkToEM { em_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        // Link wireless AP nodes to EM modality
-                        let ap_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, NetworkNodeType::WirelessAPNode))
-                            .map(|n| n.node_id)
-                            .collect();
-                        for ap_nid in ap_nids {
-                            graph.edges.push(NetworkGraphEdge {
-                                edge_id: next_eid, from_node: ap_nid, to_node: ap_nid,
-                                edge_type: NetworkEdgeType::CarriedByEM, weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                                properties: { let mut p = HashMap::new(); p.insert("em_graph_id".into(), serde_json::json!(em_graph_id)); p },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to EM graph {}", em_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });
-                    }
-                    NetworkOperation::CrossLinkTo3D { three_d_graph_id } => {
-                        // Link host nodes to 3D building layout nodes
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let host_nids: Vec<u64> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, NetworkNodeType::HostNode) && n.is_internal == Some(true))
-                            .map(|n| n.node_id)
-                            .collect();
-                        for h_nid in host_nids {
-                            graph.edges.push(NetworkGraphEdge {
-                                edge_id: next_eid, from_node: h_nid, to_node: h_nid,
-                                edge_type: NetworkEdgeType::PlacedIn3D, weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                                properties: { let mut p = HashMap::new(); p.insert("three_d_graph_id".into(), serde_json::json!(three_d_graph_id)); p },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                        graph.state = GraphStateType::CrossLinked;
-                        graph.version += 1;
-                        graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to 3D graph {}", three_d_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });
-                    }
+                    NetworkOperation::RecomputePaths => { not_done.push("RecomputePaths: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
+                    NetworkOperation::CrossLinkToGeo { geo_graph_id } => { let _ = (&geo_graph_id,); not_done.push("CrossLinkToGeo: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    NetworkOperation::CrossLinkToEM { em_graph_id } => { let _ = (&em_graph_id,); not_done.push("CrossLinkToEM: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    NetworkOperation::CrossLinkTo3D { three_d_graph_id } => { let _ = (&three_d_graph_id,); not_done.push("CrossLinkTo3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                     NetworkOperation::DetectSegmentation => { not_done.push("DetectSegmentation: not done — the stored graph holds RESULTS, not the source data / model this needs; run the topology analysis (the previous body only wrote a version note claiming the work)".to_string()); }
                     NetworkOperation::ComputeResilienceMetrics => {
                         let metrics = PipelineExecutor::compute_resilience_metrics(&graph.nodes, &graph.edges);

@@ -3060,28 +3060,8 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
                     ControlOperation::ReanalyzeStability => { not_done.push("ReanalyzeStability: not done — the stored graph holds RESULTS, not the source data / model this needs; run AnalyzeStability with the system model (the previous body only wrote a version note claiming the work)".to_string()); }
                     ControlOperation::RetunePID { method } => { let _ = (&method,); not_done.push("RetunePID: not done — the stored graph holds RESULTS, not the source data / model this needs; run TunePID with the plant model (the previous body only wrote a version note claiming the work)".to_string()); }
                     ControlOperation::ResimulateStep => { not_done.push("ResimulateStep: not done — the stored graph holds RESULTS, not the source data / model this needs; run the step simulation with the system model (the previous body only wrote a version note claiming the work)".to_string()); }
-                    ControlOperation::CrossLinkToKinematics { kin_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(ControlGraphEdge {
-                            edge_id: next_eid, from_node: root_id, to_node: root_id,
-                            edge_type: ControlEdgeType::PlantIsKinematicChain, weight: 1.0,
-                            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                            properties: { let mut p = HashMap::new(); p.insert("kin_graph_id".into(), serde_json::json!(kin_graph_id)); p },
-                            ..Default::default()
-                        });
-                    }
-                    ControlOperation::CrossLinkToIMU { imu_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        let root_id = graph.root_node_id;
-                        graph.edges.push(ControlGraphEdge {
-                            edge_id: next_eid, from_node: root_id, to_node: root_id,
-                            edge_type: ControlEdgeType::FedByIMUSensor, weight: 1.0,
-                            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
-                            properties: { let mut p = HashMap::new(); p.insert("imu_graph_id".into(), serde_json::json!(imu_graph_id)); p },
-                            ..Default::default()
-                        });
-                    }
+                    ControlOperation::CrossLinkToKinematics { kin_graph_id } => { let _ = (&kin_graph_id,); not_done.push("CrossLinkToKinematics: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
+                    ControlOperation::CrossLinkToIMU { imu_graph_id } => { let _ = (&imu_graph_id,); not_done.push("CrossLinkToIMU: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                     ControlOperation::ExportToMatlab => {
                         // Not implemented: refuse instead of silently succeeding.
                         return Ok(ControlModalityOutput { success: false, error: Some("ExportToMatlab is not implemented".into()), ..Default::default() });

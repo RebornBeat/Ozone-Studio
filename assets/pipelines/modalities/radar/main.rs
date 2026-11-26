@@ -2773,36 +2773,7 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
                     RadarOperation::UpdateTrack { track_id } => { let _ = (&track_id,); not_done.push("UpdateTrack: not implemented (its body was empty; it used to count as success)".to_string()); }
                     RadarOperation::ReprocessPulse { pulse_id } => { let _ = (&pulse_id,); not_done.push("ReprocessPulse: not implemented (its body was empty; it used to count as success)".to_string()); }
                     RadarOperation::RefineWeatherCells => { not_done.push("RefineWeatherCells: not implemented (its body was empty; it used to count as success)".to_string()); }
-                    RadarOperation::CrossMatchWith3D { graph_id_3d } => {
-                        // Add cross-modal edges to 3D graph nodes
-                        let mut next_eid =
-                            graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph
-                            .nodes
-                            .iter()
-                            .filter(|n| matches!(n.node_type, RadarNodeType::RadarPoint3D))
-                        {
-                            graph.edges.push(RadarGraphEdge {
-                                edge_id: next_eid,
-                                from_node: node.node_id,
-                                to_node: node.node_id,
-                                edge_type: RadarEdgeType::ContributesTo3DGeometry,
-                                weight: 1.0,
-                                provenance: EdgeProvenance::DerivedFromCrossModal,
-                                version: 1,
-                                properties: {
-                                    let mut p = HashMap::new();
-                                    p.insert(
-                                        "target_graph_3d".into(),
-                                        serde_json::json!(graph_id_3d),
-                                    );
-                                    p
-                                },
-                                ..Default::default()
-                            });
-                            next_eid += 1;
-                        }
-                    }
+                    RadarOperation::CrossMatchWith3D { graph_id_3d } => { let _ = (&graph_id_3d,); not_done.push("CrossMatchWith3D: not done: a cross-modal / derived link needs evidence-based matching against the other graph; the previous body wrote a SELF-edge on every node of a type asserting the relationship without checking anything (unverified claim; removed 2026-11-26)".to_string()); }
                 }
             }
             executor.save_graph(&graph)?;
