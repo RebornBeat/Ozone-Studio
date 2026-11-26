@@ -1,51 +1,37 @@
-"""Molecule graph from XYZ: Molecule > Atom nodes, BondedTo edges, Ring nodes. A bond is drawn when the distance is below 1.2 x the sum of the covalent radii (a standard cheminformatics
-heuristic — recorded in `analysis`, never a score); rings are the smallest cycles found by BFS (any size since 2026-11-26)."""
-import math, os
-from collections import deque
+"""Molecule graph from XYZ — CONVERGED onto the native chemistry engine (2026-11-26; EDITED, not run). Measurement is native: the extractor
+calls the chemistry pipeline's `AnalyzeMolecule` on the XYZ text (molparse: parse_xyz, capless cell-grid bond inference, SSSR rings, bond
+lengths from the geometry) and only maps its output to the graph: Molecule > Atom nodes (element, x, y, z), BondedTo edges (length in A),
+Ring nodes (Contains the ring atoms). Changes from the previous Python parse, STATED: (1) the 400-atom refusal is gone (the native bond
+search is an exact cell grid, every atom processed); (2) the bond rule is the native one, 0.4 A < d < r_i + r_j + 0.45 A (the Python rule
+was 1.2 x (r_i + r_j)); (3) elements without a radius are reported by the engine's notes, never guessed. The previous body is in git
+(`git show 840bb4b:tools/graph-mcp/extractors/chem.py`)."""
+import json, os, subprocess
 from graph_extract import G
-RAD = {"H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "P": 1.07, "S": 1.05, "Cl": 1.02, "Br": 1.20, "I": 1.39, "B": 0.84, "Si": 1.11, "Na": 1.66, "Li": 1.28, "K": 2.03, "Mg": 1.41, "Ca": 1.76, "Fe": 1.32, "Zn": 1.22}
-FACTOR = 1.2
+BIN = os.environ.get("OZONE_CHEMISTRY_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "chemistry"))
 
 def extract(path):
-    lines = open(path, encoding="utf8", errors="ignore").read().splitlines()
-    n = int(lines[0].split()[0]); atoms = []
-    for l in lines[2:2 + n]:
-        t = l.split(); atoms.append((t[0].capitalize(), float(t[1]), float(t[2]), float(t[3])))
-    if n > 400: raise ValueError("over the 400-atom cap")
-    g = G(); mol = g.node("Molecule", os.path.basename(path), (lines[1].strip() if len(lines) > 1 else ""), atoms=n)
-    ids = []
-    for i, (el, x, y, z) in enumerate(atoms):
-        a = g.node("Atom", f"{el}{i + 1}", f"{el} atom", element=el, x=x, y=y, z=z); ids.append(a); g.edge(mol, a, "Contains")
-    adj = {i: [] for i in range(n)}
-    for i in range(n):
-        for j in range(i + 1, n):
-            d = math.dist(atoms[i][1:], atoms[j][1:])
-            if atoms[i][0] in RAD and atoms[j][0] in RAD and d < FACTOR * (RAD[atoms[i][0]] + RAD[atoms[j][0]]):   # 2026-11-26: no invented 0.8 Å radius — an element without a tabulated radius gets no inferred bond (counted below)
-                adj[i].append(j); adj[j].append(i); g.edge(ids[i], ids[j], "BondedTo", length_angstrom=round(d, 3))
-    no_radius = sorted({a[0] for a in atoms if a[0] not in RAD})   # 2026-11-26: reported, not guessed
-    rings = set()
-    for s in range(n):
-        for nb in adj[s]:
-            # shortest path from s back to s that starts through nb and does not reuse the edge s-nb
-            prev = {nb: s}; dq = deque([nb]); found = None
-            while dq and not found:
-                u = dq.popleft()
-                for w in adj[u]:
-                    if w == s and prev[u] != s: found = u; break
-                    if w not in prev and w != s: prev[w] = u; dq.append(w)
-            if found:
-                ring = tuple(sorted(_path(prev, found)))
-                if len(ring) >= 3: rings.add(ring)   # 2026-11-26: rings of ANY size (the <= 8 limit removed)
-    for k, r in enumerate(sorted(rings)):
-        rn = g.node("Ring", f"ring {k + 1}", f"{len(r)}-membered ring", size=len(r), atoms=[atoms[i][0] + str(i + 1) for i in r])
-        for i in r: g.edge(rn, ids[i], "Contains")
-    formula = {}
-    for a in atoms: formula[a[0]] = formula.get(a[0], 0) + 1
-    return g.out([*([f"Elements without a tabulated covalent radius (no bonds inferred for them): {no_radius}."] if no_radius else []), f"Molecule {os.path.basename(path)}: {n} atoms, {len(g.edges) - n - sum(len(r) for r in rings)} bonds, {len(rings)} ring(s); composition {formula}."], bond_rule=f"distance < {FACTOR} x sum of covalent radii", entry_points=[mol])
-
-def _path(prev, u):
-    out = [u]
-    while prev.get(u) is not None and prev[u] in prev:
-        u = prev[u]; out.append(u)
-    out.append(prev[out[-1]]) if out[-1] in prev else None
-    return out
+    text = open(path, encoding="utf8", errors="ignore").read()
+    req = {"action": {"type": "AnalyzeMolecule", "molecule": {"XYZ": text}, "compute_properties": False, "find_functional_groups": False, "generate_3d": False}}
+    p = subprocess.run([BIN], input=json.dumps(req), capture_output=True, text=True, timeout=86400)
+    if p.returncode != 0: raise RuntimeError(f"native chemistry engine failed: {p.stderr[:500]}")
+    out = json.loads(p.stdout)
+    if not out.get("success"): raise RuntimeError(f"native chemistry engine: {out.get('error')}")
+    res = out.get("result") or {}; mol = res.get("Molecule") or res
+    atoms, bonds, rings = mol.get("atoms") or [], mol.get("bonds") or [], mol.get("rings") or []
+    g = G(); first = text.splitlines()[1].strip() if len(text.splitlines()) > 1 else ""
+    m = g.node("Molecule", os.path.basename(path), first, atoms=len(atoms), formula=mol.get("formula"))
+    ids = {}
+    for a in atoms:
+        pos = a.get("position") or {}
+        ids[a["atom_id"]] = g.node("Atom", f"{a['element']}{a['atom_id'] + 1}", f"{a['element']} atom", element=a["element"], x=pos.get("x"), y=pos.get("y"), z=pos.get("z"), in_ring=a.get("is_in_ring"))
+        g.edge(m, ids[a["atom_id"]], "Contains")
+    for b in bonds:
+        if b["atom1_id"] in ids and b["atom2_id"] in ids:
+            g.edge(ids[b["atom1_id"]], ids[b["atom2_id"]], "BondedTo", length_angstrom=None if b.get("bond_length") is None else round(b["bond_length"], 3), order=b.get("bond_order"))
+    for k, r in enumerate(rings):
+        rn = g.node("Ring", f"ring {k + 1}", f"{r['size']}-membered ring", size=r["size"], aromatic=r.get("is_aromatic"), atoms=[f"{atoms[i]['element']}{i + 1}" for i in r.get("atoms", []) if i < len(atoms)])
+        for i in r.get("atoms", []):
+            if i in ids: g.edge(rn, ids[i], "Contains")
+    notes = list(mol.get("notes") or [])
+    return g.out([*notes, f"Molecule {os.path.basename(path)}: {len(atoms)} atoms, {len(bonds)} bonds, {len(rings)} rings (native engine)."],
+                 domain="chemistry", engine="native chemistry AnalyzeMolecule", bond_rule="0.4 A < d < r_i + r_j + 0.45 A (native)", entry_points=[m])
