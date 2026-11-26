@@ -1725,13 +1725,21 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
     // K17 (EDITED 2026-11-25, uncompiled/untested): TOPOLOGY ON BOUNDING BOXES (`basis: bbox` — exact polygon predicates need the geometry, not done here): A `Within` B / B `Encloses` A (A's box inside B's, not identical), `Overlaps` (interiors intersect, neither contains the other), `Borders` (boxes touch along an edge/corner, interiors disjoint). `Intersects`, `Adjacent`, `NeighborOf` are unions/synonyms of these on boxes (or need a distance rule) and are reserved, not duplicated.
     {
         let bx: Vec<(u64, f64, f64, f64, f64)> = nodes.iter().filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.min_lon, b.min_lat, b.max_lon, b.max_lat))).collect();
+        // F7 (EDITED 2026-11-25): exact shells for region nodes — the bbox relation only NOMINATES a candidate pair; when both have exact polygons the exact relation decides (basis "exact"), else the bbox relation stands (basis "bbox"). Holes not used yet (stated).
+        let exact: HashMap<u64, Vec<[f64; 2]>> = region_node_ids.iter().filter_map(|(rid, nid)| analysis.regions.iter().find(|r| r.region_id == *rid).map(|r| (*nid, r.polygon.exterior.iter().map(|p| [p.lon, p.lat]).collect()))).collect();
         for i in 0..bx.len() { for j in (i + 1)..bx.len() {
             let (a, b) = (bx[i], bx[j]);
             let inter_x = a.1 <= b.3 && b.1 <= a.3; let inter_y = a.2 <= b.4 && b.2 <= a.4;
             if !(inter_x && inter_y) { continue; }
             let interior = a.1 < b.3 && b.1 < a.3 && a.2 < b.4 && b.2 < a.4;
             let a_in_b = b.1 <= a.1 && a.3 <= b.3 && b.2 <= a.2 && a.4 <= b.4; let b_in_a = a.1 <= b.1 && b.3 <= a.3 && a.2 <= b.2 && b.4 <= a.4;
-            if a_in_b && b_in_a { continue; }                                       // identical boxes: no relation
+            if a_in_b && b_in_a { continue; }
+            if let (Some(pa), Some(pb)) = (exact.get(&a.0), exact.get(&b.0)) {
+                let rel = geodesy::exact_relation(pa, pb);
+                let mk = |edges: &mut Vec<GeoGraphEdge>, eid: &mut u64, x: u64, y: u64, t: GeoEdgeType| { edges.push(GeoGraphEdge { edge_id: *eid, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), serde_json::json!("exact")); p }, ..Default::default() }); *eid += 1; };
+                match rel { "within" => { mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses); } "encloses" => { mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses); } "overlaps" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps), "borders" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Borders), _ => {} }
+                continue;
+            }                                       // identical boxes: no relation
             if a_in_b { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             else if b_in_a { edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             else if interior { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Overlaps, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }

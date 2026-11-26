@@ -38,13 +38,13 @@ pub fn vincenty_m(p: [f64; 2], q: [f64; 2]) -> Option<f64> {
 }
 fn sphere_m(p: [f64; 2], q: [f64; 2]) -> f64 { let (b1, b2) = (beta(p[1]), beta(q[1])); let dl = (q[0] - p[0]).to_radians(); let c = (b1.sin() * b2.sin() + b1.cos() * b2.cos() * dl.cos()).clamp(-1.0, 1.0); authalic_radius() * c.acos() }
 pub fn path_length_m(pts: &[[f64; 2]], fallbacks: &mut usize) -> f64 { pts.windows(2).map(|w| vincenty_m(w[0], w[1]).unwrap_or_else(|| { *fallbacks += 1; sphere_m(w[0], w[1]) })).sum() }
-fn seg_x(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<[f64; 2]> {
+pub fn seg_x(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<[f64; 2]> {
     let o = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     let (d1, d2, d3, d4) = (o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d));
     if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) { let t = d1 / (d1 - d2); return Some([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }
     None
 }
-fn pip(p: [f64; 2], ring: &[[f64; 2]]) -> bool { let mut ins = false; let n = ring.len(); let mut j = n - 1; for i in 0..n { let (a, b) = (ring[i], ring[j]); if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] { ins = !ins; } j = i; } ins }
+pub fn pip(p: [f64; 2], ring: &[[f64; 2]]) -> bool { let mut ins = false; let n = ring.len(); let mut j = n - 1; for i in 0..n { let (a, b) = (ring[i], ring[j]); if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] { ins = !ins; } j = i; } ins }
 /// shapely-style validity of one polygon (shell + holes): Ok or the first reason with its location
 pub fn polygon_validity(rings: &[Vec<[f64; 2]>]) -> Result<(), String> {
     for (k, r) in rings.iter().enumerate() {
@@ -62,4 +62,20 @@ pub fn centroid(polys: &[Vec<Vec<[f64; 2]>>]) -> Option<[f64; 2]> {
     let (mut ax, mut ay, mut at) = (0.0, 0.0, 0.0);
     for p in polys { for (k, r) in p.iter().enumerate() { let sgn = if k == 0 { 1.0 } else { -1.0 }; let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0); for w in r.windows(2) { let c = w[0][0] * w[1][1] - w[1][0] * w[0][1]; a += c; cx += (w[0][0] + w[1][0]) * c; cy += (w[0][1] + w[1][1]) * c; } a /= 2.0; if a.abs() > 0.0 { let s = sgn * a.abs(); ax += cx / (6.0 * a) * s; ay += cy / (6.0 * a) * s; at += s; } } }
     if at.abs() > 0.0 { Some([ax / at, ay / at]) } else { None }
+}
+
+/// F7 (EDITED 2026-11-25, uncompiled/untested): EXACT relation of two polygon shells (exterior rings; holes are not used yet — stated by the caller): "within" (every vertex of
+/// A inside or on B and no proper edge crossing), "encloses" (the reverse), "overlaps" (a proper edge crossing, or vertices of each inside the other), "borders" (no
+/// interior contact but a vertex of one lies on an edge of the other within 1e-9°), "disjoint" otherwise.
+pub fn exact_relation(a: &[[f64; 2]], b: &[[f64; 2]]) -> &'static str {
+    let on_edge = |p: [f64; 2], r: &[[f64; 2]]| r.windows(2).any(|w| { let (x, y) = (w[0], w[1]); let cr = (y[0] - x[0]) * (p[1] - x[1]) - (y[1] - x[1]) * (p[0] - x[0]); cr.abs() < 1e-9 && p[0] >= x[0].min(y[0]) - 1e-9 && p[0] <= x[0].max(y[0]) + 1e-9 && p[1] >= x[1].min(y[1]) - 1e-9 && p[1] <= x[1].max(y[1]) + 1e-9 });
+    let crossing = a.windows(2).any(|e| b.windows(2).any(|f| seg_x(e[0], e[1], f[0], f[1]).is_some()));
+    let a_in_b = a.iter().all(|p| pip(*p, b) || on_edge(*p, b)); let b_in_a = b.iter().all(|p| pip(*p, a) || on_edge(*p, a));
+    if !crossing && a_in_b && !b_in_a { return "within"; }
+    if !crossing && b_in_a && !a_in_b { return "encloses"; }
+    if !crossing && a_in_b && b_in_a { return "equal"; }
+    let a_some = a.iter().any(|p| pip(*p, b) && !on_edge(*p, b)); let b_some = b.iter().any(|p| pip(*p, a) && !on_edge(*p, a));
+    if crossing || a_some || b_some { return "overlaps"; }
+    if a.iter().any(|p| on_edge(*p, b)) || b.iter().any(|p| on_edge(*p, a)) { return "borders"; }
+    "disjoint"
 }
