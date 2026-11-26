@@ -70,3 +70,20 @@
 - **workspace → graph-tool fallback, step 1 (done):** `modality_ext::graph_extractor_for_extension` lists the unambiguous extensions only a graph-mcp extractor reads: `kicad_pcb` → pcb, `nwk/newick/tre/tree` → phylogeny, `npz` → signal, and `cif` → protein_structure when asked explicitly. The link-time rejection now names that route.
   - **Step 2 (open EDIT):** the host hook. In `graph_on_link.rs`'s `ModalityType::Unknown` branch, when the extractor table returns Some, call `graph_build` through the MCP registry. The link worker needs an `McpRegistry` handle; `/mcp/call` in grpc/mod.rs shows the invoke and jurisdiction path. Record the graph container as the file's graph.
 - **Simulink (decided, open EDIT):** the control crate has no block-level node types, and adding enum variants risks exhaustive matches. Route `.slx` (a zip of XML) and `.mdl` through a graph-mcp `simulink` extractor (blocks, lines, ports, parameters) behind the step-2 fallback. A native Rust reader for control-analysis fields (TransferFcn / StateSpace parameters → PlantModel) follows.
+
+## 2026-11-26: MODEL CHANGE (operator): linking ≠ extraction
+- **The rule is reverted.** "Acceptance == readability" was recorded as the operator's rule; it was not, and it is reverted everywhere it was enforced:
+  - the shared table header;
+  - the host's attached-file check (grpc);
+  - the three file_link link sites;
+  - the graph_on_link worker;
+  - the UI statuses;
+  - the verify script m3 R1–R3;
+  - the file_reader tests.
+- **Linking:** `modality_ext::linkable` refuses only a path that does not exist or is not a regular file. Every other file links.
+- **Extraction:** the ONE routing table `modality_ext::route` gives `Host(modality)` (host pipeline via file_reader), `GraphTool(extractor)`, or `NoExtractorYet(reason)`.
+  - The graph_on_link worker now CALLS the graph tool itself (`graph_build` on graph-mcp's loopback port, with the host internal token) for graph-tool formats. The ledger records `complete` with `extractor: graph-mcp:<m>` and the graph container id, or `failed_extract` (retried).
+  - **This is "workspace → graph-tool fallback" step 2: done.**
+- **New visible statuses:** `awaiting_extractor` (with the reason; re-runs when the file changes or an extractor is added) and `malformed` (the host-readiness check failed; re-runs when the file changes). `not_accepted` is retired.
+- **So in this matrix:** "NOT ACCEPTED" now reads **"links; awaiting extractor"**. Every row stays an open extractor EDIT, and none of those files is refused anymore.
+- **Measurement direction (agreed):** the native engines measure. Graph-tool extractors build and record graphs; those that parse raw files in Python (dna, protein, kin, geo, chem, text, audio onsets, pcb, phylo, net, grid, sigseries, expr, grn) move onto native readers. Every measure they have that the engine lacks is PORTED FIRST, so no work is lost. **Inventory and port list:** the next EDIT.

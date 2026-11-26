@@ -789,7 +789,7 @@ impl PromptOrchestrator {
     ///   * text / code / math — `file_content` (the whole file, or the inline preview) goes through `process_modality`; a CreateGraph that returns no real
     ///     graph id is an `Err` (2026-11-11: no id is ever minted, and the walk PAUSES and retries — no skip).
     ///   * every other modality — the pipeline takes the file BY PATH (or the typed source its reader builds), so nothing is read here; a missing graph id is an
-    ///     error (never a minted stand-in). Every accepted extension has a reader (acceptance == readability), so there is no "no graph" case for a file.
+    ///     error (never a minted stand-in). Every HOST-routed extension has a reader (graph-tool and no-extractor-yet files are handled by graph_on_link's route, 2026-11-26), so there is no "no graph" case for a file.
     /// Returns the file graph id, or `None` when the file has no graph.
     pub(crate) async fn graph_attached_file(
         &self,

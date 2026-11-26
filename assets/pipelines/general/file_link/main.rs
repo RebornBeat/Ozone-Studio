@@ -702,8 +702,8 @@ pub struct FileLinkOutput {
     /// (non-recursive), reported honestly rather than silently dropped.
     #[serde(default)]
     pub skipped_entries: Option<Vec<String>>,
-    /// Files NOT linked because their extension is not accepted (no reader exists) or the file is malformed for its type — each with the exact
-    /// reason (acceptance == readability, operator 2026-11-11). Reported up front to the caller / UI / MCP; never a silent skip.
+    /// Files NOT linked — since 2026-11-26 only paths that do not exist or are not regular files (linking no longer depends on an extractor existing; the old
+    /// acceptance rule was not the operator's and is reverted). Each with the exact reason; never a silent skip.
     #[serde(default)]
     pub rejected: Option<Vec<RejectedFile>>,
 }
@@ -1098,8 +1098,8 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
                 });
             }
 
-            // ACCEPTANCE == READABILITY: only an accepted, well-formed file links; anything else is rejected HERE with the exact reason
-            if let Err(reason) = modality_ext::accept(&file_path) {
+            // 2026-11-26: LINKING IS NOT EXTRACTION — only a missing / non-regular path is refused; the extractor (host pipeline, graph tool, none yet) is routed later
+            if let Err(reason) = modality_ext::linkable(&file_path) {
                 return Ok(FileLinkOutput {
                     success: false,
                     file_ref: None,
@@ -1184,8 +1184,8 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
                 if refs.iter().any(|r| r.path == file_path) {
                     continue;
                 }
-                // ACCEPTANCE == READABILITY: not accepted / malformed → rejected up front with the reason, never linked
-                if let Err(reason) = modality_ext::accept(&file_path) {
+                // 2026-11-26: LINKING IS NOT EXTRACTION — only a missing / non-regular path is refused here; every other file links (its extractor is routed later)
+                if let Err(reason) = modality_ext::linkable(&file_path) {
                     rejected.push(RejectedFile { path: file_path, reason });
                     continue;
                 }
@@ -1469,8 +1469,8 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
                 if refs.iter().any(|r| r.path == file_path) {
                     continue;
                 }
-                // ACCEPTANCE == READABILITY: not accepted / malformed → rejected up front with the reason, never linked
-                if let Err(reason) = modality_ext::accept(&file_path) {
+                // 2026-11-26: LINKING IS NOT EXTRACTION — only a missing / non-regular path is refused here; every other file links (its extractor is routed later)
+                if let Err(reason) = modality_ext::linkable(&file_path) {
                     rejected.push(RejectedFile { path: file_path, reason });
                     continue;
                 }

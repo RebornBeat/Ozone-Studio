@@ -857,7 +857,7 @@ export interface FileGraphRow {
   hash: string;
   modality: string;
   pipeline_id: number;
-  status: string; // complete | graph_created | failed_read | failed_analyze | failed_create_graph | not_accepted | file_missing
+  status: string; // complete | graph_created | failed_read | failed_analyze | failed_create_graph | failed_extract | awaiting_extractor | malformed | file_missing (not_accepted: retired 2026-11-26)
   trigger: string; // file-linked | file-changed | workspace-load
   at: number;
   task_id?: number;

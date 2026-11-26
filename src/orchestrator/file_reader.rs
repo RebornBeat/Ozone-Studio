@@ -10,7 +10,10 @@
 //!   * chemistry 106 — takes the molecule as text content (`MolFile` / `PDB` / `XYZ` / `SMILES` / `InChI`): read whole, tagged by extension.
 //!   * 3d 109 / cad 120 / kinematics 121 / control 122 / proteomics 112 / geospatial 117 / thermal 114 / depth 115 — a typed data-source
 //!     variant that names the file path and the format; the format comes from the extension (and, for depth, the file's own header).
-//!   * ACCEPTANCE == READABILITY (operator 2026-11-11): only extensions in the one table (`assets/pipelines/shared/modality_ext.rs`) link at all, and the
+//!   * 2026-11-26 REVERSAL: linking is NOT extraction (operator). Any existing file LINKS; this reader serves the HOST-pipeline route of the one routing table
+//!     (`modality_ext::route`); graph-tool formats go to graph-mcp, formats with no extractor yet are a visible `awaiting_extractor` gap, and a malformed file
+//!     is a visible `malformed` row (graph_on_link). The paragraph below is the retired rule, kept as history (it was recorded as the operator's; it was not).
+//!   * (RETIRED) ACCEPTANCE == READABILITY (operator 2026-11-11): only extensions in the one table (`assets/pipelines/shared/modality_ext.rs`) link at all, and the
 //!     table holds ONLY extensions this reader can prepare. A sensor modality whose files do not state their own parameters (imu, haptic, radar, sonar,
 //!     em, hyperspectral, bci, biology, network) has no accepted extension: the link rejects it up front with the reason (`modality_ext::accept`) — a
 //!     reader never invents a parameter, and there is no "unreadable" state in the worker. A malformed file of an accepted type (bad LAS signature,
@@ -346,7 +349,7 @@ mod tests {
         assert_eq!(a["data"]["OBJ"]["file_path"], "/x/m.obj");
     }
 
-    /// ACCEPTANCE == READABILITY: every extension the one table accepts must have a reader. (A representative file name per extension is prepared; a
+    /// HOST-ROUTE COMPLETENESS (renamed 2026-11-26 from the retired "acceptance == readability"): every extension the host table routes must have a reader. (A representative file name per extension is prepared; a
     /// "no reader" Err here means the table and this module disagree.) The table is probed through the same pipeline mapping the walk uses.
     #[tokio::test]
     async fn every_accepted_extension_has_a_reader() {
@@ -371,14 +374,17 @@ mod tests {
             }
             assert!(r.is_ok(), ".{e} is accepted (modality {key}) but has no reader: {:?}", r.err());
         }
-        for rejected in ["zip", "xlsx", "iq", "imu", "xtf", "hdr", "h5", "xdf", "fbx", "dae", "bam", "pts", "dbf"] {
-            assert!(modality_ext::modality_for_extension(rejected).is_none(), ".{rejected} must not be accepted");
-            assert!(modality_ext::rejection_reason(rejected).contains("not accepted"));
+        // 2026-11-26: no host pipeline for these (.hdr is host-read now) — they still LINK; the route says graph tool or no extractor yet, with the reason
+        for no_host in ["zip", "xlsx", "iq", "imu", "xtf", "h5", "xdf", "fbx", "dae", "bam", "pts", "dbf"] {
+            assert!(modality_ext::modality_for_extension(no_host).is_none(), ".{no_host} has no host pipeline");
+            assert!(modality_ext::rejection_reason(no_host).contains("no extractor yet"));
         }
+        assert!(matches!(modality_ext::route("/x/a.kicad_pcb"), modality_ext::Route::GraphTool("pcb")));
+        assert!(matches!(modality_ext::route("/x/a.iq"), modality_ext::Route::NoExtractorYet(_)));
     }
 
     #[test]
-    fn malformed_files_are_rejected_at_link_time_with_the_reason() {
+    fn malformed_files_fail_the_host_readiness_check_with_the_reason() {
         use crate::types::modality::modality_ext;
         let dir = std::env::temp_dir().join(format!("oz_fr_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -392,7 +398,11 @@ mod tests {
         let ok_txt = dir.join("c.txt");
         std::fs::write(&ok_txt, "héllo wörld").unwrap();
         assert_eq!(modality_ext::accept(ok_txt.to_str().unwrap()).unwrap(), "text");
-        assert!(modality_ext::accept(dir.join("d.iq").to_str().unwrap()).unwrap_err().contains("not accepted"));
+        assert!(modality_ext::accept(dir.join("d.iq").to_str().unwrap()).unwrap_err().contains("no extractor yet"));
+        // linking never depends on an extractor: an existing .iq links; a missing path does not
+        std::fs::write(dir.join("e.iq"), [1u8, 2, 3]).unwrap();
+        assert!(modality_ext::linkable(dir.join("e.iq").to_str().unwrap()).is_ok());
+        assert!(modality_ext::linkable(dir.join("missing.iq").to_str().unwrap()).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

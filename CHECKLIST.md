@@ -7900,3 +7900,7 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-11-26 DEFERRED study:** sense of direction and sense of being ("Bearings", a meta component stacked like the Ears; consent-gated, default OFF). Design in `docs/SENSE_OF_DIRECTION_AND_BEING_DESIGN_2026-11-26.md`. It comes after the higher-priority work.
 - **2026-11-26:** native readers for EDF/BDF (eeg/edf.rs) and PCD/LAS (depth/pointcloud.rs). Extension tables are consistent across host, file_link, tools and UI. Next-in-line list is in the workspace matrix.
 - **2026-11-26 CORRECTION:** the sense-of-direction study was rewritten from a web search, with sources. The operator's words are quoted verbatim. The earlier "Ears" / inner-ear framing was Claude Code's, wrongly presented as the operator's. Contested science (the pigeon map, human magnetoreception) is marked as contested. The study stays deferred.
+- **2026-11-26 MODEL CHANGE:** linking ≠ extraction. The "acceptance == readability" rule was not the operator's and is reverted.
+  - Every existing file links.
+  - The one route table sends content to a host pipeline, the graph tool (now called by the link worker), or `awaiting_extractor`; malformed files get a `malformed` status.
+  - Detail in the workspace matrix.

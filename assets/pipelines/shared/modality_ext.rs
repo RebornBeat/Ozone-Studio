@@ -1,3 +1,10 @@
+// ── 2026-11-26 MODEL CHANGE (operator) ── THE FILE LINKER AND THE GRAPH EXTRACTOR ARE TWO DIFFERENT THINGS.
+//   * LINKING attaches a file to a workspace (registers it, hashes it, watches it). It is NEVER blocked by extraction: any existing regular file links (`linkable`).
+//   * EXTRACTION turns the content into a graph. ONE routing table (`route`) picks the extractor: a host modality pipeline (the table below), or a graph-mcp
+//     extractor (`graph_extractor_for_extension`), or NONE YET — recorded as a visible `awaiting_extractor` gap with the reason, never a rejection.
+//   * The old "ACCEPTANCE == READABILITY … reject at link time" rule below was recorded (2026-11-11) as an operator rule. The operator stated on 2026-11-26 that it
+//     was NOT their rule, and it is REVERTED. Its text is kept below as history; `accept()` survives only as the host-pipeline readiness check used by extraction.
+//   * Well-formedness (`validate_file`) is an EXTRACTION check now: a malformed file stays linked and its extraction fails visibly (and is retried), it is not refused.
 // THE one extension -> modality table (2026-11-01, review doc §13 / §17 P1.12).
 //
 // ACCEPTANCE == READABILITY (operator 2026-11-11: "there should be NO unreadable files, because only accepted modalities/extensions link at
@@ -145,8 +152,8 @@ pub fn rejection_reason(ext: &str) -> String {
         _ => "no reader exists for this extension",
     };
     match graph_extractor_for_extension(e) {
-        Some(m) if modality_for_extension(e).is_none() => format!(".{e}: not accepted by a host pipeline — {why}; it CAN be graphed with the graph tool: graph_build {{\"modality\": \"{m}\", \"path\": …}}"),
-        _ => format!(".{e}: not accepted — {why}"),
+        Some(m) if modality_for_extension(e).is_none() => format!(".{e}: no host pipeline reads it ({why}); extracted by the graph tool's `{m}` extractor"),
+        _ => format!(".{e}: no extractor yet — {why}"),
     }
 }
 
@@ -200,6 +207,33 @@ pub fn sdf_is_kinematics(path: &str) -> bool {
 
 // LINK-TIME ACCEPTANCE (the one gate; FileLink and /orchestrate attached files call it). Ok(modality key) = the file is accepted AND well-formed
 // for that modality. Err(reason) = rejected up front with the exact reason — never a silent skip, never a later worker-side "unreadable".
+/// Where a linked file's content is extracted (2026-11-26).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Route {
+    /// a host modality pipeline (the key is the modality `path_name`)
+    Host(&'static str),
+    /// a graph-mcp extractor (the key is its modality name in tools/graph-mcp)
+    GraphTool(&'static str),
+    /// no extractor reads this format yet — the reason (a recorded gap, not a rejection)
+    NoExtractorYet(String),
+}
+
+/// The ONE extraction routing table: host pipeline first, then a graph-mcp extractor, else a named gap.
+pub fn route(path: &str) -> Route {
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
+    if let Some(k) = resolve_modality(path) { return Route::Host(k); }
+    if let Some(g) = graph_extractor_for_extension(ext) { return Route::GraphTool(g); }
+    Route::NoExtractorYet(rejection_reason(ext))
+}
+
+/// LINKING check (2026-11-26): only that the path is an existing regular file. Linking never depends on whether an extractor exists.
+pub fn linkable(path: &str) -> Result<Route, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{path}: cannot be read: {e}"))?;
+    if !meta.is_file() { return Err(format!("{path}: not a regular file")); }
+    Ok(route(path))
+}
+
+/// HOST-PIPELINE READINESS (extraction side, kept from the old acceptance check): the host modality key if a host pipeline reads this file and it is well-formed.
 pub fn accept(path: &str) -> Result<&'static str, String> {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
     let Some(key) = resolve_modality(path) else { return Err(rejection_reason(ext)) };

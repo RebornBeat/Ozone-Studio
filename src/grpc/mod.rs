@@ -5024,6 +5024,9 @@ async fn orchestrate(
         });
     }
 
+    // 2026-11-26 (EDITED): LINKING IS NOT EXTRACTION — an attached file with a path is refused only if it does not exist / is not a regular file (`linkable`);
+    // which extractor reads it (host pipeline, graph tool, or none yet) is decided later by the one routing table. The old "acceptance == readability" rule
+    // (recorded as the operator's on 2026-11-11) was not the operator's rule and is reverted. Previous text kept for history:
     // ACCEPTANCE == READABILITY (operator 2026-11-11): an attached file with a path is accepted only if its extension is in the one table (so a reader
     // exists) and the file is well-formed for its type — otherwise it is rejected UP FRONT with the exact reason, never skipped later.
     for f in &req.attached_files {
@@ -5032,7 +5035,7 @@ async fn orchestrate(
         if inline {
             continue;
         }
-        if let Err(reason) = crate::types::modality::modality_ext::accept(path) {
+        if let Err(reason) = crate::types::modality::modality_ext::linkable(path) {
             return Json(OrchestrateResponse {
                 success: false,
                 response: None,

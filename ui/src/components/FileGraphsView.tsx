@@ -27,7 +27,10 @@ const STATUS_TEXT: Record<string, string> = {
   failed_read: "could not be read — retried automatically until it succeeds",
   failed_analyze: "analysis failed — retried automatically until it succeeds",
   failed_create_graph: "graph creation failed — retried automatically until it succeeds",
-  not_accepted: "linked before the acceptance rule: this extension has no reader — unlink it (see the note)",
+  not_accepted: "(retired status) — re-runs as awaiting_extractor / graph tool on the next change",
+  awaiting_extractor: "linked — no extractor reads this format yet (the reason is in the note); it runs when one is added",
+  malformed: "linked — the file is malformed for its type (reason in the note); re-runs when the file changes",
+  failed_extract: "graph-tool extraction failed — retried automatically until it succeeds",
   file_missing: "file no longer exists — resumes by itself if it reappears",
 };
 

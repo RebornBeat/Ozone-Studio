@@ -493,14 +493,33 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
         return Ok(()); // this content was already processed: the graph exists
     }
 
-    // 2. classify: the one shared extension table → the modality pipeline. ACCEPTANCE == READABILITY: an extension the table does not accept never links (FileLink
-    //    rejects it at link time with the reason). A FileReference that predates that rule and has such an extension is shown as `not_accepted` with the exact
-    //    reason and waits for the operator to unlink it — it is not guessed at, not read as text, not retried.
+    // 2. classify → EXTRACTOR (2026-11-26, EDITED, uncompiled/untested). The linker and the extractor are two different things (operator): a linked file is never
+    //    refused here. ONE routing table (`modality_ext::route`): a host modality pipeline (continue below), a graph-mcp extractor (graph_build on the graph tool,
+    //    which records the graph and links it to this file's container), or no extractor yet → a visible `awaiting_extractor` row with the reason (not retried;
+    //    it re-runs when the file changes or when an extractor is added). The old "not_accepted" status is retired (the rule behind it was not the operator's).
     let modality_type = crate::types::modality::ModalityType::from_path(&job.path);
     if modality_type == crate::types::modality::ModalityType::Unknown {
-        let ext = std::path::Path::new(&job.path).extension().and_then(|e| e.to_str()).unwrap_or("");
-        if prev["status"].as_str() != Some("not_accepted") {
-            put_row(job.container_id, ledger_row(job, &hash, "", 0, "not_accepted", json!({"error": crate::types::modality::modality_ext::rejection_reason(ext)})));
+        match crate::types::modality::modality_ext::route(&job.path) {
+            crate::types::modality::modality_ext::Route::GraphTool(m) => {
+                match graph_tool_build(m, &job.path).await {
+                    Ok(gid) => { put_row(job.container_id, ledger_row(job, &hash, m, 0, "complete", json!({"extractor": format!("graph-mcp:{m}"), "graph_container_id": gid}))); return Ok(()); }
+                    Err(e) => { put_row(job.container_id, ledger_row(job, &hash, m, 0, "failed_extract", json!({"extractor": format!("graph-mcp:{m}"), "error": e.clone()}))); return Err(e); }
+                }
+            }
+            crate::types::modality::modality_ext::Route::NoExtractorYet(reason) => {
+                if !(same_content && prev["status"].as_str() == Some("awaiting_extractor")) {
+                    put_row(job.container_id, ledger_row(job, &hash, "", 0, "awaiting_extractor", json!({"reason": reason})));
+                }
+                return Ok(());
+            }
+            crate::types::modality::modality_ext::Route::Host(_) => {} // unreachable for Unknown (the same table), falls through honestly
+        }
+    }
+    // 2026-11-26: well-formedness is an EXTRACTION check now (the file is linked regardless). A malformed file of a host-read type gets a visible `malformed`
+    // row with the reason and is NOT retried in a loop — it re-runs when the file changes (new hash).
+    if let Err(why) = crate::types::modality::modality_ext::accept(&job.path) {
+        if !(same_content && prev["status"].as_str() == Some("malformed")) {
+            put_row(job.container_id, ledger_row(job, &hash, modality_type.path_name(), 0, "malformed", json!({"reason": why})));
         }
         return Ok(());
     }
@@ -650,4 +669,17 @@ mod tests {
         let v = entry_concepts();
         assert!(v.as_array().map(|a| a.len() >= 28).unwrap_or(false));
     }
+}
+
+/// 2026-11-26 (EDITED, uncompiled/untested): extraction through the graph tool (graph-mcp `graph_build`) for formats no host pipeline reads. Called directly on the
+/// tool server's loopback port with the host's internal token (the same guard every host → tool call passes); returns the recorded graph container id.
+async fn graph_tool_build(modality: &str, path: &str) -> Result<u64, String> {
+    let tok = crate::grpc::internal_token().ok_or("no internal token: the graph tool cannot be called")?;
+    let port: u16 = std::env::var("OZONE_GRAPH_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3289);
+    let body = json!({"tool": "graph_build", "input": {"modality": modality, "path": path}});
+    let resp = reqwest::Client::new().post(format!("http://127.0.0.1:{port}/call")).header("x-oz-internal", tok).json(&body).send().await
+        .map_err(|e| format!("graph tool (127.0.0.1:{port}) not reachable: {e} — is graph-mcp running?"))?;
+    let v: Value = resp.json().await.map_err(|e| format!("graph tool answered non-JSON: {e}"))?;
+    if v["success"].as_bool() != Some(true) { return Err(format!("graph tool: {}", v["error"].as_str().unwrap_or("failed"))); }
+    v["recorded_container_id"].as_u64().or_else(|| v["output"]["recorded_container_id"].as_u64()).ok_or_else(|| "graph tool recorded no graph container".to_string())
 }

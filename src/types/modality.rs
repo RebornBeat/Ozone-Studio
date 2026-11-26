@@ -226,7 +226,7 @@ impl ModalityType {
     /// 2026-11-01: the ONE shared table (assets/pipelines/shared/modality_ext.rs)
     /// is consulted first — the same file file_link includes, so the host and
     /// file_link can no longer disagree. An extension the table does not accept
-    /// answers Unknown (acceptance == readability; `modality_ext::accept` gives the reason).
+    /// answers Unknown (no HOST pipeline; since 2026-11-26 the file still links — `modality_ext::route` names the graph-tool extractor or the no-extractor-yet reason).
     pub fn from_extension(ext: &str) -> Self {
         let ext_lower = ext.to_lowercase();
         let ext_str = ext_lower.trim_start_matches('.');
@@ -239,7 +239,7 @@ impl ModalityType {
             };
         }
 
-        // NOT in the shared table = NOT ACCEPTED (acceptance == readability, operator 2026-11-11): the per-modality `file_extensions()` lists are
+        // NOT in the shared table = no HOST pipeline (2026-11-26: the file still links; the old acceptance rule was not the operator's and is reverted): the per-modality `file_extensions()` lists are
         // no longer a detection fallback — they would re-admit extensions the table rejected because no reader exists for them.
         ModalityType::Unknown
     }
@@ -250,7 +250,7 @@ impl ModalityType {
         match modality_ext::resolve_modality(path) {
             Some(key) if modality_ext::is_metadata_only_bucket(key) => ModalityType::Unknown,
             Some(key) => Self::from_path_name(key),
-            None => ModalityType::Unknown, // not in the one table = not accepted (see modality_ext::accept)
+            None => ModalityType::Unknown, // no host pipeline — the file still links; see modality_ext::route (graph tool / no extractor yet)
         }
     }
 

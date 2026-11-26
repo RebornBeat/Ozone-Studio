@@ -246,3 +246,9 @@ The seven items are REMOVED (each superseder verified, behaviour captured, no re
 
 ## §19 FINAL SWEEP (2026-11-13; checklist L340–L343; parse-only)
 Per-jurisdiction requirements (`jurisdiction/requirements.rs`), opt-in usage limits (`usage_limits.rs`), per-pipeline scoped credentials (`pipeline_creds.rs`), key-approval finalization. First compile: see the "CHECK FIRST" list in CHECKLIST L343. First walk additions: (a) with a region of `IE`/`DE`, GET /jurisdiction/policy lists `applicable_jurisdictions` including `eu` and the DPIA (action) / records (warn) requirements; an outbound call carrying an email shape to a non-allowed OR allowed region is held until DPIA is marked done; (b) with no usage_limits.json nothing is counted and nothing is held; set a tiny limit, watch the call hold with a reset time, raise it, watch it resume; (c) register a throwaway remote pipeline: the response carries `credential` once, the heartbeat does not, /zsei/query with `x-oz-pipeline` works, `/config/set` with it is refused, unregister revokes.
+
+> **2026-11-26 REVERSAL (operator):** "acceptance == readability" (reject a file at link time when no reader exists, or when it is malformed) is REVERTED. It was recorded as the operator's rule; the operator states it was not. The new model: the **file linker and the graph extractor are two different things**.
+> - Any existing regular file LINKS.
+> - One routing table (`modality_ext::route`) sends its content to a host pipeline or a graph-mcp extractor, or records a visible `awaiting_extractor` gap.
+> - A malformed file is a visible `malformed` row, re-run when the file changes.
+> - The `m3-link-modalities` checks R1–R3 now assert that such files LINK.
