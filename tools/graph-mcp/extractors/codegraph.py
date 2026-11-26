@@ -4,7 +4,7 @@ Sources (web 2026-11-18; the guides covered cyclomatic complexity (McCabe 1976; 
 Nodes: Module (File) > Class > Function with cyclomatic complexity (1 + if / elif / for / while / except / with-free / boolean operators / comprehension conditions / match cases), line count, parameters,
 docstring present. Edges: Contains, Calls (name-resolved within the analysed set: simple names and self.method), Imports (module -> module), Tests (a test_* function -> every function it calls: the
 test-coverage MAPPING, not measured coverage). `dead_candidate` is set on functions never called, not a test, not dunder, not named main and not decorated — a CANDIDATE only (dynamic use is invisible).
-Accepts a file or a directory (<= 400 files)."""
+Accepts a file or a directory (EVERY file — the 400-file cap was removed 2026-11-25)."""
 import ast, os, re
 from graph_extract import G
 EXT = (".py", ".rs", ".js", ".mjs", ".ts")
@@ -72,8 +72,7 @@ def files_of(path):
         ds[:] = [d for d in ds if d not in (".git", "node_modules", "target", "__pycache__", ".venv", "venv")]
         for f in sorted(fs):
             if f.endswith(EXT): out.append(os.path.join(root, f))
-        if len(out) > 400: break
-    return out[:400]
+    return out   # 2026-11-25: every file (the [:400] cap removed)
 def extract(path):
     g = G(); base = path if os.path.isdir(path) else os.path.dirname(path)
     root = g.node("Codebase", os.path.basename(path.rstrip("/")), "analysed code")
