@@ -2804,6 +2804,22 @@ async fn create_graph(
         for s_ in &segs { for c in &secs { if s_.1 >= c.1 && s_.2 <= c.2 { push(&mut edges, s_.0, c.0, AudioEdgeType::BelongsToSection); } } }
     }
 
+    // F5 (EDITED 2026-11-25, uncompiled/untested): SPEAKER-CONSISTENCY EVIDENCE (no re-segmentation). The SpokenBy grouping is checked against each segment's measured
+    // ENERGY: a segment whose energy lies outside [p10 − 1.5·IQR, p90 + 1.5·IQR] of the OTHER segments of the same speaker (≥ 5 of them) is flagged
+    // `diarization_review` on its node — a possible mis-attributed speaker or a non-speech segment. The segment's own value is excluded from its speaker's reference
+    // (no self-confirmation). The corpus-wide per-speaker baseline (other recordings of the same speaker via the lineage) is the stronger reference — next.
+    {
+        let mut by_spk: HashMap<String, Vec<(u64, f32)>> = HashMap::new();
+        for n in &nodes { if n.node_type == AudioNodeType::Segment { if let (Some(sp), Some(en)) = (n.properties.get("speaker_id").and_then(|v| v.as_str()), n.properties.get("energy").and_then(|v| v.as_f64())) { by_spk.entry(sp.to_string()).or_default().push((n.node_id, en as f32)); } } }
+        let mut flags: HashMap<u64, String> = HashMap::new();
+        for (sp, v) in &by_spk { if v.len() < 6 { continue; } for (id, en) in v {
+            let mut o: Vec<f32> = v.iter().filter(|x| x.0 != *id).map(|x| x.1).collect(); o.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let q = |p: f32| o[((o.len() - 1) as f32 * p) as usize]; let (p10, p90) = (q(0.1), q(0.9)); let iqr = q(0.75) - q(0.25);
+            if *en < p10 - 1.5 * iqr || *en > p90 + 1.5 * iqr { flags.insert(*id, format!("energy {en:.4} outside speaker {sp}'s other segments [{:.4}, {:.4}]", p10 - 1.5 * iqr, p90 + 1.5 * iqr)); }
+        } }
+        for n in nodes.iter_mut() { if let Some(f) = flags.get(&n.node_id) { n.properties.insert("diarization_review".to_string(), Value::from(f.clone())); } }
+    }
+
     let edge_count = edges.len();
     Ok(AudioGraph {
         graph_id,
