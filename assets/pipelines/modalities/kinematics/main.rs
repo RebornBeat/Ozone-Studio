@@ -44,6 +44,8 @@ mod semantic_relations;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/stream_ui.rs"]
+mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 #[path = "../../shared/xml.rs"]
 mod xml;    // 2026-11-26: shared native XML reader
 mod urdf;   // 2026-11-26: native URDF reader
@@ -2863,7 +2865,29 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
         }
 
         KinematicsModalityAction::StreamToUI { graph_id, .. } => {
-            Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+
+            // 2026-11-26 (fake-success audit): this returned success without streaming anything. Now the stored graph's every node and edge is
+
+            // sent to the UI through the host's node-event bridge (shared/stream_ui.rs); failures are counted in the result, never hidden.
+
+            let graph = executor.load_graph(graph_id)?;
+
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+
+            match stream_ui::stream_graph("kinematics", &value, "").await {
+
+                Ok(r) => {
+
+                    let ok = r.get("failed").and_then(|f| f.as_u64()) == Some(0);
+
+                    Ok(KinematicsModalityOutput { success: ok, graph_id: Some(graph_id), error: if ok { None } else { Some(format!("stream incomplete: {}", r)) }, query_result: Some(r), ..Default::default() })
+
+                }
+
+                Err(e) => Ok(KinematicsModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
+
+            }
+
         }
 
         KinematicsModalityAction::HeadlessProcess { graph_id, operations } => {

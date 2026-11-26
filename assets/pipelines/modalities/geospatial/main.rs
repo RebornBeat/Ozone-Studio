@@ -42,6 +42,8 @@ mod capture;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/stream_ui.rs"]
+mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 
 // Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
@@ -2457,7 +2459,29 @@ Return ONLY valid JSON:
         }
 
         GeoModalityAction::StreamToUI { graph_id, .. } => {
-            Ok(GeoModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+
+            // 2026-11-26 (fake-success audit): this returned success without streaming anything. Now the stored graph's every node and edge is
+
+            // sent to the UI through the host's node-event bridge (shared/stream_ui.rs); failures are counted in the result, never hidden.
+
+            let graph = executor.load_graph(graph_id)?;
+
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+
+            match stream_ui::stream_graph("geospatial", &value, "").await {
+
+                Ok(r) => {
+
+                    let ok = r.get("failed").and_then(|f| f.as_u64()) == Some(0);
+
+                    Ok(GeoModalityOutput { success: ok, graph_id: Some(graph_id), error: if ok { None } else { Some(format!("stream incomplete: {}", r)) }, query_result: Some(r), ..Default::default() })
+
+                }
+
+                Err(e) => Ok(GeoModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
+
+            }
+
         }
 
         GeoModalityAction::HeadlessProcess { graph_id, operations } => {

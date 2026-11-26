@@ -34,6 +34,8 @@ mod semantic_relations;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/stream_ui.rs"]
+mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 
 #[path = "../../shared/capture.rs"]
 mod capture;
@@ -2400,22 +2402,86 @@ Return ONLY valid JSON:
         }
 
         SoundReconstructionAction::ExportProduct { graph_id, format } => {
-            let ext = match &format {
-                SoundExportFormat::Raven_Selection_Table => "txt",
-                SoundExportFormat::Audacity_Labels => "txt",
-                SoundExportFormat::GeoJSON => "geojson",
-                SoundExportFormat::BatLogger_CSV | SoundExportFormat::ARBIMON_CSV |
-                SoundExportFormat::BirdNET_CSV | SoundExportFormat::CSV => "csv",
-                SoundExportFormat::OBIS => "json",
-                SoundExportFormat::HDF5 => "h5",
-                SoundExportFormat::Custom(ext) => ext.as_str(),
+            // 2026-11-26 (fake-success audit): returned success with an invented /tmp path and wrote NOTHING. Now real writers for the formats
+            // the graph can supply, written under the data dir (`<zsei>/exports/`). Events = every node with start_sec and end_sec.
+            //   Raven selection table (tab-separated: Selection, View, Channel, Begin Time (s), End Time (s), Low Freq (Hz), High Freq (Hz),
+            //   Species, Call Type) · Audacity labels (start\tend\tlabel, plus the spectral "\\\tlow\thigh" line when frequencies exist) ·
+            //   CSV (one row per event, every measured field; empty = not measured) · GeoJSON (events with a geo_location).
+            // Refused by name (stated): BirdNET_CSV (its schema requires a Confidence column — no self-reported confidence is produced),
+            // BatLogger_CSV / ARBIMON_CSV / OBIS (their required fields — device, site, taxon ids — are not in the graph), HDF5 (no native writer).
+            let graph = executor.load_graph(graph_id)?;
+            let ev: Vec<&SoundGraphNode> = graph.nodes.iter().filter(|n| n.start_sec.is_some() && n.end_sec.is_some()).collect();
+            let f = |v: Option<f32>| v.map(|x| x.to_string()).unwrap_or_default();
+            let label = |n: &SoundGraphNode| n.species_name.clone().or_else(|| n.call_type.clone()).unwrap_or_else(|| n.content.clone());
+            let (ext, body): (&str, String) = match &format {
+                SoundExportFormat::Raven_Selection_Table => ("txt", {
+                    let mut t = String::from("Selection\tView\tChannel\tBegin Time (s)\tEnd Time (s)\tLow Freq (Hz)\tHigh Freq (Hz)\tSpecies\tCall Type\n");
+                    for (k, n) in ev.iter().enumerate() {
+                        t.push_str(&format!("{}\tSpectrogram 1\t1\t{}\t{}\t{}\t{}\t{}\t{}\n", k + 1, f(n.start_sec), f(n.end_sec), f(n.freq_min_hz), f(n.freq_max_hz), n.species_name.clone().unwrap_or_default(), n.call_type.clone().unwrap_or_default()));
+                    }
+                    t
+                }),
+                SoundExportFormat::Audacity_Labels => ("txt", {
+                    let mut t = String::new();
+                    for n in &ev {
+                        t.push_str(&format!("{}\t{}\t{}\n", f(n.start_sec), f(n.end_sec), label(n).replace(['\t', '\n'], " ")));
+                        if let (Some(lo), Some(hi)) = (n.freq_min_hz, n.freq_max_hz) { t.push_str(&format!("\\\t{lo}\t{hi}\n")); }
+                    }
+                    t
+                }),
+                SoundExportFormat::CSV => ("csv", {
+                    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+                    let mut t = String::from("node_id,start_sec,end_sec,duration_ms,freq_min_hz,freq_max_hz,peak_freq_hz,amplitude_db,snr_db,species_name,call_type,lon,lat,alt,bearing_deg,distance_m\n");
+                    for n in &ev {
+                        let g = n.geo_location.map(|g| (g[0].to_string(), g[1].to_string(), g[2].to_string())).unwrap_or_default();
+                        t.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", n.node_id, f(n.start_sec), f(n.end_sec), f(n.duration_ms), f(n.freq_min_hz), f(n.freq_max_hz), f(n.peak_freq_hz), f(n.amplitude_db), f(n.snr_db),
+                            q(&n.species_name.clone().unwrap_or_default()), q(&n.call_type.clone().unwrap_or_default()), g.0, g.1, g.2, f(n.bearing_deg), f(n.distance_m)));
+                    }
+                    t
+                }),
+                SoundExportFormat::GeoJSON => ("geojson", {
+                    let feats: Vec<serde_json::Value> = ev.iter().filter_map(|n| n.geo_location.map(|g| serde_json::json!({
+                        "type": "Feature", "geometry": {"type": "Point", "coordinates": [g[0], g[1], g[2]]},
+                        "properties": {"node_id": n.node_id, "start_sec": n.start_sec, "end_sec": n.end_sec, "species_name": n.species_name, "call_type": n.call_type, "freq_min_hz": n.freq_min_hz, "freq_max_hz": n.freq_max_hz}
+                    }))).collect();
+                    serde_json::to_string_pretty(&serde_json::json!({"type": "FeatureCollection", "features": feats})).map_err(|e| e.to_string())?
+                }),
+                other => return Ok(SoundReconstructionOutput { success: false, error: Some(format!("{other:?} export is not written natively: BirdNET needs a Confidence column (no self-reported confidence is produced); BatLogger / ARBIMON / OBIS need device / site / taxon ids the graph does not hold; HDF5 has no native writer. Raven, Audacity, CSV and GeoJSON are written")), ..Default::default() }),
             };
-            let export_path = format!("/tmp/sound_export_{}_{:?}.{}", graph_id, format, ext);
-            Ok(SoundReconstructionOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            if ev.is_empty() {
+                return Ok(SoundReconstructionOutput { success: false, error: Some(format!("graph {graph_id} has no timed events (nodes with start_sec and end_sec): nothing to export")), ..Default::default() });
+            }
+            let dir = format!("{}/exports", executor.zsei_path);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+            let export_path = format!("{dir}/sound_{graph_id}_{format:?}.{ext}");
+            std::fs::write(&export_path, body).map_err(|e| format!("{export_path}: {e}"))?;
+            Ok(SoundReconstructionOutput { success: true, graph_id: Some(graph_id), export_path: Some(export_path), ..Default::default() })
         }
 
         SoundReconstructionAction::StreamToUI { graph_id, .. } => {
-            Ok(SoundReconstructionOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+
+            // 2026-11-26 (fake-success audit): this returned success without streaming anything. Now the stored graph's every node and edge is
+
+            // sent to the UI through the host's node-event bridge (shared/stream_ui.rs); failures are counted in the result, never hidden.
+
+            let graph = executor.load_graph(graph_id)?;
+
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+
+            match stream_ui::stream_graph("sound", &value, "").await {
+
+                Ok(r) => {
+
+                    let ok = r.get("failed").and_then(|f| f.as_u64()) == Some(0);
+
+                    Ok(SoundReconstructionOutput { success: ok, graph_id: Some(graph_id), error: if ok { None } else { Some(format!("stream incomplete: {}", r)) }, query_result: Some(r), ..Default::default() })
+
+                }
+
+                Err(e) => Ok(SoundReconstructionOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
+
+            }
+
         }
 
         SoundReconstructionAction::HeadlessProcess { graph_id, operations } => {

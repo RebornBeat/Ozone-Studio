@@ -33,6 +33,8 @@ mod capture;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/stream_ui.rs"]
+mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -2144,23 +2146,30 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
             Ok(EMModalityOutput { success: false, graph_id: Some(graph_id), error: Some("ExportProduct is not implemented: no file was written".to_string()), ..Default::default() })
         }
 
-        EMModalityAction::StreamToUI { graph_id, session_id, display_mode } => {
-            // NOT IMPLEMENTED: no stream is started (success=false below).
-            // Dispatches the current graph state + live spectrum updates.
-            // display_mode determines which sub-component receives the initial payload:
-            //   Spectrogram     → sends PSD frames as they arrive from SDR
-            //   PowerSpectrum   → sends current snapshot nodes
-            //   Waterfall       → sends time-ordered PSD rows
-            //   CoverageMap     → sends coverage grid for rendering
-            //   EmitterMap      → sends emitter nodes with geo coordinates
-            //   InterferenceTable → sends interference event nodes
-            //   AntennaPattern  → sends antenna pattern polar data
-            Ok(EMModalityOutput {
-                success: false,
-                error: Some("StreamToUI is not implemented: no stream was started".to_string()),
-                graph_id: Some(graph_id),
-                ..Default::default()
-            })
+        EMModalityAction::StreamToUI { graph_id, .. } => {
+
+            // 2026-11-26 (fake-success audit): this returned success without streaming anything. Now the stored graph's every node and edge is
+
+            // sent to the UI through the host's node-event bridge (shared/stream_ui.rs); failures are counted in the result, never hidden.
+
+            let graph = executor.load_graph(graph_id)?;
+
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+
+            match stream_ui::stream_graph("electromagnetic", &value, "").await {
+
+                Ok(r) => {
+
+                    let ok = r.get("failed").and_then(|f| f.as_u64()) == Some(0);
+
+                    Ok(EMModalityOutput { success: ok, graph_id: Some(graph_id), error: if ok { None } else { Some(format!("stream incomplete: {}", r)) }, query_result: Some(r), ..Default::default() })
+
+                }
+
+                Err(e) => Ok(EMModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
+
+            }
+
         }
 
         EMModalityAction::HeadlessProcess { graph_id, operations } => {

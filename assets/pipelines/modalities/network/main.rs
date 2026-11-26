@@ -35,6 +35,8 @@ mod semantic_relations;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/stream_ui.rs"]
+mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 
 #[path = "../../shared/capture.rs"]
 mod capture;
@@ -2556,10 +2558,30 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             }
         }
 
-        NetworkModalityAction::StreamToUI { graph_id, session_id, display_mode } => {
-            // In production: start WebSocket streaming of graph state to frontend
-            // Dispatch based on display_mode for appropriate serialization
-            Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+        NetworkModalityAction::StreamToUI { graph_id, .. } => {
+
+            // 2026-11-26 (fake-success audit): this returned success without streaming anything. Now the stored graph's every node and edge is
+
+            // sent to the UI through the host's node-event bridge (shared/stream_ui.rs); failures are counted in the result, never hidden.
+
+            let graph = executor.load_graph(graph_id)?;
+
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+
+            match stream_ui::stream_graph("network_topology", &value, "").await {
+
+                Ok(r) => {
+
+                    let ok = r.get("failed").and_then(|f| f.as_u64()) == Some(0);
+
+                    Ok(NetworkModalityOutput { success: ok, graph_id: Some(graph_id), error: if ok { None } else { Some(format!("stream incomplete: {}", r)) }, query_result: Some(r), ..Default::default() })
+
+                }
+
+                Err(e) => Ok(NetworkModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
+
+            }
+
         }
 
         NetworkModalityAction::HeadlessProcess { graph_id, operations } => {
