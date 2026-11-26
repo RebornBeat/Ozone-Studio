@@ -146,7 +146,7 @@ fn fuse_orientation(v: &Value) -> String {
     let mut series: Vec<Value> = Vec::new();
     let mut prev_t: Option<f64> = samples[0].get("t").and_then(|t| t.as_f64());
     let (mut used, mut skipped, mut mag_seen) = (0usize, 0usize, 0usize);
-    let stride = (samples.len() / 2000).max(1);
+    let stride = 1usize;   // 2026-11-26: EVERY sample is reported (the samples/2000 decimation and the 1000-point path cap are removed)
     for (i, s) in samples.iter().enumerate().skip(1) {
         let (g, a) = match (vec3(s.get("gyro")), vec3(s.get("accel"))) {
             (Some(g), Some(a)) => (g, a),
@@ -185,7 +185,7 @@ fn fuse_orientation(v: &Value) -> String {
                 vel[k] += lin[k] * dt;
                 pos[k] += vel[k] * dt;
             }
-            if path.len() < 1000 && i % stride == 0 {
+            if i % stride == 0 {
                 path.push(pos);
             }
         }

@@ -12,6 +12,7 @@ EXTRACTORS = {
     "code_symbols": ("code_symbols", [".rs", ".json"]),
     "identity_hub": ("identity_hub", [".json"]),
     "evidence_review": ("evidence_review", [".json"]),   # E1 2026-11-26
+    "protein_structure": ("protein_structure", [".pdb", ".ent", ".cif", ".mmcif"]),   # 2026-11-26: full structure topology from the native proteomics engine
     "corpus_index": ("corpus_index", [".json"]),
     "eeg_trials": ("eeg_trials", [".json"]),
     "context_cells": ("context_cells", [".jsonl"]), "profile": ("profile", [".json"]), "run_record": ("run_record", [".json"]), "span_events": ("span_events", [".jsonl"]), "speech_links": ("speech_links", [".jsonl"]),

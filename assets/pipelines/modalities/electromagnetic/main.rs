@@ -2393,6 +2393,8 @@ fn main() {
             i += 1;
         }
     }
+    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: em_sensing --input '<json>'");
         std::process::exit(1);
@@ -2411,6 +2413,8 @@ fn main() {
             _ => input_json,
         }
     };
+    // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
+    let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
     // RAW-DATA DESIGN LADDER (2026-10-16): an `Analyze` call with no `data`
     // field at all is a text-only mention with nothing real to analyze (the
     // orchestrator detected this modality in prompt text, no attached data

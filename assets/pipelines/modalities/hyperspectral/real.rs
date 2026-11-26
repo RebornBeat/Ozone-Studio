@@ -327,9 +327,9 @@ fn read_cube(v: &Value) -> String {
         }
     }
 
-    // global RX anomaly detector (bounded to the first <= 24 bands)
+    // global RX anomaly detector over EVERY band (2026-11-26: the "first <= 24 bands" bound is removed)
     let rx_sigma = v.get("rx_sigma").and_then(|x| x.as_f64()).unwrap_or(3.0);
-    let nb = h.bands.min(24);
+    let nb = h.bands;
     if h.bands > nb {
         notes.push(format!("RX uses the first {} of {} bands (bounded cost)", nb, h.bands));
     }
@@ -393,7 +393,7 @@ fn read_cube(v: &Value) -> String {
             let mut hits: Vec<(usize, f64)> = (0..npx).filter(|&p| scores[p].is_finite() && scores[p] >= thr).map(|p| (p, scores[p])).collect();
             hits.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0)));
             let total_hits = hits.len();
-            hits.truncate(500);
+            // 2026-11-26: EVERY pixel above the threshold is emitted (the 500 cap removed)
             let set: HashMap<usize, usize> = hits.iter().enumerate().map(|(i, h2)| (h2.0, i)).collect();
             for (i, (p, sc)) in hits.iter().enumerate() {
                 let (x, y) = (p % h.samples, p / h.samples);
@@ -412,9 +412,6 @@ fn read_cube(v: &Value) -> String {
                 }
             }
             result["anomaly"] = json!({"method": "global RX", "bands_used": nb, "sigma": rx_sigma, "threshold": r6(thr), "total_above_threshold": total_hits, "emitted": hits.len()});
-            if total_hits > 500 {
-                notes.push(format!("{} anomaly pixels above threshold; the 500 highest are emitted", total_hits));
-            }
         } else {
             notes.push("RX ABSENT: band covariance is singular".to_string());
         }

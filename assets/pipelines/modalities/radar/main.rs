@@ -36,6 +36,7 @@ mod ozone_serve;
 
 #[path = "../../shared/capture.rs"]
 mod capture;
+mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -2833,6 +2834,8 @@ fn main() {
             i += 1;
         }
     }
+    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() {
         eprintln!("Usage: radar_sensing --input '<json>'");
         std::process::exit(1);
@@ -2851,6 +2854,11 @@ fn main() {
             _ => input_json,
         }
     };
+    // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
+    let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
+    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (RangeDopplerCfar) was written (c5af961) but the module was never declared, so the
+    // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
+    if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
     // RAW-DATA DESIGN LADDER (2026-10-16): `data: RadarDataSource` is a
     // required, non-Option field with no "no data" variant, so a text-only
     // mention of radar (no real attached data file) would otherwise fail

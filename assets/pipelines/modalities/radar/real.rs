@@ -198,11 +198,8 @@ fn range_doppler_cfar(v: &Value) -> String {
     let mut dets: Vec<_> = det;
     dets.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap().then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     let total = dets.len();
-    dets.truncate(200);
+    // 2026-11-26: EVERY CFAR detection is emitted (the 200-strongest cap removed)
     let mut notes: Vec<String> = Vec::new();
-    if total > 200 {
-        notes.push(format!("{} detections; the 200 strongest are emitted", total));
-    }
     if slope.is_none() || fs.is_none() {
         notes.push("range ABSENT: needs sample_rate_hz and chirp_slope_hz_per_s (FMCW)".to_string());
     }

@@ -166,13 +166,9 @@ fn compute_grid_regions(v: &Value) -> String {
             }
         }
     }
-    // keep only regions >= min_pixels; cap at 2000 (largest first)
+    // keep regions >= min_pixels (a stated region definition), EVERY one (2026-11-26: the 2000-region cap removed), largest first
     let mut order: Vec<usize> = (0..comps.len()).filter(|&i| comps[i].px >= min_px).collect();
     order.sort_by(|&a, &b| comps[b].px.cmp(&comps[a].px).then(a.cmp(&b)));
-    if order.len() > 2000 {
-        notes.push(format!("{} regions found; only the 2000 largest are emitted", order.len()));
-        order.truncate(2000);
-    }
     let keep: std::collections::HashSet<usize> = order.iter().cloned().collect();
     let key_of = |i: usize| format!("region{}", i);
 

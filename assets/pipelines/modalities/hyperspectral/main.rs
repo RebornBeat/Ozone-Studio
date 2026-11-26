@@ -40,6 +40,7 @@ mod capture;
 // Salinas, Pavia, KSC, Botswana) ship as .mat cubes + ground-truth .mat label maps. Read by `ReadMatCube` below.
 #[path = "../../shared/matfile.rs"]
 mod matfile;
+mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -2522,6 +2523,8 @@ impl PipelineExecutor {
                 if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; }
                 else { i += 1; }
             }
+            // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+            if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
             if input_json.is_empty() {
                 eprintln!("Usage: hyperspectral_imaging --input '<json>'");
                 std::process::exit(1);
@@ -2540,6 +2543,11 @@ impl PipelineExecutor {
             _ => input_json,
         }
     };
+    // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
+    let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
+    // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ReadEnviCube / ComputeCubeIndex) was written (c5af961) but the module was never declared, so the
+    // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
+    if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
             // RAW-DATA DESIGN LADDER (2026-10-16): an `Analyze` call with no
             // `data` field at all is a text-only mention with nothing real
             // to analyze (the orchestrator detected this modality in prompt

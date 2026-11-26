@@ -2581,6 +2581,8 @@ fn main() {
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() { input_json = ozone_input_arg(&args[i + 1]); i += 2; } else { i += 1; }
     }
+    // 2026-11-26 (EDITED, uncompiled): no --input → read the action from STDIN (graph-mcp autotool / extractors call this way; the old path exited with a usage line)
+    if input_json.is_empty() { use std::io::Read; let _ = std::io::stdin().read_to_string(&mut input_json); }
     if input_json.is_empty() { eprintln!("Usage: proteomics --input '<json>'"); std::process::exit(1); }
     // CONTRACT UNIFICATION (2026-10-14): the host serializes the
     // PipelineInput envelope {"data": {...}, "context": {...}} — unwrap
@@ -2596,6 +2598,8 @@ fn main() {
             _ => input_json,
         }
     };
+    // 2026-11-26: accept the {"action": {...}} wrapper the other crates' …ModalityInput uses (this crate parses the bare action)
+    let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
     // NO-RAW-DATA HONEST REFUSAL (2026-10-16, design-ladder closure): an
     // Analyze* call with no real data source (e.g. the orchestrator only
     // detected a text MENTION of this modality, no attached data file) used
@@ -2604,7 +2608,9 @@ fn main() {
     // not a deliberate response. Catch it explicitly and refuse cleanly.
     if let Ok(action_probe) = serde_json::from_str::<serde_json::Value>(&input_json) {
         let action_type = action_probe.get("type").and_then(|t| t.as_str()).unwrap_or("");
-        if action_type.starts_with("Analyze") && action_probe.get("data").map_or(true, |d| d.is_null()) {
+        // 2026-11-26: an action that names a FILE (`path` / `file_path`, e.g. AnalyzeStructureFile) carries its data — it is not a text-only mention
+        let names_file = ["path", "file_path"].iter().any(|k| action_probe.get(*k).and_then(|v| v.as_str()).map_or(false, |s| !s.is_empty()));
+        if action_type.starts_with("Analyze") && !names_file && action_probe.get("data").map_or(true, |d| d.is_null()) {
             println!("{}", serde_json::json!({
                 "success": false,
                 "error": format!("No raw proteomics data provided for action '{}' — this call appears to be a text-only mention with no attached data file; real proteomics analysis requires an actual data file", action_type)

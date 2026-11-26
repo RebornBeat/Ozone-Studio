@@ -22,7 +22,8 @@ const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY
 const MODS = {
   code_symbols: { ext: [".rs", ".json"], graph: "structured" },
   identity_hub: { ext: [".json"], graph: "structured" },
-  evidence_review: { ext: [".json"], graph: "structured" },   // E1 2026-11-26: accepted (YES) review findings
+  evidence_review: { ext: [".json"], graph: "structured" },
+  protein_structure: { ext: [".pdb", ".ent", ".cif", ".mmcif"], graph: "structured" },   // 2026-11-26: residues, chain order, SS segments, every CA–CA contact   // E1 2026-11-26: accepted (YES) review findings
   corpus_index: { ext: [".json"], graph: "structured" },
   eeg_trials: { ext: [".json"], graph: "structured" },
   context_cells: { ext: [".jsonl"], graph: "structured" }, profile: { ext: [".json"], graph: "structured" }, run_record: { ext: [".json"], graph: "structured" }, span_events: { ext: [".jsonl"], graph: "structured" }, speech_links: { ext: [".jsonl"], graph: "structured" },
