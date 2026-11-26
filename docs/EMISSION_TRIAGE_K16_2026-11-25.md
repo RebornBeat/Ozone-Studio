@@ -8,7 +8,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | CAD | 9 | 0 | 0 | 9 |
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 20 | 0 | 0 | 20 |
-| chemistry | 7 | 0 | 1 | 6 |
+| chemistry | 4 | 0 | 1 | 3 |
 | code | 7 | 0 | 0 | 7 |
 | control | 7 | 0 | 0 | 7 |
 | depth | 6 | 0 | 0 | 6 |
@@ -27,7 +27,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **199** | **0** | **12** | **187** |
+| **total** | **196** | **0** | **12** | **184** |
 
 ## 3D — 15 types
 
@@ -46,10 +46,10 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (20): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf
 
-## chemistry — 7 types
+## chemistry — 4 types
 
 - **CROSS** (1): DescribedBy
-- **ANALYSIS** (6): ReactsWith, Produces, CatalyzedBy, SimilarTo, IsomerOf, ImplementedBy
+- **ANALYSIS** (3): SimilarTo, IsomerOf, ImplementedBy
 
 ## code — 7 types
 

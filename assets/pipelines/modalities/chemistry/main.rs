@@ -1878,6 +1878,25 @@ async fn create_graph(
         for (child, parent) in parts { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: child, to_node: parent, edge_type: ChemistryEdgeType::PartOf, weight: 1.0, properties: HashMap::new() }); }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): REACTION PARTICIPANTS from each reaction's own SMILES ("reactants>agents>products", components split on '.'). A component is linked only when it EXACTLY equals a Molecule node's SMILES (no canonicalisation here — a differently written but identical molecule is a miss, reported as `unmatched_components` on the reaction node, never guessed): `Produces` reaction → product molecule, `ReactsWith` between every pair of matched reactants, `CatalyzedBy` reaction → agent molecule.
+    {
+        let mol_by_smiles: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == ChemistryNodeType::Molecule).filter_map(|n| n.smiles.clone().map(|s| (s, n.node_id))).collect();
+        let rxns: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == ChemistryNodeType::Reaction).filter_map(|n| n.smiles.clone().map(|s| (n.node_id, s))).collect();
+        for (rid, rs) in rxns {
+            let parts: Vec<&str> = rs.split('>').collect();
+            if parts.len() != 3 { continue; }
+            let comps = |p: &str| p.split('.').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+            let (re, ag, pr) = (comps(parts[0]), comps(parts[1]), comps(parts[2]));
+            let mut unmatched: Vec<String> = Vec::new();
+            let mut look = |c: &String| -> Option<u64> { let r = mol_by_smiles.get(c).copied(); if r.is_none() { unmatched.push(c.clone()); } r };
+            let re_n: Vec<u64> = re.iter().filter_map(|c| look(c)).collect(); let ag_n: Vec<u64> = ag.iter().filter_map(|c| look(c)).collect(); let pr_n: Vec<u64> = pr.iter().filter_map(|c| look(c)).collect();
+            for p in &pr_n { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: *p, edge_type: ChemistryEdgeType::Produces, weight: 1.0, properties: HashMap::new() }); }
+            for a in &ag_n { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: rid, to_node: *a, edge_type: ChemistryEdgeType::CatalyzedBy, weight: 1.0, properties: HashMap::new() }); }
+            for i in 0..re_n.len() { for j in (i + 1)..re_n.len() { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: re_n[i], to_node: re_n[j], edge_type: ChemistryEdgeType::ReactsWith, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("reaction_node".to_string(), Value::from(rid)); p } }); } }
+            if !unmatched.is_empty() { if let Some(n) = nodes.iter_mut().find(|n| n.node_id == rid) { n.properties.insert("unmatched_components".to_string(), Value::from(unmatched)); } }
+        }
+    }
+
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(ChemistryGraph {

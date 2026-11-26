@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-78 of 199 types have at least one same-word field in their modality source (candidates); 121 have none.
+78 of 196 types have at least one same-word field in their modality source (candidates); 118 have none.
 
 ## 3D
 
@@ -64,9 +64,6 @@
 
 ## chemistry
 
-- `ReactsWith` → **no field shares a word — product absent (measurement gap)**
-- `Produces` → **no field shares a word — product absent (measurement gap)**
-- `CatalyzedBy` → **no field shares a word — product absent (measurement gap)**
 - `SimilarTo` → `similarity`
 - `IsomerOf` → **no field shares a word — product absent (measurement gap)**
 - `DescribedBy` → **no field shares a word — product absent (measurement gap)**

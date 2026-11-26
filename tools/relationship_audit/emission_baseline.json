@@ -77,9 +77,6 @@
   "PhenotypeOf"
  ],
  "chemistry": [
-  "ReactsWith",
-  "Produces",
-  "CatalyzedBy",
   "SimilarTo",
   "IsomerOf",
   "DescribedBy",
