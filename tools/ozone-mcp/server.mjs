@@ -210,7 +210,7 @@ const obj = (properties = {}, required = []) => ({ type: "object", properties: {
 const READ_QUERIES = new Set([
   "GetUserWorkspaces", "GetProjects", "GetProjectContext", "GetContainer", "GetContainerContent",
   "GetFileReferences", "GetExternalReferences", "GetCategories", "GetMethodologiesByKeywords",
-  "SearchContainersByKeywords", "GetWorkspaceContext", "GetMethodologiesByTopics", "ListContainersByType",
+  "SearchContainersByKeywords", "GetWorkspaceContext", "GetMethodologiesByTopics", "ListContainersByType", "SemanticSearch", "GetURLContext", "GetPackageInfo",
 ]);
 
 // ── shared walk context (participants read the same files; rows are git-ignored, notes carry hashes only) ──────

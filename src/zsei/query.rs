@@ -124,6 +124,24 @@ impl QueryProcessor {
                 Ok(ZSEIQueryResult::Containers(ids))
             }
 
+            // Implemented 2026-11-26 (declared since the spec, never handled; the removed Reordering pipeline's relevance ordering was this).
+            ZSEIQuery::SemanticSearch { embedding, top_k, filters } => {
+                Ok(ZSEIQueryResult::Containers(Self::semantic_search(storage, &embedding, top_k, &filters)?))
+            }
+
+            // Implemented 2026-11-26 (declared, never handled): exact lookups of the reference containers the link pipelines create
+            // (url_link names them "URL: <url>", package_link "Package: <registry>/<name>"). Every match is returned (a URL / package linked to
+            // several projects has one container per link).
+            ZSEIQuery::GetURLContext { url } => {
+                let want = format!("URL: {}", url.trim());
+                Ok(ZSEIQueryResult::Containers(Self::by_type_and_name(storage, ContainerType::URLReference, |n| n == want)?))
+            }
+            ZSEIQuery::GetPackageInfo { registry, name } => {
+                let reg = match &registry { crate::types::container::PackageRegistry::Custom(s) => s.to_lowercase(), other => format!("{other:?}").to_lowercase() };
+                let want = format!("package: {}/{}", reg, name.trim().to_lowercase());
+                Ok(ZSEIQueryResult::Containers(Self::by_type_and_name(storage, ContainerType::PackageReference, |n| n.to_lowercase() == want)?))
+            }
+
             ZSEIQuery::GetContainer { container_id } => {
                 if let Some(container) = storage.load(container_id)? {
                     Ok(ZSEIQueryResult::Container(container))
@@ -272,6 +290,9 @@ impl QueryProcessor {
                 | ZSEIQuery::GetWorkspaceContext { .. }
                 | ZSEIQuery::GetMethodologiesByTopics { .. }
                 | ZSEIQuery::ListContainersByType { .. }
+                | ZSEIQuery::SemanticSearch { .. }
+                | ZSEIQuery::GetURLContext { .. }
+                | ZSEIQuery::GetPackageInfo { .. }
                 | ZSEIQuery::GetCategories { .. }
                 | ZSEIQuery::GetMethodologies { .. }
                 | ZSEIQuery::GetMethodologiesByKeywords { .. }
@@ -400,6 +421,24 @@ impl QueryProcessor {
                 Ok(ZSEIQueryResult::Containers(ids))
             }
 
+            // Implemented 2026-11-26 (declared since the spec, never handled; the removed Reordering pipeline's relevance ordering was this).
+            ZSEIQuery::SemanticSearch { embedding, top_k, filters } => {
+                Ok(ZSEIQueryResult::Containers(Self::semantic_search(storage, &embedding, top_k, &filters)?))
+            }
+
+            // Implemented 2026-11-26 (declared, never handled): exact lookups of the reference containers the link pipelines create
+            // (url_link names them "URL: <url>", package_link "Package: <registry>/<name>"). Every match is returned (a URL / package linked to
+            // several projects has one container per link).
+            ZSEIQuery::GetURLContext { url } => {
+                let want = format!("URL: {}", url.trim());
+                Ok(ZSEIQueryResult::Containers(Self::by_type_and_name(storage, ContainerType::URLReference, |n| n == want)?))
+            }
+            ZSEIQuery::GetPackageInfo { registry, name } => {
+                let reg = match &registry { crate::types::container::PackageRegistry::Custom(s) => s.to_lowercase(), other => format!("{other:?}").to_lowercase() };
+                let want = format!("package: {}/{}", reg, name.trim().to_lowercase());
+                Ok(ZSEIQueryResult::Containers(Self::by_type_and_name(storage, ContainerType::PackageReference, |n| n.to_lowercase() == want)?))
+            }
+
             ZSEIQuery::GetContainer { container_id } => {
                 if let Some(container) = storage.load(container_id)? {
                     Ok(ZSEIQueryResult::Container(container))
@@ -526,6 +565,63 @@ impl QueryProcessor {
         c.global_state.version += 1;
         c.local_state.metadata.updated_at = now();
         storage.store(&c)
+    }
+
+    /// SemanticSearch: cosine similarity between `query` and every stored container embedding of the SAME dimension, best first;
+    /// `top_k` is the caller's limit (0 = every match). Filters apply exactly; an unsupported field or operator is an ERROR (never
+    /// silently ignored). Containers without an embedding are not candidates; those with a different dimension are counted and logged.
+    fn semantic_search(storage: &ContainerStorage, query: &[f32], top_k: u32, filters: &[crate::types::zsei::Filter]) -> OzoneResult<Vec<ContainerID>> {
+        use crate::types::zsei::Operator;
+        use crate::types::Value as V;
+        use crate::types::OzoneError;
+        if query.is_empty() { return Err(OzoneError::ZSEIError("SemanticSearch: empty query embedding".into())); }
+        let qn = query.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+        if qn == 0.0 { return Err(OzoneError::ZSEIError("SemanticSearch: zero query embedding".into())); }
+        let as_str = |v: &V| -> Option<String> { match v { V::String(s) => Some(s.clone()), _ => None } };
+        let pass = |c: &Container| -> OzoneResult<bool> {
+            for f in filters {
+                let ok = match (f.field.as_str(), &f.operator) {
+                    ("container_type", Operator::Equals) => as_str(&f.value).map_or(false, |t| format!("{:?}", c.local_state.metadata.container_type) == t),
+                    ("container_type", Operator::NotEquals) => as_str(&f.value).map_or(true, |t| format!("{:?}", c.local_state.metadata.container_type) != t),
+                    ("container_type", Operator::In) => match &f.value { V::Array(a) => a.iter().filter_map(as_str).any(|t| format!("{:?}", c.local_state.metadata.container_type) == t), _ => false },
+                    ("modality", Operator::Equals) => as_str(&f.value).map_or(false, |t| format!("{:?}", c.local_state.metadata.modality) == t),
+                    (_, Operator::HasKeyword) => as_str(&f.value).map_or(false, |k| c.local_state.context.keywords.iter().any(|x| x.eq_ignore_ascii_case(&k))),
+                    (_, Operator::HasTopic) => as_str(&f.value).map_or(false, |k| c.local_state.context.topics.iter().any(|x| x.eq_ignore_ascii_case(&k))),
+                    ("project_id", Operator::Equals) => matches!(&f.value, V::Int(i) if c.local_state.context.scope.project_id == Some(*i as u64)),
+                    ("workspace_id", Operator::Equals) => matches!(&f.value, V::Int(i) if c.local_state.context.scope.workspace_id == Some(*i as u64)),
+                    (field, op) => return Err(OzoneError::ZSEIError(format!("SemanticSearch: unsupported filter {field} {op:?} (supported: container_type Equals/NotEquals/In, modality Equals, HasKeyword, HasTopic, project_id/workspace_id Equals)"))),
+                };
+                if !ok { return Ok(false); }
+            }
+            Ok(true)
+        };
+        let (mut scored, mut dim_mismatch): (Vec<(ContainerID, f64)>, usize) = (Vec::new(), 0);
+        for id in storage.all_ids() {
+            let Some(c) = storage.load(id)? else { continue };
+            let Some(e) = c.local_state.context.embedding.as_ref() else { continue };
+            if e.len() != query.len() { dim_mismatch += 1; continue; }
+            if !pass(&c)? { continue; }
+            let en = e.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>().sqrt();
+            if en == 0.0 { continue; }
+            let dot: f64 = e.iter().zip(query).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+            scored.push((id, dot / (en * qn)));
+        }
+        if dim_mismatch > 0 { tracing::info!(dim_mismatch, query_dim = query.len(), "SemanticSearch: containers with a different embedding dimension were not compared"); }
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+        let n = if top_k == 0 { scored.len() } else { (top_k as usize).min(scored.len()) };
+        Ok(scored.into_iter().take(n).map(|(id, _)| id).collect())
+    }
+
+    /// Every container of `ty` whose metadata name satisfies `pred` (every container is read; ids ascending).
+    fn by_type_and_name(storage: &ContainerStorage, ty: ContainerType, pred: impl Fn(&str) -> bool) -> OzoneResult<Vec<ContainerID>> {
+        let mut out = Vec::new();
+        for id in storage.all_ids() {
+            if let Some(c) = storage.load(id)? {
+                if c.local_state.metadata.container_type == ty && c.local_state.metadata.name.as_deref().map_or(false, |n| pred(n)) { out.push(id); }
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
     }
 
     fn create_container(
