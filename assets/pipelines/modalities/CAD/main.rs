@@ -404,6 +404,9 @@ pub struct SolidBodyInfo {
     pub surface_area_mm2: f64,
     pub is_closed: bool,
     pub bounding_box: CADBoundingBox,
+    /// C7 (EDITED 2026-11-26): centroid of the enclosed volume (uniform density), when a closed shell was integrated; absent otherwise
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centroid_mm: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2351,7 +2354,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         let pts: Vec<[f64; 3]> = vs.iter().filter_map(|v| b.vertices.get(v).copied()).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in &pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
         let bb = if pts.is_empty() { CADBoundingBox::default() } else { let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]; CADBoundingBox { min_mm: lo, max_mm: hi, center_mm: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } };
-        SolidBodyInfo { body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
+        SolidBodyInfo { centroid_mm: None, body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
     }).collect();
     let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
     // F9 (EDITED 2026-11-25): TOPOLOGY CHECKS (never a repair) — in a CLOSED solid every edge is shared by exactly two faces: edges with 1 face = open (gap), > 2 = non-manifold
@@ -2388,14 +2391,24 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     let unknown: Vec<String> = d.objects.iter().filter(|o| matches!(ft(&o.type_), FeatureType::Unknown)).map(|o| o.type_.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
     // C2b (EDITED 2026-11-25, uncompiled/untested): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
-    let mut faces: Vec<FaceInfo> = Vec::new();
+    let mut faces: Vec<FaceInfo> = Vec::new(); let mut bodies: Vec<SolidBodyInfo> = Vec::new();
     for (k, (name, text)) in d.brp_texts.iter().enumerate() {
         let b = brep::read(text);
-        notes.push(format!("{name}: native BRep — shapes {:?}; {} surfaces; {} faces; {} stored triangulations (face areas are TESSELLATED approximations at the file's deflection; volume not computed){}", b.shape_counts, b.surfaces.len(), b.faces.len(), b.tri_areas.len(), if b.notes.is_empty() { String::new() } else { format!("; {}", b.notes.join("; ")) }));
+        // C6/C7 (EDITED 2026-11-26, uncompiled/untested): enclosed volume + centroid of each closed shell of the stored tessellation (brep::shells states why when not computed)
+        match brep::shells(&b) {
+            Ok(sh) => { if sh.len() > 1 { notes.push(format!("{name}: {} closed shells — listed one by one; nesting (cavities) is not resolved, so no total volume is claimed", sh.len())); }
+                for (j, x) in sh.iter().enumerate() { let size = [x.bbox_max_mm[0] - x.bbox_min_mm[0], x.bbox_max_mm[1] - x.bbox_min_mm[1], x.bbox_max_mm[2] - x.bbox_min_mm[2]];
+                    bodies.push(SolidBodyInfo { body_id: (k as u64 + 1) * 1_000 + j as u64 + 1, name: format!("{name} shell {}", j + 1), part_id: 0, is_solid: true, is_surface: false, face_count: 0, edge_count: 0, vertex_count: 0,
+                        volume_mm3: x.volume_mm3_tessellated, surface_area_mm2: f64::NAN, is_closed: true, centroid_mm: Some(x.centroid_mm),
+                        bounding_box: CADBoundingBox { min_mm: x.bbox_min_mm, max_mm: x.bbox_max_mm, center_mm: [(x.bbox_min_mm[0] + x.bbox_max_mm[0]) / 2.0, (x.bbox_min_mm[1] + x.bbox_max_mm[1]) / 2.0, (x.bbox_min_mm[2] + x.bbox_max_mm[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } });
+                    notes.push(format!("{name} shell {}: {} triangles, enclosed volume {:.6} mm³ and centroid [{:.4}, {:.4}, {:.4}] mm from the STORED tessellation (divergence theorem; weld tolerance 1e-7 × bbox diagonal)", j + 1, x.triangles, x.volume_mm3_tessellated, x.centroid_mm[0], x.centroid_mm[1], x.centroid_mm[2])); } }
+            Err(e) => notes.push(format!("{name}: volume not computed — {e}")),
+        }
+        notes.push(format!("{name}: native BRep — shapes {:?}; {} surfaces; {} faces; {} stored triangulations (face areas are TESSELLATED approximations at the file's deflection; volume: see the shell notes){}", b.shape_counts, b.surfaces.len(), b.faces.len(), b.tri_areas.len(), if b.notes.is_empty() { String::new() } else { format!("; {}", b.notes.join("; ")) }));
         let st = |n: &str| { let base = n.trim_start_matches("TRIMMED(").trim_start_matches("OFFSET(").trim_end_matches(')'); match base { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised } };
         for f in &b.faces { let s = f.surface.and_then(|i| b.surfaces.get(i - 1)); faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised), area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() }); }
     }
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, processing_notes: notes, ..Default::default() };
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, bodies, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 

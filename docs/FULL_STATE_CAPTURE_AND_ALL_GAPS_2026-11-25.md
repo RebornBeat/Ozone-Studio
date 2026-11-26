@@ -285,3 +285,14 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
 - **I9 (done, as a derived index):** `tools/voicebox-presentation/identity_index.py` maintains `zsei_data/identity_index.json` (`graph:node` → domain → hub container + identity key), and both hub builders call it. The source graphs are not rewritten; the hub's MemberRefs remain the truth.
 - **I10 (partly done):** a SPEAKER hub keyed by the corpus-scoped id. The speech_corpus extractor now writes `corpus` and `corpus_speaker_id` on Speaker nodes; `build_name_hub.py speaker`. Diarization labels are deliberately not keys.
   - Still open: Place, Material and Emitter. No pipeline writes an authoritative id for them: geo features carry only names, materials are names, and `emitter_id` is per capture. They need a gazetteer, a CAS/material registry and an emitter registry (**DATA**, via quarantine). Until then they are judgement-only, and a hub without ids would be all review candidates.
+- **C6 / C7 (done for .brp, 2026-11-26):** `brep::shells()` computes, from the STORED triangulations:
+  - Steps: vertices are welded at 1e-7 × the bbox diagonal (stated); the shell must be closed (every edge used by exactly two triangles); orientation is made consistent by propagation across shared edges (geometry, not OCC flags); then the divergence theorem gives the enclosed volume and the centroid (uniform density).
+  - The FCStd analysis now fills `bodies` (SolidBodyInfo gained `centroid_mm`) and writes a note per shell.
+  - Not computed, each with the reason stated:
+    - Locations present (C8);
+    - a face without a triangulation;
+    - an open or non-orientable shell;
+    - a flat shell.
+  - Several shells are listed one by one; cavities are not resolved, so no total is claimed.
+  - Still open: STEP and IGES volumes need tessellation (C5b).
+  - B1 test: a FreeCAD box .brp gives the volume a·b·c and the centroid at the box centre.
