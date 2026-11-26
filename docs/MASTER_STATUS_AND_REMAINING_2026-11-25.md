@@ -102,3 +102,32 @@ These items are done as edits; the full detail is in FULL_STATE_CAPTURE §11.
   - H-dep: hyperspectral `ReadMatCube` uses the native .mat reader; the unused reqwest is removed.
   - H-empty: the two dead placeholders were deleted.
 - **Remaining:** H-conf2 (SemanticAnnotation and min_confidence), E3 (UI), and the rest of capture §5.2–§5.8. Builds and runs wait for the operator.
+
+### 14.1 Later on 2026-11-26 (EDITED: uncompiled, untested; commits 75c7d2f → 331c6d8)
+**Done as edits:**
+- **Confidence cleanup:** H-conf2 (DNA/chemistry analysis structs, the canned DNA stubs deleted, invented constants in 4 consciousness crates). Fleet inventory: `docs/CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`.
+- **Identity:** I2b cis/trans stereo; I8b; I9 identity index; I10 speaker hub.
+- **CAD:** C6/C7 .brp shell volume and centroid.
+- **Native items:** fingerprint similarity; SMILES-syntax substructure search; EBU 3342 loudness range; polynomial roots.
+- **Gates:** the F5 gate script.
+- **Fixes:** radar TrackTargets invented lat/lon/alt removed.
+- **Relationship judgement:** the generic call site, plus the chemistry SimilarTo nominator (`SimilarityNeighbours`).
+
+**Remaining EDITS (complete list):**
+- **New capabilities:**
+  - CAP-diar: native diarization. The F5 flag is dormant without it.
+  - CAP-track: native radar/sonar association. F10 is dormant without it; F10 for thermal/EM/IMU/depth also waits on track products. The F10 gate comes after CAP-track.
+- **Confidence:**
+  - H-conf-fleet: per the inventory.
+  - self_awareness: the awareness formula needs a measured replacement.
+  - ToneProfile.confidence → `assertiveness`.
+- **Cinema:** H-cinema (a single decode pass).
+- **CAD:** C5b general tessellation (STEP/IGES areas and volumes), C8 (.brp Locations, binary BRep), IGES orientation, PMI and assembly relations.
+- **Parsers:** Python and JS/TS; v7.3 HDF5 .mat; code_symbols for other languages.
+- **Chemistry and math:** full SMARTS and MACCS; conjugation-aware hybridization; stereo marks on ring closures; general nonlinear roots.
+- **Voice:** the levers of §4.3.
+- **Relationships:** kinds 2–4 of the 177 open types, and nominators for the other kind-1 types.
+- **UI:** E3, J16/H23 (last).
+
+**DATA, RUNS and DECISIONS:** unchanged from capture §6–§8. Additions:
+- **DATA:** RTTM truth sets for the F5 gate (once CAP-diar exists); gazetteer, material and emitter registries (I10).
