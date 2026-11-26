@@ -275,3 +275,4 @@
 ## K17 ANALYSIS — EDITED 2026-11-25 (batch 1)
 - chemistry **IsomerOf**: same parser formula + different constitution (kind constitutional) or same constitution + different tetrahedral stereo (kind stereoisomer); undecided pairs listed on nodes, no edge.
 - IMU **RotatesAbout / AcceleratesAlong / SensorMeasures**: per classified window, a RotationEventNode with the MEAN angular-velocity axis (measured, no threshold) and an AccelerationEventNode for the axis of largest accelerometer std (the mean carries gravity, so it is not used); sensor → motion node. ExperiencesForce remains (needs segment mass).
+- dna **TranslatesTo**: every analysis ORF becomes an ORF node (span/strand/frame/codons; Contains from the sequence; interval relations apply) and its computed translation a Protein node; ORF —TranslatesTo→ Protein. **TranscribesTo** stays a gap: no transcript nodes (exons without splice evidence are not a transcript).

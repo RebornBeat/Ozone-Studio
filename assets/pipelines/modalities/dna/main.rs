@@ -1738,6 +1738,23 @@ async fn create_graph(
         node_id_counter += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): ORFs and their TRANSLATIONS — each `analysis.orfs` entry becomes an ORF node (span, strand, frame, codons) and, when its
+    // translated sequence is non-empty, a Protein node carrying that sequence, joined by `TranslatesTo` (ORF → Protein: the translation the analysis itself computed).
+    // TranscribesTo stays unwritten: there are no transcript (mRNA) nodes — a gene's exons are not a transcript without splice evidence (recorded gap).
+    for orf in &analysis.orfs {
+        let oid = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+        nodes.push(DNAGraphNode { node_id: oid, node_type: DNANodeType::ORF, label: orf.orf_id.clone(), content: format!("ORF {}-{} frame {} ({} aa)", orf.start, orf.end, orf.frame, orf.protein_length),
+            position: Some(SequencePosition { start: orf.start, end: orf.end }), strand: Some(orf.strand), confidence: 1.0,
+            properties: { let mut p = HashMap::new(); p.insert("frame".to_string(), Value::from(orf.frame)); p.insert("start_codon".to_string(), Value::from(orf.start_codon.clone())); p.insert("stop_codon".to_string(), Value::from(orf.stop_codon.clone())); p }, annotations: vec![] });
+        edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: seq_node_id, to_node: oid, edge_type: DNAEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        if !orf.protein_sequence.is_empty() {
+            let pid = oid + 1;
+            nodes.push(DNAGraphNode { node_id: pid, node_type: DNANodeType::Protein, label: format!("{} protein", orf.orf_id), content: orf.protein_sequence.clone(), position: None, strand: None, confidence: 1.0,
+                properties: { let mut p = HashMap::new(); p.insert("length_aa".to_string(), Value::from(orf.protein_length)); p.insert("sequence".to_string(), Value::from(orf.protein_sequence.clone())); p }, annotations: vec![] });
+            edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: oid, to_node: pid, edge_type: DNAEdgeType::TranslatesTo, weight: 1.0, properties: HashMap::new() });
+        }
+    }
+
     // K17 (EDITED 2026-11-25, uncompiled/untested): INTERVAL relationships between positioned nodes (coordinates inclusive, `SequencePosition`), derived only from start/end: `ContainedBy` (A lies inside B, not identical), `Overlaps` (partial overlap, neither contains the other), `AdjacentTo` (A ends at B.start − 1). The Sequence root is excluded. Sweep over start-sorted nodes with an early break, so cost follows the overlaps, not n². Functional relations (TranscribesTo, RegulatedBy, UpstreamOf …) need annotation products and stay in the triage (K16).
     {
         let mut iv: Vec<(usize, usize, u64)> = nodes.iter().filter(|n| n.node_type != DNANodeType::Sequence).filter_map(|n| n.position.as_ref().map(|p| (p.start, p.end, n.node_id))).collect();
