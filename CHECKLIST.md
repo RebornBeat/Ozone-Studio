@@ -7910,3 +7910,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] Pipeline DECIDE rows (review §2 / FULL_STATE §13.2), device_register host routes, live fake-success arms, list_devices cap, security-mcp tools (§13.3).
 - [ ] 2026-11-26 STOP (`03bafab`): superseded general pipelines ported first (review §8.1); finish 8.2 (33, 55, 1, 38, 2, 24 / 27 / 29, 34, rows 35 / 36), then the removals (§8.3); then §8.4. Consciousness last, untouched.
 - [ ] 2026-11-26 context flow review: 21 kept (keyword path = training signal, operator); plan in `CONTEXT_FLOW_SPANOUT_FANOUT_AGGREGATION_REVIEW_2026-11-26.md` §5 (not applied); workspace_tab GetProjectContext pending the id check / ForProject routing.
+- [ ] 2026-11-26 consolidated remaining work: `docs/ALL_REMAINING_WORK_2026-11-26.md` (§0 ContextAggregation answer + data: 21 = 0.18 % of search rows; host-native assembly recommended, operator decision; §1 not-edited list; §2–§7 build / runs / data / decisions / UI / consciousness).
+- [x] 2026-11-26 training-data integrity (EDITED): lossy_lines reader (9 sites), unreadable lines counted, durable_write fsync (`1cf1c68`).

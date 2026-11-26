@@ -703,3 +703,5 @@ Unchanged from §6–§8, plus:
 - **ContextAggregation:** cut by mistake twice (11-14 the consciousness layer, 26th the keyword path); both restored.
 - **ForProject made real** (span-out from the project's references, scoped; the old arm kept as a comment). workspace_tab GetProjectContext goes through it and accepts the ZSEI Project container id (the live link data uses it).
 - **Tests and surgery updated** (additive): T-S2, T-ROUTE-5 and T-G1 retargeted; 15 new rows.
+
+### 13.13 Consolidated remaining work → `docs/ALL_REMAINING_WORK_2026-11-26.md` (supersedes the ordering of §12.3 and §13.2–§13.7; those stay as detail)

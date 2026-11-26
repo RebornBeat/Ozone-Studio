@@ -1,0 +1,177 @@
+# ALL remaining work: one consolidated picture (end of 2026-11-26)
+
+**Sources, every one read for this file:**
+- CHECKLIST.md (the open `- [ ]` rows);
+- FULL_STATE_CAPTURE §5–§13;
+- the K1–K22, G/H1–H24, V, W, X1–X14 and Y1–Y17 ledgers;
+- EDITS_PENDING_BUILD_TEST, TEST_BACKLOG, NOT_BUILT_REGISTER;
+- the call-site review §A, SALVAGE, CONFIDENCE, CAPLESS;
+- the extractor port list, the workspace matrix;
+- the pipeline review, the context-flow review, the supersession review.
+
+Nothing here is new scope: each line points to where it is defined. Status words used below:
+- **NOT EDITED** — work not yet written.
+- **EDITED** — written, uncompiled.
+- **RUN** — needs the operator-run pipeline / build.
+- **DATA** — needs real data through quarantine.
+- **DECISION** — operator.
+
+## 0. ContextAggregation (21): the answer, with data (operator's questions of 2026-11-26)
+- **Is it redundant?** Not as a function. As a separate PROCESS it is the wrong shape.
+  - Every input it assembles already comes FROM the host: session text, prior design, span-out text, the coordination store, the consciousness files.
+  - It calls back into the host over HTTP for every search and container (walk 1152 died on the 300 s flat watchdog doing exactly that).
+  - It makes no model calls. The prompt pipeline (9) is a pipeline because it is the model / provider boundary; 21 has no such reason.
+- **What is legacy in ForStep:** its own keyword search runs on the raw whitespace words of prompt + step, HOST-WIDE (no project scope), then a fixed depth-2 traversal, then renders into the "remaining" budget, cutting the last item mid-text and dropping the rest.
+  - That is exactly the pre-hygiene, pre-scope path span-out replaced on 2026-11-08.
+  - It is not de-duplicated against what span-out packed.
+- **AMT re-expansion:** 21 does not use the AMT at all, apart from the branch keywords passed as `priority_order`.
+  - Span-out seeds the AMT container (score 1.0), so branches the re-expansion loop deepens (`amt_loop.rs`, which itself spans out) reach the NEXT step through span-out.
+  - Session reconstruction is AMT-branch-scoped.
+  - Within one step nothing re-gathers after a mid-step re-expansion (the step's context is built once at step start). That is a design point to decide, not a bug.
+- **Training signal (measured, `keyword_hits.jsonl`, 83,750 lines):** search rows = 17,703 meta-loop (typed methodology) + 4,240 span-out / host `token` + ~1,350 exact / scan … and **21 = 42 rows (0.18 %)**. Span-out also writes 8,369 `packed` events.
+  - So hits and training are overwhelmingly ELSEWHERE.
+  - 21's rows are raw-token host-wide searches, the kind the 11-08 hygiene removed from span-out as noise.
+- **Recommendation (needs the operator's yes; nothing moved):**
+  - Move the ForStep ASSEMBLY into the host (a `context_assembly` module beside `span_out.rs`: layers session → prior design → span-out → coordination → consciousness as a meta-side layer, one budget allocation, overflow → compaction).
+  - Keep the extra keyword search ONLY if the operator still wants its 42-per-11-days rows: it can run host-side with the same terms so the rows stay identical.
+  - Keep 21 as the EXTERNAL entry for scoped context (ForProject: done today; ForQuery / ForTask / Custom / ForBlueprint on span-out) OR fold those into `/context/span_out` + a `/context/project` route.
+  - The consciousness layer stays meta-only (direction rule, 11-14) and goes to the consciousness review.
+- **Found while measuring, FIXED (EDITED):**
+  - The training-data readers stopped at the first non-UTF-8 line (`map_while(Result::ok)`) and silently skipped unparseable lines. The hit log has one crash-truncated line (5659: 3,010 NULs).
+  - Now: one shared streaming `lossy_lines` reader (9 sites: keyword_program, call_graph, walk_feed); unreadable lines are counted and reported; `durable_write` appends `sync_data`, and replaces fsync tmp + dir (#504 discipline).
+
+## 1. NOT EDITED: work to write (by area; source in brackets)
+
+**Pipelines and host**
+1. Context flow (`CONTEXT_FLOW…REVIEW` §5 + §0 above): the host-native assembly (decision); 21 ForQuery / ForTask / Custom / ForBlueprint on span-out; workspace scope; one budget allocation; the coordination layer reports what it omits; session reconstruction chunks / spans instead of dropping.
+2. ZSEI declared-but-unhandled variants: SemanticSearch (embedding cosine; the removed Reordering's relevance basis, rebuild in git `6f0f1a9`), GetPackageInfo, GetURLContext, GetContextForTask, LinkFile / LinkURL / LinkPackage / UnlinkFile / Rollback (implement or decide) [supersession §9.4].
+3. Live fake-success arms in the MODALITY crates [pipeline review §5]:
+   - StreamToUI × 16;
+   - 3D StepSimulation / ExportScene / ApplyModifier / BooleanOperation / ComputeLOD;
+   - depth Segment / ComputeOccupancy;
+   - geospatial TemporalChange / BuildSpatialIndex;
+   - sound ExportProduct;
+   - the CAD CheckInterference label.
+   - (Voice arms + workspace_tab: DONE today.)
+4. Gaps recorded today: persisted bootstrap peers (network); browser-mcp Xvfb + VNC; "similar past tasks" (similarity over task keywords); #505 (traversal_ml `./` default).
+5. security-mcp tools: package_inventory, lockfile_audit, advisory_check, upgrade_diff, package_connections, auth_events, kernel_watch (opt-in), audit_log, package_events, graph recording [SECURITY_MCP capture]; download gate items 8 + 10.
+6. Jurisdiction L204–L210 are parse-only rows (CHECKLIST 7592–7598): L210 is the operator choosing A / B / C for the `tools/bridges` direct provider calls.
+
+**Modalities** [FULL_STATE §13.4; port list; matrix; CAPLESS]
+7. Extractor convergence (port first): geo, chem, dna, protein, text, audio (chords + sections), sigseries, grid.
+8. New native readers: KiCad, Newick, edge lists, GEO series matrices, GRN.
+9. Awaiting-extractor formats:
+   - Simulink, FLIR rjpeg / fff;
+   - MJCF / OSIM / BVH / C3D;
+   - SHP / OSM / PBF / KMZ;
+   - EEG GDF / FIF / BrainVision / CNT / MFF;
+   - proprietary CAD (stated not readable);
+   - LAZ, HDF4.
+10. Capless OPEN rows: ENVI band streaming; MAT element streaming; EEGLAB embedded data; LAS / PCD streaming; similarity inverted-index blocking; sharded recording (dna / text / protein_structure / dense networks); geo spatial index.
+11. Parameter sidecar `<file>.ozone.json` (radar / sonar / EM / IMU / haptic / BCI raw).
+12. Re-extract files whose route changed (.pdb → proteomics) (RUN after build).
+13. CAD: C5b general tessellation, C8 (.brp Locations, binary BRep), IGES orientation (186 / 514), PMI / assembly relations.
+14. Parsers: Python and JS / TS grammars; v7.3 HDF5 .mat; code_symbols beyond Rust.
+15. Chemistry: full SMARTS / MACCS; conjugation; ring-closure stereo; nonlinear roots; logP / DIWV (DATA).
+16. Salvage leftovers: geospatial CRS transform; proteomics structural alignment; EEG parity items [SALVAGE].
+17. Capabilities: CAP-diar (native diarization: un-dorms F5), CAP-track (radar / sonar association: un-dorms F10).
+18. K17 the emission edits per modality (J2-style), then re-ratchet `emission_baseline.json`.
+19. K14 span Measure for IMU / radar / video / hyperspectral; K13 Measure results back onto eeg_trials Window nodes (check the K ledger: some are EDITED).
+20. G ledger CAPTURED rows: H2 sidecar index, H4 columnar measurement store, H14 per-modality span measurement, H15 EEG pairing, H17 EEG / IMU / radar signal core.
+
+**Voice / Voicebox** [Y ledger §7–§9; master §4.3; K ledger]
+21. **Y17** instrument calibration grid (F1 × F2 × F0 × bandwidth, both sexes) through the same Measure path; estimator improvements for low F1 (captured; edit next).
+22. X7: the engine loads profiles from a graph ROUTE (needs a host route); X11 / Y5 source tilt / breathiness after the X5 data.
+23. Levers: L5 same-word retrieval consumed by the renderer (K5 tool EDITED; the renderer consumer to confirm); K9 one shared cell source for SPSS and the rule engine; profile REFRESH on re-fit; recogniser context trees; K3 / K6 / K11 per the K ledger status.
+24. Y13 / K10 reference voices (Piper / others) as graph Recording entities (reference only). Then Piper + robotic fallback removal (operator approval only).
+25. Living-baseline default voice; language / LID self-trained; reply-profile settings (docs-only designs: SOUND_CORPORA…, LANGUAGES_LEXICON…, BASELINE_V2…). Own MAS-style aligner (planned in docs).
+26. V8 CJK segmentation / tones / nasal vowels / Arabic (check its status in the V ledger).
+
+**Relationships / identity / judgement / feedback** [FULL_STATE §13.6; call-site §A]
+27. Relationship kinds 2–4 of the 177 open types; more kind-1 nominators.
+28. I10 hubs: Material / Place / Emitter (needs DATA registries).
+29. Confidence cleanup:
+    - H-conf-fleet (CONFIDENCE inventory), the self_awareness formula, ToneProfile;
+    - LLM self-reported scores (haptic, BCI states, inferred classes);
+    - the legacy `confidence: 1.0` on DNA ORF nodes;
+    - call-site §A rows still marked EDIT;
+    - the new candidates: text_analysis' removed `detect_methodology_hints` / `detect_topics` (static rules for a judgement).
+30. Feedback loops: F2 / F3 / F4 gates RUN; F5 / F10 need CAP-diar / CAP-track + truth DATA.
+
+**Studies (deferred)**
+31. Bearings / sense of direction and being (after all of the above).
+
+## 2. EDITED, waiting for the build pass (operator go)
+- Everything since `6545cec`: commits `7f88312 … 1cf1c68` (the commit ledger is FULL_STATE §12.5 + §13.1 + §13.9–§13.12).
+- **Compile-risk lists:** FULL_STATE §5.1 B3; the Y ledger §4 (spss / vocoder); master §7.
+- **Today's new modules:** `readability.rs`, `build_log.rs`, `lossy_lines`, `edf.rs`, `pointcloud.rs`, `urdf.rs`, `shared/xml.rs`, `zsei_client.rs`, plus the host query / auth / device / storage edits.
+- **B1:** unit tests for every new module (fixtures, not mocks). **B2:** the relationship-emission ratchet test.
+- **Order:** the generator (only in the build pass), then `tools/build_guarded.sh` per crate (-j1, MemoryMax): host → audio / voice / spss / eeg → the rest.
+
+## 3. RUNS (operator-controlled) [FULL_STATE §6; Y ledger §9; K ledger]
+1. Build + B1 tests; start tool servers (K20 autostart: re, android, browser, farm, document); K21 `build_guard` in the scripts.
+2. Voice:
+   - Lexicon resolve (~33 k words, Y8);
+   - streaming alignment (Y9) of dev-other + train-clean-100 + dev-clean;
+   - re-fit;
+   - sanity check on every corpus;
+   - `run_fit_all.sh` + SPSS Train;
+   - group gates (Y11);
+   - the K7 ladder + the K8 second ruler;
+   - A4 native-vs-Whisper.
+3. Gates F2 / F3 / F4 (adopt only on a pass).
+4. EEG: KaraOne pairing → `build_eeg_features.py` → eeg_trials graph → lineage → fit.
+5. Hubs: identity / name hubs → review → rebuild; code_symbols on the repo.
+6. K18 one real recorded graph per fixture dir (14 have none) → re-run audit / triage.
+7. Cinema on a real video (parity with the retired study).
+8. The live-surgery waves with the updated rows (LIVE_SURGERY_TEST_PLAN §11; T-CTX / ZQ / AUTH / DEV / JUR / PKG / TXT / CODE / VOICE / STORE).
+9. CHECKLIST live confirmations (191–198):
+   - a real routed `model_used`;
+   - the switch notification;
+   - fallback escalation;
+   - a second real meta-loop methodology;
+   - interrupted-task resumability;
+   - BitNet `max_tokens` speed;
+   - a free-tier `/orchestrate` end to end.
+10. EU: local first; diff EU against local, reconcile EU-only pipelines into local, deploy. Nothing from this period is on EU.
+
+## 4. DATA (all through quarantine / download_check)
+- **Reference backbones:** NCBI taxonomy, HGNC, UniProt + GO, DrugBank / ChEMBL, Reactome, OMIM / HPO.
+- **Tables and registries:** DIWV, Crippen logP; gazetteer / material / emitter registries; WMM coefficients (Bearings).
+- **Advisory snapshots:** OSV / RustSec / PyPA (security-mcp).
+- **Models and corpora:** the second ASR ruler model; thin-cell corpora (ZH, single-sex).
+- **Truth sets:** labelled lines (F2), RTTM diarization truth (F5), tracked targets (F10).
+
+## 5. DECISIONS (operator)
+- **Context:** host-native context assembly (§0); keep or drop 21's extra keyword search; mid-step re-gather after an AMT re-expansion.
+- **Earlier open decisions:**
+  - `.cif` content sniff;
+  - OpenRouter key rotation + vault unlock (still open);
+  - auto_start per tool;
+  - the second ASR model;
+  - K17 tail priority;
+  - geo interior junctions;
+  - F5 / F10 gates before display;
+  - flipping F2 / F3 defaults;
+  - L210 bridges A / B / C;
+  - H21 campaign approval scope;
+  - X14 / SPSS adoption after the gates;
+  - Piper removal.
+- **Restore any removed crate?** Each is recoverable from git (supersession review §2).
+
+## 6. UI (last) [K22, J16, H23, CHECKLIST 395–398]
+- Review / approval views (E3, I8, feedback evidence); aggregate / coverage / lineage views via `/graph/query` group-by.
+- Link statuses (labelled); a plain log list; security views; the device profile editor; the code_editor theme.
+- Marketplace relations.
+- App.css duplicate selectors (~90 groups); StatusBar collective fields (build the stats or remove them); the plan file refresh; the un-audited panels (pairing, ConnectedAgents, Library / Workspace / Tasks content).
+
+## 7. Consciousness (last; untouched until its full capture)
+- 21's consciousness layer: invented defaults, the `take(3)` cap, the direction rule.
+- decision_gate canned ethics: the binary should refuse and name the host path.
+- self_awareness constant; ToneProfile; consciousness constants.
+- Six crates with no registry id; rows 48 / 49 with no crate; the "DECIDE" consciousness rows of the pipeline review.
+
+## 8. Parked
+- Phone / USB OTG (no attach event; xHCI resume fault needs root).
+- Microphone OFF (consent gate).
+- Bearings study.
