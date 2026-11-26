@@ -65,7 +65,7 @@ async function handle(tool, input) {
   }
   if (tool === "judge_yes_no") {
     // YES/NO judgment through the host's strength-N vote chain (POST /judge/yes_no, internal token held by this tool server, never by a script). Sites: corpus_category_relevance, sound_class_assignment,
-    // corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation, identity_equivalence, and (E1) diarization_review, channel_suspect, track_association, annotation_transfer, reaction_balance, isomer_review. No confidence is produced or stored.
+    // corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation, identity_equivalence, and (E1) diarization_review, channel_suspect, track_association, annotation_transfer, reaction_balance, isomer_review, and relationship_judgement (generic §3 kind 1). No confidence is produced or stored.
     const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
     const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
     const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: input.site, question: input.question, context: input.context ?? "", n: input.n }), signal: AbortSignal.timeout(600000) });

@@ -327,3 +327,9 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
 - **Fabrication found and removed (radar `TrackTargets`):** `lat = azimuth/360` and `lon = azimuth/180` were invented, and `alt_m` was the elevation ANGLE written as metres.
   - `TrackPosition.lat` / `lon` are now `Option<f64>` = None: geodesy needs the sensor's own position, which the action does not receive.
   - `alt_m` = range · sin(elevation), the height relative to the sensor, stated.
+- **Generic relationship-judgement call site (done as an edit, 2026-11-26; §3 kind 1):**
+  - New JUDGE_SITE `relationship_judgement`.
+  - `tools/voicebox-presentation/judge_relationships.py` takes candidate rows from nominators. The question names the type and its definition, read from the variant's doc comment in the modality's enum (no comment = said so).
+  - YES answers only become TYPED edges, in an `evidence_review` graph (the extractor writes SourceRef(A) —type→ SourceRef(B)). The originals are kept, and the source containers are linked to the review graph.
+  - First nominator: `nominate_chem_similar.py`, using the new chemistry action `SimilarityNeighbours {items, k}` (k nearest per molecule by native-fingerprint Tanimoto, ties kept, all pairs). That gives chemistry SimilarTo a real path: nominate, judge, edge.
+  - Remaining EDIT: nominators for the other kind-1 types; each needs its own evidence source (text Describes / Summarizes need text spans; radar Implies / Supports need claims), so they are written type by type.
