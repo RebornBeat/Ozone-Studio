@@ -235,13 +235,20 @@ async function handle(tool, input) {
     case "lexicon_phones": {
       // V5/V6/V7 (EDITED 2026-11-24, uncompiled/untested): resolve words to phones THROUGH the host Lexicon (token held here, never by a script) — the aligner / error-analysis scripts need the phones of a
       // transcript. {language, words:[…]} → {phones:{word:"P H O N E S"}, missing:[words with no entry]}; nothing is guessed for a missing word.
-      const words = Array.isArray(input.words) ? input.words.map(String).slice(0, 2000) : [];
+      // EDITED 2026-11-25: EVERY word is resolved — the old `.slice(0, 2000)` silently dropped the rest; now resolved in 2000-word host calls and merged
+      const words = Array.isArray(input.words) ? input.words.map(String) : [];
       if (!words.length) throw new Error("`words` must be a non-empty array");
-      const r = await postHost("/lexicon/resolve", { language: input.language ?? "en", words, context: "ears-mcp:lexicon_phones" });
-      if (!r.ok || r.body?.success !== true) return { success: false, error: r.body?.error ?? r.error ?? "the Lexicon did not answer" };
-      const phones = {}, classes = {}, missing = [];
-      for (const w of words) { const e = r.body.words?.[w] ?? r.body.words?.[w.toLowerCase()]; if (e?.phones) { phones[w] = e.phones; if (e.class) classes[w] = e.class; } else missing.push(w); }   // X12: the Lexicon's own word class (function / content …) rides along — no static word list anywhere
-      return { success: true, output: { language: input.language ?? "en", phones, classes, missing } };
+      const merged = {};
+      for (let k = 0; k < words.length; k += 2000) {
+        const rr = await postHost("/lexicon/resolve", { language: input.language ?? "en", words: words.slice(k, k + 2000), context: "ears-mcp:lexicon_phones" });
+        if (!rr.ok || rr.body?.success !== true) return { success: false, error: `${rr.body?.error ?? rr.error ?? "the Lexicon did not answer"} (words ${k}–${Math.min(k + 2000, words.length) - 1} of ${words.length})` };
+        Object.assign(merged, rr.body.words ?? {});
+      }
+      const r = { ok: true, body: { success: true, words: merged } };
+      const phones = {}, classes = {}, variants = {}, missing = [];
+      // A1 (EDITED 2026-11-25): the Lexicon's ALTERNATE pronunciations (`variants`, primary excluded) are passed through — they were dropped here before
+      for (const w of words) { const e = r.body.words?.[w] ?? r.body.words?.[w.toLowerCase()]; if (e?.phones) { phones[w] = e.phones; if (e.class) classes[w] = e.class; if (Array.isArray(e.variants) && e.variants.length) variants[w] = e.variants; } else missing.push(w); }   // X12: the Lexicon's own word class (function / content …) rides along — no static word list anywhere
+      return { success: true, output: { language: input.language ?? "en", phones, classes, variants, missing } };
     }
     case "baseline_apply": {
       // V10 (EDITED 2026-11-24, uncompiled/untested): turn an ENGINE-measured baseline (sound_baseline output, aggregate JSON) into the profile baseline file the Voice Box reads for sampled variation

@@ -29,6 +29,8 @@ mod ozone_serve;
 #[allow(dead_code)]
 mod acoustics;
 
+#[path = "../../shared/recognize.rs"]
+mod recognize;
 #[path = "../../shared/align.rs"]
 #[allow(dead_code)]
 mod align;
@@ -97,6 +99,23 @@ pub enum AudioAction {
     /// V5 (EDITED 2026-11-24, uncompiled): our OWN flat-start monotone-Viterbi / MAS-style phone ALIGNER (shared/align.rs). Trains per-phone Gaussians over the items by EM and returns every item's phone
     /// boundaries, the per-iteration log-likelihood curve (must rise) and per-phone duration statistics. `reference_start_ms` (optional, per item) = exact phone starts (e.g. the Voice Box's own
     /// `return_segments`) → the boundary error is reported: the aligner's accuracy test before it is used on human audio. `out_model` (under ~/ozone-data) writes the fitted model JSON.
+    /// A3 (EDITED 2026-11-25, uncompiled/untested): NATIVE SPEECH RECOGNITION (what Whisper does, built from the graph): each item's audio → words with start/end ms and their
+    /// phone spans. `model` = the own aligner's model JSON (Align `out_model`), `lexicon` = JSON {word: [[phones], …]} exported from the Lexicon (alternates kept),
+    /// `lm` = the graph bigram LM JSON (tools/voicebox-presentation/build_graph_lm.py). Search settings (beam, lm_weight, word_penalty) are returned with each result.
+    Recognize {
+        items: Vec<AlignItem>,
+        model: String,
+        lexicon: String,
+        lm: String,
+        #[serde(default)]
+        beam: Option<f64>,
+        #[serde(default)]
+        lm_weight: Option<f64>,
+        #[serde(default)]
+        word_penalty: Option<f64>,
+        #[serde(default)]
+        hop_ms: Option<f64>,
+    },
     Align {
         items: Vec<AlignItem>,
         #[serde(default)]
@@ -1209,6 +1228,26 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Measure", AudioResult::Query(QueryResult { query_type: "measure".to_string(), nodes: vec![], edges: vec![], total_matches: n_spans, metadata: meta }))
         }
 
+        AudioAction::Recognize { items, model, lexicon, lm, beam, lm_weight, word_penalty, hop_ms } => {
+            align::set_hop_ms(hop_ms.unwrap_or(10.0));
+            let read = |p: &str, what: &str| std::fs::read_to_string(p).map_err(|e| format!("{what} {p}: {e}"));
+            let am: align::Model = serde_json::from_str(&read(&model, "acoustic model")?).map_err(|e| format!("acoustic model: {e}"))?;
+            let lx: std::collections::HashMap<String, Vec<Vec<String>>> = serde_json::from_str(&read(&lexicon, "lexicon")?).map_err(|e| format!("lexicon: {e}"))?;
+            let lmod: recognize::Lm = serde_json::from_str(&read(&lm, "language model")?).map_err(|e| format!("language model: {e}"))?;
+            let (b, w, p) = (beam.unwrap_or(200.0), lm_weight.unwrap_or(10.0), word_penalty.unwrap_or(0.0));
+            let mut results = Vec::new(); let mut skipped = Vec::new();
+            for it in &items {
+                let pcm = match load_pcm(&AudioData::FilePath(it.audio_path.clone())).await { Ok(p) => p, Err(e) => { skipped.push(serde_json::json!({"id": it.id, "error": e})); continue; } };
+                let n = pcm.frames();
+                let mono: Vec<f32> = (0..n).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
+                let frames = align::mfcc_frames(&mono, pcm.sample_rate);
+                match recognize::decode(&frames, &am, &lx, &lmod, b, w, p) { Ok(r) => results.push(serde_json::json!({"id": it.id, "result": r})), Err(e) => skipped.push(serde_json::json!({"id": it.id, "error": e})) }
+            }
+            let n_ok = results.len(); let mut meta = HashMap::new();
+            meta.insert("items".to_string(), serde_json::json!(results)); meta.insert("skipped".to_string(), serde_json::json!(skipped));
+            meta.insert("engine".to_string(), serde_json::json!("native recogniser: own-aligner phone models + Lexicon prefix tree + graph bigram LM"));
+            ("Recognize", AudioResult::Query(QueryResult { query_type: "recognize".to_string(), nodes: vec![], edges: vec![], total_matches: n_ok, metadata: meta }))
+        }
         AudioAction::Align { items, iterations, out_model, hop_ms, feature_dir, refine, out_items } => {
             align::set_hop_ms(hop_ms.unwrap_or(10.0));
             let mut utts: Vec<align::Utt> = Vec::new();

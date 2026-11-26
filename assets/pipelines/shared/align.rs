@@ -344,3 +344,7 @@ mod tests {
         assert!(viterbi(&[[0.0; DIM]; 2], &["A".into(), "B".into(), "C".into()], &m).is_none());
     }
 }
+
+/// A2 support (EDITED 2026-11-25, uncompiled/untested): the recogniser reuses THIS aligner's acoustic scoring and state topology (one model, aligner and recogniser).
+pub fn phone_ll(f: &[f64; DIM], m: &PhoneModel) -> f64 { ll(f, m) }
+pub fn states_of(p: &str) -> usize { n_states(p) }
