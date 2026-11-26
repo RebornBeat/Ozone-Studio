@@ -435,7 +435,7 @@ fn analyze_action_payload(modality: &str, file_path: &str) -> Option<serde_json:
         // resolved by the unambiguous .mmcif / .ent extensions the shared table gives it; .pdb stays chemistry by the collision rule, an operator decision).
         "Proteomics" => {
             let ext = std::path::Path::new(file_path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            let data = match ext.as_str() { "mmcif" => serde_json::json!({"MMCIF": {"file_path": file_path, "entry_id": null}}), "ent" => serde_json::json!({"PDB": {"file_path": file_path, "pdb_id": null, "chain_ids": null}}), _ => return None };
+            let data = match ext.as_str() { "mmcif" => serde_json::json!({"MMCIF": {"file_path": file_path, "entry_id": null}}), "pdb" | "ent" => serde_json::json!({"PDB": {"file_path": file_path, "pdb_id": null, "chain_ids": null}}), _ => return None };
             Some(serde_json::json!({"type": "Analyze", "data": data, "extract_structure": true, "extract_interactions": true, "extract_modifications": true, "extract_expression": true, "extract_function": true}))
         }
         "Hyperspectral" => {   // 2026-11-26: path-only ENVI read (the header states the cube)

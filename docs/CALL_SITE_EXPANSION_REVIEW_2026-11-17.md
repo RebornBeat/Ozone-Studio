@@ -49,3 +49,36 @@ rule gate, methodology relevance, capability necessity, `capability_provider_mat
 
 ## §A addendum 2026-11-25 (CC) — exact-match identity rules found in the K17 emission pass
 Static string equality was standing in for IDENTITY judgements (SMILES, gene symbols, species names, drug names, CIDR, code symbols). Deterministic identity replaces it where one exists (molecular-graph isomorphism — done; canonical CIDR — done); where equivalence is a JUDGEMENT (synonyms, tautomers/salts, ambiguous names) a yes/no strength-N review call site writes the equivalence edge. Full design + per-rule verdicts: docs/IDENTITY_HUBS_AND_EXACT_MATCH_REVIEW_2026-11-25.md (I1–I8).
+
+## §A addendum 2026-11-26 (CC): every edit of 2026-11-26 reviewed for "is a static rule standing in for a judgement?"
+Rows continue the table numbering. Verdicts:
+- **CALL SITE ADDED:** a yes/no strength-N site now exists.
+- **NEEDS SITE:** a site is to be added; it is an EDIT.
+- **KEEP STATIC:** a definition or measurement, not a judgement.
+
+| # | edit (file) | static rule | verdict |
+|---|---|---|---|
+| 33 | E1 review_evidence_flags.py | F5 IQR fence, F10 3 × median gate, F13 motif difference, F8 imbalance, isomer undecided | CALL SITE ADDED: 6 judge sites. The fences only NOMINATE |
+| 34 | judge_relationships.py | SimilarTo nomination by k nearest | CALL SITE ADDED: `relationship_judgement`. KEEP STATIC: k (search breadth, stated) |
+| 35 | similarity.rs (Tanimoto / Jaccard of fingerprints, k-mers, shingles) | set similarity | KEEP STATIC: a measurement; the judge decides |
+| 36 | identity I8b (name without id) | equal normalized name → candidate | CALL SITE ADDED: `identity_equivalence` (YES only merges) |
+| 37 | I2b cis/trans; a mark on a ring closure → undecided | — | KEEP STATIC: the SMILES specification. Undecided goes to `isomer_review` + a capability gap |
+| 38 | Cinema `closer_than_chance` (95 % order-statistic interval) | interval vs chance median | KEEP STATIC: a statistical decision with a stated level (it replaced the 0.7 constant) |
+| 39 | IMU tie handling (exact tie → all axes; ratio reported) | — | NEEDS SITE (low priority): "is this window's dominant axis meaningful?" for near-ties, using the ratio as evidence |
+| 40 | `.pdb` → proteomics (operator 2026-11-26) | routing by extension | KEEP STATIC: an operator decision. **NEEDS SITE:** a content sniff (protein vs small molecule) with a yes/no only when the content is ambiguous (ligand-only PDB files) |
+| 41 | `.cif` read as text (collision) | routing | NEEDS SITE: an `_atom_site` content sniff; a yes/no only if ambiguous |
+| 42 | route table `awaiting_extractor` | no extractor → gap | KEEP STATIC (fact). The tool-creation closure takes the gap: **NEEDS SITE** "is creating an extractor for format X needed now?" (capability necessity, an existing site family) |
+| 43 | CAD weld tolerance 1e-7 × diagonal; closedness | numeric tolerance | KEEP STATIC (stated numeric tolerance). An open shell is a fact; "is this an intended open surface or a modelling error?" **NEEDS SITE** |
+| 44 | contact cutoff 8 Å, sequence separation ≥ 3 | definition | KEEP STATIC: the standard contact definition, stated |
+| 45 | chemistry bond inference 1.2 × covalent radii (chem.py) | heuristic bond | KEEP STATIC (stated heuristic), with **NEEDS SITE** for borderline distances (1.1–1.3 ×): "is this a bond?" |
+| 46 | BCI published indices only | — | KEEP STATIC (published formulas). Cognitive-state CLAIMS (fatigue, flow) need a site **plus** labelled data: NEEDS SITE + DATA |
+| 47 | haptic KNN material = nearest Ra | nearest by one measure | **NEEDS SITE:** "is this surface the reference material?", with |ΔRa| and the spectra as evidence |
+| 48 | hyperspectral RX threshold mean + σ·k (k = rx_sigma default 3) | fixed σ multiple | NEEDS SITE (anomaly → review); the threshold only nominates |
+| 49 | radar CFAR pfa, thermal region min_pixels | detector parameters | KEEP STATIC (detection definitions, caller-settable); detections → `track_association` once CAP-track exists |
+| 50 | geo GPX / KML → GeoJSON; geodesic fallback (haversine when Vincenty fails) | numeric method | KEEP STATIC (method stated, fallbacks counted) |
+| 51 | EDF annotations as events (Custom type) | — | KEEP STATIC (file facts). "What event type is this annotation text?" **NEEDS SITE** (annotation → EventType classification) |
+| 52 | decision_gate canned ethics (binary path) | constant scores | Already replaced host-side by `decision_review` (a model). **EDIT:** the binary should refuse and name the host path |
+| 53 | grn `hub` top-5 (removed) | fixed count | REMOVED. "Is this gene a regulatory hub?" **NEEDS SITE**, with degree distribution evidence |
+| 54 | sigseries sampling rate | invented default (removed) | REMOVED. A missing rate is an error, never a judgement |
+| 55 | text co-occurrence ≥ 2 sentences → RelatesTo | count threshold | **NEEDS SITE** (an entity relation is a judgement); the count only nominates → `relationship_judgement` |
+| 56 | KML Placemark geometry choice / GPX segments | parse rules | KEEP STATIC (format specification) |

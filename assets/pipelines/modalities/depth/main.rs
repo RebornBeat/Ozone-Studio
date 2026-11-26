@@ -1069,7 +1069,25 @@ Return ONLY valid JSON array:
         let tgt: Vec<[f64; 3]> = target.iter().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect();
         let mut cur: Vec<[f64; 3]> = source.iter().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect();
         let (mut r_tot, mut t_tot) = ([[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0f64; 3]);
-        let nearest = |p: &[f64; 3]| -> ([f64; 3], f64) { let mut best = (tgt[0], f64::INFINITY); for q in &tgt { let d = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2); if d < best.1 { best = (*q, d); } } best };
+        // 2026-11-26 (capless scaling): EXACT nearest neighbour through a cell grid over the target (cell edge = (volume / points)^(1/3); rings widened until the
+        // best distance is provably within the searched ring) — the same answer as the exhaustive scan, without O(n·m) per iteration.
+        let (mut glo, mut ghi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for q in &tgt { for k in 0..3 { glo[k] = glo[k].min(q[k]); ghi[k] = ghi[k].max(q[k]); } }
+        let cell = ((0..3).map(|k| (ghi[k] - glo[k]).max(1e-9)).product::<f64>() / tgt.len() as f64).cbrt().max(1e-9);
+        let key = |q: &[f64; 3]| (((q[0] - glo[0]) / cell).floor() as i64, ((q[1] - glo[1]) / cell).floor() as i64, ((q[2] - glo[2]) / cell).floor() as i64);
+        let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new(); for (i, q) in tgt.iter().enumerate() { grid.entry(key(q)).or_default().push(i); }
+        let span = { let (a, b) = (key(&glo), key(&ghi)); (b.0 - a.0).max(b.1 - a.1).max(b.2 - a.2) + 1 };
+        let nearest = |p: &[f64; 3]| -> ([f64; 3], f64) {
+            let (cx, cy, cz) = key(p); let mut best = (tgt[0], f64::INFINITY); let mut r = 0i64;
+            loop {
+                for dx in -r..=r { for dy in -r..=r { for dz in -r..=r { if dx.abs() != r && dy.abs() != r && dz.abs() != r { continue; }   // only the new shell of ring r
+                    if let Some(v) = grid.get(&(cx + dx, cy + dy, cz + dz)) { for &j in v { let q = tgt[j]; let d = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2); if d < best.1 { best = (q, d); } } } } } }
+                // every point within r·cell of p has been examined; stop once the best lies within that radius, or the ring covers the whole grid (+ the point's offset)
+                if best.1.is_finite() && best.1 <= (r as f64 * cell).powi(2) { break; }
+                if r > span + (cx.abs().max(cy.abs()).max(cz.abs())) { break; }
+                r += 1;
+            }
+            best
+        };
         let mut prev = f64::INFINITY; let (mut iters, mut converged) = (0u32, false);
         for it in 0..max_iterations.max(1) {
             iters = it + 1;

@@ -74,7 +74,7 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         | "ipynb" | "rmd" | "qmd" => "math",
 
         // ── chemistry (MolFile / PDB / XYZ / SMILES / InChI content)
-        "mol" | "sdf" | "pdb" | "xyz" | "smi" | "smiles" | "inchi" => "chemistry",
+        "mol" | "sdf" | "xyz" | "smi" | "smiles" | "inchi" => "chemistry",   // 2026-11-26 (operator): .pdb moved to proteomics
 
         // ── dna (sequence files the pipeline reads by path)
         "fasta" | "fa" | "fna" | "ffn" | "faa" | "frn" | "fastq" | "fq" | "gbk" | "gb"
@@ -88,14 +88,14 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         "obj" | "glb" | "gltf" | "stl" | "ply" => "3d",
 
         // ── parametric cad / kinematics / control / thermal / depth / geospatial / proteomics: self-describing sources only
-        "step" | "stp" | "iges" | "igs" | "brep" | "brp" | "occ" | "f3d" | "fcstd" | "sat" | "x_t"
-        | "x_b" | "sldprt" | "sldasm" => "parametric_cad",
+        // 2026-11-26 (operator): proprietary kernels (f3d sat x_t x_b sldprt sldasm) are NOT host-routed — they link and wait for an extractor (rejection_reason)
+        "step" | "stp" | "iges" | "igs" | "brep" | "brp" | "occ" | "fcstd" => "parametric_cad",
         "urdf" | "mjcf" | "bvh" | "c3d" | "osim" => "kinematics",
         "slx" | "mdl" | "simulink" => "control_systems",
         "rjpeg" | "fff" => "thermal",
         "pcd" | "las" | "laz" => "depth",
         "geojson" | "kml" | "kmz" | "shp" | "gpx" | "osm" | "pbf" => "geospatial",
-        "mmcif" | "ent" => "proteomics",
+        "pdb" | "mmcif" | "ent" => "proteomics",   // 2026-11-26 (operator): .pdb → proteomics (native structure.rs: every model, chain, residue, contact)
         "hdr" => "hyperspectral",   // 2026-11-26: an ENVI header states samples / lines / bands / interleave / data type / wavelengths — self-describing (AnalyzeEnvi)   // 2026-11-26: .ent = PDB-format protein entry (the native structure reader); .brp (OCC text BRep, FreeCAD's shape file) added to CAD above
 
         _ => return None,
@@ -132,6 +132,7 @@ pub fn rejection_reason(ext: &str) -> String {
         "xls" | "xlsx" => "spreadsheet cells are numeric and no tool extracts them",
         "bam" | "cram" | "bigwig" | "bw" | "2bit" => "a binary genomics container: no reader takes it (text formats like fasta / fastq / genbank are accepted)",
         "cdx" | "mae" | "maegz" => "a binary chemistry container: the chemistry pipeline takes MolFile / PDB / XYZ / SMILES / InChI content",
+        "f3d" | "sat" | "x_t" | "x_b" | "sldprt" | "sldasm" => "a proprietary CAD kernel format (Fusion 360 / ACIS / Parasolid / SolidWorks): no native reader exists — the file links and awaits an extractor (export STEP or IGES for a full read now)",
         "xdf" | "bcilab" => "BCI streams need parameters the file does not state (marker channel, paradigm, sample rate); a reader would have to invent them",
         "blend" | "fbx" | "dae" | "usd" | "usda" | "usdc" | "usdz" | "3ds" | "c4d" | "ma" | "mb" | "world" => "the 3D pipeline reads glTF / GLB / OBJ / STL / PLY only",
         "kin" | "dh" => "a DH table is a parameter list, not a chain file; the kinematics pipeline takes URDF / MJCF / BVH / C3D / OSIM (and SDF)",

@@ -191,7 +191,7 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
         109 => scene_3d(path, ext),
         112 => match ext {
             "mmcif" => bare(proteomics(json!({"MMCIF": {"file_path": path, "entry_id": null}}))),
-            "ent" => bare(proteomics(json!({"PDB": {"file_path": path, "pdb_id": null, "chain_ids": null}}))),   // 2026-11-26
+            "pdb" | "ent" => bare(proteomics(json!({"PDB": {"file_path": path, "pdb_id": null, "chain_ids": null}}))),   // 2026-11-26: .ent; .pdb moved here from chemistry (operator)
             _ => no_reader(path, pipeline_id, ext),
         },
         126 => match ext {
@@ -356,7 +356,7 @@ mod tests {
         use crate::types::modality::modality_ext;
         let exts = [
             "txt", "pdf", "csv", "cif", "gff", "graphml", "sbml", "rs", "html", "svg", "png", "mp3", "mp4", "tex", "mol", "pdb", "fasta", "gb", "edf", "obj", "glb", "gltf",
-            "stl", "ply", "step", "stp", "iges", "brep", "occ", "f3d", "fcstd", "sat", "x_t", "x_b", "sldprt", "sldasm", "urdf", "mjcf", "bvh", "c3d", "osim", "slx", "mdl", "simulink",
+            "stl", "ply", "step", "stp", "iges", "brep", "occ", "fcstd", "urdf", "mjcf", "bvh", "c3d", "osim", "slx", "mdl", "simulink",
             "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif", "ent", "brp", "hdr",   // 2026-11-26: ent, brp, hdr added
         ];
         for e in exts {
@@ -375,7 +375,7 @@ mod tests {
             assert!(r.is_ok(), ".{e} is accepted (modality {key}) but has no reader: {:?}", r.err());
         }
         // 2026-11-26: no host pipeline for these (.hdr is host-read now) — they still LINK; the route says graph tool or no extractor yet, with the reason
-        for no_host in ["zip", "xlsx", "iq", "imu", "xtf", "h5", "xdf", "fbx", "dae", "bam", "pts", "dbf"] {
+        for no_host in ["zip", "xlsx", "iq", "imu", "xtf", "h5", "xdf", "fbx", "dae", "bam", "pts", "dbf", "f3d", "sat", "x_t", "x_b", "sldprt", "sldasm"] {
             assert!(modality_ext::modality_for_extension(no_host).is_none(), ".{no_host} has no host pipeline");
             assert!(modality_ext::rejection_reason(no_host).contains("no extractor yet"));
         }
