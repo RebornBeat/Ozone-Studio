@@ -2444,18 +2444,12 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
             for op in operations {
                 match op {
                     BiologyOperation::RunPathwayEnrichment { gene_list, database } => {
-                        let pws: Vec<BiologicalPathway> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, BiologyNodeType::PathwayNode))
-                            .map(|n| BiologicalPathway { pathway_id: n.biological_id.clone().unwrap_or_default(), name: n.content.chars().take(50).collect(), database: format!("{:?}", database), gene_count: n.gene_count.unwrap_or(0), ..Default::default() })
-                            .collect();
-                        let scores = executor.compute_pathway_enrichment_llm(&gene_list, &pws).await;
-                        for (pw_id, score) in scores {
-                            if let Some(n) = graph.nodes.iter_mut().find(|n| n.biological_id.as_deref() == Some(&pw_id)) {
-                                n.hotness_score = (n.hotness_score + score as f32 * 0.3).min(1.0);
-                                n.version += 1;
-                                n.version_notes.push(VersionNote { version: n.version, note: format!("Enrichment score updated: {:.3}", score), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                            }
-                        }
+                        // 2026-11-26: the previous body asked the model for an "enrichment score" and added 0.3 x that score to the node's
+                        // HOTNESS — a self-reported score (forbidden) written into a value that means OBSERVED USE only. Real enrichment is a
+                        // hypergeometric / Fisher test of `gene_list` against each pathway's MEMBER gene set; pathway nodes here carry no member
+                        // genes (gene_count only). Needs pathway gene-set DATA (Reactome / KEGG / GO through quarantine). Reported, nothing written.
+                        let _ = (&gene_list, &database);
+                        not_done.push("RunPathwayEnrichment: not done — needs pathway member gene sets (Reactome / KEGG / GO data) for a hypergeometric test; the previous body wrote a model score into hotness (removed)".to_string());
                     }
                     BiologyOperation::ClusterCellTypes => { not_done.push("ClusterCellTypes: not done — the stored graph holds RESULTS, not the source data / model this needs; run an expression-matrix analysis with the data (the previous body only wrote a version note claiming the work)".to_string()); }
                     BiologyOperation::InferSignalingPaths => { not_done.push("InferSignalingPaths: not done — the stored graph holds RESULTS, not the source data / model this needs; run a pathway analysis with the source data (the previous body only wrote a version note claiming the work)".to_string()); }
@@ -2464,12 +2458,15 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                     BiologyOperation::CrossLinkToChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossLinkToChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                     BiologyOperation::ComputeBiodiversity => {
                         let species_nodes: Vec<&BiologyGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::SpeciesNode)).collect();
+                        // 2026-11-26: the previous body reported a "Shannon index" computed with EQUAL abundance for every species — that is just
+                        // ln(richness), not Shannon diversity. Species nodes carry no abundance counts, so only RICHNESS (the number of distinct
+                        // species nodes) is measured; Shannon / Simpson need per-species counts (reported, not invented).
                         if !species_nodes.is_empty() {
                             let richness = species_nodes.len() as u32;
-                            let shannon = -(1.0f64 / richness as f64 * (1.0f64 / richness as f64).ln() * richness as f64);
-                            graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Biodiversity computed: richness={} shannon={:.3}", richness, shannon), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
+                            graph.version_notes.push(VersionNote { version: graph.version + 1, note: format!("Species richness = {} (distinct species nodes). Shannon / Simpson not computed: no per-species abundance counts in the graph", richness), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
                             graph.version += 1;
                         }
+                        not_done.push("ComputeBiodiversity: Shannon / Simpson not computed — the graph has no per-species abundance counts (richness only was measured)".to_string());
                     }
                     BiologyOperation::ExportNetworkFile => { not_done.push("ExportNetworkFile: not implemented (its body was empty; it used to count as success)".to_string()); }
                 }

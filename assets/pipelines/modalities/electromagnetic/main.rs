@@ -2182,18 +2182,23 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                 match op {
                     EMOperation::ReClassifySignals => {
                         // Pull all DetectedSignalNode nodes, re-run LLM classification
-                        let signal_nodes: Vec<DetectedSignal> = graph.nodes.iter()
-                            .filter(|n| matches!(n.node_type, EMNodeType::DetectedSignalNode))
-                            .map(|n| DetectedSignal {
+                        // 2026-11-26: only signals with EVERY measurement present go to the classifier; missing values were filled with invented
+                        // numbers (0 Hz, -100 dBm, 0 dB SNR, t=0). Skipped signals are counted and reported, never classified on made-up inputs.
+                        let all_sig: Vec<&EMGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, EMNodeType::DetectedSignalNode)).collect();
+                        let signal_nodes: Vec<DetectedSignal> = all_sig.iter()
+                            .filter_map(|n| Some(DetectedSignal {
                                 signal_id: n.node_id,
-                                center_freq_hz: n.freq_hz.unwrap_or(0.0),
-                                bandwidth_hz: n.bandwidth_hz.unwrap_or(0.0),
-                                power_dbm: n.power_dbm.unwrap_or(-100.0),
-                                snr_db: n.snr_db.unwrap_or(0.0),
-                                timestamp_utc: n.timestamp_utc.unwrap_or(0.0),
+                                center_freq_hz: n.freq_hz?,
+                                bandwidth_hz: n.bandwidth_hz?,
+                                power_dbm: n.power_dbm?,
+                                snr_db: n.snr_db?,
+                                timestamp_utc: n.timestamp_utc?,
                                 ..Default::default()
-                            })
+                            }))
                             .collect();
+                        if signal_nodes.len() < all_sig.len() {
+                            not_done.push(format!("ReClassifySignals: {} of {} signals skipped — a measurement (frequency, bandwidth, power, SNR or time) is missing; no value is invented", all_sig.len() - signal_nodes.len(), all_sig.len()));
+                        }
 
                         let classifications = executor.classify_signals_llm(&signal_nodes).await;
                         for (sig_id, modulation, protocol) in classifications {
@@ -2213,6 +2218,9 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                     }
 
                     EMOperation::ReLocalizeEmitters => {
+                        // 2026-11-26: despite its name this does NOT localize (no TDOA / AoA solver exists here): it re-runs the model's emitter
+                        // CLASSIFICATION only. Reported so the caller does not read it as a localization.
+                        not_done.push("ReLocalizeEmitters: localization is not performed (no TDOA / AoA solver); only the emitter class was re-assigned by the model".to_string());
                         // Pull emitter nodes and re-run LLM emitter classification
                         let emitter_nodes: Vec<SignalEmitter> = graph.nodes.iter()
                             .filter(|n| matches!(n.node_type, EMNodeType::SignalEmitterNode))
