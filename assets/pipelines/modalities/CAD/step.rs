@@ -62,7 +62,9 @@ fn nums(v: &Val) -> Vec<f64> { if let Val::List(l) = v { l.iter().filter_map(|x|
 fn names(e: &Ent) -> Vec<String> { if e.name == "COMPLEX" { e.parts.iter().map(|p| p.0.clone()).collect() } else { vec![e.name.clone()] } }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct StepFace { pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64> }
+pub struct StepFace { pub id: u64, pub body: u64, pub surface: String, pub normal: Option<[f64; 3]>, pub edges: Vec<u64>, pub outer_edges: Vec<u64>, pub adjacent: Vec<u64>, /// C4 (2026-11-25): each bound's vertex ids in loop order (orientation applied) + whether it is the outer bound + whether every edge of it is a LINE
+    pub loops: Vec<(bool, Vec<u64>, bool)>, /// exact area for a PLANE face bounded only by LINE edges (Newell, outer − holes); None otherwise
+    pub area_mm2: Option<f64> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct StepEdge { pub id: u64, pub v1: u64, pub v2: u64, pub curve: String, pub length: Option<f64>, pub faces: Vec<u64> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -117,9 +119,15 @@ pub fn brep(text: &str) -> Brep {
         for bound in e.args.get(1).map(refs).unwrap_or_default() {
             let Some(bd) = get(bound) else { continue }; let outer = bd.name == "FACE_OUTER_BOUND";
             let Some(lp) = bd.args.get(1).and_then(r).and_then(get) else { continue };
+            let mut lverts: Vec<u64> = Vec::new(); let mut all_lines = true;
             for oe in lp.args.get(1).map(refs).unwrap_or_default() {
                 let Some(o) = get(oe) else { continue }; let Some(ec_id) = o.args.get(3).and_then(r) else { continue }; let Some(ec) = get(ec_id) else { continue };
                 f.edges.push(ec_id); if outer { f.outer_edges.push(ec_id); }
+                // loop order: an ORIENTED_EDGE with orientation .T. runs v1 → v2 of its EDGE_CURVE, .F. runs v2 → v1
+                let fwd = !matches!(o.args.get(4), Some(Val::Enum(e)) if e == "F");
+                let (v1, v2) = (ec.args.get(1).and_then(r).unwrap_or(0), ec.args.get(2).and_then(r).unwrap_or(0));
+                lverts.push(if fwd { v1 } else { v2 }); let _ = v2;
+                let cname = ec.args.get(3).and_then(r).and_then(get).map(|c| c.name.clone()).unwrap_or_default(); if cname != "LINE" { all_lines = false; }
                 edge_faces.entry(ec_id).or_default().push(*fid);
                 edges.entry(ec_id).or_insert_with(|| {
                     let vp = |v: Option<&Val>| v.and_then(r).and_then(get).and_then(|vx| vx.args.get(1).and_then(r)).and_then(point);
@@ -129,6 +137,7 @@ pub fn brep(text: &str) -> Brep {
                     StepEdge { id: ec_id, v1, v2, curve: cn, length, faces: vec![] }
                 });
             }
+            f.loops.push((outer, lverts, all_lines));
         }
         b.faces.push(f);
     }
@@ -138,6 +147,14 @@ pub fn brep(text: &str) -> Brep {
     for f in b.faces.iter_mut() { let mut v = adj.remove(&f.id).unwrap_or_default(); v.sort(); v.dedup(); f.adjacent = v; f.edges.sort(); f.edges.dedup(); }
     for ed in edges.values() { for vid in [ed.v1, ed.v2] { if let Some(p) = get(vid).and_then(|vx| vx.args.get(1).and_then(r)).and_then(point) { b.vertices.insert(vid, p); } } }
     b.edges = edges.into_values().collect();
+    // C4 (EDITED 2026-11-25): EXACT area of PLANE faces bounded only by LINE edges — Newell's polygon area of each loop (vertex positions in mm), outer minus holes
+    let newell = |ids: &[u64]| -> Option<f64> { let p: Vec<[f64; 3]> = ids.iter().map(|v| b.vertices.get(v).copied()).collect::<Option<Vec<_>>>()?; if p.len() < 3 { return None; } let mut n = [0f64; 3]; for i in 0..p.len() { let (a, c) = (p[i], p[(i + 1) % p.len()]); n[0] += (a[1] - c[1]) * (a[2] + c[2]); n[1] += (a[2] - c[2]) * (a[0] + c[0]); n[2] += (a[0] - c[0]) * (a[1] + c[1]); } Some(0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()) };
+    for f in b.faces.iter_mut() {
+        if f.surface != "PLANE" || f.loops.is_empty() || !f.loops.iter().all(|l| l.2) { continue; }
+        let mut a = 0.0; let mut ok = true;
+        for (outer, ids, _) in &f.loops { match newell(ids) { Some(x) => a += if *outer { x } else { -x }, None => ok = false } }
+        if ok { f.area_mm2 = Some(a.abs()); }
+    }
     b.notes.push("Tier 1 (read + topology): face areas, surface centroids, solid volume and non-line edge lengths are NOT measured here (Tier 2 tessellation) — left absent".into());
     b
 }

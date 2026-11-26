@@ -2340,7 +2340,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let faces: Vec<FaceInfo> = b.faces.iter().map(|f| {
         let pts: Vec<[f64; 3]> = f.edges.iter().filter_map(|eid| b.edges.iter().find(|e| e.id == *eid)).flat_map(|e| [e.v1, e.v2]).filter_map(|v| b.vertices.get(&v).copied()).collect();
         let c = if pts.is_empty() { [f64::NAN; 3] } else { let n = pts.len() as f64; [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n, pts.iter().map(|p| p[2]).sum::<f64>() / n] };
-        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f64::NAN, normal: f.normal, center_mm: c, adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
+        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f.area_mm2.unwrap_or(f64::NAN), normal: f.normal, center_mm: c, adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
     }).collect();
     let edges: Vec<CADEdgeInfo> = b.edges.iter().map(|e| CADEdgeInfo { edge_id: e.id, body_id: e.faces.first().and_then(|f| face_body.get(f)).copied().unwrap_or(0), curve_type: ct(&e.curve), length_mm: e.length.unwrap_or(f64::NAN), start_vertex_id: e.v1, end_vertex_id: e.v2, adjacent_face_ids: e.faces.clone(), ..Default::default() }).collect();
     let vertices: Vec<VertexInfo> = b.vertices.iter().map(|(id, p)| VertexInfo { vertex_id: *id, position_mm: *p, adjacent_edge_ids: vedges.get(id).cloned().unwrap_or_default() }).collect();
@@ -2350,7 +2350,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         let pts: Vec<[f64; 3]> = vs.iter().filter_map(|v| b.vertices.get(v).copied()).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in &pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
         let bb = if pts.is_empty() { CADBoundingBox::default() } else { let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]; CADBoundingBox { min_mm: lo, max_mm: hi, center_mm: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } };
-        SolidBodyInfo { body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: f64::NAN, is_closed: bd.closed, bounding_box: bb }
+        SolidBodyInfo { body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
     }).collect();
     let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
     // F9 (EDITED 2026-11-25): TOPOLOGY CHECKS (never a repair) — in a CLOSED solid every edge is shared by exactly two faces: edges with 1 face = open (gap), > 2 = non-manifold
@@ -2358,6 +2358,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let bad: Vec<String> = b.edges.iter().filter(|e| e.faces.iter().any(|f| closed_bodies.contains(face_body.get(f).unwrap_or(&0))) && e.faces.len() != 2).map(|e| format!("edge #{} in {} face(s)", e.id, e.faces.len())).collect();
     let mut notes = b.notes.clone();
     notes.push(format!("engine: native STEP Part-21 reader; {} entities; length unit {} (×{} → mm)", b.entity_count, b.unit, b.unit_to_mm));
+    notes.push(format!("C4: exact areas for {} of {} faces (PLANE faces bounded only by LINE edges, Newell); curved faces and solid volumes need tessellation (absent)", b.faces.iter().filter(|f| f.area_mm2.is_some()).count(), b.faces.len()));
     notes.push("face center_mm = mean of boundary vertices (not the surface centroid); body bounding box = vertex bounding box (curved faces may bulge beyond it)".into());
     notes.push(if bad.is_empty() { "topology check: every edge of the closed solids is shared by exactly two faces".to_string() } else { format!("topology check: {} edges of closed solids are open or non-manifold (evidence, not repaired): {}", bad.len(), bad.join("; ")) });
     if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
