@@ -131,3 +131,18 @@ These items are done as edits; the full detail is in FULL_STATE_CAPTURE §11.
 
 **DATA, RUNS and DECISIONS:** unchanged from capture §6–§8. Additions:
 - **DATA:** RTTM truth sets for the F5 gate (once CAP-diar exists); gazetteer, material and emitter registries (I10).
+
+### 14.2 Later on 2026-11-26
+- **Salvage and wiring:** see `docs/SALVAGE_LEDGER_2026-11-26.md`.
+- **Workspace links:** `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md`.
+- **Extension consistency:** every extension table was updated (shared table, ModalityType lists, file_reader, file_link dispatch, cad-mcp, UI registry).
+- **Deferred study:** `docs/SENSE_OF_DIRECTION_AND_BEING_DESIGN_2026-11-26.md` (after the higher-priority items).
+- **Open EDITS (priority order):**
+  - the matrix REFUSES list: EDF, PCD/LAS, Simulink, FLIR, MJCF/BVH/C3D/OSIM, KMZ/SHP/OSM, hyperspectral `.hdr`;
+  - the sidecar design;
+  - the workspace → graph-mcp fallback;
+  - CAP-diar, CAP-track;
+  - H-conf-fleet;
+  - C5b / C8;
+  - the Python and JS parsers;
+  - the voice levers.
