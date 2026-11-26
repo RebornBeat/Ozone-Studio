@@ -2687,9 +2687,10 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         }
 
         ThreeDModalityAction::StepSimulation { graph_id, delta_time_secs } => {
-            let graph = executor.load_graph(graph_id)?;
-            // Single physics step — updates rigid body transforms in graph
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+            // 2026-11-26 (fake-success audit): returned success without stepping anything. There is no native physics engine: the graph stores
+            // rigid-body METADATA (physics_type, mass, transform), not a simulation state (velocities, contacts, constraints). Honest failure.
+            let _ = delta_time_secs;
+            Ok(ThreeDModalityOutput { success: false, graph_id: Some(graph_id), error: Some("StepSimulation is not built: no native physics engine, and the graph holds rigid-body metadata, not a simulation state (velocities, contacts, constraints)".into()), ..Default::default() })
         }
 
         ThreeDModalityAction::ExportScene { graph_id, format, options } => {
@@ -2712,23 +2713,69 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                 ThreeDExportFormat::PointCloud { format: PointCloudFormat::PCD } => "pcd",
                 ThreeDExportFormat::PointCloud { .. } => "ply",
             };
-            let export_path = format!("/tmp/3d_export_{}.{}", graph_id, ext);
+            // 2026-11-26 (fake-success audit): this returned an invented /tmp path and wrote NOTHING. Now REAL writers where the graph holds
+            // what the format needs, written under `<zsei>/exports/`:
+            //   OBJ / STL (ASCII) / PLY (ASCII) from every node's `geom` {positions [[x,y,z]...], faces [[i,j,k,...]...]} (polygons fanned to
+            //   triangles for STL); BlenderManifest (JSON): every node's id, type, content, transform, location, dimensions, bbox, material.
+            // Refused by name (stated): glTF / GLB / FBX / USD* / Alembic / URDF / MJCF / npz / point-cloud have no native writer yet.
+            let _ = &options;
+            let graph = executor.load_graph(graph_id)?;
+            let meshes: Vec<(String, Vec<[f64; 3]>, Vec<Vec<usize>>)> = graph.nodes.iter().filter_map(|n| {
+                let g = n.geom.as_ref()?;
+                let pos: Vec<[f64; 3]> = g.get("positions")?.as_array()?.iter().filter_map(|p| { let a = p.as_array()?; Some([a.get(0)?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }).collect();
+                let faces: Vec<Vec<usize>> = g.get("faces")?.as_array()?.iter().filter_map(|f| f.as_array().map(|ix| ix.iter().filter_map(|x| x.as_u64().map(|v| v as usize)).collect())).collect();
+                if pos.is_empty() { None } else { Some((format!("node_{}", n.node_id), pos, faces)) }
+            }).collect();
+            let no_mesh = meshes.is_empty();
+            let body: Result<String, String> = match &format {
+                ThreeDExportFormat::BlenderManifest => serde_json::to_string_pretty(&serde_json::json!({"graph_id": graph_id, "nodes": graph.nodes.iter().map(|n| serde_json::json!({
+                    "node_id": n.node_id, "type": format!("{:?}", n.node_type), "content": n.content, "transform": n.transform, "location": n.location,
+                    "dimensions": n.dimensions, "bounding_box": n.bounding_box, "material": n.material_name})).collect::<Vec<_>>()})).map_err(|e| e.to_string()),
+                ThreeDExportFormat::OBJ { .. } | ThreeDExportFormat::STL { .. } | ThreeDExportFormat::PLY { .. } if no_mesh =>
+                    Err(format!("graph {graph_id} holds no mesh geometry (no node carries geom positions/faces): read the source mesh with ReadMesh, or export the BlenderManifest")),
+                ThreeDExportFormat::OBJ { .. } => { let mut t = String::new(); let mut base = 1usize;
+                    for (name, pos, faces) in &meshes { t.push_str(&format!("o {name}\n")); for p in pos { t.push_str(&format!("v {} {} {}\n", p[0], p[1], p[2])); }
+                        for f in faces { t.push('f'); for i in f { t.push_str(&format!(" {}", i + base)); } t.push('\n'); } base += pos.len(); } Ok(t) }
+                ThreeDExportFormat::STL { .. } => { let mut t = String::from("solid ozone\n");
+                    for (_, pos, faces) in &meshes { for f in faces { for k in 1..f.len().saturating_sub(1) {
+                        if let (Some(a), Some(b), Some(c)) = (pos.get(f[0]), pos.get(f[k]), pos.get(f[k + 1])) {
+                            let (u, v) = ([b[0]-a[0], b[1]-a[1], b[2]-a[2]], [c[0]-a[0], c[1]-a[1], c[2]-a[2]]);
+                            let nrm = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]]; let l = (nrm[0]*nrm[0]+nrm[1]*nrm[1]+nrm[2]*nrm[2]).sqrt();
+                            let nn = if l > 0.0 { [nrm[0]/l, nrm[1]/l, nrm[2]/l] } else { [0.0, 0.0, 0.0] };
+                            t.push_str(&format!(" facet normal {} {} {}\n  outer loop\n   vertex {} {} {}\n   vertex {} {} {}\n   vertex {} {} {}\n  endloop\n endfacet\n", nn[0], nn[1], nn[2], a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]));
+                        } } } }
+                    t.push_str("endsolid ozone\n"); Ok(t) }
+                ThreeDExportFormat::PLY { .. } => { let nv: usize = meshes.iter().map(|m| m.1.len()).sum(); let nf: usize = meshes.iter().map(|m| m.2.len()).sum();
+                    let mut t = format!("ply\nformat ascii 1.0\nelement vertex {nv}\nproperty float x\nproperty float y\nproperty float z\nelement face {nf}\nproperty list uchar int vertex_indices\nend_header\n");
+                    for (_, pos, _) in &meshes { for p in pos { t.push_str(&format!("{} {} {}\n", p[0], p[1], p[2])); } }
+                    let mut base = 0usize; for (_, pos, faces) in &meshes { for f in faces { t.push_str(&f.len().to_string()); for i in f { t.push_str(&format!(" {}", i + base)); } t.push('\n'); } base += pos.len(); }
+                    Ok(t) }
+                other => Err(format!("{other:?} has no native writer yet: OBJ, STL (ASCII), PLY (ASCII) and BlenderManifest are written")),
+            };
+            let body = match body { Ok(b) => b, Err(e) => return Ok(ThreeDModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }) };
+            let dir = format!("{}/exports", executor.zsei_path);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+            let export_path = format!("{dir}/3d_{graph_id}.{ext}");
+            std::fs::write(&export_path, body).map_err(|e| format!("{export_path}: {e}"))?;
             Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(export_path), ..Default::default() })
         }
 
+        // 2026-11-26 (fake-success audit): the three arms below returned success without touching any geometry. They need a native MESH
+        // KERNEL (modifier evaluation; robust boolean CSG; decimation with an error metric), which does not exist here: honest failures
+        // naming what is missing (capability work recorded in docs/ALL_REMAINING_WORK_2026-11-26.md).
         ThreeDModalityAction::ApplyModifier { graph_id, object_node_id, modifier } => {
-            let graph = executor.load_graph(graph_id)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+            let _ = object_node_id;
+            Ok(ThreeDModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("ApplyModifier ({modifier:?}) is not built: modifier evaluation needs a native mesh kernel; nothing was changed")), ..Default::default() })
         }
 
         ThreeDModalityAction::BooleanOperation { graph_id, target_node_id, tool_node_id, operation } => {
-            let graph = executor.load_graph(graph_id)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+            let _ = (target_node_id, tool_node_id);
+            Ok(ThreeDModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("BooleanOperation ({operation:?}) is not built: robust mesh CSG needs a native kernel; nothing was changed")), ..Default::default() })
         }
 
         ThreeDModalityAction::ComputeLOD { graph_id, object_node_id, lod_levels } => {
-            let graph = executor.load_graph(graph_id)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), ..Default::default() })
+            let _ = (object_node_id, &lod_levels);
+            Ok(ThreeDModalityOutput { success: false, graph_id: Some(graph_id), error: Some("ComputeLOD is not built: mesh decimation with an error metric needs a native kernel; nothing was changed".into()), ..Default::default() })
         }
 
         ThreeDModalityAction::LinkToModality { graph_id, target_modality, target_graph_id, link_type } => {
