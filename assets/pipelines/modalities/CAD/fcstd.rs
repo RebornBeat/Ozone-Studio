@@ -1,0 +1,64 @@
+//! C2 — NATIVE FreeCAD .FCStd READER (written 2026-11-25; EDITED, not compiled, not tested). An .FCStd file is a zip archive; its `Document.xml` holds the document's
+//! objects (type + name), every object's properties (scalars, links, link lists, link-subs) and, for sketches, the geometry + constraint lists. This module reads the zip
+//! (`zip` crate), scans the XML with a small native element scanner (no XML dependency; entities &lt; &gt; &amp; &quot; &apos; decoded), and returns objects,
+//! properties and the DEPENDENCY edges (every link property → the linked object) — the graph FreeCAD's `OutList` gives, without FreeCAD. Shape geometry lives in the
+//! zip's OpenCASCADE `.brp` text files: NOT read here yet (C2b, stated) — Tier-1 topology for FCStd therefore comes from the dependency tree, not the B-rep.
+use std::collections::BTreeMap;
+use std::io::Read;
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct FObj { pub name: String, pub type_: String, pub label: Option<String>, pub scalars: BTreeMap<String, String>, pub links: Vec<(String, String)>, pub sketch_geometry: usize, pub sketch_constraints: Vec<(String, String)> }
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct FDoc { pub objects: Vec<FObj>, pub brp_files: Vec<String>, pub notes: Vec<String> }
+
+fn unescape(s: &str) -> String { s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&") }
+/// (tag name, attributes, is_closing, is_self_closing) for every tag in document order
+fn tags(xml: &str) -> Vec<(String, BTreeMap<String, String>, bool, bool)> {
+    let b = xml.as_bytes(); let mut out = Vec::new(); let mut i = 0;
+    while let Some(p) = xml[i..].find('<') { let st = i + p; if xml[st..].starts_with("<?") || xml[st..].starts_with("<!") { i = st + xml[st..].find('>').map(|x| x + 1).unwrap_or(xml.len() - st); continue; }
+        let Some(e) = xml[st..].find('>') else { break }; let inner = &xml[st + 1..st + e]; i = st + e + 1;
+        let closing = inner.starts_with('/'); let selfc = inner.ends_with('/'); let body = inner.trim_start_matches('/').trim_end_matches('/');
+        let name_end = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len()); let name = body[..name_end].to_string(); let mut attrs = BTreeMap::new();
+        let rest = &body[name_end..]; let rb = rest.as_bytes(); let mut k = 0;
+        while k < rb.len() { while k < rb.len() && (rb[k] as char).is_whitespace() { k += 1; } let ks = k; while k < rb.len() && rb[k] != b'=' && !(rb[k] as char).is_whitespace() { k += 1; } let key = rest[ks..k].to_string(); while k < rb.len() && rb[k] != b'"' && rb[k] != b'\'' { k += 1; } if k >= rb.len() { break; } let q = rb[k]; k += 1; let vs = k; while k < rb.len() && rb[k] != q { k += 1; } if !key.is_empty() { attrs.insert(key, unescape(&rest[vs..k.min(rest.len())])); } k += 1; }
+        let _ = b; out.push((name, attrs, closing, selfc));
+    }
+    out
+}
+
+pub fn read(path: &str) -> Result<FDoc, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("{path}: not a zip (.FCStd): {e}"))?;
+    let mut doc = FDoc::default();
+    for k in 0..z.len() { if let Ok(e) = z.by_index(k) { let n = e.name().to_string(); if n.to_lowercase().ends_with(".brp") || n.to_lowercase().ends_with(".brep") { doc.brp_files.push(n); } } }
+    let mut xml = String::new(); z.by_name("Document.xml").map_err(|e| format!("{path}: no Document.xml: {e}"))?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+    let ts = tags(&xml);
+    let mut by_name: BTreeMap<String, FObj> = BTreeMap::new(); let mut order: Vec<String> = Vec::new();
+    let mut in_data = false; let mut cur_obj: Option<String> = None; let mut cur_prop: Option<(String, String)> = None;
+    for (name, a, closing, selfc) in &ts {
+        match (name.as_str(), closing) {
+            ("Objects", false) => in_data = false,
+            ("ObjectData", false) => in_data = true,
+            ("Object", false) if !in_data => { if let (Some(t), Some(n)) = (a.get("type"), a.get("name")) { order.push(n.clone()); by_name.insert(n.clone(), FObj { name: n.clone(), type_: t.clone(), ..Default::default() }); } }
+            ("Object", false) if in_data => { cur_obj = a.get("name").cloned(); if *selfc { cur_obj = None; } }
+            ("Object", true) if in_data => cur_obj = None,
+            ("Property", false) => { cur_prop = a.get("name").cloned().zip(a.get("type").cloned()); if *selfc { cur_prop = None; } }
+            ("Property", true) => cur_prop = None,
+            (_, false) => if let (Some(o), Some((pn, pt))) = (&cur_obj, &cur_prop) { if let Some(obj) = by_name.get_mut(o) {
+                match name.as_str() {
+                    "Float" | "Integer" | "Bool" | "String" | "Uuid" | "Enum" => if let Some(v) = a.get("value") { obj.scalars.insert(pn.clone(), v.clone()); if pn == "Label" { obj.label = Some(v.clone()); } },
+                    "Link" | "LinkSub" => if let Some(v) = a.get("value").or_else(|| a.get("obj")) { if !v.is_empty() { obj.links.push((pn.clone(), v.clone())); } },
+                    "LinkList" | "LinkSubList" => {}
+                    "Geom" | "GeoExtension" => if pt.contains("GeometryList") && name == "Geom" { obj.sketch_geometry += 1; },
+                    "Constrain" => obj.sketch_constraints.push((a.get("Type").cloned().unwrap_or_default(), a.get("Name").cloned().unwrap_or_default())),
+                    _ => {}
+                }
+            } },
+            _ => {}
+        }
+    }
+    // LinkList items are <Link obj="X"/> children of a LinkList element — handled above as "Link" with attribute `obj`
+    doc.objects = order.into_iter().filter_map(|n| by_name.remove(&n)).collect();
+    if !doc.brp_files.is_empty() { doc.notes.push(format!("{} OpenCASCADE .brp shape files present — not read natively yet (C2b); topology here = the dependency tree", doc.brp_files.len())); }
+    Ok(doc)
+}

@@ -31,6 +31,7 @@ mod capture;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
+mod fcstd;  // C2 (EDITED 2026-11-25): native FreeCAD .FCStd reader (zip + Document.xml)
 use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
@@ -1871,6 +1872,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             // description-only analysis — a fake success. An analysis that did not run FAILS.
             // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
+            if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(executor, file_path)); }
             #[allow(unreachable_code, unused_variables)]
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
@@ -2355,5 +2357,28 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
     if !b.parse_errors.is_empty() { notes.push(format!("{} instances could not be parsed (kept out of the topology, listed): {}", b.parse_errors.len(), b.parse_errors.join(" | "))); }
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
+    CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+}
+
+/// C2 (EDITED 2026-11-25, uncompiled/untested): CAD analysis from the native .FCStd reader — every document object as a FEATURE (FreeCAD type mapped where the CAD
+/// vocabulary has it, else Unknown with the FreeCAD type kept in the name), numeric properties as parameters, every link as a parent dependency, sketches' geometry /
+/// constraint counts and constraint types, `sketch_id` from a feature's `Profile` link. Ids are the object's position in the document (stable for one file).
+fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
+    let d = match fcstd::read(file_path) { Ok(d) => d, Err(e) => return CADModalityOutput { success: false, error: Some(e), ..Default::default() } };
+    let idx: HashMap<String, u64> = d.objects.iter().enumerate().map(|(i, o)| (o.name.clone(), i as u64 + 1)).collect();
+    let ft = |t: &str| match t { "PartDesign::Pad" => FeatureType::Extrude, "PartDesign::Pocket" => FeatureType::ExtrudeCut, "PartDesign::Revolution" => FeatureType::Revolve, "PartDesign::Groove" => FeatureType::RevolveCut, "PartDesign::AdditivePipe" => FeatureType::Sweep, "PartDesign::SubtractivePipe" => FeatureType::SweepCut, "PartDesign::AdditiveLoft" => FeatureType::Loft, "PartDesign::SubtractiveLoft" => FeatureType::LoftCut, "PartDesign::Fillet" => FeatureType::Fillet { constant: true }, "PartDesign::Chamfer" => FeatureType::Chamfer, "PartDesign::Thickness" => FeatureType::Shell, "PartDesign::Draft" => FeatureType::Draft, "PartDesign::Mirrored" => FeatureType::Mirror, "PartDesign::LinearPattern" => FeatureType::LinearPattern, "PartDesign::PolarPattern" => FeatureType::CircularPattern, "PartDesign::Scaled" => FeatureType::Scale, _ => FeatureType::Unknown };
+    let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
+    for o in &d.objects { let me = idx[&o.name]; for (_, l) in &o.links { if let Some(&p) = idx.get(l) { children.entry(p).or_default().push(me); } } }
+    let features: Vec<FeatureInfo> = d.objects.iter().map(|o| { let me = idx[&o.name];
+        let parameters: HashMap<String, f64> = o.scalars.iter().filter_map(|(k, v)| v.parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
+        let parents: Vec<u64> = o.links.iter().filter_map(|(_, l)| idx.get(l).copied()).collect();
+        let sketch = o.links.iter().find(|(p, _)| p == "Profile").and_then(|(_, l)| idx.get(l).copied());
+        FeatureInfo { feature_id: me, name: format!("{} [{}]", o.label.clone().unwrap_or_else(|| o.name.clone()), o.type_), feature_type: ft(&o.type_), part_id: 0, is_suppressed: o.scalars.get("Suppressed").map_or(false, |v| v == "true"), is_parametric: o.type_.starts_with("PartDesign::") || o.type_.starts_with("Sketcher::"), parent_feature_ids: parents, child_feature_ids: children.get(&me).cloned().unwrap_or_default(), sketch_id: sketch, parameters, ..Default::default() } }).collect();
+    let mut notes = d.notes.clone();
+    notes.push(format!("engine: native .FCStd reader (zip + Document.xml); {} objects; dependency edges from every link property", d.objects.len()));
+    for o in d.objects.iter().filter(|o| o.type_.starts_with("Sketcher::")) { let mut ct: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new(); for (t, _) in &o.sketch_constraints { *ct.entry(t.as_str()).or_insert(0) += 1; } notes.push(format!("sketch {}: {} geometry elements, {} constraints {:?}", o.name, o.sketch_geometry, o.sketch_constraints.len(), ct)); }
+    let unknown: Vec<String> = d.objects.iter().filter(|o| matches!(ft(&o.type_), FeatureType::Unknown)).map(|o| o.type_.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
