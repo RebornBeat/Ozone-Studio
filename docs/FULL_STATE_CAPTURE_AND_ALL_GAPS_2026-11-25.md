@@ -233,3 +233,38 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
   - The 0.7 × chance factor in Cinema `closer_than_chance` is a fixed constant presented as a yes/no. It should become a paired comparison (cut-to-onset distances against the chance distribution, with an interval). **EDIT: H-cinema2.**
   - IMU "axis of largest std" picks one axis even when two are nearly equal. Report all three stds (already in the content) and the ratio, and let review judge ties. **EDIT: H-imu.**
 - **Real data only:** every gate and test in §5 / §6 names real fixtures or corpora; no mocks.
+
+---
+
+## 11. Progress after the capture (2026-11-26; all EDITED, uncompiled, untested)
+- **E1 (done as an edit): the evidence-review call site.** `tools/voicebox-presentation/review_evidence_flags.py` scans every recorded graph, with no cap, and turns each flag of §4 into a review item with its evidence:
+  - Six new JUDGE_SITES in `src/grpc/mod.rs`: `diarization_review`, `channel_suspect`, `track_association`, `annotation_transfer`, `reaction_balance`, `isomer_review`. Unsure means NO.
+  - Answers go to `<out>.reviews.json` and a Run record. A vote that reached no model is an ERROR row, never a silent NO.
+  - YES answers only are applied, as a new graph (modality `evidence_review`, extractor `tools/graph-mcp/extractors/evidence_review.py`: EvidenceReview › ReviewedFinding › SourceRef). The source graphs are never rewritten; each source container is linked to the review graph (Mentions / ReferencedBy).
+  - `--dry` scans and writes the items without voting.
+  - Video F3 `candidate_cuts_near_audio_onsets_s` is deliberately left to its own reader, the F3 gate (labelled cuts). A text vote on a bare timestamp has no evidence to judge.
+- **E2 (done as an edit):** undecided isomorphism (`isomer_undecided`, `undecided_components`) is sent as ONE capability gap ("molecular-graph canonicaliser beyond the isomorphism search budget", with every occurrence in the detail).
+  - Route: the new graph-mcp tool `capability_gap`, then POST /capability/gap (the internal token stays in graph-mcp). The route now takes `source`; the default is still reverse-engineering, so re-mcp is unchanged.
+  - `unresolved_components` is a DATA gap. It is listed in the report, not judged and not a capability gap.
+- **E3** stays with the UI (last).
+- **H-conf (done):** the legacy `confidence` field is removed from DNAGraphNode, ChemistryGraphNode, ReactionAnalysis and PropertyPrediction, with all their constructions, and from the two RelatedTo relationship JSONs. A DNA variant's QUAL stays as the measured `qual` property.
+  - Still present (API and query structs, not graph values): `SemanticAnnotation.confidence` (DNA and chemistry, always constructed empty); `min_confidence` query options; the canned, unreachable DNA annotation and structure stubs (they return errors before use).
+  - Remaining EDIT **H-conf2:** remove those too, together with the query filter.
+- **H-cinema2 (done):** `closer_than_chance` is now decided by a distribution-free 95 % interval of the median cut-to-onset distance (order statistics, exact binomial ½ tails) against the chance median.
+  - true = the upper bound is below chance; false = the lower bound is above chance; null = not decided. With fewer than 6 transitions it is null, and the output says why.
+  - New outputs: `median_distance_ci95_s` and `closer_than_chance_basis`.
+- **H-imu (done):** every axis whose std equals the largest gets its own AccelerationEventNode, with no index tie-break. Each node's content states the ratio of the second-largest std to the largest, so near-ties are visible.
+- **H-dep (done):**
+  - hyperspectral now USES the native .mat reader: the new action `ReadMatCube {path, variable?, ground_truth_path?, ground_truth_variable?}` gives per-band statistics over every pixel, plus per-class pixel counts and mean spectra from a label map. Label 0 is reported like any class.
+  - The unused `reqwest` is removed from zero_shot_simulation's Cargo.toml.
+  - The generator's dry comparison (scan_deps) now matches both Cargo.toml files exactly.
+- **H-empty (done):** the empty `sonar/real.rs` and `electromagnetic/real.rs` were deleted. They were unreferenced placeholders from a dead fork (commit 4af0752); git history keeps them. `craft-mcp/studies/__init__.py` is a real package marker and now has a one-line docstring, so the zero-byte scan no longer flags it.
+- **B1 additions** (tests to write in the build pass):
+  - `review_evidence_flags.py --dry` on a recorded graph that carries each flag.
+  - `ReadMatCube` on a real benchmark scene (via quarantine).
+  - The Cinema interval at n = 5 (null) and n = 6 (the order statistics are d[0] and d[5]).
+- **B3 risk additions:**
+  - hyperspectral `pick` with nested lifetimes and `gt.dims() != [rows, cols]` (slice against array);
+  - the IMU `sorted` copy of `[f32; 3]`;
+  - the video `lo_k` closure captures.
+- **Still open from §4/§5:** E3 (UI); everything else in §5.2–§5.8 is unchanged.

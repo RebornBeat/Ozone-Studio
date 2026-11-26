@@ -623,7 +623,7 @@ pub struct ReactionAnalysis {
     /// Reaction center atoms
     pub reaction_centers: Vec<usize>,
     /// Confidence score (1.0 only for the computed balance; 0.0 when nothing could be computed)
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     /// True when the element balance could actually be computed.
     #[serde(default)]
     pub balance_determined: bool,
@@ -776,7 +776,7 @@ pub struct PropertyPrediction {
     pub property: PropertyType,
     pub value: f64,
     pub unit: String,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     pub method: String,
 }
 
@@ -826,7 +826,7 @@ pub struct ChemistryGraphNode {
     pub label: String,
     pub content: String,
     pub smiles: Option<String>,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): legacy `confidence: f32` removed — values are measured/computed or absent (no self-reported scores)
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -1576,7 +1576,6 @@ async fn analyze_reaction(
         thermodynamics: None,
         kinetics: None,
         reaction_centers: vec![],
-        confidence: if balance_determined { 1.0 } else { 0.0 },
         balance_determined,
         notes,
     })
@@ -1596,7 +1595,6 @@ async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]
         property: p.clone(),
         value,
         unit: unit.to_string(),
-        confidence: 1.0,
         method: "computed from the parsed structure (no model)".to_string(),
     };
     for p in properties {
@@ -1726,7 +1724,6 @@ async fn create_graph(
                 format!("{} (mass unresolved)", molecule.formula)
             },
             smiles: if molecule.smiles.is_empty() { None } else { Some(molecule.smiles.clone()) },
-            confidence: 1.0,
             properties: {
                 let mut props = HashMap::new();
                 if molecule.mass_resolved {
@@ -1786,7 +1783,6 @@ async fn create_graph(
                 label: format!("{}{}", atom.element, atom.atom_id),
                 content: format!("{} ({})", atom.element, format!("{:?}", atom.hybridization)),
                 smiles: None,
-                confidence: 1.0,
                 properties: {
                     let mut props = HashMap::new();
                     props.insert("element".to_string(), Value::from(atom.element.clone()));
@@ -1850,7 +1846,6 @@ async fn create_graph(
                 label: fg.name.clone(),
                 content: format!("{} ({})", fg.name, fg.group_class),
                 smiles: Some(fg.smarts.clone()),
-                confidence: 1.0,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -1877,7 +1872,6 @@ async fn create_graph(
             label: reaction.reaction_name.clone().unwrap_or_else(|| format!("{:?}", reaction.reaction_type)),
             content: reaction.reaction_smiles.clone(),
             smiles: Some(reaction.reaction_smiles.clone()),
-            confidence: reaction.confidence,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -1890,7 +1884,7 @@ async fn create_graph(
         let (mut matched, mut unmatched): (Vec<u64>, Vec<String>) = (Vec::new(), Vec::new());
         for r in &pw.reactions { match nodes.iter().find(|n| n.node_type == ChemistryNodeType::Reaction && (n.label == *r || n.content == *r)) { Some(n) => matched.push(n.node_id), None => unmatched.push(r.clone()) } }
         let mut props = HashMap::new(); props.insert("unmatched_reactions".to_string(), Value::from(unmatched)); props.insert("total_steps".to_string(), Value::from(pw.total_steps as u64));
-        nodes.push(ChemistryGraphNode { node_id: pid, node_type: ChemistryNodeType::Pathway, label: pw.name.clone(), content: format!("{:?} pathway, {} reactions", pw.pathway_type, pw.reactions.len()), smiles: None, confidence: 1.0, properties: props, annotations: vec![] });
+        nodes.push(ChemistryGraphNode { node_id: pid, node_type: ChemistryNodeType::Pathway, label: pw.name.clone(), content: format!("{:?} pathway, {} reactions", pw.pathway_type, pw.reactions.len()), smiles: None, properties: props, annotations: vec![] });
         for m in &matched { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: pid, to_node: *m, edge_type: ChemistryEdgeType::Contains, weight: 1.0, properties: HashMap::new() }); }
         for w in matched.windows(2) {
             let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: w[0], to_node: w[1], edge_type: ChemistryEdgeType::PrecedesIn, weight: 1.0, properties: HashMap::new() });
@@ -2099,7 +2093,6 @@ async fn add_relationship(container_id: u64, target_id: u64) -> Result<(), Strin
     relationships.push(serde_json::json!({
         "target_id": target_id,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "Manual"
     }));
 

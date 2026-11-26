@@ -22,6 +22,7 @@ const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY
 const MODS = {
   code_symbols: { ext: [".rs", ".json"], graph: "structured" },
   identity_hub: { ext: [".json"], graph: "structured" },
+  evidence_review: { ext: [".json"], graph: "structured" },   // E1 2026-11-26: accepted (YES) review findings
   corpus_index: { ext: [".json"], graph: "structured" },
   eeg_trials: { ext: [".json"], graph: "structured" },
   context_cells: { ext: [".jsonl"], graph: "structured" }, profile: { ext: [".json"], graph: "structured" }, run_record: { ext: [".json"], graph: "structured" }, span_events: { ext: [".jsonl"], graph: "structured" }, speech_links: { ext: [".jsonl"], graph: "structured" },
@@ -44,7 +45,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_vfx: { run: "vfx", ext: [".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"], modality: "image", second: true, say: (r) => [`VFX match: ${r.grain ? `grain ratio render/plate ${r.grain.ratio_render_over_plate}, ` : ""}${r.colour ? `colour deltaE of means ${r.colour.delta_e_of_means}, ` : ""}${r.matte ? `matte edge width ${r.matte.mean_edge_width_px} px` : "no alpha"}.`] },
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${(Array.isArray(m.functional_groups) ? m.functional_groups.map((g) => g?.name ?? g?.group_type ?? String(g)) : Object.keys(m.functional_groups ?? {})).join(", ") || "none"}.`).concat(r.rejected?.length ? [`${r.rejected.length} of ${r.total} molecules rejected by the native parser (listed with errors).`] : []) },
 };
-const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", ...Object.keys(AUTO)];
+const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", "capability_gap", ...Object.keys(AUTO)];
 const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
@@ -64,10 +65,19 @@ async function handle(tool, input) {
   }
   if (tool === "judge_yes_no") {
     // YES/NO judgment through the host's strength-N vote chain (POST /judge/yes_no, internal token held by this tool server, never by a script). Sites: corpus_category_relevance, sound_class_assignment,
-    // corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation. No confidence is produced or stored.
+    // corpus_discovery_assist, baseline_outlier_review, lexeme_pronunciation, identity_equivalence, and (E1) diarization_review, channel_suspect, track_association, annotation_transfer, reaction_balance, isomer_review. No confidence is produced or stored.
     const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
     const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
     const res = await fetch(`${host}/judge/yes_no`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ site: input.site, question: input.question, context: input.context ?? "", n: input.n }), signal: AbortSignal.timeout(600000) });
+    const j = await res.json().catch(() => ({}));
+    return j.success ? { success: true, output: j } : { success: false, error: j.error ?? `host answered ${res.status}` };
+  }
+  if (tool === "capability_gap") {
+    // E2 (EDITED 2026-11-26, uncompiled/untested): a review flag that shows a MISSING CAPABILITY (not a data question) becomes a durable capability gap the tool-creation closure consumes — POST /capability/gap with the internal token this tool server holds (never a script). {name, detail?}. Idempotent host-side (same kind+name is not duplicated).
+    const name = String(input.name ?? "").trim(); if (!name) throw new Error("`name` is required");
+    const tok = internalTokenValue(); if (!tok) return { success: false, error: "no internal token available" };
+    const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+    const res = await fetch(`${host}/capability/gap`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify({ name, detail: input.detail ?? "" }) });
     const j = await res.json().catch(() => ({}));
     return j.success ? { success: true, output: j } : { success: false, error: j.error ?? `host answered ${res.status}` };
   }

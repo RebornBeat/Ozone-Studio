@@ -89,3 +89,16 @@ Everything open — EDIT / RUN / DATA / DECISION / PARKED, measured — is in do
 - §3: 177 open relationship types in four kinds.
 - §4: seven evidence flags with no reader (E1–E3).
 - §10: a doctrine check on this period's own code (H-conf, H-cinema2, H-imu).
+
+## 14. Progress after the capture (2026-11-26, EDITED: uncompiled, untested)
+These items are done as edits; the full detail is in FULL_STATE_CAPTURE §11.
+- **E1 / E2:** the evidence-review call site (`review_evidence_flags.py`).
+  - Six judge sites; YES answers only are applied, as an `evidence_review` graph, with the originals kept.
+  - Undecided isomorphism goes to the capability-gap record through the new graph-mcp `capability_gap` tool.
+- **Hygiene:**
+  - H-conf: legacy confidence removed from the DNA and chemistry graph and analysis structs.
+  - H-cinema2: an interval-based sync verdict.
+  - H-imu: ties are explicit and the second/largest std ratio is stated.
+  - H-dep: hyperspectral `ReadMatCube` uses the native .mat reader; the unused reqwest is removed.
+  - H-empty: the two dead placeholders were deleted.
+- **Remaining:** H-conf2 (SemanticAnnotation and min_confidence), E3 (UI), and the rest of capture §5.2–§5.8. Builds and runs wait for the operator.

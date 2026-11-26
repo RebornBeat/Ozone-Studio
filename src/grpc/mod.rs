@@ -2021,8 +2021,14 @@ async fn post_capability_gap(Json(body): Json<serde_json::Value>) -> Json<serde_
     let name = body["name"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() { return Json(serde_json::json!({ "success": false, "error": "`name` is required" })); }
     let probes = body["probe_container_ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap_or_default();
-    let detail = format!("{} | discovered_via: reverse-engineering | target container {} | finding container {} | deciding probe containers [{}]", body["detail"].as_str().unwrap_or("verified reverse-engineering finding"), body["target_container_id"], body["finding_container_id"], probes);
-    let n = crate::orchestrator::tool_binding::record_capability_gaps(&[crate::orchestrator::tool_binding::GapInput { kind: "tool".to_string(), name, source: "reverse-engineering".to_string(), detail }]);
+    // E2 (EDITED 2026-11-26, uncompiled/untested): the evidence-review call site (graph-mcp `capability_gap`) also records gaps here — `source` names who found it (default: reverse-engineering, the original caller).
+    let source = body["source"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("reverse-engineering").to_string();
+    let detail = if source == "reverse-engineering" {
+        format!("{} | discovered_via: reverse-engineering | target container {} | finding container {} | deciding probe containers [{}]", body["detail"].as_str().unwrap_or("verified reverse-engineering finding"), body["target_container_id"], body["finding_container_id"], probes)
+    } else {
+        format!("{} | discovered_via: {}", body["detail"].as_str().unwrap_or(""), source)
+    };
+    let n = crate::orchestrator::tool_binding::record_capability_gaps(&[crate::orchestrator::tool_binding::GapInput { kind: "tool".to_string(), name, source, detail }]);
     Json(serde_json::json!({ "success": true, "new": n }))
 }
 
@@ -7240,6 +7246,13 @@ const JUDGE_SITES: &[(&str, &str)] = &[
     ("lexeme_pronunciation", "You judge whether a proposed heard pronunciation of a word is a real, consistent pronunciation by speakers, given the evidence counts."),
     // I8 (EDITED 2026-11-25): identity-hub equivalence review — a candidate (same name / different ids, a name without an id, one id with different names) is merged ONLY on YES
     ("identity_equivalence", "You judge whether two records name the SAME real-world entity (the same species, gene, protein, drug or compound), from their names, identifiers and the graphs they come from. Different identifiers in the same authoritative namespace mean different entities unless one is a documented synonym/obsolete id of the other. Answer YES only if they are clearly the same entity."),
+    // E1 (EDITED 2026-11-26, uncompiled/untested): the EVIDENCE-REVIEW sites — one per review flag a feedback loop writes (tools/voicebox-presentation/review_evidence_flags.py). A flag only NOMINATES; a finding is applied (as a new review graph, originals kept) ONLY on YES.
+    ("diarization_review", "You judge whether ONE audio segment is mis-attributed to its labelled speaker, or is not speech by that speaker at all, from the flag (its measured energy against that speaker's other segments) and the segment's own properties (times, transcript if any, measures). A loud or quiet but otherwise ordinary turn is natural variation. Unsure means NO (the attribution is kept)."),
+    ("channel_suspect", "You judge whether ONE EEG channel is BAD (disconnected, bridged, or dominated by artefact) and should be excluded, from the flag (no connectivity to any other channel above threshold) and the channel's measured properties (variance, line noise, spectra if given). A channel over a region that is genuinely independent is not bad. Unsure means NO (the channel is kept)."),
+    ("track_association", "You judge whether ONE untracked radar/sonar detection belongs to the named track, from the track's prediction (constant radial velocity from its last detection), the residual against the track's own gate and the detection's measured properties (range, radial velocity, bearing, amplitude). Unsure means NO (the detection stays untracked)."),
+    ("annotation_transfer", "You judge whether a structural-motif annotation of one protein TRANSFERS to its ortholog — i.e. the target protein carries the same motif — from the motif type, the measured sequence identity, the orthology type and both proteins' properties. Low identity or a motif type that is not conserved means NO. Unsure means NO (nothing is annotated)."),
+    ("reaction_balance", "You judge whether a reaction's atom imbalance (products minus reactants, element by element) is explained ONLY by missing stoichiometric coefficients — i.e. the reaction as written names the right species — from the imbalance, the reaction notation and its components. A missing species, a wrong product or an impossible element change means NO. Unsure means NO."),
+    ("isomer_review", "You judge whether two molecular notations describe the SAME molecule, stereochemistry included, from both notations and their measured properties (formula, mass, rings). The native isomorphism search could not decide (its budget ran out). Answer YES only if they are clearly the same molecule."),
 ];
 
 /// POST /judge/yes_no {site, question, context, n?} — INTERNAL TOKEN ONLY (a tool server asks on behalf of a corpus tool). Runs the strength-N yes/no vote chain on the site's fixed instruction + the given

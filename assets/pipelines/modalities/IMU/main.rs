@@ -1629,10 +1629,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
                     timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), gyro: Some(g), magnitude: Some(rate), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
                 edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: rid, edge_type: IMUEdgeType::RotatesAbout, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
-            let sd = w.features.accel_std; let ax = (0..3).max_by(|&i, &j| sd[i].partial_cmp(&sd[j]).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(0);
-            if sd[ax] > 0.0 {
+            // H-imu (EDITED 2026-11-26, uncompiled/untested): no hidden tie-break — EVERY axis whose std equals the largest gets its own node (an exact tie is two measured facts, not
+            // one picked), and each node states the ratio second-largest / largest std so a near-tie is visible to review instead of being resolved by an index order.
+            let sd = w.features.accel_std; let top = sd.iter().cloned().fold(f32::MIN, f32::max);
+            let mut sorted = sd; sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal)); let ratio = if sorted[0] > 0.0 { sorted[1] / sorted[0] } else { 0.0 };
+            for ax in (0..3).filter(|&i| sd[i] == top && top > 0.0) {
                 let aid = node_id; node_id += 1; let mut v = [0f32; 3]; v[ax] = 1.0;
-                nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?})", w.window_id, ["x", "y", "z"][ax], sd[ax], sd),
+                nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?}; second/largest std ratio {:.4})", w.window_id, ["x", "y", "z"][ax], sd[ax], sd, ratio),
                     timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), accel: Some(v), magnitude: Some(sd[ax]), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
                 edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: aid, edge_type: IMUEdgeType::AcceleratesAlong, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }

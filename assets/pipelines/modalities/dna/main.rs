@@ -697,7 +697,7 @@ pub struct DNAGraphNode {
     pub content: String,
     pub position: Option<SequencePosition>,
     pub strand: Option<Strand>,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): the legacy `confidence: f32` field is removed — graph nodes carry measured values or nothing (no self-reported scores); a variant's QUAL is kept as the `qual` property
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -1578,7 +1578,6 @@ async fn create_graph(
             end: analysis.length,
         }),
         strand: None,
-        confidence: 1.0,
         properties: {
             let mut props = HashMap::new();
             props.insert("length".to_string(), Value::from(analysis.length));
@@ -1604,7 +1603,6 @@ async fn create_graph(
                 end: gene.end,
             }),
             strand: Some(gene.strand),
-            confidence: gene.confidence,
             properties: {
                 let mut props = HashMap::new();
                 props.insert("biotype".to_string(), serde_json::to_value(&gene.biotype).unwrap_or(Value::Null));
@@ -1660,7 +1658,6 @@ async fn create_graph(
                     end: exon.end,
                 }),
                 strand: Some(gene.strand),
-                confidence: 1.0,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -1691,7 +1688,6 @@ async fn create_graph(
                 end: feature.end,
             }),
             strand: Some(feature.strand),
-            confidence: feature.confidence,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -1721,8 +1717,7 @@ async fn create_graph(
                 end: variant.position + variant.alternate.len() - 1,
             }),
             strand: None,
-            confidence: variant.quality / 100.0,
-            properties: HashMap::new(),
+            properties: { let mut p = HashMap::new(); p.insert("qual".to_string(), Value::from(variant.quality)); p },
             annotations: vec![],
         });
 
@@ -1744,12 +1739,12 @@ async fn create_graph(
     for orf in &analysis.orfs {
         let oid = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
         nodes.push(DNAGraphNode { node_id: oid, node_type: DNANodeType::ORF, label: orf.orf_id.clone(), content: format!("ORF {}-{} frame {} ({} aa)", orf.start, orf.end, orf.frame, orf.protein_length),
-            position: Some(SequencePosition { start: orf.start, end: orf.end }), strand: Some(orf.strand), confidence: 1.0,
+            position: Some(SequencePosition { start: orf.start, end: orf.end }), strand: Some(orf.strand),
             properties: { let mut p = HashMap::new(); p.insert("frame".to_string(), Value::from(orf.frame)); p.insert("start_codon".to_string(), Value::from(orf.start_codon.clone())); p.insert("stop_codon".to_string(), Value::from(orf.stop_codon.clone())); p }, annotations: vec![] });
         edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: seq_node_id, to_node: oid, edge_type: DNAEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
         if !orf.protein_sequence.is_empty() {
             let pid = oid + 1;
-            nodes.push(DNAGraphNode { node_id: pid, node_type: DNANodeType::Protein, label: format!("{} protein", orf.orf_id), content: orf.protein_sequence.clone(), position: None, strand: None, confidence: 1.0,
+            nodes.push(DNAGraphNode { node_id: pid, node_type: DNANodeType::Protein, label: format!("{} protein", orf.orf_id), content: orf.protein_sequence.clone(), position: None, strand: None,
                 properties: { let mut p = HashMap::new(); p.insert("length_aa".to_string(), Value::from(orf.protein_length)); p.insert("sequence".to_string(), Value::from(orf.protein_sequence.clone())); p }, annotations: vec![] });
             edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: oid, to_node: pid, edge_type: DNAEdgeType::TranslatesTo, weight: 1.0, properties: HashMap::new() });
         }
@@ -2014,7 +2009,6 @@ async fn add_relationship(container_id: u64, target_id: u64) -> Result<(), Strin
     relationships.push(serde_json::json!({
         "target_id": target_id,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "Manual"
     }));
 

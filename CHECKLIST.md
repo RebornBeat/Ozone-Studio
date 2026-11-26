@@ -7860,3 +7860,14 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **Generator fixed:** gen_pipeline_crates now scans module and #[path] files; the dependency table gained zip, syn, proc-macro2, image, symphonia, sha2 and ed25519-dalek.
 - **Systemic gap:** 7 evidence flags have no reader (E1 review call site).
 - **Next:** the operator's capped build, with B1 unit tests on real fixtures.
+
+### 2026-11-26: after the full state capture (EDITED, uncompiled, untested; no build, no test)
+- **E1/E2 evidence review:**
+  - `tools/voicebox-presentation/review_evidence_flags.py` puts the evidence flags to six new JUDGE_SITES. YES answers only are applied, as an `evidence_review` graph (new extractor and MODS entry), with the originals kept.
+  - Undecided isomorphism becomes a capability gap via the new graph-mcp `capability_gap` tool. POST /capability/gap now takes `source`.
+- **H-conf:** the confidence field is gone from DNA/chemistry graph nodes, ReactionAnalysis and PropertyPrediction; a DNA variant's QUAL is kept as `qual`. H-conf2 (SemanticAnnotation, min_confidence) is still open.
+- **H-cinema2:** `closer_than_chance` now comes from a 95 % order-statistic interval of the median (null under 6 transitions).
+- **H-imu:** tied axes each get a node, and the second/largest std ratio is stated.
+- **H-dep:** hyperspectral `ReadMatCube` (native .mat cube, plus ground truth); the unused reqwest is removed from zero_shot_simulation.
+- **H-empty:** the dead `sonar/real.rs` and `electromagnetic/real.rs` were deleted; the studies `__init__.py` now has a docstring.
+- **Detail:** FULL_STATE_CAPTURE §11 and MASTER §14.

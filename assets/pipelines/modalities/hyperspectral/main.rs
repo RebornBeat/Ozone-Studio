@@ -36,6 +36,11 @@ mod ozone_serve;
 #[path = "../../shared/capture.rs"]
 mod capture;
 
+// H-dep (EDITED 2026-11-26, uncompiled/untested): the native MATLAB Level-5 reader this crate's flate2 dependency was declared for — the standard hyperspectral scenes (Indian Pines,
+// Salinas, Pavia, KSC, Botswana) ship as .mat cubes + ground-truth .mat label maps. Read by `ReadMatCube` below.
+#[path = "../../shared/matfile.rs"]
+mod matfile;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
 // ─────────────────────────────────────────────────────────────────────────────
@@ -45,6 +50,9 @@ mod capture;
 pub enum HyperspectralModalityAction {
     /// K14: native per-span measurement (see the K14 block at the end of this file).
     Measure { items: Vec<SpectrumItem> },
+    /// H-dep (2026-11-26): a MATLAB .mat hyperspectral CUBE (rows × cols × bands, column-major) read natively; per-band statistics over EVERY pixel; with a ground-truth
+    /// .mat label map (rows × cols), per-class pixel counts and mean spectra. `variable` picks the cube when the file holds several 3-D arrays.
+    ReadMatCube { path: String, #[serde(default)] variable: Option<String>, #[serde(default)] ground_truth_path: Option<String>, #[serde(default)] ground_truth_variable: Option<String> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze a hyperspectral/multispectral image
@@ -2032,6 +2040,10 @@ impl PipelineExecutor {
                     }
                 }
                 HyperspectralModalityAction::Measure { items } => Ok(HyperspectralModalityOutput { success: true, measured: Some(measure_spectra(&items)), ..Default::default() }),
+                HyperspectralModalityAction::ReadMatCube { path, variable, ground_truth_path, ground_truth_variable } => match read_mat_cube(&path, variable.as_deref(), ground_truth_path.as_deref(), ground_truth_variable.as_deref()) {
+                    Ok(v) => Ok(HyperspectralModalityOutput { success: true, measured: Some(v), ..Default::default() }),
+                    Err(e) => Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }),
+                },
                 HyperspectralModalityAction::Analyze {
                     data, extract_materials, extract_chemistry, extract_biology, extract_anomalies, unmix_pixels
                 } => {
@@ -2582,6 +2594,38 @@ fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { retur
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SpectrumItem { pub id: String, pub wavelengths_nm: Vec<f32>, pub values: Vec<f32> }
 /// Spectrum descriptors per item: band count / range, mean, value-weighted centroid (nm), least-squares slope (per µm), peak wavelength, and CONTINUUM-REMOVED absorption (upper convex hull continuum; depth = 1 − value/hull): deepest depth and its wavelength. Wavelengths must be strictly increasing and match `values`, else `invalid` with the reason.
+/// H-dep (EDITED 2026-11-26, uncompiled/untested): native .mat cube reader (see `ReadMatCube`). Column-major: value(r, c, b) = re[r + rows·(c + cols·b)]. No pixel or band cap.
+/// Choosing among several variables is never guessed: one 3-D numeric array is taken, several without `variable` is an error naming them. Label 0 is reported like any class
+/// (the benchmark scenes use it for "unlabelled", which is the dataset's convention — stated, not applied).
+fn read_mat_cube(path: &str, variable: Option<&str>, gt_path: Option<&str>, gt_var: Option<&str>) -> Result<serde_json::Value, String> {
+    fn pick<'a>(vars: &'a std::collections::BTreeMap<String, matfile::MatVal>, want: Option<&str>, rank: usize, what: &str) -> Result<(&'a String, &'a matfile::MatVal), String> {
+        if let Some(w) = want { return vars.get_key_value(w).ok_or_else(|| format!("variable '{w}' not in the file (has: {})", vars.keys().cloned().collect::<Vec<_>>().join(", "))); }
+        let c: Vec<_> = vars.iter().filter(|(_, v)| v.as_f64s().is_some() && v.dims().len() == rank).collect();
+        match c.len() { 1 => Ok(c[0]), 0 => Err(format!("no {rank}-D numeric array ({what}) in the file (variables: {})", vars.keys().cloned().collect::<Vec<_>>().join(", "))),
+            _ => Err(format!("several {rank}-D numeric arrays ({}) — name the {what} with the variable field", c.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(", "))) }
+    }
+    let vars = matfile::read(path)?;
+    let (name, cube) = pick(&vars, variable, 3, "cube")?;
+    let d = cube.dims().to_vec(); if d.len() != 3 { return Err(format!("'{name}' has dims {d:?}, not rows × cols × bands")); }
+    let (rows, cols, bands) = (d[0], d[1], d[2]); let re = cube.as_f64s().ok_or("cube is not numeric")?; let px = rows * cols;
+    if re.len() != px * bands { return Err(format!("'{name}': {} values for dims {d:?}", re.len())); }
+    let band = |b: usize| &re[b * px..(b + 1) * px];
+    let stats: Vec<serde_json::Value> = (0..bands).map(|b| { let v = band(b); let n = v.len() as f64; let m = v.iter().sum::<f64>() / n; let var = v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / n;
+        serde_json::json!({"band": b + 1, "mean": m, "std": var.sqrt(), "min": v.iter().cloned().fold(f64::INFINITY, f64::min), "max": v.iter().cloned().fold(f64::NEG_INFINITY, f64::max)}) }).collect();
+    let mut out = serde_json::json!({"engine": "native MATLAB Level-5 reader (shared/matfile.rs)", "file": path, "variable": name, "class": match cube { matfile::MatVal::Num { class, .. } => *class, _ => "?" },
+        "rows": rows, "cols": cols, "bands": bands, "pixels": px, "band_stats": stats, "layout": "column-major rows × cols × bands as stored"});
+    if let Some(g) = gt_path {
+        let gv = matfile::read(g)?; let (gname, gt) = pick(&gv, gt_var, 2, "label map")?;
+        if gt.dims() != [rows, cols] { return Err(format!("label map '{gname}' dims {:?} do not match the cube's {rows} × {cols}", gt.dims())); }
+        let lab = gt.as_f64s().ok_or("label map is not numeric")?;
+        let mut cls: std::collections::BTreeMap<i64, (usize, Vec<f64>)> = std::collections::BTreeMap::new();
+        for p in 0..px { let e = cls.entry(lab[p] as i64).or_insert_with(|| (0, vec![0.0; bands])); e.0 += 1; for b in 0..bands { e.1[b] += re[b * px + p]; } }
+        out["ground_truth"] = serde_json::json!({"file": g, "variable": gname, "classes": cls.iter().map(|(k, (n, s))| serde_json::json!({"label": k, "pixels": n, "mean_spectrum": s.iter().map(|x| x / *n as f64).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "note": "every label is reported, 0 included (the benchmark scenes use 0 for unlabelled pixels — the dataset's convention, not applied here)"});
+    }
+    Ok(out)
+}
+
 fn measure_spectra(items: &[SpectrumItem]) -> serde_json::Value {
     let mut out = Vec::new();
     for it in items {
