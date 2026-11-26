@@ -378,3 +378,94 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
     - Consciousness constants: decision_gate alignment_score 0.88–0.95; experience_memory importance 0.7 / 0.8 and novelty 0.4; collective quality 0.5; emotional_calibration resilience 0.6; relationship mutual_understanding 0.3; experience_playback decision_quality 0.85; the self_awareness awareness formula.
     - The EEG unreachable canned body (quality_score 0.95 / 0.92 / 0.98) is dead code to delete, as was done for DNA.
 - **Correction (2026-11-26):** the 51-block deletion above was REVERTED (0c29a8b) at the operator's question. Whole-block deletion threw out working logic together with the fabricated values. The salvage pass (read each block; port what works into the live path; remove only the fabricated values; record a verdict per block) replaces it. It is an open EDIT.
+
+---
+
+## 12. FULL STATE: end of 2026-11-26 (all EDITED: uncompiled, untested; commits 7f88312 … latest)
+
+### 12.1 Model changes decided by the operator today
+1. **Linking ≠ extraction.**
+   - Every existing file links.
+   - One route table (`modality_ext::route`) sends content to: a host pipeline, the graph tool (the link worker calls `graph_build`), or a visible `awaiting_extractor` gap.
+   - Malformed files get a visible `malformed` status.
+   - "Acceptance == readability" was NOT the operator's rule and is reverted everywhere (code, UI, verify script, tests, docs).
+2. **Measurement is native; graph building is the graph tool's job.** Python raw-file extractors converge onto native readers, porting their measures first: `docs/EXTRACTOR_CONVERGENCE_PORT_LIST_2026-11-26.md`. Done so far: kin.
+3. **No deletion without reading and wiring:** memory `feedback_read_and_wire_before_deleting`; ledger `docs/SALVAGE_LEDGER_2026-11-26.md` (51 verdicts).
+4. **No caps, no invented defaults, no constant "scores":** swept again across the extractors, studies, pipelines and the newly wired code.
+
+### 12.2 Done today (edits)
+- **Evidence and review:**
+  - E1 / E2 evidence review (6 judge sites);
+  - the generic relationship judgement;
+  - SimilarTo nominators (chemistry / dna / code / features) on the shared `similarity.rs`.
+- **Identity:** I2b cis/trans, I8b, I9 identity index, I10 speaker hub.
+- **Native measures:** CAD shell volume and centroid (.brp); fingerprints; SMILES substructure; EBU 3342 LRA; polynomial roots; BCI calibration (LOO diagonal LDA, rebuilt); depth ICP (real); network export (real writers); proteomics alignment (real NW, any length via Hirschberg).
+- **Wired previously unwired work:**
+  - `proteomics/structure.rs`;
+  - 5 × `real.rs` handlers;
+  - 18 crates' input contract (stdin + the {action} wrapper);
+  - file_link proteomics / geospatial / hyperspectral dispatch;
+  - the CAD plain .brp route.
+- **New native readers:**
+  - URDF (`kinematics/urdf.rs`);
+  - shared XML (`shared/xml.rs`);
+  - GPX / KML / GeoJSON → geodesy;
+  - EEGLAB .set;
+  - EDF / EDF+ / BDF (`eeg/edf.rs`);
+  - PCD / LAS (`depth/pointcloud.rs`);
+  - ENVI .hdr (`AnalyzeEnvi`);
+  - PDB / mmCIF / AlphaFold / FASTA → proteomics analysis;
+  - `protein_structure` topology extractor.
+- **Workspace linking:** see `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md`.
+- **Fixed values / fabrication removed:**
+  - Cinema's 0.7 factor; the IMU axis tie;
+  - legacy confidence in DNA, chemistry, image and 4 consciousness crates;
+  - BCI invented composites; haptic 0.8 / 0.7; the network 0.7 weight;
+  - radar lat / lon / alt;
+  - ~35 data caps (extractors, studies, pipelines, real.rs, structure.rs);
+  - the sigseries 250 Hz default; the chem 0.8 Å radius and ring limit;
+  - the ReadEnviCube 64M refusal.
+- **Studies (deferred):** sense of direction, researched with sources (`docs/SENSE_OF_DIRECTION_AND_BEING_DESIGN_2026-11-26.md`). The earlier ears framing is corrected.
+- **Findings recorded:** F5 / F10 are dormant (CAP-diar, CAP-track); the H-conf fleet inventory.
+
+### 12.3 OPEN EDITS (complete, priority order)
+1. **Extractor convergence (port list):** geo, chem, dna, protein, text, audio (chords + sections, which closes audio's own absent list), sigseries, grid; then the native readers that do not exist yet: KiCad, Newick, edge lists (network), GEO matrices, GRN.
+2. **Extractors for formats with no reader yet** (`awaiting_extractor`):
+   - Simulink (graph-tool extractor);
+   - FLIR rjpeg / fff;
+   - MJCF / OSIM / BVH / C3D;
+   - SHP / OSM / PBF / KMZ;
+   - EEG GDF / FIF / BrainVision / CNT / MFF;
+   - proprietary CAD (F3D / SAT / Parasolid / SolidWorks: not natively readable; the gap is stated);
+   - LAZ (LASzip);
+   - HDF4.
+3. **The parameter sidecar** (`<file>.ozone.json`) for radar / sonar / EM / IMU / haptic / BCI raw files, whose formats do not state their parameters.
+4. **ENVI band-by-band streaming** (memory scales with the cube).
+5. **New capabilities:**
+   - CAP-diar (native diarization; un-dorms F5);
+   - CAP-track (radar / sonar association; un-dorms F10);
+   - the F10 gate.
+6. **Confidence and judgement cleanup:**
+   - H-conf-fleet (inventory doc);
+   - self_awareness formula; ToneProfile → assertiveness;
+   - consciousness constants (decision_gate canned ethics: the binary should refuse and name the host `decision_review`);
+   - LLM self-reported scores (haptic, BCI LLM states, inferred classes).
+7. **Salvage leftovers:**
+   - a real geospatial CRS transform;
+   - proteomics structural alignment (CA coordinates exist);
+   - EEG structural parity items.
+8. **CAD:** C5b general tessellation (STEP / IGES areas and volumes), C8 (.brp Locations, binary BRep), IGES orientation, PMI and assembly relations.
+9. **Parsers and voice:** Python and JS / TS native parsers; v7.3 HDF5 .mat; code_symbols for other languages; the voice levers (master §4.3).
+10. **Relationships:** kinds 2–4 of the 177 open types; more kind-1 nominators (math expression similarity …).
+11. **Chemistry:** full SMARTS / MACCS; conjugation-aware hybridization; ring-closure stereo marks; general nonlinear roots; logP / DIWV (DATA).
+12. **The Bearings / sense-of-direction study** (deferred; after the above).
+13. **UI (last):** E3 review views; the new statuses (awaiting_extractor, malformed, failed_extract) are already labelled.
+
+### 12.4 RUNS / DATA / DECISIONS
+Unchanged from §6–§8, plus:
+- **DATA:** RTTM truth sets (F5), gazetteer / material / emitter registries (I10), WMM coefficients (Bearings).
+- **Decisions:**
+  - `.pdb` routing (chemistry vs proteomics; it stays chemistry until decided);
+  - `.cif` (text vs mmCIF content sniff);
+  - whether proprietary CAD stays `awaiting_extractor` or is marked "not readable".
+- **The capped build** (`tools/build_guarded.sh`) waits for the operator; nothing has been compiled since 6545cec.
