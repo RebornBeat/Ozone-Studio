@@ -1,5 +1,5 @@
 {
- "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25.",
+ "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25.",
  "reserved": {
   "audio": {
    "TranscribedTo": "written by the speech_links / text cross-modal pass (needs a transcript graph)",
@@ -33,7 +33,9 @@
    "FormsImageOf": "needs SAR image \u2192 scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets"
   },
   "sonar": {
-   "PartOf": "membership is carried by Contains"
+   "PartOf": "membership is carried by Contains",
+   "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   },
   "hyperspectral": {
    "Precedes": "nodes carry no time (chunk index only)",
@@ -44,7 +46,10 @@
   "kinematics": {},
   "3D": {
    "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry",
-   "TextureUses": "means a shader node uses a texture; needs shader-node \u2192 texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)"
+   "TextureUses": "means a shader node uses a texture; needs shader-node \u2192 texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)",
+   "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   },
   "network": {
    "AuthenticatedBy": "needs an authentication product from the traffic analysis"
@@ -52,7 +57,8 @@
   "geospatial": {
    "Intersects": "on bounding boxes it equals Overlaps \u222a Borders \u222a Within (not duplicated); exact polygon intersection needs geometry",
    "Adjacent": "synonym of Borders without a distance rule",
-   "NeighborOf": "needs a distance rule not in the analysis"
+   "NeighborOf": "needs a distance rule not in the analysis",
+   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   },
   "thermal": {
    "AdjacentColdRegion": "needs region geometry",
@@ -62,6 +68,19 @@
   "depth": {
    "AbovePlane": "needs the scene's up-axis convention, which the analysis does not declare (normal sign is ambiguous)",
    "BelowPlane": "same: up-axis convention not declared"
+  },
+  "chemistry": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+  },
+  "dna": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+  },
+  "image": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+  },
+  "video": {
+   "SynchronizedWith": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   }
  },
  "to_emit_next": {

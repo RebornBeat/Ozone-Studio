@@ -267,3 +267,7 @@
 - `DescribedBy` → **no field shares a word — product absent (measurement gap)**
 - `TranscribedAs` → **no field shares a word — product absent (measurement gap)**
 
+
+## K17 CROSS — EDITED 2026-11-25
+11 CROSS types are now written by graph_crosslink TYPED rules (tools/graph-mcp/crosslink.mjs): DescribedBy (image/video/chemistry/dna ↔ text), SynchronizedWith (video ↔ audio), GeocodedFrom (geospatial ↔ text), FormsImageOf (sonar/radar ↔ image), GeoreferencedAt (sonar ↔ geospatial), SoundDescribes (3D ↔ audio), MaterialFrom126 (3D ↔ hyperspectral), ExportsToMJCF (3D ↔ kinematics graph whose subject is an MJCF file). Each Link node carries the relationship and direction; the two containers get one edge of that type. Recorded in reserved_edge_types.json with that pointer (triage regenerated).
+**ThermalBridgeTo stays a GAP (reclassified ANALYSIS):** ThermalMaterialZone has only a representative pixel — no extent — so assigning a gradient's endpoints to zones would be a nearest-pixel guess. Needs zone masks/extents in the thermal analysis first.

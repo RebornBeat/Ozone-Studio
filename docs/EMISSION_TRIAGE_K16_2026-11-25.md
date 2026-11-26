@@ -4,34 +4,33 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 | modality | never emitted | DERIVE | CROSS | ANALYSIS |
 |---|---|---|---|---|
-| 3D | 15 | 0 | 3 | 12 |
+| 3D | 12 | 0 | 0 | 12 |
 | CAD | 9 | 0 | 0 | 9 |
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 20 | 0 | 0 | 20 |
-| chemistry | 4 | 0 | 1 | 3 |
+| chemistry | 3 | 0 | 0 | 3 |
 | code | 7 | 0 | 0 | 7 |
 | control | 7 | 0 | 0 | 7 |
 | depth | 6 | 0 | 0 | 6 |
-| dna | 8 | 0 | 1 | 7 |
+| dna | 7 | 0 | 0 | 7 |
 | electromagnetic | 7 | 0 | 0 | 7 |
-| geospatial | 8 | 0 | 1 | 7 |
+| geospatial | 7 | 0 | 0 | 7 |
 | haptic | 7 | 0 | 0 | 7 |
 | hyperspectral | 3 | 0 | 0 | 3 |
-| image | 5 | 0 | 1 | 4 |
+| image | 4 | 0 | 0 | 4 |
 | kinematics | 5 | 0 | 0 | 5 |
 | math | 10 | 0 | 0 | 10 |
 | network | 11 | 0 | 0 | 11 |
 | proteomics | 8 | 0 | 0 | 8 |
 | radar | 19 | 0 | 0 | 19 |
-| sonar | 12 | 0 | 2 | 10 |
+| sonar | 10 | 0 | 0 | 10 |
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
-| video | 7 | 0 | 2 | 5 |
-| **total** | **196** | **0** | **12** | **184** |
+| video | 5 | 0 | 0 | 5 |
+| **total** | **185** | **0** | **1** | **184** |
 
-## 3D — 15 types
+## 3D — 12 types
 
-- **CROSS** (3): ExportsToMJCF, SoundDescribes, MaterialFrom126
 - **ANALYSIS** (12): BoundTo, DrivenBy, Animates, Drives, KeyframeAt, NLABlends, ModifiesAnimation, CollidesWith, CachedAs, ShaderConnectsTo, UVLayerOf, SimilarTo
 
 ## CAD — 9 types
@@ -46,9 +45,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (20): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf
 
-## chemistry — 4 types
+## chemistry — 3 types
 
-- **CROSS** (1): DescribedBy
 - **ANALYSIS** (3): SimilarTo, IsomerOf, ImplementedBy
 
 ## code — 7 types
@@ -63,18 +61,16 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (6): DistanceTo, SurfaceGeometryOf, FillsVolume, ReconstructedFrom, ScanCoverage, NormalField
 
-## dna — 8 types
+## dna — 7 types
 
-- **CROSS** (1): DescribedBy
 - **ANALYSIS** (7): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, HomologousTo, SimilarTo, ImplementedBy
 
 ## electromagnetic — 7 types
 
 - **ANALYSIS** (7): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf
 
-## geospatial — 8 types
+## geospatial — 7 types
 
-- **CROSS** (1): GeocodedFrom
 - **ANALYSIS** (7): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, NearTo
 
 ## haptic — 7 types
@@ -85,9 +81,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (3): SimilarSpectralCurve, TemporalChangeFrom, ClassifiedAs
 
-## image — 5 types
+## image — 4 types
 
-- **CROSS** (1): DescribedBy
 - **ANALYSIS** (4): SimilarTo, Describes, ImplementedBy, Represents
 
 ## kinematics — 5 types
@@ -110,9 +105,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (19): DetectedAtRange, InterferesWith, DerivedFromPulse, LocatedAt, Performs, Implies, Contradicts, Elaborates, Summarizes, Supports, CausedBy, Enables, Prevents, FunctionalRole, InstanceOf, DerivedFrom, VersionOf, RefinesTo, ForkedFrom
 
-## sonar — 12 types
+## sonar — 10 types
 
-- **CROSS** (2): FormsImageOf, GeoreferencedAt
 - **ANALYSIS** (10): DetectedAtRange, ReconstructsTo, PenetratesTo, SpeciesSignature, MovingWithVelocity, BeamformedFrom, ShadowedBy, PropagatesThrough, ScatteredBy, RefractedBy
 
 ## sound — 8 types
@@ -124,8 +118,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): ThermalBridgeTo
 - **ANALYSIS** (5): AffectsBiologicalProcess, CausesExpansion, CausesContraction, HeatFluxThrough, EvolutionOf
 
-## video — 7 types
+## video — 5 types
 
-- **CROSS** (2): SynchronizedWith, DescribedBy
 - **ANALYSIS** (5): AppearsIn, SimilarTo, TransitionsTo, ContinuesFrom, TranscribedAs
 
