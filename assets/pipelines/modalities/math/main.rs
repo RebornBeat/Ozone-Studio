@@ -2925,6 +2925,10 @@ async fn create_graph(
                     weight: 1.0,
                     properties: HashMap::new(),
                 });
+                // K17 (EDITED 2026-11-25, uncompiled/untested): a variable introduced WITH a quantifier (forall / exists) is BOUND by the step that introduces it
+                if var.quantifier.is_some() {
+                    edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: step_node_id, to_node: var_node_id, edge_type: MathEdgeType::BindsVariable, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("quantifier".to_string(), serde_json::json!(format!("{:?}", var.quantifier))); p } });
+                }
 
                 variables_count += 1;
             }
@@ -2982,6 +2986,16 @@ async fn create_graph(
             variables_count += 1;
             node_id_counter += 1;
         }
+    }
+
+    // K17 (EDITED 2026-11-25, uncompiled/untested): `UsesVariable` step → variable when the step's STATEMENT contains the variable's name as a whole identifier token (exact token match on the formal statement; the defining step is excluded — it already `Defines` it). Token = maximal run of letters / digits / `_` / `'`.
+    {
+        let vars: Vec<(u64, String, Option<usize>)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::Variable).map(|n| (n.node_id, n.label.clone(), n.step_number)).collect();
+        let steps: Vec<(u64, usize, std::collections::HashSet<String>)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).filter_map(|n| n.step_number.map(|k| (n.node_id, k, n.content.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'')).filter(|t| !t.is_empty()).map(String::from).collect()))).collect();
+        for (vid, name, def_step) in &vars { for (sid, k, toks) in &steps {
+            if Some(*k) == *def_step { continue; }
+            if toks.contains(name) { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: *sid, to_node: *vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: HashMap::new() }); }
+        } }
     }
 
     let scope_tree = analysis.proof_analysis.as_ref().and_then(|p| p.scope_tree.clone());

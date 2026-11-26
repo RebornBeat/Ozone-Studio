@@ -194,8 +194,6 @@
   "Requires",
   "Implies",
   "References",
-  "BindsVariable",
-  "UsesVariable",
   "Generalizes",
   "Specializes",
   "Contradicts",

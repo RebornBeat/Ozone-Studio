@@ -19,7 +19,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | hyperspectral | 3 | 0 | 0 | 3 |
 | image | 5 | 0 | 1 | 4 |
 | kinematics | 5 | 0 | 0 | 5 |
-| math | 12 | 0 | 0 | 12 |
+| math | 10 | 0 | 0 | 10 |
 | network | 11 | 0 | 0 | 11 |
 | proteomics | 8 | 0 | 0 | 8 |
 | radar | 19 | 0 | 0 | 19 |
@@ -27,7 +27,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **207** | **0** | **12** | **195** |
+| **total** | **205** | **0** | **12** | **193** |
 
 ## 3D — 15 types
 
@@ -94,9 +94,9 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (5): DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, GRFAppliesAt
 
-## math — 12 types
+## math — 10 types
 
-- **ANALYSIS** (12): Derives, Requires, Implies, References, BindsVariable, UsesVariable, Generalizes, Specializes, Contradicts, SimilarTo, ImplementedBy, RepresentedBy
+- **ANALYSIS** (10): Derives, Requires, Implies, References, Generalizes, Specializes, Contradicts, SimilarTo, ImplementedBy, RepresentedBy
 
 ## network — 11 types
 

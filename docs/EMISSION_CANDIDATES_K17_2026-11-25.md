@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-84 of 207 types have at least one same-word field in their modality source (candidates); 123 have none.
+82 of 205 types have at least one same-word field in their modality source (candidates); 123 have none.
 
 ## 3D
 
@@ -177,8 +177,6 @@
 - `Requires` → **no field shares a word — product absent (measurement gap)**
 - `Implies` → **no field shares a word — product absent (measurement gap)**
 - `References` → **no field shares a word — product absent (measurement gap)**
-- `BindsVariable` → `introduced_variables`, `variable_name`, `variables`, `variables_by_scope`, `variables_count`
-- `UsesVariable` → `introduced_variables`, `uses`, `variable_name`, `variables`, `variables_by_scope`, `variables_count`
 - `Generalizes` → **no field shares a word — product absent (measurement gap)**
 - `Specializes` → **no field shares a word — product absent (measurement gap)**
 - `Contradicts` → **no field shares a word — product absent (measurement gap)**
