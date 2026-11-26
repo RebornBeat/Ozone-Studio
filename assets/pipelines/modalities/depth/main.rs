@@ -793,6 +793,9 @@ pub struct DepthModalityOutput {
     pub planes: Option<Vec<ExtractedPlane>>,
     pub clusters: Option<Vec<PointCluster>>,
     pub registration_transform: Option<Transform4x4>,
+    /// 2026-11-26: measured ICP result (final RMSE in m, iterations, converged) alongside the transform
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_quality: Option<serde_json::Value>,
     pub query_result: Option<serde_json::Value>,
     pub export_path: Option<String>,
     /// Set by the LinkToModality action (shared/link_handler.rs); None for every other action.
@@ -1050,16 +1053,63 @@ Return ONLY valid JSON array:
     }
 
     // ICP (Iterative Closest Point) — point-to-point, simplified implementation
+    /// SALVAGED 2026-11-26 (EDITED, uncompiled/untested): REAL point-to-point ICP (the previous body returned the identity with a "5 mm placeholder" RMSE).
+    /// Each iteration: nearest target point for EVERY source point (exhaustive search — exact, no KD-tree approximation), then the optimal rigid transform by Horn's
+    /// closed-form quaternion method (largest eigenvector of the 4×4 symmetric matrix, Jacobi eigen-decomposition), applied and accumulated. Stops when the RMSE
+    /// changes by less than `tolerance_m` (converged = true) or after `max_iterations` (converged = false, said so). Returns (transform source→target, final RMSE m,
+    /// iterations, converged). Err when either set has fewer than 3 points.
     fn icp_point_to_point(
         source: &[[f32; 3]],
         target: &[[f32; 3]],
         max_iterations: u32,
         tolerance_m: f32,
-    ) -> (Transform4x4, f64) {
-        // In production: build KD-tree for target, iterate correspondence + SVD transform
-        // Here: return identity with mock error
-        let rmse = 0.005; // 5mm placeholder
-        (Transform4x4::identity(), rmse)
+    ) -> Result<(Transform4x4, f64, u32, bool), String> {
+        if source.len() < 3 || target.len() < 3 { return Err(format!("ICP needs >= 3 points per set (source {}, target {})", source.len(), target.len())); }
+        let tgt: Vec<[f64; 3]> = target.iter().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect();
+        let mut cur: Vec<[f64; 3]> = source.iter().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect();
+        let (mut r_tot, mut t_tot) = ([[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0f64; 3]);
+        let nearest = |p: &[f64; 3]| -> ([f64; 3], f64) { let mut best = (tgt[0], f64::INFINITY); for q in &tgt { let d = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2); if d < best.1 { best = (*q, d); } } best };
+        let mut prev = f64::INFINITY; let (mut iters, mut converged) = (0u32, false);
+        for it in 0..max_iterations.max(1) {
+            iters = it + 1;
+            let pairs: Vec<([f64; 3], [f64; 3], f64)> = cur.iter().map(|p| { let (q, d) = nearest(p); (*p, q, d) }).collect();
+            let rmse = (pairs.iter().map(|x| x.2).sum::<f64>() / pairs.len() as f64).sqrt();
+            if (prev - rmse).abs() < tolerance_m as f64 { converged = true; break; }
+            prev = rmse;
+            let n = pairs.len() as f64; let mut cs = [0.0; 3]; let mut ct = [0.0; 3];
+            for (a, b, _) in &pairs { for k in 0..3 { cs[k] += a[k] / n; ct[k] += b[k] / n; } }
+            let mut sm = [[0.0f64; 3]; 3];
+            for (a, b, _) in &pairs { for i in 0..3 { for j in 0..3 { sm[i][j] += (a[i] - cs[i]) * (b[j] - ct[j]); } } }
+            let (sxx, sxy, sxz, syx, syy, syz, szx, szy, szz) = (sm[0][0], sm[0][1], sm[0][2], sm[1][0], sm[1][1], sm[1][2], sm[2][0], sm[2][1], sm[2][2]);
+            let mut nm = [[sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
+                          [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
+                          [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
+                          [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz]];
+            // Jacobi eigen-decomposition of the symmetric 4×4 matrix
+            let mut v = [[0.0f64; 4]; 4]; for i in 0..4 { v[i][i] = 1.0; }
+            for _ in 0..100 {
+                let (mut pi, mut pj, mut off) = (0, 1, 0.0f64);
+                for i in 0..4 { for j in (i + 1)..4 { if nm[i][j].abs() > off { off = nm[i][j].abs(); pi = i; pj = j; } } }
+                if off < 1e-15 { break; }
+                let th = 0.5 * (2.0 * nm[pi][pj]).atan2(nm[pj][pj] - nm[pi][pi]); let (c, s_) = (th.cos(), th.sin());
+                for k in 0..4 { let (a, b) = (nm[k][pi], nm[k][pj]); nm[k][pi] = c * a - s_ * b; nm[k][pj] = s_ * a + c * b; }
+                for k in 0..4 { let (a, b) = (nm[pi][k], nm[pj][k]); nm[pi][k] = c * a - s_ * b; nm[pj][k] = s_ * a + c * b; }
+                for k in 0..4 { let (a, b) = (v[k][pi], v[k][pj]); v[k][pi] = c * a - s_ * b; v[k][pj] = s_ * a + c * b; }
+            }
+            let top = (0..4).max_by(|&a, &b| nm[a][a].partial_cmp(&nm[b][b]).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+            let (q0, qx, qy, qz) = (v[0][top], v[1][top], v[2][top], v[3][top]);
+            let r = [[q0 * q0 + qx * qx - qy * qy - qz * qz, 2.0 * (qx * qy - q0 * qz), 2.0 * (qx * qz + q0 * qy)],
+                     [2.0 * (qy * qx + q0 * qz), q0 * q0 - qx * qx + qy * qy - qz * qz, 2.0 * (qy * qz - q0 * qx)],
+                     [2.0 * (qz * qx - q0 * qy), 2.0 * (qz * qy + q0 * qx), q0 * q0 - qx * qx - qy * qy + qz * qz]];
+            let t = [ct[0] - (r[0][0] * cs[0] + r[0][1] * cs[1] + r[0][2] * cs[2]), ct[1] - (r[1][0] * cs[0] + r[1][1] * cs[1] + r[1][2] * cs[2]), ct[2] - (r[2][0] * cs[0] + r[2][1] * cs[1] + r[2][2] * cs[2])];
+            for p in cur.iter_mut() { let q = *p; for i in 0..3 { p[i] = r[i][0] * q[0] + r[i][1] * q[1] + r[i][2] * q[2] + t[i]; } }
+            let mut nr = [[0.0f64; 3]; 3]; for i in 0..3 { for j in 0..3 { nr[i][j] = (0..3).map(|k| r[i][k] * r_tot[k][j]).sum(); } }
+            let nt = [r[0][0] * t_tot[0] + r[0][1] * t_tot[1] + r[0][2] * t_tot[2] + t[0], r[1][0] * t_tot[0] + r[1][1] * t_tot[1] + r[1][2] * t_tot[2] + t[1], r[2][0] * t_tot[0] + r[2][1] * t_tot[1] + r[2][2] * t_tot[2] + t[2]];
+            r_tot = nr; t_tot = nt;
+        }
+        let rmse = (cur.iter().map(|p| nearest(p).1).sum::<f64>() / cur.len() as f64).sqrt();
+        let m = [[r_tot[0][0], r_tot[0][1], r_tot[0][2], t_tot[0]], [r_tot[1][0], r_tot[1][1], r_tot[1][2], t_tot[1]], [r_tot[2][0], r_tot[2][1], r_tot[2][2], t_tot[2]], [0.0, 0.0, 0.0, 1.0]];
+        Ok((Transform4x4 { matrix: m }, rmse, iters, converged))
     }
 
     // RANSAC plane fitting — returns (normal, d, inlier_indices)
@@ -1714,20 +1764,24 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
         }
 
         DepthModalityAction::Register { source_graph_id, target_graph_id, method, initial_transform } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for registration (ICP over cluster centroids with a placeholder RMSE). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(DepthModalityOutput { success: false, error: Some("registration (ICP over cluster centroids with a placeholder RMSE) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the arm's graph loading and point collection were real; the ICP under it was a stub (identity + "5 mm
+            // placeholder"). It now runs the real ICP (icp_point_to_point). The point sets are the graphs' node CENTROIDS (cluster centroids — a coarse registration of
+            // the segmented scenes, stated in the result; raw-point registration needs the point clouds, which the graphs do not store). An initial transform, when
+            // given, is applied to the source first and composed into the result. Only point-to-point ICP is native: other methods are refused by name.
+            if !matches!(method, RegistrationMethod::ICP_PointToPoint) { return Ok(DepthModalityOutput { success: false, error: Some(format!("registration method {:?} is not native yet — ICP_PointToPoint is", method)), ..Default::default() }); }
             let source = executor.load_graph(source_graph_id)?;
             let target = executor.load_graph(target_graph_id)?;
-            // ICP: collect centroid positions from cluster nodes as proxy point set
-            let source_pts: Vec<[f32; 3]> = source.nodes.iter()
-                .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
-                .collect();
-            let target_pts: Vec<[f32; 3]> = target.nodes.iter()
-                .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
-                .collect();
-            let (transform, rmse) = PipelineExecutor::icp_point_to_point(&source_pts, &target_pts, 50, 0.001);
-            Ok(DepthModalityOutput { success: true, registration_transform: Some(transform), ..Default::default() })
+            let init = initial_transform.unwrap_or_else(Transform4x4::identity).matrix;
+            let source_pts: Vec<[f32; 3]> = source.nodes.iter().filter_map(|n| n.centroid.map(|c| { let (x, y, z) = (c[0] as f64, c[1] as f64, c[2] as f64);
+                [(init[0][0] * x + init[0][1] * y + init[0][2] * z + init[0][3]) as f32, (init[1][0] * x + init[1][1] * y + init[1][2] * z + init[1][3]) as f32, (init[2][0] * x + init[2][1] * y + init[2][2] * z + init[2][3]) as f32] })).collect();
+            let target_pts: Vec<[f32; 3]> = target.nodes.iter().filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])).collect();
+            match PipelineExecutor::icp_point_to_point(&source_pts, &target_pts, 50, 0.001) {
+                Ok((t, rmse, iters, converged)) => {
+                    let mut m = [[0.0f64; 4]; 4]; for i in 0..4 { for j in 0..4 { m[i][j] = (0..4).map(|k| t.matrix[i][k] * init[k][j]).sum(); } }
+                    Ok(DepthModalityOutput { success: true, registration_transform: Some(Transform4x4 { matrix: m }), registration_quality: Some(serde_json::json!({"rmse_m": rmse, "iterations": iters, "converged": converged, "max_iterations": 50, "tolerance_m": 0.001, "points": {"source": source_pts.len(), "target": target_pts.len()}, "basis": "point-to-point ICP over node centroids (exhaustive nearest neighbours, Horn quaternion fit)"})), ..Default::default() })
+                }
+                Err(e) => Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
         }
 
         DepthModalityAction::ComputeNormals { graph_id, radius_m, orient_toward } => {

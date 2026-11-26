@@ -2328,72 +2328,71 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
         }
 
         BCIModalityAction::CalibrateDecoder { training_data, paradigm, decoder_type } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for decoder calibration (accuracy/kappa/confusion matrix/feature importance were formula-simulated or literal). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BCIModalityOutput { success: false, error: Some("decoder calibration (accuracy/kappa/confusion matrix/feature importance were formula-simulated or literal) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
-            let class_labels: Vec<String> = {
-                let mut labels: Vec<String> = training_data.iter().map(|t| t.true_label.clone()).collect();
-                labels.sort(); labels.dedup(); labels
+            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested). The unreachable body had a usable SCAFFOLD (class-label collection, chance-corrected kappa, a confusion
+            // matrix, DecoderCalibration assembly), kept here; its NUMBERS were invented (accuracy "simulated 70-85 % from high-gamma SNR", errors spread evenly over the
+            // other classes, feature importances 0.35/0.25/0.20/0.15/0.05). They are replaced by a REAL decoder:
+            //  * feature vector per trial = csp_features ‖ alpha_band_power ‖ beta_band_power ‖ high_gamma_power ‖ ersp_db (flattened) ‖ power_bands (sorted by band name);
+            //    every trial must have the same layout (else the error names the first mismatch — nothing is padded or truncated);
+            //  * DIAGONAL LDA (class means, pooled within-class variance per feature; a feature with zero pooled variance is excluded and counted), equal priors;
+            //  * LEAVE-ONE-OUT cross-validation over EVERY trial → the real confusion matrix (rows = true, columns = predicted), accuracy = trace / n,
+            //    Cohen's kappa from the matrix MARGINALS (not 1/k chance);
+            //  * feature importance = mean Fisher ratio (between-class variance of the class means / pooled within-class variance) of each feature GROUP, on all trials.
+            // Only LDA is native: other decoder types are refused by name (no number is produced for a decoder that was not trained).
+            let _ = &paradigm;
+            if !matches!(decoder_type, DecoderType::LDA) { return Ok(BCIModalityOutput { success: false, error: Some(format!("decoder {:?} is not native yet — only diagonal LDA is (leave-one-out validated); no accuracy is produced for an untrained decoder", decoder_type)), ..Default::default() }); }
+            let class_labels: Vec<String> = { let mut l: Vec<String> = training_data.iter().map(|t| t.true_label.clone()).collect(); l.sort(); l.dedup(); l };
+            let (n, k) = (training_data.len(), class_labels.len());
+            if k < 2 || n < k + 1 { return Ok(BCIModalityOutput { success: false, error: Some(format!("calibration needs >= 2 classes and more trials than classes (got {n} trials, {k} classes)")), ..Default::default() }); }
+            let groups = |f: &MotorImageryFeatures| -> Vec<(String, Vec<f32>)> {
+                let mut g = vec![("csp_features".to_string(), f.csp_features.clone()), ("alpha_band_power".to_string(), f.alpha_band_power.clone()), ("beta_band_power".to_string(), f.beta_band_power.clone()), ("high_gamma_power".to_string(), f.high_gamma_power.clone()), ("ersp_db".to_string(), f.ersp_db.iter().flatten().copied().collect())];
+                let mut bands: Vec<&String> = f.power_bands.keys().collect(); bands.sort();
+                for b in bands { g.push((format!("power_band:{b}"), f.power_bands[b].clone())); }
+                g
             };
-            let n_trials = training_data.len();
-            let n_classes = class_labels.len();
-
-            // Stratified accuracy estimate: LDA proxy
-            // In production: train actual LDA/SVM/EEGNet from features
-            let correct_per_class: Vec<u32> = class_labels.iter().map(|label| {
-                let class_trials: Vec<&CalibrationTrial> = training_data.iter()
-                    .filter(|t| &t.true_label == label).collect();
-                let n_class = class_trials.len();
-                // Simulate 70-85% accuracy based on feature SNR
-                let mean_high_gamma = class_trials.iter()
-                    .map(|t| t.features.high_gamma_power.iter().sum::<f32>() / t.features.high_gamma_power.len().max(1) as f32)
-                    .sum::<f32>() / n_class.max(1) as f32;
-                let estimated_correct = (n_class as f32 * (0.7 + (mean_high_gamma / 50.0).min(0.15))) as u32;
-                estimated_correct.min(n_class as u32)
-            }).collect();
-
-            let total_correct: u32 = correct_per_class.iter().sum();
-            let cv_accuracy = total_correct as f32 / n_trials.max(1) as f32;
-            let chance = 1.0 / n_classes.max(1) as f32;
-            let kappa = if (1.0 - chance).abs() < 1e-6 { 0.0 }
-                else { (cv_accuracy - chance) / (1.0 - chance) };
-
-            // Confusion matrix (estimated)
-            let mut confusion_matrix = vec![vec![0u32; n_classes]; n_classes];
-            for (ci, count) in correct_per_class.iter().enumerate() {
-                confusion_matrix[ci][ci] = *count;
-                let class_trials: Vec<&CalibrationTrial> = training_data.iter()
-                    .filter(|t| t.true_label == class_labels[ci]).collect();
-                let errors = class_trials.len() as u32 - count;
-                // Distribute errors evenly among other classes
-                if errors > 0 && n_classes > 1 {
-                    let per_class_errors = errors / (n_classes as u32 - 1).max(1);
-                    for cj in 0..n_classes {
-                        if cj != ci { confusion_matrix[ci][cj] = per_class_errors; }
-                    }
-                }
+            let layout: Vec<(String, usize)> = groups(&training_data[0].features).iter().map(|(n_, v)| (n_.clone(), v.len())).collect();
+            let mut x: Vec<Vec<f64>> = Vec::with_capacity(n); let mut y: Vec<usize> = Vec::with_capacity(n);
+            for t in &training_data {
+                let g = groups(&t.features); let lay: Vec<(String, usize)> = g.iter().map(|(a, v)| (a.clone(), v.len())).collect();
+                if lay != layout { return Ok(BCIModalityOutput { success: false, error: Some(format!("trial {} has feature layout {:?}, the first trial {:?} — trials must share one layout (nothing is padded or cut)", t.trial_id, lay, layout)), ..Default::default() }); }
+                x.push(g.into_iter().flat_map(|(_, v)| v.into_iter().map(|z| z as f64)).collect()); y.push(class_labels.iter().position(|c| *c == t.true_label).unwrap());
             }
-
-            // Feature importance: approximate from beta band power correlation with labels
-            let mut feature_importance: HashMap<String, f32> = HashMap::new();
-            feature_importance.insert("beta_band_power".into(), 0.35);
-            feature_importance.insert("alpha_band_power".into(), 0.25);
-            feature_importance.insert("high_gamma_power".into(), 0.20);
-            feature_importance.insert("csp_features".into(), 0.15);
-            feature_importance.insert("ersp_db".into(), 0.05);
-
+            let d = x[0].len();
+            if d == 0 { return Ok(BCIModalityOutput { success: false, error: Some("the trials carry no features".into()), ..Default::default() }); }
+            // class means + pooled within-class variance over a subset of trials
+            let fit = |skip: Option<usize>| -> (Vec<Vec<f64>>, Vec<f64>, Vec<usize>) {
+                let mut cnt = vec![0usize; k]; let mut mu = vec![vec![0.0f64; d]; k];
+                for i in 0..n { if Some(i) == skip { continue; } cnt[y[i]] += 1; for j in 0..d { mu[y[i]][j] += x[i][j]; } }
+                for c in 0..k { if cnt[c] > 0 { for j in 0..d { mu[c][j] /= cnt[c] as f64; } } }
+                let mut var = vec![0.0f64; d]; let mut dof = 0usize;
+                for i in 0..n { if Some(i) == skip { continue; } dof += 1; for j in 0..d { let r = x[i][j] - mu[y[i]][j]; var[j] += r * r; } }
+                let dof = dof.saturating_sub(k).max(1); for v in var.iter_mut() { *v /= dof as f64; }
+                (mu, var, cnt)
+            };
+            let mut confusion = vec![vec![0u32; k]; k];
+            for i in 0..n {
+                let (mu, var, cnt) = fit(Some(i));
+                let pred = (0..k).filter(|&c| cnt[c] > 0).min_by(|&a, &b| {
+                    let dist = |c: usize| (0..d).filter(|&j| var[j] > 0.0).map(|j| (x[i][j] - mu[c][j]).powi(2) / var[j]).sum::<f64>();
+                    dist(a).partial_cmp(&dist(b)).unwrap_or(std::cmp::Ordering::Equal) }).unwrap_or(0);
+                confusion[y[i]][pred] += 1;
+            }
+            let acc = (0..k).map(|c| confusion[c][c]).sum::<u32>() as f64 / n as f64;
+            let pe: f64 = (0..k).map(|c| { let row: u32 = confusion[c].iter().sum(); let col: u32 = (0..k).map(|r| confusion[r][c]).sum(); row as f64 * col as f64 }).sum::<f64>() / (n as f64 * n as f64);
+            let kappa = if (1.0 - pe).abs() < 1e-12 { f64::NAN } else { (acc - pe) / (1.0 - pe) };
+            let (mu, var, cnt) = fit(None); let mut feature_importance: HashMap<String, f32> = HashMap::new(); let mut off = 0usize; let mut excluded = 0usize;
+            let grand: Vec<f64> = (0..d).map(|j| (0..k).map(|c| cnt[c] as f64 * mu[c][j]).sum::<f64>() / n as f64).collect();
+            for (name, len) in &layout {
+                let fr: Vec<f64> = (off..off + len).filter_map(|j| { if var[j] > 0.0 { Some((0..k).map(|c| cnt[c] as f64 * (mu[c][j] - grand[j]).powi(2)).sum::<f64>() / n as f64 / var[j]) } else { excluded += 1; None } }).collect();
+                if !fr.is_empty() { feature_importance.insert(name.clone(), (fr.iter().sum::<f64>() / fr.len() as f64) as f32); }
+                off += len;
+            }
+            if excluded > 0 { feature_importance.insert("_features_with_zero_variance_excluded".into(), excluded as f32); }
             Ok(BCIModalityOutput {
                 success: true,
                 calibration: Some(DecoderCalibration {
-                    calibration_id: executor.generate_id(),
-                    decoder_type,
-                    training_trial_count: n_trials as u32,
-                    class_labels,
-                    cross_validated_accuracy: cv_accuracy,
-                    kappa_coefficient: kappa,
-                    calibration_date: executor.now_iso8601(),
-                    feature_importance,
-                    confusion_matrix,
+                    calibration_id: executor.generate_id(), decoder_type, training_trial_count: n as u32, class_labels,
+                    cross_validated_accuracy: acc as f32, kappa_coefficient: kappa as f32, calibration_date: executor.now_iso8601(),
+                    feature_importance, confusion_matrix: confusion,
                 }),
                 ..Default::default()
             })

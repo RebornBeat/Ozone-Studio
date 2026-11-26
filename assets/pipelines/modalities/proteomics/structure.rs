@@ -61,9 +61,7 @@ pub struct ParsedStructure {
 
 impl ParsedStructure {
     fn note(&mut self, s: impl Into<String>) {
-        if self.notes.len() < 40 {
-            self.notes.push(s.into());
-        }
+        self.notes.push(s.into());   // 2026-11-26: every note kept (the 40-note cap removed)
     }
 }
 
@@ -141,11 +139,13 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
     let mut last: Option<(String, i32, char, String)> = None;
     let mut seqres_three: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut got_atoms = false;
+    // 2026-11-26 (EDITED, uncompiled/untested): EVERY MODEL is read (the "only the first MODEL" stop is removed). Model 1 keeps the plain chain ids; chains of model
+    // n > 1 are keyed "m<n>:<chain>", so an NMR ensemble keeps all its conformers as separate chains (geometry per conformer, nothing dropped). Alternate locations
+    // other than blank/A are not mixed into a residue's geometry; they are COUNTED and noted (never silently dropped).
+    let (mut model, mut models_seen, mut altloc_skipped) = (1usize, 0usize, 0usize);
     for l in text.lines() {
-        if l.starts_with("ENDMDL") {
-            st.note("only the first MODEL was read");
-            break;
-        }
+        if l.starts_with("MODEL ") { model = l.get(10..14).and_then(|t| t.trim().parse().ok()).unwrap_or(models_seen + 1); models_seen += 1; continue; }
+        if l.starts_with("ENDMDL") { last = None; continue; }
         if l.starts_with("HEADER") {
             if let Some(id) = l.get(62..66) {
                 let id = id.trim();
@@ -201,6 +201,7 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
             }
             let alt = l.get(16..17).unwrap_or(" ");
             if alt != " " && alt != "A" {
+                altloc_skipped += 1;
                 continue;
             }
             if l.starts_with("HETATM") {
@@ -220,7 +221,8 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
             };
             let name = l.get(12..16).unwrap_or("").trim();
             let resname = l.get(17..20).unwrap_or("").trim();
-            let chain = l.get(21..22).unwrap_or(" ").trim();
+            let chain_raw = l.get(21..22).unwrap_or(" ").trim();
+            let chain_key = if model <= 1 { chain_raw.to_string() } else { format!("m{}:{}", model, chain_raw) }; let chain = chain_key.as_str();
             let number: i32 = l.get(22..26).and_then(|t| t.trim().parse().ok()).unwrap_or(0);
             let icode = l.get(26..27).and_then(|t| t.chars().next()).unwrap_or(' ');
             let bfac = f64_field(l.get(60..66));
@@ -231,6 +233,8 @@ pub fn parse_pdb(text: &str, fallback_id: &str) -> Result<ParsedStructure, Strin
     if !got_atoms {
         return Err("no ATOM records found in the PDB text".to_string());
     }
+    if models_seen > 1 { st.note(format!("{models_seen} MODELs read; conformers after the first are chains named m<model>:<chain>")); }
+    if altloc_skipped > 0 { st.note(format!("{altloc_skipped} atoms at alternate locations other than A were not mixed into residue geometry (counted, not used)")); }
     for (chain, three) in seqres_three {
         let s: String = three.iter().map(|t| three_to_one(t)).collect();
         st.seqres.insert(chain, s);
@@ -400,22 +404,19 @@ pub fn parse_mmcif(text: &str, fallback_id: &str) -> Result<ParsedStructure, Str
     let c_b = col(t, &["_atom_site.B_iso_or_equiv"]);
     let c_model = col(t, &["_atom_site.pdbx_PDB_model_num"]);
     let c_alt = col(t, &["_atom_site.label_alt_id"]);
-    let mut first_model: Option<String> = None;
+    // 2026-11-26: EVERY model is read (as for PDB): chains of models after the first are keyed "m<model>:<chain>"; other altlocs are counted, not mixed in
+    let mut first_model: Option<String> = None; let (mut models, mut altloc_skipped) = (std::collections::BTreeSet::new(), 0usize);
     let mut last: Option<(String, i32, char, String)> = None;
     for r in &atoms.rows {
+        let mut chain_key = r[c_chain].clone();
         if let Some(cm) = c_model {
-            match &first_model {
-                None => first_model = Some(r[cm].clone()),
-                Some(m) if *m != r[cm] => {
-                    st.note("only the first model was read");
-                    break;
-                }
-                _ => {}
-            }
+            models.insert(r[cm].clone());
+            match &first_model { None => first_model = Some(r[cm].clone()), Some(m) if *m != r[cm] => { chain_key = format!("m{}:{}", r[cm], r[c_chain]); } _ => {} }
         }
         if let Some(ca) = c_alt {
             let a = r[ca].as_str();
             if a != "." && a != "?" && a != "A" {
+                altloc_skipped += 1;
                 continue;
             }
         }
@@ -435,11 +436,13 @@ pub fn parse_mmcif(text: &str, fallback_id: &str) -> Result<ParsedStructure, Str
         let number: i32 = r[c_seq].parse().unwrap_or(0);
         let icode = c_icode.and_then(|i| r[i].chars().next()).filter(|c| *c != '?' && *c != '.').unwrap_or(' ');
         let bfac = c_b.and_then(|i| r[i].parse::<f64>().ok());
-        push_atom(&mut st.chains, &mut last, r[c_chain].as_str(), number, icode, resname, r[c_name].trim_matches('"'), [x, y, z], bfac);
+        push_atom(&mut st.chains, &mut last, chain_key.as_str(), number, icode, resname, r[c_name].trim_matches('"'), [x, y, z], bfac);
     }
     if st.chains.is_empty() {
         return Err("no usable atoms in the mmCIF _atom_site loop".to_string());
     }
+    if models.len() > 1 { st.note(format!("{} models read; conformers after the first are chains named m<model>:<chain>", models.len())); }
+    if altloc_skipped > 0 { st.note(format!("{altloc_skipped} atoms at alternate locations other than A were not mixed into residue geometry (counted, not used)")); }
     for l in &loops {
         let first = l.tags.first().map(|s| s.as_str()).unwrap_or("");
         if first.starts_with("_struct_conf.") {
@@ -483,11 +486,11 @@ pub fn parse_mmcif(text: &str, fallback_id: &str) -> Result<ParsedStructure, Str
 // Geometry
 // ----------------------------------------------------------------------------
 
+/// CA–CA contact definition (the standard 8 Å cutoff, sequence separation >= 3) — a stated definition, not a cap.
 pub const CONTACT_CUTOFF: f64 = 8.0;
 pub const MIN_SEQ_SEP: usize = 3;
-pub const MAX_CONTACTS: usize = 5000;
-pub const MAX_CA_LIST: usize = 5000;
-const MAX_CA_FOR_CONTACTS: usize = 8000;
+// 2026-11-26 (EDITED, uncompiled/untested): MAX_CONTACTS (5000), MAX_CA_LIST (5000) and MAX_CA_FOR_CONTACTS (8000, "contact map skipped") are REMOVED — every CA
+// and every contact is kept (no caps); the contact search is a spatial CELL GRID (cell = cutoff), so it is linear in the number of atoms and never needs skipping.
 
 #[derive(Debug, Clone, Default)]
 pub struct ChainGeometry {
@@ -497,10 +500,9 @@ pub struct ChainGeometry {
     pub centroid: [f64; 3],
     pub bbox_min: [f64; 3],
     pub bbox_max: [f64; 3],
-    /// (ca list index a, ca list index b, distance) nearest-first, bounded
+    /// (ca list index a, ca list index b, distance) — EVERY contact, nearest-first
     pub contacts: Vec<(usize, usize, f64)>,
     pub contacts_total: usize,
-    pub ca_truncated: bool,
     pub residues_without_ca: usize,
     pub notes: Vec<String>,
 }
@@ -537,30 +539,23 @@ pub fn chain_geometry(chain: &Chain) -> Option<ChainGeometry> {
         .sum::<f64>()
         / n as f64;
     g.radius_of_gyration = Some(msd.sqrt());
-    if n > MAX_CA_FOR_CONTACTS {
-        g.notes.push(format!("more than {} CA atoms: contact map skipped", MAX_CA_FOR_CONTACTS));
-    } else {
-        let cut2 = CONTACT_CUTOFF * CONTACT_CUTOFF;
-        let mut all: Vec<(usize, usize, f64)> = Vec::new();
-        for a in 0..n {
-            for b in (a + MIN_SEQ_SEP)..n {
-                let (pa, pb) = (g.ca[a].3, g.ca[b].3);
-                let d2 = (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2);
-                if d2 < cut2 {
-                    all.push((a, b, d2.sqrt()));
-                }
-            }
-        }
-        g.contacts_total = all.len();
-        all.sort_by(|x, y| x.2.partial_cmp(&y.2).unwrap_or(std::cmp::Ordering::Equal));
-        all.truncate(MAX_CONTACTS);
-        g.contacts = all;
+    // every CA–CA contact within CONTACT_CUTOFF, via a cell grid (each atom compared only with atoms in its own and the 26 neighbouring cells)
+    let cut2 = CONTACT_CUTOFF * CONTACT_CUTOFF;
+    let cell = |p: &[f64; 3]| -> (i64, i64, i64) { ((p[0] / CONTACT_CUTOFF).floor() as i64, (p[1] / CONTACT_CUTOFF).floor() as i64, (p[2] / CONTACT_CUTOFF).floor() as i64) };
+    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for (k, c) in g.ca.iter().enumerate() { grid.entry(cell(&c.3)).or_default().push(k); }
+    let mut all: Vec<(usize, usize, f64)> = Vec::new();
+    for a in 0..n {
+        let pa = g.ca[a].3; let (cx, cy, cz) = cell(&pa);
+        for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+            if let Some(v) = grid.get(&(cx + dx, cy + dy, cz + dz)) { for &b in v { if b < a + MIN_SEQ_SEP { continue; }
+                let pb = g.ca[b].3; let d2 = (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2);
+                if d2 < cut2 { all.push((a, b, d2.sqrt())); } } }
+        } } }
     }
-    if n > MAX_CA_LIST {
-        g.ca.truncate(MAX_CA_LIST);
-        g.ca_truncated = true;
-        g.contacts.retain(|c| c.0 < MAX_CA_LIST && c.1 < MAX_CA_LIST);
-    }
+    g.contacts_total = all.len();
+    all.sort_by(|x, y| x.2.partial_cmp(&y.2).unwrap_or(std::cmp::Ordering::Equal));
+    g.contacts = all;
     Some(g)
 }
 
@@ -686,6 +681,31 @@ pub fn split_uniprot_id(id: &str) -> (String, String) {
     }
 }
 
+/// last row of the NW score matrix aligning `a` against every prefix of `b` (same scoring as align_global), O(|b|) memory
+fn nw_last_row(a: &[u8], b: &[u8]) -> Vec<i32> {
+    let mut prev: Vec<i32> = (0..=b.len()).map(|j| -2 * j as i32).collect(); let mut cur = vec![0i32; b.len() + 1];
+    for i in 1..=a.len() { cur[0] = -2 * i as i32; for j in 1..=b.len() { cur[j] = (prev[j - 1] + if a[i - 1] == b[j - 1] { 2 } else { -1 }).max(prev[j] - 2).max(cur[j - 1] - 2); } std::mem::swap(&mut prev, &mut cur); }
+    prev
+}
+/// Hirschberg: optimal global alignment ops (1 = aligned pair, 2 = gap in b, 3 = gap in a) in linear memory
+fn hirschberg(a: &[u8], b: &[u8], ops: &mut Vec<u8>) {
+    if a.is_empty() { ops.extend(std::iter::repeat(3u8).take(b.len())); return; }
+    if b.is_empty() { ops.extend(std::iter::repeat(2u8).take(a.len())); return; }
+    if a.len() == 1 {
+        // one residue against b: best is a match/mismatch at the best column, else a gap pair; pick the column with an equal residue if any
+        let k = b.iter().position(|&c| c == a[0]);
+        match k { Some(k) => { ops.extend(std::iter::repeat(3u8).take(k)); ops.push(1); ops.extend(std::iter::repeat(3u8).take(b.len() - k - 1)); }
+            None => { if b.len() >= 1 { /* mismatch (-1) beats two gaps (-4) */ ops.push(1); ops.extend(std::iter::repeat(3u8).take(b.len() - 1)); } } }
+        return;
+    }
+    let mid = a.len() / 2;
+    let left = nw_last_row(&a[..mid], b);
+    let (ra, rb): (Vec<u8>, Vec<u8>) = (a[mid..].iter().rev().copied().collect(), b.iter().rev().copied().collect());
+    let right = nw_last_row(&ra, &rb);
+    let k = (0..=b.len()).max_by_key(|&k| (left[k] + right[b.len() - k], std::cmp::Reverse(k))).unwrap();
+    hirschberg(&a[..mid], &b[..k], ops); hirschberg(&a[mid..], &b[k..], ops);
+}
+
 pub struct Aligned {
     pub columns: usize,
     pub identities: usize,
@@ -695,15 +715,22 @@ pub struct Aligned {
 
 /// Needleman-Wunsch global alignment, match +2 / mismatch -1 / gap -2. A real
 /// computation, but NOT the requested external aligner (no substitution matrix,
-/// no profile): callers must say so. Refuses inputs above 3000x3000.
+/// no profile): callers must say so. Any length (linear-memory path above 50 M cells).
 pub fn align_global(a: &str, b: &str) -> Result<Aligned, String> {
     let (a, b): (Vec<u8>, Vec<u8>) = (a.bytes().map(|c| c.to_ascii_uppercase()).collect(), b.bytes().map(|c| c.to_ascii_uppercase()).collect());
     let (n, m) = (a.len(), b.len());
     if n == 0 || m == 0 {
         return Err("empty sequence".to_string());
     }
-    if n > 3000 || m > 3000 {
-        return Err("sequences longer than 3000 residues are not aligned by this implementation".to_string());
+    // 2026-11-26 (EDITED, uncompiled/untested): the "longer than 3000 residues are not aligned" REFUSAL is removed (never refuse for size). Above 50 M matrix cells the
+    // same scoring runs in LINEAR memory (Hirschberg divide-and-conquer) — an optimal alignment with the same score; where several alignments tie, the counted
+    // identities can differ from the full-matrix traceback's choice (both optimal; stated).
+    if (n + 1).saturating_mul(m + 1) > 50_000_000 {
+        let mut ops: Vec<u8> = Vec::with_capacity(n + m);
+        hirschberg(&a, &b, &mut ops);
+        let (mut i, mut j, mut cols, mut ids, mut gaps, mut sc) = (0usize, 0usize, 0usize, 0usize, 0usize, 0i32);
+        for op in ops { cols += 1; match op { 1 => { if a[i] == b[j] { ids += 1; sc += 2; } else { sc -= 1; } i += 1; j += 1; } 2 => { gaps += 1; sc -= 2; i += 1; } _ => { gaps += 1; sc -= 2; j += 1; } } }
+        return Ok(Aligned { columns: cols, identities: ids, gaps, score: sc });
     }
     let w = m + 1;
     let mut score = vec![0i32; (n + 1) * w];

@@ -2506,79 +2506,64 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
         }
 
         NetworkModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(NetworkModalityOutput { success: false, error: Some("network export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
-            let ext = match &format {
-                NetworkExportFormat::GraphML => "graphml",
-                NetworkExportFormat::Cytoscape_JSON => "json",
-                NetworkExportFormat::D3_JSON => "json",
-                NetworkExportFormat::GEXF => "gexf",
-                NetworkExportFormat::GeoJSON => "geojson",
-                NetworkExportFormat::CSV_Edgelist => "csv",
-                NetworkExportFormat::DOT => "dot",
-                NetworkExportFormat::Nmap_XML => "xml",
-                NetworkExportFormat::NetFlow_CSV => "csv",
-                NetworkExportFormat::Custom(ref s) => "dat",
-            };
+            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the export body that sat unreachable behind the honest early return was REAL serialization (CSV edge list,
+            // DOT, D3 JSON, Cytoscape JSON). It was disabled for two faults, now fixed instead of discarded: (1) write errors were ignored and `success: true` was returned
+            // anyway → a failed write is now an error; (2) formats it did not implement got the graph's JSON under a .graphml/.gexf/... name → GraphML, GEXF and GeoJSON
+            // are written for real; Nmap XML / NetFlow CSV are CAPTURE formats (writing them from a graph would invent scan or flow records) and Custom have no writer →
+            // refused by name. Labels are the FULL node content (the old 30-character label cut is removed). Every node and edge is written.
             let graph = executor.load_graph(graph_id)?;
-            let export_path = format!("/tmp/net_export_{}_{:?}.{}", graph_id, format, ext);
-
-            // Produce actual content for text-based formats
-            match &format {
+            let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+            let (ext, body): (&str, String) = match &format {
                 NetworkExportFormat::CSV_Edgelist => {
                     let mut csv = String::from("from_node_id,to_node_id,edge_type,weight\n");
-                    for e in &graph.edges {
-                        csv.push_str(&format!("{},{},{:?},{:.3}\n", e.from_node, e.to_node, e.edge_type, e.weight));
-                    }
-                    let _ = std::fs::write(&export_path, csv);
+                    for e in &graph.edges { csv.push_str(&format!("{},{},{:?},{}\n", e.from_node, e.to_node, e.edge_type, e.weight)); }
+                    ("csv", csv)
                 }
                 NetworkExportFormat::DOT => {
-                    let mut dot = format!("digraph network_{} {{\n", graph_id);
-                    dot.push_str("  graph [layout=neato];\n");
-                    for n in graph.nodes.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                        let label = n.content.chars().take(30).collect::<String>().replace('"', "'");
-                        dot.push_str(&format!("  {} [label=\"{}\"];\n", n.node_id, label));
-                    }
-                    for e in graph.edges.iter() { // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                        dot.push_str(&format!("  {} -> {} [label=\"{:?}\"];\n", e.from_node, e.to_node, e.edge_type));
-                    }
-                    dot.push_str("}\n");
-                    let _ = std::fs::write(&export_path, dot);
+                    let mut dot = format!("digraph network_{} {{\n  graph [layout=neato];\n", graph_id);
+                    for n in &graph.nodes { dot.push_str(&format!("  {} [label=\"{}\"];\n", n.node_id, n.content.replace('\\', "\\\\").replace('"', "\\\""))); }
+                    for e in &graph.edges { dot.push_str(&format!("  {} -> {} [label=\"{:?}\"];\n", e.from_node, e.to_node, e.edge_type)); }
+                    dot.push_str("}\n"); ("dot", dot)
                 }
-                NetworkExportFormat::D3_JSON => {
-                    let d3 = serde_json::json!({
-                        "nodes": graph.nodes.iter().map(|n| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                            "id": n.node_id, "label": n.content.chars().take(30).collect::<String>(),
-                            "type": format!("{:?}", n.node_type), "group": format!("{:?}", n.node_type),
-                            "ip": n.ip_address, "criticality": n.criticality, "hotness": n.hotness_score,
-                        })).collect::<Vec<_>>(),
-                        "links": graph.edges.iter().map(|e| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                            "source": e.from_node, "target": e.to_node,
-                            "type": format!("{:?}", e.edge_type), "weight": e.weight,
-                        })).collect::<Vec<_>>(),
-                    });
-                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&d3).unwrap_or_default());
+                NetworkExportFormat::D3_JSON => ("json", serde_json::to_string_pretty(&serde_json::json!({
+                    "nodes": graph.nodes.iter().map(|n| serde_json::json!({ "id": n.node_id, "label": n.content, "type": format!("{:?}", n.node_type), "group": format!("{:?}", n.node_type),
+                        "ip": n.ip_address, "criticality": n.criticality, "hotness": n.hotness_score })).collect::<Vec<_>>(),
+                    "links": graph.edges.iter().map(|e| serde_json::json!({ "source": e.from_node, "target": e.to_node, "type": format!("{:?}", e.edge_type), "weight": e.weight })).collect::<Vec<_>>(),
+                })).map_err(|e| e.to_string())?),
+                NetworkExportFormat::Cytoscape_JSON => ("json", serde_json::to_string_pretty(&serde_json::json!({ "elements": {
+                    "nodes": graph.nodes.iter().map(|n| serde_json::json!({ "data": { "id": n.node_id.to_string(), "label": n.content, "type": format!("{:?}", n.node_type) } })).collect::<Vec<_>>(),
+                    "edges": graph.edges.iter().map(|e| serde_json::json!({ "data": { "id": e.edge_id.to_string(), "source": e.from_node.to_string(), "target": e.to_node.to_string(), "type": format!("{:?}", e.edge_type) } })).collect::<Vec<_>>(),
+                } })).map_err(|e| e.to_string())?),
+                NetworkExportFormat::GraphML => {
+                    let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n  <key id=\"label\" for=\"node\" attr.name=\"label\" attr.type=\"string\"/>\n  <key id=\"ntype\" for=\"node\" attr.name=\"type\" attr.type=\"string\"/>\n  <key id=\"ip\" for=\"node\" attr.name=\"ip\" attr.type=\"string\"/>\n  <key id=\"etype\" for=\"edge\" attr.name=\"type\" attr.type=\"string\"/>\n  <key id=\"weight\" for=\"edge\" attr.name=\"weight\" attr.type=\"double\"/>\n");
+                    x.push_str(&format!("  <graph id=\"network_{}\" edgedefault=\"directed\">\n", graph_id));
+                    for n in &graph.nodes { x.push_str(&format!("    <node id=\"n{}\"><data key=\"label\">{}</data><data key=\"ntype\">{:?}</data>{}</node>\n", n.node_id, esc(&n.content), n.node_type, n.ip_address.as_deref().map(|ip| format!("<data key=\"ip\">{}</data>", esc(ip))).unwrap_or_default())); }
+                    for e in &graph.edges { x.push_str(&format!("    <edge id=\"e{}\" source=\"n{}\" target=\"n{}\"><data key=\"etype\">{:?}</data><data key=\"weight\">{}</data></edge>\n", e.edge_id, e.from_node, e.to_node, e.edge_type, e.weight)); }
+                    x.push_str("  </graph>\n</graphml>\n"); ("graphml", x)
                 }
-                NetworkExportFormat::Cytoscape_JSON => {
-                    let cyto = serde_json::json!({
-                        "elements": {
-                            "nodes": graph.nodes.iter().map(|n| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                                "data": { "id": n.node_id.to_string(), "label": n.content.chars().take(30).collect::<String>(), "type": format!("{:?}", n.node_type) }
-                            })).collect::<Vec<_>>(),
-                            "edges": graph.edges.iter().map(|e| serde_json::json!({ // all items kept (no-cap doctrine, 2026-11-06 sweep; was a first-N cut)
-                                "data": { "id": e.edge_id.to_string(), "source": e.from_node.to_string(), "target": e.to_node.to_string(), "type": format!("{:?}", e.edge_type) }
-                            })).collect::<Vec<_>>(),
-                        }
-                    });
-                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&cyto).unwrap_or_default());
+                NetworkExportFormat::GEXF => {
+                    let mut x = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gexf xmlns=\"http://gexf.net/1.3\" version=\"1.3\">\n  <graph mode=\"static\" defaultedgetype=\"directed\">\n    <nodes>\n");
+                    for n in &graph.nodes { x.push_str(&format!("      <node id=\"{}\" label=\"{}\"/>\n", n.node_id, esc(&n.content))); }
+                    x.push_str("    </nodes>\n    <edges>\n");
+                    for e in &graph.edges { x.push_str(&format!("      <edge id=\"{}\" source=\"{}\" target=\"{}\" weight=\"{}\" label=\"{:?}\"/>\n", e.edge_id, e.from_node, e.to_node, e.weight, e.edge_type)); }
+                    x.push_str("    </edges>\n  </graph>\n</gexf>\n"); ("gexf", x)
                 }
-                _ => {
-                    // For other formats: write graph as JSON fallback
-                    let _ = std::fs::write(&export_path, serde_json::to_string_pretty(&graph).unwrap_or_default());
+                NetworkExportFormat::GeoJSON => {
+                    // nodes WITH a measured geo_location ([lat, lon] as stored → GeoJSON [lon, lat]) become Points; an edge whose two ends both have one becomes a LineString;
+                    // everything else is counted in the collection's properties (never placed at an invented position)
+                    let pos: std::collections::HashMap<u64, [f64; 2]> = graph.nodes.iter().filter_map(|n| n.geo_location.map(|g| (n.node_id, [g[1], g[0]]))).collect();
+                    let mut feats: Vec<serde_json::Value> = graph.nodes.iter().filter_map(|n| pos.get(&n.node_id).map(|p| serde_json::json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": p}, "properties": {"node_id": n.node_id, "label": n.content, "type": format!("{:?}", n.node_type), "ip": n.ip_address}}))).collect();
+                    feats.extend(graph.edges.iter().filter_map(|e| Some(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [pos.get(&e.from_node)?, pos.get(&e.to_node)?]}, "properties": {"edge_id": e.edge_id, "type": format!("{:?}", e.edge_type), "weight": e.weight}}))));
+                    ("geojson", serde_json::to_string_pretty(&serde_json::json!({"type": "FeatureCollection", "features": feats, "properties": {"nodes_without_location": graph.nodes.len() - pos.len(), "coordinate_order_note": "stored geo_location [lat, lon] written as GeoJSON [lon, lat]"}})).map_err(|e| e.to_string())?)
                 }
+                NetworkExportFormat::Nmap_XML | NetworkExportFormat::NetFlow_CSV => return Ok(NetworkModalityOutput { success: false, error: Some(format!("{:?} is a CAPTURE format: writing it from a graph would invent scan / flow records — use GraphML, GEXF, DOT, CSV_Edgelist, D3_JSON, Cytoscape_JSON or GeoJSON", format)), ..Default::default() }),
+                NetworkExportFormat::Custom(s) => return Ok(NetworkModalityOutput { success: false, error: Some(format!("no writer for custom format '{s}'")), ..Default::default() }),
+            };
+            let export_path = std::env::temp_dir().join(format!("net_export_{}.{}", graph_id, ext)).to_string_lossy().to_string();
+            match std::fs::write(&export_path, body) {
+                Ok(()) => Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(export_path), ..Default::default() }),
+                Err(e) => Ok(NetworkModalityOutput { success: false, error: Some(format!("export write failed at {export_path}: {e}")), ..Default::default() }),
             }
-            Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(export_path), ..Default::default() })
         }
 
         NetworkModalityAction::StreamToUI { graph_id, session_id, display_mode } => {

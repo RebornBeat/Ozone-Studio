@@ -26,6 +26,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod structure;   // 2026-11-26: WIRED — native PDB / mmCIF / FASTA parsing, chain geometry, every CA–CA contact, secondary structure, mass, pI, global alignment (was written but never declared, so never compiled or used)
 mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
 
@@ -52,6 +53,10 @@ pub enum ProteomicsModalityAction {
     /// isoelectric point (charge bisection, Bjellqvist-type pK set as used by EMBOSS/Biopython), GRAVY (Kyte–Doolittle), aromaticity, and Biopython's composition
     /// proxy for helix/turn/sheet fractions (labelled as a composition proxy, NOT a structure prediction). `not_native_yet` lists the instability index (DIWV table).
     SequenceProperties { file_path: String },
+    /// 2026-11-26 (EDITED, uncompiled/untested): native structure study of a PDB / mmCIF file (structure.rs): every model (conformers as chains m<model>:<chain>),
+    /// every residue with its CA position and B, chain geometry (radius of gyration, centroid, bounding box), EVERY CA–CA contact (< 8 Å, |i−j| >= 3), declared
+    /// helix/sheet ranges and fractions, sequence mass and pI. No caps. The graph-mcp `protein_structure` extractor turns this into the full topology graph.
+    AnalyzeStructureFile { path: String },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze a protein sequence / structure / expression dataset
@@ -1183,6 +1188,9 @@ pub struct ProteomicsModalityOutput {
     /// 2026-11-25: native FASTA sequence properties (SequenceProperties action)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence_properties: Option<serde_json::Value>,
+    /// 2026-11-26: AnalyzeStructureFile result
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_study: Option<serde_json::Value>,
     pub success: bool,
     pub graph_id: Option<u64>,
     pub graph: Option<ProteomicsGraph>,
@@ -2317,33 +2325,52 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         }
 
         ProteomicsModalityAction::AlignSequences { sequences, method } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for sequence alignment (a length-ratio stand-in). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(ProteomicsModalityOutput { success: false, error: Some("sequence alignment (a length-ratio stand-in) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
+            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the arm's input check and output assembly are kept; the length-ratio "identity", +5 "similarity", 95 %
+            // coverage, 1e-50 e-value and 500 bit score were invented and are gone. Every PAIR (all i < j, not only neighbours) is aligned by the native global aligner
+            // (structure::align_global, Needleman–Wunsch +2/−1/−2, any length). The requested MSA tool is NOT what ran — `method` says so; similarity (needs a
+            // substitution matrix), e-value and bit score (need search statistics) are absent (NaN → null), never invented.
             if sequences.len() < 2 {
                 return Ok(ProteomicsModalityOutput { success: false, error: Some("Need ≥2 sequences".into()), ..Default::default() });
             }
-            // In production: call ClustalOmega/MUSCLE/MAFFT binary
-            let alignments: Vec<SequenceAlignment> = sequences.windows(2).enumerate().map(|(i, pair)| {
-                let seq_a = &pair[0];
-                let seq_b = &pair[1];
-                let len_diff = (seq_a.sequence.len() as f32 - seq_b.sequence.len() as f32).abs();
-                let identity = 100.0 * (1.0 - len_diff / seq_a.sequence.len().max(seq_b.sequence.len()) as f32).clamp(0.0, 1.0);
-                SequenceAlignment {
-                    alignment_id: executor.generate_id(),
-                    query_protein_id: i as u64,
-                    target_protein_id: i as u64 + 1,
-                    identity_percent: identity,
-                    similarity_percent: identity + 5.0,
-                    coverage_percent: 95.0,
-                    e_value: 1e-50,
-                    bit_score: 500.0,
-                    method: format!("{:?}", method),
-                    aligned_region_query: (1, seq_a.sequence.len() as u32),
-                    aligned_region_target: (1, seq_b.sequence.len() as u32),
+            let mut alignments: Vec<SequenceAlignment> = Vec::new();
+            for i in 0..sequences.len() { for j in (i + 1)..sequences.len() {
+                let (a, b) = (&sequences[i], &sequences[j]);
+                match structure::align_global(&a.sequence, &b.sequence) {
+                    Ok(al) => alignments.push(SequenceAlignment {
+                        alignment_id: executor.generate_id(), query_protein_id: i as u64, target_protein_id: j as u64,
+                        identity_percent: if al.columns > 0 { 100.0 * al.identities as f32 / al.columns as f32 } else { f32::NAN },
+                        similarity_percent: f32::NAN,
+                        coverage_percent: 100.0 * (al.columns - al.gaps) as f32 / a.sequence.len().max(b.sequence.len()).max(1) as f32,
+                        e_value: f64::NAN, bit_score: f64::NAN,
+                        method: format!("native pairwise Needleman–Wunsch (+2/−1/−2; score {}, {} columns, {} gaps) — NOT {:?} (that MSA tool is not native)", al.score, al.columns, al.gaps, method),
+                        aligned_region_query: (1, a.sequence.len() as u32), aligned_region_target: (1, b.sequence.len() as u32),
+                    }),
+                    Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("alignment of {} and {}: {e}", a.id, b.id)), ..Default::default() }),
                 }
-            }).collect();
+            } }
             Ok(ProteomicsModalityOutput { success: true, alignment_result: Some(alignments), ..Default::default() })
+        }
+        ProteomicsModalityAction::AnalyzeStructureFile { path } => {
+            let text = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+            let lower = path.to_lowercase(); let fid = std::path::Path::new(&path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            let parsed = if lower.ends_with(".cif") || lower.ends_with(".mmcif") { structure::parse_mmcif(&text, &fid) } else { structure::parse_pdb(&text, &fid) };
+            let st = match parsed { Ok(st) => st, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+            let chains: Vec<serde_json::Value> = st.chains.iter().map(|c| {
+                let seq: String = c.residues.iter().map(|r| r.one).collect();
+                let geom = structure::chain_geometry(c);
+                let ss: Vec<&structure::SsRange> = st.ss.iter().filter(|r| r.chain == c.id || c.id.ends_with(&format!(":{}", r.chain))).collect();
+                serde_json::json!({
+                    "chain": c.id, "sequence": seq, "seqres": st.seqres.get(c.id.rsplit(':').next().unwrap_or(&c.id)), "uniprot": st.uniprot.get(c.id.rsplit(':').next().unwrap_or(&c.id)),
+                    "residues": c.residues.iter().enumerate().map(|(i, r)| serde_json::json!({"index": i, "number": r.number, "icode": r.icode.to_string(), "name": r.name, "one": r.one.to_string(), "ca": r.ca, "b": r.ca_b, "atoms": r.atom_count})).collect::<Vec<_>>(),
+                    "geometry": geom.as_ref().map(|g| serde_json::json!({"radius_of_gyration_a": g.radius_of_gyration, "centroid": g.centroid, "bbox_min": g.bbox_min, "bbox_max": g.bbox_max, "residues_without_ca": g.residues_without_ca, "notes": g.notes,
+                        "contacts": g.contacts.iter().map(|(a, b, d)| serde_json::json!([g.ca[*a].0, g.ca[*b].0, d])).collect::<Vec<_>>(), "contacts_total": g.contacts_total,
+                        "contact_definition": format!("CA–CA < {} Å, sequence separation >= {}; residue indices into `residues`", structure::CONTACT_CUTOFF, structure::MIN_SEQ_SEP)})),
+                    "secondary_structure": ss.iter().map(|r| serde_json::json!({"kind": format!("{:?}", r.kind), "start": r.start, "end": r.end})).collect::<Vec<_>>(),
+                    "helix_sheet_fractions": structure::ss_fractions(c, &st.ss).map(|(h, e)| serde_json::json!({"helix": h, "sheet": e})),
+                    "mass_da": structure::protein_mass(&seq), "isoelectric_point": structure::isoelectric_point(&seq),
+                })
+            }).collect();
+            Ok(ProteomicsModalityOutput { success: true, structure_study: Some(serde_json::json!({"engine": "native structure.rs", "file": path, "id": st.id, "format": st.format, "method": st.method, "resolution_a": st.resolution, "hetero_atoms": st.hetero_atoms, "notes": st.notes, "chains": chains})), ..Default::default() })
         }
 
         ProteomicsModalityAction::StructuralAlignment { structure_a_id, structure_b_id, method } => {

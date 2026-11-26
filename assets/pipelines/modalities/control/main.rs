@@ -3003,9 +3003,8 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
         }
 
         ControlModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(ControlModalityOutput { success: false, error: Some("control export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            // SALVAGED 2026-11-26 (EDITED, uncompiled/untested): the body below was already HONEST (it writes the graph for JSON_Schema with real error handling and refuses
+            // every other format by name) but sat unreachable behind the X1 early return, so even the working JSON export was disabled. The early return is removed.
             let ext = match &format {
                 ControlExportFormat::MATLAB_M         => "m",
                 ControlExportFormat::Python_Control   => "py",
