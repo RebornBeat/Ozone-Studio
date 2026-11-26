@@ -188,3 +188,16 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - 3D StepSimulation / ExportScene / ApplyModifier / BooleanOperation / ComputeLOD;
   - the CAD CheckInterference label;
   - review the 2 stored self-loop edges (BCI, CAD).
+
+## 10. Done after §9 (2026-11-26, EDITED; commits 6bbb79d … 421f562)
+- **3D:** ExportScene real writers (OBJ / STL / PLY / BlenderManifest); StepSimulation / ApplyModifier / Boolean / LOD honest.
+- **CAD CheckInterference:** honest labels + corrected box-to-box clearance.
+- **HeadlessProcess, all 18 crates:** every self-loop / empty / note-only / catch-all op reported. EM ReClassifySignals no invented measurements; ReLocalizeEmitters honest; biology enrichment (no model score into hotness) / biodiversity (richness only); EM UpdateCoverage, control ExportToMatlab.
+- **ZSEI:** SemanticSearch, GetURLContext, GetPackageInfo implemented. GetContextForTask stays unhandled: it is a span-out, served by `/context/span_out`.
+- **#505:** the host passes absolute data roots. task_manager child_count and host integrity dependent tasks read the REAL stores.
+- **Network:** `bootstrap_peers`.
+- **security-mcp:** packages_logs.mjs (9 tools); the process_top cap removed.
+- **ContextAggregation:** ForTask / ForQuery / Custom / ForBlueprint on span-out; the coordination layer states omissions.
+- **Voice:** Y17 calibration grid + fit provenance; K1 profile refresh; X7 confirmed built; L5 same-word consumer.
+
+**Still NOT edited** (in order): modality convergence (§1.7–1.8), awaiting-extractor readers (§1.9), capless OPEN rows (§1.10), sidecar (§1.11), CAD C5b / C8 / IGES / PMI (§1.13), parsers (§1.14), chemistry (§1.15), salvage leftovers (§1.16), CAP-diar / CAP-track (§1.17), K17 ANALYSIS (216 types) + CROSS (17), relationships kinds 2–4, confidence cleanup (§1.29), browser-mcp Xvfb, similar past tasks, the living-baseline / LID designs (docs-only by operator ruling).
