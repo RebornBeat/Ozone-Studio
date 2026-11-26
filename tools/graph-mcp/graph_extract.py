@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "extractors"))
 EXTRACTORS = {
+    "code_symbols": ("code_symbols", [".rs", ".json"]),
     "identity_hub": ("identity_hub", [".json"]),
     "corpus_index": ("corpus_index", [".json"]),
     "eeg_trials": ("eeg_trials", [".json"]),
