@@ -111,7 +111,6 @@ impl EmotionalStore {
             primary_emotions: vec![PrimaryEmotion {
                 emotion: primary_emotion.clone(),
                 intensity: trigger.intensity,
-                confidence: 0.8,
             }],
             valence: (self.current_state.valence + valence_change).clamp(-1.0, 1.0),
             arousal: (self.current_state.arousal + arousal_change).clamp(0.0, 1.0),
@@ -236,7 +235,6 @@ impl Default for EmotionalState {
             primary_emotions: vec![PrimaryEmotion {
                 emotion: "neutral".to_string(),
                 intensity: 0.3,
-                confidence: 0.9,
             }],
             valence: 0.0,
             arousal: 0.3,
@@ -255,7 +253,7 @@ impl Default for EmotionalState {
 pub struct PrimaryEmotion {
     pub emotion: String,
     pub intensity: f32,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): fabricated confidence constant removed (no self-reported scores)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

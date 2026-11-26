@@ -7871,3 +7871,7 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **H-dep:** hyperspectral `ReadMatCube` (native .mat cube, plus ground truth); the unused reqwest is removed from zero_shot_simulation.
 - **H-empty:** the dead `sonar/real.rs` and `electromagnetic/real.rs` were deleted; the studies `__init__.py` now has a docstring.
 - **Detail:** FULL_STATE_CAPTURE §11 and MASTER §14.
+- **2026-11-26 H-conf2:**
+  - DNA/chemistry analysis structs, SemanticAnnotation and min_confidence cleaned; the canned unreachable DNA stubs are deleted.
+  - Invented confidence constants removed from 4 consciousness crates.
+  - The fleet inventory is in `docs/CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`; H-conf-fleet is still open.

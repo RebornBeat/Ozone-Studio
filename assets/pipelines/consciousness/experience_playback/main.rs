@@ -165,7 +165,6 @@ impl PlaybackStore {
             insight_type,
             content,
             supporting_evidence: evidence,
-            confidence: 0.7,
             actionable: true,
             integrated: false,
             identity_implications: Vec::new(),
@@ -314,7 +313,7 @@ pub struct PlaybackInsight {
     pub insight_type: String,
     pub content: String,
     pub supporting_evidence: Vec<String>,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): fabricated confidence constant removed (no self-reported scores)
     pub actionable: bool,
     pub integrated: bool,
     pub identity_implications: Vec<String>,

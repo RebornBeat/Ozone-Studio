@@ -847,7 +847,7 @@ pub enum ChemistryNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
     pub source: String,
 }
 
@@ -914,8 +914,7 @@ pub struct ChemistryQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
+    // H-conf2 (EDITED 2026-11-26): `min_confidence` removed — it was never read (nodes carry no confidence)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -980,7 +979,7 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
+    // H-conf2 (EDITED 2026-11-26): `min_confidence` removed — it was never read
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }

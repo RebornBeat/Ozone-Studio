@@ -331,7 +331,7 @@ pub struct Gene {
     /// Cross-references
     pub xrefs: Vec<CrossReference>,
     /// Confidence score
-    pub confidence: f32,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
 }
 
 impl Gene {
@@ -424,7 +424,7 @@ pub struct SequenceFeature {
     /// Feature qualifiers
     pub qualifiers: HashMap<String, String>,
     /// Confidence
-    pub confidence: f32,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -611,15 +611,14 @@ pub struct StructurePrediction {
     pub method: StructurePredictionMethod,
     pub secondary_structure: Option<SecondaryStructure>,
     pub domains: Vec<ProteinDomain>,
-    pub confidence: f32,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SecondaryStructure {
     /// Per-residue secondary structure (H=helix, E=sheet, C=coil)
     pub prediction: String,
-    /// Confidence per residue
-    pub confidence: Vec<f32>,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
     /// Helix percentage
     pub helix_percent: f64,
     /// Sheet percentage
@@ -742,7 +741,7 @@ pub enum DNANodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
+    // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
     pub source: String,
 }
 
@@ -812,8 +811,7 @@ pub struct DNAQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
+    // H-conf2 (EDITED 2026-11-26): `min_confidence` removed — it was never read (nodes carry no confidence)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -880,7 +878,7 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
+    // H-conf2 (EDITED 2026-11-26): `min_confidence` removed — it was never read
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }
@@ -1271,71 +1269,8 @@ async fn annotate_sequence(
     _feature_types: &[FeatureType],
 ) -> Result<AnnotationResult, String> {
     // HONESTY (audit D3): the original body below returns a canned example; it is kept in place but UNREACHABLE — the arm FAILS instead of presenting canned output as a result.
-    #[allow(unreachable_code)]
-    { return Err("sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider".to_string()); }
-    // In production, use actual annotation databases
-
-    Ok(AnnotationResult {
-        sequence_id: format!("seq_{}", generate_graph_id()),
-        genes: vec![Gene {
-            gene_id: "gene_1".to_string(),
-            name: Some("ExampleGene".to_string()),
-            symbol: Some("EXG1".to_string()),
-            start: 100,
-            end: 500,
-            strand: Strand::Forward,
-            exons: vec![
-                Exon {
-                    exon_id: "exon_1".to_string(),
-                    exon_number: 1,
-                    start: 100,
-                    end: 200,
-                    phase: Some(0),
-                },
-                Exon {
-                    exon_id: "exon_2".to_string(),
-                    exon_number: 2,
-                    start: 300,
-                    end: 500,
-                    phase: Some(0),
-                },
-            ],
-            introns: vec![Intron {
-                intron_id: "intron_1".to_string(),
-                intron_number: 1,
-                start: 201,
-                end: 299,
-                splice_donor: Some("GT".to_string()),
-                splice_acceptor: Some("AG".to_string()),
-            }],
-            cds: Some(CDS {
-                cds_id: "cds_1".to_string(),
-                start: 100,
-                end: 500,
-                phase: 0,
-                protein_id: Some("prot_1".to_string()),
-                translation: Some("MXXX...".to_string()),
-            }),
-            product: Some("Example protein".to_string()),
-            function: Some("Unknown function".to_string()),
-            biotype: GeneType::ProteinCoding,
-            xrefs: vec![],
-            confidence: 0.0,
-        }],
-        features: vec![SequenceFeature {
-            feature_id: "feat_1".to_string(),
-            feature_type: FeatureType::Promoter,
-            start: 1,
-            end: 99,
-            strand: Strand::Forward,
-            score: Some(0.9),
-            qualifiers: HashMap::new(),
-            confidence: 0.0,
-        }],
-        total_genes: 1,
-        total_features: 1,
-        annotation_source: reference_db.unwrap_or_else(|| "internal".to_string()),
-    })
+    // H-conf2 (EDITED 2026-11-26, uncompiled): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
+    Err("sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider".to_string())
 }
 
 async fn align_sequences(
@@ -1402,29 +1337,8 @@ async fn predict_structure(
     method: StructurePredictionMethod,
 ) -> Result<StructurePrediction, String> {
     // HONESTY (audit D6): the original body below returns a canned example; it is kept in place but UNREACHABLE — the arm FAILS instead of presenting canned output as a result.
-    #[allow(unreachable_code)]
-    { return Err("structure prediction is not implemented: no predictor is wired (the previous output was canned); use a protein-structure provider".to_string()); }
-    Ok(StructurePrediction {
-        sequence_id: format!("seq_{}", generate_graph_id()),
-        method,
-        secondary_structure: Some(SecondaryStructure {
-            prediction: "CCCHHHHHHHCCCEEEEECCC".to_string(),
-            confidence: vec![0.8; 21],
-            helix_percent: 33.3,
-            sheet_percent: 23.8,
-            coil_percent: 42.9,
-        }),
-        domains: vec![ProteinDomain {
-            domain_id: "dom_1".to_string(),
-            name: "Example Domain".to_string(),
-            database: "Pfam".to_string(),
-            start: 5,
-            end: 50,
-            e_value: 1e-10,
-            description: Some("An example protein domain".to_string()),
-        }],
-        confidence: 0.0,
-    })
+    // H-conf2 (EDITED 2026-11-26, uncompiled): the unreachable canned example body (fabricated gene / structure with confidence values) is deleted — git history keeps it.
+    Err("structure prediction is not implemented: no predictor is wired (the previous output was canned); use a protein-structure provider".to_string())
 }
 
 async fn translate_sequence(

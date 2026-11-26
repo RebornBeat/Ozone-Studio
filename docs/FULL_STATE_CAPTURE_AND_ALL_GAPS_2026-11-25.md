@@ -268,3 +268,10 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
   - the IMU `sorted` copy of `[f32; 3]`;
   - the video `lo_k` closure captures.
 - **Still open from §4/§5:** E3 (UI); everything else in §5.2–§5.8 is unchanged.
+- **H-conf2 (done, 2026-11-26):**
+  - DNA: confidence removed from Gene, SequenceFeature, StructurePrediction, SecondaryStructure and SemanticAnnotation, and the unread `min_confidence` from DNAQuery and HookOptions. The two unreachable canned bodies (`annotate_sequence`, `predict_structure`: a fabricated gene and a structure with `vec![0.8; 21]`) are deleted; their error returns are unchanged.
+  - Chemistry: SemanticAnnotation confidence, and `min_confidence` from ChemistryQuery and HookOptions.
+  - Consciousness: the invented constants are removed from emotional_state (0.8 / 0.9), experience_playback (0.7), reflection (0.7) and relationship (`model_confidence`, which started at 0.2 and grew by +0.05 per interaction).
+- **H-conf-fleet (open EDIT):** the inventory is in `docs/CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`. It covers 46 files: 81 fields, 47 placeholder 0/1/None inits, and 43 computed or propagated inits that each need a per-site look. The only invented constants left outside tests are:
+  - `self_awareness.confidence_in_self_model`: it feeds a constant-weighted awareness formula, which needs a measured replacement (design work).
+  - `self_model.ToneProfile.confidence`: a voice style dimension, to be renamed `assertiveness`.

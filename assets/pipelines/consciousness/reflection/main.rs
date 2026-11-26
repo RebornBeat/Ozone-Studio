@@ -166,7 +166,6 @@ impl ReflectionStore {
                 insight_type: insight_type.to_string(),
                 content: format!("From reflection on {}: {}", reflection.subject, 
                     reflection.content.chars().take(100).collect::<String>()),
-                confidence: 0.7,
                 actionable: reflection.subject == "current_task" || reflection.subject == "ethical_question",
                 source_reflection_id: reflection.reflection_id,
                 timestamp: now(),
@@ -218,7 +217,7 @@ pub struct Insight {
     pub insight_id: u64,
     pub insight_type: String,  // InsightType as string
     pub content: String,
-    pub confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): fabricated confidence constant removed (no self-reported scores)
     pub actionable: bool,
     pub source_reflection_id: u64,
     pub timestamp: u64,

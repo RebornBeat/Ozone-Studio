@@ -186,7 +186,6 @@ impl RelationshipStore {
             relationship.user_model.feedback_style = feedback_style;
         }
         
-        relationship.user_model.model_confidence = (relationship.user_model.model_confidence + 0.05).min(1.0);
         relationship.user_model.last_updated = now();
         
         self.save_to_disk();
@@ -255,7 +254,7 @@ pub struct UserModel {
     pub sensitivity_areas: Vec<String>,
     pub feedback_style: String,
     pub detail_preference: String,
-    pub model_confidence: f32,
+    // H-conf (EDITED 2026-11-26, uncompiled): `model_confidence` removed — it started at a constant 0.2 and grew +0.05 per interaction (a counter dressed as confidence); the interaction count is the real measure
     pub last_updated: u64,
 }
 
@@ -272,7 +271,6 @@ impl Default for UserModel {
             sensitivity_areas: Vec::new(),
             feedback_style: "sandwiched".to_string(),
             detail_preference: "balanced".to_string(),
-            model_confidence: 0.2,
             last_updated: now(),
         }
     }
