@@ -1,5 +1,5 @@
 """Molecule graph from XYZ: Molecule > Atom nodes, BondedTo edges, Ring nodes. A bond is drawn when the distance is below 1.2 x the sum of the covalent radii (a standard cheminformatics
-heuristic — recorded in `analysis`, never a score); rings are the smallest cycles found by BFS (<= 8 atoms)."""
+heuristic — recorded in `analysis`, never a score); rings are the smallest cycles found by BFS (any size since 2026-11-26)."""
 import math, os
 from collections import deque
 from graph_extract import G
@@ -20,8 +20,9 @@ def extract(path):
     for i in range(n):
         for j in range(i + 1, n):
             d = math.dist(atoms[i][1:], atoms[j][1:])
-            if d < FACTOR * (RAD.get(atoms[i][0], 0.8) + RAD.get(atoms[j][0], 0.8)):
+            if atoms[i][0] in RAD and atoms[j][0] in RAD and d < FACTOR * (RAD[atoms[i][0]] + RAD[atoms[j][0]]):   # 2026-11-26: no invented 0.8 Å radius — an element without a tabulated radius gets no inferred bond (counted below)
                 adj[i].append(j); adj[j].append(i); g.edge(ids[i], ids[j], "BondedTo", length_angstrom=round(d, 3))
+    no_radius = sorted({a[0] for a in atoms if a[0] not in RAD})   # 2026-11-26: reported, not guessed
     rings = set()
     for s in range(n):
         for nb in adj[s]:
@@ -29,19 +30,18 @@ def extract(path):
             prev = {nb: s}; dq = deque([nb]); found = None
             while dq and not found:
                 u = dq.popleft()
-                if len(_path(prev, u)) > 8: break
                 for w in adj[u]:
                     if w == s and prev[u] != s: found = u; break
                     if w not in prev and w != s: prev[w] = u; dq.append(w)
             if found:
                 ring = tuple(sorted(_path(prev, found)))
-                if 3 <= len(ring) <= 8: rings.add(ring)
+                if len(ring) >= 3: rings.add(ring)   # 2026-11-26: rings of ANY size (the <= 8 limit removed)
     for k, r in enumerate(sorted(rings)):
         rn = g.node("Ring", f"ring {k + 1}", f"{len(r)}-membered ring", size=len(r), atoms=[atoms[i][0] + str(i + 1) for i in r])
         for i in r: g.edge(rn, ids[i], "Contains")
     formula = {}
     for a in atoms: formula[a[0]] = formula.get(a[0], 0) + 1
-    return g.out([f"Molecule {os.path.basename(path)}: {n} atoms, {len(g.edges) - n - sum(len(r) for r in rings)} bonds, {len(rings)} ring(s); composition {formula}."], bond_rule=f"distance < {FACTOR} x sum of covalent radii", entry_points=[mol])
+    return g.out([*([f"Elements without a tabulated covalent radius (no bonds inferred for them): {no_radius}."] if no_radius else []), f"Molecule {os.path.basename(path)}: {n} atoms, {len(g.edges) - n - sum(len(r) for r in rings)} bonds, {len(rings)} ring(s); composition {formula}."], bond_rule=f"distance < {FACTOR} x sum of covalent radii", entry_points=[mol])
 
 def _path(prev, u):
     out = [u]

@@ -1,5 +1,5 @@
-"""Regulatory-network graph (directed edge list): Gene nodes (in/out degree, `hub` for the top 5 by out-degree, `source_only`/`target_only`), Regulates edges source -> target (sign in properties when given), and a Motif node per feed-forward loop
-instance (capped at 500 instances, the real total reported) with PartOf edges from its three genes (roles x, y, z in the edge properties) and a coherence property when signs exist. Built on tools/craft-mcp/studies/grn.py. Capped at 20 000 edges."""
+"""Regulatory-network graph (directed edge list): Gene nodes (in/out degree, `source_only`/`target_only`), Regulates edges source -> target (sign in properties when given), and a Motif node per feed-forward loop
+instance (every instance; the 500 cap removed 2026-11-26) with PartOf edges from its three genes (roles x, y, z in the edge properties) and a coherence property when signs exist. Built on tools/craft-mcp/studies/grn.py. Capped at 20 000 edges."""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "craft-mcp"))
@@ -12,7 +12,7 @@ def extract(path):
     if len(edges) > 20000: raise ValueError("over the 20 000-edge cap")
     out, inn, sign = R.build(edges); names = sorted(set(out) | set(inn), key=str)
     od = {n: len(out.get(n, ())) for n in names}; idg = {n: len(inn.get(n, ())) for n in names}
-    hubs = set(sorted(names, key=lambda n: -od[n])[:5]); g = G(); gid = {}
+    hubs = set(); g = G(); gid = {}   # 2026-11-26: the fixed top-5 `hub` label is removed (a fixed count standing in for a judgement); out-degree is the measured fact
     for n in names: gid[n] = g.node("Gene", str(n), f"gene {n}: out {od[n]}, in {idg[n]}", out_degree=od[n], in_degree=idg[n], hub=n in hubs, source_only=od[n] > 0 and idg[n] == 0, target_only=od[n] == 0 and idg[n] > 0)
     signed = len(set(sign.values())) > 1
     for (a, b), s in sign.items(): g.edge(gid[a], gid[b], "Regulates", **({"sign": s} if signed else {}))
@@ -23,7 +23,7 @@ def extract(path):
             for z in out.get(y, ()):
                 if z == x or z not in ys or z == y or x in out.get(z, ()) or y in out.get(z, ()): continue
                 total += 1
-                if shown >= 500: continue
+                # 2026-11-26: every feed-forward loop gets a motif node (the 500 cap removed)
                 shown += 1
                 props = {"x": str(x), "y": str(y), "z": str(z)}
                 if signed: props["coherent"] = sign[(x, z)] == sign[(x, y)] * sign[(y, z)]

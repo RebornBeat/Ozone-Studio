@@ -1,4 +1,4 @@
-"""Network graph from an edge list (CSV 'a,b' / whitespace / JSON {"edges":[[a,b],...]}): Node nodes with degree, ConnectedTo edges (one per pair), Component nodes (Contains) — capped at 20 000 edges."""
+"""Network graph from an edge list (CSV 'a,b' / whitespace / JSON {"edges":[[a,b],...]}): Node nodes with degree, ConnectedTo edges (one per pair), Component nodes (Contains) — every edge (the 20 000 cap removed 2026-11-26) — edges."""
 import json, os, re
 from graph_extract import G
 def extract(path):
@@ -11,7 +11,7 @@ def extract(path):
         for line in txt.splitlines():
             t = line.replace(",", " ").split()
             if len(t) >= 2 and not line.lstrip().startswith("#"): edges.append((t[0], t[1]))
-    if len(edges) > 20000: raise ValueError("over the 20 000-edge cap")
+    # 2026-11-26: the 20 000-edge cap is removed (every edge is graphed)
     names = sorted({x for e in edges for x in e}); g = G(); nid = {n: g.node("Node", n, f"node {n}") for n in names}
     seen = set(); deg = {n: 0 for n in names}; adj = {n: set() for n in names}
     for a, b in edges:

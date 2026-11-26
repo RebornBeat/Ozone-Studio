@@ -1,5 +1,5 @@
 """Signal graph (EEG / IMU / haptic / generic multichannel): Recording > Channel, 1-second Window chunks (Precedes chain), Band nodes, and which channel carries each band's peak power in each window.
-Inputs: .npz {data (channels x samples), fs, names?}, .npy 2-D (channels x samples; fs from OZONE_SIGNAL_FS, default 250) or 3-D (frames x channels x bins — the Sentdex/OpenBCI spectral
+Inputs: .npz {data (channels x samples), fs, names?}, .npy 2-D (channels x samples; fs from OZONE_SIGNAL_FS — REQUIRED, no default since 2026-11-26) or 3-D (frames x channels x bins — the Sentdex/OpenBCI spectral
 frames, treated as channel power over time at OZONE_SIGNAL_FPS, default 25 as the Cerebrix docs state), .csv (samples x channels; fs from OZONE_SIGNAL_FS).
 Bands are the standard EEG definitions (delta 1-4, theta 4-8, alpha 8-13, beta 13-30, gamma 30-45 Hz); band analysis needs real time-domain samples so 3-D spectral frames get channel power instead.
 Edges: Contains, Precedes (window chain), DetectedAt{band, power} (window -> the channel with the largest power in that band), CorrelatesWith{r} between channels whose window-power series
@@ -10,7 +10,8 @@ from graph_extract import G
 BANDS = {"delta": (1, 4), "theta": (4, 8), "alpha": (8, 13), "beta": (13, 30), "gamma": (30, 45)}
 
 def load(path):
-    names, fs, kind = None, float(os.environ.get("OZONE_SIGNAL_FS", 250)), "time"
+    # 2026-11-26: no invented sampling rate — the old default 250 Hz is removed; a .npy / .csv needs OZONE_SIGNAL_FS (or use a .npz carrying fs)
+    names, fs, kind = None, (float(os.environ["OZONE_SIGNAL_FS"]) if os.environ.get("OZONE_SIGNAL_FS") else None), "time"
     if path.endswith(".npz"):
         d = np.load(path, allow_pickle=True); a = np.asarray(d["data"], float)
         if "fs" in d.files: fs = float(d["fs"])
@@ -23,6 +24,7 @@ def load(path):
         if np.isnan(a[0]).any(): a = a[1:]
         a = a.T
     if a.ndim != 2: raise ValueError("expected a 2-D (channels x samples) or 3-D (frames x channels x bins) array")
+    if fs is None: raise ValueError(f"{os.path.basename(path)}: the sampling rate is not stated by the file — set OZONE_SIGNAL_FS (or provide a .npz with `fs`); none is assumed")
     return a, fs, names or [f"ch{i + 1}" for i in range(a.shape[0])], kind
 
 def extract(path):
