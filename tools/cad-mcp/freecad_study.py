@@ -56,7 +56,7 @@ def study_file(path):
             elif hasattr(o, "Shape") and not o.Shape.isNull() and o.Shape.Solids and o.TypeId in ("PartDesign::Body",):
                 out["solids"].append(study_shape(o.Label, o.Shape))
         FreeCAD.closeDocument(doc.Name)
-    elif low.endswith((".step", ".stp", ".iges", ".igs", ".brep")):
+    elif low.endswith((".step", ".stp", ".iges", ".igs", ".brep", ".brp")):   # 2026-11-26: .brp = OCC text BRep
         s = Part.read(path)
         out["solids"].append(study_shape(os.path.basename(path), s))
     else:

@@ -19,7 +19,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS = ["cad_status", "cad_study", "mesh_study", "cad_graph", "cad_tessellate"];
 const MESH_EXT = [".obj", ".stl", ".ply", ".gltf", ".glb"];
 const THREED = process.env.OZONE_THREED_PIPELINE ?? path.join(HERE, "..", "..", "target", "pipelines", "release", "3D");
-const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep"];
+const EXT = [".fcstd", ".step", ".stp", ".iges", ".igs", ".brep", ".brp"];   // 2026-11-26: .brp (OCC text BRep) — the same Part.read path as .brep
 function freecad() {
   if (process.env.OZONE_FREECAD_APPIMAGE) return process.env.OZONE_FREECAD_APPIMAGE;
   const dir = path.join(os.homedir(), "Apps");

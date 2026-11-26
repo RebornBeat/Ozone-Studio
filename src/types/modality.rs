@@ -175,7 +175,7 @@ impl ModalityType {
                 "sbml", "owl", "obo", "biopax", "rxnml", "hmdb", "kegg",
             ],
             ModalityType::Proteomics => &[
-                "pdb", "cif", "mmcif", "sdf", "mol2", "mae", "maegz", "mrc", "map", "dx", "ccp4",
+                "pdb", "cif", "mmcif", "ent", "sdf", "mol2", "mae", "maegz", "mrc", "map", "dx", "ccp4",
                 "xplor", "mzml", "mzxml", "raw", "wiff",
             ],
             ModalityType::Haptic => &["hdf5", "h5", "haptic", "force", "mat"],
@@ -198,9 +198,9 @@ impl ModalityType {
                 "edf", "bdf", "gdf", "fif", "set", "xdf", "bcilab",
             ],
             ModalityType::ParametricCAD => &[
-                "step", "stp", "iges", "igs", "brep", "f3d", "fcstd", "sat", "x_t", "x_b",
+                "step", "stp", "iges", "igs", "brep", "brp", "occ", "f3d", "fcstd", "sat", "x_t", "x_b", "sldprt", "sldasm",
             ],
-            ModalityType::Kinematics => &["urdf", "mjcf", "sdf", "kin", "dh"],
+            ModalityType::Kinematics => &["urdf", "mjcf", "sdf", "kin", "dh", "bvh", "c3d", "osim"],   // 2026-11-26: bvh / c3d / osim are accepted by the shared table
             ModalityType::ControlSystems => &["slx", "mdl", "m", "simulink", "fmu", "fmi"],
             ModalityType::NetworkTopology => {
                 &["graphml", "gexf", "dot", "gml", "net", "pajek", "cyjs"]

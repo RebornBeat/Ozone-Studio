@@ -136,6 +136,10 @@ fn modality_pipeline_id(modality: &str) -> Option<u64> {
         "CAD" => Some(120),
         "Kinematics" => Some(121),
         "Control" => Some(122),
+        // 2026-11-26 (EDITED, uncompiled/untested): proteomics (structure files) and geospatial (GeoJSON / GPX / KML) now have NATIVE Analyze readers — dispatched here
+        // too, so linking through this pipeline gives the same analysis as the host's graph_on_link path (file_reader.rs).
+        "Proteomics" => Some(112),
+        "Geospatial" => Some(117),
         // UiDocument (127): html/htm/xhtml/css/scss/sass/less/svg. Wired
         // 2026-11-01 — previously "Web" had no dispatch and got a crude
         // line-count approximation.
@@ -346,7 +350,7 @@ fn analyze_action_payload(modality: &str, file_path: &str) -> Option<serde_json:
             let variant = match ext.as_str() {
                 "step" | "stp" => "STEP",
                 "iges" | "igs" => "IGES",
-                "brep" => "BREP",
+                "brep" | "brp" => "BREP",   // 2026-11-26: .brp = OCC text BRep (native reader)
                 "occ" => "OCC",
                 "f3d" => "F3D",
                 "fcstd" => "FCStd",
@@ -426,7 +430,19 @@ fn analyze_action_payload(modality: &str, file_path: &str) -> Option<serde_json:
             "analyze_robustness": true,
             "identify_system": true
         })),
-        // Biology/Proteomics/Depth/Electromagnetic: investigated, NOT
+        // 2026-11-26: PROTEOMICS and GEOSPATIAL are now wired (native readers; the reasons below were true before them — Proteomics' "extension conflict" is
+        // resolved by the unambiguous .mmcif / .ent extensions the shared table gives it; .pdb stays chemistry by the collision rule, an operator decision).
+        "Proteomics" => {
+            let ext = std::path::Path::new(file_path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let data = match ext.as_str() { "mmcif" => serde_json::json!({"MMCIF": {"file_path": file_path, "entry_id": null}}), "ent" => serde_json::json!({"PDB": {"file_path": file_path, "pdb_id": null, "chain_ids": null}}), _ => return None };
+            Some(serde_json::json!({"type": "Analyze", "data": data, "extract_structure": true, "extract_interactions": true, "extract_modifications": true, "extract_expression": true, "extract_function": true}))
+        }
+        "Geospatial" => {
+            let ext = std::path::Path::new(file_path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let data = match ext.as_str() { "geojson" => serde_json::json!({"GeoJSON": {"file_path": file_path}}), "gpx" => serde_json::json!({"GPX": {"file_path": file_path}}), "kml" => serde_json::json!({"KML": {"file_path": file_path}}), _ => return None };
+            Some(serde_json::json!({"type": "Analyze", "data": data, "extract_features": true, "build_topology": true, "compute_terrain": true, "extract_routes": true}))
+        }
+        // Biology/Depth/Electromagnetic (and, before 2026-11-26, Proteomics): investigated, NOT
         // wired — genuinely infeasible without fabricating required data:
         // - Biology: every `BiologyDataSource` variant needs a required
         //   `format`-type enum AND `organism: String` with no honest
@@ -760,6 +776,8 @@ fn detect_modality(path: &str) -> String {
             "eeg" => "EEG",
             "3d" => "3D",
             "cad" | "parametric_cad" => "CAD", // the shared table keys CAD files as parametric_cad (E2E M-a.step)
+            "proteomics" => "Proteomics",   // 2026-11-26
+            "geospatial" => "Geospatial",   // 2026-11-26
             "kinematics" => "Kinematics",
             "control_systems" | "control" => "Control",
             "data" => "Data",
