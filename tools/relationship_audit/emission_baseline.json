@@ -90,10 +90,8 @@
   "ImplementedBy"
  ],
  "code": [
-  "Exports",
   "DependsOn",
   "References",
-  "TypeOf",
   "RelatesTo",
   "SimilarTo",
   "AlternativeTo",

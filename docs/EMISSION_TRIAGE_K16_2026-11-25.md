@@ -9,7 +9,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 24 | 0 | 0 | 24 |
 | chemistry | 7 | 0 | 1 | 6 |
-| code | 9 | 0 | 0 | 9 |
+| code | 7 | 0 | 0 | 7 |
 | control | 7 | 0 | 0 | 7 |
 | depth | 6 | 0 | 0 | 6 |
 | dna | 8 | 0 | 1 | 7 |
@@ -27,7 +27,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **205** | **0** | **12** | **193** |
+| **total** | **203** | **0** | **12** | **191** |
 
 ## 3D — 15 types
 
@@ -51,9 +51,9 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (6): ReactsWith, Produces, CatalyzedBy, SimilarTo, IsomerOf, ImplementedBy
 
-## code — 9 types
+## code — 7 types
 
-- **ANALYSIS** (9): Exports, DependsOn, References, TypeOf, RelatesTo, SimilarTo, AlternativeTo, Refactors, Tests
+- **ANALYSIS** (7): DependsOn, References, RelatesTo, SimilarTo, AlternativeTo, Refactors, Tests
 
 ## control — 7 types
 

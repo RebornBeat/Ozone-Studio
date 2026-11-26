@@ -3410,6 +3410,24 @@ fn build_graph_nodes_edges(
         node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — `variables` and `type_definitions` are in the analysis but were never graphed: one Variable node and one Type node each (Contains from the file). Then, by EXACT names only: `TypeOf` variable → the Type node whose name equals the variable's declared `var_type` (no fuzzy matching; an undeclared or external type gets no edge), and `Exports` file → every graphed symbol (function / class / type / variable) whose name equals an `exports` entry. DependsOn / References / Tests need cross-file or test-discovery products (the cross-file sidecar) — triage.
+    let mut type_name_to_id: HashMap<String, u64> = HashMap::new(); let mut var_name_to_id: HashMap<String, u64> = HashMap::new();
+    for t in &analysis.type_definitions {
+        nodes.push(CodeGraphNode { node_id, node_type: CodeNodeType::Type, name: t.name.clone(), position: None, properties: { let mut p = HashMap::new(); p.insert("kind".to_string(), serde_json::json!(format!("{:?}", t.kind))); p.insert("line".to_string(), serde_json::json!(t.line)); p.insert("fields".to_string(), serde_json::json!(t.fields.len())); p } });
+        edges.push(CodeGraphEdge { from_node: file_node_id, to_node: node_id, edge_type: CodeEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        type_name_to_id.insert(t.name.clone(), node_id); node_id += 1;
+    }
+    for v in &analysis.variables {
+        nodes.push(CodeGraphNode { node_id, node_type: CodeNodeType::Variable, name: v.name.clone(), position: None, properties: { let mut p = HashMap::new(); p.insert("var_type".to_string(), serde_json::json!(v.var_type)); p.insert("is_const".to_string(), serde_json::json!(v.is_const)); p.insert("is_public".to_string(), serde_json::json!(v.is_public)); p.insert("line".to_string(), serde_json::json!(v.line)); p } });
+        edges.push(CodeGraphEdge { from_node: file_node_id, to_node: node_id, edge_type: CodeEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+        if let Some(ty) = &v.var_type { if let Some(&tid) = type_name_to_id.get(ty.trim()) { edges.push(CodeGraphEdge { from_node: node_id, to_node: tid, edge_type: CodeEdgeType::TypeOf, weight: 1.0, properties: HashMap::new() }); } }
+        var_name_to_id.insert(v.name.clone(), node_id); node_id += 1;
+    }
+    for ex in &analysis.exports {
+        let target = function_name_to_id.get(&ex.name).or_else(|| class_name_to_id.get(&ex.name)).or_else(|| type_name_to_id.get(&ex.name)).or_else(|| var_name_to_id.get(&ex.name)).copied();
+        if let Some(t) = target { edges.push(CodeGraphEdge { from_node: file_node_id, to_node: t, edge_type: CodeEdgeType::Exports, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("export_type".to_string(), serde_json::json!(format!("{:?}", ex.export_type))); p } }); }
+    }
+
     (nodes, edges)
 }
 

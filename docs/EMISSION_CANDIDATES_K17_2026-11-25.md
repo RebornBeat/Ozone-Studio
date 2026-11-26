@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-82 of 205 types have at least one same-word field in their modality source (candidates); 123 have none.
+80 of 203 types have at least one same-word field in their modality source (candidates); 123 have none.
 
 ## 3D
 
@@ -78,10 +78,8 @@
 
 ## code
 
-- `Exports` → `exports`, `planned_exports`
 - `DependsOn` → **no field shares a word — product absent (measurement gap)**
 - `References` → **no field shares a word — product absent (measurement gap)**
-- `TypeOf` → `conflict_type`, `dependency_type`, `edge_type`, `export_type`, `hook_type`, `new_types`, `node_type`, `param_type`
 - `RelatesTo` → **no field shares a word — product absent (measurement gap)**
 - `SimilarTo` → **no field shares a word — product absent (measurement gap)**
 - `AlternativeTo` → **no field shares a word — product absent (measurement gap)**
