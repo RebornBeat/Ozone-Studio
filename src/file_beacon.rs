@@ -46,11 +46,7 @@ use std::time::Duration;
 /// untuned forever (methodology-38 doctrine).
 const POLL_INTERVAL_SECS: u64 = 45;
 
-/// The only real user ids this project has ever found live data under
-/// (R1/R5's own repeated finding) — no "list all users" query exists to
-/// discover others. Stated plainly as a real limitation, not silently
-/// assumed complete.
-const KNOWN_USER_IDS: &[u64] = &[0, 1];
+// (KNOWN_USER_IDS {0, 1} removed 2026-11-26: discovery lists every FileReference container by type.)
 
 /// The real naming convention every linking pipeline writes (confirmed:
 /// `assets/pipelines/general/file_link/main.rs`, matching F2's own
@@ -147,27 +143,14 @@ async fn poll_once(store: &dyn StoreAccess, cache: &mut HashMap<u64, FileState>)
 }
 
 pub(crate) async fn discover_file_references(store: &dyn StoreAccess) -> Vec<(u64, String)> {
+    // 2026-11-26: EVERY FileReference container, by type (`ZSEIQuery::ListContainersByType`). The previous walk went
+    // user ids {0, 1} -> workspaces -> projects -> children, so a link under another user, or one attached to a fallback root instead of
+    // a project, was never watched (stated as a limitation then; closed now).
     let mut out = Vec::new();
-    for &user_id in KNOWN_USER_IDS {
-        for workspace_id in query_container_ids(store, &ZSEIQuery::GetUserWorkspaces { user_id }).await {
-            for project_id in query_container_ids(store, &ZSEIQuery::GetProjects { workspace_id }).await {
-                let Some(project) = get_container(store, project_id).await else { continue };
-                for child_id in project.global_state.child_ids {
-                    let Some(child) = get_container(store, child_id).await else { continue };
-                    if child.local_state.metadata.container_type != ContainerType::FileReference {
-                        continue;
-                    }
-                    if let Some(path) = child
-                        .local_state
-                        .metadata
-                        .name
-                        .as_deref()
-                        .and_then(|n| n.strip_prefix(FILE_NAME_PREFIX))
-                    {
-                        out.push((child_id, path.to_string()));
-                    }
-                }
-            }
+    for child_id in query_container_ids(store, &ZSEIQuery::ListContainersByType { container_type: "FileReference".to_string() }).await {
+        let Some(child) = get_container(store, child_id).await else { continue };
+        if let Some(path) = child.local_state.metadata.name.as_deref().and_then(|n| n.strip_prefix(FILE_NAME_PREFIX)) {
+            out.push((child_id, path.to_string()));
         }
     }
     out
