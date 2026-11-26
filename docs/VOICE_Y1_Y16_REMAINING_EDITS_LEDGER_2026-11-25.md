@@ -68,3 +68,12 @@ Lexicon resolve for the new corpora (`lexicon_resolve_corpus.py`, ~33 k distinct
 
 ## 10. Y14 EDITED + RUN once (2026-11-25): `tools/health_probe.py` (read-only)
 USB kernel log since this boot (journalctl -k; `dmesg` is not permitted for this user — reported, not zero): xHC-error-in-resume 0, port-disabled 1, not-accepting-address 0, unable-to-enumerate 0, disconnects 0; lsusb: root hubs, Intel Bluetooth, HP HD Camera only (no phone/stick attached now). Tool servers: UP = host :50051, ears :3283, graph :3289; DOWN (connection refused) = re :3260, android :3277, browser :3280, farm :3281, document :3282 → these did NOT autostart with the host; the re-mcp edits (R1–R7) are therefore not live until it is started. Y13 stays captured (needs rendered reference voices); Y15 captured (phone parked).
+
+
+## 11. Y17 EDITED (2026-11-26; not run)
+- **`tools/voicebox-presentation/calibrate_measure_grid.py`:** the full ground-truth grid through the same Measure path, with the standing check's realistic source.
+  - Grid: F1 250–950 / 50 × F2 700–2900 / 150 (F2 ≥ F1 + 200) × F0 {100, 120, 150, 180, 210, 250} × bandwidth {0.75, 1, 1.5}, about 2,900 cases, all measured in one batched call.
+  - Output: a per-(F1 band, F0) table of mean signed / mean |error| / max / sd per formant + the Y17 gate.
+- **`fit_phone_acoustics.py`:** every fit now carries `instrument_calibration` (table path + sha256, or an explicit "NOT CALIBRATED").
+- **Open, decided ON the table (operator):** (b) estimator changes for low F1 at high F0; (c) a monotone correction (recorded in provenance) or uncertainty only. The 2026-11-25 ruling so far: residual = uncertainty, not corrected.
+- **Run:** after the build. The audio binary must exist; run `calibrate_measure_grid.py`, then re-fit.

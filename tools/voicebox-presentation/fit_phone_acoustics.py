@@ -91,6 +91,14 @@ def main(a):
         if ph in VOW and e["f1"].n >= MIN_FORMANT_TOKENS: ent["f"] = [round(e[k].median(), 1) for k in ("f1", "f2", "f3")]; ent["n_formant"] = e["f1"].n
         phones[ph] = ent
     res = {"profile": "default", "source": "graph:" + ",".join(map(str, ids)), "tokens": tokens, "containers": len(ids), "method": "map–reduce over containers; mergeable histogram sketches (exact merge, bin-width resolution); native Measure (cached by spec); primary-stress medians; absent = too few tokens", "measure_spec": SPEC, "phones": phones}
+    # Y17 (2026-11-26): the instrument's measured uncertainty travels with every fit — the calibration grid table (path + sha256), or an
+    # explicit "not calibrated" when the table does not exist (never silently absent).
+    cal = os.path.expanduser(os.environ.get("OZONE_MEASURE_CALIBRATION", "~/ozone-data/voicebox/measure_calibration_grid.json"))
+    if os.path.exists(cal):
+        import hashlib
+        res["instrument_calibration"] = {"table": cal, "sha256": hashlib.sha256(open(cal, "rb").read()).hexdigest(), "note": "per-(F1 band, F0) bias/uncertainty of Measure formants (calibrate_measure_grid.py)"}
+    else:
+        res["instrument_calibration"] = {"table": None, "note": "NOT CALIBRATED: run calibrate_measure_grid.py (Y17); formant uncertainty per cell unknown"}
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True); json.dump(res, open(out, "w"), indent=1)
     print(len(phones), "phones fitted from", tokens, "tokens /", len(ids), "containers")
     if install:
