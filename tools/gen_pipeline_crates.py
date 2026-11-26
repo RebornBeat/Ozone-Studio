@@ -40,6 +40,7 @@ DEP_TABLE = {
     "blake3": 'blake3 = "1.5"',
     "hex": 'hex = "0.4"',
     "whisper_rs": 'whisper-rs = "0.13"',
+    "flate2": 'flate2 = "1"',   # 2026-11-25: native MATLAB v5 reader (shared/matfile.rs) — compressed (miCOMPRESSED) elements
 }
 
 HEADER = (

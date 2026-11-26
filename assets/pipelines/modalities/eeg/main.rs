@@ -20,6 +20,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[path = "../../shared/matfile.rs"]
+mod matfile;   // 2026-11-25: native MATLAB Level-5 reader (replaces scipy.io.loadmat for EEGLAB .set)
 use std::collections::HashMap;
 use std::env;
 
@@ -47,6 +49,9 @@ pub struct EEGModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EEGAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): read a MATLAB Level-5 file NATIVELY and return its variables as JSON (numeric arrays with `dims`, column-major as stored;
+    /// chars as text; structs/cells nested; unsupported classes named with the reason) — the native replacement for scipy.io.loadmat in the tools.
+    ReadMat { path: String },
     /// J11 (EDITED 2026-11-25, uncompiled/untested): NATIVE per-span measurement. For each span {id,start_s,end_s} and each channel: Welch band power (Hann, 50 % overlap, own radix-2 FFT) in the requested bands — absolute (µV²) and relative to total 0.5–45 Hz power. Raw data only (a FilePath/Url
     /// is refused with a reason: decode through the EEG tool that owns the format, never guessed). Spans shorter than two analysis segments are reported as `too_short`, not padded; nothing is sampled or capped.
     Measure {
@@ -182,6 +187,7 @@ pub enum EEGResult {
     Events(EventDetectionResult),
     Bands(BandExtractionResult),
     Measured(MeasureResult),
+    MatContents(serde_json::Value),
     Connectivity(ConnectivityResult),
     Sleep(SleepStagingResult),
     Epochs(EpochExtractionResult),
@@ -930,8 +936,21 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("ExtractBands", EEGResult::Bands(result))
         }
 
+        EEGAction::ReadMat { path } => {
+            let vars = matfile::read(&path)?;
+            fn js(v: &matfile::MatVal) -> serde_json::Value { match v {
+                matfile::MatVal::Num { dims, re, im, class } => serde_json::json!({"class": class, "dims": dims, "data": re, "imag": im}),
+                matfile::MatVal::Char { dims, text } => serde_json::json!({"class": "char", "dims": dims, "text": text}),
+                matfile::MatVal::Struct { dims, fields, elems, class_name } => serde_json::json!({"class": "struct", "class_name": class_name, "dims": dims, "fields": fields, "elements": elems.iter().map(|m| m.iter().map(|(k, x)| (k.clone(), js(x))).collect::<serde_json::Map<String, serde_json::Value>>()).collect::<Vec<_>>()}),
+                matfile::MatVal::Cell { dims, items } => serde_json::json!({"class": "cell", "dims": dims, "items": items.iter().map(js).collect::<Vec<_>>()}),
+                matfile::MatVal::Unsupported { class, reason } => serde_json::json!({"class": "unsupported", "mx_class": class, "reason": reason}),
+            } }
+            ("ReadMat", EEGResult::MatContents(serde_json::Value::Object(vars.iter().map(|(k, v)| (k.clone(), js(v))).collect())))
+        }
+
         EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
-            let result = measure_spans(&eeg_data, &items, &bands, segment_seconds)?;
+            // 2026-11-25: an EEGLAB .set file path is read NATIVELY, span by span (only each item's samples are read from the .fdt — bounded memory, every item measured)
+            let result = if let EEGData::FilePath(p) = &eeg_data { if p.to_lowercase().ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
             ("Measure", EEGResult::Measured(result))
         }
 
@@ -2153,4 +2172,54 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+/// 2026-11-25 (EDITED, uncompiled/untested): NATIVE EEGLAB reader (replaces scipy/h5py for .set/.fdt). The .set is a Level-5 MAT-file (shared/matfile.rs); the struct may be
+/// saved as one variable `EEG` or as its fields at top level (both handled). `data` is either the name of the companion .fdt (float32 little-endian, column-major
+/// nbchan × pnts × trials → channels interleaved per sample) or an in-file numeric matrix. Channel labels from `chanlocs.labels`; events from `event.type` / `event.latency`.
+pub struct EegLab { pub nbchan: usize, pub pnts: usize, pub srate: f64, pub labels: Vec<String>, pub events: Vec<(String, f64)>, fdt: Option<std::path::PathBuf>, inline: Option<Vec<f64>> }
+pub fn read_eeglab(path: &str) -> Result<EegLab, String> {
+    let vars = matfile::read(path)?;
+    let get = |name: &str| -> Option<matfile::MatVal> { vars.get("EEG").and_then(|e| e.field(0, name).cloned()).or_else(|| vars.get(name).cloned()) };
+    let nbchan = get("nbchan").and_then(|v| v.scalar()).ok_or("EEGLAB: no nbchan")? as usize;
+    let pnts = get("pnts").and_then(|v| v.scalar()).ok_or("EEGLAB: no pnts")? as usize;
+    let trials = get("trials").and_then(|v| v.scalar()).unwrap_or(1.0).max(1.0) as usize;
+    let srate = get("srate").and_then(|v| v.scalar()).ok_or("EEGLAB: no srate")?;
+    let mut labels = Vec::new();
+    if let Some(cl) = get("chanlocs") { for i in 0..nbchan { labels.push(cl.field(i, "labels").and_then(|l| l.text()).map(|t| t.trim().to_string()).unwrap_or_else(|| format!("ch{}", i + 1))); } } else { labels = (1..=nbchan).map(|i| format!("ch{i}")).collect(); }
+    let mut events = Vec::new();
+    if let Some(ev) = get("event") { let n: usize = ev.dims().iter().product(); for i in 0..n { let ty = ev.field(i, "type").map(|t| t.text().map(String::from).unwrap_or_else(|| t.scalar().map(|x| x.to_string()).unwrap_or_default())).unwrap_or_default(); if let Some(lat) = ev.field(i, "latency").and_then(|l| l.scalar()) { events.push((ty, lat)); } } }
+    let data = get("data").ok_or("EEGLAB: no data field")?;
+    let (fdt, inline) = match &data {
+        matfile::MatVal::Char { text, .. } => { let p = std::path::Path::new(path).with_file_name(text.trim()); let need = (nbchan * pnts * trials * 4) as u64; let have = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?.len(); if have != need { return Err(format!("{}: {have} bytes != nbchan×pnts×trials×4 = {need} (refusing to guess the layout)", p.display())); } (Some(p), None) }
+        matfile::MatVal::Num { re, .. } => (None, Some(re.clone())),
+        _ => return Err("EEGLAB: `data` is neither a file name nor a numeric matrix".into()),
+    };
+    Ok(EegLab { nbchan, pnts: pnts * trials, srate, labels, events, fdt, inline })
+}
+impl EegLab {
+    /// channels × samples for [a, b) (sample indices; clipped to the recording)
+    pub fn span(&self, a: usize, b: usize) -> Result<Vec<Vec<f64>>, String> {
+        let (a, b) = (a.min(self.pnts), b.min(self.pnts)); let n = b.saturating_sub(a); let mut out = vec![Vec::with_capacity(n); self.nbchan];
+        if let Some(d) = &self.inline { for t in a..b { for c in 0..self.nbchan { out[c].push(d[t * self.nbchan + c]); } } return Ok(out); }
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(self.fdt.as_ref().unwrap()).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start((a * self.nbchan * 4) as u64)).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; n * self.nbchan * 4]; f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        for (k, ch) in buf.chunks_exact(4).enumerate() { out[k % self.nbchan].push(f32::from_le_bytes(ch.try_into().unwrap()) as f64); }
+        Ok(out)
+    }
+}
+fn measure_eeglab(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
+    let r = read_eeglab(path)?; let fs = r.srate; let mut spans = Vec::with_capacity(items.len());
+    for it in items {
+        let (a, b) = ((it.start_s * fs).floor().max(0.0) as usize, (it.end_s * fs).floor() as usize);
+        let data = r.span(a, b)?;
+        let raw = EEGData::Raw { channels: r.labels.iter().zip(data).map(|(n, d)| ChannelData { name: n.clone(), data: d, unit: "uV".into() }).collect(), sample_rate: fs as f32, start_time: None };
+        let one = MeasureSpan { id: it.id.clone(), start_s: 0.0, end_s: it.end_s - it.start_s };
+        let mut m = measure_spans(&raw, &[one], bands, segment_seconds)?;
+        for bp in m.spans[0].band_powers.iter_mut() { bp.time_window = Some(TimeWindow { start: it.start_s as f32, end: it.end_s as f32 }); }
+        spans.push(m.spans.remove(0));
+    }
+    Ok(MeasureResult { sample_rate: fs as f32, spans, note: format!("EEGLAB {} read natively ({} ch, {} samples, {} events); Welch per span", path, r.nbchan, r.pnts, r.events.len()) })
 }
