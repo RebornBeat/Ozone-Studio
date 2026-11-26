@@ -162,6 +162,10 @@ pub struct ParsedMol {
     pub source: String,
     pub id_hint: Option<String>,
     pub notes: Vec<String>,
+    /// I2 (2026-11-25): per atom, SMILES tetrahedral chirality (Some(false) = '@' anticlockwise, Some(true) = '@@' clockwise) — SMILES input only
+    pub chirality: Vec<Option<bool>>,
+    /// I2: per atom, its neighbours in SMILES order (atom index, or -1 for the bracket atom's implicit H) — the frame '@'/'@@' refers to
+    pub nbr_order: Vec<Vec<i64>>,
 }
 
 impl ParsedMol {
@@ -556,15 +560,14 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
     if chars.is_empty() {
         return Err("empty SMILES".to_string());
     }
-    if chars.len() > 5000 {
-        return Err("SMILES longer than 5000 characters".to_string());
-    }
+    // 2026-11-25: the 5000-character refusal was removed (never refuse for size)
     let mut mol = ParsedMol { source: "smiles".to_string(), ..Default::default() };
     let mut stack: Vec<usize> = Vec::new();
     let mut prev: Option<usize> = None;
     let mut pending: Option<(f32, bool)> = None;
     let mut rings: BTreeMap<u32, (usize, Option<(f32, bool)>)> = BTreeMap::new();
     let mut stereo_seen = false;
+    let (mut chir, mut nbr): (Vec<Option<bool>>, Vec<Vec<i64>>) = (Vec::new(), Vec::new());   // I2
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
@@ -612,17 +615,19 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
                     return Err("'%' must be followed by two digits".to_string());
                 }
                 let n = (chars[i + 1].to_digit(10).unwrap() * 10 + chars[i + 2].to_digit(10).unwrap()) as u32;
-                ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?;
+                let other = rings.get(&n).map(|x| x.0); ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n);
                 i += 3;
             }
             d if d.is_ascii_digit() => {
-                ring_closure(&mut mol, &mut rings, prev, &mut pending, d.to_digit(10).unwrap())?;
+                let n = d.to_digit(10).unwrap(); let other = rings.get(&n).map(|x| x.0); ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n);
                 i += 1;
             }
             '[' => {
                 let close = chars[i..].iter().position(|c| *c == ']').ok_or_else(|| "unterminated '[' atom".to_string())? + i;
-                let atom = parse_bracket(&chars[i + 1..close], &mut stereo_seen)?;
-                add_atom(&mut mol, &mut prev, &mut pending, atom);
+                let body: String = chars[i + 1..close].iter().collect(); let c_ = if body.contains("@@") { Some(true) } else if body.contains('@') { Some(false) } else { None };
+                let atom = parse_bracket(&chars[i + 1..close], &mut stereo_seen)?; let hcount = atom.implicit_h.unwrap_or(0);
+                let before = prev; add_atom(&mut mol, &mut prev, &mut pending, atom); link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(c_);
+                if hcount > 0 { nbr[mol.atoms.len() - 1].push(-1); }
                 i = close + 1;
             }
             _ => {
@@ -638,7 +643,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
                     return Err(format!("unexpected character '{}' at position {}", c, i));
                 };
                 let atom = PAtom { element: sym, charge: 0, isotope: None, pos: None, aromatic: arom, implicit_h: None, label: None };
-                add_atom(&mut mol, &mut prev, &mut pending, atom);
+                let before = prev; add_atom(&mut mol, &mut prev, &mut pending, atom); link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(None);
                 i += adv;
             }
         }
@@ -650,8 +655,9 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
         return Err("unclosed ring bond digit in SMILES".to_string());
     }
     if stereo_seen {
-        mol.note("stereochemistry marks (@, /, \\) are parsed but not interpreted");
+        mol.note("tetrahedral @/@@ are interpreted (identity compares them); double-bond / \\ marks are parsed but NOT interpreted yet");
     }
+    mol.chirality = chir; mol.nbr_order = nbr;
     // Hydrogens: bracket atoms were fixed at parse time (implicit_h Some);
     // organic-subset atoms are filled by the valence rule.
     apply_valence_fill(&mut mol, true);
@@ -661,6 +667,12 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
     Ok(mol)
 }
 
+/// I2: neighbour-order bookkeeping in SMILES order
+fn link_nbr(nbr: &mut Vec<Vec<i64>>, before: Option<usize>, idx: usize) { while nbr.len() <= idx { nbr.push(Vec::new()); } if let Some(p) = before { nbr[p].push(idx as i64); nbr[idx].push(p as i64); } }
+fn ring_nbr(nbr: &mut Vec<Vec<i64>>, cur: Option<usize>, other: Option<usize>, n: u32) {
+    let Some(c) = cur else { return }; while nbr.len() <= c { nbr.push(Vec::new()); }
+    match other { Some(o) => { if let Some(slot) = nbr[o].iter_mut().find(|x| **x == -(1000 + n as i64)) { *slot = c as i64; } nbr[c].push(o as i64); } None => nbr[c].push(-(1000 + n as i64)) }
+}
 fn add_atom(mol: &mut ParsedMol, prev: &mut Option<usize>, pending: &mut Option<(f32, bool)>, atom: PAtom) {
     let idx = mol.atoms.len();
     let arom = atom.aromatic;
@@ -1278,7 +1290,7 @@ mod tests {
 // rare highly symmetric graphs), so `same_molecule` CONFIRMS by an exact isomorphism search constrained by the refined colours. The search has a step budget; when it
 // runs out the answer is `None` = UNDECIDED (reported to the caller, never turned into yes or no).
 fn mz_fnv(mut h: u64, x: &[u8]) -> u64 { for b in x { h ^= *b as u64; h = h.wrapping_mul(0x100000001b3); } h }
-struct HeavyGraph { nb: Vec<Vec<(usize, u8)>>, inv: Vec<u64> }
+struct HeavyGraph { nb: Vec<Vec<(usize, u8)>>, inv: Vec<u64>, keep: Vec<usize> }
 fn heavy_graph(m: &ParsedMol) -> HeavyGraph {
     let all_h = m.atoms.iter().all(|a| a.element == "H");
     let keep: Vec<usize> = (0..m.atoms.len()).filter(|&i| all_h || m.atoms[i].element != "H").collect();
@@ -1289,7 +1301,7 @@ fn heavy_graph(m: &ParsedMol) -> HeavyGraph {
         match (pos.get(&b.a), pos.get(&b.b)) { (Some(&x), Some(&y)) => { nb[x].push((y, bt)); nb[y].push((x, bt)); } (Some(&x), None) => hcount[x] += 1, (None, Some(&y)) => hcount[y] += 1, _ => {} }
     }
     let inv = keep.iter().enumerate().map(|(k, &i)| { let a = &m.atoms[i]; mz_fnv(0xcbf29ce484222325, format!("{}|{}|{:?}|{}|{}|{}", a.element, a.charge, a.isotope, a.aromatic, a.implicit_h.unwrap_or(0) as u32 + hcount[k], nb[k].len()).as_bytes()) }).collect();
-    HeavyGraph { nb, inv }
+    HeavyGraph { nb, inv, keep }
 }
 fn wl_refine(g: &HeavyGraph) -> Vec<u64> {
     let n = g.inv.len(); let mut col = g.inv.clone();
@@ -1309,28 +1321,52 @@ pub fn identity_key(m: &ParsedMol) -> String {
     format!("wl-{:016x}-{}", h, c.len())
 }
 /// Some(true) = same constitution (isomorphic), Some(false) = different, None = undecided (search budget exhausted).
-pub fn same_molecule(a: &ParsedMol, b: &ParsedMol) -> Option<bool> {
+pub fn same_molecule(a: &ParsedMol, b: &ParsedMol) -> Option<bool> { same_molecule_inner(a, b, false) }
+fn same_molecule_inner(a: &ParsedMol, b: &ParsedMol, stereo_on: bool) -> Option<bool> {
     let (ga, gb) = (heavy_graph(a), heavy_graph(b)); let n = ga.inv.len();
     if n != gb.inv.len() { return Some(false); }
     let (ca, cb) = (wl_refine(&ga), wl_refine(&gb));
     { let (mut x, mut y) = (ca.clone(), cb.clone()); x.sort(); y.sort(); if x != y { return Some(false); } }
     let adj_b: std::collections::HashMap<(usize, usize), u8> = gb.nb.iter().enumerate().flat_map(|(v, l)| l.iter().map(move |&(u, bt)| ((v, u), bt))).collect();
     let mut map = vec![usize::MAX; n]; let mut used = vec![false; n]; let mut budget: u64 = 2_000_000;
-    fn go(v: usize, n: usize, ga: &HeavyGraph, ca: &[u64], cb: &[u64], adj_b: &std::collections::HashMap<(usize, usize), u8>, map: &mut Vec<usize>, used: &mut Vec<bool>, budget: &mut u64) -> Option<bool> {
-        if v == n { return Some(true); }
+    fn go(v: usize, n: usize, ga: &HeavyGraph, ca: &[u64], cb: &[u64], adj_b: &std::collections::HashMap<(usize, usize), u8>, map: &mut Vec<usize>, used: &mut Vec<bool>, budget: &mut u64, accept: &dyn Fn(&[usize]) -> bool) -> Option<bool> {
+        if v == n { return Some(accept(map)); }   // I2: a complete mapping is accepted only if `accept` agrees (stereo); otherwise the search backtracks to other mappings
         for w in 0..n {
             if *budget == 0 { return None; } *budget -= 1;
             if used[w] || ca[v] != cb[w] { continue; }
             let ok = ga.nb[v].iter().all(|&(u, bt)| map[u] == usize::MAX || adj_b.get(&(w, map[u])) == Some(&bt));
             if !ok { continue; }
             map[v] = w; used[w] = true;
-            match go(v + 1, n, ga, ca, cb, adj_b, map, used, budget) { Some(true) => return Some(true), None => return None, Some(false) => {} }
+            match go(v + 1, n, ga, ca, cb, adj_b, map, used, budget, accept) { Some(true) => return Some(true), None => return None, Some(false) => {} }
             map[v] = usize::MAX; used[w] = false;
         }
         Some(false)
     }
-    go(0, n, &ga, &ca, &cb, &adj_b, &mut map, &mut used, &mut budget)
+    let stereo = stereo_on;
+    let accept = |m: &[usize]| -> bool { if !stereo { return true; } stereo_consistent(a, b, &ga, &gb, m) };
+    go(0, n, &ga, &ca, &cb, &adj_b, &mut map, &mut used, &mut budget, &accept)
 }
+/// I2: under a heavy-atom mapping, every tetrahedral centre must agree: both unspecified, or both specified with the same handedness after re-expressing A's neighbour
+/// order in B's atoms (parity of the permutation flips @ ↔ @@). One specified and one not = DIFFERENT stereo (stated as such by `same_molecule_stereo`).
+fn stereo_consistent(a: &ParsedMol, b: &ParsedMol, ga: &HeavyGraph, gb: &HeavyGraph, m: &[usize]) -> bool {
+    let pos_a: std::collections::HashMap<usize, usize> = ga.keep.iter().enumerate().map(|(h, &o)| (o, h)).collect();
+    for (ha, &oa) in ga.keep.iter().enumerate() {
+        let ob = gb.keep[m[ha]];
+        let (ca, cb) = (a.chirality.get(oa).copied().flatten(), b.chirality.get(ob).copied().flatten());
+        match (ca, cb) { (None, None) => continue, (Some(_), None) | (None, Some(_)) => return false, _ => {} }
+        let norm = |mol: &ParsedMol, x: i64| -> i64 { if x < 0 || mol.atoms.get(x as usize).map_or(true, |at| at.element == "H") { -1 } else { x } };
+        let mapped: Vec<i64> = a.nbr_order.get(oa).cloned().unwrap_or_default().iter().map(|&x| { let y = norm(a, x); if y < 0 { -1 } else { pos_a.get(&(y as usize)).map(|&h| gb.keep[m[h]] as i64).unwrap_or(-2) } }).collect();
+        let target: Vec<i64> = b.nbr_order.get(ob).cloned().unwrap_or_default().iter().map(|&x| norm(b, x)).collect();
+        if mapped.len() != target.len() || mapped.iter().filter(|x| **x == -1).count() > 1 { return false; }
+        // permutation parity: positions of `mapped` items in `target`
+        let mut perm: Vec<usize> = Vec::with_capacity(mapped.len()); for x in &mapped { match target.iter().position(|t| t == x) { Some(p) => perm.push(p), None => return false } }
+        let mut seen = vec![false; perm.len()]; let mut swaps = 0; for i in 0..perm.len() { if seen[i] { continue; } let mut j = i; let mut len = 0; while !seen[j] { seen[j] = true; j = perm[j]; len += 1; } swaps += len - 1; }
+        if (ca.unwrap() == cb.unwrap()) != (swaps % 2 == 0) { return false; }
+    }
+    true
+}
+/// I2: identity INCLUDING tetrahedral stereo (Some(true) same stereoisomer, Some(false) different constitution OR different stereo, None undecided)
+pub fn same_molecule_stereo(a: &ParsedMol, b: &ParsedMol) -> Option<bool> { same_molecule_inner(a, b, true) }
 
 // ===== NATIVE PERCEPTION ported from the removed RDKit path (EDITED 2026-11-25, uncompiled/untested) =====
 // Operator: remove the non-native parse, drop nothing. RDKit (chemistry-mcp `chem_analyze`) gave hybridization, ring count, aromatic-ring count and canonical SMILES;
