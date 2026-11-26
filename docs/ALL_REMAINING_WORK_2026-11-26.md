@@ -224,3 +224,13 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - word_table_legacy_rows, chem_legacy and kin_legacy kept as comparison copies.
 - **Retirement gates** are in SUPERSEDED_CODE_REGISTER. Each needs a RUN step after the build: the graph / native path on the same data → a recorded comparison → retire.
 - **New EDIT:** the `graph_build` 512 MB refusal → streaming / sharded recording.
+
+## 13. Progress 2026-11-26 (later; EDITED)
+- **DNA soft-masking:** native (RepeatRegion features `source = soft_masked`) + extractor.
+- **file_beacon:** discovers EVERY FileReference by type (`KNOWN_USER_IDS` gone).
+- **graph_build:** 512 MB refusal removed.
+- **corpus_baseline split:** `baseline_native.py`.
+- **One aligner tokenizer** (`align_tokens.py`): English unchanged, Unicode for other languages.
+- **Per-language Lexicon lookup** in the aligner (it was hard-coded to "en"; cache keys `lang|word` for non-English).
+
+**Recorded gap:** stress extraction in the aligner reads ARPAbet digits. A non-English Lexicon in IPA marks stress with ˈ / ˌ, which needs a translation (IPA stress → 1 / 2 / 0), done the way the English digits are carried. Do this before the first non-English alignment.

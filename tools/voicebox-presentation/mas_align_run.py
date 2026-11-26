@@ -5,6 +5,7 @@
   human <manifest.jsonl> <out_dir> [iterations]  — manifest rows {id, audio_path, text, speaker}: words → Lexicon phones through the tool route (`lexicon_phones`), SIL at the ends, align the whole corpus
                                           by EM, write the per-utterance alignments + model (-> build_aligned_manifest.py -> speech_corpus graph -> fit_phone_acoustics.py / word_table.py; align_phones.py, dtw_align.py and fit_phone_tables.py are LEGACY — training / comparison only until this graph path has run and passed its gate; nothing new is built on them).
 Binary: target/pipelines/release/audio (override OZONE_AUDIO_BIN). All outputs under ~/ozone-data."""
+import collections
 import align_tokens as AT  # 2026-11-26: shared tokenizer
 import json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,15 +46,23 @@ def rows_from_graph(ids):
 def human(manifest, out_dir, iterations):
     os.makedirs(out_dir, exist_ok=True)
     rows = rows_from_graph(manifest[len("graph:"):].split(",")) if manifest.startswith("graph:") else [json.loads(l) for l in open(manifest)]
-    words = sorted({w for r in rows for w in AT.tokens(r["text"], r.get("language", "en"))})   # align_tokens: one tokenizer for aligner + manifest + extractors
+    # PER-LANGUAGE Lexicon (2026-11-26: the lookup was hard-coded to "en" whatever the row's language). Cache keys: English words stay plain
+    # (existing caches and every fitter reading them keep working); other languages are "<lang>|<word>" (no cross-language collision).
+    lang_of = lambda r: (r.get("language") or "en").lower()
+    key = lambda lang, w: w if lang.startswith("en") else f"{lang}|{w}"
+    by_lang = collections.defaultdict(set)
+    for r in rows:
+        for w in AT.tokens(r["text"], lang_of(r)): by_lang[lang_of(r)].add(w)
     ph = {}; miss = set(); cache = f"{out_dir}/phones_cache.json"
     if os.path.exists(cache): ph = json.load(open(cache))
-    words_todo = [w for w in words if w not in ph]
-    for k in range(0, len(words_todo), 1500):
-        o = call("lexicon_phones", {"language": "en", "words": words_todo[k:k + 1500]}); ph.update(o["phones"]); miss.update(o["missing"]); json.dump(ph, open(cache, "w"))
+    for lang, ws_ in sorted(by_lang.items()):
+        todo = sorted(w for w in ws_ if key(lang, w) not in ph)
+        for k in range(0, len(todo), 1500):
+            o = call("lexicon_phones", {"language": lang, "words": todo[k:k + 1500]})
+            ph.update({key(lang, w): v for w, v in o["phones"].items()}); miss.update(key(lang, w) for w in o["missing"]); json.dump(ph, open(cache, "w"))
     items, dropped = [], []; stress_by_item = {}
     for r in rows:
-        ws = AT.tokens(r["text"], r.get("language", "en"))
+        lg = lang_of(r); ws = [key(lg, w) for w in AT.tokens(r["text"], lg)]   # cache keys (English plain)
         if any(w not in ph for w in ws): dropped.append({"id": r["id"], "reason": "words with no Lexicon entry: " + ", ".join(w for w in ws if w not in ph)}); continue
         # a silence slot between EVERY word (monotone, non-skipping aligner: a real pause takes many frames, a non-pause takes the 1-frame minimum) so pauses are measured, not absorbed into neighbouring phones
         seq = ["SIL"]; st = [None]
