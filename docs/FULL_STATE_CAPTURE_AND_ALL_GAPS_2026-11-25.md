@@ -1,0 +1,235 @@
+# FULL STATE CAPTURE + every gap, dwelt on — 2026-11-25 (HEAD after 456085c)
+
+Operator: "do a full state capture of all, update all docs and dwell on all gaps, identify all remaining, no omission."
+This document supersedes nothing. It sits above `MASTER_STATUS_AND_REMAINING_2026-11-25.md` (§0–§12, still valid) and every ledger, and is the one place that lists **every** open item with its kind:
+- **EDIT:** code still to write.
+- **RUN:** operator-controlled execution.
+- **DATA:** must be downloaded through quarantine / `download_check`.
+- **DECISION:** the operator decides.
+- **PARKED:** the operator deferred it.
+
+Numbers below were measured at capture time (audit run, dependency dry-scan, git). Nothing here is estimated unless it says so.
+
+---
+
+## 1. The truth about build and test state
+
+| fact | measured |
+|---|---|
+| last compile-verified commit | `6545cec`. The host library and the audio / eeg / BCI / voice / spss pipelines compiled there, capped at -j1 and 3.5 GB. The EEG `Measure` unit test passed. |
+| Rust files changed since `6545cec` | **45**, across **27 pipeline crates + the host**. |
+| crates changed since `6545cec` | 3D, audio, biology, CAD, chemistry, code, control, depth, dna, eeg, electromagnetic, geospatial, haptic, hyperspectral, image, IMU, kinematics, math, network, proteomics, radar, sonar, spss, thermal, video, voice, **plus the host** (`src/grpc/mod.rs`, `src/graph_index.rs`). |
+| shared modules changed or new | `shared/align.rs`, `shared/feedback.rs` (new), `shared/matfile.rs` (new), `shared/recognize.rs` (new), `shared/spss.rs`. |
+| new crate-local modules | `CAD/step.rs`, `CAD/fcstd.rs`, `CAD/iges.rs`, `CAD/brep.rs`; `chemistry/molparse.rs` (identity, stereo, hybridization, SSSR); `geospatial/geodesy.rs`; `image/vision.rs`; `code/rustsyn.rs`; `dna/genbank.rs`; `proteomics/seqprops.rs`. Every one is **uncompiled**. |
+| tests | **None are written** for any new module listed above. The Rust ratchet test `tests/relationship_emission_ratchet.rs` exists but has never been compiled. |
+| host + all tool servers | **DOWN** since the restarts. auto_start is the operator's per-tool opt-in and was not changed. |
+| builds must use | `tools/build_guarded.sh`: `build_guard`, then -j1, MemoryMax 3500M, swap off. |
+
+**Found during this capture (fixed as edits):**
+- **The crate generator would have silently broken builds.** `tools/gen_pipeline_crates.py` rewrites every pipeline `Cargo.toml`, and it scanned only `main.rs` with a dependency table that lacked 7 crates.
+  - A regeneration would have **dropped**: `zip` (CAD `.FCStd`), `syn` + `proc-macro2` (code `ParseRust`), `image` features webp/tiff/exr (vision), `symphonia` (decode in audio/sound/spss), `sha2` (consciousness_integrity) and `ed25519-dalek` (auth).
+  - Fixed: it now scans every module file plus `#[path]` shared modules, and the table carries all 7.
+  - A dry comparison (no cargo) over all 83 crates now differs only by **unused** dependencies: `reqwest` in zero_shot_simulation, and `flate2` in hyperspectral, which no Rust code there uses (the hyperspectral .mat work is in Python via `tools/shared/native_mat.py`).
+- **`gen_pipeline_crates.py --check-only` is NOT a dry run.** It runs `cargo check` on all 83 crates, which is an OOM risk on this laptop. I started it once by mistake during this capture, stopped it within the timeout, and verified that no cargo/rustc was left and no file changed. The script now says so in a code comment. The safe dry check is `scan_deps` only.
+
+---
+
+## 2. Everything EDITED since the last build (one line each; detail in the ledgers)
+- **Voice / ASR:**
+  - K1–K11 (cells, backoff, coverage, provenance, source inversion, reductions, ladder, second ruler, SPSS coverage, reference voices, per-class timing); X7.
+  - A1–A7 native recogniser (graph LM, Lexicon export with every alternate, prefix-tree beam decoder, `Recognize`, eval, LID); A8 `native` STT backend (Whisper stays the default until A4 passes).
+  - F4 error-cell re-fit.
+- **EEG:** native .mat Level-5 + EEGLAB readers, `ReadMat`, `Measure` via file path, J3 emissions, F6 suspect channels, K12/K13 feature builder.
+- **Identity hubs:**
+  - I1 Compound (`IdentityKeys`, `identity_hub` extractor, builder); I2 tetrahedral stereo; I3–I5 authoritative-id hubs; I6 canonical CIDR; I7 code symbols.
+  - I8 review site `identity_equivalence` + `review_identity_candidates.py` + YES-only merges.
+- **Feedback loops:** F1 contract, F2 lines (gate written), F3 video (gate written), F4 voice (gate = ladder), F5 audio, F6 EEG, F7 geo exact relations, F8 atom balance, F9 CAD topology, F10 radar + sonar, F11 code receivers, F12 splice signals, F13 transfer candidates.
+- **CAD:** C1 STEP; C2 FCStd; C2b `.brp`; C3 IGES; C4 exact planar straight-edged areas; C5 analytic discs/washers/cylinder bands + circle edge lengths; F9.
+- **Non-native removal:**
+  - RDKit, Biopython, sympy, PySceneDetect, trimesh (convex hull included), shapely/pyproj, OpenCV, scipy/h5py .mat, ffmpeg loudness.
+  - craft-mcp cinema → the native video `Cinema` action.
+  - 13+ caps removed, including the SMILES 5000-character refusal.
+- **Relationships:**
+  - J1–J15; K14 Measure in IMU/radar/HSI/video.
+  - K17 emissions in every modality; 11 CROSS types via graph_crosslink typed rules.
+  - K17 ANALYSIS batch: IsomerOf; IMU RotatesAbout / AcceleratesAlong / SensorMeasures; dna ORF → TranslatesTo → Protein; video TransitionsTo / ContinuesFrom; geo ConnectsTo.
+- **Tools:**
+  - security-mcp hardware/host-health; `build_guarded.sh`; `health_probe.py`.
+  - graph-mcp `graph_link`, `graph_tokens`, `identity_hub`, `code_symbols` extractors.
+  - `/capability/gap` (K19).
+  - Generator fix (§1).
+
+---
+
+## 3. Relationship emission — measured now
+Audit at capture time, after the ratchet:
+- **227 declared types are never emitted.**
+  - **50** are reserved, each with a reason: they are written by a link pass, or deliberately not derived.
+  - **177 are open**: **176 ANALYSIS** + **1 CROSS** (ThermalBridgeTo, reclassified as needing zone extents).
+- **No regressions.** 8 types moved to emitted this round; the baseline is ratcheted.
+
+Open ANALYSIS types by modality (live list: `docs/EMISSION_TRIAGE_K16_2026-11-25.md`):
+
+| modality | open | modality | open |
+|---|---|---|---|
+| radar | 19 (9 are generic semantic types: Implies, Supports, …) | biology | 20 |
+| 3D | 12 | network | 11 |
+| math | 10 | sonar | 10 |
+| CAD | 9 | sound | 8 |
+| proteomics | 8 | code / control / EM / haptic | 7 each |
+| depth / dna / geospatial | 6 each | thermal | 5 (+ ThermalBridgeTo) |
+| video | 3 (AppearsIn, SimilarTo, TranscribedAs) | kinematics | 5 |
+| image | 4 | chemistry | 2 (SimilarTo, ImplementedBy) |
+| hyperspectral | 3 | IMU | 1 (ExperiencesForce) |
+
+**Dwelling on the 177 — they fall into four kinds, and each needs a different thing:**
+1. **Similarity / judgement types** (SimilarTo in 7 modalities, AlternativeTo, Represents, Describes, Implies / Contradicts / Supports / Elaborates / Summarizes, CorrelatesWith).
+   - These are **not derivable** by a rule. Each needs a call site: candidate → yes/no strength-N review, the call-site-expansion doctrine.
+   - **Gap:** no generic "relationship judgement" call site exists. Only `identity_equivalence` and the five audio/lexicon sites do.
+2. **Types needing a product the analysis does not compute.** Examples:
+   - TranscribesTo (transcripts), ExperiencesForce (segment mass), ThermalBridgeTo (zone extents), HeatFluxThrough (flux through a boundary).
+   - DetectedAtRange (range bins), TDOALocalizes (multi-receiver timing), GearMatesTo (gear geometry), AdvertisesPrefix / NAT_ted_To (routing tables).
+   - These need the **analysis product added first** (a Measure step or a parser of the real format).
+3. **Types needing external reference data:** Catalyzes / Inhibits / DerivedFromGene / CausesDisease / PhenotypeOf / LigandReceptorOf / HomologousTo.
+   - These need an annotation backbone: UniProt, GO, Reactome, OMIM/HPO, ChEMBL. All are **DATA** items, downloaded through quarantine.
+4. **Animation / rig / simulation types** (3D BoundTo, DrivenBy, Animates, KeyframeAt, NLABlends, CollidesWith, CachedAs; control Stabilizes, GainScheduledBy).
+   - The parsers do not read those sections of the files yet (.blend animation data, rig constraints, simulation caches, controller schedules). **EDIT**: extend the readers.
+
+Other emission gaps the audit shows:
+- **Recorded graphs with ZERO edges:** text × 4 and crosslink × 1. These are graphs that link nothing; they should be re-recorded, or explained.
+- **Fixture data with no recorded graph:** antenna, audio, bio, control, depth, eeg, graphfork, hyper, imu, librispeech × 5 splits, mesh, radar, robot, speech_lang, thermal (19 dirs). This is K18, a RUN.
+
+---
+
+## 4. EVIDENCE that has no reader — the biggest systemic gap found in this capture
+Several feedback loops write **evidence for review** onto nodes, but **nothing reads them**. A grep over tools/src/assets found no consumer outside the writer:
+
+| evidence property | written by | reader |
+|---|---|---|
+| `diarization_review` | audio F5 | none |
+| `suspect_channel` | EEG F6 | none |
+| `candidate_track` | radar / sonar F10 | none |
+| `transfer_candidates` | proteomics F13 | none |
+| `isomer_undecided`, `undecided_components`, `unresolved_components` | chemistry K17 / I | none |
+| `atom_balance` | chemistry F8 | none |
+| `candidate_cuts_near_audio_onsets_s` | video F3 | its gate only |
+
+Under the doctrines ("confetti never dropped"; "judgments are yes/no via strength-N"), evidence that reaches no review is **as good as dropped**. Remaining **EDIT**:
+- **E1.** One evidence-review call site.
+  - Scan recorded graphs for these properties, then send each item, with its evidence, to a yes/no judge site per kind (new JUDGE_SITES: `diarization_review`, `channel_suspect`, `track_association`, `annotation_transfer`, `reaction_balance`, `isomer_review`).
+  - Record answers as Run nodes, and apply only YES answers as new versions (originals kept) — the I8 pattern.
+- **E2.** The same scanner feeds `/capability/gap` when a flag shows a **missing capability**, not a data question. Example: undecided isomorphism means the search budget ran out, so a better canonicaliser is needed.
+- **E3.** Expose each flag in the UI review views (J16/H23, last).
+
+---
+
+## 5. Remaining EDITS — complete list by area
+
+### 5.1 Before / with the build pass
+- **B1.** Unit tests for every new module, written in the build pass so they can run. One for each:
+  - STEP (a cube: 6 faces, 12 edges, exact areas); IGES (a minimal B-rep file); `.brp` (a box with a triangulation); FCStd (a two-feature document).
+  - matfile (v5 compressed); EEGLAB; `recognize` (a two-word grammar); molparse identity + stereo (`C[C@H](N)O` vs `C[C@@H](N)O` must differ; vs `C[C@H](N)O` written another way must match).
+  - geodesy (a known Vincenty case); vision (a synthetic line); rustsyn (a fixture file); the Cinema FFT (a sine).
+  - Real-data cases come from the fixture dirs, not mocks.
+- **B2.** Compile the `relationship_emission_ratchet.rs` test.
+- **B3.** Fix the compile errors the first pass will surface. Known risk list: master §7, plus these from this session:
+  - chemistry `accept(map)` `&mut Vec` → `&[usize]` coercion;
+  - the immediately-called `FnMut` closures in brep.rs / cinema;
+  - `IdentityKeys` tuple indices;
+  - IMU `mc.windows` borrow inside `if let Some(ref mc)`;
+  - DNA ORF node ids computed from max (the counter is not used afterwards — verified);
+  - video `Shot` sort by reference.
+
+### 5.2 Identity
+- **I2b:** double-bond (cis/trans) stereo from `/` and `\`.
+- **I8b:** apply YES answers for "name without an id" candidates (only "one name, different ids" merges are applied today).
+- **I9:** write the hub id back onto source nodes (`identity` property), so every graph points at its hub, not only container to container.
+- **I10:** hubs for the remaining domains: Material, Place (gazetteer), Device / Emitter (EM), Person / Speaker (voice — the speaker hub already exists informally via profiles).
+
+### 5.3 Feedback loops
+- **F-gates:** gate scripts for F5 and F10 (labelled data needed: diarization truth; tracked targets with truth).
+- **F10:** thermal / EM / IMU / depth need an **association (track) product** first.
+- **F2 / F3 / F4:** gates written, but not RUN (§6).
+
+### 5.4 CAD
+- **C5b:** general tessellation for cones, spheres, tori, B-splines and partial arcs, giving areas.
+- **C6:** volumes (divergence theorem over a closed tessellated shell, orientation from the shell).
+- **C7:** centroids; GD&T/PMI reading from STEP AP242.
+- **C8:** binary BRep; Locations in `.brp`.
+- **IGES:** areas, and 186/514 orientation.
+- CAD ANALYSIS relations: ToleranceChain, GDTAppliesTo, DatumOf, MatesWidth, ConstrainsComponent (need PMI and assembly reading).
+
+### 5.5 Native parsers still to write
+- Python grammar (replacing `ast`) and ECMAScript / TypeScript (replacing tree-sitter). The grammar crates are pulled in the build pass.
+- v7.3 HDF5 .mat (native HDF5 reader).
+- `code_symbols` covers **Rust only**; Python / JS / TS symbol hubs follow the parsers.
+
+### 5.6 Chemistry / biology non-native lists (each named in `not_native_yet`)
+- logP (Crippen table — **DATA**), SMARTS, fingerprints, the instability index (DIWV table — **DATA**).
+- Nonlinear solving (math), loudness range (audio).
+
+### 5.7 Voice / WER levers (master §4.3, unchanged)
+- L5 same-word retrieval consumed by the renderer.
+- One shared cell source for SPSS and the rule engine.
+- Registered-profile REFRESH path on re-fit (the host only creates profiles).
+- Recogniser context trees, replacing the context-independent Gaussians.
+- Thin per-sex / ZH cells need corpora (**DATA**).
+
+### 5.8 Relationships
+- The 177 open types, in the four kinds of §3.
+- E1–E3 (§4).
+- A generic relationship-judgement call site (§3, kind 1).
+
+### 5.9 Hygiene found in this capture
+- **H-dep:** remove or use `flate2` in hyperspectral; remove the unused `reqwest` in zero_shot_simulation, or leave it to the generator.
+- **H-gen:** run the generator (it writes the files) **only** in the build pass, then build with `build_guarded.sh`. Never `--check-only` outside it.
+- **H-cinema:** `Cinema` decodes the video twice (once for the boundary histograms, once for RGB). That is correct but costs double I/O; merge the passes later.
+- **H-empty:** `sonar/real.rs`, `electromagnetic/real.rs` and `craft-mcp/studies/__init__.py` have been zero bytes since their first commit (checked in history). They are not losses: either delete them or give them content.
+
+### 5.10 UI (LAST, operator)
+J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-modality status, review / approval views (E3, I8, the feedback evidence), and marketplace relations.
+
+---
+
+## 6. RUNS (operator-controlled, in order)
+1. `build_guarded.sh` per crate. Order: host lib → shared-heavy crates (audio, voice, spss, eeg) → the rest. Fix the errors, write the B1 tests, run them.
+2. Start the host and tool servers (auto_start opt-ins); confirm with `tool_servers`.
+3. Lexicon resolve for the new corpora; `link_prompt_words.py`.
+4. Streaming alignment of all graphed speech, then remeasure baselines → `calibrate_source` → class profiles → registration check.
+5. Fits: context cells, trajectories, reductions `--install`, variation `--class`; SPSS Train.
+6. Ladder on the held-out set plus the second ruler; A4 native-vs-Whisper on held-out human speech (decides A8).
+7. **Gates:** F2 `eval_lines_feedback.py`, F3 `eval_video_feedback.py`, F4 via ladder `--table`. Adopt only on a pass; the operator flips the defaults.
+8. **EEG:** `verify_karaone_pairing.py --record`, `build_eeg_features.py`, then the eeg_trials graph, `link_lineage.py`, `fit_eeg_trials.py`.
+9. **Hubs:** `build_identity_hub.py`, then `build_name_hub.py` × 4, then `review_identity_candidates.py`, then rebuild with `--accepted`; `code_symbols` on the repo.
+10. **K18:** one real recorded graph per fixture dir (19), then re-run audit / triage / candidates.
+11. Cinema on a real video. This is the parity check against the retired Python study on the same file.
+12. **EU:** local first, then sync. Diff EU against local, reconcile EU-only pipelines into local, then deploy. **Nothing from this whole period is on EU yet.**
+
+## 7. DATA (all through quarantine / download_check)
+- **Reference backbones:** NCBI taxonomy, HGNC, UniProt (+ GO), DrugBank / ChEMBL, Reactome, OMIM / HPO.
+- **Tables:** DIWV (instability index), Crippen logP.
+- **Models:** the second ASR ruler model.
+- **Corpora:** for thin cells (ZH, single-sex); labelled lines (F2 gate), diarization truth (F5 gate), tracked targets (F10 gate).
+
+## 8. DECISIONS (operator)
+- auto_start opt-in per tool.
+- **OpenRouter key rotation** (it was pasted in chat once) and a vault unlock from an operator session.
+- The second ASR model.
+- K17 tail priority by modality.
+- Whether an interior route crossing without a node is a junction (geo ConnectsTo is endpoints-only today).
+- Whether F5 / F10 evidence flags need gates before they are shown (they change no measurement).
+- When to flip the F2 / F3 defaults after their gates.
+
+## 9. PARKED
+- Phone / USB (R8–R10, OTG): no attach event on any port.
+- Piper removal (only after the reference set and approval).
+- Microphone stays OFF (consent gate unchanged).
+
+## 10. Doctrine check on this period's own work (my call)
+- **No caps:** the remaining slices are message truncations only (master §10). The 60-keyframe cinema cap and the SMILES 5000 cap are gone.
+- **No confidence:** new code writes yes/no or present/absent. `confidence: 1.0` is still set on new DNA ORF nodes because the struct field is required. It is a **legacy field**, not a judgement; removing it from the struct is an EDIT (**H-conf**) across the DNA and chemistry structs.
+- **Static rules standing in for judgement** (call-site review):
+  - The F5 IQR fence and the F10 3 × median gate are data-derived thresholds that only **nominate** candidates. Acceptable only if E1 reviews what they nominate; today nothing does (§4).
+  - The 0.7 × chance factor in Cinema `closer_than_chance` is a fixed constant presented as a yes/no. It should become a paired comparison (cut-to-onset distances against the chance distribution, with an interval). **EDIT: H-cinema2.**
+  - IMU "axis of largest std" picks one axis even when two are nearly equal. Report all three stds (already in the content) and the ratio, and let review judge ties. **EDIT: H-imu.**
+- **Real data only:** every gate and test in §5 / §6 names real fixtures or corpora; no mocks.

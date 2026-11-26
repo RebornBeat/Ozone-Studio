@@ -278,3 +278,5 @@
 - dna **TranslatesTo**: every analysis ORF becomes an ORF node (span/strand/frame/codons; Contains from the sequence; interval relations apply) and its computed translation a Protein node; ORF —TranslatesTo→ Protein. **TranscribesTo** stays a gap: no transcript nodes (exons without splice evidence are not a transcript).
 - video **TransitionsTo / ContinuesFrom**: consecutive frame-adjacent shots (a cut joins them) get TransitionsTo with the cut time; ContinuesFrom (next → previous) when both shots carry the same scene_id. Gapped shots get neither.
 - geospatial **ConnectsTo**: routes whose ENDPOINTS coincide exactly (stored lon/lat; no snapping) — junction point kept on the edge; interior crossings not asserted (over/underpasses).
+
+**State capture 2026-11-25:** the open items of this ledger are consolidated, with every gap, in docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md (identity §5.2 · CAD §5.4 · feedback §4 + §5.3 · parsers §5.5 · relationships §3 + §5.8 · runs §6).

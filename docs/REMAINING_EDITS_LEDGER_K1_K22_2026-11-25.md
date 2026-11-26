@@ -87,3 +87,5 @@ Math (K17 update 5, 2026-11-25): BindsVariable (variables introduced with a quan
 Code (K17 update 6, 2026-11-25): PRODUCT STEP Variable + Type nodes (were never graphed); TypeOf (exact declared-type name), Exports (exact exported-symbol name).
 Biology (K17 update 7, 2026-11-25): PRODUCT STEP DrugNode (new node type) + DrugTargetedBy; Pollination → PolllinatesOrDispurses (the analysis' own class); InhabitedBy habitat → keystone species (exact scientific name); AssociatedWith disease → drug target (exact gene symbol).
 Chemistry (K17 update 8, 2026-11-25): Produces / ReactsWith / CatalyzedBy from each reaction's own SMILES (reactants>agents>products), exact SMILES match to Molecule nodes; misses listed as unmatched_components (no canonicalisation).
+
+**State capture 2026-11-25:** the open items of this ledger are consolidated, with every gap, in docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md (identity §5.2 · CAD §5.4 · feedback §4 + §5.3 · parsers §5.5 · relationships §3 + §5.8 · runs §6).

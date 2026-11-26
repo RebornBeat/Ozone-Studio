@@ -7852,3 +7852,11 @@ Voice/graph levers K1–K11, EEG/cross-modal K12–K15, all-modality emission K1
 Voice: cell backoff + coverage + provenance, source inversion, reductions, ladder, second ruler, SPSS coverage, reference voices (never training), per-class timing. Graph/tools: graph_tokens, graph_link, /capability/gap graduation, tool_servers report, build_guarded.sh. EEG/IMU/radar/hyperspectral/video native Measure + EEG feature builder. Emissions: video/radar/sonar/DNA added (ratchet re-written). K17 remainder = geospatial/chemistry/thermal/… DERIVE + ANALYSIS + CROSS classes per triage. Host + all tool servers currently DOWN after the crash.
 
 ## 2026-11-25 (CC) — K17 DERIVE class completed (no build, no test): thermal, EM, depth, geospatial, image, chemistry, hyperspectral emissions; underivable types reserved with reasons; worklist docs/EMISSION_CANDIDATES_K17_2026-11-25.md
+
+## 2026-11-25 (CC) — FULL STATE CAPTURE (no build, no test)
+docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
+- **Last compile-verified commit:** 6545cec. 45 Rust files in 27 crates plus the host are uncompiled since then.
+- **Relationships:** 177 open types (176 ANALYSIS + ThermalBridgeTo); the ratchet shows no regression.
+- **Generator fixed:** gen_pipeline_crates now scans module and #[path] files; the dependency table gained zip, syn, proc-macro2, image, symphonia, sha2 and ed25519-dalek.
+- **Systemic gap:** 7 evidence flags have no reader (E1 review call site).
+- **Next:** the operator's capped build, with B1 unit tests on real fixtures.

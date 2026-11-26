@@ -82,3 +82,10 @@ Feedback loops EDITED so far (2026-11-25): F1 contract, F2 lines, F3 video (cand
 - K17: 11 CROSS types via crosslink typed rules; ANALYSIS batch: chemistry IsomerOf, IMU RotatesAbout/AcceleratesAlong/SensorMeasures, dna ORF→TranslatesTo→Protein, video TransitionsTo/ContinuesFrom, geospatial ConnectsTo. Recorded gaps: ThermalBridgeTo (zone extents), TranscribesTo (transcripts), ExperiencesForce (segment mass). ~175 ANALYSIS types remain.
 - Still non-native, kept deliberately: Python `ast` / tree-sitter JS/TS (grammar crates added with the build pass), ffmpeg decoder, Whisper ruler, FreeCAD Tier 3.
 - NEXT when the operator says go: capped per-crate build+test (tools/build_guarded.sh) — first compile of a large body of new code; expect errors crate by crate.
+
+## 13. FULL STATE CAPTURE (2026-11-25, end of day)
+Everything open — EDIT / RUN / DATA / DECISION / PARKED, measured — is in docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md. New findings there:
+- §1: the crate generator would have dropped 7 hand-added dependencies (fixed), and `--check-only` is a full cargo check.
+- §3: 177 open relationship types in four kinds.
+- §4: seven evidence flags with no reader (E1–E3).
+- §10: a doctrine check on this period's own code (H-conf, H-cinema2, H-imu).

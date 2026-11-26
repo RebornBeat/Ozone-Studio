@@ -6,15 +6,15 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 |---|---|---|---|---|
 | 3D | 12 | 0 | 0 | 12 |
 | CAD | 9 | 0 | 0 | 9 |
-| IMU | 4 | 0 | 0 | 4 |
+| IMU | 1 | 0 | 0 | 1 |
 | biology | 20 | 0 | 0 | 20 |
-| chemistry | 3 | 0 | 0 | 3 |
+| chemistry | 2 | 0 | 0 | 2 |
 | code | 7 | 0 | 0 | 7 |
 | control | 7 | 0 | 0 | 7 |
 | depth | 6 | 0 | 0 | 6 |
-| dna | 7 | 0 | 0 | 7 |
+| dna | 6 | 0 | 0 | 6 |
 | electromagnetic | 7 | 0 | 0 | 7 |
-| geospatial | 7 | 0 | 0 | 7 |
+| geospatial | 6 | 0 | 0 | 6 |
 | haptic | 7 | 0 | 0 | 7 |
 | hyperspectral | 3 | 0 | 0 | 3 |
 | image | 4 | 0 | 0 | 4 |
@@ -26,8 +26,8 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sonar | 10 | 0 | 0 | 10 |
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
-| video | 5 | 0 | 0 | 5 |
-| **total** | **185** | **0** | **1** | **184** |
+| video | 3 | 0 | 0 | 3 |
+| **total** | **177** | **0** | **1** | **176** |
 
 ## 3D — 12 types
 
@@ -37,17 +37,17 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (9): ParametricDrivesFeature, ConstrainsComponent, ToleranceChain, GDTAppliesTo, DatumOf, RequiresMaterial, ConstraintLimitsDeformation, ToleranceAffectsAssemblyFit, MatesWidth
 
-## IMU — 4 types
+## IMU — 1 types
 
-- **ANALYSIS** (4): AcceleratesAlong, RotatesAbout, ExperiencesForce, SensorMeasures
+- **ANALYSIS** (1): ExperiencesForce
 
 ## biology — 20 types
 
 - **ANALYSIS** (20): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf
 
-## chemistry — 3 types
+## chemistry — 2 types
 
-- **ANALYSIS** (3): SimilarTo, IsomerOf, ImplementedBy
+- **ANALYSIS** (2): SimilarTo, ImplementedBy
 
 ## code — 7 types
 
@@ -61,17 +61,17 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (6): DistanceTo, SurfaceGeometryOf, FillsVolume, ReconstructedFrom, ScanCoverage, NormalField
 
-## dna — 7 types
+## dna — 6 types
 
-- **ANALYSIS** (7): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, HomologousTo, SimilarTo, ImplementedBy
+- **ANALYSIS** (6): TranscribesTo, RegulatedBy, Regulates, HomologousTo, SimilarTo, ImplementedBy
 
 ## electromagnetic — 7 types
 
 - **ANALYSIS** (7): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf
 
-## geospatial — 7 types
+## geospatial — 6 types
 
-- **ANALYSIS** (7): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, NearTo
+- **ANALYSIS** (6): LocatedAt, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, NearTo
 
 ## haptic — 7 types
 
@@ -118,7 +118,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 - **CROSS** (1): ThermalBridgeTo
 - **ANALYSIS** (5): AffectsBiologicalProcess, CausesExpansion, CausesContraction, HeatFluxThrough, EvolutionOf
 
-## video — 5 types
+## video — 3 types
 
-- **ANALYSIS** (5): AppearsIn, SimilarTo, TransitionsTo, ContinuesFrom, TranscribedAs
+- **ANALYSIS** (3): AppearsIn, SimilarTo, TranscribedAs
 
