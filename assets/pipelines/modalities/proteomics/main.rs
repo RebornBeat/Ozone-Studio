@@ -26,6 +26,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
 
 #[path = "../../shared/link_handler.rs"]
@@ -47,6 +48,10 @@ mod capture;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ProteomicsModalityAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE FASTA sequence properties — every record of the file (no cap): length, molecular weight (average masses),
+    /// isoelectric point (charge bisection, Bjellqvist-type pK set as used by EMBOSS/Biopython), GRAVY (Kyte–Doolittle), aromaticity, and Biopython's composition
+    /// proxy for helix/turn/sheet fractions (labelled as a composition proxy, NOT a structure prediction). `not_native_yet` lists the instability index (DIWV table).
+    SequenceProperties { file_path: String },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
     /// Analyze a protein sequence / structure / expression dataset
@@ -1175,6 +1180,9 @@ pub enum ProteomicsOperation {
 pub struct ProteomicsModalityOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_error: Option<String>,
+    /// 2026-11-25: native FASTA sequence properties (SequenceProperties action)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_properties: Option<serde_json::Value>,
     pub success: bool,
     pub graph_id: Option<u64>,
     pub graph: Option<ProteomicsGraph>,
@@ -1449,16 +1457,9 @@ Return ONLY the interaction type string, nothing else."#,
     }
 
     fn compute_sequence_properties(sequence: &str) -> (f64, f32) {
-        // Molecular weight: average amino acid mass ~111 Da
-        let mw_da = sequence.len() as f64 * 111.1;
-
-        // Isoelectric point: simplified Lehninger scale
-        let pos_aa_count = sequence.chars().filter(|&c| matches!(c, 'K' | 'R' | 'H')).count() as f32;
-        let neg_aa_count = sequence.chars().filter(|&c| matches!(c, 'D' | 'E')).count() as f32;
-        let pI = 7.0 + 0.5 * (pos_aa_count - neg_aa_count) / (sequence.len() as f32 + 0.01);
-        let pI = pI.clamp(3.0, 12.0);
-
-        (mw_da, pI)
+        // EDITED 2026-11-25: was a stand-in (length × 111.1 Da; a linear pI guess) — now the published methods (seqprops below): average-mass MW and charge-bisection pI
+        let p = seqprops::props(sequence);
+        (p.molecular_weight, p.isoelectric_point as f32)
     }
 }
 
@@ -2176,6 +2177,12 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
                 }),
                 Err(e) => Ok(ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
             }
+        }
+        ProteomicsModalityAction::SequenceProperties { file_path } => {
+            let text = std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?;
+            let recs = seqprops::parse_fasta(&text);
+            let rows: Vec<serde_json::Value> = recs.iter().map(|(id, seq)| { let p = seqprops::props(seq); serde_json::json!({"id": id, "length": p.length, "unknown_residues": p.unknown, "molecular_weight": p.molecular_weight, "isoelectric_point": p.isoelectric_point, "gravy": p.gravy, "aromaticity": p.aromaticity, "helix_fraction": p.helix, "turn_fraction": p.turn, "sheet_fraction": p.sheet, "fractions_basis": "composition proxy (Biopython definition), not a structure prediction", "not_native_yet": ["instability_index (Guruprasad DIWV table)"]}) }).collect();
+            Ok(ProteomicsModalityOutput { success: true, sequence_properties: Some(serde_json::json!({"proteins": rows, "records": recs.len(), "engine": "native proteomics pipeline (seqprops)"})), ..Default::default() })
         }
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,

@@ -3,7 +3,7 @@
   scenes      PySceneDetect ContentDetector + AdaptiveDetector scene boundaries (a second opinion for the video transitions)
   mesh_check  trimesh: watertight, winding consistency, Euler number, genus, volume, bodies, convex-hull ratio (a second opinion for StudyMesh)
   geo         shapely + pyproj: per-feature validity (with reason), GEODESIC area (km2) and perimeter, centroid
-  protein     Biopython ProtParam: molecular weight, isoelectric point, GRAVY, aromaticity, instability index, secondary-structure fractions (adds the pI the protein graph lacks)
+  protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
               (distance from each transition to the nearest audio onset)
   vfx         VFX integration measurements of a CG render against a plate (two images): grain / noise match, colour match (CIELAB means + deltaE), matte edge softness (10-90 % alpha width)
@@ -54,16 +54,16 @@ def geo(path):
     return {"features": out, "invalid": sum(1 for i in out if not i["valid"])}
 
 def protein(path):
-    from Bio import SeqIO
-    from Bio.SeqUtils.ProtParam import ProteinAnalysis
-    res = []
-    for rec in SeqIO.parse(path, "fasta"):
-        seq = "".join(c for c in str(rec.seq).upper() if c in "ACDEFGHIKLMNPQRSTVWY")
-        if not seq: continue
-        pa = ProteinAnalysis(seq); h, t, s = pa.secondary_structure_fraction()
-        res.append({"id": rec.id, "length": len(seq), "molecular_weight": round(pa.molecular_weight(), 2), "isoelectric_point": round(pa.isoelectric_point(), 2), "gravy": round(pa.gravy(), 4),
-                    "aromaticity": round(pa.aromaticity(), 4), "instability_index": round(pa.instability_index(), 2), "helix_fraction": round(h, 3), "turn_fraction": round(t, 3), "sheet_fraction": round(s, 3)})
-    return {"proteins": res}
+    """NATIVE (2026-11-25): every FASTA record measured by the proteomics PIPELINE's `SequenceProperties` (ported ProtParam methods: average-mass MW, charge-bisection pI,
+    Kyte–Doolittle GRAVY, aromaticity, Biopython's composition-proxy fractions — labelled). Biopython removed; the instability index is listed in `not_native_yet` per protein."""
+    import subprocess
+    binp = os.environ.get("OZONE_PROTEOMICS_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "proteomics"))
+    p = subprocess.run([binp], input=json.dumps({"action": {"type": "SequenceProperties", "file_path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=3600)
+    try: j = json.loads(p.stdout)
+    except Exception: raise RuntimeError(f"native proteomics pipeline returned no JSON: {(p.stderr or p.stdout)[:300]}")
+    if not j.get("success"): raise RuntimeError(f"native proteomics failed: {j.get('error')}")
+    sp = j.get("sequence_properties") or {}
+    return {"proteins": sp.get("proteins", []), "records": sp.get("records"), "engine": sp.get("engine")}
 
 GROUPS = {"carbonyl": "[CX3]=[OX1]", "amide": "[NX3][CX3](=[OX1])", "carboxylic_acid": "[CX3](=O)[OX2H1]", "hydroxyl": "[OX2H][#6]", "amine": "[NX3;H2,H1;!$(NC=O)]", "aromatic_ring_atom": "a", "halogen": "[F,Cl,Br,I]", "nitro": "[N+](=O)[O-]"}
 def chem(path):

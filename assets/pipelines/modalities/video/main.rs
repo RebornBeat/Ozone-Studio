@@ -158,7 +158,6 @@ pub struct VideoModalityOutput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum VideoResult {
-    Measured(serde_json::Value),
     Analysis(VideoAnalysisResult),
     Graph(VideoGraph),
     Query(QueryResult),
@@ -169,6 +168,8 @@ pub enum VideoResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    /// 2026-11-25: untagged catch-all value variant kept LAST so it cannot shadow the typed variants on deserialisation
+    Measured(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

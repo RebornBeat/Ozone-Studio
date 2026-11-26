@@ -140,7 +140,7 @@ const FAMILIES = {
     autotool_scenes: "PySceneDetect content + adaptive scene boundaries of a video (independent second opinion for the video transitions)",
     autotool_mesh_check: "trimesh checks of a mesh: watertight, winding, Euler number, genus, volume, bodies (independent second opinion for the mesh study)",
     autotool_geo: "shapely + pyproj: per-feature validity and GEODESIC area / perimeter of a GeoJSON",
-    autotool_protein: "Biopython ProtParam of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, instability index, secondary-structure fractions",
+    autotool_protein: "NATIVE proteomics pipeline over every record of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, composition-proxy fractions (instability index listed not_native_yet)",
     autotool_cinema: "cinematography measurements of a video: pacing / rhythm, per-shot composition and grading consistency, audio-visual sync with a chance baseline",
     autotool_vfx: "VFX integration measurements of a CG render (+ optional plate): grain match, CIELAB colour difference, matte edge softness",
     autotool_chem: "NATIVE chemistry pipeline over every molecule of an SDF / SMILES file (no cap): formula, masses, SSSR rings, aromatic rings, Lipinski donors/acceptors, rotatable bonds, functional groups, graph-identity basis; parser rejects listed",

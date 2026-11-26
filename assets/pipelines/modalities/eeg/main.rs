@@ -187,7 +187,6 @@ pub enum EEGResult {
     Events(EventDetectionResult),
     Bands(BandExtractionResult),
     Measured(MeasureResult),
-    MatContents(serde_json::Value),
     Connectivity(ConnectivityResult),
     Sleep(SleepStagingResult),
     Epochs(EpochExtractionResult),
@@ -197,6 +196,8 @@ pub enum EEGResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    /// 2026-11-25: untagged catch-all value variant kept LAST so it cannot shadow the typed variants on deserialisation
+    MatContents(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

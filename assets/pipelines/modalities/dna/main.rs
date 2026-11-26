@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
@@ -46,6 +47,13 @@ pub struct DNAModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DNAAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE GenBank summary — accession, organism, length, topology, GC % (Biopython gc_fraction definition), gene and CDS
+    /// counts, every feature key counted. `fasta_path` supplies the sequence of a CON record (as the old worker did).
+    GenBankInfo { path: String, #[serde(default)] fasta_path: Option<String> },
+    /// every gene / CDS feature whose /gene qualifier equals `gene_name` (case-insensitive): 1-based inclusive spans, strand, locus_tag, product
+    FindGene { path: String, gene_name: String },
+    /// translate a nucleotide sequence with an NCBI genetic-code table (1, 4 or 11)
+    Translate { sequence: String, #[serde(default)] table: Option<u32> },
     /// Analyze DNA/RNA/protein sequence
     AnalyzeSequence {
         sequence: SequenceData,
@@ -177,6 +185,8 @@ pub enum DNAResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    /// 2026-11-25: native GenBank / gene / translation results (LAST: an untagged Value variant would shadow the typed ones if listed first)
+    Json(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -948,6 +958,24 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("Align", DNAResult::Alignment(result))
         }
 
+        DNAAction::GenBankInfo { path, fasta_path } => {
+            let mut r = genbank::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?);
+            if r.sequence.is_empty() { if let Some(fp) = &fasta_path { r.sequence = std::fs::read_to_string(fp).map_err(|e| format!("{fp}: {e}"))?.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase(); r.notes.push(format!("sequence taken from {fp}")); } }
+            let mut keys: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new(); for f in &r.features { *keys.entry(f.key.clone()).or_insert(0) += 1; }
+            ("GenBankInfo", DNAResult::Json(serde_json::json!({"accession": r.accession, "version": r.version, "organism": r.organism, "locus": r.locus, "length_bp": if r.sequence.is_empty() { r.length_bp } else { Some(r.sequence.len()) }, "topology": r.topology, "gc_content_percent": genbank::gc_percent(&r.sequence), "gene_count": keys.get("gene").copied().unwrap_or(0), "cds_count": keys.get("CDS").copied().unwrap_or(0), "feature_keys": keys, "notes": r.notes, "engine": "native GenBank reader"})))
+        }
+        DNAAction::FindGene { path, gene_name } => {
+            let r = genbank::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?);
+            let want = gene_name.trim().to_lowercase();
+            let m: Vec<serde_json::Value> = r.features.iter().filter(|f| (f.key == "gene" || f.key == "CDS") && f.qualifiers.get("gene").map_or(false, |g| g.iter().any(|x| x.to_lowercase() == want))).map(|f| serde_json::json!({"type": f.key, "gene": f.qualifiers.get("gene").and_then(|g| g.first()), "locus_tag": f.qualifiers.get("locus_tag").and_then(|g| g.first()), "spans": f.spans, "start": f.spans.iter().map(|s| s.0).min(), "end": f.spans.iter().map(|s| s.1).max(), "coords": "1-based inclusive (GenBank convention)", "strand": f.strand, "partial": f.partial, "product": f.qualifiers.get("product").and_then(|g| g.first())})).collect();
+            if m.is_empty() { return Err(format!("no gene named '{gene_name}' among this record's {} features", r.features.len())); }
+            ("FindGene", DNAResult::Json(serde_json::json!({"gene_name": gene_name, "matches": m})))
+        }
+        DNAAction::Translate { sequence, table } => {
+            let code = table.unwrap_or(1); let (protein, rest) = genbank::translate(sequence.trim(), code)?;
+            let internal = protein.len() > 1 && protein[..protein.len() - 1].contains('*');
+            ("Translate", DNAResult::Json(serde_json::json!({"input_length_bp": sequence.trim().len(), "genetic_code_table": code, "protein": protein, "protein_length_aa": protein.len(), "trailing_bases_not_translated": rest, "has_internal_stop": internal})))
+        }
         DNAAction::FindMotifs {
             sequence,
             motif_db,
