@@ -1894,6 +1894,11 @@ async fn create_graph(
             let comps = |p: &str| p.split('.').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
             let (re, ag, pr) = (comps(parts[0]), comps(parts[1]), comps(parts[2]));
             let (mut unresolved, mut undecided, mut unparsed): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+            // F8 (EDITED 2026-11-25, uncompiled/untested): ATOM BALANCE — a conservation CONSTRAINT (independent of the matching): element counts of all reactants vs all products
+            // (agents excluded). Reaction SMILES carries no stoichiometric coefficients, so an imbalance can be a missing coefficient rather than a parse error — recorded as
+            // evidence for review (`atom_balance`), never used to rewrite the reaction.
+            let sum = |cs: &Vec<String>| -> Option<(std::collections::BTreeMap<String, i64>, bool)> { let mut m = std::collections::BTreeMap::new(); let mut hr = true; for c in cs { let p = molparse::parse_smiles(c).ok()?; let cp = molparse::composition(&p); hr &= cp.hydrogens_resolved; for (k, v) in cp.counts { *m.entry(k).or_insert(0i64) += v as i64; } } Some((m, hr)) };
+            let balance = match (sum(&re), sum(&pr)) { (Some((a, ha)), Some((b, hb))) => { let mut diff = std::collections::BTreeMap::new(); for k in a.keys().chain(b.keys()) { let d = b.get(k).copied().unwrap_or(0) - a.get(k).copied().unwrap_or(0); if d != 0 { diff.insert(k.clone(), d); } } serde_json::json!({"balanced": diff.is_empty(), "products_minus_reactants": diff, "hydrogens_resolved": ha && hb, "note": "no stoichiometric coefficients in reaction SMILES — an imbalance may be a coefficient, not an error"}) } _ => serde_json::json!({"balanced": null, "reason": "a component did not parse"}) };
             let mut look = |c: &String| -> Option<u64> {
                 let m = match molparse::parse_smiles(c) { Ok(m) => m, Err(e) => { unparsed.push(format!("{c}: {e}")); return None; } };
                 let mut saw_undecided = false;
@@ -1909,6 +1914,7 @@ async fn create_graph(
             for i in 0..re_n.len() { for j in (i + 1)..re_n.len() { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: re_n[i], to_node: re_n[j], edge_type: ChemistryEdgeType::ReactsWith, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("reaction_node".to_string(), Value::from(rid)); p } }); } }
             if let Some(n) = nodes.iter_mut().find(|n| n.node_id == rid) {
                 n.properties.insert("identity_basis".to_string(), Value::from("molecular-graph isomorphism (constitution; stereo not distinguished)"));
+                n.properties.insert("atom_balance".to_string(), balance.clone());
                 for (k, v) in [("unresolved_components", unresolved), ("undecided_components", undecided), ("unparsed_components", unparsed)] { if !v.is_empty() { n.properties.insert(k.to_string(), Value::from(v)); } }
             }
         }
