@@ -41,6 +41,14 @@ DEP_TABLE = {
     "hex": 'hex = "0.4"',
     "whisper_rs": 'whisper-rs = "0.13"',
     "flate2": 'flate2 = "1"',   # 2026-11-25: native MATLAB v5 reader (shared/matfile.rs) — compressed (miCOMPRESSED) elements
+    # 2026-11-25 (state capture): deps that were hand-added to generated Cargo.toml files — without these a regeneration would DROP them (CAD fcstd.rs, code rustsyn.rs, image vision.rs)
+    "zip": 'zip = { version = "2", default-features = false, features = ["deflate"] }',
+    "syn": 'syn = { version = "2", features = ["full", "visit"] }',
+    "proc_macro2": 'proc-macro2 = { version = "1", features = ["span-locations"] }',
+    "sha2": 'sha2 = "0.10"',   # consciousness_integrity (hand-added before; regeneration would have dropped it)
+    "ed25519_dalek": 'ed25519-dalek = { version = "2.1", features = ["rand_core"] }',   # general/auth (same)
+    "symphonia": 'symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "adpcm", "aiff", "mkv", "caf"] }',   # shared/acoustics.rs decode (audio, sound, spss)
+    "image": 'image = { version = "0.24", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "openexr"] }',
 }
 
 HEADER = (
@@ -92,7 +100,14 @@ def discover() -> list[Path]:
 
 
 def scan_deps(main_rs: Path) -> tuple[set[str], list[str]]:
-    src = main_rs.read_text(errors="replace")
+    # 2026-11-25: scan main.rs AND every module file of the crate (step.rs, fcstd.rs, rustsyn.rs, vision.rs …) AND shared modules pulled in with #[path = "…"] —
+    # scanning main.rs alone missed deps used only inside modules (zip in CAD/fcstd.rs, syn in code/rustsyn.rs).
+    files = [main_rs] + [f for f in sorted(main_rs.parent.glob("*.rs")) if f != main_rs]
+    for f in list(files):
+        for rel in re.findall(r'#\[path\s*=\s*"([^"]+)"\]', f.read_text(errors="replace")):
+            q = (f.parent / rel).resolve()
+            if q.exists() and q not in files: files.append(q)
+    src = "\n".join(f.read_text(errors="replace") for f in files)
     # ALL path roots (use statements, attributes like #[async_trait::...],
     # fully-qualified macros like tracing::warn!) — not just use statements.
     used = set(re.findall(r"(\w+)::", src))
@@ -117,6 +132,7 @@ def toml_for(folder: str, deps: list[str]) -> str:
 
 
 def main() -> int:
+    # NOTE (2026-11-25): --check-only still runs `cargo check` on EVERY pipeline (a full build, OOM risk on the 7.6 GB laptop) — it only skips writing; use tools/build_guarded.sh
     check_only = "--check-only" in sys.argv
     mains = discover()
     print(f"Discovered {len(mains)} pipelines")
