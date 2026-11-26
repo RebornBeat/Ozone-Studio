@@ -3128,6 +3128,7 @@ const ZSEI_WRITE_VARIANTS: &[&str] = &[
     "CreateContainer",
     "UpdateContainer",
     "DeleteContainer",
+    "MoveContainer",
     "LinkFile",
     "LinkURL",
     "LinkPackage",

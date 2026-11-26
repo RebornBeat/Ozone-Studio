@@ -158,3 +158,50 @@ Steps 1 and 2 for each DECIDE row are the next EDIT. Done so far:
 The runtime index is now 78 entries.
 
 Still awaiting a decision: 24 / 27 / 29 (rebuilt), 3 / 4 / 11 / 13 / 16 / 18 / 20 / 25 / 26 / 28 / 33 / 38 / 55, the consciousness DECIDE rows, the ROW-only ids 35 / 36 / 48 / 49, and the six crates with no id.
+
+## 8. Operator green light (2026-11-26, third pass): superseded general pipelines. PORT FIRST, then remove. STATE AT STOP
+**Operator:** 1, 3, 4, 11, 13, 16, 20, 25, 28 (→ 30–32), 33 and 55 are superseded; my decisions apply to the rest. **Consciousness pipelines: DO NOT TOUCH** (a full capture comes later). Order: modalities → general → consciousness.
+
+### 8.1 Ported into the host / engines BEFORE removal (EDITED, uncompiled)
+| from | feature | now lives in |
+|---|---|---|
+| 3 ZSEIQuery | GetFileReferences, GetExternalReferences, GetWorkspaceContext (declared since the spec; the host answered "Unsupported query type" although ozone-mcp exposes them; the crate returned empty successes) | `src/zsei/query.rs` (process + process_read + is_read_query; helper `children_of_types`); comment in `src/file_beacon.rs` corrected |
+| 3 | ContainerExists | GetContainer (NotFound = absent) |
+| 4 ZSEIWrite | MoveContainer (root / self / missing-parent / cycle checks) | new `ZSEIQuery::MoveContainer` (`src/types/zsei.rs`), `query.rs::move_container`, the write list in `grpc/mod.rs`, ripple "moved" + pre-write snapshot + **eviction of all three changed containers from the hot cache** (`src/zsei/mod.rs`) |
+| 4 | AddRelationship / RemoveRelationship / UpdateEmbedding / UpdateMetadata / UpdateContext | `UpdateContainer` (context / metadata / hints) |
+| 4 | BatchCreate | repeated `CreateContainer` |
+| 4 | Rollback (the crate ignored `target_version`) | `/history/restore` (operator-confirmed, dry run, reversible) + the integrity monitor's rollback |
+| 11 MethodologyFetch | SearchByTopics | `GetMethodologiesByTopics` implemented in `query.rs` (declared, never handled): stored context.topics overlap |
+| 11 / 13 | GetRecent / GetPopular / GetByCategory (read a legacy side index; `local/methodologies/index.json` does not exist) | new `ZSEIQuery::ListContainersByType` (an unknown type is an error) + callers read stored hints and categories; added to ozone-mcp READ_QUERIES |
+| 11 / 13 | GetById, keywords, signature, GetForTask, GetByModality | GetContainer, GetMethodologiesByKeywords, SearchBlueprints(ByKeywords), host stages |
+| 20 TextAnalysis | stats + Flesch RE, FK grade, Gunning Fog, ARI (+ MATTR-50 and the sentence / syllable rules from the graph tool's text.py) | `modalities/text/readability.rs` + `TextModalityAction::Readability` (raw values, no clamping, basis stated; 4 tests) |
+| 20 | deterministic Normalize | `normalize_whitespace` + `TextModalityAction::NormalizeWhitespace` (fixes the source's bug that collapsed every paragraph break) |
+| 20 | NOT ported (stated) | DetectLanguage (a 5-language word list defaulting to English: an invented default; LID = Lexicon path); overlap chunking (the text engine deliberately has no overlap); keyword stoplist (doctrine). Covered: keywords / entities / topics → the text engine; FindSimilar → similarity.rs; BuildAMT → host amt.rs |
+| 18 CodeAnalysis | `parse_build_output` | `modalities/code/build_log.rs` + `CodeModalityAction::ParseBuildLog` (rust incl. bare errors + warning locations, tsc, gcc / clang / go colon form, unstructured lines kept; 2 tests) |
+| 18 | NOT ported (stated) | BuildAndCheck / OnFileSave ran any `sh -c` unsandboxed and uncapped (it violates the build-guard rule; its ZSEI wire format never worked). Builds = `build_guarded.sh` / security-mcp build_guard. Complexity / parse / deps / similarity already in the code engine |
+| bug found | `CodeModalityOutput::default()` lacked `rust_parse` + `similarity` (a compile error from 11-25 / 26) | fixed; every manual Default impl in all crates scanned: none other incomplete |
+| 16 ZeroShotSimulation | Simulate / Validate* / CheckGaps | host `stage_4_zero_shot_simulation`, `peer_import::validate_methodology_body`, `registry::validate_blueprint`, `close_capability_gaps`. PreviewOutput was canned ("<type output>") |
+| 25 BrowserNavigation | navigate / snapshot / click / type / scroll / eval / screenshot / sessions | browser-mcp (allowlist, origin guard, eval off by default). **GAP recorded:** Xvfb virtual display + x11vnc view (headful browser on a server) → browser-mcp design item |
+| 26 IntegrityCheck | checks of `local/<id>.json` with md5 (not the host layout); CheckSubtree checked the root only | VerifyIntegrity, the integrity monitor `run_check`, blake3 snapshots, rollback + impact analysis, `/history/*` |
+| 28 ExternalReference | its own side registry; health = file existence (URLs "would need HTTP") | 30 / 31 / 32 Refresh + GetStatus, file_beacon, `GetExternalReferences` (now real). Per-project health summary = caller-side |
+
+### 8.2 Read, not yet finished when stopped
+- **33 Sync:** a separate `sync_state.json` (InitGenesis only writes flags; libp2p is the host's `src/network/mod.rs`: connect / approve / revoke peer, pairing, broadcast, marketplace exchange, status). Remaining check: genesis / bootstrap-peer config and SetSyncMode vs `batch_sync_interval_secs` → record or port, then remove.
+- Not yet read: **55** ContextViewer (Register* writes vs host graph routes), **1** Auth (host `/auth/challenge`, `/auth/authenticate`, sessions, pairing; RegisterDevice → the auth device list), **38** DeviceStatus (canned; host /health + monitor), **2** ThemeLoader (does the UI ThemeArea load through it? check before deciding), **24 / 27 / 29** (rebuilt; my decision pending: remove 24 if host hotness ordering covers it; 27 → P2P notify-and-gate in the host; 29 → package_link store), **34** (five host routes: rename / type / primary / unregister / current, then remove), **ROW-only 35 / 36**.
+
+### 8.3 Removal step (NOT done yet for any 8.1 crate)
+For 1, 3, 4, 11, 13, 16, 18, 20, 25, 26, 28, 33, 55 (+ 38, 35 / 36 rows, and 24 / 27 / 29 / 34 when decided):
+- `git rm` the crate;
+- remove its registry / bootstrap / `BuiltinPipeline` (+ name arm) / theme_loader / task_manager / `zsei_data/pipelines/index.json` rows;
+- remove any remaining comment references;
+- the jurisdiction policy mentions of 16 / 25 (`orchestrator/jurisdiction/policy.rs`): check before removal.
+
+### 8.4 After general: everything still open
+- Live fake-success arms (§5).
+- `list_devices` 1..999 cap.
+- security-mcp tools (capture doc).
+- Modality open list (FULL_STATE §13.4): this is NOT complete. Convergence, awaiting-extractor readers, capless OPEN rows, sidecar, CAD, parsers, chemistry, CAP-diar / track.
+- Voice (§13.5).
+- Feedback / relationships / identity / judgement (§13.6).
+- Then consciousness (full capture first).
+- Build pass when the operator says go: new tests to compile include readability.rs (4) and build_log.rs (2).

@@ -18,9 +18,9 @@
 //! Enumeration: no "list all containers of type X" query exists.
 //! `SearchContainersByKeywords` needs real, non-empty, signal-bearing
 //! keywords or `KeywordScan` returns nothing (confirmed directly against
-//! `src/zsei/search.rs`); `ZSEIQuery::GetFileReferences` is declared but
-//! has no handler anywhere in the codebase — schema-only, same pattern
-//! this whole project keeps finding elsewhere. Walks the real, working
+//! `src/zsei/search.rs`); `ZSEIQuery::GetFileReferences` had no handler
+//! when this was written (it has one since 2026-11-26: a project's
+//! FileReference children, in query.rs); the per-project walk below is kept. Walks the real, working
 //! path instead: `GetUserWorkspaces` → `GetProjects` → each project's real
 //! `child_ids`, filtering for `ContainerType::FileReference`. Known,
 //! stated-plainly limitation: only the two real user ids this project has

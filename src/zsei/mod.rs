@@ -158,14 +158,22 @@ impl ZSEI {
         let query_target_id = match &query {
             ZSEIQuery::UpdateContainer { container_id, .. } => Some(*container_id),
             ZSEIQuery::DeleteContainer { container_id } => Some(*container_id),
+            ZSEIQuery::MoveContainer { container_id, .. } => Some(*container_id),
             _ => None,
         };
+        // MoveContainer rewrites THREE containers (the moved one, its old parent's and its new parent's child lists); all three are evicted
+        // from the hot cache after the write (the generic path below only knows one id). The old parent is read before the move.
+        let move_ids: Option<Vec<ContainerID>> = if let ZSEIQuery::MoveContainer { container_id, new_parent_id } = &query {
+            let old = self.get_container(*container_id).await.ok().flatten().map(|c| c.global_state.parent_id);
+            Some([*container_id, *new_parent_id].into_iter().chain(old).collect())
+        } else { None };
         // T-I4: feed the container about to be mutated into the integrity
         // monitor's blake3-verified rollback layer, so every update/delete
         // has a real pre-write snapshot the periodic check can verify.
         match &query {
             ZSEIQuery::UpdateContainer { container_id, .. }
-            | ZSEIQuery::DeleteContainer { container_id } => {
+            | ZSEIQuery::DeleteContainer { container_id }
+            | ZSEIQuery::MoveContainer { container_id, .. } => {
                 self.pre_write_snapshot(*container_id).await;
             }
             _ => {}
@@ -209,6 +217,10 @@ impl ZSEI {
             let mut storage = self.storage.write().await;
             qp.process(&mut storage, &self.traversal, query).await?
         };
+        if let Some(ids) = move_ids {
+            let mut cache = self.cache.write().await;
+            for i in ids { cache.remove(&i); }
+        }
         if let Some((event, parent_id, mut container_type, mut scope_keywords)) = ripple {
             let container_id = match &result {
                 ZSEIQueryResult::ContainerID(id) => Some(*id),
@@ -236,7 +248,7 @@ impl ZSEI {
                     container_type = c.local_state.metadata.container_type.display_name().to_string();
                     scope_keywords = c.local_state.context.keywords.clone();
                 }
-            } else if event == "updated" {
+            } else if event == "updated" || event == "moved" {
                 if let Ok(Some(c)) = self.get_container(parent_id).await {
                     container_type = c.local_state.metadata.container_type.display_name().to_string();
                     scope_keywords = c.local_state.context.keywords.clone();
@@ -285,6 +297,9 @@ impl ZSEI {
             ),
             ZSEIQuery::UpdateContainer { container_id, .. } => {
                 ("updated", *container_id, ContainerType::default().display_name().to_string(), Vec::new())
+            }
+            ZSEIQuery::MoveContainer { container_id, .. } => {
+                ("moved", *container_id, ContainerType::default().display_name().to_string(), Vec::new())
             }
             ZSEIQuery::DeleteContainer { container_id } => (
                 "deleted", *container_id, ContainerType::default().display_name().to_string(), Vec::new(),

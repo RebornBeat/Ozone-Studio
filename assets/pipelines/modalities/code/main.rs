@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
+mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
 use regex::Regex;
 
@@ -1192,6 +1193,10 @@ pub enum CodeModalityAction {
         language: String,
         available_methodology_ids: Vec<u64>,
     },
+
+    /// 2026-11-26: parse a compiler / build log into structured diagnostics (build_log.rs; ported from general pipeline 18). READS a log only;
+    /// builds run through the guarded path (tools/build_guarded.sh / security-mcp build_guard).
+    ParseBuildLog { output: String, language: String },
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, Default)]
@@ -1212,6 +1217,9 @@ pub struct CodeModalityOutput {
     /// 2026-11-26: SimilarityNeighbours result
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub similarity: Option<Value>,
+    /// 2026-11-26: ParseBuildLog result
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_diagnostics: Option<Vec<build_log::Diagnostic>>,
     
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analysis: Option<CodeAnalysisResult>,
@@ -1278,6 +1286,10 @@ impl Default for CodeModalityOutput {
             query_result: None,
             link_metrics: None,
             cross_file: None,
+            // were missing (rust_parse 2026-11-25, similarity 2026-11-26): a compile error, found in review 2026-11-26
+            rust_parse: None,
+            similarity: None,
+            build_diagnostics: None,
         }
     }
 }
@@ -1859,6 +1871,7 @@ impl CodeModalityPipeline {
                 let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, src)| { let t = code_tokens(src); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
                 CodeModalityOutput { success: true, similarity: Some(similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)")), ..Default::default() }
             }
+            CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {
                 Ok(t) => { let r = rustsyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.rust_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
                 Err(e) => CodeModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },

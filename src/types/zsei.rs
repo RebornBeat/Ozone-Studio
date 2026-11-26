@@ -158,6 +158,11 @@ pub enum ZSEIQuery {
     GetMethodologies { category_ids: Vec<ContainerID> },
     GetMethodologiesByKeywords { keywords: Vec<String> },
     GetMethodologiesByTopics { topics: Vec<String> },
+    /// Every container of one type (the name as serialized, e.g. "Blueprint", "Methodology", "FileReference"); an unknown name is an ERROR,
+    /// never a silent unfiltered list. Added 2026-11-26 when pipelines 11 / 13 were removed: their recent / popular / by-category views read
+    /// a legacy side index; callers now list by type and read the stored hints (last_accessed, access_frequency, hotness: as stored) and
+    /// context.categories themselves. Also closes the "no list-all-of-type query" gap named in file_beacon.rs.
+    ListContainersByType { container_type: String },
 
     /// Generic keyword search over all containers, optionally filtered by
     /// container type (parsed by name; unknown names match unfiltered).
@@ -204,6 +209,9 @@ pub enum ZSEIQuery {
     CreateContainer { parent_id: ContainerID, container: Container },
     UpdateContainer { container_id: ContainerID, updates: ContainerUpdate },
     DeleteContainer { container_id: ContainerID },
+    /// Re-parent a container (ported 2026-11-26 from the removed ZSEIWrite pipeline 4, which wrote container files directly beside the host
+    /// store). Refuses the root (0), itself, a parent that does not exist, and any move that would make a cycle.
+    MoveContainer { container_id: ContainerID, new_parent_id: ContainerID },
     LinkFile { project_id: ContainerID, file_path: String },
     LinkURL { project_id: ContainerID, url: String },
     LinkPackage { 

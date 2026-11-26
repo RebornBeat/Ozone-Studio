@@ -81,6 +81,49 @@ impl QueryProcessor {
                 }
             }
 
+            // Declared since the spec but never handled (calls fell into "Unsupported query type"); ozone-mcp's READ_QUERIES exposes all three.
+            // Implemented 2026-11-26 when pipeline 3 (ZSEIQuery crate, whose arms for these returned an empty success) was removed.
+            ZSEIQuery::GetFileReferences { project_id } => {
+                Ok(ZSEIQueryResult::Containers(Self::children_of_types(storage, project_id, &[crate::types::container::ContainerType::FileReference])?))
+            }
+            ZSEIQuery::GetExternalReferences { project_id } => {
+                use crate::types::container::ContainerType as T;
+                Ok(ZSEIQueryResult::Containers(Self::children_of_types(storage, project_id, &[T::FileReference, T::URLReference, T::PackageReference])?))
+            }
+            ZSEIQuery::GetWorkspaceContext { workspace_id } => {
+                if let Some(container) = storage.load(workspace_id)? {
+                    Ok(ZSEIQueryResult::Container(container))
+                } else {
+                    Err(crate::types::OzoneError::NotFound(format!("Workspace {} not found", workspace_id)))
+                }
+            }
+
+            // Implemented 2026-11-26 (declared, never handled; pipeline 11 MethodologyFetch treated topics as keywords over a side index that
+            // does not exist). Methodologies whose stored context.topics share a topic (case-insensitive, exact), most shared topics first.
+            ZSEIQuery::GetMethodologiesByTopics { topics } => {
+                let want: std::collections::HashSet<String> = topics.iter().map(|t| t.to_lowercase()).collect();
+                let mut scored: Vec<(ContainerID, usize)> = Vec::new();
+                for id in storage.all_ids() {
+                    if let Some(c) = storage.load(id)? {
+                        if c.local_state.metadata.container_type != ContainerType::Methodology { continue; }
+                        let n = c.local_state.context.topics.iter().filter(|t| want.contains(&t.to_lowercase())).count();
+                        if n > 0 { scored.push((id, n)); }
+                    }
+                }
+                scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                Ok(ZSEIQueryResult::Containers(scored.into_iter().map(|(id, _)| id).collect()))
+            }
+            ZSEIQuery::ListContainersByType { container_type } => {
+                let ct = serde_json::from_value::<ContainerType>(serde_json::Value::String(container_type.clone()))
+                    .map_err(|_| crate::types::OzoneError::ZSEIError(format!("unknown container type {container_type:?}")))?;
+                let mut ids = Vec::new();
+                for id in storage.all_ids() {
+                    if let Some(c) = storage.load(id)? { if c.local_state.metadata.container_type == ct { ids.push(id); } }
+                }
+                ids.sort_unstable();
+                Ok(ZSEIQueryResult::Containers(ids))
+            }
+
             ZSEIQuery::GetContainer { container_id } => {
                 if let Some(container) = storage.load(container_id)? {
                     Ok(ZSEIQueryResult::Container(container))
@@ -189,6 +232,10 @@ impl QueryProcessor {
                 self.delete_container(storage, container_id)?;
                 Ok(ZSEIQueryResult::Success)
             }
+            ZSEIQuery::MoveContainer { container_id, new_parent_id } => {
+                self.move_container(storage, container_id, new_parent_id)?;
+                Ok(ZSEIQueryResult::Success)
+            }
             
             ZSEIQuery::VerifyIntegrity { container_id } => {
                 let result = self.verify_integrity(storage, container_id)?;
@@ -220,6 +267,11 @@ impl QueryProcessor {
                 | ZSEIQuery::GetProjectContext { .. }
                 | ZSEIQuery::GetContainer { .. }
                 | ZSEIQuery::GetContainerContent { .. }
+                | ZSEIQuery::GetFileReferences { .. }
+                | ZSEIQuery::GetExternalReferences { .. }
+                | ZSEIQuery::GetWorkspaceContext { .. }
+                | ZSEIQuery::GetMethodologiesByTopics { .. }
+                | ZSEIQuery::ListContainersByType { .. }
                 | ZSEIQuery::GetCategories { .. }
                 | ZSEIQuery::GetMethodologies { .. }
                 | ZSEIQuery::GetMethodologiesByKeywords { .. }
@@ -303,6 +355,49 @@ impl QueryProcessor {
                 } else {
                     Err(crate::types::OzoneError::NotFound(format!("Project {} not found", project_id)))
                 }
+            }
+
+            // Declared since the spec but never handled (calls fell into "Unsupported query type"); ozone-mcp's READ_QUERIES exposes all three.
+            // Implemented 2026-11-26 when pipeline 3 (ZSEIQuery crate, whose arms for these returned an empty success) was removed.
+            ZSEIQuery::GetFileReferences { project_id } => {
+                Ok(ZSEIQueryResult::Containers(Self::children_of_types(storage, project_id, &[crate::types::container::ContainerType::FileReference])?))
+            }
+            ZSEIQuery::GetExternalReferences { project_id } => {
+                use crate::types::container::ContainerType as T;
+                Ok(ZSEIQueryResult::Containers(Self::children_of_types(storage, project_id, &[T::FileReference, T::URLReference, T::PackageReference])?))
+            }
+            ZSEIQuery::GetWorkspaceContext { workspace_id } => {
+                if let Some(container) = storage.load(workspace_id)? {
+                    Ok(ZSEIQueryResult::Container(container))
+                } else {
+                    Err(crate::types::OzoneError::NotFound(format!("Workspace {} not found", workspace_id)))
+                }
+            }
+
+            // Implemented 2026-11-26 (declared, never handled; pipeline 11 MethodologyFetch treated topics as keywords over a side index that
+            // does not exist). Methodologies whose stored context.topics share a topic (case-insensitive, exact), most shared topics first.
+            ZSEIQuery::GetMethodologiesByTopics { topics } => {
+                let want: std::collections::HashSet<String> = topics.iter().map(|t| t.to_lowercase()).collect();
+                let mut scored: Vec<(ContainerID, usize)> = Vec::new();
+                for id in storage.all_ids() {
+                    if let Some(c) = storage.load(id)? {
+                        if c.local_state.metadata.container_type != ContainerType::Methodology { continue; }
+                        let n = c.local_state.context.topics.iter().filter(|t| want.contains(&t.to_lowercase())).count();
+                        if n > 0 { scored.push((id, n)); }
+                    }
+                }
+                scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                Ok(ZSEIQueryResult::Containers(scored.into_iter().map(|(id, _)| id).collect()))
+            }
+            ZSEIQuery::ListContainersByType { container_type } => {
+                let ct = serde_json::from_value::<ContainerType>(serde_json::Value::String(container_type.clone()))
+                    .map_err(|_| crate::types::OzoneError::ZSEIError(format!("unknown container type {container_type:?}")))?;
+                let mut ids = Vec::new();
+                for id in storage.all_ids() {
+                    if let Some(c) = storage.load(id)? { if c.local_state.metadata.container_type == ct { ids.push(id); } }
+                }
+                ids.sort_unstable();
+                Ok(ZSEIQueryResult::Containers(ids))
             }
 
             ZSEIQuery::GetContainer { container_id } => {
@@ -389,6 +484,50 @@ impl QueryProcessor {
     }
 
     /// Create a new container
+    /// Direct children of `parent` whose stored container type is one of `types` (every child is read; a child id with no stored container is skipped;
+    /// a read error is not hidden: it propagates).
+    fn children_of_types(storage: &ContainerStorage, parent: ContainerID, types: &[ContainerType]) -> OzoneResult<Vec<ContainerID>> {
+        let mut out = Vec::new();
+        for id in storage.get_children(parent)? {
+            if let Some(c) = storage.load(id)? {
+                if types.contains(&c.local_state.metadata.container_type) { out.push(id); }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Re-parent `id` under `new_parent` (ported from ZSEIWrite #4 MoveContainer): both child lists and the parent pointer are rewritten through
+    /// the host store, the moved container's version is bumped, and the move is refused for the root, a self-move, a missing parent, or a cycle.
+    fn move_container(&mut self, storage: &mut ContainerStorage, id: ContainerID, new_parent: ContainerID) -> OzoneResult<()> {
+        use crate::types::OzoneError;
+        if id == 0 { return Err(OzoneError::ZSEIError("cannot move the root container".into())); }
+        if id == new_parent { return Err(OzoneError::ZSEIError("cannot move a container under itself".into())); }
+        let mut c = storage.load(id)?.ok_or_else(|| OzoneError::NotFound(format!("Container {} not found", id)))?;
+        if new_parent != 0 && storage.load(new_parent)?.is_none() { return Err(OzoneError::NotFound(format!("New parent {} not found", new_parent))); }
+        // cycle: walk up from the new parent; reaching `id` means the move would put a container under its own descendant
+        let (mut cur, mut seen) = (new_parent, std::collections::HashSet::new());
+        while cur != 0 && seen.insert(cur) {
+            if cur == id { return Err(OzoneError::ZSEIError(format!("moving {} under {} would create a cycle", id, new_parent))); }
+            cur = match storage.load(cur)? { Some(p) => p.global_state.parent_id, None => 0 };
+        }
+        let old = c.global_state.parent_id;
+        if old == new_parent { return Ok(()); }
+        if let Some(mut p) = storage.load(old)? {
+            p.global_state.child_ids.retain(|&x| x != id);
+            p.global_state.child_count = p.global_state.child_ids.len() as u32;
+            storage.store(&p)?;
+        }
+        if let Some(mut p) = storage.load(new_parent)? {
+            if !p.global_state.child_ids.contains(&id) { p.global_state.child_ids.push(id); }
+            p.global_state.child_count = p.global_state.child_ids.len() as u32;
+            storage.store(&p)?;
+        }
+        c.global_state.parent_id = new_parent;
+        c.global_state.version += 1;
+        c.local_state.metadata.updated_at = now();
+        storage.store(&c)
+    }
+
     fn create_container(
         &mut self,
         storage: &mut ContainerStorage,

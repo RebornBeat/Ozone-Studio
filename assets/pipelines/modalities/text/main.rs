@@ -1401,6 +1401,13 @@ pub enum TextModalityAction {
     /// Extract topics via zero-shot LLM
     ExtractTopics { text: String },
 
+    /// Native text statistics + readability (counts, averages, FRE, FKGL, Gunning Fog, ARI, MATTR-50; raw values, basis stated). Ported
+    /// 2026-11-26 from general pipeline 20 TextAnalysis and the graph tool's text extractor (readability.rs header).
+    Readability { text: String },
+
+    /// Deterministic whitespace normalization (readability.rs `normalize_whitespace`; ported from pipeline 20, paragraph breaks kept).
+    NormalizeWhitespace { text: String },
+
     /// Detect modalities present in a chunk — 1x1 in order, dual 5x
     /// validation. No true_text, no unknown: prose is covered by sentence
     /// extraction; only non-prose spans are reported.
@@ -1551,12 +1558,17 @@ pub struct TextModalityOutput {
     /// Real captured metrics from link_related_containers on CreateGraph.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_metrics: Option<Value>,
+
+    /// Native text statistics + readability (TextModalityAction::Readability).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub readability: Option<readability::Readability>,
 }
 
 impl Default for TextModalityOutput {
     fn default() -> Self {
         Self {
             success: false,
+            readability: None,
             error: None,
             analysis: None,
             graph_id: None,
@@ -2519,6 +2531,9 @@ impl TextModalityPipeline {
             TextModalityAction::ExtractEntities { text } => self.extract_entities_llm(&text).await,
 
             TextModalityAction::ExtractTopics { text } => self.extract_topics_llm(&text).await,
+
+            TextModalityAction::Readability { text } => TextModalityOutput { success: true, readability: Some(readability::measure(&text)), ..Default::default() },
+            TextModalityAction::NormalizeWhitespace { text } => TextModalityOutput { success: true, normalized_text: Some(readability::normalize_whitespace(&text)), ..Default::default() },
 
             TextModalityAction::TriggerSemanticHook {
                 graph_id,
@@ -8315,6 +8330,9 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+
+// Native text statistics + readability (2026-11-26).
+mod readability;
 
 /// K-ALGORITHM contracts (shared with the host crate — single source).
 #[path = "../../../../shared/contracts/k_validation.rs"]
