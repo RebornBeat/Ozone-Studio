@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Auto-run analysis tools that CROSS-CHECK and ENRICH the graph extractors. Since 2026-11-25 every one runs a NATIVE pipeline action (the third-party Python libraries were removed — see docs/NON_NATIVE_PARSERS_AUDIT_2026-11-25.md); `cinema` still uses the own Python study (craft-mcp studies/video.py) — to be ported:
   scenes      NATIVE video MeasureFile (every frame; ffmpeg decoder labelled; clip-derived threshold) — PySceneDetect removed
-  mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio listed not_computed) — trimesh removed
+  mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio native since 2026-11-25) — trimesh removed
   geo         NATIVE geospatial GeoStudy: validity (with reason), WGS84 area (authalic) + Vincenty perimeter, centroid — every feature (pyproj/shapely removed)
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
@@ -34,7 +34,7 @@ def mesh_check(path):
     st = j["query_result"]; out = []
     for m in st:
         w = m.get("welded") or {}
-        out.append({"name": m["name"], "vertices": m["vertices"], "faces": m["faces"], "watertight": w.get("closed", m["closed"]), "winding_consistent": m["oriented"], "euler_number": m.get("euler_number"), "bodies": m.get("components"), "genus": m.get("genus"), "volume": m.get("volume"), "surface_area": m.get("surface_area"), "not_computed": m.get("not_computed")})
+        out.append({"name": m["name"], "vertices": m["vertices"], "faces": m["faces"], "watertight": w.get("closed", m["closed"]), "winding_consistent": m["oriented"], "euler_number": m.get("euler_number"), "bodies": m.get("components"), "genus": m.get("genus"), "volume": m.get("volume"), "surface_area": m.get("surface_area"), "convex_hull_volume_ratio": m.get("convex_hull_volume_ratio"), "not_computed": m.get("not_computed")})
     r = out[0] if len(out) == 1 else {"meshes": out}
     if len(out) == 1: r["watertight"] = out[0]["watertight"]
     return r

@@ -123,6 +123,9 @@ pub struct MeshStudyResult {
     pub euler_number: Option<i64>,
     pub components: Option<usize>,
     pub genus: Option<i64>,
+    /// 2026-11-25: native convex hull volume and volume / hull volume (closed meshes only; trimesh's field)
+    pub convex_hull_volume: Option<f64>,
+    pub convex_hull_volume_ratio: Option<f64>,
     pub not_computed: Vec<String>,
 }
 
@@ -303,6 +306,7 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         let roots: std::collections::HashSet<usize> = used.iter().map(|&v| find(&mut parent, v)).collect();
         Some((used.len() as i64 - edges.len() as i64 + w.faces.len() as i64, roots.len()))
     };
+    let hull = convex_hull_volume(p);
     MeshStudyResult {
         world_space: false,
         instances: 0,
@@ -337,8 +341,9 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         euler_number: topo.map(|t| t.0),
         components: topo.map(|t| t.1),
         genus: topo.and_then(|t| if m.closed && t.1 == 1 { Some((2 - t.0) / 2) } else { None }),
+        convex_hull_volume: hull,
+        convex_hull_volume_ratio: match (m.volume, hull) { (Some(v), Some(h)) if h > 0.0 && m.closed => Some(v.abs() / h), _ => None },
         not_computed: vec![
-            "convex hull volume ratio (no native 3-D convex hull yet — the removed trimesh path computed it)".into(),
             "edge flow along features (needs curvature)".into(),
             "UV overlap and seam placement; UVs from glTF / PLY (readers do not keep UV coordinates yet)".into(),
             "silhouette and polygon-budget judgement (budgets are project-specific)".into(),
@@ -468,4 +473,35 @@ mod real_data_tests {
         let uv = r.uv.expect("glTF UVs are read now");
         assert_eq!(uv.faces_with_uv, 4212);
     }
+}
+
+/// 2026-11-25 (EDITED, uncompiled/untested): NATIVE 3-D CONVEX HULL volume (incremental hull: start from an extreme tetrahedron, add each point by removing the faces it sees
+/// and closing the horizon with new faces; tolerance relative to the model size). Returns None for fewer than 4 non-coplanar points. Replaces trimesh's convex_hull for the
+/// `convex_hull_volume_ratio` the removed path reported.
+pub fn convex_hull_volume(pts: &[[f64; 3]]) -> Option<f64> {
+    if pts.len() < 4 { return None; }
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
+    let eps = 1e-9 * (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max).max(1e-12);
+    let (i0, i1) = { let mut best = (0, 0, -1.0); for k in 0..3 { let a = (0..pts.len()).min_by(|&x, &y| pts[x][k].partial_cmp(&pts[y][k]).unwrap()).unwrap(); let b = (0..pts.len()).max_by(|&x, &y| pts[x][k].partial_cmp(&pts[y][k]).unwrap()).unwrap(); let d = len(sub(pts[a], pts[b])); if d > best.2 { best = (a, b, d); } } (best.0, best.1) };
+    let line_d = |p: [f64; 3]| len(cross(sub(pts[i1], pts[i0]), sub(p, pts[i0])));
+    let i2 = (0..pts.len()).max_by(|&x, &y| line_d(pts[x]).partial_cmp(&line_d(pts[y])).unwrap())?; if line_d(pts[i2]) <= eps { return None; }
+    let nrm = cross(sub(pts[i1], pts[i0]), sub(pts[i2], pts[i0]));
+    let pl = |p: [f64; 3]| dot(nrm, sub(p, pts[i0]));
+    let i3 = (0..pts.len()).max_by(|&x, &y| pl(pts[x]).abs().partial_cmp(&pl(pts[y]).abs()).unwrap())?; if pl(pts[i3]).abs() <= eps * len(nrm) { return None; }
+    let centroid = [(pts[i0][0] + pts[i1][0] + pts[i2][0] + pts[i3][0]) / 4.0, (pts[i0][1] + pts[i1][1] + pts[i2][1] + pts[i3][1]) / 4.0, (pts[i0][2] + pts[i1][2] + pts[i2][2] + pts[i3][2]) / 4.0];
+    let orient = |f: [usize; 3]| -> [usize; 3] { let n = cross(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]])); if dot(n, sub(pts[f[0]], centroid)) < 0.0 { [f[0], f[2], f[1]] } else { f } };
+    let mut faces: Vec<[usize; 3]> = vec![orient([i0, i1, i2]), orient([i0, i1, i3]), orient([i0, i2, i3]), orient([i1, i2, i3])];
+    let sees = |f: &[usize; 3], p: [f64; 3]| { let n = cross(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]])); dot(n, sub(p, pts[f[0]])) > eps * len(n) };
+    for (pi, p) in pts.iter().enumerate() {
+        if [i0, i1, i2, i3].contains(&pi) { continue; }
+        let vis: Vec<usize> = (0..faces.len()).filter(|&k| sees(&faces[k], *p)).collect(); if vis.is_empty() { continue; }
+        let mut edge_count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+        for &k in &vis { let f = faces[k]; for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] { *edge_count.entry((a, b)).or_insert(0) += 1; } }
+        let horizon: Vec<(usize, usize)> = edge_count.keys().filter(|(a, b)| !edge_count.contains_key(&(*b, *a))).copied().collect();
+        let visset: std::collections::HashSet<usize> = vis.into_iter().collect();
+        faces = faces.into_iter().enumerate().filter(|(k, _)| !visset.contains(k)).map(|(_, f)| f).collect();
+        for (a, b) in horizon { faces.push([a, b, pi]); }
+    }
+    // volume = Σ signed tetrahedra (face, centroid)
+    Some(faces.iter().map(|f| dot(sub(pts[f[0]], centroid), cross(sub(pts[f[1]], centroid), sub(pts[f[2]], centroid))) / 6.0).sum::<f64>().abs())
 }

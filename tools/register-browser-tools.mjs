@@ -138,7 +138,7 @@ const FAMILIES = {
     graph_modalities: "modalities the graph builder can turn from raw files into node + relationship graphs, and the file types each accepts",
     graph_build: "build a REAL graph (nodes + typed relationships, chunk traversal of the raw file) for mesh / pcb / dna / protein / chemistry / kinematics / network / geospatial / signal(EEG, IMU…) / grid / audio / video / text / code / math and record it so the host fans it out and keyword search reaches it",
     autotool_scenes: "NATIVE shot detection over every frame of a video (video pipeline MeasureFile; ffmpeg as the labelled decoder; clip-derived threshold)",
-    autotool_mesh_check: "NATIVE 3D StudyMesh of an OBJ/STL/PLY/glTF: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio not native yet, listed)",
+    autotool_mesh_check: "NATIVE 3D StudyMesh of an OBJ/STL/PLY/glTF: watertight, winding, Euler number, genus, volume, bodies, surface area, convex-hull volume ratio",
     autotool_geo: "NATIVE geospatial GeoStudy over every GeoJSON feature: validity with reason, WGS84 area (authalic sphere) and Vincenty perimeter/length, centroid",
     autotool_protein: "NATIVE proteomics pipeline over every record of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, composition-proxy fractions (instability index listed not_native_yet)",
     autotool_cinema: "cinematography measurements of a video: pacing / rhythm, per-shot composition and grading consistency, audio-visual sync with a chance baseline",
