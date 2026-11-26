@@ -1701,14 +1701,21 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
 
     // K17 (EDITED 2026-11-25, uncompiled/untested): TOPOLOGY from exact identifiers the analysis carries. `InVLAN` subnet → VLAN (`Subnet.vlan_id` matches a VLAN node). `ConnectedViaRouter` router → each subnet whose CIDR string equals an entry of `Router.connected_subnets` (exact string match; unmatched entries are not guessed), and `TopologicallyConnected` between every pair of subnets that share such a router (one edge per pair, router id on the edge). `ConnectedViaSwitch` / `LoadBalancedBy` / `AdvertisesPrefix` need port/host membership products the analysis does not carry as ids (triage).
     {
-        let cidr_nid: HashMap<&str, u64> = analysis.subnets.iter().filter_map(|sn| subnet_id_to_nid.get(&sn.subnet_id).map(|n| (sn.cidr.as_str(), *n))).collect();
+        // I6 (EDITED 2026-11-25): CANONICAL CIDR — "10.0.0.5/24", "10.0.0.0/24" and " 10.0.0.0/24 " are the same network; IPv4/IPv6 parsed, host bits masked, re-printed. A string that does not parse as CIDR is kept verbatim (exact) and is the only case that still needs string equality.
+        fn canon_cidr(c: &str) -> String {
+            let c = c.trim(); let Some((a, l)) = c.split_once('/') else { return c.to_string() }; let Ok(len) = l.trim().parse::<u32>() else { return c.to_string() };
+            if let Ok(v4) = a.trim().parse::<std::net::Ipv4Addr>() { if len <= 32 { let m: u32 = if len == 0 { 0 } else { u32::MAX << (32 - len) }; return format!("{}/{}", std::net::Ipv4Addr::from(u32::from(v4) & m), len); } }
+            if let Ok(v6) = a.trim().parse::<std::net::Ipv6Addr>() { if len <= 128 { let m: u128 = if len == 0 { 0 } else { u128::MAX << (128 - len) }; return format!("{}/{}", std::net::Ipv6Addr::from(u128::from(v6) & m), len); } }
+            c.to_string()
+        }
+        let cidr_nid: HashMap<String, u64> = analysis.subnets.iter().filter_map(|sn| subnet_id_to_nid.get(&sn.subnet_id).map(|n| (canon_cidr(&sn.cidr), *n))).collect();
         for sn in &analysis.subnets { if let (Some(v), Some(&sn_nid)) = (sn.vlan_id, subnet_id_to_nid.get(&sn.subnet_id)) { if let Some(&vn) = vlan_id_to_nid.get(&v) {
             edges.push(NetworkGraphEdge { edge_id, from_node: sn_nid, to_node: vn, edge_type: NetworkEdgeType::InVLAN, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
         } } }
         for r in &analysis.routers {
             let needle = format!("/Router/{}", r.router_id);
             let Some(rn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&needle))).map(|n| n.node_id) else { continue };
-            let subs: Vec<u64> = r.connected_subnets.iter().filter_map(|c| cidr_nid.get(c.as_str()).copied()).collect();
+            let subs: Vec<u64> = r.connected_subnets.iter().filter_map(|c| cidr_nid.get(&canon_cidr(c)).copied()).collect();
             for sn in &subs { edges.push(NetworkGraphEdge { edge_id, from_node: rn, to_node: *sn, edge_type: NetworkEdgeType::ConnectedViaRouter, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             for i in 0..subs.len() { for j in (i + 1)..subs.len() {
                 edges.push(NetworkGraphEdge { edge_id, from_node: subs[i], to_node: subs[j], edge_type: NetworkEdgeType::TopologicallyConnected, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("via_router_id".into(), serde_json::json!(r.router_id)); p }, ..Default::default() }); edge_id += 1;

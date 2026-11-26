@@ -46,3 +46,6 @@ rule gate, methodology relevance, capability necessity, `capability_provider_mat
 
 ## D. Next
 1. Fix #4 (comment/threshold mismatch) and verify #2's reachability immediately. 2. Lexicon → replace the four STOPWORD lists (#1). 3. Edge priors from `edge_use_stats` (#3). 4. Inventory v2 for #13. 5. Each adopted expansion: registry §, drift test, methodology draft, fan-out check, live observation.
+
+## §A addendum 2026-11-25 (CC) — exact-match identity rules found in the K17 emission pass
+Static string equality was standing in for IDENTITY judgements (SMILES, gene symbols, species names, drug names, CIDR, code symbols). Deterministic identity replaces it where one exists (molecular-graph isomorphism — done; canonical CIDR — done); where equivalence is a JUDGEMENT (synonyms, tautomers/salts, ambiguous names) a yes/no strength-N review call site writes the equivalence edge. Full design + per-rule verdicts: docs/IDENTITY_HUBS_AND_EXACT_MATCH_REVIEW_2026-11-25.md (I1–I8).

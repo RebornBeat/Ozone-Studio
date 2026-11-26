@@ -1269,3 +1269,65 @@ mod tests {
         assert!(!g.near_contacts.iter().any(|c| c.0 == 0 && c.1 == 2));
     }
 }
+
+// ===== MOLECULAR IDENTITY ON THE GRAPH (EDITED 2026-11-25, uncompiled/untested) =====
+// Two notations name the SAME molecule when their parsed molecular graphs are isomorphic — not when their strings are equal ("CCO", "OCC", "C(O)C" are one
+// molecule). Identity here is CONSTITUTION: heavy atoms (element, charge, isotope, aromaticity, total attached H) and bonds (order / aromatic); explicit H atoms are
+// folded into their neighbour's H count so "[H]OC" = "OC". Stereo (@, /, \) is NOT distinguished (stated; a stereo layer is a later addition).
+// `identity_key` = Weisfeiler–Lehman colour refinement → an order-independent hash (FNV-1a, stable across builds): equal keys are CANDIDATES (WL can collide on
+// rare highly symmetric graphs), so `same_molecule` CONFIRMS by an exact isomorphism search constrained by the refined colours. The search has a step budget; when it
+// runs out the answer is `None` = UNDECIDED (reported to the caller, never turned into yes or no).
+fn mz_fnv(mut h: u64, x: &[u8]) -> u64 { for b in x { h ^= *b as u64; h = h.wrapping_mul(0x100000001b3); } h }
+struct HeavyGraph { nb: Vec<Vec<(usize, u8)>>, inv: Vec<u64> }
+fn heavy_graph(m: &ParsedMol) -> HeavyGraph {
+    let all_h = m.atoms.iter().all(|a| a.element == "H");
+    let keep: Vec<usize> = (0..m.atoms.len()).filter(|&i| all_h || m.atoms[i].element != "H").collect();
+    let pos: std::collections::HashMap<usize, usize> = keep.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    let mut nb: Vec<Vec<(usize, u8)>> = vec![Vec::new(); keep.len()]; let mut hcount = vec![0u32; keep.len()];
+    for b in &m.bonds {
+        let bt: u8 = if b.aromatic { 9 } else { (b.order * 2.0).round().clamp(0.0, 8.0) as u8 };
+        match (pos.get(&b.a), pos.get(&b.b)) { (Some(&x), Some(&y)) => { nb[x].push((y, bt)); nb[y].push((x, bt)); } (Some(&x), None) => hcount[x] += 1, (None, Some(&y)) => hcount[y] += 1, _ => {} }
+    }
+    let inv = keep.iter().enumerate().map(|(k, &i)| { let a = &m.atoms[i]; mz_fnv(0xcbf29ce484222325, format!("{}|{}|{:?}|{}|{}|{}", a.element, a.charge, a.isotope, a.aromatic, a.implicit_h.unwrap_or(0) as u32 + hcount[k], nb[k].len()).as_bytes()) }).collect();
+    HeavyGraph { nb, inv }
+}
+fn wl_refine(g: &HeavyGraph) -> Vec<u64> {
+    let n = g.inv.len(); let mut col = g.inv.clone();
+    let distinct = |c: &Vec<u64>| { let mut s = c.clone(); s.sort(); s.dedup(); s.len() };
+    for _ in 0..n.max(1) {
+        let before = distinct(&col);
+        let next: Vec<u64> = (0..n).map(|v| { let mut ns: Vec<u64> = g.nb[v].iter().map(|&(u, bt)| mz_fnv(col[u], &[bt])).collect(); ns.sort(); ns.iter().fold(mz_fnv(0xcbf29ce484222325, &col[v].to_le_bytes()), |h, x| mz_fnv(h, &x.to_le_bytes())) }).collect();
+        col = next;
+        if distinct(&col) == before { break; }
+    }
+    col
+}
+/// Order-independent constitution key of a parsed molecule (a CANDIDATE identity — confirm with `same_molecule`).
+pub fn identity_key(m: &ParsedMol) -> String {
+    let g = heavy_graph(m); let mut c = wl_refine(&g); c.sort();
+    let h = c.iter().fold(mz_fnv(0xcbf29ce484222325, &(c.len() as u64).to_le_bytes()), |h, x| mz_fnv(h, &x.to_le_bytes()));
+    format!("wl-{:016x}-{}", h, c.len())
+}
+/// Some(true) = same constitution (isomorphic), Some(false) = different, None = undecided (search budget exhausted).
+pub fn same_molecule(a: &ParsedMol, b: &ParsedMol) -> Option<bool> {
+    let (ga, gb) = (heavy_graph(a), heavy_graph(b)); let n = ga.inv.len();
+    if n != gb.inv.len() { return Some(false); }
+    let (ca, cb) = (wl_refine(&ga), wl_refine(&gb));
+    { let (mut x, mut y) = (ca.clone(), cb.clone()); x.sort(); y.sort(); if x != y { return Some(false); } }
+    let adj_b: std::collections::HashMap<(usize, usize), u8> = gb.nb.iter().enumerate().flat_map(|(v, l)| l.iter().map(move |&(u, bt)| ((v, u), bt))).collect();
+    let mut map = vec![usize::MAX; n]; let mut used = vec![false; n]; let mut budget: u64 = 2_000_000;
+    fn go(v: usize, n: usize, ga: &HeavyGraph, ca: &[u64], cb: &[u64], adj_b: &std::collections::HashMap<(usize, usize), u8>, map: &mut Vec<usize>, used: &mut Vec<bool>, budget: &mut u64) -> Option<bool> {
+        if v == n { return Some(true); }
+        for w in 0..n {
+            if *budget == 0 { return None; } *budget -= 1;
+            if used[w] || ca[v] != cb[w] { continue; }
+            let ok = ga.nb[v].iter().all(|&(u, bt)| map[u] == usize::MAX || adj_b.get(&(w, map[u])) == Some(&bt));
+            if !ok { continue; }
+            map[v] = w; used[w] = true;
+            match go(v + 1, n, ga, ca, cb, adj_b, map, used, budget) { Some(true) => return Some(true), None => return None, Some(false) => {} }
+            map[v] = usize::MAX; used[w] = false;
+        }
+        Some(false)
+    }
+    go(0, n, &ga, &ca, &cb, &adj_b, &mut map, &mut used, &mut budget)
+}
