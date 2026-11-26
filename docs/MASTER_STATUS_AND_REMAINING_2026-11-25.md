@@ -39,6 +39,9 @@ Runs below; Sentdex features are not native (spectral bins, not samples — a na
 ### 4.5 UI (last): J16 + H23 — graph/aggregate views from `/graph/query`, coverage and lineage views, per-profile and per-modality status, review/approval views, marketplace relations. Captured, none built.
 ### 4.6 Parked (operator "later"): phone / USB (R8–R10; no attach event on any hotplug port — cable/port/controller level), OTG; Piper removal (only after the reference set + approval).
 
+## 4.7 Added 2026-11-25 (later)
+Native CAD kernel C1–C8 and native speech recognition A1–A7 + Voicebox continuation order and demo milestones: docs/NATIVE_CAD_KERNEL_NATIVE_ASR_AND_VOICEBOX_CONTINUATION_2026-11-25.md. Non-native parser removal plan: docs/NON_NATIVE_PARSERS_AUDIT_2026-11-25.md. Identity hubs I1–I8: docs/IDENTITY_HUBS_AND_EXACT_MATCH_REVIEW_2026-11-25.md. FreeCAD graph caps (20 000 faces, 300 constraints) removed.
+
 ## 5. RUNS needed (no edit) — operator-controlled, after the capped build + tests
 1. `build_guarded.sh` check/test for the host and every edited pipeline crate; fix compile errors (expected — the K17 post-passes are uncompiled).
 2. Start host + tool servers (auto_start opt-in per tool); `tool_servers` to confirm.

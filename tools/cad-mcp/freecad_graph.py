@@ -2,7 +2,7 @@
 .FCStd: the document's own DEPENDENCY graph. Nodes: Document > Body > Sketch / Feature (Pad, Pocket, ...) with their parameters, Sketch > Geometry elements and Constraint nodes (type, value),
 Solid result (volume, area, faces, validity). Edges: Contains (document -> body -> features; sketch -> geometry), ParametricDrivesFeature (a sketch / feature that a later feature uses as its Profile or Base),
 DependsOn (every OutList link), Constrains (constraint -> the geometry elements it fixes), FeatureCreatesBody (last feature -> body result). Sketch constraint state is a property: fully_constrained, dof-bearing.
-.step / .stp / .iges / .brep: the B-REP face adjacency graph — Solid > Face (surface type, area), AdjacentFace edges between faces that share an edge (capped at 20000 faces)."""
+.step / .stp / .iges / .brep: the B-REP face adjacency graph — Solid > Face (surface type, area), AdjacentFace edges between faces that share an edge (formerly capped at 20000 — cap removed 2026-11-25 faces)."""
 import json, os, math
 import FreeCAD
 
@@ -24,7 +24,7 @@ def graph_fcstd(path):
             for gi in range(o.GeometryCount):
                 gt = type(o.Geometry[gi]).__name__; gn = node("Geometry", f"{o.Label} g{gi}", gt, geometry_type=gt, index=gi); edge(n, gn, "Contains")
                 ids[(o.Name, gi)] = gn
-            for ci, c in enumerate(list(o.Constraints)[:300]):
+            for ci, c in enumerate(list(o.Constraints)):   # EDITED 2026-11-25: every constraint (the [:300] cap removed)
                 cn = node("Constraint", f"{o.Label} c{ci} {c.Type}", f"{c.Type}" + (f" = {c.Value:g}" if c.Type in ("Distance", "DistanceX", "DistanceY", "Radius", "Diameter", "Angle") else ""), constraint_type=c.Type, value=float(c.Value) if c.Type in ("Distance", "DistanceX", "DistanceY", "Radius", "Diameter", "Angle") else None)
                 edge(n, cn, "Contains")
                 for g_ in {c.First, getattr(c, "Second", -2), getattr(c, "Third", -2)}:
@@ -55,7 +55,7 @@ def graph_brep(path):
     s = Part.read(path); nodes, edges = [], []
     def node(t, name, content="", **p): nodes.append({"node_id": len(nodes) + 1, "node_type": t, "name": name, "content": content, "properties": p}); return len(nodes)
     root = node("Shape", os.path.basename(path), f"{len(s.Solids)} solids, {len(s.Faces)} faces", solids=len(s.Solids), faces=len(s.Faces), edges=len(s.Edges))
-    faces = s.Faces[:20000]; fid = []; emap = {}
+    faces = list(s.Faces); fid = []; emap = {}   # EDITED 2026-11-25: every face (the 20000 cap removed — no caps doctrine; size is chunked downstream, never cut)
     for i, f in enumerate(faces):
         n = node("Face", f"face {i + 1}", type(f.Surface).__name__, surface=type(f.Surface).__name__, area=round(f.Area, 6)); fid.append(n); edges.append({"edge_id": len(edges) + 1, "from_node": root, "to_node": n, "edge_type": "Contains", "weight": 1.0, "properties": {}})
         for e in f.Edges: emap.setdefault(e.hashCode(), []).append(i)
