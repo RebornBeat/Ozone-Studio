@@ -9,7 +9,8 @@ use std::io::Read;
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct FObj { pub name: String, pub type_: String, pub label: Option<String>, pub scalars: BTreeMap<String, String>, pub links: Vec<(String, String)>, pub sketch_geometry: usize, pub sketch_constraints: Vec<(String, String)> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct FDoc { pub objects: Vec<FObj>, pub brp_files: Vec<String>, pub notes: Vec<String> }
+pub struct FDoc { pub objects: Vec<FObj>, pub brp_files: Vec<String>, pub notes: Vec<String>, /// C2b (2026-11-25): the .brp members' text, read for the native BRep reader
+    pub brp_texts: Vec<(String, String)> }
 
 fn unescape(s: &str) -> String { s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&") }
 /// (tag name, attributes, is_closing, is_self_closing) for every tag in document order
@@ -59,6 +60,7 @@ pub fn read(path: &str) -> Result<FDoc, String> {
     }
     // LinkList items are <Link obj="X"/> children of a LinkList element — handled above as "Link" with attribute `obj`
     doc.objects = order.into_iter().filter_map(|n| by_name.remove(&n)).collect();
-    if !doc.brp_files.is_empty() { doc.notes.push(format!("{} OpenCASCADE .brp shape files present — not read natively yet (C2b); topology here = the dependency tree", doc.brp_files.len())); }
+    // C2b (EDITED 2026-11-25): every .brp member read as text for the native BRep reader (brep.rs); a member that is binary BRep (not text) is reported, not guessed
+    for n in doc.brp_files.clone() { let mut t = String::new(); match z.by_name(&n).map_err(|e| e.to_string()).and_then(|mut e| e.read_to_string(&mut t).map_err(|e| e.to_string())) { Ok(_) => doc.brp_texts.push((n, t)), Err(e) => doc.notes.push(format!("{n}: not readable as text BRep ({e}) — binary BRep is not read yet")) } }
     Ok(doc)
 }

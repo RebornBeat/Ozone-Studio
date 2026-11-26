@@ -31,6 +31,7 @@ mod capture;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
+mod brep;   // C2b (EDITED 2026-11-25): native OpenCASCADE .brp text reader
 mod iges;   // C3 (EDITED 2026-11-25): native IGES reader
 mod fcstd;  // C2 (EDITED 2026-11-25): native FreeCAD .FCStd reader (zip + Document.xml)
 use std::env;
@@ -2386,7 +2387,15 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     for o in d.objects.iter().filter(|o| o.type_.starts_with("Sketcher::")) { let mut ct: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new(); for (t, _) in &o.sketch_constraints { *ct.entry(t.as_str()).or_insert(0) += 1; } notes.push(format!("sketch {}: {} geometry elements, {} constraints {:?}", o.name, o.sketch_geometry, o.sketch_constraints.len(), ct)); }
     let unknown: Vec<String> = d.objects.iter().filter(|o| matches!(ft(&o.type_), FeatureType::Unknown)).map(|o| o.type_.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, processing_notes: notes, ..Default::default() };
+    // C2b (EDITED 2026-11-25, uncompiled/untested): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
+    let mut faces: Vec<FaceInfo> = Vec::new();
+    for (k, (name, text)) in d.brp_texts.iter().enumerate() {
+        let b = brep::read(text);
+        notes.push(format!("{name}: native BRep — shapes {:?}; {} surfaces; {} faces; {} stored triangulations (face areas are TESSELLATED approximations at the file's deflection; volume not computed){}", b.shape_counts, b.surfaces.len(), b.faces.len(), b.tri_areas.len(), if b.notes.is_empty() { String::new() } else { format!("; {}", b.notes.join("; ")) }));
+        let st = |n: &str| { let base = n.trim_start_matches("TRIMMED(").trim_start_matches("OFFSET(").trim_end_matches(')'); match base { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised } };
+        for f in &b.faces { let s = f.surface.and_then(|i| b.surfaces.get(i - 1)); faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised), area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() }); }
+    }
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 
