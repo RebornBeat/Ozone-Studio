@@ -89,7 +89,7 @@ def chem(path):
                     "rings": len(rings), "aromatic_rings": sum(1 for x in rings if x.get("is_aromatic")),
                     "h_bond_donors": sum(1 for a in atoms if a.get("element") in ("N", "O") and nh(a) > 0), "h_bond_acceptors": sum(1 for a in atoms if a.get("element") in ("N", "O")),
                     "rotatable_bonds": (m.get("properties") or {}).get("rotatable_bonds"), "functional_groups": m.get("functional_groups") or [], "identity_basis": "molecular-graph isomorphism (native)",
-                    "not_native_yet": ["logp (Crippen)", "stereo identity"]})
+                    "not_native_yet": ["logp (Crippen)", "double-bond stereo identity (tetrahedral is native)"]})
     return {"molecules": out, "rejected": rejected, "total": len(items), "engine": "native chemistry pipeline (molparse)"}
 
 def vfx(path, plate=None):

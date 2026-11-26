@@ -95,7 +95,7 @@ function runNativeAnalyze(smiles) {
       if (!mol?.atoms) return resolve({ ok: false, error: "native analysis returned no molecule (atoms missing)" });
       const rings = mol.rings ?? [];
       resolve({ ok: true, engine: "native (chemistry pipeline molparse)", smiles, formula: mol.formula, molecular_weight: mol.molecular_weight, exact_mass: mol.exact_mass, num_atoms: mol.atoms.length, num_heavy_atoms: mol.atoms.filter((a) => a.element !== "H").length, atoms: mol.atoms, bonds: mol.bonds ?? [], rings, ring_count: rings.length, num_aromatic_rings: rings.filter((x) => x.is_aromatic).length, functional_groups: mol.functional_groups ?? [], notes: mol.notes ?? j.result?.notes ?? [],
-        not_native_yet: ["stereo-aware identity (constitution only)", "conjugation-aware hybridization (amide N / enol O)", "SMARTS substructure search", "fingerprint similarity"] });
+        not_native_yet: ["double-bond (cis/trans) stereo identity (tetrahedral stereo is native since 2026-11-25)", "conjugation-aware hybridization (amide N / enol O)", "SMARTS substructure search", "fingerprint similarity"] });
     });
     child.stdin.end(JSON.stringify({ action: { type: "AnalyzeMolecule", molecule: { SMILES: smiles }, compute_properties: true, find_functional_groups: true, generate_3d: false } }));
   });
