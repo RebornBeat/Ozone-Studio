@@ -76,7 +76,7 @@ Verdicts:
 | 31 | general/url_link | link URLs | UI | real | KEEP |
 | 32 | general/package_link | link packages | UI | real | KEEP |
 | 33 | general/sync | P2P sync | none by id | real (424 lines) | DECIDE: the host sync / P2P modules (`src/network`, marketplace) may supersede it; check |
-| 34 | general/device_register | devices | none | was canned ("Desktop") | DECIDE: the host `/devices` (from auth `registered_devices`) LISTS devices. Is REGISTRATION also host-side (auth device keys `/devices/keys`, `decide`)? If yes → remove; my 2026-11-26 rebuild is then a duplicate |
+| 34 | general/device_register | devices | none (static 0, runtime 0) | was canned ("Desktop") | **READ 2026-11-26:** the host OWNS devices in auth (`src/auth/mod.rs`). A device is created automatically when a new public key authenticates (named "Device-N", type unknown) and by QR pairing. It is listed by `/devices` and approved through `/devices/keys` and `/devices/keys/decide`. `AuthManager::register_device` exists but is never called. NOT in the host: rename, device type, primary device, unregister, "which device is this". **Proposed:** add those five as host routes on the auth device list (an EDIT), then remove the pipeline. My 2026-11-26 file-backed rebuild is a SECOND device registry (a duplicate truth): keep it only until the host routes exist, or revert it now (operator) |
 | 35 | (no crate) | HomeReturn | — | — | ROW: remove the registry row (no implementation exists) |
 | 36 | (no crate) | TaskViewer | — | — | ROW |
 | 37 | general/log_viewer | logs | none | **canned** (two 2023 log lines) | DECIDE-REMOVE or rebuild over the host's real logs (callgraph / walk_metrics / model_calls) |
