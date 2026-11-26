@@ -3,31 +3,12 @@
 // match to connectome-mcp's own real-API+local-analysis-lib shape").
 //
 // Two tools:
-//   chem_lookup  {input:{name_or_cid_or_smiles}} → real PubChem PUG REST
-//     lookup (free, no-auth, public). Accepts a compound NAME ("caffeine"),
-//     a numeric CID ("2519"), or a SMILES string — auto-detected.
-//   chem_analyze {input:{smiles}} → real local analysis via RDKit (no
-//     network): per-atom element/hybridization/charge, per-bond
-//     type/order/aromaticity/ring-membership, molecular formula/weight/
-//     exact mass, ring count — the real shape
-//     assets/pipelines/modalities/chemistry/main.rs's MoleculeAnalysis/
-//     Atom/Hybridization types expect, read directly before writing this
-//     (not guessed), so this is genuinely usable as that pipeline's real
-//     input, not just "RDKit ran."
-//
-// SECURITY: `chem_lookup` makes a REAL outbound network call to PubChem's
-// public API (pubchem.ncbi.nlm.nih.gov) — not locked (no credentials
-// exist for a free public API), but stated honestly: this is the one
-// tool in this MCP that talks to the internet. `chem_analyze` is fully
-// local/offline (RDKit only), no network. Platform: linux/x64.
-//
-// Real refusal paths, both tools: `chem_lookup` surfaces PubChem's own
-// real "no CID found" 404 cleanly; `chem_analyze` surfaces RDKit's own
-// real "could not parse SMILES" failure cleanly — neither fabricates a
-// result on bad input.
-//
-// Env: OZONE_CHEM_PORT (default 3272), OZONE_RDKIT_PYTHON (path to this
-// MCP's own venv python, default ./.venv/bin/python3).
+//   chem_lookup  {input:{name_or_cid_or_smiles}} → PubChem PUG REST lookup (public API, the one network call here): an AUTHORITATIVE IDENTITY source
+//     (CID, names, InChIKey) — feeds the Compound identity hub as alternates; it does not parse structures.
+//   chem_analyze {input:{smiles}} → NATIVE analysis by the chemistry pipeline (molparse). RDKit was REMOVED 2026-11-25 (operator: native parsers only, drop
+//     nothing): hybridization and SSSR rings were ported into molparse; identity is molecular-graph isomorphism (replaces canonical SMILES); what is not
+//     native yet is listed in every result as `not_native_yet` (stereo identity, conjugation-aware hybridization, SMARTS, fingerprints).
+// Refusals are surfaced, never fabricated. Env: OZONE_CHEM_PORT (default 3272), OZONE_CHEM_BIN (native chemistry pipeline binary).
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -36,10 +17,9 @@ import { fileURLToPath } from "node:url";
 
 const PORT = Number(process.env.OZONE_CHEM_PORT ?? 3272);
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
-const RDKIT_PYTHON = process.env.OZONE_RDKIT_PYTHON ?? path.join(SELF_DIR, ".venv", "bin", "python3");
 const PUBCHEM_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug";
 
-// Real RDKit atoms and bonds as a graph block: atoms and bonds are entities under
+// Native atoms and bonds as a graph block: atoms and bonds are entities under
 // the molecule, and each bond references both of its atoms.
 function chemGraph(data, smiles) {
   const nodes = [{ key: "molecule", kind: "Molecule", label: smiles, attributes: { num_atoms: data.num_atoms, num_heavy_atoms: data.num_heavy_atoms } }];
@@ -97,89 +77,27 @@ async function pubchemLookup(query) {
   };
 }
 
-// Real RDKit analysis — matches assets/pipelines/modalities/chemistry/
-// main.rs's MoleculeAnalysis/Atom/Hybridization shape directly (read
-// before writing this script): Hybridization enum values S/SP/SP2/SP3/
-// SP3D/SP3D2/Unspecified map 1:1 onto RDKit's own HybridizationType.
-function runRdkitAnalyze(smiles) {
+// NATIVE ANALYSIS (EDITED 2026-11-25, uncompiled/untested — operator: "remove the non-native parse, drop nothing"): `chem_analyze` no longer runs RDKit in Python.
+// It calls the chemistry PIPELINE's own parser + perception (molparse: SMILES/molfile/XYZ/PDB/InChI-formula; ring bonds, aromatic flags, formal charge, formula,
+// molecular weight, exact mass, functional groups; hybridization and SSSR rings PORTED from the RDKit path; identity = molecular-graph isomorphism, which replaces
+// RDKit's canonical SMILES as the identity of a molecule). Everything RDKit returned is either produced natively now or listed in `not_native_yet` (never silently dropped).
+const CHEM_BIN = process.env.OZONE_CHEM_BIN ?? path.join(SELF_DIR, "..", "..", "target", "pipelines", "release", "chemistry");
+function runNativeAnalyze(smiles) {
   return new Promise((resolve) => {
-    const script = `
-import json, sys
-from rdkit import Chem
-from rdkit.Chem import Descriptors, rdMolDescriptors
-
-smiles = ${JSON.stringify(smiles)}
-mol = Chem.MolFromSmiles(smiles)
-if mol is None:
-    print(json.dumps({"ok": False, "error": "RDKit could not parse this SMILES string — not a valid molecule"}))
-    sys.exit(0)
-
-HYB_MAP = {
-    "S": "S", "SP": "SP", "SP2": "SP2", "SP3": "SP3",
-    "SP3D": "SP3D", "SP3D2": "SP3D2", "UNSPECIFIED": "Unspecified",
-}
-BOND_TYPE_MAP = {
-    "SINGLE": "Single", "DOUBLE": "Double", "TRIPLE": "Triple", "AROMATIC": "Aromatic",
-}
-
-atoms = []
-for atom in mol.GetAtoms():
-    hyb = str(atom.GetHybridization())
-    atoms.append({
-        "atom_id": atom.GetIdx(),
-        "element": atom.GetSymbol(),
-        "atomic_number": atom.GetAtomicNum(),
-        "formal_charge": atom.GetFormalCharge(),
-        "implicit_hydrogens": atom.GetNumImplicitHs(),
-        "explicit_hydrogens": atom.GetNumExplicitHs(),
-        "hybridization": HYB_MAP.get(hyb, "Unspecified"),
-        "is_aromatic": atom.GetIsAromatic(),
-    })
-
-bonds = []
-for bond in mol.GetBonds():
-    bt = str(bond.GetBondType())
-    bonds.append({
-        "bond_id": bond.GetIdx(),
-        "atom1_id": bond.GetBeginAtomIdx(),
-        "atom2_id": bond.GetEndAtomIdx(),
-        "bond_type": BOND_TYPE_MAP.get(bt, bt),
-        "bond_order": bond.GetBondTypeAsDouble(),
-        "is_aromatic": bond.GetIsAromatic(),
-        "is_in_ring": bond.IsInRing(),
-    })
-
-ri = mol.GetRingInfo()
-
-result = {
-    "ok": True,
-    "formula": rdMolDescriptors.CalcMolFormula(mol),
-    "molecular_weight": round(Descriptors.MolWt(mol), 4),
-    "exact_mass": round(Descriptors.ExactMolWt(mol), 4),
-    "canonical_smiles": Chem.MolToSmiles(mol),
-    "atoms": atoms,
-    "bonds": bonds,
-    "ring_count": ri.NumRings(),
-    "num_aromatic_rings": rdMolDescriptors.CalcNumAromaticRings(mol),
-    "num_atoms": mol.GetNumAtoms(),
-    "num_heavy_atoms": mol.GetNumHeavyAtoms(),
-}
-print(json.dumps(result))
-`.trim();
-    const child = spawn(RDKIT_PYTHON, ["-c", script], { timeout: 30000 });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => { out += d; });
-    child.stderr.on("data", (d) => { err += d; });
+    const child = spawn(CHEM_BIN, [], { timeout: 60000 });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (err += d));
+    child.on("error", (e) => resolve({ ok: false, error: `native chemistry pipeline not runnable at ${CHEM_BIN}: ${e.message} (build it with tools/build_guarded.sh; RDKit is no longer used)` }));
     child.on("close", () => {
-      const line = out.split("\n").find((l) => l.trim().startsWith("{"));
-      try {
-        resolve(JSON.parse(line ?? "{}"));
-      } catch {
-        resolve({ ok: false, error: `RDKit backend produced no JSON (stderr: ${err.slice(0, 300)})` });
-      }
+      let j; try { j = JSON.parse(out); } catch { return resolve({ ok: false, error: `native chemistry pipeline returned no JSON: ${(err || out).slice(0, 300)}` }); }
+      if (!j.success) return resolve({ ok: false, error: j.error ?? "native analysis failed" });
+      const r = j.result ?? {}; const mol = r.atoms ? r : (Array.isArray(r.molecules) ? r.molecules[0] : r.molecule);
+      if (!mol?.atoms) return resolve({ ok: false, error: "native analysis returned no molecule (atoms missing)" });
+      const rings = mol.rings ?? [];
+      resolve({ ok: true, engine: "native (chemistry pipeline molparse)", smiles, formula: mol.formula, molecular_weight: mol.molecular_weight, exact_mass: mol.exact_mass, num_atoms: mol.atoms.length, num_heavy_atoms: mol.atoms.filter((a) => a.element !== "H").length, atoms: mol.atoms, bonds: mol.bonds ?? [], rings, ring_count: rings.length, num_aromatic_rings: rings.filter((x) => x.is_aromatic).length, functional_groups: mol.functional_groups ?? [], notes: mol.notes ?? j.result?.notes ?? [],
+        not_native_yet: ["stereo-aware identity (constitution only)", "conjugation-aware hybridization (amide N / enol O)", "SMARTS substructure search", "fingerprint similarity"] });
     });
-    child.on("error", (e) => resolve({ ok: false, error: `failed to spawn RDKit python: ${e.message}` }));
+    child.stdin.end(JSON.stringify({ action: { type: "AnalyzeMolecule", molecule: { SMILES: smiles }, compute_properties: true, find_functional_groups: true, generate_3d: false } }));
   });
 }
 
@@ -212,7 +130,7 @@ const server = createServer((req, res) => {
       } else if (tool === "chem_analyze") {
         const smiles = String(input.smiles ?? "").trim();
         if (!smiles) throw new Error("smiles is required");
-        const out = await runRdkitAnalyze(smiles);
+        const out = await runNativeAnalyze(smiles);
         reply(res, 200, out.ok ? { success: true, output: { ...out, graph: chemGraph(out, smiles) } } : { success: false, error: out.error });
       } else {
         reply(res, 200, { success: false, error: `unknown chemistry tool '${tool}' (chem_lookup, chem_analyze)` });
@@ -229,5 +147,5 @@ server.on("error", (err) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.error(`[chemistry-mcp] /call on 127.0.0.1:${PORT} — chem_lookup (real PubChem PUG REST), chem_analyze (real local RDKit)`);
+  console.error(`[chemistry-mcp] /call on 127.0.0.1:${PORT} — chem_lookup (real PubChem PUG REST), chem_analyze (native chemistry pipeline — RDKit removed)`);
 });

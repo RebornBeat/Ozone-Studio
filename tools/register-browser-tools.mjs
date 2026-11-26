@@ -143,7 +143,7 @@ const FAMILIES = {
     autotool_protein: "Biopython ProtParam of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, instability index, secondary-structure fractions",
     autotool_cinema: "cinematography measurements of a video: pacing / rhythm, per-shot composition and grading consistency, audio-visual sync with a chance baseline",
     autotool_vfx: "VFX integration measurements of a CG render (+ optional plate): grain match, CIELAB colour difference, matte edge softness",
-    autotool_chem: "RDKit of an SDF / SMILES file: canonical SMILES, formula, mass, rings, descriptors, functional groups",
+    autotool_chem: "NATIVE chemistry pipeline over every molecule of an SDF / SMILES file (no cap): formula, masses, SSSR rings, aromatic rings, Lipinski donors/acceptors, rotatable bonds, functional groups, graph-identity basis; parser rejects listed",
   } },
   threed: { port: Number(process.env.OZONE_THREED_PORT ?? 3250), version: "0.2.0", tools: {
     eeg_cap_costume_generate: "rat 3D asset (standalone workspace asset, NOT an EEG tool; historical tool name) via headless Blender -> glTF (known headless-hang limitation; hard timeout)",

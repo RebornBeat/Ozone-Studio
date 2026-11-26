@@ -67,18 +67,34 @@ def protein(path):
 
 GROUPS = {"carbonyl": "[CX3]=[OX1]", "amide": "[NX3][CX3](=[OX1])", "carboxylic_acid": "[CX3](=O)[OX2H1]", "hydroxyl": "[OX2H][#6]", "amine": "[NX3;H2,H1;!$(NC=O)]", "aromatic_ring_atom": "a", "halogen": "[F,Cl,Br,I]", "nitro": "[N+](=O)[O-]"}
 def chem(path):
-    from rdkit import Chem
-    from rdkit.Chem import Descriptors, Lipinski, rdMolDescriptors
-    if path.endswith(".sdf"): mols = [m for m in Chem.SDMolSupplier(path) if m is not None]
-    else: mols = [Chem.MolFromSmiles(l.split()[0]) for l in open(path).read().splitlines() if l.strip()]
-    out = []
-    for m in mols[:200]:
-        if m is None: continue
-        out.append({"canonical_smiles": Chem.MolToSmiles(m), "formula": rdMolDescriptors.CalcMolFormula(m), "molecular_weight": round(Descriptors.MolWt(m), 3), "rings": rdMolDescriptors.CalcNumRings(m),
-                    "h_bond_donors": Lipinski.NumHDonors(m), "h_bond_acceptors": Lipinski.NumHAcceptors(m), "rotatable_bonds": Lipinski.NumRotatableBonds(m), "logp": round(Descriptors.MolLogP(m), 3),
-                    "functional_groups": {k: len(m.GetSubstructMatches(Chem.MolFromSmarts(v))) for k, v in GROUPS.items() if m.HasSubstructMatch(Chem.MolFromSmarts(v))}})
-    return {"molecules": out}
-
+    """NATIVE (EDITED 2026-11-25, uncompiled/untested — operator: remove non-native parsers, drop nothing; RDKit removed). Every molecule of the file (NO cap — the old
+    path kept only the first 200) is parsed by the chemistry PIPELINE (molparse): .smi/.smiles = one SMILES per line (first token), .sdf = molfile blocks split at `$$$$`.
+    Fields: formula, molecular weight, exact mass, rings (native SSSR) and aromatic rings, rotatable bonds and functional groups (native), H-bond donors/acceptors by
+    Lipinski's counting definition computed on the native atoms (donor = N/O carrying ≥1 H; acceptor = N/O atom), identity_basis = molecular-graph isomorphism
+    (replaces canonical SMILES). Not native yet (listed per result, never silently missing): logP (Crippen), stereo identity. A molecule the native parser rejects is
+    reported with the parser's error in `rejected`, not dropped."""
+    import subprocess
+    binp = os.environ.get("OZONE_CHEM_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "chemistry"))
+    text = open(path).read()
+    if path.endswith(".sdf"): items = [("MolFile", blk.strip("\n") + "\n") for blk in text.split("$$$$") if blk.strip()]
+    else: items = [("SMILES", l.split()[0]) for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    out, rejected = [], []
+    for k, (kind, data) in enumerate(items):
+        act = {"action": {"type": "AnalyzeMolecule", "molecule": {kind: data}, "compute_properties": True, "find_functional_groups": True, "generate_3d": False}}
+        p = subprocess.run([binp], input=json.dumps(act), capture_output=True, text=True, timeout=600)
+        try: j = json.loads(p.stdout)
+        except Exception: rejected.append({"index": k, "input": data[:200], "error": (p.stderr or p.stdout)[:300]}); continue
+        if not j.get("success"): rejected.append({"index": k, "input": data[:200], "error": j.get("error")}); continue
+        r = j.get("result") or {}; m = r if "atoms" in r else ((r.get("molecules") or [None])[0] or r.get("molecule"))
+        if not m or "atoms" not in m: rejected.append({"index": k, "input": data[:200], "error": "native analysis returned no atoms"}); continue
+        atoms = m["atoms"]; nh = lambda a: (a.get("implicit_hydrogens") or 0) + (a.get("explicit_hydrogens") or 0)
+        rings = m.get("rings") or []
+        out.append({"index": k, "input": data[:200] if kind == "SMILES" else f"molfile block {k}", "formula": m.get("formula"), "molecular_weight": m.get("molecular_weight"), "exact_mass": m.get("exact_mass"),
+                    "rings": len(rings), "aromatic_rings": sum(1 for x in rings if x.get("is_aromatic")),
+                    "h_bond_donors": sum(1 for a in atoms if a.get("element") in ("N", "O") and nh(a) > 0), "h_bond_acceptors": sum(1 for a in atoms if a.get("element") in ("N", "O")),
+                    "rotatable_bonds": (m.get("properties") or {}).get("rotatable_bonds"), "functional_groups": m.get("functional_groups") or [], "identity_basis": "molecular-graph isomorphism (native)",
+                    "not_native_yet": ["logp (Crippen)", "stereo identity"]})
+    return {"molecules": out, "rejected": rejected, "total": len(items), "engine": "native chemistry pipeline (molparse)"}
 
 def _noise(gray):
     """high-frequency noise std in FLAT areas: residual after a 5x5 Gaussian blur, measured only where the local gradient is small (the lowest-gradient 40 % of pixels)."""

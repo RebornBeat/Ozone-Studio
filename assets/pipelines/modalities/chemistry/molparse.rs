@@ -1331,3 +1331,66 @@ pub fn same_molecule(a: &ParsedMol, b: &ParsedMol) -> Option<bool> {
     }
     go(0, n, &ga, &ca, &cb, &adj_b, &mut map, &mut used, &mut budget)
 }
+
+// ===== NATIVE PERCEPTION ported from the removed RDKit path (EDITED 2026-11-25, uncompiled/untested) =====
+// Operator: remove the non-native parse, drop nothing. RDKit (chemistry-mcp `chem_analyze`) gave hybridization, ring count, aromatic-ring count and canonical SMILES;
+// the native analysis lacked them. Ported here as stated rules / exact algorithms:
+/// Hybridization from the PERCEIVED bonds (orders known): H → "S"; a triple bond or two double bonds on the atom → "SP"; any double / aromatic bond or an aromatic atom → "SP2";
+/// only single bonds with degree + H <= 4 → "SP3"; anything else, or any bond whose order was not perceived (distance-inferred bonds, order 0) → None (stays Unspecified, never guessed).
+/// Limitation stated: conjugation effects (amide N, enol O lone pairs counted SP2 by some toolkits) are NOT applied.
+pub fn hybridization(m: &ParsedMol, i: usize) -> Option<&'static str> {
+    let a = &m.atoms[i];
+    let bs: Vec<&PBond> = m.bonds.iter().filter(|b| b.a == i || b.b == i).collect();
+    if bs.iter().any(|b| b.order == 0.0 && !b.aromatic) { return None; }
+    if a.element == "H" { return Some("S"); }
+    let triples = bs.iter().filter(|b| !b.aromatic && (b.order - 3.0).abs() < 0.01).count();
+    let doubles = bs.iter().filter(|b| !b.aromatic && (b.order - 2.0).abs() < 0.01).count();
+    if triples >= 1 || doubles >= 2 { return Some("SP"); }
+    if doubles == 1 || a.aromatic || bs.iter().any(|b| b.aromatic) { return Some("SP2"); }
+    let h = a.implicit_h.unwrap_or(0) as usize;
+    if bs.len() + h <= 4 { Some("SP3") } else { None }
+}
+/// SMALLEST SET OF SMALLEST RINGS (a minimum cycle basis, Horton): candidate cycles = shortest path v→x + edge (x,y) + shortest path y→v for every vertex v and edge;
+/// sorted by length, kept when independent over GF(2) (edge-incidence vectors), until the cyclomatic number E − V + C is reached. Returns rings as atom-index lists in ring order.
+pub fn sssr(n: usize, bonds: &[PBond]) -> Vec<Vec<usize>> {
+    let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+    for (bi, b) in bonds.iter().enumerate() { adj[b.a].push((b.b, bi)); adj[b.b].push((b.a, bi)); }
+    // components
+    let mut comp = vec![usize::MAX; n]; let mut nc = 0;
+    for s in 0..n { if comp[s] != usize::MAX { continue; } let mut st = vec![s]; comp[s] = nc; while let Some(v) = st.pop() { for &(u, _) in &adj[v] { if comp[u] == usize::MAX { comp[u] = nc; st.push(u); } } } nc += 1; }
+    let target = (bonds.len() + nc).saturating_sub(n);
+    if target == 0 { return vec![]; }
+    // BFS parents from every vertex
+    let bfs = |s: usize| -> (Vec<usize>, Vec<usize>, Vec<usize>) { let (mut d, mut p, mut pe) = (vec![usize::MAX; n], vec![usize::MAX; n], vec![usize::MAX; n]); d[s] = 0; let mut q = std::collections::VecDeque::from([s]); while let Some(v) = q.pop_front() { for &(u, bi) in &adj[v] { if d[u] == usize::MAX { d[u] = d[v] + 1; p[u] = v; pe[u] = bi; q.push_back(u); } } } (d, p, pe) };
+    let mut cands: Vec<(usize, Vec<usize>, Vec<usize>)> = Vec::new(); // (len, atoms in order, edge ids)
+    for v in 0..n {
+        let (d, p, pe) = bfs(v);
+        for (bi, b) in bonds.iter().enumerate() {
+            let (x, y) = (b.a, b.b);
+            if d[x] == usize::MAX || d[y] == usize::MAX || d[x] + d[y] + 1 < 3 { continue; }
+            let path = |mut t: usize| { let (mut at, mut es) = (vec![t], vec![]); while t != v { es.push(pe[t]); t = p[t]; at.push(t); } (at, es) };
+            let ((px, ex), (py, ey)) = (path(x), path(y));
+            let sx: std::collections::HashSet<usize> = px.iter().copied().collect();
+            if py.iter().filter(|a| sx.contains(a)).count() != 1 { continue; }   // the two paths must meet only at v
+            // ring order: v … x (reverse of px = [x … v]), then y … (py = [y … v] without its final v)
+            let mut atoms_full: Vec<usize> = px.into_iter().rev().collect(); atoms_full.extend(py.into_iter().filter(|&a| a != v));
+            let mut es = ex; es.extend(ey); es.push(bi);
+            let mut key = es.clone(); key.sort(); key.dedup(); if key.len() != es.len() { continue; }
+            cands.push((es.len(), atoms_full, key));
+        }
+    }
+    cands.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2))); cands.dedup_by(|a, b| a.2 == b.2);
+    // GF(2) independence over edge-incidence bitsets
+    let words = (bonds.len() + 63) / 64; let mut basis: Vec<Vec<u64>> = Vec::new(); let mut out = Vec::new();
+    for (_, atoms, es) in cands {
+        if out.len() == target { break; }
+        let mut vct = vec![0u64; words]; for e in &es { vct[e / 64] |= 1 << (e % 64); }
+        for bvec in &basis { let lead = bvec.iter().enumerate().find(|(_, w)| **w != 0).map(|(i, w)| i * 64 + w.trailing_zeros() as usize); if let Some(l) = lead { if vct[l / 64] >> (l % 64) & 1 == 1 { for k in 0..words { vct[k] ^= bvec[k]; } } } }
+        if vct.iter().any(|w| *w != 0) {
+            // keep the reduced basis in echelon form: sort by leading bit
+            basis.push(vct); basis.sort_by_key(|b| b.iter().enumerate().find(|(_, w)| **w != 0).map(|(i, w)| i * 64 + w.trailing_zeros() as usize).unwrap_or(usize::MAX));
+            out.push(atoms);
+        }
+    }
+    out
+}

@@ -1308,7 +1308,8 @@ fn analysis_from_parsed(
             formal_charge: a.charge,
             implicit_hydrogens: a.implicit_h.unwrap_or(0),
             explicit_hydrogens: explicit_h[i],
-            hybridization: Hybridization::Unspecified,
+            // native perception (ported from the removed RDKit path): None = bond orders not perceived → Unspecified
+            hybridization: match molparse::hybridization(mol, i) { Some("S") => Hybridization::S, Some("SP") => Hybridization::SP, Some("SP2") => Hybridization::SP2, Some("SP3") => Hybridization::SP3, _ => Hybridization::Unspecified },
             is_aromatic: a.aromatic,
             is_in_ring: in_ring_atom[i],
             isotope: a.isotope,
@@ -1441,7 +1442,8 @@ fn analysis_from_parsed(
         exact_mass: em,
         atoms,
         bonds,
-        rings: vec![],
+        // native SSSR (ported from the removed RDKit path): every ring of the minimum cycle basis; aromatic = every ring atom aromatic
+        rings: molparse::sssr(mol.atoms.len(), &mol.bonds).into_iter().enumerate().map(|(ri, ra)| Ring { ring_id: format!("ring{ri}"), size: ra.len(), is_aromatic: ra.iter().all(|&a| mol.atoms[a].aromatic), atoms: ra, name: None }).collect(),
         functional_groups,
         stereochemistry: None,
         properties,
