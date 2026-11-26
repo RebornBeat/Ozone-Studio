@@ -164,7 +164,22 @@ async fn ensure_profiles(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn S
     let mut changed = false;
     for d in defs {
         let name = clean_name(d.get("name").and_then(|n| n.as_str()).unwrap_or(""));
-        if name.is_empty() || alive.contains_key(&name) {
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(&old) = alive.get(&name) {
+            // PROFILE REFRESH (2026-11-26; K1 recorded gap "a re-fit does not refresh an existing container — the host only creates"): when
+            // the Voice Box's current definition differs from the stored parameters, a NEW container is created that names the one it
+            // supersedes, and the ledger points to it. The old container is KEPT (history; nothing deleted). Equal parameters = no write.
+            let want = Value::Object(clamp_params(&d));
+            let have = profile_params(store, old).await;
+            if have.as_ref() != Some(&want) {
+                if let Some(id) = create_profile_container(store, &name, &d, &format!("voice-box refit (supersedes container {old})")).await {
+                    tracing::info!(profile = %name, old, new = id, "voice loop: profile re-fit — new container supersedes the old one (old kept)");
+                    alive.insert(name, id);
+                    changed = true;
+                }
+            }
             continue;
         }
         if let Some(id) = create_profile_container(store, &name, &d, "voice-box").await {

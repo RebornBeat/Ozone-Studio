@@ -89,3 +89,9 @@ Biology (K17 update 7, 2026-11-25): PRODUCT STEP DrugNode (new node type) + Drug
 Chemistry (K17 update 8, 2026-11-25): Produces / ReactsWith / CatalyzedBy from each reaction's own SMILES (reactants>agents>products), exact SMILES match to Molecule nodes; misses listed as unmatched_components (no canonicalisation).
 
 **State capture 2026-11-25:** the open items of this ledger are consolidated, with every gap, in docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md (identity §5.2 · CAD §5.4 · feedback §4 + §5.3 · parsers §5.5 · relationships §3 + §5.8 · runs §6).
+
+## K1 gap closed (2026-11-26, EDITED)
+Profile REFRESH on re-fit: `voice_loop::ensure_profiles` compares each Voice Box definition (clamped) with the stored container's parameters.
+- On a difference it creates a NEW container ("supersedes container N") and repoints the ledger.
+- The old container is kept as history; equal parameters cause no write.
+- `check_class_profile_registration.py` "STALE" rows now resolve on the next voice-loop tick.
