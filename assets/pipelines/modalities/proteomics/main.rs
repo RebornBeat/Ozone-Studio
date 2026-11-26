@@ -2195,7 +2195,12 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         ProteomicsModalityAction::SequenceProperties { file_path } => {
             let text = std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?;
             let recs = seqprops::parse_fasta(&text);
-            let rows: Vec<serde_json::Value> = recs.iter().map(|(id, seq)| { let p = seqprops::props(seq); serde_json::json!({"id": id, "length": p.length, "unknown_residues": p.unknown, "molecular_weight": p.molecular_weight, "isoelectric_point": p.isoelectric_point, "gravy": p.gravy, "aromaticity": p.aromaticity, "helix_fraction": p.helix, "turn_fraction": p.turn, "sheet_fraction": p.sheet, "fractions_basis": "composition proxy (Biopython definition), not a structure prediction", "not_native_yet": ["instability_index (Guruprasad DIWV table)"]}) }).collect();
+            let rows: Vec<serde_json::Value> = recs.iter().map(|(id, seq)| { let p = seqprops::props(seq); let mut v = serde_json::json!({"id": id, "length": p.length, "unknown_residues": p.unknown, "molecular_weight": p.molecular_weight, "isoelectric_point": p.isoelectric_point, "gravy": p.gravy, "aromaticity": p.aromaticity, "helix_fraction": p.helix, "turn_fraction": p.turn, "sheet_fraction": p.sheet, "fractions_basis": "composition proxy (Biopython definition), not a structure prediction", "not_native_yet": ["instability_index (Guruprasad DIWV table)"]}) ;
+                // PORTED 2026-11-26 (port-first, from the graph-tool extractor): GRAVY per 50-residue window + the tryptic digest with monoisotopic masses
+                v["gravy_windows_50"] = serde_json::json!(seqprops::gravy_windows(seq, 50).into_iter().map(|(a, b, g, u)| serde_json::json!({"start": a, "end": b, "gravy": g, "unknown_residues": u})).collect::<Vec<_>>());
+                v["tryptic_peptides"] = serde_json::json!(seqprops::tryptic(seq).into_iter().map(|(a, b, pep, m)| serde_json::json!({"start": a, "end": b, "peptide": pep, "monoisotopic_mass": m})).collect::<Vec<_>>());
+                v["sequence"] = serde_json::json!(seq);
+                v }).collect();
             Ok(ProteomicsModalityOutput { success: true, sequence_properties: Some(serde_json::json!({"proteins": rows, "records": recs.len(), "engine": "native proteomics pipeline (seqprops)"})), ..Default::default() })
         }
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {

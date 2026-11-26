@@ -29,3 +29,38 @@ pub fn parse_fasta(text: &str) -> Vec<(String, String)> {
     for line in text.lines() { let l = line.trim_end(); if let Some(h) = l.strip_prefix('>') { out.push((h.split_whitespace().next().unwrap_or("").to_string(), String::new())); } else if let Some(last) = out.last_mut() { last.1.push_str(l.trim()); } }
     out
 }
+
+
+/// Monoisotopic RESIDUE masses (Da; the standard published values, incl. selenocysteine U and pyrrolysine O). None = a letter with no
+/// residue mass (B, Z, X, J …) — never replaced by 0.
+fn mono(c: char) -> Option<f64> { Some(match c { 'G' => 57.02146, 'A' => 71.03711, 'S' => 87.03203, 'P' => 97.05276, 'V' => 99.06841, 'T' => 101.04768, 'C' => 103.00919,
+    'L' => 113.08406, 'I' => 113.08406, 'N' => 114.04293, 'D' => 115.02694, 'Q' => 128.05858, 'K' => 128.09496, 'E' => 129.04259, 'M' => 131.04049, 'H' => 137.05891,
+    'F' => 147.06841, 'R' => 156.10111, 'Y' => 163.06333, 'W' => 186.07931, 'U' => 150.95364, 'O' => 237.14773, _ => return None }) }
+const WATER_MONO: f64 = 18.010565;
+
+/// PORTED 2026-11-26 from the graph-tool extractor (port-first): GRAVY (Kyte-Doolittle) per window of `w` residues over EVERY residue (a granularity,
+/// not a cap). Non-standard letters are counted per window and left out of the mean (the extractor counted them as 0 — corrected).
+/// -> (start 1-based, end, gravy or None when the window has no standard residue, unknown count)
+pub fn gravy_windows(raw: &str, w: usize) -> Vec<(usize, usize, Option<f64>, usize)> {
+    let all: Vec<char> = raw.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+    all.chunks(w.max(1)).enumerate().map(|(k, ch)| {
+        let std_: Vec<char> = ch.iter().copied().filter(|c| avg_mass(*c).is_some()).collect();
+        let g = if std_.is_empty() { None } else { Some(std_.iter().map(|c| kd(*c)).sum::<f64>() / std_.len() as f64) };
+        (k * w + 1, k * w + ch.len(), g, ch.len() - std_.len())
+    }).collect()
+}
+
+/// PORTED 2026-11-26: tryptic digest — cleave after K or R unless the next residue is P (the standard trypsin rule); every peptide with its
+/// monoisotopic [M] mass (residues + water). A peptide containing a letter with no residue mass gets None (listed, never given a 0 Da residue).
+/// -> (start 1-based, end, peptide, mass)
+pub fn tryptic(raw: &str) -> Vec<(usize, usize, String, Option<f64>)> {
+    let s: Vec<char> = raw.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+    let mut cuts = vec![0usize];
+    for i in 0..s.len().saturating_sub(1) { if matches!(s[i], 'K' | 'R') && s[i + 1] != 'P' { cuts.push(i + 1); } }
+    cuts.push(s.len());
+    cuts.windows(2).filter(|c| c[1] > c[0]).map(|c| {
+        let pep: String = s[c[0]..c[1]].iter().collect();
+        let m: Option<f64> = pep.chars().map(mono).sum::<Option<f64>>().map(|x| x + WATER_MONO);
+        (c[0] + 1, c[1], pep, m)
+    }).collect()
+}

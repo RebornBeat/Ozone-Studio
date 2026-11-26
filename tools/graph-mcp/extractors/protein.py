@@ -1,43 +1,35 @@
-"""Protein graph from FASTA: Protein > 50-residue Chunk windows (Follows chain, hydropathy GRAVY per window, Kyte-Doolittle) and tryptic Peptides (cleave after K/R unless followed by P) with
-monoisotopic masses (PartOf the protein, Follows each other). The trypsin rule and the Kyte-Doolittle scale are standard definitions."""
-import os
+"""Protein graph from FASTA — CONVERGED onto the native proteomics engine (2026-11-26; EDITED, not run). Measurement is native: one
+`SequenceProperties` call per file (every record; seqprops: length, unknown residues, MW, pI, GRAVY, aromaticity, GRAVY per 50-residue
+window, tryptic digest with monoisotopic masses). The extractor maps it to the graph: Protein > Chunk windows (Follows chain, GRAVY per window)
+and tryptic Peptides (PartOf the protein, Follows each other). Corrections vs the legacy Python (protein_legacy.py, comparison only):
+non-standard residues are counted and left out of GRAVY (were 0); a peptide containing a letter with no residue mass has NO mass (was 0 Da);
+every protein is an entry point (the legacy append was commented out by mistake)."""
+import json, os, subprocess
 from graph_extract import G
-KD = dict(zip("ARNDCQEGHILKMFPSTWYV", [1.8, -4.5, -3.5, -3.5, 2.5, -3.5, -3.5, -0.4, -3.2, 4.5, 3.8, -3.9, 1.9, 2.8, -1.6, -0.8, -0.7, -0.9, -1.3, 4.2]))
-MONO = {"G": 57.02146, "A": 71.03711, "S": 87.03203, "P": 97.05276, "V": 99.06841, "T": 101.04768, "C": 103.00919, "L": 113.08406, "I": 113.08406, "N": 114.04293, "D": 115.02694,
-        "Q": 128.05858, "K": 128.09496, "E": 129.04259, "M": 131.04049, "H": 137.05891, "F": 147.06841, "R": 156.10111, "Y": 163.06333, "W": 186.07931}
-WATER = 18.010565
-
-def records(path):
-    name, seq = None, []
-    for line in open(path, encoding="utf8", errors="ignore"):
-        line = line.strip()
-        if line.startswith(">"):
-            if name is not None: yield name, "".join(seq).upper()
-            name, seq = line[1:], []
-        elif line: seq.append("".join(c for c in line if c.isalpha()))
-    if name is not None: yield name, "".join(seq).upper()
-
-def tryptic(seq):
-    cuts = [0] + [i + 1 for i in range(len(seq) - 1) if seq[i] in "KR" and seq[i + 1] != "P"] + [len(seq)]
-    return [(a, b, seq[a:b]) for a, b in zip(cuts, cuts[1:]) if b > a]
+BIN = os.environ.get("OZONE_PROTEOMICS_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "proteomics"))
 
 def extract(path):
-    g = G(); n = 0; prot_nodes = []
-    for name, seq in records(path):
-        n += 1   # 2026-11-26: the 200-record cap is removed (every record is graphed)
-        gravy = sum(KD.get(c, 0) for c in seq) / max(1, len(seq))
-        pn = g.node("Protein", name.split()[0], name, length=len(seq), gravy=round(gravy, 4), sequence=seq)   # 2026-11-26: the full sequence (the 2000-residue cut was a cap); prot_nodes.append(pn)
-        prev = None
-        for i in range(0, len(seq), 50):
-            w = seq[i:i + 50]; cn = g.node("Chunk", f"{i + 1}-{i + len(w)}", w, start=i + 1, end=i + len(w), gravy=round(sum(KD.get(c, 0) for c in w) / len(w), 4))
+    p = subprocess.run([BIN, "--input", json.dumps({"type": "SequenceProperties", "file_path": os.path.abspath(path)})], capture_output=True, text=True, timeout=86400)
+    if p.returncode != 0: raise RuntimeError(f"native proteomics engine failed: {p.stderr[:500]}")
+    o = json.loads(p.stdout)
+    if not o.get("success"): raise RuntimeError(f"native proteomics engine: {o.get('error')}")
+    sp = o.get("sequence_properties") or {}
+    g = G(); prot_nodes = []
+    for r in sp.get("proteins") or []:
+        pn = g.node("Protein", r["id"], r["id"], length=r.get("length"), unknown_residues=r.get("unknown_residues"), gravy=r.get("gravy"),
+                    molecular_weight=r.get("molecular_weight"), isoelectric_point=r.get("isoelectric_point"), sequence=r.get("sequence"))
+        prot_nodes.append(pn); prev = None
+        for w in r.get("gravy_windows_50") or []:
+            seq = (r.get("sequence") or "")[w["start"] - 1:w["end"]]
+            cn = g.node("Chunk", f"{w['start']}-{w['end']}", seq, start=w["start"], end=w["end"], gravy=w["gravy"], unknown_residues=w["unknown_residues"])
             g.edge(pn, cn, "Contains")
             if prev: g.edge(prev, cn, "Follows")
             prev = cn
         prev = None
-        for a, b, pep in tryptic(seq):
-            m = sum(MONO.get(c, 0.0) for c in pep) + WATER
-            qn = g.node("Peptide", f"{a + 1}-{b}", pep, start=a + 1, end=b, monoisotopic_mass=round(m, 4), length=b - a)
+        for t in r.get("tryptic_peptides") or []:
+            qn = g.node("Peptide", f"{t['start']}-{t['end']}", t["peptide"], start=t["start"], end=t["end"], monoisotopic_mass=t["monoisotopic_mass"], length=t["end"] - t["start"] + 1)
             g.edge(qn, pn, "PartOf")
             if prev: g.edge(prev, qn, "Follows")
             prev = qn
-    return g.out([f"Protein {os.path.basename(path)}: {n} record(s) with 50-residue chunks and tryptic peptides."], enzyme="trypsin (cleave after K/R unless followed by P)", hydropathy="Kyte-Doolittle", entry_points=prot_nodes)
+    return g.out([f"Protein {os.path.basename(path)}: {len(prot_nodes)} record(s) (native engine)."], domain="proteomics", engine="native proteomics SequenceProperties",
+                 trypsin_rule="cleave after K/R unless followed by P", hydropathy="Kyte-Doolittle", entry_points=prot_nodes)
