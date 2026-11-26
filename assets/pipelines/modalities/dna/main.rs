@@ -543,6 +543,10 @@ pub struct ORF {
     pub protein_sequence: String,
     /// Length in amino acids
     pub protein_length: usize,
+    /// 2026-11-26 (ported from the graph-tool extractor): true for an ORF of a CIRCULAR sequence that crosses the origin — `end` is then the
+    /// position past the origin (end < start); see analyze_sequence.
+    #[serde(default)]
+    pub wraps_origin: bool
 }
 
 // ============================================================================
@@ -1099,11 +1103,19 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 // What can be computed correctly from the real input now is (ORF scan, exact motif search, standard-code translation); the rest FAILS honestly.
 // ============================================================================
 
+/// 2026-11-26 (same bug class as stress / tokenizer merging): every header was dropped and ALL records of a multi-record FASTA were
+/// CONCATENATED into one chimera sequence (GC, ORFs and coordinates computed across record boundaries). One record per call; a file with
+/// several records is an error naming the count (the graph-tool extractor splits records and calls once per record).
+fn one_record(fasta: &str) -> Result<(), String> {
+    let n = fasta.lines().filter(|l| l.starts_with('>')).count();
+    if n > 1 { Err(format!("multi-record FASTA ({n} records): send ONE record per call — the records are separate sequences and are never concatenated")) } else { Ok(()) }
+}
+
 /// Raw / FASTA text only. Anything else would need a real reader — never a substituted placeholder sequence.
 fn sequence_text(sequence: &SequenceData) -> Result<String, String> {
     match sequence {
         SequenceData::Raw(s) => Ok(s.to_uppercase()),
-        SequenceData::FASTA(s) => Ok(s.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase()),
+        SequenceData::FASTA(s) => { one_record(s)?; Ok(s.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase()) }
         _ => Err("this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted)".to_string()),
     }
 }
@@ -1185,6 +1197,7 @@ fn scan_orfs(seq: &str, min_aa: usize) -> Vec<ORF> {
                                 stop_codon,
                                 protein_length: protein.chars().count(),
                                 protein_sequence: protein,
+                                wraps_origin: false,
                             });
                         }
                         i = j + 3;
@@ -1205,6 +1218,7 @@ async fn analyze_sequence(
     compute_statistics: bool,
     find_orfs: bool,
 ) -> Result<DNAAnalysisResult, String> {
+    if let SequenceData::FASTA(s0) = sequence { one_record(s0)?; }
     // SOFT-MASKING (2026-11-26): lowercase bases in genomic FASTA mark repeat / low-complexity regions (RepeatMasker, Ensembl "dna_sm"); the
     // analysis upper-cases the sequence, which silently ERASED them. The original case is read FIRST: each lowercase run becomes a RepeatRegion
     // feature qualified `source = soft_masked` (1-based closed coordinates), and metadata carries the masked base count + whether the whole
@@ -1267,10 +1281,33 @@ async fn analyze_sequence(
     };
 
     // D2 (audit): used to return ONE invented ORF (positions 1..300, protein "MXXX...") for any sequence. Now a real six-frame scan (empty = none found).
-    let orfs = if find_orfs && (sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA) {
+    let mut orfs = if find_orfs && (sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA) {
         scan_orfs(&seq, 30)
     } else {
         vec![]
+    };
+    // PORTED 2026-11-26 from the graph-tool extractor (port-first rule): (1) CIRCULAR genomes — when the FASTA header says "complete genome",
+    // "circular", "plasmid" or "chromosome" (the extractor's rule, found on the real phiX174 file: genes A and B cross the origin), the sequence is
+    // scanned joined to ITSELF and forward-strand ORFs that start inside it and end past the origin are added with `wraps_origin` (end = position
+    // past the origin). Reverse-strand origin-crossing ORFs: not scanned yet (stated in metadata; parity with the extractor). (2) GC per 500 bp
+    // WINDOW over every base (a processing granularity, not a cap) in metadata `gc_windows` [[start, end, gc_fraction], …].
+    let header = match sequence { SequenceData::FASTA(s0) => s0.lines().find(|l| l.starts_with('>')).unwrap_or("").to_string(), _ => String::new() };
+    let hl = header.to_lowercase();
+    let circular = ["complete genome", "circular", "plasmid", "chromosome"].iter().any(|k| hl.contains(k));
+    if circular && find_orfs && (sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA) && !seq.is_empty() {
+        let l = seq.chars().count();
+        let doubled = format!("{seq}{seq}");
+        for mut o in scan_orfs(&doubled, 30).into_iter().filter(|o| matches!(o.strand, Strand::Forward) && o.start <= l && o.end > l) {
+            o.end -= l; o.wraps_origin = true; o.orf_id = format!("orf_wrap_{}", o.start); orfs.push(o);
+        }
+        orfs.sort_by_key(|o| o.start);
+    }
+    let gc_windows: Vec<serde_json::Value> = {
+        let b: Vec<char> = seq.chars().collect();
+        b.chunks(500).enumerate().map(|(k, w)| {
+            let gc = w.iter().filter(|c| matches!(c, 'G' | 'C')).count();
+            serde_json::json!([k * 500 + 1, k * 500 + w.len(), (gc as f64 / w.len().max(1) as f64 * 10000.0).round() / 10000.0])
+        }).collect()
     };
 
     Ok(DNAAnalysisResult {
@@ -1289,6 +1326,10 @@ async fn analyze_sequence(
         metadata: {
             let mut m = HashMap::new();
             m.insert("soft_masked_bp".to_string(), serde_json::json!(soft_bp));
+            m.insert("gc_windows".to_string(), serde_json::json!(gc_windows));
+            m.insert("gc_window_bp".to_string(), serde_json::json!(500));
+            m.insert("circular_header".to_string(), serde_json::json!(circular));
+            if circular { m.insert("origin_wrap_scan".to_string(), serde_json::json!("forward strand only (reverse-strand origin-crossing ORFs not scanned yet)")); }
             m.insert("all_lowercase".to_string(), serde_json::json!(!raw_case.is_empty() && soft_bp == raw_case.chars().filter(|c| c.is_ascii_alphabetic()).count()));
             m
         },

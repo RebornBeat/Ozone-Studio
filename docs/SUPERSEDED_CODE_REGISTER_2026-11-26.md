@@ -76,3 +76,7 @@ Ozone indexes the repo as a CODE workspace (`ozone_link` / graph_on_link, `code_
 - `remeasure_baselines.py` imports ONLY that module now.
 - `corpus_baseline.py` keeps its CLI (re-imports the helpers) and is LEGACY for its Python measurement (`window_row` / `sound_window_row` via speech_study).
 - `paired_set.py` still uses that legacy measurement (Piper / engine comparison rows): LEGACY consumer, retired with corpus_baseline after the native comparison run.
+
+| `tools/graph-mcp/extractors/dna_legacy.py` | `dna.py` → native dna `AnalyzeSequence`, one record per call. Ported natively first: GC per 500 bp window, origin-wrapping ORFs on circular genomes (forward strand; reverse = stated gap), soft-masking | LEGACY (RETAINED): explicit `dna_legacy` only |
+
+**Also fixed (same bug class):** the native dna engine CONCATENATED every record of a multi-record FASTA into one chimera sequence. It now refuses a multi-record call with the count; the extractor sends one record per call.
