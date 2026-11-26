@@ -31,6 +31,7 @@ mod capture;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
+mod iges;   // C3 (EDITED 2026-11-25): native IGES reader
 mod fcstd;  // C2 (EDITED 2026-11-25): native FreeCAD .FCStd reader (zip + Document.xml)
 use std::env;
 
@@ -1873,6 +1874,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
             if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(executor, file_path)); }
+            if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(executor, file_path)); }
             #[allow(unreachable_code, unused_variables)]
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
@@ -2384,5 +2386,20 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     let unknown: Vec<String> = d.objects.iter().filter(|o| matches!(ft(&o.type_), FeatureType::Unknown)).map(|o| o.type_.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, processing_notes: notes, ..Default::default() };
+    CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+}
+
+/// C3 (EDITED 2026-11-25, uncompiled/untested): CAD analysis from the native IGES reader — faces with exact surface types and (when the file has topology) adjacency via shared
+/// edges, vertices in mm, solids/shells counted, entity type counts in processing_notes. Area/volume absent (Tier 2).
+fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
+    let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e}")), ..Default::default() } };
+    let r = iges::read(&text);
+    if r.type_counts.is_empty() { return CADModalityOutput { success: false, error: Some(format!("{file_path}: no IGES directory entries found")), ..Default::default() }; }
+    let st = |n: &str| match n { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised };
+    let faces: Vec<FaceInfo> = r.faces.iter().map(|f| FaceInfo { face_id: f.de, body_id: f.shell.unwrap_or(0), surface_type: st(&f.surface), area_mm2: f64::NAN, center_mm: [f64::NAN; 3], adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.iter().map(|(e, i)| e * 10_000 + *i as u64).collect(), ..Default::default() }).collect();
+    let vertices: Vec<VertexInfo> = r.vertices.iter().enumerate().map(|(i, p)| VertexInfo { vertex_id: i as u64 + 1, position_mm: *p, adjacent_edge_ids: vec![] }).collect();
+    let mut notes = r.notes.clone(); notes.push(format!("engine: native IGES reader; entity types {:?}; {} solids; {} faces; unit ×{} → mm; edge ids = edge-list DE × 10000 + index", r.type_counts, r.solids, r.faces.len(), r.unit_to_mm));
+    notes.push("Tier 1: face areas / volumes / centroids absent (Tier 2 tessellation)".into());
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
