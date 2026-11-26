@@ -7905,3 +7905,6 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - The one route table sends content to a host pipeline, the graph tool (now called by the link worker), or `awaiting_extractor`; malformed files get a `malformed` status.
   - Detail in the workspace matrix.
 - **2026-11-26 FULL STATE:** capture §12 (model changes, everything done, the complete open list, runs / data / decisions). Kin converged onto native URDF.
+
+- [x] 2026-11-26 (CC, EDITED, no build/test): pipelines 19 PackageContext, 22 GraphVisualization, 23 TaskRecommendation (+ its host call, which failed on every response with action "Suggest"), 37 LogViewer removed per operator, with full capture (`docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md` §7); security-mcp packages / supply-chain + security-logs capture and design (`docs/SECURITY_MCP_PACKAGES_AND_LOGS_CAPTURE_2026-11-26.md`); FULL STATE §13 (end of day: done, every open list by area, capture audit).
+- [ ] Pipeline DECIDE rows (review §2 / FULL_STATE §13.2), device_register host routes, live fake-success arms, list_devices cap, security-mcp tools (§13.3).

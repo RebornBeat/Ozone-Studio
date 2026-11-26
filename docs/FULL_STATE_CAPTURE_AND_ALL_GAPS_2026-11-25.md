@@ -503,3 +503,154 @@ Unchanged from §6–§8, plus:
 - `031fab4` CC: I2b cis/trans double-bond stereo (bond_dir, double_bond_configs, mapped comparison; ring-closure marks → undecided) + I8b apply name-without-id YES + I9 derived identity index + I10 speaker hub (corpus-scoped id); docs; no build, no test
 - `75c7d2f` CC: H-conf2 — DNA/chemistry analysis + annotation + query confidence removed, canned unreachable DNA stubs deleted, fabricated confidence constants removed from 4 consciousness crates; fleet inventory doc (H-conf-fleet open); no build, no test
 - `7f88312` CC: E1/E2 evidence-review call site (6 judge sites, YES-only evidence_review graph, capability_gap tool) + hygiene H-conf/H-cinema2/H-imu/H-dep/H-empty; docs §11/§14/CHECKLIST; no build, no test
+
+---
+
+## 13. FULL STATE: 2026-11-26, end of day (supersedes the §12 ordering; §5–§12 stay as the detail)
+**Build / test truth:**
+- Nothing has been compiled since `6545cec`. Every edit from `7f88312` to `6a723f9` is EDITED, uncompiled and untested.
+- The last real build and sanity pass was the voice one (2026-11-25): audio 30/30, voice 20/20, spss 22 tests (VOICE ledger §6).
+- Builds wait for the operator: `tools/build_guarded.sh`, -j1, MemoryMax.
+
+### 13.1 Done since §12 (commits `6f0f1a9`, `0372304`, `6a723f9`)
+- **The full pipeline review:** `docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md`.
+  - Evidence: static callers, 188,564 runtime spans, implementation profile; the TSVs are in `docs/evidence/`.
+- **Removed with full feature capture** (operator):
+  - 15 PipelineCreation (§3: every action mapped to tool_creation, methodology_create, /pipelines/register, the MCP routes, the marketplace and the generator);
+  - 19 PackageContext → package_link + security-mcp;
+  - 22 GraphVisualization → the native engines and UI graph views;
+  - 23 TaskRecommendation (and its host call, which failed on every response because of the "Suggest" mismatch) → dynamic tab attention / injection, assistant proposals and task steps;
+  - 37 LogViewer → the callgraph routes and UI views for Ozone logs; security-mcp for security logs.
+  - The runtime index went from 83 to 78.
+- **Rebuilt on real data** (keep / remove pending): library_tab (UI tab: keep), reordering, package_relationship, consensus, device_register, plus `shared/zsei_client.rs`.
+  - device_register is a duplicate of the host auth devices. The right fix is five host routes: rename, type, primary, unregister, current.
+- **security-mcp capture and design:** `docs/SECURITY_MCP_PACKAGES_AND_LOGS_CAPTURE_2026-11-26.md`.
+  - Package and supply-chain tools: inventory, lockfile audit, offline advisories, upgrade diff, package → process → connection.
+  - Security logs: auth events, a following kernel watch, audit / AppArmor, package events. Read-only, never escalating; continuous watching is opt-in.
+- **Earlier on the 26th** (§12.2): the capless review and fixes (EDF streaming, chunked powers, ICP grid) and call-site review §A 33–56.
+
+### 13.2 OPEN: pipelines (operator decisions, then EDITs)
+1. **Decisions on the DECIDE rows** (review §2):
+   - 24 / 27 / 29 (rebuilt);
+   - 3 / 4 ZSEI query / write (vs the host `/zsei/query`);
+   - 11 / 13 (vs the host stages);
+   - 16 (vs decision_review);
+   - 18 / 20 (vs the code / text modality engines: compare features, port first);
+   - 25 (vs browser-mcp); 26 (vs ZSEI VerifyIntegrity + src/integrity);
+   - 28 (vs 30 / 31 / 32); 33 (vs the host P2P / sync);
+   - 38 DeviceStatus (canned; host /health and monitor);
+   - 55 ContextViewer;
+   - the consciousness rows 40–42 / 44 / 50 / 51 / 52 / 54;
+   - ROW-only 35 / 36 / 48 / 49;
+   - the six crates with no id (consciousness_config / integrity / query / sync, emotional_calibration, self_awareness).
+2. **device_register:** add the five host routes, then remove the pipeline (or revert my rebuild).
+3. **Live fake successes** (review §5), each handled like the 51 blocks:
+   - StreamToUI × 16;
+   - 3D StepSimulation, ExportScene, ApplyModifier, Boolean, LOD;
+   - depth Segment / ComputeOccupancy;
+   - geo TemporalChange / BuildSpatialIndex;
+   - sound ExportProduct;
+   - voice Start/StopListening, StopSpeaking, ArchiveInteraction;
+   - workspace_tab's "would call" marker;
+   - decision_gate binary ethics (refuse and name the host decision_review);
+   - CAD CheckInterference (an honest "bounding-box overlap" label).
+4. **Host `list_devices`** scans user ids 1..999 (a hidden cap): iterate the real user set.
+5. **"Similar past tasks"** (from 23) is a recorded gap: `similarity.rs` over task keyword sets, if wanted.
+
+### 13.3 OPEN: security-mcp (new)
+- package_inventory, lockfile_audit, advisory_check (local OSV / RustSec / PyPA snapshot through download_check), upgrade_diff, package_connections;
+- auth_events, kernel_watch (opt-in), audit_log, package_events;
+- recording as a graph;
+- download gate items 8 and 10 (inventory, retro-audit of the venvs / Flatpak).
+
+### 13.4 OPEN: modalities (link → measure → graph)
+- **Per-modality link status:** `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md`. Every existing file links. Content routes to a host pipeline, the graph tool, or `awaiting_extractor`.
+- **Extractor convergence:** `docs/EXTRACTOR_CONVERGENCE_PORT_LIST_2026-11-26.md`.
+  - Remaining: geo, chem, dna, protein, text, audio (chords + sections), sigseries, grid.
+  - Native readers that do not exist yet: KiCad, Newick, edge lists, GEO matrices, GRN.
+- **Awaiting extractor:**
+  - Simulink; FLIR; MJCF / OSIM / BVH / C3D; SHP / OSM / PBF / KMZ;
+  - EEG GDF / FIF / BrainVision / CNT / MFF;
+  - proprietary CAD (operator: awaiting extractor); LAZ; HDF4.
+- **Capless OPEN rows** (`CAPLESS_HANDLING_REVIEW`):
+  - ENVI band streaming; MAT element streaming; EEGLAB embedded data;
+  - LAS / PCD streaming; similarity inverted-index blocking;
+  - sharded recording for dna / text / protein_structure / dense networks; a geo spatial index.
+- **Re-extract** files whose route changed (.pdb → proteomics).
+- **Parameter sidecar** (`<file>.ozone.json`) for raw radar / sonar / EM / IMU / haptic / BCI.
+- **CAD:** C5b, C8, IGES orientation, PMI / assembly relations.
+- **Parsers:** Python and JS / TS grammars; v7.3 HDF5 .mat; code_symbols beyond Rust.
+- **Chemistry:** SMARTS / MACCS; conjugation; ring-closure stereo; logP / DIWV (DATA).
+- **Salvage leftovers:** geospatial CRS; proteomics structural alignment; EEG parity.
+- **Capabilities:** CAP-diar (native diarization, un-dorms F5); CAP-track (association, un-dorms F10).
+
+### 13.5 OPEN: voice / Voicebox (ledgers: `VOICE_Y1_Y16_REMAINING_EDITS_LEDGER_2026-11-25.md`, master §4.3)
+- **Built and tested on 11-25:** Y1 / Y1b / Y1c (vocoder, SPSS core, SPSS crate).
+- **Measure validated:** F2 / F3 within 2 %. The F1 "bias" was a test artefact (realistic source).
+- **Y17 instrument calibration grid:** captured, to edit next.
+- **Run order (ledger §9):**
+  1. Lexicon resolve for the new corpora (~33 k words);
+  2. streaming alignment of dev-other + train-clean-100 + dev-clean;
+  3. re-fit;
+  4. sanity check on every corpus;
+  5. `run_fit_all.sh` + SPSS Train;
+  6. group gates (Y11).
+- **Levers:** L5 same-word retrieval in the renderer; one shared cell source for SPSS and the rule engine (K9); profile REFRESH on re-fit; recogniser context trees; K3 trajectories; K6 reductions; thin per-sex / ZH cells (DATA).
+- **Doctrine items still open:**
+  - no letter-to-sound in training (gap words close only with real pronunciations);
+  - training is graph-native (G1–G24, `GRAPH_NATIVE_FANOUT_SPANOUT_SEARCH_FOR_ALL_TRAINING_2026-11-25.md`; G21 decided: normal review);
+  - never cap training data.
+- **Later, by operator decision:** remove the robotic fallback and Piper, but only after a Piper reference set is captured (Y13) and approved.
+- **Living-baseline default voice and language / LID:** design captured, docs-only:
+  - `SOUND_CORPORA_AND_LIVING_BASELINE_2026-11-23.md`;
+  - `LANGUAGES_LEXICON_AND_LANGID_2026-11-23.md`;
+  - `BASELINE_V2_LANGUAGE_REPLY_AND_LIVE_TRAINING_2026-11-23.md`.
+  - Plus: per-class species baselines are the rules; LID comes before language rules; an own MAS-style aligner.
+- **Microphone stays OFF** (consent gate). The voice StartListening arm is in the fake-success list.
+
+### 13.6 OPEN: feedback loops, relationships, identity, judgement
+- **Feedback:**
+  - F2 / F3 / F4 gates written, not RUN;
+  - F5 / F10 dormant (need CAP-diar / CAP-track and truth DATA);
+  - adopt only on a pass; the operator flips the defaults.
+- **Relationships:** kinds 2–4 of the 177 open types; more kind-1 nominators (math expressions …); E3 review views (UI).
+- **Identity:** I10 hubs for Material / Place / Emitter (DATA: gazetteer, material and emitter registries).
+- **Confidence / judgement:**
+  - H-conf-fleet (`CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`);
+  - the self_awareness formula; ToneProfile;
+  - consciousness constants;
+  - LLM self-reported scores (haptic, BCI states, inferred classes);
+  - the legacy `confidence: 1.0` field on DNA ORF nodes;
+  - call-site review §A rows still marked EDIT.
+
+### 13.7 Build pass (when the operator says go), RUNS, DATA, DECISIONS
+- **Build:** B1 tests for every new module (STEP / IGES / .brp / FCStd / matfile / EEGLAB / EDF / PCD-LAS / URDF / XML / ENVI / geodesy / molparse stereo / similarity / zsei_client users …); B2 the ratchet test; B3 the compile-risk list.
+  - Then run the generator (only in the build pass), then `build_guarded.sh` per crate: host → audio / voice / spss / eeg → the rest.
+  - Removed crates (15, 19, 22, 23, 37) no longer exist; the generator's DEP_TABLE needs no change, because it scans folders.
+- **RUNS** §6 (unchanged): hubs, K18, Cinema parity, EEG, voice. **EU:** local first; diff EU, reconcile, deploy. Nothing from this period is on EU.
+- **DATA** §7, plus advisory snapshots for security-mcp.
+- **DECISIONS** §8, plus 13.2(1), device_register, `.cif` content sniff, and the OpenRouter key rotation (still open).
+- **PARKED:** phone / USB OTG; Piper removal; the Bearings / sense-of-direction study (deferred meta component, after everything above); the microphone.
+- **UI (last):**
+  - E3 / I8 review views; aggregate / coverage / lineage views;
+  - a plain filtered log list over the callgraph routes (replacing 37);
+  - the security-mcp views;
+  - marketplace relations; the new link statuses (already labelled).
+
+### 13.8 Capture audit: is all prior work captured? (checked 2026-11-26)
+- **Commits:** every commit of the 26th is in §12.5 plus §13.1. The working tree is clean after `6a723f9`, apart from untracked runtime data (`zsei_data/`).
+- **Operator rulings and where each is recorded:**
+
+| ruling | recorded in |
+|---|---|
+| salvage | memory `feedback_read_and_wire_before_deleting` + SALVAGE_LEDGER |
+| linking ≠ extraction | memory `project_linking_is_not_extraction` + matrix |
+| .pdb / CAD routing | §12, matrix |
+| sense of direction | study doc + correction |
+| pipeline 15 / 19 / 22 / 23 / 37 removals | review §3 / §7 |
+| capless | CAPLESS review |
+| call-site expansion | §A 33–56 |
+| security packages / logs | the new capture doc |
+
+- **Ledgers:** salvage (51 verdicts), confidence inventory, capless, extractor port list, workspace matrix, pipeline review, security capture, voice Y-ledger, CHECKLIST.
+- **Known non-losses:** the deleted pipeline crates stay in git history (`git show 6f0f1a9^:assets/pipelines/general/<crate>/main.rs`, likewise `6a723f9^`). The H-empty files (sonar / EM real.rs, craft studies `__init__`) have been empty since their first commit.
