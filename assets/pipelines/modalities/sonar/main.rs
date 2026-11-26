@@ -599,6 +599,9 @@ pub struct SonarGraphNode {
     pub source_chunk_index: Option<u32>,
     pub source_start_char: Option<usize>,
     pub source_end_char: Option<usize>,
+    /// 2026-11-25: structured evidence on a node (F10 `candidate_track`); absent when empty
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1598,6 +1601,30 @@ async fn create_graph(
             ..Default::default()
         });
         edge_id += 2; node_id += 1;
+    }
+
+    // F10 (EDITED 2026-11-25, uncompiled/untested): TRACKING FEEDBACK (evidence only). For every track (targets sharing a track_id, ordered by detection time) the next
+    // range is PREDICTED from the last detection with its measured radial velocity (constant-velocity, positive = receding). An UNTRACKED detection whose time falls in
+    // (last_t, last_t + 2 × the track's median Δt] and whose range is within the track's own gate (3 × the median |prediction residual| along the track, data-derived; tracks
+    // with < 3 detections have no gate and nominate nothing) is listed on the target node as `candidate_track` — for review, never re-assigned automatically.
+    {
+        let mut tracks: HashMap<u64, Vec<&SonarTarget>> = HashMap::new();
+        for t in &analysis.targets { if let Some(tid) = t.track_id { tracks.entry(tid).or_default().push(t); } }
+        let mut cands: HashMap<u64, Vec<serde_json::Value>> = HashMap::new();
+        for (tid, mut v) in tracks {
+            v.sort_by(|a, b| a.detection_timestamp.partial_cmp(&b.detection_timestamp).unwrap_or(std::cmp::Ordering::Equal));
+            if v.len() < 3 { continue; }
+            let mut res: Vec<f64> = v.windows(2).map(|w| { let dt = w[1].detection_timestamp - w[0].detection_timestamp; ((w[0].range_m as f64 + w[0].radial_velocity_ms as f64 * dt) - w[1].range_m as f64).abs() }).collect();
+            let mut dts: Vec<f64> = v.windows(2).map(|w| w[1].detection_timestamp - w[0].detection_timestamp).collect();
+            res.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); dts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let (gate, mdt) = (3.0 * res[res.len() / 2], dts[dts.len() / 2]); let last = v[v.len() - 1];
+            for u in analysis.targets.iter().filter(|u| u.track_id.is_none()) {
+                let dt = u.detection_timestamp - last.detection_timestamp; if !(dt > 0.0 && dt <= 2.0 * mdt) { continue; }
+                let pred = last.range_m as f64 + last.radial_velocity_ms as f64 * dt; let r = (u.range_m as f64 - pred).abs();
+                if r <= gate { cands.entry(u.target_id).or_default().push(serde_json::json!({"track_id": tid, "predicted_range_m": pred, "residual_m": r, "gate_m": gate, "basis": "constant radial velocity from the last detection; gate = 3 × median track residual"})); }
+            }
+        }
+        for n in nodes.iter_mut() { if let Some(path) = n.materialized_path.as_deref() { if let Some(id) = path.rsplit("/Target/").nth(0).filter(|_| path.contains("/Target/")).and_then(|x| x.parse::<u64>().ok()) { if let Some(c) = cands.get(&id) { n.properties.insert("candidate_track".to_string(), serde_json::json!(c)); } } } }
     }
 
     // K17 (EDITED 2026-11-25, uncompiled/untested): TIME ORDER of the sonar graph, derived from the nodes' own measured timestamps: for every node kind with >= 2 timestamped nodes, consecutive nodes of that kind (by timestamp) get `Precedes` and the stored inverse (none: Sonar declares no inverse type) (inbound reachability). PartOf is carried by Contains.
