@@ -218,3 +218,9 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - **word_table** uses one pronunciation per word (the Lexicon cache): words with several pronunciations get variants only for the primary one. Recorded.
 
 **Register:** `docs/SUPERSEDED_CODE_REGISTER_2026-11-26.md` is the one place for superseded code (removed / parity reference / port pending) and the surgery re-index note.
+
+## 12. Operator ruling 2026-11-26: LEGACY until fully transferred
+- align_phones / dtw_align / fit_phone_tables RESTORED as LEGACY.
+- word_table_legacy_rows, chem_legacy and kin_legacy kept as comparison copies.
+- **Retirement gates** are in SUPERSEDED_CODE_REGISTER. Each needs a RUN step after the build: the graph / native path on the same data → a recorded comparison → retire.
+- **New EDIT:** the `graph_build` 512 MB refusal → streaming / sharded recording.

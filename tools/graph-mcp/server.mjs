@@ -32,7 +32,10 @@ const MODS = {
   speech_corpus: { ext: [".jsonl"], graph: "structured" },
   mesh: { ext: [".obj", ".stl", ".glb", ".gltf", ".ply"], graph: "3d" }, pcb: { ext: [".kicad_pcb"], graph: "structured" }, dna: { ext: [".fa", ".fasta", ".fna"], graph: "structured" }, protein: { ext: [".faa", ".fasta"], graph: "structured" },
   radar: { ext: [".json"], graph: "structured" }, baseline: { ext: [".json"], graph: "structured" }, phylogeny: { ext: [".nwk", ".newick", ".tre", ".tree"], graph: "structured" }, expression: { ext: [".txt"], graph: "structured" }, regulatory: { ext: [".txt", ".tsv", ".csv"], graph: "structured" },
-  chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" }, network: { ext: [".csv", ".json", ".gml"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },
+  chemistry: { ext: [".xyz"], graph: "structured" }, kinematics: { ext: [".urdf"], graph: "structured" },
+  // LEGACY comparison modalities (2026-11-26): explicit `modality` only — `auto: false` keeps them out of the extension auto-pick so a .xyz / .urdf
+  // still goes to the converged extractor by default (SUPERSEDED_CODE_REGISTER: retired after the native path is built, run and compared)
+  chemistry_legacy: { ext: [".xyz"], graph: "structured", auto: false }, kinematics_legacy: { ext: [".urdf"], graph: "structured", auto: false }, network: { ext: [".csv", ".json", ".gml"], graph: "structured" }, geospatial: { ext: [".geojson", ".gpx"], graph: "structured" },
   signal: { ext: [".npz", ".npy", ".csv"], graph: "structured" }, grid: { ext: [".npy", ".csv", ".mat"], graph: "image" }, audio: { ext: [".wav", ".mp3", ".flac", ".ogg", ".m4a"], graph: "audio" }, video: { ext: [".mp4", ".mkv", ".webm", ".mov", ".avi"], graph: "video" },
   lines: { ext: [".png", ".jpg", ".jpeg"], graph: "image" }, hue: { ext: [".png", ".jpg", ".jpeg"], graph: "image" },
   text: { ext: [".txt", ".md"], graph: "text" }, code: { ext: [".py", ".rs", ".js", ".mjs", ".ts"], graph: "code" }, math: { ext: [".math", ".txt"], graph: "structured" },
@@ -153,7 +156,7 @@ async function handle(tool, input) {
   if (fs.statSync(abs).size > 512 * 1024 * 1024) throw new Error("file is over the 512 MB cap");
   const ext = path.extname(abs).toLowerCase();
   let mod = input.modality;
-  if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext)).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }
+  if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext) && v.auto !== false).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }
   if (!MODS[mod]) throw new Error(`unknown modality '${mod}' (${Object.keys(MODS).join(", ")})`);
   if (!MODS[mod].ext.includes(ext)) throw new Error(`${mod} accepts ${MODS[mod].ext.join(" ")}, not ${ext}`);
   if (mod === "speech_corpus" && input.shard !== false) {

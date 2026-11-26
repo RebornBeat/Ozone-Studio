@@ -59,3 +59,13 @@ Ozone indexes the repo as a CODE workspace (`ozone_link` / graph_on_link, `code_
 - `align_phones.py`, `dtw_align.py` and `fit_phone_tables.py` were REMOVED earlier this day before the graph replacement had been built or run. They are RESTORED as LEGACY (with headers). The old row-based `word_table` is restored as `word_table_legacy_rows.py`.
 - **Retirement gate for each:** the graph path (native aligner → speech_corpus graph → fit_phone_acoustics / word_table) has run on the same corpora, and its tables / candidates are compared with the legacy outputs (recorded), and pass the voice gates (Y11 group gate, WER ladder).
 - **Unchanged by this ruling:** the speech_study parity-reference label stays; the `register_builtin_into` removal stays (dead host code, no data path; restorable from git if wanted).
+
+## Same ruling applied to the converged extractors (2026-11-26)
+| item | replacement | state |
+|---|---|---|
+| `tools/graph-mcp/extractors/chem_legacy.py` (the pre-convergence Python XYZ parse) | `chem.py` → native chemistry `AnalyzeMolecule` (not yet built) | LEGACY (RETAINED): explicit modality `chemistry_legacy` only (`auto: false`, never auto-picked) |
+| `tools/graph-mcp/extractors/kin_legacy.py` (the pre-convergence Python URDF parse) | `kin.py` → native kinematics URDF reader (not yet built) | LEGACY (RETAINED): explicit modality `kinematics_legacy` only |
+
+**Retirement gate:** the native binaries are built and both extractors run on the same files; the graphs are compared (node / edge counts by type + bond / joint values) and recorded. Every later convergence (geo, dna, protein, text, audio, sigseries, grid) follows the same rule: the Python version becomes `<name>_legacy.py`, it is never deleted on convergence day.
+
+**Also found:** `graph_build` refuses files over 512 MB ("over the 512 MB cap"). That is a size refusal, against "chunk, never refuse by size": an EDIT, streaming / sharded recording.
