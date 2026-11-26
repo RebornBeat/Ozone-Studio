@@ -11,6 +11,9 @@ name = "code"
 path = "main.rs"
 
 [dependencies]
+# 2026-11-25: native exact Rust parsing (rustsyn.rs) — replaces tree-sitter-rust; span-locations gives line numbers
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1.10"
 reqwest = { version = "0.11", features = ["json"] }

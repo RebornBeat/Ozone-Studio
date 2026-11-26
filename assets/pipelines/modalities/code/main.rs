@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
+mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
 use regex::Regex;
 
 #[path = "../../shared/ozone_serve.rs"]
@@ -1093,6 +1094,8 @@ pub struct CodeModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CodeModalityAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE exact Rust parse of one file (syn): functions (line, lines, cyclomatic complexity, calls, owner, is_test), types, uses.
+    ParseRust { path: String },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -1193,10 +1196,13 @@ pub enum AnalysisDepth {
     Surface,    // Just structure, fast
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Default)]
 pub struct CodeModalityOutput {
     pub success: bool,
     pub error: Option<String>,
+    /// 2026-11-25: native exact Rust parse (ParseRust)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust_parse: Option<Value>,
     
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analysis: Option<CodeAnalysisResult>,
@@ -1840,6 +1846,10 @@ impl CodeModalityPipeline {
     
     pub async fn execute(&self, input: CodeModalityInput) -> CodeModalityOutput {
         match input.action {
+            CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {
+                Ok(t) => { let r = rustsyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.rust_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
+                Err(e) => CodeModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },
+            },
             CodeModalityAction::Analyze { code, language, file_path, depth } => {
                 self.analyze_code(&code, language, file_path, depth)
             }

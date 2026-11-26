@@ -25,7 +25,17 @@ def calls(fn):
             elif isinstance(f, ast.Attribute): out.add(f.attr)
     return out
 _TS = {}
+def _native_rust(fp):
+    """NATIVE exact Rust parse (2026-11-25): the code pipeline's `ParseRust` (syn, full grammar) — same tuple contract as the tree-sitter path. tree-sitter-rust removed."""
+    import json as _j, subprocess as _sp
+    binp = os.environ.get("OZONE_CODE_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "code"))
+    r = _sp.run([binp], input=_j.dumps({"action": {"type": "ParseRust", "path": os.path.abspath(fp)}}), capture_output=True, text=True, timeout=600)
+    try: j = _j.loads(r.stdout)
+    except Exception: return None
+    if not j.get("success"): return None
+    return [(f["name"], f["line"], f["lines"], f["complexity"], set(f["calls"]), f.get("owner"), f["is_test"]) for f in j["rust_parse"]["functions"]]
 def _treesitter(fp, text):
+    if os.path.splitext(fp)[1] == ".rs": return _native_rust(fp)   # Rust: native syn parse; JS/TS below stay on tree-sitter (labelled) until a native ECMAScript parser exists
     """Exact function list + cyclomatic complexity for Rust / JS / TS with tree-sitter (tools-venv). Returns [(name, line, lines, complexity, called names, owner)] or None when unavailable."""
     ext = os.path.splitext(fp)[1]
     try:
