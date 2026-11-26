@@ -704,6 +704,20 @@ ipcMain.handle("auth:ensure", async () => {
   }
 });
 
+// Logout ends the session ON THE HOST (POST /auth/logout, added 2026-11-26), then drops the cached token. Before this the UI only cleared
+// its own state and the token stayed valid on the host.
+ipcMain.handle("auth:logout", async () => {
+  const tok = cachedSessionToken;
+  cachedSessionToken = null;
+  if (!tok) return { success: true };
+  try {
+    requireConnection();
+    return await rawRequest("POST", "/auth/logout", { session_token: tok });
+  } catch (err) {
+    return { success: false, error: String((err && err.message) || err) };
+  }
+});
+
 // Pipeline execution -
 ipcMain.handle(
   "pipeline:execute",

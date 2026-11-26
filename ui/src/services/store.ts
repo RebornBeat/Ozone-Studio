@@ -298,6 +298,8 @@ export const useOzoneStore = create<UIState & UIActions>((set, get) => ({
   },
 
   logout: () => {
+    // End the session on the host too (POST /auth/logout via the desktop bridge); local state clears either way.
+    void (window as any).ozone?.auth?.logout?.().catch?.(() => {});
     set({
       isAuthenticated: false,
       sessionToken: null,

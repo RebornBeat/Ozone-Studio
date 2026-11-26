@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld("ozone", {
      * @returns {Promise<{success: boolean, error?: string}>}
      */
     ensure: () => ipcRenderer.invoke("auth:ensure"),
+    logout: () => ipcRenderer.invoke("auth:logout"),
   },
 
   // ========================================================================

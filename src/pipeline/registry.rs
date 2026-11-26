@@ -28,44 +28,44 @@ lazy_static::lazy_static! {
         let mut m = HashMap::new();
 
         // Core System Pipelines (1-38)
-        m.insert(1, info(1, "Auth", "auth", "core", false, false, "Authentication"));
-        m.insert(2, info(2, "ThemeLoader", "theme_loader", "core", false, false, "UI theme management"));
-        m.insert(3, info(3, "ZSEIQuery", "zsei_query", "core", false, false, "ZSEI read operations"));
-        m.insert(4, info(4, "ZSEIWrite", "zsei_write", "core", false, false, "ZSEI write operations"));
+        // 1 Auth REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 2 ThemeLoader REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 3 ZSEIQuery REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 4 ZSEIWrite REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(5, info(5, "TaskManager", "task_manager", "core", true, true, "Task execution and tracking"));
         m.insert(6, info(6, "WorkspaceTab", "workspace_tab", "core", true, true, "Workspace management"));
         m.insert(7, info(7, "LibraryTab", "library_tab", "core", true, true, "Pipeline and methodology library"));
         m.insert(8, info(8, "SettingsTab", "settings_tab", "core", true, true, "Application settings"));
         m.insert(9, info(9, "Prompt", "prompt", "core", false, false, "Prompt processing"));
         m.insert(10, info(10, "Voice", "voice", "core", false, false, "Voice input/output"));
-        m.insert(11, info(11, "MethodologyFetch", "methodology_fetch", "core", false, false, "Fetch methodologies"));
+        // 11 MethodologyFetch REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(12, info(12, "MethodologyCreate", "methodology_create", "core", false, false, "Create methodologies"));
-        m.insert(13, info(13, "BlueprintSearch", "blueprint_search", "core", false, false, "Search blueprints"));
+        // 13 BlueprintSearch REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(14, info(14, "BlueprintCreate", "blueprint_create", "core", false, false, "Create blueprints"));
         // 15 PipelineCreation REMOVED 2026-11-26 (operator): a stale stub nothing used; creating capabilities is the meta path (tool_creation + methodology_create)
-        m.insert(16, info(16, "ZeroShotSimulation", "zero_shot_simulation", "core", false, false, "Zero-shot simulation"));
+        // 16 ZeroShotSimulation REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(17, info(17, "TraversalML", "traversal_ml", "core", false, false, "ML traversal"));
-        m.insert(18, info(18, "CodeAnalysis", "code_analysis", "core", false, false, "Code analysis"));
+        // 18 CodeAnalysis REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         // 19 PackageContext REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-        m.insert(20, info(20, "TextAnalysis", "text_analysis", "core", false, false, "Text analysis"));
+        // 20 TextAnalysis REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(21, info(21, "ContextAggregation", "context_aggregation", "core", false, false, "Context aggregation"));
         // 22 GraphVisualization REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
         // 23 TaskRecommendation REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-        m.insert(24, info(24, "Reordering", "reordering", "core", false, false, "Reordering"));
-        m.insert(25, info(25, "BrowserNavigation", "browser_navigation", "core", false, false, "Browser navigation"));
-        m.insert(26, info(26, "IntegrityCheck", "integrity_check", "core", false, false, "Integrity verification"));
-        m.insert(27, info(27, "Consensus", "consensus", "core", false, false, "Distributed consensus"));
-        m.insert(28, info(28, "ExternalReference", "external_reference", "core", false, false, "External references"));
-        m.insert(29, info(29, "PackageRelationship", "package_relationship", "core", false, false, "Package relationships"));
+        // 24 Reordering REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 25 BrowserNavigation REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 26 IntegrityCheck REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 27 Consensus REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 28 ExternalReference REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 29 PackageRelationship REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         m.insert(30, info(30, "FileLink", "file_link", "core", false, false, "Link files to projects"));
         m.insert(31, info(31, "URLLink", "url_link", "core", false, false, "Link URLs to projects"));
         m.insert(32, info(32, "PackageLink", "package_link", "core", false, false, "Link packages to projects"));
-        m.insert(33, info(33, "Sync", "sync", "core", false, false, "Data synchronization"));
-        m.insert(34, info(34, "DeviceRegister", "device_register", "core", false, false, "Device registration"));
-        m.insert(35, info(35, "HomeReturn", "home_return", "core", false, false, "Return to home"));
-        m.insert(36, info(36, "TaskViewer", "task_viewer", "core", false, false, "DEPRECATED - merged into TaskManager"));
+        // 33 Sync REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 34 DeviceRegister REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 35 HomeReturn REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+        // 36 TaskViewer REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
         // 37 LogViewer REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-        m.insert(38, info(38, "DeviceStatus", "device_status", "core", false, false, "Device status"));
+        // 38 DeviceStatus REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
 
         // Consciousness Pipelines (39-54)
         m.insert(39, info(39, "ConsciousnessDecisionGate", "consciousness_decision_gate", "consciousness", false, false, "Decision gating"));
@@ -85,7 +85,7 @@ lazy_static::lazy_static! {
         m.insert(53, info(53, "VoiceIdentity", "voice_identity", "consciousness", false, false, "Voice identity"));
         m.insert(54, info(54, "MetaPortionConsciousness", "meta_portion_consciousness", "consciousness", false, false, "Meta-portion consciousness"));
 
-        m.insert(55, info(55, "ContextViewer", "context_viewer", "general", true, false, "Context Viewer — surfaces ZSEI modality graphs, AMT structure, and cross-modal links. Injected by TaskManager when a task has graph data."));
+        // 55 ContextViewer REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
 
         m
     };

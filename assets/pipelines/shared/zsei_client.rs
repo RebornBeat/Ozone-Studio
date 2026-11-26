@@ -1,5 +1,5 @@
 //! SHARED ZSEI CLIENT for general pipelines (written 2026-11-26; EDITED, not compiled, not tested). The same host call every general pipeline already makes
-//! (`POST {OZONE_HOST}/zsei/query`, trace/origin headers), plus readers for the container fields the library / reordering pipelines need. Values are READ
+//! (`POST {OZONE_HOST}/zsei/query`, trace/origin headers), plus readers for the container fields the library pipeline needs (reordering, its other user, was removed 2026-11-26). Values are READ
 //! as stored (hotness is trusted as stored, never recomputed); a field a container does not carry is None, never a default.
 #![allow(dead_code)]
 use serde_json::Value;

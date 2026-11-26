@@ -205,3 +205,38 @@ For 1, 3, 4, 11, 13, 16, 18, 20, 25, 26, 28, 33, 55 (+ 38, 35 / 36 rows, and 24 
 - Feedback / relationships / identity / judgement (§13.6).
 - Then consciousness (full capture first).
 - Build pass when the operator says go: new tests to compile include readability.rs (4) and build_log.rs (2).
+
+## 9. Third pass completed (2026-11-26, after the stop point): remaining decisions, last ports, REMOVALS DONE
+### 9.1 Decisions and ports for the §8.2 rows
+| id | verdict | features → where they live now (ported in this pass where marked) |
+|---|---|---|
+| 33 Sync | removed | Its state was a separate `sync_state.json`: InitGenesis / ConnectBootstrap / SetSyncMode wrote flags only. Real P2P = host `src/network/mod.rs` (libp2p; p2p_port, max_peers, mDNS, batch_sync_interval_secs; connect / approve / revoke peer; pairing; broadcast; marketplace exchange; status) + the `/network/*` and `/pairing/*` routes. **GAP recorded:** no persisted bootstrap-peer list that the host connects to at start (connect is per call) |
+| 55 ContextViewer | removed | Its own side indices under `$OZONE_DATA_PATH/context_viewer/`, filled only by its own Register* actions, which nothing called. Host / UI: AmtTreeView, AmtActivitySection, ForkLineageView, `GetCrossModalPairs`, per-walk graph ids, `/graph/index` / `/graph/query` |
+| 1 Auth | removed + **PORTED** | Challenge / authenticate / validate = host `/auth/challenge`, `/auth/authenticate`, `validate_session`. Its Logout cleared a session map inside its own process only. **New host `POST /auth/logout`** (`AuthManager::logout` had no route; the UI's logout only cleared local state, so the token stayed valid on the host) + the desktop bridge `auth:logout` (`ui/electron/main.js`, `preload.js`) + the store's `logout()` calls it. RegisterDevice → automatic at authenticate / pairing |
+| 2 ThemeLoader | removed | Hard-coded theme metadata. The home dashboard and its tabs = `ui/src/themes/home_dashboard`, `pipeline-ui.tsx`; components = host `/pipeline/ui-component`; registry = `/pipeline/registry`; the chosen theme = config `ui.theme`. **UI-last item recorded:** its `code_editor` theme (tabs Files + Analysis; onFileOpen / onFileSave) was never built in the UI; analysis is now the code engine (101) |
+| 38 DeviceStatus | removed | Canned ("Desktop", 25 % CPU). Real values: `/health`, `/monitor/summary`, security-mcp process_top / memory_pressure / hardware tools |
+| 24 Reordering (my rebuild) | removed | ReorderByUsage = the stored hints that traversal_ml (17) and hotness already use (trust stored hotness). ReorderByRelevance (cosine over stored embeddings) is what the host's declared-but-UNHANDLED `ZSEIQuery::SemanticSearch` should do. **GAP recorded:** implement SemanticSearch (embedding cosine, caller-set top_k, real filters); the rebuild's code is in git history at `6f0f1a9:assets/pipelines/general/reordering/main.rs` |
+| 27 Consensus (my rebuild) | removed | Proposals to share methodologies / blueprints = the host marketplace's notify-and-gate (manifests announced; the receiving operator decides at `/marketplace/offers/decide`; never auto-applied; blueprints private). The §20 "voting consensus" spec is superseded by that doctrine (memory `project_p2p_notify_and_gate`). The rebuild is in git history (`6f0f1a9`) |
+| 29 PackageRelationship (my rebuild) | removed + **MOVED** | GetDependents / FindConflicts / GetRelationshipGraph / GetDependencies now live in **package_link (32)**, the owner of the store they read (`relations_action`, `all_package_refs`, new output field `relations`). GetDependencies states the DATA source (registry metadata), never an empty "none" |
+| 34 DeviceRegister (my rebuild) | removed + **PORTED** | **Host:** `KeyEntry` gains `device_type` and `primary` (persisted with the key registry; the users map is in memory and rebuilt on authenticate); `AuthManager::set_key_profile` (rename / type / primary; one primary), `current_device`, `all_users`; routes `POST /devices/keys/profile` (operator) and `GET /devices/current` (session); unregister = `/devices/keys/decide {approve:false}` (revokes the key and ends its sessions); register = automatic. `/devices` now covers EVERY user (the 1..999 id scan was a hidden cap) and shows the key profile |
+| 35 HomeReturn, 36 TaskViewer | rows removed | No crate ever existed. ThemeLoader's own comment named TaskViewer deprecated in favour of TaskManager (5). Home = the home dashboard theme |
+| 48 / 49 | untouched | consciousness rows (operator: consciousness last) |
+
+### 9.2 Removed in this pass (crates via `git rm`, plus registry / bootstrap / BuiltinPipeline + name arms / task_manager name arms / runtime index 78 → 57)
+1 Auth, 2 ThemeLoader, 3 ZSEIQuery, 4 ZSEIWrite, 11 MethodologyFetch, 13 BlueprintSearch, 16 ZeroShotSimulation, 18 CodeAnalysis, 20 TextAnalysis, 24 Reordering, 25 BrowserNavigation, 26 IntegrityCheck, 27 Consensus, 28 ExternalReference, 29 PackageRelationship, 33 Sync, 34 DeviceRegister, 38 DeviceStatus, 55 ContextViewer, and rows 35 / 36. Every crate stays readable in git history (`git show d1eb0db:assets/pipelines/general/<crate>/main.rs`).
+
+**General pipelines remaining:** 5 task_manager, 6 workspace_tab, 7 library_tab, 8 settings_tab, 9 prompt, 10 voice, 12 methodology_create, 14 blueprint_create, 17 traversal_ml, 21 context_aggregation, 30 file_link, 31 url_link, 32 package_link, 56 web_search, and spss (no id yet).
+
+### 9.3 Found while removing (fixed)
+- **Jurisdiction egress (security):** `pipeline_egress` treated EVERY id in 1..=127 as an audited local pipeline. With ids freed, a pipeline registered later under one would have been judged local without review.
+  - "Audited" now means the id EXISTS in the compile-time registry, or in the fixed modality range 100..=127.
+  - The 16 and 25 arms are removed; the test now asserts a freed id is unaudited.
+  - `src/orchestrator/jurisdiction/policy.rs`.
+- **No caller left:** no `.execute(id)`, `get_pipeline_*(id)`, UI `executePipeline(id)` or tool call for any removed id. The remaining name matches are call-site labels ("zero_shot_simulation" is the stage-4 call site, not the pipeline) and comments.
+
+### 9.4 Gaps recorded by this whole review (each an EDIT)
+- **ZSEI:** `SemanticSearch` (declared, unhandled); `GetPackageInfo`, `GetURLContext`, `GetContextForTask` (declared, unhandled: they return "Unsupported query type", which is honest). `LinkFile` / `LinkURL` / `LinkPackage` / `UnlinkFile` / `Rollback` variants are declared and unhandled (linking is the 30–32 pipelines; rollback is `/history/restore`): implement them or delete the variants (a decision).
+- **Network:** a persisted bootstrap-peer list.
+- **browser-mcp:** an Xvfb virtual display + VNC view.
+- **UI (last):** a code_editor theme; a device profile editor (the routes exist); a plain log list; the security views.
+- **Similar past tasks** (from 23).

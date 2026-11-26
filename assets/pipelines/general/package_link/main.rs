@@ -50,6 +50,15 @@ pub enum PackageLinkInput {
     Refresh { package_ref_id: u64 },
     GetStatus { package_ref_id: u64 },
     ScanProject { project_id: u64 }, // Auto-detect packages from linked manifest files
+    /// Moved 2026-11-26 from pipeline 29 (PackageRelationship), all READ from this store (packages_<project>.json):
+    /// every project linking the same registry + name (any version)
+    GetDependents { package_ref_id: u64 },
+    /// the same registry + name at different versions: within one project = CONFLICT; across projects = divergence (labelled)
+    FindConflicts { package_ref_ids: Vec<u64> },
+    /// Package and Project nodes, UsedBy edges (with version), for every link of the given packages
+    GetRelationshipGraph { package_ref_ids: Vec<u64> },
+    /// A package's OWN dependencies are registry metadata, not in this store: an honest error naming the DATA source (no empty "none")
+    GetDependencies { package_ref_id: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +88,10 @@ pub struct PackageLinkOutput {
     pub package_info: Option<PackageRefInfo>,
     pub package_infos: Option<Vec<PackageRefInfo>>,
     pub detected_packages: Option<Vec<PackageSpec>>,
+    /// 2026-11-26: GetDependents / FindConflicts / GetRelationshipGraph results (moved here from pipeline 29 PackageRelationship, which read
+    /// this pipeline's own store).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relations: Option<serde_json::Value>,
     pub error: Option<String>,
 }
 
@@ -86,6 +99,63 @@ pub struct PackageLinkOutput {
 // Storage layer — same real, flat-JSON-per-project convention as
 // file_link/url_link (packages_<project_id>.json under workspaces/).
 // ============================================================================
+
+/// Every package link in every project (all packages_<project>.json). A file that does not parse is an ERROR naming it (never skipped silently).
+fn all_package_refs() -> Result<Vec<PackageRefInfo>, String> {
+    let dir = storage_path(); let mut out = Vec::new();
+    let rd = match fs::read_dir(&dir) { Ok(r) => r, Err(e) => return Err(format!("{}: {e}", dir.display())) };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.starts_with("packages_") && n.ends_with(".json") {
+            let txt = fs::read_to_string(e.path()).map_err(|er| format!("{n}: {er}"))?;
+            let v: Vec<PackageRefInfo> = serde_json::from_str(&txt).map_err(|er| format!("{n}: {er}"))?; out.extend(v);
+        }
+    }
+    Ok(out)
+}
+fn rel_out(success: bool, relations: Option<serde_json::Value>, error: Option<String>) -> PackageLinkOutput {
+    PackageLinkOutput { success, package_ref_id: None, package_ref_ids: None, package_info: None, package_infos: None, detected_packages: None, relations, error }
+}
+fn relations_action(input: &PackageLinkInput) -> Option<Result<PackageLinkOutput, String>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let refs = match input { PackageLinkInput::GetDependents { .. } | PackageLinkInput::FindConflicts { .. } | PackageLinkInput::GetRelationshipGraph { .. } | PackageLinkInput::GetDependencies { .. } => match all_package_refs() { Ok(r) => r, Err(e) => return Some(Err(e)) }, _ => return None };
+    let find = |id: u64| refs.iter().find(|r| r.package_ref_id == id);
+    Some(Ok(match input {
+        PackageLinkInput::GetDependencies { package_ref_id } => match find(*package_ref_id) {
+            None => rel_out(false, None, Some(format!("package link {package_ref_id} not found"))),
+            Some(r) => rel_out(false, None, Some(format!("{}:{}@{}: a package's OWN dependencies are registry metadata ({}), not in the link store; fetch it as DATA through quarantine (security-mcp package_inventory design)", r.registry, r.name, r.version, r.registry))),
+        },
+        PackageLinkInput::GetDependents { package_ref_id } => match find(*package_ref_id) {
+            None => rel_out(false, None, Some(format!("package link {package_ref_id} not found"))),
+            Some(r) => { let mut p: Vec<u64> = refs.iter().filter(|x| x.registry == r.registry && x.name == r.name).map(|x| x.project_id).collect(); p.sort(); p.dedup(); rel_out(true, Some(serde_json::json!({"dependent_projects": p})), None) }
+        },
+        PackageLinkInput::FindConflicts { package_ref_ids } => {
+            let mut by: BTreeMap<(String, String), Vec<&PackageRefInfo>> = BTreeMap::new();
+            for r in package_ref_ids.iter().filter_map(|id| find(*id)) { by.entry((r.registry.clone(), r.name.clone())).or_default().push(r); }
+            let mut conflicts = Vec::new();
+            for ((reg, name), v) in by {
+                let mut vers: Vec<&str> = v.iter().map(|r| r.version.as_str()).collect(); vers.sort(); vers.dedup();
+                if vers.len() > 1 {
+                    let mut per: BTreeMap<u64, Vec<&str>> = BTreeMap::new(); for r in &v { per.entry(r.project_id).or_default().push(r.version.as_str()); }
+                    for (proj, pv) in &per { let mut u = pv.clone(); u.sort(); u.dedup(); if u.len() > 1 { conflicts.push(serde_json::json!({"kind": "conflict", "project_id": proj, "registry": reg, "name": name, "versions": u})); } }
+                    conflicts.push(serde_json::json!({"kind": "divergence_across_projects", "registry": reg, "name": name, "versions": vers}));
+                }
+            }
+            let missing: Vec<u64> = package_ref_ids.iter().filter(|id| find(**id).is_none()).copied().collect();
+            rel_out(missing.is_empty(), Some(serde_json::json!({"conflicts": conflicts})), if missing.is_empty() { None } else { Some(format!("package links not found: {missing:?}")) })
+        }
+        PackageLinkInput::GetRelationshipGraph { package_ref_ids } => {
+            let keys: BTreeSet<(String, String)> = package_ref_ids.iter().filter_map(|id| find(*id)).map(|r| (r.registry.clone(), r.name.clone())).collect();
+            let links: Vec<&PackageRefInfo> = refs.iter().filter(|r| keys.contains(&(r.registry.clone(), r.name.clone()))).collect();
+            let projects: BTreeSet<u64> = links.iter().map(|r| r.project_id).collect();
+            let nodes: Vec<serde_json::Value> = keys.iter().map(|(g, n)| serde_json::json!({"id": format!("pkg:{g}:{n}"), "type": "Package", "registry": g, "name": n}))
+                .chain(projects.into_iter().map(|p| serde_json::json!({"id": format!("project:{p}"), "type": "Project", "project_id": p}))).collect();
+            let edges: Vec<serde_json::Value> = links.iter().map(|r| serde_json::json!({"from": format!("project:{}", r.project_id), "to": format!("pkg:{}:{}", r.registry, r.name), "type": "UsedBy", "version": r.version, "package_ref_id": r.package_ref_id})).collect();
+            rel_out(true, Some(serde_json::json!({"nodes": nodes, "edges": edges, "source": "package_link store (packages_<project>.json)"})), None)
+        }
+        _ => unreachable!(),
+    }))
+}
 
 fn storage_path() -> PathBuf {
     let base = std::env::var("OZONE_DATA_PATH").unwrap_or_else(|_| "./data".to_string());
@@ -401,7 +471,9 @@ fn scan_linked_manifests(project_id: u64) -> Vec<PackageSpec> {
 // ============================================================================
 
 pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, String> {
+    if let Some(r) = relations_action(&input) { return r; }
     match input {
+        PackageLinkInput::GetDependents { .. } | PackageLinkInput::FindConflicts { .. } | PackageLinkInput::GetRelationshipGraph { .. } | PackageLinkInput::GetDependencies { .. } => unreachable!("answered by relations_action"),
         PackageLinkInput::Link { project_id, registry, name, version, zsei_parent_id } => {
             let mut refs = load_package_refs(project_id);
             if refs.iter().any(|r| r.registry == registry && r.name == name) {
@@ -412,6 +484,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                     package_info: None,
                     package_infos: None,
                     detected_packages: None,
+                    relations: None,
                     error: Some("Package already linked to this project".to_string()),
                 });
             }
@@ -448,6 +521,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                 package_info: Some(info),
                 package_infos: None,
                 detected_packages: None,
+                relations: None,
                 error: None,
             })
         }
@@ -493,6 +567,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                 package_info: None,
                 package_infos: Some(new_infos),
                 detected_packages: None,
+                relations: None,
                 error: None,
             })
         }
@@ -515,6 +590,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                     package_info: None,
                     package_infos: None,
                     detected_packages: None,
+                    relations: None,
                     error: None,
                 })
             } else {
@@ -525,6 +601,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                     package_info: None,
                     package_infos: None,
                     detected_packages: None,
+                    relations: None,
                     error: Some("Package reference not found".to_string()),
                 })
             }
@@ -553,6 +630,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                                             package_info: Some(updated),
                                             package_infos: None,
                                             detected_packages: None,
+                                            relations: None,
                                             error: None,
                                         });
                                     }
@@ -569,6 +647,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                 package_info: None,
                 package_infos: None,
                 detected_packages: None,
+                relations: None,
                 error: Some("Package reference not found".to_string()),
             })
         }
@@ -590,6 +669,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                                             package_info: Some(info.clone()),
                                             package_infos: None,
                                             detected_packages: None,
+                                            relations: None,
                                             error: None,
                                         });
                                     }
@@ -606,6 +686,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                 package_info: None,
                 package_infos: None,
                 detected_packages: None,
+                relations: None,
                 error: Some("Package reference not found".to_string()),
             })
         }
@@ -622,6 +703,7 @@ pub async fn execute(input: PackageLinkInput) -> Result<PackageLinkOutput, Strin
                 package_info: None,
                 package_infos: None,
                 detected_packages: Some(detected),
+                relations: None,
                 error: None,
             })
         }

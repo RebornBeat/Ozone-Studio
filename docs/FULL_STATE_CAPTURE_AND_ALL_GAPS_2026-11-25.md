@@ -664,3 +664,18 @@ Unchanged from §6–§8, plus:
 - **Correction to the operator's question:** modalities are NOT all complete. §13.4 is their open list.
 - **Order agreed:** modalities + general first, then consciousness. Consciousness is untouched until its full capture.
 - Everything is EDITED, uncompiled and untested.
+
+### 13.10 Progress after the stop point (2026-11-26)
+- General pipelines: the superseded set is DONE (review §9). 19 crates and 2 rows were removed after their features were ported or captured.
+- New host surface:
+  - `/auth/logout` (+ UI bridge);
+  - `/devices/keys/profile`, `/devices/current`;
+  - `/devices` covers every user and shows the key profile;
+  - ZSEI GetFileReferences / GetExternalReferences / GetWorkspaceContext / GetMethodologiesByTopics / ListContainersByType / MoveContainer;
+  - package_link relations.
+- New engine actions: text Readability / NormalizeWhitespace; code ParseBuildLog.
+- Fixed:
+  - the jurisdiction egress audited-id hole;
+  - the CodeModalityOutput Default compile error;
+  - the list_devices cap.
+- **Next (general):** the live fake-success arms (review §5); the workspace_tab "would call" marker; then the §8.4 / §13 lists. Consciousness last, untouched.

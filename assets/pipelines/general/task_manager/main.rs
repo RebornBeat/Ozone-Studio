@@ -773,24 +773,15 @@ pub struct TaskComparison {
 /// Get pipeline name from ID
 fn pipeline_name(id: u64) -> String {
     match id {
-        1 => "AuthPipeline",
-        2 => "ThemeLoaderPipeline",
-        3 => "ZSEIQueryPipeline",
-        4 => "ZSEIWritePipeline",
         5 => "TaskManagerPipeline",
         6 => "WorkspaceTabPipeline",
         7 => "LibraryTabPipeline",
         8 => "SettingsTabPipeline",
         9 => "PromptPipeline",
         10 => "VoicePipeline",
-        11 => "MethodologyFetchPipeline",
         12 => "MethodologyCreatePipeline",
-        13 => "BlueprintSearchPipeline",
         14 => "BlueprintCreatePipeline",
-        16 => "ZeroShotSimulationPipeline",
         17 => "TraversalMLPipeline",
-        18 => "CodeAnalysisPipeline",
-        20 => "TextAnalysisPipeline",
         21 => "ContextAggregationPipeline",
         _ => "UnknownPipeline",
     }

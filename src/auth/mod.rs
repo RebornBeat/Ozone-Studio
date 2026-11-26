@@ -36,6 +36,13 @@ pub struct KeyEntry {
     pub decided_by: String,
     #[serde(default)]
     pub origin: String,
+    /// Device profile on the PERSISTED key entry (2026-11-26, moved from pipeline 34 DeviceRegister; the in-memory users map is rebuilt on
+    /// every authenticate, so a profile kept there would be lost on restart). Empty = not stated (never a guessed type).
+    #[serde(default)]
+    pub device_type: String,
+    /// At most one key is primary; setting one clears the others.
+    #[serde(default)]
+    pub primary: bool,
 }
 
 /// The error prefix a client recognises: the key signed correctly but the operator has not approved it yet.
@@ -170,6 +177,8 @@ impl AuthSystem {
                         decided_at: if status == "approved" { now } else { 0 },
                         decided_by: if status == "approved" { "host".into() } else { String::new() },
                         origin: origin.into(),
+                        device_type: String::new(),
+                        primary: false,
                     },
                 );
                 if let Err(e) = self.persist_registry(&reg) {
@@ -187,6 +196,50 @@ impl AuthSystem {
                 }
             }
         }
+    }
+
+    /// Set a key's device profile (name, device type, primary) — persisted with the key registry. `None` leaves a field as is; an empty name
+    /// or type is refused (clear it by naming it). Primary = true clears it on every other key. Key = hex or a unique 8+ character prefix.
+    pub async fn set_key_profile(&self, key_ref: &str, name: Option<String>, device_type: Option<String>, primary: Option<bool>) -> OzoneResult<KeyEntry> {
+        let key_ref = key_ref.trim().to_lowercase();
+        if key_ref.len() < 8 { return Err(OzoneError::AuthError("give at least 8 characters of the key".into())); }
+        if name.as_deref().map_or(false, |n| n.trim().is_empty()) || device_type.as_deref().map_or(false, |t| t.trim().is_empty()) {
+            return Err(OzoneError::AuthError("an empty name or device type is refused".into()));
+        }
+        let mut reg = self.registry.write().await;
+        let hits: Vec<String> = reg.keys().filter(|k| k.starts_with(&key_ref)).cloned().collect();
+        let key = match hits.as_slice() {
+            [one] => one.clone(),
+            [] => return Err(OzoneError::NotFound(format!("no key starting with {key_ref}"))),
+            _ => return Err(OzoneError::AuthError("that prefix matches several keys; give more characters".into())),
+        };
+        let before = reg.clone();
+        if primary == Some(true) { for e in reg.values_mut() { e.primary = false; } }
+        if let Some(e) = reg.get_mut(&key) {
+            if let Some(n) = name { e.name = n.trim().to_string(); }
+            if let Some(t) = device_type { e.device_type = t.trim().to_string(); }
+            if let Some(p) = primary { e.primary = p; }
+        }
+        if let Err(e) = self.persist_registry(&reg) { *reg = before; return Err(e); }
+        Ok(reg.get(&key).cloned().expect("key present"))
+    }
+
+    /// The device and key entry behind a live session ("which device is this").
+    pub async fn current_device(&self, token: &[u8]) -> OzoneResult<(crate::types::auth::DeviceRegistration, Option<KeyEntry>)> {
+        let session = self.validate_session(token).await?;
+        let users = self.users.read().await;
+        let dev = users.get(&session.user_id).and_then(|u| u.registered_devices.iter().find(|d| d.device_id == session.device_id).cloned())
+            .ok_or_else(|| OzoneError::NotFound(format!("device {} of user {} not found", session.device_id, session.user_id)))?;
+        drop(users);
+        let entry = self.registry.read().await.get(&hex::encode(&dev.public_key)).cloned();
+        Ok((dev, entry))
+    }
+
+    /// Every user (replaces the 1..1000 id scan in `/devices`, a hidden cap).
+    pub async fn all_users(&self) -> Vec<User> {
+        let mut v: Vec<User> = self.users.read().await.values().cloned().collect();
+        v.sort_by_key(|u| u.user_id);
+        v
     }
 
     /// Every known key (pending first, then by first sight).

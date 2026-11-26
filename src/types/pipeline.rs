@@ -267,44 +267,44 @@ pub struct PipelineDataEdge {
 #[repr(u64)]
 pub enum BuiltinPipeline {
     // Core System Pipelines (1-38)
-    Auth = 1,
-    ThemeLoader = 2,
-    ZSEIQuery = 3,
-    ZSEIWrite = 4,
+    // Auth = 1: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // ThemeLoader = 2: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // ZSEIQuery = 3: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // ZSEIWrite = 4: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     TaskManager = 5,
     WorkspaceTab = 6,
     LibraryTab = 7,
     SettingsTab = 8,
     Prompt = 9,
     Voice = 10,
-    MethodologyFetch = 11,
+    // MethodologyFetch = 11: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     MethodologyCreate = 12,
-    BlueprintSearch = 13,
+    // BlueprintSearch = 13: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     BlueprintCreate = 14,
     // 15 PipelineCreation removed 2026-11-26 (deprecated stub; capability creation = tool_creation + methodology_create)
-    ZeroShotSimulation = 16,
+    // ZeroShotSimulation = 16: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     TraversalML = 17,
-    CodeAnalysis = 18,
+    // CodeAnalysis = 18: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     // PackageContext = 19: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-    TextAnalysis = 20,
+    // TextAnalysis = 20: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     ContextAggregation = 21,
     // GraphVisualization = 22: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
     // TaskRecommendation = 23: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-    Reordering = 24,
-    BrowserNavigation = 25,
-    IntegrityCheck = 26,
-    Consensus = 27,
-    ExternalReference = 28,
-    PackageRelationship = 29,
+    // Reordering = 24: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // BrowserNavigation = 25: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // IntegrityCheck = 26: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // Consensus = 27: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // ExternalReference = 28: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // PackageRelationship = 29: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     FileLink = 30,
     URLLink = 31,
     PackageLink = 32,
-    Sync = 33,
-    DeviceRegister = 34,
-    HomeReturn = 35,
-    TaskViewer = 36,
+    // Sync = 33: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // DeviceRegister = 34: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // HomeReturn = 35: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
+    // TaskViewer = 36: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
     // LogViewer = 37: REMOVED 2026-11-26 (operator; capture: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §7)
-    DeviceStatus = 38,
+    // DeviceStatus = 38: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
 
     // Consciousness Pipelines (39-54) - only with feature
     ConsciousnessDecisionGate = 39,
@@ -339,7 +339,7 @@ pub enum BuiltinPipeline {
 
     MetaPortionConsciousness = 54,
 
-    ContextViewer = 55,
+    // ContextViewer = 55: REMOVED 2026-11-26 (operator: superseded; features ported/captured first: docs/PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md §8–§9)
 }
 
 impl BuiltinPipeline {
@@ -349,39 +349,19 @@ impl BuiltinPipeline {
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Auth => "AuthPipeline",
-            Self::ThemeLoader => "ThemeLoaderPipeline",
-            Self::ZSEIQuery => "ZSEIQueryPipeline",
-            Self::ZSEIWrite => "ZSEIWritePipeline",
             Self::TaskManager => "TaskManagerPipeline",
             Self::WorkspaceTab => "WorkspaceTabPipeline",
             Self::LibraryTab => "LibraryTabPipeline",
             Self::SettingsTab => "SettingsTabPipeline",
             Self::Prompt => "PromptPipeline",
             Self::Voice => "VoicePipeline",
-            Self::MethodologyFetch => "MethodologyFetchPipeline",
             Self::MethodologyCreate => "MethodologyCreatePipeline",
-            Self::BlueprintSearch => "BlueprintSearchPipeline",
             Self::BlueprintCreate => "BlueprintCreatePipeline",
-            Self::ZeroShotSimulation => "ZeroShotSimulationPipeline",
             Self::TraversalML => "TraversalMLPipeline",
-            Self::CodeAnalysis => "CodeAnalysisPipeline",
-            Self::TextAnalysis => "TextAnalysisPipeline",
             Self::ContextAggregation => "ContextAggregationPipeline",
-            Self::Reordering => "ReorderingPipeline",
-            Self::BrowserNavigation => "BrowserNavigationPipeline",
-            Self::IntegrityCheck => "IntegrityCheckPipeline",
-            Self::Consensus => "ConsensusPipeline",
-            Self::ExternalReference => "ExternalReferencePipeline",
-            Self::PackageRelationship => "PackageRelationshipPipeline",
             Self::FileLink => "FileLinkPipeline",
             Self::URLLink => "URLLinkPipeline",
             Self::PackageLink => "PackageLinkPipeline",
-            Self::Sync => "SyncPipeline",
-            Self::DeviceRegister => "DeviceRegisterPipeline",
-            Self::HomeReturn => "HomeReturnPipeline",
-            Self::TaskViewer => "TaskViewerPipeline",
-            Self::DeviceStatus => "DeviceStatusPipeline",
             Self::ConsciousnessDecisionGate => "ConsciousnessDecisionGatePipeline",
             Self::ExperienceCategorization => "ExperienceCategorizationPipeline",
             Self::CoreMemoryFormation => "CoreMemoryFormationPipeline",
@@ -398,7 +378,6 @@ impl BuiltinPipeline {
             Self::CollectiveConsciousness => "CollectiveConsciousnessPipeline",
             Self::VoiceIdentity => "VoiceIdentityPipeline",
             Self::MetaPortionConsciousness => "MetaPortionConsciousnessPipeline",
-            Self::ContextViewer => "ContextViewerPipeline",
         }
     }
 }

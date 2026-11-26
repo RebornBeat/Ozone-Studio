@@ -1074,6 +1074,8 @@ enum Egress {
     None,
 }
 
+/// First http(s) URL anywhere in a JSON value. Its only user was the removed BrowserNavigation (25) arm; kept for per-URL egress verdicts.
+#[allow(dead_code)]
 fn first_url(v: &serde_json::Value) -> Option<String> {
     match v {
         serde_json::Value::String(s) => {
@@ -1086,10 +1088,10 @@ fn first_url(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn pipeline_egress(pipeline_id: u64, input: &serde_json::Value) -> Egress {
+fn pipeline_egress(pipeline_id: u64, _input: &serde_json::Value) -> Egress {
     match pipeline_id {
-        // Prompt (model call), ZeroShotSimulation (direct provider call).
-        9 | 16 => Egress::Model,
+        // Prompt (model call). (16 ZeroShotSimulation removed 2026-11-26: the host's own stage-4 simulation calls the model through 9.)
+        9 => Egress::Model,
         // WebSearch: the QUERY leaves to the configured search provider.
         56 => Egress::Endpoint {
             dest: std::env::var("OZONE_WEB_SEARCH_ENDPOINT")
@@ -1110,12 +1112,11 @@ fn pipeline_egress(pipeline_id: u64, input: &serde_json::Value) -> Egress {
                 Egress::None
             }
         }
-        // BrowserNavigation: the page request (and any typed text) goes to the URL's host.
-        25 => Egress::Endpoint {
-            dest: first_url(input).unwrap_or_else(|| "unknown-url".to_string()),
-            forced_kind: None,
-        },
-        1..=127 => Egress::None,
+        // (25 BrowserNavigation removed 2026-11-26: browsing is browser-mcp, judged as a TOOL egress row through /mcp/call.)
+        // AUDITED = an id that EXISTS among the shipped pipelines: the compile-time registry (general + consciousness) or the fixed modality
+        // range 100..=127. Was `1..=127`: with pipelines removed (15, 16, 19, 22–29, 33–38, 55 …), a pipeline later registered under a freed
+        // id would have been judged local without review (found 2026-11-26).
+        id if crate::pipeline::registry::PIPELINE_INFO.contains_key(&id) || (100..=127).contains(&id) => Egress::None,
         // Unaudited (tool-created, self-registered, imported): its code may reach ANY destination, so it is never judged by the model endpoint
         // (a local model would make it look local). It takes the destination label `unaudited-pipeline:<id>` — an unlisted label takes
         // `default_region_unlisted_endpoint` (never silently local); the operator lists the label in `providers`, or exempts the id, once reviewed.
@@ -1913,15 +1914,15 @@ mod tests {
     fn pipeline_egress_is_per_pipeline_not_the_model_endpoint() {
         let none = serde_json::Value::Null;
         // audited local pipelines have no egress of their own; the prompt pipeline is judged by the model endpoint
-        assert!(matches!(pipeline_egress(3, &none), Egress::None));
+        assert!(matches!(pipeline_egress(5, &none), Egress::None));
         assert!(matches!(pipeline_egress(102, &none), Egress::None));
         assert!(matches!(pipeline_egress(9, &none), Egress::Model));
         // web search leaves to the search provider; a browser navigation to its URL's host
         assert!(matches!(pipeline_egress(56, &none), Egress::Endpoint { .. }));
-        let nav = serde_json::json!({ "action": { "Navigate": { "url": "https://example.org/a" } } });
-        match pipeline_egress(25, &nav) {
-            Egress::Endpoint { dest, .. } => assert_eq!(dest, "https://example.org/a"),
-            _ => panic!("browser navigation must be judged by its URL"),
+        // a REMOVED shipped id (25 BrowserNavigation, 2026-11-26) is no longer audited: something registered under it is unaudited
+        match pipeline_egress(25, &none) {
+            Egress::Endpoint { dest, .. } => assert_eq!(dest, "unaudited-pipeline:25"),
+            _ => panic!("a freed id must not be judged local"),
         }
         // an unaudited (tool-created / self-registered) id is never judged "local" by default
         match pipeline_egress(4242, &none) {

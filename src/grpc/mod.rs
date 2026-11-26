@@ -566,6 +566,21 @@ async fn request_challenge(
     }
 }
 
+/// POST /auth/logout {session_token} — ends the session ON THE HOST (added 2026-11-26). Before this, `AuthManager::logout` had no route and the
+/// UI's logout only cleared its own state, so a logged-out token stayed valid server-side. Ported when pipeline 1 (Auth) was removed: that
+/// crate's Logout cleared a session map inside its own short-lived process, never the host's. A malformed token is an error; logging out an
+/// unknown or already-ended session succeeds (the state asked for — no session — holds).
+async fn auth_logout(State(state): State<Arc<AppState>>, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let Some(tok) = body.get("session_token").and_then(|v| v.as_str()) else { return Json(serde_json::json!({ "success": false, "error": "body needs `session_token`" })) };
+    let Ok(bytes) = hex::decode(tok) else { return Json(serde_json::json!({ "success": false, "error": "session_token is not hex" })) };
+    let runtime = state.runtime.read().await;
+    let auth = runtime.auth.read().await;
+    match auth.logout(&bytes).await {
+        Ok(()) => Json(serde_json::json!({ "success": true })),
+        Err(e) => Json(serde_json::json!({ "success": false, "error": e.to_string() })),
+    }
+}
+
 async fn authenticate(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AuthRequest>,
@@ -6055,6 +6070,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/durable_writes", get(durable_writes_status))
         .route("/auth/challenge", post(request_challenge))
         .route("/auth/authenticate", post(authenticate))
+        .route("/auth/logout", post(auth_logout))
         .route("/pipeline/execute", post(execute_pipeline))
         .route("/consciousness/state", get(consciousness_state_route))
         .route("/consciousness/reviews/pending", get(list_pending_reviews_route))
@@ -6170,6 +6186,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/vault/audit", get(vault_audit))
         .route("/devices/keys", get(list_device_keys))
         .route("/devices/keys/decide", post(decide_device_key))
+        .route("/devices/keys/profile", post(set_device_key_profile))
+        .route("/devices/current", get(current_device))
         // MCP TOOLS — external tool registration (the 90+ tool surface).
         .route("/mcp/tools", get(mcp_list_tools))
         .route("/mcp/tools/register", post(mcp_register_tool))
@@ -6952,18 +6970,22 @@ async fn list_devices(State(state): State<Arc<AppState>>) -> Json<serde_json::Va
     let runtime = state.runtime.read().await;
     let auth = runtime.auth.read().await;
     let mut devices = Vec::new();
-    for user_id in 1..1000u64 {
-        if let Some(user) = auth.get_user(user_id).await {
-            for d in &user.registered_devices {
-                devices.push(serde_json::json!({
-                    "device_id": d.device_id,
-                    "device_name": d.device_name,
-                    "device_type": format!("{:?}", d.device_type),
-                    "registered_at": d.registered_at,
-                    "last_seen": d.last_seen,
-                    "online": matches!(d.status, DeviceStatus::Online),
-                }));
-            }
+    // EVERY user (2026-11-26: was `for user_id in 1..1000`, a hidden cap) + the persisted key profile (name / type / primary / status)
+    let keys: std::collections::HashMap<String, crate::auth::KeyEntry> = auth.list_keys().await.into_iter().map(|k| (k.public_key_hex.clone(), k)).collect();
+    for user in auth.all_users().await {
+        for d in &user.registered_devices {
+            let k = keys.get(&hex::encode(&d.public_key));
+            devices.push(serde_json::json!({
+                "device_id": d.device_id,
+                "user_id": user.user_id,
+                "device_name": k.filter(|k| !k.name.is_empty()).map(|k| k.name.clone()).unwrap_or_else(|| d.device_name.clone()),
+                "device_type": k.filter(|k| !k.device_type.is_empty()).map(|k| k.device_type.clone()).unwrap_or_else(|| format!("{:?}", d.device_type)),
+                "primary": k.map_or(false, |k| k.primary),
+                "key_status": k.map(|k| k.status.clone()),
+                "registered_at": d.registered_at,
+                "last_seen": d.last_seen,
+                "online": matches!(d.status, DeviceStatus::Online),
+            }));
         }
     }
     Json(serde_json::json!({ "devices": devices }))
@@ -7446,6 +7468,41 @@ async fn decide_device_key(
     let r = runtime.auth.read().await.decide_key(key, approve, name, operator, &jx_by(&body)).await;
     match r {
         Ok(entry) => Json(serde_json::json!({ "success": true, "key": entry })),
+        Err(e) => jx_err(e.to_string()),
+    }
+}
+
+/// POST /devices/keys/profile {key, name?, device_type?, primary?} — OPERATOR: set a device's profile on its persisted key entry (2026-11-26;
+/// moved from pipeline 34 DeviceRegister: UpdateName / SetPrimary / type). Unregister = POST /devices/keys/decide {approve:false} (revokes the
+/// key and ends its sessions); register = automatic at authenticate / QR pairing.
+async fn set_device_key_profile(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !device_key_operator_ok(&state, &headers).await {
+        return jx_err("operator only: the host's internal token or a session of an approved operator key");
+    }
+    let Some(key) = body.get("key").and_then(|v| v.as_str()) else { return jx_err("body needs `key` (the public key hex or an 8+ character prefix)") };
+    let s = |k: &str| body.get(k).and_then(|v| v.as_str()).map(|x| x.to_string());
+    let primary = body.get("primary").and_then(|v| v.as_bool());
+    let runtime = state.runtime.read().await;
+    let r = runtime.auth.read().await.set_key_profile(key, s("name"), s("device_type"), primary).await;
+    match r {
+        Ok(entry) => Json(serde_json::json!({ "success": true, "key": entry })),
+        Err(e) => jx_err(e.to_string()),
+    }
+}
+
+/// GET /devices/current — the device behind the caller's session (Authorization: Bearer <token> or x-oz-session), with its key profile
+/// (2026-11-26; moved from pipeline 34 GetCurrent).
+async fn current_device(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Json<serde_json::Value> {
+    let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let token = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ").map(|t| t.to_string())).unwrap_or_else(|| hv("x-oz-session"));
+    if token.is_empty() { return jx_err("send the session token (Authorization: Bearer … or x-oz-session)"); }
+    let Ok(bytes) = hex::decode(&token) else { return jx_err("session token is not hex") };
+    let runtime = state.runtime.read().await;
+    let r = runtime.auth.read().await.current_device(&bytes).await;
+    match r {
+        Ok((d, k)) => Json(serde_json::json!({ "success": true, "device": {
+            "device_id": d.device_id, "device_name": d.device_name, "device_type": format!("{:?}", d.device_type),
+            "registered_at": d.registered_at, "last_seen": d.last_seen, "public_key_hex": hex::encode(&d.public_key) }, "key": k })),
         Err(e) => jx_err(e.to_string()),
     }
 }
