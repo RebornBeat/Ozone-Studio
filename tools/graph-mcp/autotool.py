@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auto-run analysis tools: independent open-source libraries (user-level venv ~/ozone-models/tools-venv) that CROSS-CHECK and ENRICH the graph extractors. autotool.py <tool> <path> -> JSON on the last stdout line.
+"""Auto-run analysis tools that CROSS-CHECK and ENRICH the graph extractors. Since 2026-11-25 every one runs a NATIVE pipeline action (the third-party Python libraries were removed — see docs/NON_NATIVE_PARSERS_AUDIT_2026-11-25.md); `cinema` still uses the own Python study (craft-mcp studies/video.py) — to be ported:
   scenes      NATIVE video MeasureFile (every frame; ffmpeg decoder labelled; clip-derived threshold) — PySceneDetect removed
   mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio listed not_computed) — trimesh removed
   geo         NATIVE geospatial GeoStudy: validity (with reason), WGS84 area (authalic) + Vincenty perimeter, centroid — every feature (pyproj/shapely removed)
@@ -7,7 +7,7 @@
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
               (distance from each transition to the nearest audio onset)
   vfx         NATIVE image VisionStudy: matte edge width, grain vs plate, CIELAB match — OpenCV removed
-  chem        RDKit: canonical SMILES, formula, molecular weight, SSSR rings, Lipinski-style descriptors, common functional groups (SMARTS) from an SDF / SMILES file
+  chem        NATIVE chemistry pipeline over every molecule (SSSR rings, Lipinski counts, functional groups, graph identity) — RDKit removed
 Each tool is read-only on its input."""
 import json, os, sys
 
