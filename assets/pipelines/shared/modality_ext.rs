@@ -101,6 +101,21 @@ pub fn is_metadata_only_bucket(_key: &str) -> bool {
     false
 }
 
+// 2026-11-26 (EDITED, uncompiled/untested): extensions NO host pipeline reads but a graph-mcp extractor DOES (tools/graph-mcp/extractors/*.py; MODS in server.mjs).
+// The workspace link can record these through the graph tool (`graph_build {modality, path}`) instead of rejecting them. Only UNAMBIGUOUS extensions are listed:
+// .npy (signal vs grid), .json, .csv, .txt (many extractors) are not — those need the modality named explicitly. The host hook (graph_on_link: when the table
+// rejects but this returns Some → call graph_build through the MCP registry) is the open EDIT recorded in WORKSPACE_EXTENSION_MATRIX.
+pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
+    let lower = ext.to_lowercase();
+    Some(match lower.trim_start_matches('.') {
+        "kicad_pcb" => "pcb",
+        "nwk" | "newick" | "tre" | "tree" => "phylogeny",
+        "npz" => "signal",
+        "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route
+        _ => return None,
+    })
+}
+
 // WHY a file's extension is not accepted (the exact reason shown to the caller / UI / MCP at link time).
 pub fn rejection_reason(ext: &str) -> String {
     let lower = ext.to_lowercase();
@@ -129,7 +144,10 @@ pub fn rejection_reason(ext: &str) -> String {
         "" => "the file has no extension, so no reader can be chosen",
         _ => "no reader exists for this extension",
     };
-    format!(".{e}: not accepted — {why}")
+    match graph_extractor_for_extension(e) {
+        Some(m) if modality_for_extension(e).is_none() => format!(".{e}: not accepted by a host pipeline — {why}; it CAN be graphed with the graph tool: graph_build {{\"modality\": \"{m}\", \"path\": …}}"),
+        _ => format!(".{e}: not accepted — {why}"),
+    }
 }
 
 // Full resolution: the extension table, then the sdf rule (sdf is chemistry by default; robot / sim style paths make it kinematics).
