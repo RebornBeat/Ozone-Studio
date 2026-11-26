@@ -1,0 +1,60 @@
+# MASTER STATUS — everything done and everything remaining (captured 2026-11-25, operator: "capture full status of all and all remaining to do")
+Restored 2026-11-25 after the accidental restart truncated this file to 0 bytes (it was then recommitted empty in 6ccea0d — caught by an empty-file scan; the only file lost; the five other empty tracked files have been empty since their first commit). Content = the original capture (f9859cf) brought up to HEAD 72bebf7.
+Rule in force for edits: capture all, no omission, no caps, real data only, no confidence scores, graph-first, per profile and per modality. UI is LAST (operator).
+
+## 0. How to read this
+DONE-BUILT = compiled (and where stated, tested). EDITED = code written, **not compiled, not tested** (operator: "no builds, no tests" for the J/K/X7 edit passes; the one capped build pass covered only what is marked). RUN = operator-controlled run, no edit needed. PARKED = operator deferred. DECISION = needs the operator.
+
+## 1. Build / test state (the truth)
+| item | state |
+|---|---|
+| host library (`cargo check --lib -j1`, 3.5 GB cap) | **compiles** after one fix (graph_index histogram borrow) — checked BEFORE the K edits; later edits to `src/grpc/mod.rs` (`/capability/gap`) and `src/consciousness/voice_loop.rs` (X7) need a re-check |
+| pipelines audio, eeg, BCI, voice, spss | **compile** (capped, -j1) — before the K / K17 edits |
+| EEG `Measure` unit test | **passed** (10 Hz sine → alpha, short span `too_short`, file path refused) |
+| everything edited since (K1–K21; K17 emissions in video, radar, sonar, DNA, thermal, EM, depth, geospatial, image, chemistry, hyperspectral, kinematics, network, CAD, proteomics, haptic, control, 3D; native Measure in IMU/radar/hyperspectral/video; engine cell backoff/coverage/reductions; SPSS coverage; re-mcp; graph-mcp; security-mcp; ears-mcp; stage_wer; ladder; fitters) | **EDITED, uncompiled/untested** |
+| host + ALL tool servers | **DOWN** after the restarts; auto_start is the operator's per-tool opt-in, not changed |
+| builds must use | `tools/build_guarded.sh` (build_guard + -j1 + MemoryMax); the first crash was an OOM kill from a -j3 check |
+| repository | the restart truncated the last commit object (f9859cf) + 3 related objects; `.git` backed up, empties removed, `main` re-pointed at f28860d (branch pointer only — no working file reverted), lost work recommitted; `git fsck` clean |
+
+## 2. DONE (built and verified)
+Own aligner (flat-start EM/Viterbi/refinement, streaming 63 MB peak, self-test 19 ms / 92.6 % ≤ 50 ms); native any-format measurement + acoustics-4 (10 kHz formants validated on synthetic and glottal-source vowels); voice formant engine with fitted loaders (duration −1.5 pts; tables rejected by the gate); own vocoder + SPSS core + spss pipeline (compile; real-speech round trip NOT run); graph machinery H1–H24 (compile); relationship-emission audit tool + baseline (runs; the Rust ratchet test file is not compiled yet); EEG native Measure (tested); security-mcp hardware/host-health tools (run live once); health probe.
+
+## 3. EDITED but not compiled/tested — by ledger
+- **J1–J15** (docs/RELATIONSHIP_CAPTURE_AUDIT… §12–13): audio/EEG/BCI emissions; `eeg_trials`, `corpus_index` extractors; `graph_link` lineage; pairing verifier; EEG permutation-null fit; Lexeme-hub crosslink; entry_points; reserved edge types; EEG Measure (J11). J16 UI captured.
+- **G/H** (graph-native training): graph_index + routes, training seeds, edge classes, sketches/fan-out, ported fitters, context cells, profile/run-record/span/speech-link extractors, Lexicon alternates.
+- **X**: X7 host-resolved class profile + provenance fix; X11 delivered as K2 (engine fields `brightness`/`breathiness` already existed).
+- **Y**: Y14 probe done + run; Y13 → K10 (reference voices, comparison only, never training); Y15 phone parked.
+- **K1–K21**: K1 class-profile registration check; K2 source inversion; K3 cell backoff (engine + fit); K4 coverage + provenance; K5 `graph_tokens`; K6 reductions + engine; K7 ladder; K8 second-ruler flag; K9 SPSS coverage; K10 reference voices; K11 per-class timing; K12 EEG feature builder; K13 window band power; K14 native Measure IMU/radar/HSI/video; K15 h5py fallback; K16 triage; K17 emissions (below); K19 `/capability/gap` graduation; K20 `tool_servers` report; K21 `build_guarded.sh`.
+- **R1–R7** re-mcp (profile, probe gate + log, yes/no findings, profile get, no confidence, registered, graduation); R8–R10 parked.
+- **K17 emissions** (ratchet: no regression at any step): audio, EEG, BCI, video, radar, sonar, DNA (intervals, upstream/downstream, splicing), thermal, electromagnetic (frequency adjacency, same emitter), depth (cluster adjacency), geospatial (bbox topology; elevation-profile product + HasElevationProfile), image, chemistry (pathways, PartOf), hyperspectral (PartOf), kinematics (link/joint tree, chains, segments, step-event product, gait containment), network (VLAN/router topology), CAD (B-rep product + id relations), proteomics (annotation nodes + relations), haptic (FeelsForce by time), control (CascadeOuter, MeasuredBy), 3D (modifier/shape-key/texture product, HasModifier, ShapeKeyAffects). Meaning corrections made along the way are recorded in the K ledger (LinkConnects, KinematicallyLinked, SegmentProximal/Distal, ParametricDrivesFeature).
+
+## 4. REMAINING EDITS (all of them)
+### 4.1 K17 tail — never-emitted types (triage at 72bebf7: DERIVE 0 · CROSS 12 · ANALYSIS 195; candidates: 84 of 207 have a possible carrier field, 123 have none)
+Per modality (read the call site; emit from exact ids/times where the analysis carries the product; otherwise ADD the analysis product / Measure first, or reserve with a reason): biology (most need annotation products) · math (variable binding/use) · code (exports/types/tests/dependencies) · sound · image/video/audio cross-modal (DescribedBy, Represents, SimilarTo — judgment/cross passes) · geospatial (routes OnRoute, geocoding, terrain) · radar (pulses) · kinematics (GRF, gear/transmission, drives) · chemistry (ReactsWith/Produces/Catalyzes need participant ids) · DNA (Transcribes/Translates/Regulates/Homology need annotation products) · EM (propagation/antenna/TDOA) · depth (surfaces, reconstruction, volumes) · 3D (animation/rig/NLA/keyframes/collision) · haptic (vibration, materials, slip) · control (set points, gains, trajectories) · network (switch/LB/prefix/NAT) · proteomics (catalysis, inhibition, co-expression) · IMU/sonar/thermal/hyperspectral leftovers. The live list is docs/EMISSION_TRIAGE_K16_2026-11-25.md and docs/EMISSION_CANDIDATES_K17_2026-11-25.md (regenerated after every step).
+### 4.2 CROSS class (12 types) — written by link passes, not builders (DescribedBy/ImplementedBy/Describes/Represents/ExportsTo/Fused*/SoundDescribes/MaterialFrom126/TranscribedTo/SynchronizedWith …): the cross-modal link pass per pair (graph_crosslink typed output, speech_links, eeg pairing).
+### 4.3 Voice / WER path (study levers)
+K3 context-cell trajectories need the aligned corpora + Measure track=9 run; K6 position reductions beyond function words; K9 literal shared cell source between SPSS and the rule engine; L5 same-word retrieval consumed by the renderer (tool exists, renderer does not use it yet); SPSS real-speech round trip + Train on the cells; second-ruler model (operator downloads through quarantine); thin per-sex cells (ZH, single-sex cells) need more corpora; registered-profile REFRESH on re-fit (host creates only — needs a host update path).
+### 4.4 EEG
+Runs below; Sentdex features are not native (spectral bins, not samples — a native route needs the raw 16-ch recording); KaraOne trial↔prompt pairing UNVERIFIED until `verify_karaone_pairing.py` runs; `none` stays an unverified State label.
+### 4.5 UI (last): J16 + H23 — graph/aggregate views from `/graph/query`, coverage and lineage views, per-profile and per-modality status, review/approval views, marketplace relations. Captured, none built.
+### 4.6 Parked (operator "later"): phone / USB (R8–R10; no attach event on any hotplug port — cable/port/controller level), OTG; Piper removal (only after the reference set + approval).
+
+## 5. RUNS needed (no edit) — operator-controlled, after the capped build + tests
+1. `build_guarded.sh` check/test for the host and every edited pipeline crate; fix compile errors (expected — the K17 post-passes are uncompiled).
+2. Start host + tool servers (auto_start opt-in per tool); `tool_servers` to confirm.
+3. Lexicon resolve for the new corpora (`lexall.sh` was killed by the first crash) incl. pat/pot/knew/gnaw/left/right/none via `link_prompt_words.py`.
+4. Streaming alignment of dev-other + train-clean-100; `remeasure_baselines.py`; `calibrate_source.py` then `make_class_profiles.py --calibration`; `check_class_profile_registration.py`.
+5. `build_context_cells.py` / `fit_trajectories.py` / `fit_reductions.py --install` / `fit_variation.py --class` / `run_fit_all.sh`; SPSS Train.
+6. `ladder.py` on the held-out set (+ second ruler); whole-corpus held-out (test-clean/other, dev-*).
+7. EEG: `verify_karaone_pairing.py --record`, `build_eeg_features.py`, `eeg_trials` graph with `features`, `link_lineage.py`, `fit_eeg_trials.py` contrasts.
+8. K18: one real recorded graph per modality (14 fixture dirs have none); re-run `triage.py` / `product_candidates.py` after each emission.
+9. Host restart picks up Lexicon alternates, routes, `/capability/gap`.
+
+## 6. DECISIONS / operator-side items
+G21 DECIDED (normal review, no standing scope). Open: auto_start opt-in per tool (`POST /mcp/tools/<name>/autostart`); OpenRouter key rotation (pasted in chat once) and vault unlock from an operator session; choice of the second ASR model; modality priority for the K17 tail; phone/USB when ready (known-good data cable, other controller path; `usb_ports`/`usb_events` show attach live).
+
+## 7. Known compile risks to check first
+audio `create_graph` closure borrows (J2); EEG `time_range` f32→f64 casts; BCI `matches!` use; K14 `measured` field on output structs (constructions use `..Default::default()` — verified by scan); `Strand` gained `PartialEq`; hyperspectral edge enum lacks PartialEq (`matches!` used); CAD and proteomics and 3D local macros capture `node_id`/`edge_id` mutably; chemistry `Value::from(Vec<String>)`; network/haptic/kinematics `materialized_path` lookups borrowing `nodes` while pushing (kinematics passes `&nodes` explicitly — check the haptic `by_path` closure borrow against `edges.push`); `/capability/gap` route + `GapInput` fields; `profile_resolved` serde into `Profile`.
+
+## 8. Lesson recorded
+After any hard restart: scan for zero-byte files (tracked and recently written) before trusting a recommit — `git fsck` alone does not catch a working file truncated to empty.
