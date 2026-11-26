@@ -3,7 +3,7 @@
   selftest <n_sentences> [iterations]   — render sentences with the Voice Box through Ozone WITH exact phone boundaries (`return_segments`), align the renders with the aligner, report boundary error vs the exact
                                           boundaries. The aligner's OWN accuracy test; human audio is not touched until this passes (mean boundary error <= 30 ms, >= 80 % within 50 ms).
   human <manifest.jsonl> <out_dir> [iterations]  — manifest rows {id, audio_path, text, speaker}: words → Lexicon phones through the tool route (`lexicon_phones`), SIL at the ends, align the whole corpus
-                                          by EM, write the per-utterance alignments + model (-> build_aligned_manifest.py -> speech_corpus graph -> fit_phone_acoustics.py / word_table.py; fit_phone_tables.py, align_phones.py and dtw_align.py were removed 2026-11-26 as superseded).
+                                          by EM, write the per-utterance alignments + model (-> build_aligned_manifest.py -> speech_corpus graph -> fit_phone_acoustics.py / word_table.py; align_phones.py, dtw_align.py and fit_phone_tables.py are LEGACY — training / comparison only until this graph path has run and passed its gate; nothing new is built on them).
 Binary: target/pipelines/release/audio (override OZONE_AUDIO_BIN). All outputs under ~/ozone-data."""
 import json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

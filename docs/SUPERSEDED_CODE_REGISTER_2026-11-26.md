@@ -2,7 +2,8 @@
 
 > **Operator:** "in past and current and all work superseded, so we don't maintain a confusion … we will use Ozone-Studio to follow the codebase (its MCP indexes it) … have we cleanly removed properly?"
 
-**What each state means:**
+**What each state means** (states corrected 2026-11-26 after the operator's ruling below):
+- **LEGACY (RETAINED):** superseded in design, but the replacement is not yet built, run or gated. Kept for TRAINING / COMPARISON ONLY; nothing new is built on it; everything it does is being transferred to the graph path; retired only after the replacement has run on the same data and passed its gate, with the comparison recorded.
 - **REMOVED:** gone from the tree; its features were ported or captured first; recoverable from git at the commit named.
 - **PARITY REFERENCE:** kept on purpose and LABELLED in the file and in any tool that exposes it. The native engine is the measurement of record.
 - **PORT PENDING:** partly superseded; the still-unique part is named and ported before the rest goes.
@@ -12,10 +13,10 @@ Nothing here is a silent deletion. Each entry names its replacement.
 ## 1. Voice / speech (this pass)
 | item | superseded by | state | recovery / note |
 |---|---|---|---|
-| `tools/voicebox-presentation/align_phones.py` (Whisper word timestamps + PROPORTIONAL split of each word among its phones + Python LPC) | the NATIVE graph-based aligner: `shared/align.rs` (audio `Align`, own MAS-style EM) driven by `mas_align_run.py` → `build_aligned_manifest.py` → speech_corpus graph | REMOVED | `git show bd61ba7:tools/voicebox-presentation/align_phones.py` |
-| `tools/voicebox-presentation/dtw_align.py` (DTW of real audio against Ozone's own render) | the same native aligner | REMOVED | `git show bd61ba7:…/dtw_align.py` |
-| `tools/voicebox-presentation/fit_phone_tables.py` (tables from align_phones / dtw rows, Python LPC) | `fit_phone_acoustics.py`: the same `phone_tables_<profile>.json` format, from the graph, native `Measure`, Lexicon stress | REMOVED | `git show bd61ba7:…/fit_phone_tables.py` |
-| `tools/voicebox-presentation/word_table.py` (read align_phones rows; schwa test with fixed constants) | REWRITTEN onto the graph + native Measure. Its unique feature (heard-variant Lexicon candidates) is KEPT, with a data-derived schwa centre | REWRITTEN | old body `git show 8d80b76:…/word_table.py` |
+| `tools/voicebox-presentation/align_phones.py` (Whisper word timestamps + PROPORTIONAL split of each word among its phones + Python LPC) | the NATIVE graph-based aligner: `shared/align.rs` (audio `Align`, own MAS-style EM) driven by `mas_align_run.py` → `build_aligned_manifest.py` → speech_corpus graph | LEGACY (RETAINED; restored 2026-11-26) | header states the rule; it produced real data (`~/ozone-data/voicebox/tables_dtw`, `phone_tables_*.json`) |
+| `tools/voicebox-presentation/dtw_align.py` (DTW of real audio against Ozone's own render) | the same native aligner | LEGACY (RETAINED; restored 2026-11-26) | header states the rule; it produced real data (`~/ozone-data/voicebox/tables_dtw`, `phone_tables_*.json`) |
+| `tools/voicebox-presentation/fit_phone_tables.py` (tables from align_phones / dtw rows, Python LPC) | `fit_phone_acoustics.py`: the same `phone_tables_<profile>.json` format, from the graph, native `Measure`, Lexicon stress | LEGACY (RETAINED; restored 2026-11-26) | header states the rule; it produced real data (`~/ozone-data/voicebox/tables_dtw`, `phone_tables_*.json`) |
+| `tools/voicebox-presentation/word_table.py` (read align_phones rows; schwa test with fixed constants) | REWRITTEN onto the graph + native Measure. Its unique feature (heard-variant Lexicon candidates) is KEPT, with a data-derived schwa centre | REWRITTEN (graph) + LEGACY copy `word_table_legacy_rows.py` (row input, comparison only) | — |
 | `tools/ears-mcp/speech_study.py` (Python numpy measurement; its 16 kHz order-12 formants are NOT validated, F1 up to 184 % off on the Y17 grid) | native audio `Measure` / `Describe` (shared/acoustics.rs) | PARITY REFERENCE | the header says so; the ears-mcp `speech_study` result carries `measurement_status` = PARITY REFERENCE ONLY. Used by `test_engine_parity.py` and `corpus_baseline.py` helpers |
 | `tools/ears-mcp/corpus_baseline.py` (baselines measured by speech_study) | `remeasure_baselines.py` (native `Describe`, every window, no cap) | PORT PENDING | remeasure_baselines imports its manifest / window helpers. Next: move those helpers into a small shared module, then retire the speech_study measurement path inside corpus_baseline. **DATA:** baseline files measured by the old path must be RE-MEASURED before being cited (Y ledger §8) |
 | craft-mcp `studies/video.py` + numpy + music_study path | the native video `Cinema` / audio engine (autotool.py) | PARITY REFERENCE (already labelled "retired, kept on disk as the parity reference") | — |
@@ -50,3 +51,11 @@ Ozone indexes the repo as a CODE workspace (`ozone_link` / graph_on_link, `code_
 ## 7. Done for §6 (2026-11-26, EDITED)
 - **`file_beacon`:** a linked file that disappears was a silent `continue`. It is now recorded in `zsei_data/file_missing.jsonl` (container, path, missing or unreadable) and the container is rippled, so the code / file graph no longer looks current for removed files. Nothing is deleted.
 - **Still recorded for the surgery:** the beacon walks only `KNOWN_USER_IDS` (0 and 1) to discover file references. A workspace under another user id is not watched: an EDIT (enumerate users from the store, like `/devices` now does from auth).
+
+
+## Operator ruling 2026-11-26: legacy = training / comparison only until fully transferred
+> "these are legacy for training or comparisons only until all fully transferred, and we aren't building more on it, and we are transferring all we can from it onto the graph."
+
+- `align_phones.py`, `dtw_align.py` and `fit_phone_tables.py` were REMOVED earlier this day before the graph replacement had been built or run. They are RESTORED as LEGACY (with headers). The old row-based `word_table` is restored as `word_table_legacy_rows.py`.
+- **Retirement gate for each:** the graph path (native aligner → speech_corpus graph → fit_phone_acoustics / word_table) has run on the same corpora, and its tables / candidates are compared with the legacy outputs (recorded), and pass the voice gates (Y11 group gate, WER ladder).
+- **Unchanged by this ruling:** the speech_study parity-reference label stays; the `register_builtin_into` removal stays (dead host code, no data path; restorable from git if wanted).
