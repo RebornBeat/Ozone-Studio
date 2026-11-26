@@ -1205,6 +1205,16 @@ async fn analyze_sequence(
     compute_statistics: bool,
     find_orfs: bool,
 ) -> Result<DNAAnalysisResult, String> {
+    // SOFT-MASKING (2026-11-26): lowercase bases in genomic FASTA mark repeat / low-complexity regions (RepeatMasker, Ensembl "dna_sm"); the
+    // analysis upper-cases the sequence, which silently ERASED them. The original case is read FIRST: each lowercase run becomes a RepeatRegion
+    // feature qualified `source = soft_masked` (1-based closed coordinates), and metadata carries the masked base count + whether the whole
+    // sequence was lowercase (then it may be a plain lowercase file, not masking — flagged, not assumed).
+    let raw_case: String = match sequence {
+        SequenceData::Raw(s) => s.chars().filter(|c| !c.is_whitespace()).collect(),
+        SequenceData::FASTA(s) => s.lines().filter(|l| !l.starts_with('>')).flat_map(|l| l.chars()).filter(|c| !c.is_whitespace()).collect(),
+        _ => String::new(),
+    };
+    let (soft_features, soft_bp) = soft_masked_features(&raw_case);
     // Extract raw sequence
     let seq = match sequence {
         SequenceData::Raw(s) => s.to_uppercase(),
@@ -1272,12 +1282,35 @@ async fn analyze_sequence(
         gc_content,
         statistics,
         genes: vec![],
-        features: vec![],
+        features: soft_features,
         variants: vec![],
         orfs,
         quality_scores: None,
-        metadata: HashMap::new(),
+        metadata: {
+            let mut m = HashMap::new();
+            m.insert("soft_masked_bp".to_string(), serde_json::json!(soft_bp));
+            m.insert("all_lowercase".to_string(), serde_json::json!(!raw_case.is_empty() && soft_bp == raw_case.chars().filter(|c| c.is_ascii_alphabetic()).count()));
+            m
+        },
     })
+}
+
+/// Lowercase runs of a sequence's ORIGINAL case → RepeatRegion features (1-based, closed), qualified `source = soft_masked`; + masked base count.
+fn soft_masked_features(raw: &str) -> (Vec<SequenceFeature>, usize) {
+    let (mut out, mut start, mut n, mut pos) = (Vec::new(), None::<usize>, 0usize, 0usize);
+    let mut close = |s: usize, e: usize, out: &mut Vec<SequenceFeature>| {
+        let mut q = HashMap::new();
+        q.insert("source".to_string(), "soft_masked".to_string());
+        q.insert("meaning".to_string(), "lowercase in the source FASTA (repeat / low-complexity masking by the producer), not an annotation".to_string());
+        out.push(SequenceFeature { feature_id: format!("softmask_{}_{}", s, e), feature_type: FeatureType::RepeatRegion, start: s, end: e, strand: Strand::Unknown, score: None, qualifiers: q });
+    };
+    for c in raw.chars().filter(|c| c.is_ascii_alphabetic()) {
+        pos += 1;
+        if c.is_ascii_lowercase() { n += 1; if start.is_none() { start = Some(pos); } }
+        else if let Some(s0) = start.take() { close(s0, pos - 1, &mut out); }
+    }
+    if let Some(s0) = start { close(s0, pos, &mut out); }
+    (out, n)
 }
 
 #[allow(unused_variables)]
