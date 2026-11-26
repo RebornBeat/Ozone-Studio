@@ -1734,6 +1734,21 @@ async fn create_graph(
         } }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): SHOT SEQUENCE — shots in time order (analysis.shots by start_frame): `TransitionsTo` from each shot to the next one when they
+    // are frame-adjacent (next.start_frame ≤ this.end_frame + 1: a cut joins them); `ContinuesFrom` next → this when both belong to the SAME scene (the analysis's own scene_id),
+    // i.e. the cut stays within one scene. Shots separated by a frame gap get neither (the gap is not a transition the analysis saw).
+    {
+        let mut sh: Vec<&Shot> = analysis.shots.iter().collect(); sh.sort_by_key(|x| x.start_frame);
+        let nid = |x: &Shot| nodes.iter().find(|n| n.node_type == VideoNodeType::Shot && n.frame_range.as_ref().map_or(false, |f| f.start == x.start_frame && f.end == x.end_frame) && n.label == format!("Shot {}", x.shot_number)).map(|n| n.node_id);
+        let mut pairs: Vec<(u64, u64, bool, f32)> = Vec::new();
+        for w in sh.windows(2) { if w[1].start_frame <= w[0].end_frame + 1 { if let (Some(a), Some(b)) = (nid(w[0]), nid(w[1])) { pairs.push((a, b, w[0].scene_id == w[1].scene_id, w[1].start_time)); } } }
+        for (a, b, same, t) in pairs {
+            let mut p = HashMap::new(); p.insert("cut_time_s".to_string(), Value::from(t));
+            edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: VideoEdgeType::TransitionsTo, weight: 1.0, properties: p });
+            if same { edges.push(VideoGraphEdge { edge_id: edges.len() as u64 + 1, from_node: b, to_node: a, edge_type: VideoEdgeType::ContinuesFrom, weight: 1.0, properties: HashMap::new() }); }
+        }
+    }
+
     let edge_count = edges.len();
     let node_count = nodes.len();
     Ok(VideoGraph {
