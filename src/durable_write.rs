@@ -256,13 +256,26 @@ fn run(path: &Path, body: &Body, dirty: bool) -> std::io::Result<()> {
                 buf.push('\n');
             }
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-            f.write_all(buf.as_bytes())
+            f.write_all(buf.as_bytes())?;
+            // CRASH DURABILITY (2026-11-26): without a data sync, a machine stop after the append can leave the file EXTENDED but the bytes
+            // unwritten — found live: `keyword_hits.jsonl` line 5659 is 3,010 NUL bytes (the training data). sync_data makes the row durable
+            // before the job is counted done (same discipline as #504).
+            f.sync_data()
         }
         Body::Replace(bytes) => {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".to_string());
             let tmp = path.with_file_name(format!("{name}.dw{}", std::process::id()));
-            std::fs::write(&tmp, bytes.as_slice())?;
-            std::fs::rename(&tmp, path)
+            {
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(bytes.as_slice())?;
+                f.sync_all()?; // fsync tmp BEFORE the rename (#504 discipline)
+            }
+            std::fs::rename(&tmp, path)?;
+            #[cfg(unix)]
+            if let Some(dir) = path.parent() {
+                std::fs::File::open(dir)?.sync_all()?; // the rename itself reaches disk
+            }
+            Ok(())
         }
     }
 }
@@ -767,5 +780,62 @@ mod tests {
         replace(&snap, b"new".to_vec());
         assert!(q(&snap) > 0);
         assert_eq!(std::fs::read_to_string(&snap).unwrap(), "new");
+    }
+}
+
+
+/// LINE READER THAT NEVER STOPS EARLY (2026-11-26). `BufRead::lines().map_while(Result::ok)` — used by the hit-log / call-graph / walk-feed
+/// readers — STOPS at the first line that is not valid UTF-8, silently dropping every later row of the file. This reader yields every line:
+/// invalid UTF-8 is decoded lossily (and counted), so the caller's JSON parse rejects it and the caller counts it; an I/O error ends the read
+/// and is counted (never hidden). Streaming: one line in memory at a time.
+pub struct LossyLines<R: std::io::BufRead> {
+    inner: R,
+    buf: Vec<u8>,
+    /// lines that were not valid UTF-8 (yielded lossily)
+    pub invalid_utf8: usize,
+    /// read errors (the read stopped at the first one)
+    pub io_errors: usize,
+}
+
+pub fn lossy_lines<R: std::io::Read>(r: R) -> LossyLines<std::io::BufReader<R>> {
+    LossyLines { inner: std::io::BufReader::new(r), buf: Vec::new(), invalid_utf8: 0, io_errors: 0 }
+}
+
+impl<R: std::io::BufRead> Iterator for LossyLines<R> {
+    type Item = String;
+    fn next(&mut self) -> Option<String> {
+        self.buf.clear();
+        match self.inner.read_until(b'\n', &mut self.buf) {
+            Ok(0) => None,
+            Ok(_) => {
+                while matches!(self.buf.last(), Some(b'\n') | Some(b'\r')) {
+                    self.buf.pop();
+                }
+                match std::str::from_utf8(&self.buf) {
+                    Ok(s) => Some(s.to_string()),
+                    Err(_) => {
+                        self.invalid_utf8 += 1;
+                        Some(String::from_utf8_lossy(&self.buf).into_owned())
+                    }
+                }
+            }
+            Err(_) => {
+                self.io_errors += 1;
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod lossy_lines_tests {
+    #[test]
+    fn invalid_utf8_line_does_not_stop_the_read() {
+        let data: &[u8] = b"{\"a\":1}\n\xff\xfe bad\n{\"a\":2}\n";
+        let mut it = super::lossy_lines(data);
+        let all: Vec<String> = (&mut it).collect();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2], "{\"a\":2}");
+        assert_eq!(it.invalid_utf8, 1);
     }
 }

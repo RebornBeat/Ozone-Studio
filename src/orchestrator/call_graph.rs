@@ -263,9 +263,7 @@ pub fn system_graphs_view() -> Value {
 /// test skips the JSON parse for every other line). No row cap: every row of the trace is returned.
 fn rows_for_trace(path: &std::path::Path, trace_id: &str) -> Vec<Value> {
     let Ok(f) = std::fs::File::open(path) else { return Vec::new() };
-    std::io::BufReader::new(f)
-        .lines()
-        .map_while(Result::ok)
+    crate::durable_write::lossy_lines(f)
         .filter(|l| l.contains(trace_id))
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
         .filter(|v| v.get("trace_id").and_then(|t| t.as_str()) == Some(trace_id))
@@ -302,7 +300,7 @@ fn running_rows(starts: Vec<Value>, finished: &std::collections::HashSet<String>
 pub fn latest_trace_id() -> Option<String> {
     let f = std::fs::File::open(data_dir().join("walk_metrics.jsonl")).ok()?;
     let mut last: Option<String> = None;
-    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+    for line in crate::durable_write::lossy_lines(f) {
         if let Some(t) = serde_json::from_str::<Value>(&line).ok().and_then(|v| v.get("trace_id").and_then(|t| t.as_str()).map(|s| s.to_string())) {
             last = Some(t);
         }
@@ -350,7 +348,7 @@ pub fn runs_view(since_ms: u64) -> Vec<Value> {
     let Ok(f) = std::fs::File::open(data_dir().join("walk_metrics.jsonl")) else { return Vec::new() };
     let mut order: Vec<String> = Vec::new();
     let mut by: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
-    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+    for line in crate::durable_write::lossy_lines(f) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(t) = v.get("trace_id").and_then(|x| x.as_str()) else { continue };
         let ts = v["ts_ms"].as_u64().unwrap_or(0);
@@ -456,7 +454,7 @@ pub fn meta_events_since(after_ms: u64) -> Value {
     let mut events: Vec<Value> = Vec::new();
     let mut finished_spans: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Ok(f) = std::fs::File::open(data_dir().join("capture/call_spans.jsonl")) {
-        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+        for line in crate::durable_write::lossy_lines(f) {
             // cheap prefilter: a labelled row; the full parse and exact label match follow
             if !line.contains("\"call_site\":\"") {
                 continue;
@@ -485,9 +483,7 @@ pub fn meta_events_since(after_ms: u64) -> Value {
     }
     // META calls still in flight (START markers without a finished row of the same span): `kind:"call_running"`, tagged with their loop.
     if let Ok(f) = std::fs::File::open(data_dir().join("capture/call_starts.jsonl")) {
-        let starts: Vec<Value> = std::io::BufReader::new(f)
-            .lines()
-            .map_while(Result::ok)
+        let starts: Vec<Value> = crate::durable_write::lossy_lines(f)
             .filter(|l| l.contains("\"call_site\":\""))
             .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
             .filter(|s| s["call_site"].as_str().map(|cs| sites.iter().any(|(site, _)| site == cs)).unwrap_or(false))

@@ -197,9 +197,7 @@ pub fn task_event(task_id: u64, kind: &str, detail: Value) {
 
 fn read_rows(file: &str) -> Vec<Value> {
     match std::fs::File::open(data_dir().join(file)) {
-        Ok(f) => std::io::BufReader::new(f)
-            .lines()
-            .map_while(Result::ok)
+        Ok(f) => crate::durable_write::lossy_lines(f)
             .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
             .collect(),
         Err(_) => Vec::new(),

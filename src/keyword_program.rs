@@ -849,16 +849,30 @@ fn parse_ev(line: &str) -> Option<Ev> {
 
 /// STREAM every hit event, oldest first, one line at a time (the log is never rotated or truncated and can be arbitrarily large — it is
 /// never read into memory whole).
+/// Report (never hide) lines of a hit log that could not be read: not JSON, not UTF-8, or a read error that ended the file early.
+fn report_unreadable(path: &std::path::Path, corrupt: usize, invalid_utf8: usize, io_errors: usize) {
+    if corrupt + invalid_utf8 + io_errors > 0 {
+        tracing::warn!(file = %path.display(), corrupt, invalid_utf8, io_errors, "hit log has unreadable lines — skipped and COUNTED here (training data is short by these rows)");
+    }
+}
+
 fn for_each_event(mut f: impl FnMut(usize, Ev)) {
     let mut n = 0usize;
     for path in hit_log_files() {
-        let Ok(file) = std::fs::File::open(&path) else { continue };
-        for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => { tracing::warn!(file = %path.display(), error = %e, "hit log unreadable — its rows are NOT in this pass"); continue; }
+        };
+        let (mut corrupt, mut lines) = (0usize, crate::durable_write::lossy_lines(file));
+        for line in &mut lines {
             if let Some(e) = parse_ev(&line) {
                 f(n, e);
                 n += 1;
+            } else if !line.trim().is_empty() && serde_json::from_str::<Value>(&line).is_err() {
+                corrupt += 1; // not JSON at all (e.g. a crash-truncated append: line 5659 of keyword_hits.jsonl is 3,010 NUL bytes)
             }
         }
+        report_unreadable(&path, corrupt, lines.invalid_utf8, lines.io_errors);
     }
 }
 
@@ -902,9 +916,17 @@ pub async fn build_dataset(store: &Arc<dyn StoreAccess>) -> Result<DatasetStats,
     let mut groups: Vec<km::DatasetGroup> = Vec::new();
     let mut n = 0usize;
     for path in hit_log_files() {
-        let Ok(file) = std::fs::File::open(&path) else { continue };
-        for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        let Some(e) = parse_ev(&line) else { continue };
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => { tracing::warn!(file = %path.display(), error = %e, "hit log unreadable — its rows are NOT in this dataset"); continue; }
+        };
+        let mut lines = crate::durable_write::lossy_lines(file);
+        let mut corrupt = 0usize;
+        while let Some(line) = lines.next() {
+        let Some(e) = parse_ev(&line) else {
+            if !line.trim().is_empty() && serde_json::from_str::<Value>(&line).is_err() { corrupt += 1; }
+            continue;
+        };
         n += 1;
         if e.internal {
             continue; // system-generated work: observed use only, never a training pair
@@ -984,6 +1006,7 @@ pub async fn build_dataset(store: &Arc<dyn StoreAccess>) -> Result<DatasetStats,
             _ => {}
         }
         }
+        report_unreadable(&path, corrupt, lines.invalid_utf8, lines.io_errors);
     }
     // TERM-QUALITY groups from the REAL keyword_keeper judgments (more data, every one a unanimous-or-not strength-N verdict): per container, the
     // terms judged — removed (unanimous "not a keyword") = irrelevant, kept = relevant. They teach the encoder / ranker which terms carry
@@ -991,8 +1014,13 @@ pub async fn build_dataset(store: &Arc<dyn StoreAccess>) -> Result<DatasetStats,
     // newest real searches.
     let mut by_container: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
     if let Ok(file) = std::fs::File::open(data_dir().join("judgment_samples.jsonl")) {
-        for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let mut js_lines = crate::durable_write::lossy_lines(file);
+        let mut js_corrupt = 0usize;
+        while let Some(line) = js_lines.next() {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                if !line.trim().is_empty() { js_corrupt += 1; }
+                continue;
+            };
             if v.get("kind").and_then(|k| k.as_str()) != Some("keyword_keeper") {
                 continue;
             }
@@ -1003,6 +1031,7 @@ pub async fn build_dataset(store: &Arc<dyn StoreAccess>) -> Result<DatasetStats,
                 by_container.entry(container).or_default().insert(term, !removed);
             }
         }
+        report_unreadable(&data_dir().join("judgment_samples.jsonl"), js_corrupt, js_lines.invalid_utf8, js_lines.io_errors);
     }
     let term_id = |t: &str| -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
