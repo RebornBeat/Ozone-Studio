@@ -44,7 +44,7 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "kar
 DEFAULT_SUBJECT = "MM05"
 
 try:
-    import scipy.io as sio
+    pass   # scipy removed 2026-11-25 (native .mat reader via tools/shared/native_mat.py)
     import numpy as np
 except Exception as e:  # noqa: BLE001
     print(json.dumps({"success": False, "error": f"import failed: {e}"}))
@@ -69,9 +69,11 @@ def _load(subject: str):
         path = _features_path(subject)
         if not os.path.isfile(path):
             raise FileNotFoundError(f"no extracted KaraOne data for subject {subject!r} at {path}")
-        mat = sio.loadmat(path)
-        af = mat["all_features"][0, 0]
-        prompts = [str(p[0]) if hasattr(p, "__len__") and len(p) else str(p) for p in af["prompts"].flatten()]
+        # NATIVE .mat read (2026-11-25): the EEG pipeline's ReadMat via tools/shared/native_mat.py — scipy removed. Struct 1×1 → dict; cell → list (column-major).
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")); from native_mat import loadmat
+        mat = loadmat(path)
+        af = mat["all_features"]
+        prompts = [p if isinstance(p, str) else str(np.ravel(p)[0]) for p in af["prompts"]]
         _CACHE[subject] = {"af": af, "prompts": prompts}
     return _CACHE[subject]
 
@@ -107,8 +109,8 @@ def cmd_trial(req):
         if not (0 <= idx < len(prompts)):
             return {"success": False, "error": f"index {idx} out of range (0-{len(prompts)-1})"}
 
-    thinking_feats = d["af"]["eeg_features"][0, 0]["thinking_feats"]  # object array, shape (1, n_trials)
-    eeg = thinking_feats[0, idx]  # real (62 channels, 45 features) matrix for this one trial
+    thinking_feats = d["af"]["eeg_features"]["thinking_feats"]  # native: a cell → list over trials (column-major, same order as scipy's (1, n_trials) object array)
+    eeg = np.asarray(thinking_feats[idx])  # real (62 channels, 45 features) matrix for this one trial
     return {
         "success": True,
         "subject": subject,
