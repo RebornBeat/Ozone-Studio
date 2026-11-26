@@ -7,7 +7,9 @@ def aligned_words(r):
     """The aligner's word list for an ALIGNED row (`word_index` counts these): the manifest's `aligned_words`, else the aligner's own rule
     (re.findall(r"[a-z']+", text.lower())). 2026-11-26: extractors used a whitespace split, which disagrees whenever a token carries a
     hyphen / digit / punctuation and attached phones to the WRONG words."""
-    return r.get("aligned_words") or re.findall(r"[a-z']+", (r.get("text") or "").lower())
+    if r.get("aligned_words"): return r["aligned_words"]
+    t = r.get("text") or ""   # older manifests: the aligner's rule for the row's language (tools/voicebox-presentation/align_tokens.py)
+    return re.findall(r"[a-z']+", t.lower()) if (r.get("language") or "en").lower().startswith("en") else re.findall(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", t.casefold())
 
 def extract(path):
     g = G(); ledgers = {}; lex_ref = {}; n_words = n_links = n_gap = 0; rec_names = []
