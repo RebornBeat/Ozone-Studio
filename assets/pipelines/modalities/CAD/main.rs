@@ -30,6 +30,7 @@ mod capture;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
 use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
@@ -420,7 +421,8 @@ pub struct FaceInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub enum SurfaceType { #[default] Plane, Cylinder, Cone, Sphere, Torus, BSplineSurface, Offset, Revolution, Extrusion }
+pub enum SurfaceType { #[default] Plane, Cylinder, Cone, Sphere, Torus, BSplineSurface, Offset, Revolution, Extrusion, /// C1: a surface entity the native reader does not map (its STEP name is kept in the analysis notes)
+    Unrecognised }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SurfaceFinish {
@@ -1867,6 +1869,8 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
         CADModalityAction::AnalyzeDrawing { data, .. } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3/T3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success. An analysis that did not run FAILS.
+            // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
+            if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
             #[allow(unreachable_code, unused_variables)]
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
@@ -2316,4 +2320,40 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+/// C1 (EDITED 2026-11-25, uncompiled/untested): build the CAD analysis from the native STEP reader. Every body/face/edge/vertex of the file (no cap). Fields Tier 1 cannot
+/// measure are NaN (serialised as null = absent) and named in the notes: face area, solid volume/area, non-line edge length. `center_mm` of a face = the mean of its
+/// boundary VERTICES (a boundary statistic, not the surface centroid — stated); the body bounding box = the vertex bounding box (curved faces can bulge beyond it — stated).
+fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
+    let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e}")), ..Default::default() } };
+    let b = step::brep(&text);
+    if b.faces.is_empty() && b.bodies.is_empty() { return CADModalityOutput { success: false, error: Some(format!("no B-rep found in {file_path} ({} entities parsed, {} parse errors; types: {:?})", b.entity_count, b.parse_errors.len(), b.entity_types.keys().take(40).collect::<Vec<_>>())), ..Default::default() }; }
+    let st = |n: &str| match n { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" | "DEGENERATE_TOROIDAL_SURFACE" => SurfaceType::Torus, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, "OFFSET_SURFACE" => SurfaceType::Offset, x if x.starts_with("B_SPLINE_SURFACE") || x.contains("RATIONAL_B_SPLINE_SURFACE") => SurfaceType::BSplineSurface, _ => SurfaceType::Unrecognised };
+    let ct = |n: &str| match n { "LINE" => CurveType::Line, "CIRCLE" => CurveType::Circle, "ELLIPSE" => CurveType::Ellipse, "PARABOLA" => CurveType::Parabola, "HYPERBOLA" => CurveType::Hyperbola, x if x.starts_with("B_SPLINE_CURVE") || x.contains("RATIONAL_B_SPLINE_CURVE") => CurveType::BSpline, _ => CurveType::Other };
+    let face_body: HashMap<u64, u64> = b.faces.iter().map(|f| (f.id, f.body)).collect();
+    let mut vedges: HashMap<u64, Vec<u64>> = HashMap::new(); for e in &b.edges { for v in [e.v1, e.v2] { vedges.entry(v).or_default().push(e.id); } }
+    let faces: Vec<FaceInfo> = b.faces.iter().map(|f| {
+        let pts: Vec<[f64; 3]> = f.edges.iter().filter_map(|eid| b.edges.iter().find(|e| e.id == *eid)).flat_map(|e| [e.v1, e.v2]).filter_map(|v| b.vertices.get(&v).copied()).collect();
+        let c = if pts.is_empty() { [f64::NAN; 3] } else { let n = pts.len() as f64; [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n, pts.iter().map(|p| p[2]).sum::<f64>() / n] };
+        FaceInfo { face_id: f.id, body_id: f.body, surface_type: st(&f.surface), area_mm2: f64::NAN, normal: f.normal, center_mm: c, adjacent_face_ids: f.adjacent.clone(), bounding_edge_ids: f.edges.clone(), ..Default::default() }
+    }).collect();
+    let edges: Vec<CADEdgeInfo> = b.edges.iter().map(|e| CADEdgeInfo { edge_id: e.id, body_id: e.faces.first().and_then(|f| face_body.get(f)).copied().unwrap_or(0), curve_type: ct(&e.curve), length_mm: e.length.unwrap_or(f64::NAN), start_vertex_id: e.v1, end_vertex_id: e.v2, adjacent_face_ids: e.faces.clone(), ..Default::default() }).collect();
+    let vertices: Vec<VertexInfo> = b.vertices.iter().map(|(id, p)| VertexInfo { vertex_id: *id, position_mm: *p, adjacent_edge_ids: vedges.get(id).cloned().unwrap_or_default() }).collect();
+    let bodies: Vec<SolidBodyInfo> = b.bodies.iter().map(|bd| {
+        let fe: std::collections::BTreeSet<u64> = b.faces.iter().filter(|f| f.body == bd.id).flat_map(|f| f.edges.clone()).collect();
+        let vs: std::collections::BTreeSet<u64> = b.edges.iter().filter(|e| fe.contains(&e.id)).flat_map(|e| [e.v1, e.v2]).collect();
+        let pts: Vec<[f64; 3]> = vs.iter().filter_map(|v| b.vertices.get(v).copied()).collect();
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in &pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
+        let bb = if pts.is_empty() { CADBoundingBox::default() } else { let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]; CADBoundingBox { min_mm: lo, max_mm: hi, center_mm: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } };
+        SolidBodyInfo { body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: f64::NAN, is_closed: bd.closed, bounding_box: bb }
+    }).collect();
+    let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
+    let mut notes = b.notes.clone();
+    notes.push(format!("engine: native STEP Part-21 reader; {} entities; length unit {} (×{} → mm)", b.entity_count, b.unit, b.unit_to_mm));
+    notes.push("face center_mm = mean of boundary vertices (not the surface centroid); body bounding box = vertex bounding box (curved faces may bulge beyond it)".into());
+    if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
+    if !b.parse_errors.is_empty() { notes.push(format!("{} instances could not be parsed (kept out of the topology, listed): {}", b.parse_errors.len(), b.parse_errors.join(" | "))); }
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
+    CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
