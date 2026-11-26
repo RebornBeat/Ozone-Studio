@@ -155,6 +155,36 @@ pub fn brep(text: &str) -> Brep {
         for (outer, ids, _) in &f.loops { match newell(ids) { Some(x) => a += if *outer { x } else { -x }, None => ok = false } }
         if ok { f.area_mm2 = Some(a.abs()); }
     }
-    b.notes.push("Tier 1 (read + topology): face areas, surface centroids, solid volume and non-line edge lengths are NOT measured here (Tier 2 tessellation) — left absent".into());
+    // C5 (EDITED 2026-11-25, uncompiled/untested): EXACT ANALYTIC areas for two common curved/circular cases (no tessellation needed):
+    //  (a) PLANE face whose every loop is ONE full CIRCLE (start vertex = end vertex): π r² outer − π r² per hole (discs, washers);
+    //  (b) CYLINDRICAL_SURFACE face bounded by exactly TWO full CIRCLE edges (+ optional LINE seam edges): 2 π r · h, h = |(c₂ − c₁) · axis| (a full cylinder band).
+    // Partial arcs, cones, spheres, tori and B-splines stay absent (C5 tessellation). Full-circle edge lengths 2πr are recorded on the edge.
+    let num = |v: Option<&Val>| -> Option<f64> { if let Some(Val::Num(x)) = v { Some(*x) } else { None } };
+    let circle = |eid: u64| -> Option<([f64; 3], [f64; 3], f64, bool)> {
+        let ec = get(eid)?; let c = get(ec.args.get(3).and_then(r)?)?; if c.name != "CIRCLE" { return None; }
+        let ax = get(c.args.get(1).and_then(r)?)?; let centre = point(ax.args.get(1).and_then(r)?)?; let axis = ax.args.get(2).and_then(r).and_then(dir).unwrap_or([0.0, 0.0, 1.0]);
+        let rad = num(c.args.get(2))? * k; let full = ec.args.get(1).and_then(r).is_some() && ec.args.get(1).and_then(r) == ec.args.get(2).and_then(r);
+        Some((centre, axis, rad, full))
+    };
+    for ed in b.edges.iter_mut() { if ed.length.is_none() { if let Some((_, _, rad, true)) = circle(ed.id) { ed.length = Some(2.0 * std::f64::consts::PI * rad); } } }
+    let mut c5 = 0usize;
+    for f in b.faces.iter_mut() {
+        if f.area_mm2.is_some() { continue; }
+        if f.surface == "PLANE" && !f.loops.is_empty() && f.loops.iter().all(|l| l.1.len() == 1) {
+            // one-edge loops: the loop's single edge must be a full circle — recover it from the face's edge list by matching the loop vertex
+            let mut a = 0.0; let mut ok = true;
+            for (outer, vs, _) in &f.loops { let e = f.edges.iter().find_map(|&eid| circle(eid).filter(|c| c.3).filter(|_| get(eid).and_then(|ec| ec.args.get(1).and_then(r)) == Some(vs[0]))); match e { Some((_, _, rad, _)) => a += (if *outer { 1.0 } else { -1.0 }) * std::f64::consts::PI * rad * rad, None => ok = false } }
+            if ok { f.area_mm2 = Some(a.abs()); c5 += 1; }
+        } else if f.surface == "CYLINDRICAL_SURFACE" {
+            let circ: Vec<_> = f.edges.iter().filter_map(|&eid| circle(eid)).collect();
+            let others_are_lines = f.edges.iter().all(|&eid| circle(eid).is_some() || get(eid).and_then(|ec| get(ec.args.get(3).and_then(r)?)).map_or(false, |c| c.name == "LINE"));
+            if circ.len() == 2 && circ.iter().all(|c| c.3) && others_are_lines && (circ[0].2 - circ[1].2).abs() <= 1e-6 * circ[0].2.max(1.0) {
+                let (c1, c2, ax) = (circ[0].0, circ[1].0, circ[0].1); let h = ((c2[0] - c1[0]) * ax[0] + (c2[1] - c1[1]) * ax[1] + (c2[2] - c1[2]) * ax[2]).abs();
+                if h > 0.0 { f.area_mm2 = Some(2.0 * std::f64::consts::PI * circ[0].2 * h); c5 += 1; }
+            }
+        }
+    }
+    b.notes.push(format!("C5 analytic: {c5} faces got exact areas (full-circle discs/washers, full cylinder bands); other curved faces, centroids and volumes absent (tessellation not built)"));
+    b.notes.push("Tier 1 (read + topology): face areas beyond the C4/C5 exact cases, surface centroids, solid volume and arc/spline edge lengths are NOT measured here — left absent".into());
     b
 }
