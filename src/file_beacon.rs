@@ -83,10 +83,26 @@ pub fn spawn(store: Arc<dyn StoreAccess>) {
 
 async fn poll_once(store: &dyn StoreAccess, cache: &mut HashMap<u64, FileState>) {
     for (container_id, path) in discover_file_references(store).await {
-        let Ok(meta) = std::fs::metadata(&path) else {
-            // File genuinely gone or unreadable — not this beacon's job to
-            // report that, only real changes to files that still exist.
-            continue;
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                // MISSING FILE (2026-11-26; was a silent `continue` — "not this beacon's job"): a linked file that is GONE must not keep
+                // looking current in the code / file graph (the live surgery follows the codebase through this graph). On the transition
+                // present -> missing (or the first sighting after boot already missing) the beacon records a durable row in
+                // `file_missing.jsonl` and ripples the container so subscribers re-read it. Nothing is deleted (the file's last versions stay
+                // in history); a file that comes back is an ordinary change on the next poll.
+                let gone = FileState { modified: u64::MAX, size: u64::MAX };
+                if cache.insert(container_id, gone) != Some(gone) {
+                    let data = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                    crate::durable_write::append_json(std::path::Path::new(&data).join("file_missing.jsonl"), &serde_json::json!({
+                        "ts": chrono::Utc::now().to_rfc3339(), "container_id": container_id, "path": path, "error": e.to_string(),
+                        "kind": if e.kind() == std::io::ErrorKind::NotFound { "missing" } else { "unreadable" }
+                    }));
+                    tracing::warn!(container_id, path = %path, error = %e, "file beacon: linked file is missing / unreadable — recorded and rippled");
+                    if let Err(er) = ripple_change(store, container_id).await { tracing::warn!(container_id, error = %er, "file beacon: ripple for a missing file failed"); }
+                }
+                continue;
+            }
         };
         let modified = meta
             .modified()

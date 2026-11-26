@@ -277,7 +277,7 @@ pub struct Frame {
 
 
 // ── LEARNED ARTICULATION TABLES (S5 of the intelligibility plan; written 2026-11-24) ─────────────────────────────────────────────────────────────────────────────────────────────────────
-// `OZONE_AVB_TABLES=<file>` points at a `phone_tables_<profile>.json` written by tools/voicebox-presentation/fit_phone_tables.py (per-phone medians measured on aligned REAL speech: duration and, for
+// `OZONE_AVB_TABLES=<file>` points at a `phone_tables_<profile>.json` written by tools/voicebox-presentation/fit_phone_acoustics.py (graph + native Measure; it replaced fit_phone_tables.py, removed 2026-11-26) (per-phone medians measured on aligned REAL speech: duration and, for
 // vowels, F1–F3). A phone present in the table gets its measured duration (and, for a plain vowel, its measured formants); a phone ABSENT from the table keeps the hand table above — nothing is
 // invented. Diphthongs keep their two glide targets (the alignment measures one mid-vowel point). Stops keep their closure+burst structure (VOT/burst measurements are not in the tables yet).
 #[derive(Clone, Debug, PartialEq)]

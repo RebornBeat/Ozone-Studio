@@ -161,12 +161,15 @@ async function handle(tool, input) {
     case "ears_listen":
       return listen(input.seconds, "push");
     case "speech_study": {
-      // the Voice Box evaluation ruler (docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md S5): F0, formants (LPC), spectral tilt, pauses, syllable rate; the SAME measurement for our engine, the Piper reference and real recordings
+      // PARITY REFERENCE (2026-11-26; was "the Voice Box evaluation ruler", docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md S5): F0, formants (LPC), spectral tilt, pauses, syllable rate; the SAME measurement for our engine, the Piper reference and real recordings
       const file = checkAudioPath(input.path);
       const r = await run(PY, [SPEECH_SCRIPT, file], { timeout: 180000 });
       const line = String(r.stdout ?? "").split("\n").reverse().find((l) => l.trim().startsWith("{"));
       if (!line) return { success: false, error: `speech_study produced no result: ${String(r.error ?? "").slice(0, 200)}` };
       const o = JSON.parse(line);
+      // 2026-11-26: labelled on every result and every recorded study — this Python study is the PARITY REFERENCE for the native engine; its
+      // formants are NOT validated (Y17 grid: F1 up to 184 % off). Measurement of record = the audio engine's Measure / Describe.
+      o.measurement_status = "PARITY REFERENCE ONLY — not the measurement of record (native audio Measure/Describe is); formants NOT validated";
       let rec = null;
       if (input.record !== false) {
         const f = o.f0 ?? {}, fm = o.formants_hz ?? {};

@@ -201,38 +201,8 @@ impl PipelineRegistry {
         Ok(())
     }
 
-    /// DEPRECATED: Use PIPELINE_INFO from registry instead
-    /// Kept for backward compatibility
-    #[deprecated(note = "Use registry::PIPELINE_INFO instead")]
-    fn register_builtin_into(
-        builtin: BuiltinPipeline,
-        blueprints: &mut HashMap<PipelineID, PipelineBlueprint>,
-    ) -> OzoneResult<()> {
-        let blueprint = PipelineBlueprint {
-            pipeline_id: builtin.id(),
-            name: builtin.name().into(),
-            version: crate::types::SemVer::default(),
-            author: Vec::new(), // System
-            description: format!("Built-in {} pipeline", builtin.name()),
-            specification: crate::types::pipeline::BlueprintSpec {
-                input_schema: Schema::default(),
-                output_schema: Schema::default(),
-                dependencies: Vec::new(),
-                sub_pipelines: Vec::new(),
-                execution_flow: crate::types::pipeline::ExecutionFlow::Sequential(Vec::new()),
-            },
-            implementations: Vec::new(),
-            content_hash: [0u8; 32],
-            peers: Vec::new(),
-            consensus_status: crate::types::pipeline::ConsensusStatus::Accepted,
-            verified_by: 0,
-        };
-
-        // Direct insert during initialization (before wrapping in Arc<RwLock>)
-        blueprints.insert(builtin.id(), blueprint);
-
-        Ok(())
-    }
+    // (register_builtin_into REMOVED 2026-11-26: deprecated, no caller; the builtin blueprints are built from registry::PIPELINE_INFO just above.
+    //  Body in git: `git show bd61ba7:src/pipeline/mod.rs`. Register: docs/SUPERSEDED_CODE_REGISTER_2026-11-26.md.)
 
     /// Execute a pipeline
     pub async fn execute(

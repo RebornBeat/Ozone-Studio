@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Speech study — measures a speech recording the way voice-science references describe the voice (read-only; numpy only). This is the EVALUATION tool of Voice Box stage S5
+"""PARITY REFERENCE ONLY (2026-11-26): speech MEASUREMENT is the native audio engine (`Measure` / `Describe`, shared/acoustics.rs). This
+Python study is kept to check the native engine against (test_engine_parity.py). Its 16 kHz order-12 formant estimator is NOT validated
+(the Y17 grid showed F1 errors up to 184 %): do not fit, baseline or cite from its formants. Its own callers that remain: corpus_baseline.py
+(helpers), test_engine_parity.py.
+
+Speech study — measures a speech recording the way voice-science references describe the voice (read-only; numpy only). This is the EVALUATION tool of Voice Box stage S5
 (docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md): it measures our engine, the Piper reference and real recordings with the SAME ruler.
 Concepts (sources: docs/VOICE_BOX_ANATOMY_AND_UNIQUENESS_2026-11-19.md §1–§2 — Oxford phonetics source–filter page, UNSW Wolfe, CCRMA formant synthesis): F0 = glottal pulse rate (typical 125 Hz male / 220 Hz female /
 300 Hz child); FORMANTS = vocal-tract resonances (a uniform ~17.5 cm tube resonates near 500/1500/2500 Hz; a longer tract lowers them all); phonation type shows in the source: breathy = noisier, creaky = irregular
