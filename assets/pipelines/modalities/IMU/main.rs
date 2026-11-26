@@ -1616,6 +1616,27 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
         });
         edges.push(IMUGraphEdge { edge_id, from_node: root_id, to_node: mnid, edge_type: IMUEdgeType::ClassifiedAsMotion, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; motion_nid = Some(mnid); node_id += 1;
+        // K17 (EDITED 2026-11-25, uncompiled/untested): per classified WINDOW, MEASURED motion axes (sensor frame) — no thresholds, no judgement:
+        //  RotatesAbout → a RotationEventNode carrying the window's MEAN angular-velocity vector (axis = its unit vector, rate = its norm); absent when the mean is exactly zero;
+        //  AcceleratesAlong → an AccelerationEventNode for the axis of LARGEST accelerometer standard deviation (the dynamic axis; the mean is not used because it carries gravity);
+        //  SensorMeasures sensor → the motion node (the sensor's samples are what was classified).
+        edges.push(IMUGraphEdge { edge_id, from_node: sensor_nid, to_node: mnid, edge_type: IMUEdgeType::SensorMeasures, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        for w in &mc.windows {
+            let g = w.features.gyro_mean; let rate = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+            if rate > 0.0 {
+                let rid = node_id; node_id += 1;
+                nodes.push(IMUGraphNode { node_id: rid, node_type: IMUNodeType::RotationEventNode, content: format!("window {} rotation axis [{:.3}, {:.3}, {:.3}] at {:.4} (gyro units)", w.window_id, g[0] / rate, g[1] / rate, g[2] / rate, rate),
+                    timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), gyro: Some(g), magnitude: Some(rate), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
+                edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: rid, edge_type: IMUEdgeType::RotatesAbout, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            }
+            let sd = w.features.accel_std; let ax = (0..3).max_by(|&i, &j| sd[i].partial_cmp(&sd[j]).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(0);
+            if sd[ax] > 0.0 {
+                let aid = node_id; node_id += 1; let mut v = [0f32; 3]; v[ax] = 1.0;
+                nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?})", w.window_id, ["x", "y", "z"][ax], sd[ax], sd),
+                    timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), accel: Some(v), magnitude: Some(sd[ax]), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
+                edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: aid, edge_type: IMUEdgeType::AcceleratesAlong, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            }
+        }
     }
 
     // ── IMU EVENTS ──

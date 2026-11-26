@@ -1942,6 +1942,21 @@ async fn create_graph(
         }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): ISOMERS — Molecule nodes with the SAME molecular formula (the parser's own formula) whose molecular graphs are
+    // NOT the same constitution (same_molecule = Some(false)) get `IsomerOf` {kind: constitutional}; the same constitution with different tetrahedral stereo
+    // (same_molecule_stereo = Some(false)) gets `IsomerOf` {kind: stereoisomer}. Undecided pairs (search budget) are listed on the nodes (`isomer_undecided`), never an edge.
+    {
+        let mols: Vec<(u64, String, molparse::ParsedMol)> = nodes.iter().filter(|n| n.node_type == ChemistryNodeType::Molecule).filter_map(|n| { let f = n.properties.get("formula")?.as_str()?.to_string(); let m = molparse::parse_smiles(n.smiles.as_ref()?).ok()?; Some((n.node_id, f, m)) }).collect();
+        let mut by_f: HashMap<&str, Vec<usize>> = HashMap::new(); for (i, m) in mols.iter().enumerate() { by_f.entry(m.1.as_str()).or_default().push(i); }
+        let mut undecided: HashMap<u64, Vec<u64>> = HashMap::new();
+        for idx in by_f.values() { for x in 0..idx.len() { for y in (x + 1)..idx.len() {
+            let (a, b) = (&mols[idx[x]], &mols[idx[y]]);
+            let kind = match molparse::same_molecule(&a.2, &b.2) { Some(false) => Some("constitutional"), Some(true) => match molparse::same_molecule_stereo(&a.2, &b.2) { Some(false) => Some("stereoisomer"), Some(true) => None, None => { undecided.entry(a.0).or_default().push(b.0); None } }, None => { undecided.entry(a.0).or_default().push(b.0); None } };
+            if let Some(k) = kind { let id = edges.len() as u64 + 1; edges.push(ChemistryGraphEdge { edge_id: id, from_node: a.0, to_node: b.0, edge_type: ChemistryEdgeType::IsomerOf, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("kind".to_string(), Value::from(k)); p.insert("formula".to_string(), Value::from(a.1.clone())); p } }); }
+        } } }
+        for n in nodes.iter_mut() { if let Some(v) = undecided.get(&n.node_id) { n.properties.insert("isomer_undecided".to_string(), serde_json::json!(v)); } }
+    }
+
     let nodes_len = nodes.len();
     let edge_count = edges.len();
     Ok(ChemistryGraph {
