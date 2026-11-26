@@ -5,6 +5,12 @@ Word Contains Phone, OccursDuring when the phone falls in the word's span) so th
 a property and a `Follows` gap edge. No scores; counts/measured values only. Modality `speech_corpus` (ext .jsonl)."""
 import json, os, re
 from graph_extract import G
+def aligned_words(r):
+    """The aligner's word list for an ALIGNED row (`word_index` counts these): the manifest's `aligned_words`, else the aligner's own rule
+    (re.findall(r"[a-z']+", text.lower())). 2026-11-26: extractors used a whitespace split, which disagrees whenever a token carries a
+    hyphen / digit / punctuation and attached phones to the WRONG words."""
+    return r.get("aligned_words") or re.findall(r"[a-z']+", (r.get("text") or "").lower())
+
 def extract(path):
     g = G(); rows = [json.loads(l) for l in open(path) if l.strip()]
     corp, spk, n_words, n_phones = {}, {}, 0, 0; corp_names = []
@@ -15,7 +21,8 @@ def extract(path):
         if k not in spk: spk[k] = g.node("Speaker", k[1], f"speaker {k[1]} in {c}", sex=r.get("sex"), language=r.get("language"), corpus=c, corpus_speaker_id=f"{c}:{k[1]}");   # I10 2026-11-26: corpus-scoped speaker id (the speaker identity hub groups the same speaker across shards/graphs) g.edge(corp[c], spk[k], "Contains")
         rec = g.node("Recording", r.get("id") or os.path.basename(r["audio_path"]), (r.get("text") or ""), audio_path=r["audio_path"], language=r.get("language"), license=r.get("license"), transcript=r.get("text"), split=r.get("split"))
         g.edge(spk[k], rec, "Contains")
-        words = re.findall(r"[^\s]+", r.get("text") or ""); prev = None; wn = []
+        # aligned rows: the aligner's tokens (word_index counts them); unaligned rows keep the whitespace tokens (no index to agree with)
+        words = aligned_words(r) if r.get("alignment") else re.findall(r"[^\s]+", r.get("text") or ""); prev = None; wn = []
         for i, w in enumerate(words):
             n = g.node("Word", w.lower(), w, index=i); g.edge(rec, n, "Contains"); n_words += 1
             if prev: g.edge(prev, n, "Precedes")

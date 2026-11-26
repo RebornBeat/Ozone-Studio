@@ -43,5 +43,8 @@ with open(out, "w") as fo:
                 if 0 < i < len(sp) - 1: wi += 1
                 al.append({"label": "SIL", "start_ms": s["start_ms"], "end_ms": s["end_ms"]})
             else: al.append({"label": s["phone"], "start_ms": s["start_ms"], "end_ms": s["end_ms"], "word_index": wi, **({"stress": st[i]} if st is not None and st[i] is not None else {})})
-        fo.write(json.dumps(dict(r, alignment=al, aligner="own flat-start EM, tied sub-states, SIL slot between words")) + "\n"); n += 1
+        # the aligner's OWN word list (mas_align_run: re.findall(r"[a-z']+", text.lower())): `word_index` counts THESE tokens, so every extractor
+        # must use them — a whitespace split disagrees whenever a token carries a hyphen / digit / punctuation (2026-11-26, index-semantics bug)
+        aligned_words = re.findall(r"[a-z']+", r.get("text", "").lower())
+        fo.write(json.dumps(dict(r, alignment=al, aligned_words=aligned_words, word_tokenizer="[a-z']+ on lowercased text (ASCII; non-English letters are NOT covered — multilingual gap)", aligner="own flat-start EM, tied sub-states, SIL slot between words")) + "\n"); n += 1
 print(n, "aligned rows written ->", out, f"| without stress: {no_stress} (slot-count mismatch: {mismatch}; pass --lexicon <phones_cache.json> for runs made before 2026-11-26)")

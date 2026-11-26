@@ -9,15 +9,29 @@ CODON = {a + b + c: AA[16 * i + 4 * j + k] for i, a in enumerate(BASES) for j, b
 MIN_CODONS = 30
 COMP = str.maketrans("ACGTacgt", "TGCAtgca")
 
+def soft_masked(raw):
+    """SOFT-MASKING (2026-11-26): in genomic FASTA, lowercase bases mark repeat / low-complexity regions (RepeatMasker, Ensembl
+    "dna_sm"). The analysis upper-cases the sequence, which silently ERASED that information; the lowercase runs are now recorded first
+    as 1-based closed intervals + the masked base count (an all-lowercase file is flagged: it may be a plain lowercase file, not masking)."""
+    iv, start = [], None
+    for i, c in enumerate(raw):
+        if c.islower():
+            if start is None: start = i
+        elif start is not None: iv.append([start + 1, i]); start = None
+    if start is not None: iv.append([start + 1, len(raw)])
+    n = sum(b - a + 1 for a, b in iv)
+    return {"soft_masked_bp": n, "soft_masked_intervals": iv, "all_lowercase": bool(raw) and n == len(raw)}
+
 def records(path):
+    """yields (name, UPPERCASE sequence, soft-mask record of the original case)"""
     name, seq = None, []
     for line in open(path, encoding="utf8", errors="ignore"):
         line = line.strip()
         if line.startswith(">"):
-            if name is not None: yield name, "".join(seq).upper()
+            if name is not None: raw = "".join(seq); yield name, raw.upper(), soft_masked(raw)
             name, seq = line[1:], []
         elif line: seq.append(re.sub(r"[^A-Za-z]", "", line))
-    if name is not None: yield name, "".join(seq).upper()
+    if name is not None: raw = "".join(seq); yield name, raw.upper(), soft_masked(raw)
 
 def orfs(seq):
     out = []
@@ -40,10 +54,10 @@ def orfs(seq):
 
 def extract(path):
     g = G(); total_orfs = 0; nrec = 0; seq_nodes = []
-    for name, seq in records(path):
+    for name, seq, mask in records(path):
         nrec += 1
         gc = (seq.count("G") + seq.count("C")) / max(1, len(seq))
-        sn = g.node("Sequence", name.split()[0], name, length=len(seq), gc_fraction=round(gc, 4)); seq_nodes.append(sn)
+        sn = g.node("Sequence", name.split()[0], name, length=len(seq), gc_fraction=round(gc, 4), **mask); seq_nodes.append(sn)
         prev = None
         for i in range(0, len(seq), 500):
             w = seq[i:i + 500]; wn = g.node("Window", f"{i + 1}-{i + len(w)}", f"GC {((w.count('G') + w.count('C')) / max(1, len(w))):.3f}", start=i + 1, end=i + len(w), gc_fraction=round((w.count("G") + w.count("C")) / max(1, len(w)), 4))
