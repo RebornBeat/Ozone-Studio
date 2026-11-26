@@ -1588,7 +1588,7 @@ impl PipelineExecutor {
             }).collect();
 
             // ── SPECTRAL SIGNATURE NODES ──
-            let sig_node_ids: Vec<(u64, u64)> = analysis.spectral_signatures.iter().take(200).map(|sig| {
+            let sig_node_ids: Vec<(u64, u64)> = analysis.spectral_signatures.iter().map(   /* 2026-11-26: every signature (the 200 cap removed) */|sig| {
                 let sid = node_id;
                 let mean_r = if sig.reflectance_values.is_empty() { 0.0 }
                     else { sig.reflectance_values.iter().sum::<f32>() / sig.reflectance_values.len() as f32 };

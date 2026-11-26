@@ -2,7 +2,7 @@
 """GENERIC RELATIONSHIP-JUDGEMENT CALL SITE (written 2026-11-26, EDITED, not run): capture §3 kind 1, the relationship types no rule can derive (SimilarTo, AlternativeTo,
 Represents, Describes, Implies, Contradicts, Supports, Elaborates, Summarizes, CorrelatesWith …).
 
-Input: candidate rows (JSONL) written by NOMINATORS, one per type and evidence source (first: nominate_chem_similar.py):
+Input: candidate rows (JSONL) written by NOMINATORS, one per type and evidence source (nominate_similar.py: chemistry, dna, code, features):
   {"type", "modality", "a": {graph, graph_file, node_id, record}, "b": {...}, "nominated_by": {...}}
 Steps:
   - Each row goes to the host's strength-N yes/no vote (`judge_yes_no`, site `relationship_judgement`, through graph-mcp; no token in this script).

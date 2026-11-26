@@ -7887,3 +7887,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-11-26 relationship judgement:**
   - The generic call site: `judge_relationships.py` plus the `relationship_judgement` site. YES answers become typed edges in a review graph.
   - Chemistry SimilarTo is nominated via the new `SimilarityNeighbours` action and `nominate_chem_similar.py`.
+- **2026-11-26 SimilarTo expansion:** shared `similarity.rs`; dna (k-mers) and code (shingles) `SimilarityNeighbours`; `nominate_similar.py` for chemistry, dna, code and features.
+- **2026-11-26 stale-cap sweep:** about 25 fixed data limits removed across the extractors, studies, pipelines and the eval script (list in capture §11).

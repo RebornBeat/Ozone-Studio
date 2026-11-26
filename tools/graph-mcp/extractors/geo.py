@@ -25,7 +25,7 @@ def coords(geom):
 def extract(path):
     if path.lower().endswith(".gpx"): return gpx(path)
     d = json.load(open(path)); feats = d["features"] if d.get("type") == "FeatureCollection" else [d] if d.get("type") == "Feature" else [{"type": "Feature", "geometry": d, "properties": {}}]
-    if len(feats) > 3000: feats = feats[:3000]
+    # 2026-11-26: every feature (the 3000-feature cap removed)
     g = G(); root = g.node("GeoSet", os.path.basename(path), f"{len(feats)} features")
     info = []
     for i, f in enumerate(feats):
@@ -57,7 +57,7 @@ def extract(path):
             if a == b or not rb or not pa: continue
             if (bb[a][0] > bb[b][2] or bb[a][2] < bb[b][0] or bb[a][1] > bb[b][3] or bb[a][3] < bb[b][1]): continue
             if ka == "polygon": continue            # polygon-polygon contact is Borders (above); containment of a polygon inside a polygon is not computed
-            inside = [any(pip(p, r) for r in rb) for p in pa[:200]]
+            inside = [any(pip(p, r) for r in rb) for p in pa]   # 2026-11-26: every vertex tested (the 200-point sample could call a line Within when its unsampled tail leaves)
             if all(inside): g.edge(na, nb, "Within")
             elif any(inside) and ka == "line": g.edge(na, nb, "Intersects")
     for a, (na, _, _, _, ca) in enumerate(info):

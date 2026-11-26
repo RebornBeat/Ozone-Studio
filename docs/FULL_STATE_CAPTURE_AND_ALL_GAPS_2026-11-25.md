@@ -333,3 +333,38 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
   - YES answers only become TYPED edges, in an `evidence_review` graph (the extractor writes SourceRef(A) —type→ SourceRef(B)). The originals are kept, and the source containers are linked to the review graph.
   - First nominator: `nominate_chem_similar.py`, using the new chemistry action `SimilarityNeighbours {items, k}` (k nearest per molecule by native-fingerprint Tanimoto, ties kept, all pairs). That gives chemistry SimilarTo a real path: nominate, judge, edge.
   - Remaining EDIT: nominators for the other kind-1 types; each needs its own evidence source (text Describes / Summarizes need text spans; radar Implies / Supports need claims), so they are written type by type.
+- **SimilarTo expansion (2026-11-26, EDITED):**
+  - A shared `assets/pipelines/shared/similarity.rs` does set-Jaccard neighbours over all pairs, k nearest with ties kept, candidates only. Chemistry was refactored onto it.
+  - New native `SimilarityNeighbours` actions:
+    - **dna:** Jaccard of canonical (strand-independent) k-mers; windows with letters other than ACGT are skipped and counted.
+    - **code:** Jaccard of token 3-shingles, with comments dropped and strings counted as STR, so it works for any language.
+  - `nominate_similar.py <chemistry|dna|code|features>` replaces `nominate_chem_similar.py`:
+    - dna reads sequences from the graph's subject FASTA, since nodes do not store them;
+    - code reads each function's lines from the subject tree;
+    - `features` ranks any modality's nodes by z-scored, already-measured numeric properties. It measures nothing new, and nodes missing a feature are listed, not imputed.
+  - SimilarTo now has a nominate → judge → edge path for chemistry, dna and code, and for image/video/3D through `features`.
+  - Still open: math (expression-tree similarity).
+- **Stale fixed values removed (2026-11-26 sweep, beyond the Cinema 0.7):**
+  - **Graph extractors:**
+    - dna: the 50-record cap, the 2 Mbp refusal, and the 20 kb circular-scan limit (the whole record is now used);
+    - protein: the 200-record cap and the 2000-residue sequence cut;
+    - audio: onsets capped at 2000;
+    - geo: the 3000-feature cap, and a 200-vertex sample in the Within test (it could call a line Within when its unsampled tail left);
+    - expr_graph: correlation over the top 2000 genes (now every gene);
+    - sigseries: 400 correlations;
+    - text: 2000 sections, 5000 paragraphs, 500 co-occurrences, and truncated sentence/definition content;
+    - grid: 64 zones;
+    - mathdoc: statement content cut to 300;
+    - speech_corpus: transcripts cut to 200;
+    - lines: a stale summary count.
+  - **Studies:** craft expr `top_genes` was a fixed top 10; it is now every gene with |t| > 3, whose permutation FDR is reported.
+  - **Pipelines (graph nodes and measures):**
+    - haptic: pressure maps ("first 20 only");
+    - EM: 50 spectrum snapshots;
+    - hyperspectral: 200 signatures;
+    - BCI: spike waveform mean/std over the first 100 spikes (now every spike);
+    - CAD: 50 joint edges in ExportForKinematics;
+    - geospatial: the 20 nearest within a radius (now every node within it);
+    - uidocument: 20 CSS declarations per rule.
+  - **Eval:** intelligibility_wer's 10-speaker / first-utterance LibriSpeech sample is now every utterance.
+  - **Kept, by doctrine:** Describe / prompt summary lists (`take(20)` in text sent to a model or a person), identifier sanitizers, the chunk-carry tail and the consciousness recent-windows (design parameters, listed for the consciousness audit).

@@ -2229,7 +2229,7 @@ Return ONLY valid JSON:
                         .filter(|(_, d)| *d <= radius_m)
                         .collect();
                     with_dist.sort_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                    let nearest: Vec<_> = with_dist.iter().take(20).map(|(n, d)| serde_json::json!({"node": n, "distance_m": d})).collect();
+                    let nearest: Vec<_> = with_dist.iter().map(|(n, d)|   /* 2026-11-26: every node within the radius (the 20 cap removed) */ serde_json::json!({"node": n, "distance_m": d})).collect();
                     serde_json::json!({ "nearest": nearest })
                 }
                 GeoGraphQuery::RegionsByType { region_type } => {

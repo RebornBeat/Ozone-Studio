@@ -17,7 +17,7 @@ def extract(path):
         if prev is not None: flux.append(float(np.sum(np.maximum(mg - prev, 0))))
         prev = mg
     f = np.array(flux); thr = f.mean() + 1.5 * f.std() if len(f) else 0
-    on = [i for i in range(1, len(f) - 1) if f[i] > thr and f[i] >= f[i - 1] and f[i] >= f[i + 1]][:2000]
+    on = [i for i in range(1, len(f) - 1) if f[i] > thr and f[i] >= f[i - 1] and f[i] >= f[i + 1]]   # 2026-11-26: every onset (the [:2000] cap removed)
     g = G(); tr = g.node("Track", os.path.basename(path), f"{dur:.1f} s", seconds=round(dur, 2))
     bounds = [0.0] + [b for b in sec if 0 < b < dur] + [dur]; sn = []
     for k, (s, e) in enumerate(zip(bounds, bounds[1:])):

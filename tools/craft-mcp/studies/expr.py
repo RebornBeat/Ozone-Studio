@@ -165,8 +165,8 @@ def study(path, n_perm=200, top_genes=2000, seed=1):
             for _ in range(n_perm):
                 sh = idx[:]; rng.shuffle(sh); _, tp = welch_t(L, sh[:len(g1)], sh[len(g1):]); perms.append(int((np.abs(tp) > thr).sum()))
             res[f"|t|>{thr:g}"] = {"observed": obs, "permuted_mean": round(float(np.mean(perms)), 2), "permuted_sd": round(float(np.std(perms)), 2), "empirical_fdr_estimate": round(float(min(1.0, np.mean(perms) / obs)), 3) if obs else None}
-        top = np.argsort(-np.abs(t))[:10]
-        out["differential_expression"] = {"variable": gvar, "comparison": desc, "permutations": n_perm, "by_threshold": res, "top_genes": [{"id": ids[i], "log2_difference": round(float(diff[i]), 3), "welch_t": round(float(t[i]), 2)} for i in top],
+        top = [i for i in np.argsort(-np.abs(t)) if abs(t[i]) > 3.0]   # 2026-11-26: EVERY gene past the lowest threshold whose permutation FDR is reported (|t| > 3), ranked — the fixed top-10 cut is removed
+        out["differential_expression"] = {"variable": gvar, "comparison": desc, "permutations": n_perm, "by_threshold": res, "top_genes_rule": "every gene with |Welch t| > 3 (see by_threshold for its permutation FDR estimate), ranked by |t|", "top_genes": [{"id": ids[i], "log2_difference": round(float(diff[i]), 3), "welch_t": round(float(t[i]), 2)} for i in top],
                                           "note": "log2 difference = mean(first group) - mean(second group); no analytic p-values: the label-permutation counts are the null"}
     out["not_computed"] = ["raw-array RLE/NUSE (needs CEL files)", "DESeq-style count modelling", "batch correction", "pathway/GO enrichment", "multiple-testing procedures beyond the permutation estimate"]
     return out

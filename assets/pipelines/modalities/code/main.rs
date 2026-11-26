@@ -17,6 +17,8 @@ use regex::Regex;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/similarity.rs"]
+mod similarity;   // 2026-11-26: shared SimilarTo nominator
 
 /// Pipeline-side model-call capture (C6-minimal, shared — single source).
 /// DORMANT today: code extraction is regex/mechanical and makes ZERO
@@ -1096,6 +1098,10 @@ pub struct CodeModalityInput {
 pub enum CodeModalityAction {
     /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE exact Rust parse of one file (syn): functions (line, lines, cyclomatic complexity, calls, owner, is_test), types, uses.
     ParseRust { path: String },
+    /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, source text) its `k` nearest others by Jaccard of TOKEN 3-SHINGLES. Tokens = identifiers /
+    /// keywords, numbers, and single punctuation; line comments (`//`, `#` to end of line) and block comments are dropped, and every string literal becomes one STR token, so
+    /// renamed text in strings does not count. Language-agnostic; all pairs. Candidates only.
+    SimilarityNeighbours { items: Vec<(String, String)>, k: usize },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -1203,6 +1209,9 @@ pub struct CodeModalityOutput {
     /// 2026-11-25: native exact Rust parse (ParseRust)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_parse: Option<Value>,
+    /// 2026-11-26: SimilarityNeighbours result
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<Value>,
     
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analysis: Option<CodeAnalysisResult>,
@@ -1846,6 +1855,10 @@ impl CodeModalityPipeline {
     
     pub async fn execute(&self, input: CodeModalityInput) -> CodeModalityOutput {
         match input.action {
+            CodeModalityAction::SimilarityNeighbours { items, k } => {
+                let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, src)| { let t = code_tokens(src); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
+                CodeModalityOutput { success: true, similarity: Some(similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)")), ..Default::default() }
+            }
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {
                 Ok(t) => { let r = rustsyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.rust_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
                 Err(e) => CodeModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },
@@ -3846,4 +3859,21 @@ fn write_file_atomic(path: &str, contents: &str) -> Result<(), String> {
         std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("fsync dir {}: {}", dir.display(), e))?;
     }
     Ok(())
+}
+
+/// Token stream for the SimilarTo shingles (2026-11-26, uncompiled/untested): identifiers / keywords, numbers, single punctuation; `//`, `#` line comments and `/* */` block
+/// comments dropped; string and char literals ('…' only when it closes within 3 chars, so Rust lifetimes stay identifiers) become one "STR" token.
+fn code_tokens(src: &str) -> Vec<String> {
+    let c: Vec<char> = src.chars().collect(); let mut out = Vec::new(); let mut i = 0usize;
+    while i < c.len() {
+        let x = c[i];
+        if x.is_whitespace() { i += 1; }
+        else if x == '/' && c.get(i + 1) == Some(&'/') || x == '#' && c.get(i + 1) != Some(&'[') && c.get(i + 1) != Some(&'!') { while i < c.len() && c[i] != '\n' { i += 1; } }
+        else if x == '/' && c.get(i + 1) == Some(&'*') { i += 2; while i + 1 < c.len() && !(c[i] == '*' && c[i + 1] == '/') { i += 1; } i += 2; }
+        else if x == '"' || x == '`' { i += 1; while i < c.len() && c[i] != x { if c[i] == '\\' { i += 1; } i += 1; } i += 1; out.push("STR".to_string()); }
+        else if x == '\'' && (c.get(i + 2) == Some(&'\'') || (c.get(i + 1) == Some(&'\\') && c.get(i + 3) == Some(&'\''))) { i += if c.get(i + 1) == Some(&'\\') { 4 } else { 3 }; out.push("STR".to_string()); }
+        else if x.is_alphanumeric() || x == '_' { let s = i; while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') { i += 1; } out.push(c[s..i].iter().collect()); }
+        else { out.push(x.to_string()); i += 1; }
+    }
+    out
 }

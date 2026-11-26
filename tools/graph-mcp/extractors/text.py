@@ -75,22 +75,22 @@ def extract(path):
     flush()
     secs = [x for x in secs if x[1]]
     allsent = []; ents = {}; sn = []; prev_sec = None; ncite = ndef = nrel = 0; gen_cites = {}
-    for si, (title, paras) in enumerate(secs[:2000]):
+    for si, (title, paras) in enumerate(secs):
         sec = g.node("Section", title[:60], f"{len(paras)} paragraphs", index=si); g.edge(doc, sec, "Contains")
         if prev_sec: g.edge(prev_sec, sec, "Precedes")
         prev_sec = sec
-        for pi, ptxt in enumerate(paras[:5000]):
+        for pi, ptxt in enumerate(paras):
             para = g.node("Paragraph", f"{title[:24]} ¶{pi + 1}", ptxt[:160], words=len(words(ptxt))); g.edge(sec, para, "Contains")
             for sent in [x.strip() for x in SENT.split(ptxt) if x.strip()]:
                 allsent.append(sent)
-                s_ = g.node("Sentence", sent[:60], sent[:400], words=len(words(sent)), syllables=sum(syll(w) for w in words(sent))); g.edge(para, s_, "Contains")
+                s_ = g.node("Sentence", sent[:60], sent, words=len(words(sent)), syllables=sum(syll(w) for w in words(sent))); g.edge(para, s_, "Contains")
                 if sn: g.edge(sn[-1], s_, "Follows")
                 c = cue(sent)
                 if c and sn: g.edge(s_, sn[-1], c[0], cue=c[1]); nrel += 1
                 for rx in DEF:
                     m = rx.search(sent)
                     if m and len(m.group(1).split()) <= 5:
-                        d = g.node("Definition", m.group(1).strip()[:50], sent[:300], term=m.group(1).strip(), definition=m.group(2).strip()[:200]); g.edge(s_, d, "Defines"); ndef += 1; break
+                        d = g.node("Definition", m.group(1).strip()[:50], sent, term=m.group(1).strip(), definition=m.group(2).strip()); g.edge(s_, d, "Defines"); ndef += 1; break
                 for rx in CIT:
                     for m in rx.finditer(sent):
                         key = m.group(1).strip()
@@ -110,7 +110,7 @@ def extract(path):
     for lst in sent_ents.values():
         for i in range(len(lst)):
             for j in range(i + 1, len(lst)): k = (min(lst[i], lst[j]), max(lst[i], lst[j])); co[k] = co.get(k, 0) + 1
-    for (a, b), n in sorted(co.items(), key=lambda kv: -kv[1])[:500]:
+    for (a, b), n in sorted(co.items(), key=lambda kv: -kv[1]):   # 2026-11-26: every co-occurring pair (the 500 cap and the section/paragraph caps removed; sentence content is the full sentence)
         if n >= 2: g.edge(a, b, "RelatesTo", sentences=n)
     rd = readability(allsent); rd["mattr_50"] = mattr([w for s in allsent for w in words(s)])
     g.nodes[doc - 1]["properties"].update(rd)

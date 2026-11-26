@@ -973,8 +973,7 @@ impl<'a> Engine<'a> {
                 .map(|(ri, r)| {
                     let decls: Vec<Value> = r
                         .decls
-                        .iter()
-                        .take(20)
+                        .iter()   // 2026-11-26: every declaration (the .take(20) cap removed)
                         .map(|d| {
                             json!({
                                 "prop": d.prop.chars().take(80).collect::<String>(),
@@ -1012,8 +1011,7 @@ impl<'a> Engine<'a> {
                 p.insert("declaration_count".to_string(), json!(r.decls.len()));
                 let decl_list: Vec<String> = r
                     .decls
-                    .iter()
-                    .take(20)
+                    .iter()   // 2026-11-26: every declaration (the .take(20) cap removed)
                     .map(|d| format!("{}: {}{}", d.prop, d.value.chars().take(60).collect::<String>(), if d.important { " !important" } else { "" }))
                     .collect();
                 p.insert("declarations".to_string(), json!(decl_list));

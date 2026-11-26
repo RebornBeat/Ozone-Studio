@@ -1920,7 +1920,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                 let pre_samples = (sample_rate_hz as f32 * 0.001) as usize;
                 let post_samples = (sample_rate_hz as f32 * 0.002) as usize;
                 let waveform_len = pre_samples + post_samples;
-                let waveform_mean: Vec<f32> = spike_times.iter().take(100).fold(
+                let waveform_mean: Vec<f32> = spike_times.iter().fold(   /* 2026-11-26: EVERY spike (the first-100 cap removed) */
                     vec![0.0f32; waveform_len],
                     |mut acc, &spike_t| {
                         let center = (spike_t * sample_rate_hz as f64) as usize;
@@ -1931,9 +1931,9 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                         }
                         acc
                     },
-                ).into_iter().map(|v| v / spike_times.len().min(100) as f32).collect();
+                ).into_iter().map(|v| v / spike_times.len().max(1) as f32).collect();
 
-                let waveform_std: Vec<f32> = spike_times.iter().take(100).fold(
+                let waveform_std: Vec<f32> = spike_times.iter().fold(   /* 2026-11-26: EVERY spike (the first-100 cap removed) */
                     vec![0.0f32; waveform_len],
                     |mut acc, &spike_t| {
                         let center = (spike_t * sample_rate_hz as f64) as usize;
@@ -1947,7 +1947,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                         }
                         acc
                     },
-                ).into_iter().map(|v| (v / spike_times.len().min(100).max(1) as f32).sqrt()).collect();
+                ).into_iter().map(|v| (v / spike_times.len().max(1) as f32).sqrt()).collect();
 
                 // Classify unit type based on ISI statistics
                 let unit_type = if isi_cv < 0.3 && isi_mean < 5.0 {

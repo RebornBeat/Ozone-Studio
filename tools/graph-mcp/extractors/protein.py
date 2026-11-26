@@ -24,10 +24,9 @@ def tryptic(seq):
 def extract(path):
     g = G(); n = 0; prot_nodes = []
     for name, seq in records(path):
-        n += 1
-        if n > 200: break
+        n += 1   # 2026-11-26: the 200-record cap is removed (every record is graphed)
         gravy = sum(KD.get(c, 0) for c in seq) / max(1, len(seq))
-        pn = g.node("Protein", name.split()[0], name, length=len(seq), gravy=round(gravy, 4), sequence=seq[:2000]); prot_nodes.append(pn)
+        pn = g.node("Protein", name.split()[0], name, length=len(seq), gravy=round(gravy, 4), sequence=seq)   # 2026-11-26: the full sequence (the 2000-residue cut was a cap); prot_nodes.append(pn)
         prev = None
         for i in range(0, len(seq), 50):
             w = seq[i:i + 50]; cn = g.node("Chunk", f"{i + 1}-{i + len(w)}", w, start=i + 1, end=i + len(w), gravy=round(sum(KD.get(c, 0) for c in w) / len(w), 4))

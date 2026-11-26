@@ -14,7 +14,7 @@ def extract(path):
     ids, samples, X, meta, cat = E.parse_geo_matrix(path) if path.endswith("series_matrix.txt") else E.parse_plain_matrix(path)
     g = G(); N = len(samples)
     L = np.log2(np.where(np.isnan(X), np.nanmedian(X), X) + 1) if r["scale"]["detected"].startswith("linear") else np.where(np.isnan(X), np.nanmedian(X), X)
-    sel = np.argsort(L.var(1))[::-1][:2000]; R = np.corrcoef(L[sel].T)
+    R = np.corrcoef(L.T)   # 2026-11-26: sample–sample correlation over EVERY gene (the top-2000-variance selection was a fixed cut)
     outl = {o["sample"] for o in r["outlier_arrays"]}
     sid = {}
     for i, s in enumerate(samples):
@@ -38,7 +38,7 @@ def extract(path):
     de = r.get("differential_expression")
     if de and gvar:
         first = de["comparison"].split(" ")[0]
-        for t in de["top_genes"][:20]:
+        for t in de["top_genes"]:   # 2026-11-26: every reported gene (the [:20] cap removed)
             gn = g.node("Gene", t["id"], f"probe {t['id']}: log2 difference {t['log2_difference']}, Welch t {t['welch_t']}", log2_difference=t["log2_difference"], welch_t=t["welch_t"])
             if first in gnode: g.edge(gn, gnode[first], "RelatesTo", kind="differential")
     return g.out([f"Expression {os.path.basename(path)}: {N} samples, {len(ids)} probes, {len(outl)} flagged outlier arrays, group variable {gvar}."], samples=N, probes=len(ids), outliers=sorted(outl))

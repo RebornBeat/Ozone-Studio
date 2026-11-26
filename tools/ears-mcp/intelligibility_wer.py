@@ -28,11 +28,12 @@ if __name__=="__main__":
     # real control: LibriSpeech with transcripts
     R=os.path.expanduser("~/ozone-data/real/librispeech_dev_clean/LibriSpeech/dev-clean")
     items=[]
-    for spk in sorted(os.listdir(R),key=int)[:10]:
-        ch=sorted(os.listdir(f"{R}/{spk}"))[0]; tf=glob.glob(f"{R}/{spk}/{ch}/*.trans.txt")[0]
-        line=open(tf).readline().split(" ",1); fid,txt=line[0],line[1]
-        # use only the first 10 s: cut and use words proportionally is unreliable; transcribe whole utterance
-        items.append((f"{R}/{spk}/{ch}/{fid}.flac",txt))
+    # 2026-11-26: EVERY speaker, chapter and utterance of the split (the first-10-speakers / first-utterance sample was a cap); whole utterances are transcribed
+    for spk in sorted(os.listdir(R),key=int):
+        for ch in sorted(os.listdir(f"{R}/{spk}")):
+            for tf in glob.glob(f"{R}/{spk}/{ch}/*.trans.txt"):
+                for line in open(tf):
+                    fid,txt=line.rstrip("\n").split(" ",1); items.append((f"{R}/{spk}/{ch}/{fid}.flac",txt))
     e,n,rows=score(items); out["real_librispeech"]={"errors":e,"words":n,"wer":round(e/n,3)}
-    print("real LibriSpeech (10 speakers) WER",round(e/n,3),e,"/",n)
+    print("real LibriSpeech (every utterance,",len(items),"items) WER",round(e/n,3),e,"/",n)
     json.dump(out,open("/tmp/claude-1000/narr/wer_ref.json","w"),indent=1)

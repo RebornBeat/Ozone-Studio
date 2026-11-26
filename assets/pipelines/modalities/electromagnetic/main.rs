@@ -1206,7 +1206,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
     node_id += 1;
 
     // ── SPECTRUM SNAPSHOTS ──
-    let snap_node_ids: Vec<(u64, u64)> = analysis.spectrum_snapshots.iter().take(50).map(|snap| {
+    let snap_node_ids: Vec<(u64, u64)> = analysis.spectrum_snapshots.iter().map(   /* 2026-11-26: every snapshot (the 50 cap removed) */|snap| {
         let sid = node_id;
         nodes.push(EMGraphNode {
             node_id: sid, node_type: EMNodeType::SpectrumSnapshotNode,

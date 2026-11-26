@@ -27,6 +27,8 @@ mod ozone_serve;
 // Pure parsing + geometry (MOL/SDF V2000, XYZ, small-molecule PDB, SMILES, formula).
 // UNCOMPILED pending the EU build gate. Replaces the former fabricated analysis.
 mod molparse;
+#[path = "../../shared/similarity.rs"]
+mod similarity;   // 2026-11-26: shared SimilarTo nominator (set Jaccard neighbours)
 
 // ============================================================================
 // PIPELINE METADATA
@@ -1044,14 +1046,11 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 
     let result = match input.action {
         ChemistryAction::SimilarityNeighbours { items, k } => {
-            let mut fps: Vec<(String, std::collections::BTreeSet<u64>)> = Vec::new(); let mut rejected = Vec::new();
-            for (id, sm) in &items { match molparse::parse_smiles(sm) { Ok(m) => { let f = molparse::circular_fingerprint(&m, 2); if f.is_empty() { rejected.push(serde_json::json!({"id": id, "error": "no heavy atoms"})); } else { fps.push((id.clone(), f)); } } Err(e) => rejected.push(serde_json::json!({"id": id, "smiles": sm, "error": e})) } }
-            let out: Vec<serde_json::Value> = fps.iter().enumerate().map(|(i, (id, fa))| {
-                let mut sims: Vec<(f64, &String)> = fps.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (jd, fb))| { let c = fa.intersection(fb).count() as f64; (c / (fa.len() as f64 + fb.len() as f64 - c), jd) }).collect();
-                sims.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-                let cut = sims.get(k.max(1) - 1).map(|x| x.0); let keep: Vec<serde_json::Value> = sims.iter().filter(|x| cut.map_or(false, |c| x.0 >= c)).map(|(t, jd)| serde_json::json!({"id": jd, "tanimoto": t})).collect();
-                serde_json::json!({"id": id, "neighbours": keep}) }).collect();
-            ("SimilarityNeighbours", ChemistryResult::Identity(serde_json::json!({"items": out, "rejected": rejected, "basis": "native circular fingerprint radius 2 (unfolded), Tanimoto; k nearest per item with ties kept — candidates only"})))
+            let mut sets: Vec<(String, std::collections::BTreeSet<u64>)> = Vec::new(); let mut rejected = Vec::new();
+            for (id, sm) in &items { match molparse::parse_smiles(sm) { Ok(m) => sets.push((id.clone(), molparse::circular_fingerprint(&m, 2))), Err(e) => rejected.push(serde_json::json!({"id": id, "smiles": sm, "error": e})) } }
+            let mut v = similarity::neighbours(sets, k, "Tanimoto (= Jaccard) of native circular-fingerprint identifiers, radius 2, unfolded");
+            if let Some(r) = v["rejected"].as_array_mut() { r.extend(rejected); }
+            ("SimilarityNeighbours", ChemistryResult::Identity(v))
         }
         ChemistryAction::IdentityKeys { items } => {
             let mut parsed: Vec<(String, String, molparse::ParsedMol, String)> = Vec::new(); let mut rejected = Vec::new();

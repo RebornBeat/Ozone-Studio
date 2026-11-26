@@ -1,5 +1,6 @@
 """DNA graph from FASTA: Sequence > GC windows (Follows chain) and ORFs on both strands (>= 30 codons, ATG..stop) > Protein (TranslatesTo); overlapping ORFs (Overlaps).
-Standard genetic code; the 30-codon minimum is a project choice (recorded). Caps: 2 Mbp per record, 50 records."""
+Standard genetic code; the 30-codon minimum is a project choice (recorded). 2026-11-26: NO caps — every record and every length (the old 50-record cap and the
+2 Mbp refusal are removed: the sequence is already traversed in 500 bp windows, and the ORF scan is linear); the circular-origin scan uses the whole record twice."""
 import os, re
 from graph_extract import G
 BASES = "TCAG"
@@ -41,8 +42,6 @@ def extract(path):
     g = G(); total_orfs = 0; nrec = 0; seq_nodes = []
     for name, seq in records(path):
         nrec += 1
-        if nrec > 50: break
-        if len(seq) > 2_000_000: raise ValueError(f"record {name[:40]} is over the 2 Mbp cap")
         gc = (seq.count("G") + seq.count("C")) / max(1, len(seq))
         sn = g.node("Sequence", name.split()[0], name, length=len(seq), gc_fraction=round(gc, 4)); seq_nodes.append(sn)
         prev = None
@@ -53,9 +52,9 @@ def extract(path):
             prev = wn
         found = orfs(seq); onodes = []
         # CIRCULAR genomes (header says complete genome / circular / plasmid / chromosome): genes can cross the origin (found on the real phiX174 file: A and B wrap, the linear scan missed them).
-        # Scan the sequence extended by itself (<= 20 kb), keep ORFs that start inside the record and end past its end; their end is reported modulo the length and `wraps` is true.
+        # Scan the sequence extended by ITSELF (the whole record — an origin-crossing ORF can be as long as the record; the old 20 kb limit is removed), keep ORFs that start inside the record and end past its end; their end is reported modulo the length and `wraps` is true.
         if re.search(r"complete genome|circular|plasmid|chromosome", name, re.I):
-            ext = seq + seq[:min(len(seq), 20000)]; L = len(seq)
+            ext = seq + seq; L = len(seq)
             for o in orfs(ext):
                 if o["start"] <= L < o["end"] and o["strand"] == "+": found.append({**o, "end": o["end"] - L, "wraps": True})
             found.sort(key=lambda o: o["start"])

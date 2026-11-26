@@ -2076,8 +2076,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
         CADModalityAction::ExportForKinematics { graph_id, joint_ids } => {
             let graph = executor.load_graph(graph_id)?;
             let joint_data: Vec<serde_json::Value> = graph.edges.iter()
-                .filter(|e| matches!(e.edge_type, CADEdgeType::ProvidesJointGeometry))
-                .take(50)
+                .filter(|e| matches!(e.edge_type, CADEdgeType::ProvidesJointGeometry))   // 2026-11-26: every joint edge (the .take(50) cap removed)
                 .map(|e| serde_json::json!({ "from": e.from_node, "to": e.to_node, "props": e.properties }))
                 .collect();
             Ok(CADModalityOutput { success: true, query_result: Some(serde_json::json!({ "joint_data": joint_data })), ..Default::default() })

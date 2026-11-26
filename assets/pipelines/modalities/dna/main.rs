@@ -25,6 +25,8 @@ use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/similarity.rs"]
+mod similarity;   // 2026-11-26: shared SimilarTo nominator
 
 // ============================================================================
 // PIPELINE METADATA
@@ -52,6 +54,9 @@ pub enum DNAAction {
     GenBankInfo { path: String, #[serde(default)] fasta_path: Option<String> },
     /// every gene / CDS feature whose /gene qualifier equals `gene_name` (case-insensitive): 1-based inclusive spans, strand, locus_tag, product
     FindGene { path: String, gene_name: String },
+    /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
+    /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
+    SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
     /// translate a nucleotide sequence with an NCBI genetic-code table (1, 4 or 11)
     Translate { sequence: String, #[serde(default)] table: Option<u32> },
     /// Analyze DNA/RNA/protein sequence
@@ -961,6 +966,19 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             if r.sequence.is_empty() { if let Some(fp) = &fasta_path { r.sequence = std::fs::read_to_string(fp).map_err(|e| format!("{fp}: {e}"))?.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase(); r.notes.push(format!("sequence taken from {fp}")); } }
             let mut keys: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new(); for f in &r.features { *keys.entry(f.key.clone()).or_insert(0) += 1; }
             ("GenBankInfo", DNAResult::Json(serde_json::json!({"accession": r.accession, "version": r.version, "organism": r.organism, "locus": r.locus, "length_bp": if r.sequence.is_empty() { r.length_bp } else { Some(r.sequence.len()) }, "topology": r.topology, "gc_content_percent": genbank::gc_percent(&r.sequence), "gene_count": keys.get("gene").copied().unwrap_or(0), "cds_count": keys.get("CDS").copied().unwrap_or(0), "feature_keys": keys, "notes": r.notes, "engine": "native GenBank reader"})))
+        }
+        DNAAction::SimilarityNeighbours { items, k, kmer } => {
+            let kk = kmer.unwrap_or(11).max(1); let mut skipped: Vec<serde_json::Value> = Vec::new();
+            let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, seq)| {
+                let b: Vec<u8> = seq.bytes().filter(|c| !c.is_ascii_whitespace()).map(|c| match c.to_ascii_uppercase() { b'U' => b'T', x => x }).collect();
+                let rc = |w: &[u8]| -> Vec<u8> { w.iter().rev().map(|c| match c { b'A' => b'T', b'T' => b'A', b'C' => b'G', _ => b'C' }).collect() };
+                let mut set = std::collections::BTreeSet::new(); let mut bad = 0usize;
+                if b.len() >= kk { for w in b.windows(kk) { if w.iter().all(|c| matches!(c, b'A' | b'C' | b'G' | b'T')) { let r = rc(w); set.insert(similarity::fnv(if r.as_slice() < w { &r[..] } else { w })); } else { bad += 1; } } }
+                if bad > 0 { skipped.push(serde_json::json!({"id": id, "windows_with_other_letters": bad})); }
+                (id.clone(), set) }).collect();
+            let mut v = similarity::neighbours(sets, k, &format!("Jaccard of canonical {kk}-mers (strand-independent)"));
+            v["skipped_windows"] = serde_json::json!(skipped);
+            ("SimilarityNeighbours", DNAResult::Json(v))
         }
         DNAAction::FindGene { path, gene_name } => {
             let r = genbank::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?);

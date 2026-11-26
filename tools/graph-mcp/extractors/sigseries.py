@@ -61,5 +61,6 @@ def extract(path):
                     r = float(np.corrcoef(power[i], power[j])[0, 1])
                     if abs(r) >= 0.5: corr.append((abs(r), i, j, r))
     corr.sort(reverse=True)
-    for _, i, j, r in corr[:400]: g.edge(ch[i], ch[j], "CorrelatesWith", r=round(r, 4), measure="Pearson r of per-window power")
-    return g.out([f"Signal {os.path.basename(path)}: {nch} channels, {nw} one-second windows, {len(corr[:400])} channel correlations (|r| >= 0.5)."], bands="standard EEG definitions" if bands else "none (spectral frames)", correlations_total=len(corr), correlations_kept=min(400, len(corr)), entry_points=[rec])
+    for _, i, j, r in corr:   # 2026-11-26: every pair with |r| >= 0.5 (the 400 cap removed)
+        g.edge(ch[i], ch[j], "CorrelatesWith", r=round(r, 4), measure="Pearson r of per-window power")
+    return g.out([f"Signal {os.path.basename(path)}: {nch} channels, {nw} one-second windows, {len(corr)} channel correlations (|r| >= 0.5)."], bands="standard EEG definitions" if bands else "none (spectral frames)", correlations_total=len(corr), correlations_kept=len(corr), entry_points=[rec])

@@ -85,7 +85,7 @@ def extract(path):
         m = LABEL.match(s)
         if m:
             kind, num, text = m.group(1).capitalize(), int(m.group(2)), m.group(3)
-            n = g.node("Statement", f"{kind} {num}", text[:300], kind=kind, number=num); g.edge(doc, n, "Contains")
+            n = g.node("Statement", f"{kind} {num}", text, kind=kind, number=num); g.edge(doc, n, "Contains")
             for ck, cn in re.findall(r"\b(Definition|Lemma|Theorem|Proposition|Corollary|Axiom)\s+(\d+)\b", text, re.I):
                 key = (ck.capitalize(), int(cn))
                 if key in stm and key != (kind, num): g.edge(n, stm[key], "Requires")

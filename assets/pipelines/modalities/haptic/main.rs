@@ -1702,8 +1702,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         node_id += 1;
     }
 
-    // ── PRESSURE MAPS (first 20 only — sampled) ──
-    let pressure_node_ids: Vec<(u64, u64)> = analysis.pressure_maps.iter().take(20).enumerate().map(|(i, pm)| {
+    // ── PRESSURE MAPS (2026-11-26: EVERY map — the "first 20 only" sampling cap is removed) ──
+    let pressure_node_ids: Vec<(u64, u64)> = analysis.pressure_maps.iter().enumerate().map(|(i, pm)| {
         let pmid = node_id;
         nodes.push(HapticGraphNode {
             node_id: pmid, node_type: HapticNodeType::PressureMapNode,

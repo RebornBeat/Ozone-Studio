@@ -30,7 +30,7 @@ def extract(path):
                     yy, xx = y + dy, x + dx
                     if 0 <= yy < gy and 0 <= xx < gx and comp[yy, xx] == -1 and cls[yy, xx] == cls[y0, x0]: comp[yy, xx] = zid; st.append((yy, xx))
             zones.append((int(cls[y0, x0]), tiles))
-    keep = sorted([i for i in range(len(zones)) if len(zones[i][1]) >= 2], key=lambda i: -len(zones[i][1]))[:64]
+    keep = sorted([i for i in range(len(zones)) if len(zones[i][1]) >= 2], key=lambda i: -len(zones[i][1]))   # 2026-11-26: every zone of >= 2 tiles (the 64-zone cap removed)
     new = {o: n for n, o in enumerate(keep)}; total = gx * gy; major = max(2, int(np.ceil(total * 0.005)))
     g = G(); root = g.node("Field", os.path.basename(path), f"{h}x{w} field, min {a.min():.4g}, max {a.max():.4g}", height=h, width=w, min=float(a.min()), max=float(a.max()), mean=float(a.mean()))
     names = ["low", "mid", "high"]; zn, cen = [], []
