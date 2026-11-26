@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Auto-run analysis tools: independent open-source libraries (user-level venv ~/ozone-models/tools-venv) that CROSS-CHECK and ENRICH the graph extractors. autotool.py <tool> <path> -> JSON on the last stdout line.
-  scenes      PySceneDetect ContentDetector + AdaptiveDetector scene boundaries (a second opinion for the video transitions)
+  scenes      NATIVE video MeasureFile (every frame; ffmpeg decoder labelled; clip-derived threshold) — PySceneDetect removed
   mesh_check  trimesh: watertight, winding consistency, Euler number, genus, volume, bodies, convex-hull ratio (a second opinion for StudyMesh)
   geo         shapely + pyproj: per-feature validity (with reason), GEODESIC area (km2) and perimeter, centroid
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
@@ -12,13 +12,15 @@ Each tool is read-only on its input."""
 import json, os, sys
 
 def scenes(path):
-    from scenedetect import detect, ContentDetector, AdaptiveDetector, open_video
-    v = open_video(path); fps = float(v.frame_rate)      # a Fraction otherwise (not JSON serialisable)
-    out = {"fps": float(fps)}
-    for name, det in (("content", ContentDetector(threshold=27.0)), ("adaptive", AdaptiveDetector())):
-        sc = detect(path, det)
-        out[name] = {"scene_count": len(sc), "cuts_s": [round(s[0].frame_num / fps, 3) for s in sc[1:]]}
-    return out
+    """NATIVE detection (2026-11-25): the video PIPELINE's `MeasureFile` — every frame (ffmpeg as the labelled decoder), luma-histogram distances, the clip's OWN
+    data-derived threshold (median + 4·1.4826·MAD) instead of PySceneDetect's fixed 27. PySceneDetect removed."""
+    import subprocess
+    binp = os.environ.get("OZONE_VIDEO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "video"))
+    p = subprocess.run([binp], input=json.dumps({"action": {"type": "MeasureFile", "path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=86400)
+    j = json.loads(p.stdout)
+    if not j.get("success"): raise RuntimeError(f"native video MeasureFile failed: {j.get('error')}")
+    r = j["result"]
+    return {"fps": r["fps"], "native": {"scene_count": r["scene_count"], "cuts_s": r["shot_boundaries_s"], "threshold": r["boundary_threshold"], "threshold_basis": r["boundary_threshold_basis"], "frames": r["frames"]}, "decoder": r["decoder"]}
 
 def mesh_check(path):
     import trimesh

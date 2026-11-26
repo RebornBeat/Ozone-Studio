@@ -137,7 +137,7 @@ const FAMILIES = {
     graph_crosslink: "CROSS-MODALITY links between two recorded graphs (CAD / mesh / PCB ...): exact normalised-handle matches (component reference, part/object label) recorded as Link nodes + RelatedTo edges between the graph containers; no score, no fuzzy guessing",
     graph_modalities: "modalities the graph builder can turn from raw files into node + relationship graphs, and the file types each accepts",
     graph_build: "build a REAL graph (nodes + typed relationships, chunk traversal of the raw file) for mesh / pcb / dna / protein / chemistry / kinematics / network / geospatial / signal(EEG, IMU…) / grid / audio / video / text / code / math and record it so the host fans it out and keyword search reaches it",
-    autotool_scenes: "PySceneDetect content + adaptive scene boundaries of a video (independent second opinion for the video transitions)",
+    autotool_scenes: "NATIVE shot detection over every frame of a video (video pipeline MeasureFile; ffmpeg as the labelled decoder; clip-derived threshold)",
     autotool_mesh_check: "trimesh checks of a mesh: watertight, winding, Euler number, genus, volume, bodies (independent second opinion for the mesh study)",
     autotool_geo: "shapely + pyproj: per-feature validity and GEODESIC area / perimeter of a GeoJSON",
     autotool_protein: "NATIVE proteomics pipeline over every record of a protein FASTA: mass, isoelectric point, GRAVY, aromaticity, composition-proxy fractions (instability index listed not_native_yet)",

@@ -47,6 +47,10 @@ pub struct VideoModalityInput {
 pub enum VideoAction {
     /// K14: native per-span measurement (see the K14 block at the end of this file).
     Measure { frames: Vec<MeasureFrame>, items: Vec<MeasureSpan> },
+    /// 2026-11-25 (EDITED, uncompiled/untested): the same measurement over a whole VIDEO FILE — ffmpeg (the labelled external decoder; no native video codec stack exists) streams
+    /// EVERY frame as raw RGB scaled to `width`×`height` (default 160×90: an analysis resolution for luma histograms, stated); only per-frame histograms are kept (bounded memory).
+    /// Replaces PySceneDetect's fixed threshold (27) with the clip's own data-derived threshold. Empty `items` = one span over the whole clip.
+    MeasureFile { path: String, #[serde(default)] items: Vec<MeasureSpan>, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32> },
     /// Analyze video: scenes, shots, objects, timeline
     Analyze {
         video_data: VideoData,
@@ -803,6 +807,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
+        VideoAction::MeasureFile { path, items, width, height } => { let v = measure_video_file(&path, items, width.unwrap_or(160), height.unwrap_or(90))?; ("MeasureFile", VideoResult::Measured(v)) }
         VideoAction::Measure { frames, items } => { let v = measure_video(&frames, &items)?; ("Measure", VideoResult::Measured(v)) }
 
         VideoAction::Analyze {
@@ -2538,4 +2543,37 @@ fn measure_video(frames: &[MeasureFrame], items: &[MeasureSpan]) -> Result<serde
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "frames": idx.len(), "fps_estimate": if t1 > t0 { (idx.len() - 1) as f64 / (t1 - t0) } else { f64::NAN }, "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>() }));
     }
     Ok(serde_json::json!({ "spans": out, "boundary_threshold": thr, "boundary_threshold_basis": why, "frames": fs.len(), "frame_pairs": d.len(), "shot_boundaries_s": bounds }))
+}
+
+/// 2026-11-25 (EDITED, uncompiled/untested): MeasureFile core — histograms per decoded frame (ffmpeg rawvideo pipe), then the same boundary rule as `measure_video`.
+fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=nw=1:nk=1", path]).output().map_err(|e| format!("ffprobe (the external decoder's prober) not runnable: {e}"))?;
+    let rate = String::from_utf8_lossy(&probe.stdout).trim().to_string();
+    let fps = match rate.split_once('/') { Some((a, b)) => a.parse::<f64>().unwrap_or(0.0) / b.parse::<f64>().unwrap_or(1.0).max(1e-9), None => rate.parse::<f64>().unwrap_or(0.0) };
+    if !(fps > 0.0) { return Err(format!("no video frame rate from ffprobe for {path} ({rate:?})")); }
+    let mut child = std::process::Command::new("ffmpeg").args(["-v", "error", "-i", path, "-vf", &format!("scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ffmpeg (external decoder) not runnable: {e}"))?;
+    let mut out = child.stdout.take().ok_or("no ffmpeg stdout")?; let fsz = (w * h * 3) as usize; let mut buf = vec![0u8; fsz];
+    let (mut hist, mut luma): (Vec<[f64; 32]>, Vec<f64>) = (Vec::new(), Vec::new());
+    loop {
+        match out.read_exact(&mut buf) { Ok(()) => {} Err(_) => break }
+        let mut hh = [0.0f64; 32]; let mut sum = 0.0; let npx = (w * h) as f64;
+        for p in buf.chunks_exact(3) { let y = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64; sum += y; hh[((y / 256.0) * 32.0) as usize] += 1.0; }
+        for v in hh.iter_mut() { *v /= npx; } hist.push(hh); luma.push(sum / npx);
+    }
+    let _ = child.wait();
+    if hist.is_empty() { return Err(format!("ffmpeg decoded no frames from {path}")); }
+    let ts: Vec<f64> = (0..hist.len()).map(|i| i as f64 / fps).collect();
+    if items.is_empty() { items.push(MeasureSpan { id: "clip".into(), start_s: 0.0, end_s: ts[ts.len() - 1] + 1.0 / fps }); }
+    let d: Vec<f64> = (1..hist.len()).map(|i| 0.5 * (0..32).map(|b| (hist[i][b] - hist[i - 1][b]).abs()).sum::<f64>()).collect();
+    let med = |v: &[f64]| { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); if s.is_empty() { f64::NAN } else { s[(s.len() - 1) / 2] } };
+    let (thr, why) = if d.len() >= 8 { let m = med(&d); let mad = med(&d.iter().map(|x| (x - m).abs()).collect::<Vec<_>>()); (Some(m + 4.0 * 1.4826 * mad), "median + 4 × 1.4826 × MAD of the clip's own frame-pair distances".to_string()) } else { (None, format!("only {} frame pairs (< 8)", d.len())) };
+    let bounds: Vec<f64> = match thr { Some(t) => (0..d.len()).filter(|&i| d[i] > t).map(|i| ts[i + 1]).collect(), None => vec![] };
+    let spans: Vec<serde_json::Value> = items.iter().map(|it| {
+        let idx: Vec<usize> = (0..ts.len()).filter(|&i| ts[i] >= it.start_s && ts[i] < it.end_s).collect();
+        if idx.len() < 2 { return serde_json::json!({"id": it.id, "status": "too_short", "frames": idx.len()}); }
+        let dd: Vec<f64> = idx.windows(2).map(|w| d[w[0]]).collect();
+        serde_json::json!({"id": it.id, "status": "ok", "frames": idx.len(), "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>()})
+    }).collect();
+    Ok(serde_json::json!({"spans": spans, "fps": fps, "frames": hist.len(), "analysis_resolution": [w, h], "boundary_threshold": thr, "boundary_threshold_basis": why, "shot_boundaries_s": bounds, "scene_count": bounds.len() + 1, "decoder": "ffmpeg (external, labelled)"}))
 }
