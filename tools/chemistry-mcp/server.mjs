@@ -7,7 +7,7 @@
 //     (CID, names, InChIKey) — feeds the Compound identity hub as alternates; it does not parse structures.
 //   chem_analyze {input:{smiles}} → NATIVE analysis by the chemistry pipeline (molparse). RDKit was REMOVED 2026-11-25 (operator: native parsers only, drop
 //     nothing): hybridization and SSSR rings were ported into molparse; identity is molecular-graph isomorphism (replaces canonical SMILES); what is not
-//     native yet is listed in every result as `not_native_yet` (stereo identity, conjugation-aware hybridization, SMARTS, fingerprints).
+//     native yet is listed in every result as `not_native_yet` (conjugation-aware hybridization, full SMARTS, MACCS keys, ring-closure stereo marks; 2026-11-26: cis/trans stereo, circular-fingerprint similarity and SMILES-syntax substructure search are native).
 // Refusals are surfaced, never fabricated. Env: OZONE_CHEM_PORT (default 3272), OZONE_CHEM_BIN (native chemistry pipeline binary).
 
 import { createServer } from "node:http";
@@ -95,7 +95,7 @@ function runNativeAnalyze(smiles) {
       if (!mol?.atoms) return resolve({ ok: false, error: "native analysis returned no molecule (atoms missing)" });
       const rings = mol.rings ?? [];
       resolve({ ok: true, engine: "native (chemistry pipeline molparse)", smiles, formula: mol.formula, molecular_weight: mol.molecular_weight, exact_mass: mol.exact_mass, num_atoms: mol.atoms.length, num_heavy_atoms: mol.atoms.filter((a) => a.element !== "H").length, atoms: mol.atoms, bonds: mol.bonds ?? [], rings, ring_count: rings.length, num_aromatic_rings: rings.filter((x) => x.is_aromatic).length, functional_groups: mol.functional_groups ?? [], notes: mol.notes ?? j.result?.notes ?? [],
-        not_native_yet: ["double-bond (cis/trans) stereo identity (tetrahedral stereo is native since 2026-11-25)", "conjugation-aware hybridization (amide N / enol O)", "SMARTS substructure search", "fingerprint similarity"] });
+        not_native_yet: ["conjugation-aware hybridization (amide N / enol O)", "full SMARTS query syntax (patterns in SMILES syntax are native since 2026-11-26)", "MACCS keys (need SMARTS)", "ring-closure / \\ stereo marks (other cis/trans and tetrahedral stereo are native)"] });
     });
     child.stdin.end(JSON.stringify({ action: { type: "AnalyzeMolecule", molecule: { SMILES: smiles }, compute_properties: true, find_functional_groups: true, generate_3d: false } }));
   });

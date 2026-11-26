@@ -1398,6 +1398,51 @@ pub fn double_bond_configs(mol: &ParsedMol) -> Vec<(usize, usize, usize, usize, 
 /// I2: identity INCLUDING tetrahedral stereo (Some(true) same stereoisomer, Some(false) different constitution OR different stereo, None undecided)
 pub fn same_molecule_stereo(a: &ParsedMol, b: &ParsedMol) -> Option<bool> { same_molecule_inner(a, b, true) }
 
+/// NATIVE FINGERPRINT (EDITED 2026-11-26, uncompiled/untested): circular atom-environment identifiers in the ECFP manner. Iteration 0 = the heavy-atom invariant
+/// (element, charge, isotope, aromaticity, total H, heavy degree); iteration r = hash(previous identifier, sorted (bond type, neighbour identifier) pairs). Every identifier
+/// of iterations 0..=radius is kept, as an UNFOLDED set of distinct u64 values (no bit folding, so no folding collisions; radius 2 = ECFP4-like). It is not bit-identical to
+/// RDKit's Morgan (other invariants and hash), so values compare WITHIN this engine only — stated in every result.
+pub fn circular_fingerprint(m: &ParsedMol, radius: usize) -> std::collections::BTreeSet<u64> {
+    let g = heavy_graph(m); let mut ids = g.inv.clone(); let mut out: std::collections::BTreeSet<u64> = ids.iter().copied().collect();
+    for _ in 0..radius {
+        ids = (0..ids.len()).map(|v| { let mut ns: Vec<(u8, u64)> = g.nb[v].iter().map(|&(u, bt)| (bt, ids[u])).collect(); ns.sort();
+            ns.iter().fold(mz_fnv(0xcbf29ce484222325, &ids[v].to_le_bytes()), |h, (bt, x)| mz_fnv(mz_fnv(h, &[*bt]), &x.to_le_bytes())) }).collect();
+        out.extend(ids.iter().copied());
+    }
+    out
+}
+
+/// NATIVE SUBSTRUCTURE SEARCH (EDITED 2026-11-26, uncompiled/untested): every embedding of a PATTERN parsed from SMILES syntax into a target, over heavy atoms. An atom
+/// matches on element, aromaticity and (when the pattern atom is a bracket atom with a charge) charge; a pattern bond matches a target bond of the same order (aromatic ↔
+/// aromatic). Hydrogens are not matched. Embeddings are reported once per distinct target atom SET (automorphisms of the pattern collapse). Ok(None) = the search budget
+/// ran out (undecided, never a partial answer presented as complete). Full SMARTS (queries like [#6], ~, *, a/A, logical , ; !, recursive $()) is NOT native — the caller refuses it by name.
+pub fn substructure_matches(pat: &ParsedMol, tgt: &ParsedMol, budget: u64) -> Option<Vec<Vec<usize>>> {
+    let (gp, gt) = (heavy_graph(pat), heavy_graph(tgt)); let n = gp.keep.len();
+    if n == 0 || n > gt.keep.len() { return Some(Vec::new()); }
+    let adj_t: std::collections::HashMap<(usize, usize), u8> = gt.nb.iter().enumerate().flat_map(|(v, l)| l.iter().map(move |&(u, bt)| ((v, u), bt))).collect();
+    let atom_ok = |pv: usize, tv: usize| -> bool { let (a, b) = (&pat.atoms[gp.keep[pv]], &tgt.atoms[gt.keep[tv]]); a.element == b.element && a.aromatic == b.aromatic && (a.charge == 0 || a.charge == b.charge) && gp.nb[pv].len() <= gt.nb[tv].len() };
+    // order pattern atoms so each (after the first of its component) has an already-placed neighbour — prunes early
+    let mut order: Vec<usize> = Vec::with_capacity(n); let mut placed = vec![false; n];
+    while order.len() < n { let start = (0..n).find(|&v| !placed[v]).unwrap(); let mut q = std::collections::VecDeque::from([start]); placed[start] = true;
+        while let Some(v) = q.pop_front() { order.push(v); for &(u, _) in &gp.nb[v] { if !placed[u] { placed[u] = true; q.push_back(u); } } } }
+    let mut map = vec![usize::MAX; n]; let mut used = vec![false; gt.keep.len()]; let mut budget = budget; let mut found: std::collections::BTreeSet<Vec<usize>> = std::collections::BTreeSet::new();
+    fn go(k: usize, order: &[usize], gp: &HeavyGraph, gt: &HeavyGraph, adj_t: &std::collections::HashMap<(usize, usize), u8>, atom_ok: &dyn Fn(usize, usize) -> bool, map: &mut Vec<usize>, used: &mut Vec<bool>, budget: &mut u64, found: &mut std::collections::BTreeSet<Vec<usize>>) -> bool {
+        if k == order.len() { let mut set: Vec<usize> = map.iter().map(|&t| gt.keep[t]).collect(); set.sort(); found.insert(set); return true; }
+        let v = order[k];
+        for w in 0..gt.keep.len() {
+            if *budget == 0 { return false; } *budget -= 1;
+            if used[w] || !atom_ok(v, w) { continue; }
+            if !gp.nb[v].iter().all(|&(u, bt)| map[u] == usize::MAX || adj_t.get(&(w, map[u])) == Some(&bt)) { continue; }
+            map[v] = w; used[w] = true;
+            let ok = go(k + 1, order, gp, gt, adj_t, atom_ok, map, used, budget, found);
+            map[v] = usize::MAX; used[w] = false;
+            if !ok { return false; }
+        }
+        true
+    }
+    if go(0, &order, &gp, &gt, &adj_t, &atom_ok, &mut map, &mut used, &mut budget, &mut found) { Some(found.into_iter().collect()) } else { None }
+}
+
 // ===== NATIVE PERCEPTION ported from the removed RDKit path (EDITED 2026-11-25, uncompiled/untested) =====
 // Operator: remove the non-native parse, drop nothing. RDKit (chemistry-mcp `chem_analyze`) gave hybridization, ring count, aromatic-ring count and canonical SMILES;
 // the native analysis lacked them. Ported here as stated rules / exact algorithms:

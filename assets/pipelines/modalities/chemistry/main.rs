@@ -1617,12 +1617,30 @@ async fn predict_properties(molecule: &MoleculeData, properties: &[PropertyType]
     Ok(PropertyPredictions { molecule_id: analysis.molecule_id, predictions, unavailable })
 }
 
-async fn find_substructure(_molecule: &MoleculeData, _pattern: &str) -> Result<SubstructureResult, String> {
-    Err("FindSubstructure is not implemented: SMARTS matching needs a substructure engine (use chem-mcp/RDKit); no matches are fabricated".to_string())
+/// NATIVE (EDITED 2026-11-26, uncompiled/untested): substructure search with a pattern in SMILES syntax (molparse::substructure_matches). SMARTS-only query syntax is refused
+/// BY NAME (never approximated); a search that exhausts its budget is an error saying so (undecided), never a partial list presented as complete.
+async fn find_substructure(molecule: &MoleculeData, pattern: &str) -> Result<SubstructureResult, String> {
+    let smarts_only: Vec<&str> = ["#", "~", "*", ";", ",", "!", "$(", "&"].into_iter().filter(|t| { let inside: String = pattern.split('[').skip(1).filter_map(|x| x.split(']').next()).collect::<Vec<_>>().join(" "); match *t { "~" | "*" | "$(" => pattern.contains(t), "#" => inside.contains('#'), _ => inside.contains(t) } }).collect();
+    if !smarts_only.is_empty() { return Err(format!("pattern uses SMARTS query syntax {:?}, which is not native yet (patterns in SMILES syntax are); no matches are fabricated", smarts_only)); }
+    let pat = molparse::parse_smiles(pattern).map_err(|e| format!("pattern: {e}"))?;
+    let Loaded::Mol(tgt, sm) = load_molecule(molecule)? else { return Err("substructure search needs a structure (SMILES / Molfile / XYZ / PDB), not a formula".into()) };
+    let matches = molparse::substructure_matches(&pat, &tgt, 20_000_000).ok_or_else(|| "substructure search budget (20 000 000 steps) exhausted — undecided; no partial list is returned".to_string())?;
+    let id = sm.unwrap_or_else(|| tgt.source.clone());
+    Ok(SubstructureResult { pattern: pattern.to_string(), total_matches: matches.len(), matches: matches.into_iter().map(|a| SubstructureMatch { molecule_id: id.clone(), atom_indices: a }).collect() })
 }
 
-async fn compare_molecules(_molecule1: &MoleculeData, _molecule2: &MoleculeData, _method: SimilarityMethod) -> Result<SimilarityResult, String> {
-    Err("CompareMolecules is not implemented: fingerprint similarity needs a cheminformatics engine (use chem-mcp/RDKit); no similarity value is fabricated".to_string())
+/// NATIVE (EDITED 2026-11-26, uncompiled/untested): similarity of two structures from the native circular fingerprint (molparse::circular_fingerprint, radius 2) as SET
+/// measures: Tanimoto |A∩B|/|A∪B|, Dice 2|A∩B|/(|A|+|B|), cosine |A∩B|/√(|A||B|); ECFP4 = Tanimoto on these radius-2 identifiers. MACCS needs the 166 SMARTS keys → refused
+/// by name. Values compare within this engine only (not RDKit-identical — stated in `common_substructures[0]`).
+async fn compare_molecules(molecule1: &MoleculeData, molecule2: &MoleculeData, method: SimilarityMethod) -> Result<SimilarityResult, String> {
+    if matches!(method, SimilarityMethod::MACCS) { return Err("MACCS keys need the 166 SMARTS key definitions and a SMARTS engine, which are not native yet; no value is fabricated".into()); }
+    let load = |m: &MoleculeData| -> Result<(molparse::ParsedMol, String), String> { match load_molecule(m)? { Loaded::Mol(p, sm) => { let id = sm.unwrap_or_else(|| p.source.clone()); Ok((p, id)) } Loaded::Formula(..) => Err("similarity needs a structure, not a formula".into()) } };
+    let ((a, ida), (b, idb)) = (load(molecule1)?, load(molecule2)?);
+    let (fa, fb) = (molparse::circular_fingerprint(&a, 2), molparse::circular_fingerprint(&b, 2));
+    let (i, na, nb) = (fa.intersection(&fb).count() as f64, fa.len() as f64, fb.len() as f64);
+    if na == 0.0 || nb == 0.0 { return Err("a molecule has no heavy atoms — similarity undefined".into()); }
+    let similarity = match method { SimilarityMethod::Dice => 2.0 * i / (na + nb), SimilarityMethod::Cosine => i / (na * nb).sqrt(), _ => i / (na + nb - i) };
+    Ok(SimilarityResult { molecule1_id: ida, molecule2_id: idb, method, similarity, common_substructures: vec![format!("basis: native circular fingerprint radius 2, unfolded identifier sets ({} and {} identifiers, {} shared); not RDKit-identical", na, nb, i)] })
 }
 
 async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, String> {

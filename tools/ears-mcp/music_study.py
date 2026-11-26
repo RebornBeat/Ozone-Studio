@@ -252,17 +252,19 @@ def study(path):
 
 def native_loudness(path):
     """Integrated loudness from the audio PIPELINE (`Analyze` → `loudness_lufs`, BS.1770-4 K-weighting derived for any sample rate, -70 / -10 LU gating); when the engine
-    reports the value ABSENT (e.g. no 400 ms block above the absolute gate) the reason is returned, never 0.0. Loudness RANGE (LRA) is not native yet — listed, not dropped.
+    reports the value ABSENT (e.g. no 400 ms block above the absolute gate) the reason is returned, never 0.0. Loudness RANGE (LRA, EBU Tech 3342) comes from the same engine (2026-11-26).
     ffmpeg's ebur128 (`lufs_ffmpeg`) and the in-repo `lufs()` stay ONLY as parity references in the tests."""
     import subprocess
     binp = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
     p = subprocess.run([binp, "--input", json.dumps({"action": {"type": "Analyze", "audio_data": {"FilePath": path}}})], capture_output=True, text=True, timeout=1800)
     try: j = json.loads(p.stdout)
-    except Exception: return {"error": f"native audio engine returned no JSON: {(p.stderr or p.stdout)[:300]}", "not_native_yet": ["loudness_range_lu"]}
-    if not j.get("success"): return {"error": j.get("error"), "not_native_yet": ["loudness_range_lu"]}
+    except Exception: return {"error": f"native audio engine returned no JSON: {(p.stderr or p.stdout)[:300]}"}
+    if not j.get("success"): return {"error": j.get("error")}
     res = j.get("result") or {}; absent = (res.get("absent") or (res.get("metadata") or {}).get("absent") or {})
-    if "loudness_lufs" in absent: return {"integrated_lufs": None, "absent_reason": absent["loudness_lufs"], "engine": "audio pipeline (BS.1770-4)", "not_native_yet": ["loudness_range_lu"]}
-    return {"integrated_lufs": res.get("loudness_lufs"), "engine": "audio pipeline (BS.1770-4)", "not_native_yet": ["loudness_range_lu"]}
+    md = res.get("metadata") or {}   # 2026-11-26: the engine now measures the loudness RANGE too (EBU Tech 3342) — value or its absent reason
+    lra = {"loudness_range_lu": md.get("loudness_range_lu")} if "loudness_range_lu" in md else {"loudness_range_lu": None, "loudness_range_absent_reason": absent.get("loudness_range_lu", "not reported by the engine")}
+    if "loudness_lufs" in absent: return {"integrated_lufs": None, "absent_reason": absent["loudness_lufs"], "engine": "audio pipeline (BS.1770-4 / EBU Tech 3342)", **lra}
+    return {"integrated_lufs": res.get("loudness_lufs"), "engine": "audio pipeline (BS.1770-4 / EBU Tech 3342)", **lra}
 
 
 if __name__ == "__main__":

@@ -1463,7 +1463,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 let mut lg = Vec::new(); let simp = mexpr::simplify(&whole, &mut lg);
                 let mut ids = Vec::new(); mexpr::identifiers(&whole, &mut ids); ids.sort(); ids.dedup();
                 let mut t = Vec::new(); mexpr::tree(&lhs, None, &mut t); if let Some(r) = &rhs { let root = t.len(); mexpr::tree(r, None, &mut t); let _ = root; }
-                let sols: Vec<serde_json::Value> = match &rhs { Some(r) => ids.iter().map(|v| match mexpr::solve_linear(&lhs, r, v) { Some(x) => serde_json::json!({"symbol": v, "solution": mexpr::to_string(&x), "method": "exact linear"}), None => serde_json::json!({"symbol": v, "solution": null, "reason": "not linear in this symbol (nonlinear solving not native yet)"}) }).collect(), None => vec![] };
+                let sols: Vec<serde_json::Value> = match &rhs { Some(r) => ids.iter().map(|v| match mexpr::solve_linear(&lhs, r, v) { Some(x) => serde_json::json!({"symbol": v, "solution": mexpr::to_string(&x), "method": "exact linear"}), None => match mexpr::solve_polynomial(&lhs, r, v) { Ok(p) => serde_json::json!({"symbol": v, "solution": null, "polynomial": p, "method": "polynomial roots (numeric, residuals stated)"}), Err(why) => serde_json::json!({"symbol": v, "solution": null, "reason": format!("not linear in this symbol; {why}")}) } }).collect(), None => vec![] };
                 rows.push(serde_json::json!({"line": k, "text": line, "status": "ok", "is_equation": rhs.is_some(), "lhs": mexpr::to_string(&lhs), "rhs": rhs.as_ref().map(mexpr::to_string), "simplified": mexpr::to_string(&simp), "simplify_log": lg, "symbols": ids, "tree": t.iter().map(|(i, p, l)| serde_json::json!({"i": i, "parent": p, "label": l})).collect::<Vec<_>>(), "solutions": sols}));
                 eqs.push((k, whole));
             }
@@ -2356,6 +2356,48 @@ mod mexpr {
         if let Expr::Num(n) = a { if n == 0.0 { return None; } }
         let c = simplify(&subst(&f, v, &Expr::Num(0.0)), &mut lg);
         Some(simplify(&b('/', Expr::Neg(Box::new(c)), a), &mut lg))
+    }
+    /// NONLINEAR (EDITED 2026-11-26, uncompiled/untested): lhs = rhs as a POLYNOMIAL in v with v the ONLY symbol. Structure check first (+ − × of polynomials, ^ by a
+    /// non-negative integer constant, ÷ by a v-free constant); coefficients exactly from Taylor at 0 (a_k = f⁽ᵏ⁾(0)/k! via the symbolic derivative); ALL complex roots by
+    /// Durand–Kerner, each polished by Newton; a root is reported REAL when its imaginary part is below 1e-9·max(1,|z|), with its residual |p(x)| (measured, so the reader
+    /// sees how well it satisfies the equation). Err names why not: other symbols, a non-polynomial form (sin, exp, v in an exponent, v in a denominator), degree 0.
+    pub fn solve_polynomial(lhs: &Expr, rhs: &Expr, v: &str) -> Result<serde_json::Value, String> {
+        let f = b('-', lhs.clone(), rhs.clone());
+        let mut ids = Vec::new(); identifiers(&f, &mut ids); ids.sort(); ids.dedup();
+        if ids.iter().any(|x| x != v) { return Err(format!("other symbols {:?} — roots in closed form over several symbols are not native yet", ids.iter().filter(|x| *x != v).collect::<Vec<_>>())); }
+        fn deg(e: &Expr, v: &str) -> Option<u32> { match e {
+            Expr::Num(_) => Some(0), Expr::Var(x) => Some(if x == v { 1 } else { 0 }), Expr::Neg(a) => deg(a, v),
+            Expr::Bin('+', x, y) | Expr::Bin('-', x, y) => Some(deg(x, v)?.max(deg(y, v)?)), Expr::Bin('*', x, y) => Some(deg(x, v)? + deg(y, v)?),
+            Expr::Bin('/', x, y) => if has_var(y, v) { None } else { deg(x, v) },
+            Expr::Bin('^', x, y) => match **y { Expr::Num(n) if n >= 0.0 && n.fract() == 0.0 && n <= 4096.0 => Some(deg(x, v)? * n as u32), _ => if has_var(x, v) || has_var(y, v) { None } else { Some(0) } },
+            Expr::Bin(..) => None, Expr::Call(_, a) => if a.iter().any(|z| has_var(z, v)) { None } else { Some(0) } } }
+        let n = deg(&f, v).ok_or("not a polynomial in the symbol (a function of it, the symbol in an exponent or a denominator) — numeric root-finding for general functions is not native yet")? as usize;
+        let at0 = |e: &Expr| eval(e, &|name: &str| if name == v { Some(0.0) } else { None });
+        let mut coef = Vec::with_capacity(n + 1); let mut d = f.clone(); let mut fact = 1.0f64; let mut lg = Vec::new();
+        for k in 0..=n { if k > 0 { d = simplify(&diff(&d, v)?, &mut lg); fact *= k as f64; } coef.push(at0(&d)? / fact); }   // coef[k] = a_k
+        while coef.len() > 1 && *coef.last().unwrap() == 0.0 { coef.pop(); }
+        let n = coef.len() - 1;
+        if n == 0 { return Ok(serde_json::json!({"degree": 0, "real_roots": [], "note": if coef[0] == 0.0 { "the equation holds for every value (identity)" } else { "no solution (a non-zero constant)" }})); }
+        // Durand–Kerner on the monic polynomial
+        let lead = coef[n]; let c: Vec<f64> = coef.iter().map(|x| x / lead).collect();
+        type C = (f64, f64); let mul = |a: C, b: C| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0); let sub = |a: C, b: C| (a.0 - b.0, a.1 - b.1);
+        let div = |a: C, b: C| { let d = b.0 * b.0 + b.1 * b.1; ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d) };
+        let p = |z: C| -> C { let mut r: C = (1.0, 0.0); for k in (0..n).rev() { r = mul(r, z); r.0 += c[k]; } r };   // Horner, monic
+        let radius = 1.0 + c[..n].iter().fold(0.0f64, |m, x| m.max(x.abs()));   // Cauchy bound
+        let mut z: Vec<C> = (0..n).map(|k| { let t = 2.0 * std::f64::consts::PI * k as f64 / n as f64 + 0.4; (radius * t.cos(), radius * t.sin()) }).collect();
+        let mut iters = 0;
+        for it in 0..10_000 { iters = it + 1; let mut moved = 0.0f64;
+            for i in 0..n { let mut den: C = (1.0, 0.0); for j in 0..n { if i != j { den = mul(den, sub(z[i], z[j])); } } if den == (0.0, 0.0) { continue; }
+                let step = div(p(z[i]), den); z[i] = sub(z[i], step); moved = moved.max((step.0 * step.0 + step.1 * step.1).sqrt()); }
+            if moved <= 1e-14 * radius { break; } }
+        let pr = |x: f64| coef.iter().rev().fold(0.0, |acc, a| acc * x + a);   // original (non-monic) polynomial, Horner
+        let dpr = |x: f64| { let mut r = 0.0; for k in (1..=n).rev() { r = r * x + k as f64 * coef[k]; } r };
+        let mut real: Vec<serde_json::Value> = Vec::new(); let mut complex = 0usize;
+        for &(re, im) in &z {
+            if im.abs() <= 1e-9 * (re * re + im * im).sqrt().max(1.0) { let mut x = re; for _ in 0..50 { let dd = dpr(x); if dd == 0.0 { break; } let nx = x - pr(x) / dd; if (nx - x).abs() <= 1e-15 * x.abs().max(1.0) { x = nx; break; } x = nx; }
+                real.push(serde_json::json!({"root": x, "residual": pr(x).abs()})); } else { complex += 1; } }
+        real.sort_by(|a, b| a["root"].as_f64().partial_cmp(&b["root"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(serde_json::json!({"degree": n, "coefficients_low_to_high": coef, "real_roots": real, "non_real_roots": complex, "iterations": iters, "method": "exact coefficients (Taylor at 0) → Durand–Kerner (all roots) → Newton polish; real = |Im| ≤ 1e-9·max(1,|z|); repeated roots converge slowly (see residuals)"}))
     }
     /// Are two expressions the same function? "symbolic" when simplify(a − b) is 0; else "numeric" when they agree (relative 1e-9) at 7 deterministic sample assignments
     /// of every identifier (evidence, NOT a proof — the label says which); "different" when any sample disagrees; "undecided" when no sample could be evaluated.

@@ -1875,6 +1875,30 @@ fn integrated_lufs(pcm: &Pcm) -> Option<f64> {
     Some(loud(rel_gated.iter().sum::<f64>() / rel_gated.len() as f64))
 }
 
+/// LOUDNESS RANGE (EDITED 2026-11-26, uncompiled/untested) per EBU Tech 3342: short-term loudness (3 s K-weighted blocks, 0.1 s step), absolute gate -70 LUFS, relative
+/// gate -20 LU below the power-mean loudness of the absolute-gated blocks; LRA = 95th − 10th percentile of the remaining short-term loudness values (sorted values,
+/// linear interpolation between ranks — stated; libebur128 uses a 0.1 LU histogram, so values can differ by up to its bin width). None when shorter than one 3 s block
+/// or every block is gated out. Channel weights 1.0, as for the integrated value.
+fn loudness_range_lu(pcm: &Pcm) -> Option<f64> {
+    let fs = pcm.sample_rate as f64;
+    let (block, step) = ((3.0 * fs) as usize, ((0.1 * fs) as usize).max(1));
+    if block == 0 || pcm.frames() < block { return None; }
+    let kw: Vec<Vec<f64>> = pcm.channels.iter().map(|c| k_weight(c, fs)).collect();
+    // running sums of squares make every 3 s block O(1)
+    let cums: Vec<Vec<f64>> = kw.iter().map(|ch| { let mut c = Vec::with_capacity(ch.len() + 1); c.push(0.0); for v in ch { let l = *c.last().unwrap(); c.push(l + v * v); } c }).collect();
+    let loud = |p: f64| -0.691 + 10.0 * p.max(1e-12).log10();
+    let mut st: Vec<(f64, f64)> = Vec::new(); let mut s = 0usize;
+    while s + block <= pcm.frames() { let p: f64 = cums.iter().map(|c| (c[s + block] - c[s]) / block as f64).sum(); st.push((p, loud(p))); s += step; }
+    let abs: Vec<(f64, f64)> = st.into_iter().filter(|x| x.1 > -70.0).collect();
+    if abs.is_empty() { return None; }
+    let rel_thr = loud(abs.iter().map(|x| x.0).sum::<f64>() / abs.len() as f64) - 20.0;
+    let mut l: Vec<f64> = abs.iter().filter(|x| x.1 > rel_thr).map(|x| x.1).collect();
+    if l.is_empty() { return None; }
+    l.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pct = |q: f64| { let r = q * (l.len() - 1) as f64; let (i, f) = (r.floor() as usize, r - r.floor()); if i + 1 < l.len() { l[i] + f * (l[i + 1] - l[i]) } else { l[i] } };
+    Some(pct(0.95) - pct(0.10))
+}
+
 fn zero_crossing_rate(x: &[f32]) -> f64 {
     if x.len() < 2 {
         return 0.0;
@@ -2279,6 +2303,11 @@ async fn analyze_audio(
             0.0
         }
     };
+    // EBU Tech 3342 loudness range (EDITED 2026-11-26): a measured value in metadata, or absent with its reason
+    match loudness_range_lu(&pcm) {
+        Some(lra) => { metadata.insert("loudness_range_lu".to_string(), Value::from(lra)); metadata.insert("loudness_range_method".to_string(), Value::from("EBU Tech 3342: 3 s short-term blocks, 0.1 s step, -70 LUFS absolute and -20 LU relative gates, 95th − 10th percentile (interpolated ranks)")); }
+        None => { absent.insert("loudness_range_lu".to_string(), "needs at least one 3 s block above the absolute gate (-70 LUFS)".to_string()); }
+    }
     metadata.insert(
         "loudness_method".to_string(),
         Value::from("ITU-R BS.1770-4 K-weighted, gated (-70 LUFS absolute, -10 LU relative), all channel weights 1.0"),

@@ -296,3 +296,21 @@ J16 + H23: graph / aggregate / coverage / lineage views, per-profile and per-mod
   - Several shells are listed one by one; cavities are not resolved, so no total is claimed.
   - Still open: STEP and IGES volumes need tessellation (C5b).
   - B1 test: a FreeCAD box .brp gives the volume a·b·c and the centroid at the box centre.
+- **§5.6 native items (done as edits, 2026-11-26):**
+  - **Fingerprint similarity:** `molparse::circular_fingerprint` gives unfolded ECFP-style identifier sets, radius 2. `CompareMolecules` gives Tanimoto, Dice, cosine and ECFP4 natively. MACCS is refused by name (it needs SMARTS). Values are comparable within this engine only (not RDKit-identical, stated in the result).
+  - **Substructure:** `molparse::substructure_matches` matches patterns in SMILES syntax by subgraph embedding, on element, aromaticity, charge and bond order, one embedding per atom set, with a 20 M-step budget (exhausted = an error saying undecided). `FindSubstructure` refuses SMARTS-only syntax (`#` in brackets, `~`, `*`, `;`, `,`, `!`, `$(`, `&`) by name; bracket primitives such as [CX4] fail the strict bracket parser.
+  - **Loudness range:** audio `loudness_range_lu` per EBU Tech 3342 (3 s blocks, 0.1 s step, -70 / -20 LU gates, 95th − 10th percentile with interpolated ranks; this can differ from libebur128's 0.1 LU histogram by up to a bin). When not measurable it is listed in `absent` with the reason. music_study reads it, and `not_native_yet` is gone from there.
+  - **Nonlinear solve:** math ExprStudy solves a polynomial in one symbol: exact coefficients (Taylor at 0) → Durand–Kerner → Newton polish; real roots with residuals, plus the count of non-real roots. Not native yet, each with a stated reason: other symbols, and non-polynomial forms (general numeric root-finding).
+  - The `not_native_yet` lists in chemistry-mcp and autotool are updated.
+  - **Still not native:**
+    - full SMARTS / MACCS;
+    - conjugation-aware hybridization;
+    - ring-closure stereo marks;
+    - general nonlinear roots;
+    - logP and DIWV (DATA tables).
+  - **B1 tests:**
+    - aspirin vs itself, Tanimoto 1; vs benzene, below 1 and the same both ways;
+    - `c1ccccc1` in toluene, 1 match (6-atom set);
+    - LRA of a 20 s tone with a 10 dB step, about 10 LU;
+    - `x^2 = 2` gives ±√2 with residual ≈ 0;
+    - `x^3 - x = 0` gives -1, 0, 1.
