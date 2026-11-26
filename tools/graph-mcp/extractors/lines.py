@@ -9,18 +9,18 @@ Sources: perspective in the drawing guides (1-/2-point perspective, vanishing po
 import math, os
 import numpy as np
 from graph_extract import G
-import cv2
 
+def _vision(path, **ops):
+    """NATIVE (2026-11-25): the image pipeline's VisionStudy (full resolution) — OpenCV removed."""
+    import json as _j, subprocess as _sp
+    binp = os.environ.get("OZONE_IMAGE_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "image"))
+    r = _sp.run([binp], input=_j.dumps({"action": {"type": "VisionStudy", "path": os.path.abspath(path), **ops}}), capture_output=True, text=True, timeout=86400); jr = _j.loads(r.stdout)
+    if not jr.get("success"): raise ValueError(f"native VisionStudy failed: {jr.get('error')}")
+    return jr["result"]
 def extract(path):
-    img = cv2.imread(path)
-    if img is None: raise ValueError("cannot read image")
-    h0, w0 = img.shape[:2]; sc = min(1.0, 900.0 / max(h0, w0)); img = cv2.resize(img, None, fx=sc, fy=sc) if sc < 1 else img
-    h, w = img.shape[:2]; gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (3, 3), 0)
-    ed = cv2.Canny(gray, 50, 150)
-    minlen = int(0.05 * min(h, w)); gap = max(2, int(0.015 * min(h, w)))
-    raw = cv2.HoughLinesP(ed, 1, np.pi / 360, threshold=max(30, minlen), minLineLength=minlen, maxLineGap=gap)
-    segs = [] if raw is None else [tuple(map(float, r)) for r in np.asarray(raw).reshape(-1, 4)]      # OpenCV 5 returns (N,4), 4.x returned (N,1,4)
-    segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1])); total = len(segs); segs = segs[:400]
+    v = _vision(path, lines=True); w0, h0 = v["size"]; w, h = w0, h0; sc = 1.0    # full resolution (the old 900-px downscale removed)
+    segs = [tuple(map(float, s_)) for s_ in v["lines"]["segments"]]
+    segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1])); total = len(segs)     # every segment (the [:400] cap removed)
     ang = lambda s: math.degrees(math.atan2(s[3] - s[1], s[2] - s[0])) % 180
     g = G(); root = g.node("Image", os.path.basename(path), f"{w0}x{h0}, {len(segs)} line segments", width=w0, height=h0, scale=sc)
     ids = []
@@ -34,7 +34,7 @@ def extract(path):
             d = abs(ang(segs[i]) - ang(segs[j])); d = min(d, 180 - d)
             if d < 2.0: par.append((math.hypot(segs[i][2]-segs[i][0], segs[i][3]-segs[i][1]) + math.hypot(segs[j][2]-segs[j][0], segs[j][3]-segs[j][1]), i, j, d))
     par.sort(reverse=True)
-    for _, i, j, d in par[:600]: g.edge(ids[i], ids[j], "SimilarTo", kind="parallel", angle_diff=round(d, 3))
+    for _, i, j, d in par: g.edge(ids[i], ids[j], "SimilarTo", kind="parallel", angle_diff=round(d, 3))   # every parallel pair (the [:600] cap removed)
     # chains of collinear touching segments
     diag = math.hypot(w, h); parent = list(range(len(segs)))
     def find(x):

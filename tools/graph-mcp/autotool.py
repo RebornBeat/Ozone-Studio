@@ -6,7 +6,7 @@
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
               (distance from each transition to the nearest audio onset)
-  vfx         VFX integration measurements of a CG render against a plate (two images): grain / noise match, colour match (CIELAB means + deltaE), matte edge softness (10-90 % alpha width)
+  vfx         NATIVE image VisionStudy: matte edge width, grain vs plate, CIELAB match — OpenCV removed
   chem        RDKit: canonical SMILES, formula, molecular weight, SSSR rings, Lipinski-style descriptors, common functional groups (SMARTS) from an SDF / SMILES file
 Each tool is read-only on its input."""
 import json, os, sys
@@ -92,39 +92,16 @@ def chem(path):
                     "not_native_yet": ["logp (Crippen)", "stereo identity"]})
     return {"molecules": out, "rejected": rejected, "total": len(items), "engine": "native chemistry pipeline (molparse)"}
 
-def _noise(gray):
-    """high-frequency noise std in FLAT areas: residual after a 5x5 Gaussian blur, measured only where the local gradient is small (the lowest-gradient 40 % of pixels)."""
-    import cv2, numpy as np
-    g = gray.astype("float32"); res = g - cv2.GaussianBlur(g, (5, 5), 1.2)
-    gx = cv2.Sobel(cv2.GaussianBlur(g, (5, 5), 1.2), cv2.CV_32F, 1, 0); gy = cv2.Sobel(cv2.GaussianBlur(g, (5, 5), 1.2), cv2.CV_32F, 0, 1); mag = np.hypot(gx, gy)
-    flat = mag <= np.quantile(mag, 0.4)
-    return float(res[flat].std())
-
 def vfx(path, plate=None):
-    """path = the CG render (PNG with alpha preferred), plate = the live-action / background image."""
-    import cv2, numpy as np
-    r = cv2.imread(path, cv2.IMREAD_UNCHANGED)
-    if r is None: raise ValueError("cannot read render")
-    alpha = r[:, :, 3].astype("float32") / 255.0 if r.ndim == 3 and r.shape[2] == 4 else None
-    rgb = r[:, :, :3]; out = {}
-    if alpha is not None:
-        # matte edge softness: for the pixels with 0.05 < alpha < 0.95 count them against the edge length (perimeter of alpha > 0.5): mean transition width in pixels
-        edge = ((alpha > 0.05) & (alpha < 0.95)).sum(); solid = (alpha > 0.5).astype("uint8")
-        cnts, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE); per = sum(cv2.arcLength(c, True) for c in cnts)
-        out["matte"] = {"edge_pixels": int(edge), "perimeter_px": round(float(per), 1), "mean_edge_width_px": round(float(edge / per), 3) if per > 0 else None, "coverage": round(float(alpha.mean()), 4)}
-    if plate:
-        p = cv2.imread(plate)
-        if p is None: raise ValueError("cannot read plate")
-        mask = (alpha > 0.95) if alpha is not None else np.ones(rgb.shape[:2], bool)
-        if p.shape[:2] != rgb.shape[:2]: p = cv2.resize(p, (rgb.shape[1], rgb.shape[0]))
-        gr, gp = cv2.cvtColor(rgb, cv2.COLOR_BGR2GRAY), cv2.cvtColor(p, cv2.COLOR_BGR2GRAY)
-        nr = _noise(np.where(mask, gr, gr)); npl = _noise(gp)
-        out["grain"] = {"render_noise_std": round(nr, 3), "plate_noise_std": round(npl, 3), "ratio_render_over_plate": round(nr / npl, 3) if npl > 0 else None}
-        # float input -> true CIELAB (L 0..100); the 8-bit path rescales L by 2.55 and would distort deltaE
-        lr, lp = cv2.cvtColor(rgb.astype("float32") / 255.0, cv2.COLOR_BGR2LAB), cv2.cvtColor(p.astype("float32") / 255.0, cv2.COLOR_BGR2LAB)
-        mr, mp = lr[mask].mean(0), lp.reshape(-1, 3).mean(0)
-        out["colour"] = {"render_lab_mean": [round(float(x), 2) for x in mr], "plate_lab_mean": [round(float(x), 2) for x in mp], "delta_e_of_means": round(float(np.linalg.norm(mr - mp)), 2), "render_contrast_L": round(float(lr[mask][:, 0].std()), 2), "plate_contrast_L": round(float(lp[:, :, 0].std()), 2)}
-    out["not_computed"] = ["motion-blur consistency (needs a frame sequence + motion vectors)", "spill / key quality (needs a green-screen plate with a known matte)", "camera-track solve error", "lighting direction match (use art_study on both)"]
+    """NATIVE (2026-11-25): the image pipeline's VisionStudy `vfx` — alpha-matte edge width (4-neighbour boundary length), grain (residual std over the flattest 40 %),
+    CIELAB means vs the plate. OpenCV removed; the native path does not resample a plate of a different size (it says so)."""
+    import subprocess
+    binp = os.environ.get("OZONE_IMAGE_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "image"))
+    act = {"type": "VisionStudy", "path": os.path.abspath(path), "vfx": True, **({"plate": os.path.abspath(plate)} if plate else {})}
+    p = subprocess.run([binp], input=json.dumps({"action": act}), capture_output=True, text=True, timeout=86400); j = json.loads(p.stdout)
+    if not j.get("success"): raise RuntimeError(f"native VisionStudy failed: {j.get('error')}")
+    out = dict(j["result"].get("vfx") or {})
+    out["not_computed"] = ["motion-blur consistency (needs a frame sequence + motion vectors)", "spill / key quality (needs a green-screen plate with a known matte)", "camera-track solve error", "lighting direction match (use art_study)"]
     return out
 
 def cinema(path):

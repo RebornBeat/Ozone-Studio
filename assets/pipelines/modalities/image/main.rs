@@ -39,6 +39,7 @@ pub const MODALITY: &str = "image";
 // ============================================================================
 
 mod art_study;
+mod vision;   // 2026-11-25: native vision primitives (replaces OpenCV in the Python extractors/autotools)
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImageModalityInput {
@@ -48,6 +49,8 @@ pub struct ImageModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ImageAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE vision measurements at FULL resolution (no downscale, no cap): `hue_tiles` (32×32 grid — or the image size if smaller — of circular-mean hue °, mean saturation, mean value), `lines` (Canny 50/150 on a 3×3 Gaussian grey, deterministic Hough segments with the old extractor's length/gap rules), `vfx` (alpha-matte edge width over the 4-neighbour boundary length, grain, CIELAB means vs `plate`).
+    VisionStudy { path: String, #[serde(default)] plate: Option<String>, #[serde(default)] hue_tiles: bool, #[serde(default)] lines: bool, #[serde(default)] vfx: bool },
     /// Analyze image and detect objects, regions, composition
     Analyze {
         image_data: ImageData,
@@ -153,6 +156,8 @@ pub enum ImageResult {
     Region(RegionResult),
     ArtStudy(art_study::ArtStudyResult),
     Empty,
+    /// 2026-11-25: native vision study (catch-all value kept LAST in this untagged enum)
+    Vision(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1123,6 +1128,43 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
+        ImageAction::VisionStudy { path, plate, hue_tiles, lines, vfx } => {
+            let im = vision::load(&path)?; let (w, h) = (im.w, im.h); let g = vision::gray(&im); let mut out = serde_json::Map::new();
+            out.insert("size".into(), serde_json::json!([w, h]));
+            if hue_tiles {
+                let (gx, gy) = (w.min(32), h.min(32)); let mut tiles = Vec::with_capacity(gx * gy);
+                for ty in 0..gy { for tx in 0..gx { let (x0, x1, y0, y1) = (tx * w / gx, (tx + 1) * w / gx, ty * h / gy, (ty + 1) * h / gy); let (mut sx, mut sy, mut ss, mut sv, mut n) = (0f64, 0f64, 0f64, 0f64, 0f64);
+                    for y in y0..y1 { for x in x0..x1 { let k = (y * w + x) * 4; let (hh, s_, v) = vision::hsv(&im.rgba[k..k + 4]); let a = (hh as f64).to_radians(); sx += a.cos(); sy += a.sin(); ss += s_ as f64; sv += v as f64; n += 1.0; } }
+                    tiles.push(serde_json::json!({"x": tx, "y": ty, "hue_deg": ((sy.atan2(sx).to_degrees()) + 360.0) % 360.0, "sat": ss / n.max(1.0), "val": sv / n.max(1.0)})); } }
+                out.insert("hue_tiles".into(), serde_json::json!({"grid": [gx, gy], "tiles": tiles}));
+            }
+            if lines {
+                let b = vision::gauss(&g, w, h, 3, None); let e = vision::canny(&b, w, h, 50.0, 150.0); let m = w.min(h) as f32;
+                let (minlen, gap) = ((0.05 * m).floor(), (0.015 * m).floor().max(2.0));
+                let segs = vision::hough_segments(&e, w, h, 360, (minlen as usize).max(30), minlen, gap);
+                out.insert("lines".into(), serde_json::json!({"segments": segs, "total": segs.len(), "edge_pixels": e.iter().filter(|x| **x).count(), "min_len_px": minlen, "max_gap_px": gap, "method": "deterministic Hough (OpenCV's probabilistic Hough is randomised — not segment-identical)"}));
+            }
+            if vfx {
+                let mut v = serde_json::Map::new();
+                let alpha: Option<Vec<f32>> = if im.rgba.chunks_exact(4).any(|p| p[3] != 255) { Some(im.rgba.chunks_exact(4).map(|p| p[3] as f32 / 255.0).collect()) } else { None };
+                if let Some(a) = &alpha {
+                    let edge = a.iter().filter(|x| **x > 0.05 && **x < 0.95).count(); let solid = |x: usize, y: usize| a[y * w + x] > 0.5;
+                    let mut per = 0usize; for y in 0..h { for x in 0..w { if solid(x, y) { for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] { let (nx, ny) = (x as isize + dx, y as isize + dy); if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize || !solid(nx as usize, ny as usize) { per += 1; } } } } }
+                    v.insert("matte".into(), serde_json::json!({"edge_pixels": edge, "perimeter_px": per, "perimeter_basis": "4-neighbour pixel-boundary length (OpenCV arcLength counts diagonal steps as √2 — not identical)", "mean_edge_width_px": if per > 0 { Some(edge as f64 / per as f64) } else { None }, "coverage": a.iter().map(|x| *x as f64).sum::<f64>() / a.len() as f64}));
+                }
+                if let Some(pp) = &plate {
+                    let pl = vision::load(pp)?; if pl.w != w || pl.h != h { return Err(format!("plate {}×{} differs from the render {}×{} — the native path does not resample (stated, never silently)", pl.w, pl.h, w, h)); }
+                    let gp = vision::gray(&pl); let (nr, np_) = (vision::grain(&g, w, h), vision::grain(&gp, w, h));
+                    v.insert("grain".into(), serde_json::json!({"render_noise_std": nr, "plate_noise_std": np_, "ratio_render_over_plate": if np_ > 0.0 { Some(nr / np_) } else { None }}));
+                    let mask: Vec<bool> = match &alpha { Some(a) => a.iter().map(|x| *x > 0.95).collect(), None => vec![true; w * h] };
+                    let mean_lab = |img: &vision::Img, m: Option<&Vec<bool>>| { let (mut s, mut n) = ([0f64; 3], 0f64); for (i, p) in img.rgba.chunks_exact(4).enumerate() { if m.map_or(true, |mm| mm[i]) { let l = vision::lab(p); for k in 0..3 { s[k] += l[k] as f64; } n += 1.0; } } [s[0] / n.max(1.0), s[1] / n.max(1.0), s[2] / n.max(1.0)] };
+                    let (mr, mp) = (mean_lab(&im, Some(&mask)), mean_lab(&pl, None)); let de = ((mr[0] - mp[0]).powi(2) + (mr[1] - mp[1]).powi(2) + (mr[2] - mp[2]).powi(2)).sqrt();
+                    v.insert("colour".into(), serde_json::json!({"render_lab_mean": mr, "plate_lab_mean": mp, "delta_e_of_means": de, "lab_basis": "sRGB gamma-linearised, D65"}));
+                }
+                out.insert("vfx".into(), serde_json::Value::Object(v));
+            }
+            ("VisionStudy", ImageResult::Vision(serde_json::Value::Object(out)))
+        }
         ImageAction::Analyze {
             image_data,
             depth,

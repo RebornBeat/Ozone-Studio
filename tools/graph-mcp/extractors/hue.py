@@ -4,22 +4,22 @@
 import os
 import numpy as np
 from graph_extract import G
-import cv2
 NAMES = ["red", "yellow", "green", "cyan", "blue", "magenta", "neutral", "dark"]
+def _vision(path, **ops):
+    """NATIVE (2026-11-25): the image pipeline's VisionStudy (full resolution) — OpenCV removed."""
+    import json as _j, subprocess as _sp
+    binp = os.environ.get("OZONE_IMAGE_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "image"))
+    r = _sp.run([binp], input=_j.dumps({"action": {"type": "VisionStudy", "path": os.path.abspath(path), **ops}}), capture_output=True, text=True, timeout=86400); jr = _j.loads(r.stdout)
+    if not jr.get("success"): raise ValueError(f"native VisionStudy failed: {jr.get('error')}")
+    return jr["result"]
 def extract(path):
-    img = cv2.imread(path)
-    if img is None: raise ValueError("cannot read image")
-    h, w = img.shape[:2]; hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV_FULL).astype(float); gx, gy = min(32, w), min(32, h)
+    v = _vision(path, hue_tiles=True); w, h = v["size"]; gx, gy = v["hue_tiles"]["grid"]
     cls = np.zeros((gy, gx), int)
-    for ty in range(gy):
-        for tx in range(gx):
-            t = hsv[ty * h // gy:(ty + 1) * h // gy, tx * w // gx:(tx + 1) * w // gx].reshape(-1, 3)
-            hh = np.deg2rad(t[:, 0] * 360 / 256.0); s = t[:, 1].mean() / 255.0; v = t[:, 2].mean() / 255.0
-            if v < 0.15: cls[ty, tx] = 7
-            elif s < 0.15: cls[ty, tx] = 6
-            else:
-                ang = (np.degrees(np.arctan2(np.sin(hh).mean(), np.cos(hh).mean())) + 360) % 360
-                cls[ty, tx] = int(((ang + 30) % 360) // 60)       # red 330-30, yellow 30-90, green 90-150, cyan 150-210, blue 210-270, magenta 270-330
+    for t in v["hue_tiles"]["tiles"]:
+        if t["val"] < 0.15: c = 7
+        elif t["sat"] < 0.15: c = 6
+        else: c = int(((t["hue_deg"] + 30) % 360) // 60)       # red 330-30, yellow 30-90, green 90-150, cyan 150-210, blue 210-270, magenta 270-330
+        cls[t["y"], t["x"]] = c
     comp = -np.ones((gy, gx), int); zones = []
     for y0 in range(gy):
         for x0 in range(gx):
@@ -31,7 +31,7 @@ def extract(path):
                     yy, xx = y + dy, x + dx
                     if 0 <= yy < gy and 0 <= xx < gx and comp[yy, xx] == -1 and cls[yy, xx] == cls[y0, x0]: comp[yy, xx] = zid; st.append((yy, xx))
             zones.append((int(cls[y0, x0]), tiles))
-    keep = sorted([i for i in range(len(zones)) if len(zones[i][1]) >= 2], key=lambda i: -len(zones[i][1]))[:64]
+    keep = sorted([i for i in range(len(zones)) if len(zones[i][1]) >= 2], key=lambda i: -len(zones[i][1]))   # 2026-11-25: every zone of ≥ 2 tiles (the [:64] cap removed)
     new = {o: n for n, o in enumerate(keep)}; total = gx * gy; major = max(2, int(np.ceil(total * 0.005)))
     g = G(); root = g.node("Image", os.path.basename(path), f"{w}x{h}", width=w, height=h); zn, cen = [], []
     for o in keep:
