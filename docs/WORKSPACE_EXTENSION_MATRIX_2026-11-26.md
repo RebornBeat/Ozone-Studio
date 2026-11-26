@@ -56,3 +56,12 @@
   - Measured: bounding box, exact mean nearest-neighbour spacing (cell grid) and XY bounding-box density.
   - `.laz` still REFUSES (the LASzip decoder is not native yet).
   - The coordinate reference in LAS VLRs is not interpreted. The analysis keeps the default `SensorLocal` label: a known limitation, recorded here.
+- **Next in line (open EDITS, in order):**
+  1. **hyperspectral `.hdr`:** the wired `real.rs` handler (ReadEnviCube) returns its own node / edge JSON, not a `HyperspectralAnalysisResult`. Routing needs either a mapping into the analysis struct or a link-flow branch that records handler graphs directly. **Decide the pattern once; the other real.rs handlers share it.**
+  2. **Simulink:** `.slx` is a zip of XML (shared/xml.rs plus the zip crate); `.mdl` is text.
+  3. **FLIR `.rjpeg` / `.fff`:** APP1 FFF records and Planck constants from the file's own metadata.
+  4. **Kinematics:** MJCF and OSIM (XML via shared/xml.rs), BVH (text), C3D (binary).
+  5. **Geospatial:** SHP (binary + DBF), OSM XML (shared/xml.rs), PBF (protobuf), KMZ (zip + KML).
+  6. **EEG:** GDF, FIF, BrainVision vhdr / vmrk / eeg, CNT, MFF.
+  7. The sidecar design for radar / sonar / EM / IMU / haptic / BCI raw files.
+  8. The workspace → graph-mcp extractor fallback (KiCad, Newick, NumPy).

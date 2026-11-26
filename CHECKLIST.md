@@ -7898,3 +7898,4 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **Workspace extension matrix:** `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md`. Accepted but still REFUSING: eeg, cad (proprietary), kinematics (non-URDF), control, thermal, depth, geospatial. Hyperspectral `.hdr` and the sidecar design are open edits.
 - **2026-11-26:** EEG `.set`, GeoJSON, GPX and KML now link with native analysis; added a shared XML reader. The open refusals are listed in the workspace matrix.
 - **2026-11-26 DEFERRED study:** sense of direction and sense of being ("Bearings", a meta component stacked like the Ears; consent-gated, default OFF). Design in `docs/SENSE_OF_DIRECTION_AND_BEING_DESIGN_2026-11-26.md`. It comes after the higher-priority work.
+- **2026-11-26:** native readers for EDF/BDF (eeg/edf.rs) and PCD/LAS (depth/pointcloud.rs). Extension tables are consistent across host, file_link, tools and UI. Next-in-line list is in the workspace matrix.
