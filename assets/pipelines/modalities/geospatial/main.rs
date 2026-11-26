@@ -1733,13 +1733,13 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             if !(inter_x && inter_y) { continue; }
             let interior = a.1 < b.3 && b.1 < a.3 && a.2 < b.4 && b.2 < a.4;
             let a_in_b = b.1 <= a.1 && a.3 <= b.3 && b.2 <= a.2 && a.4 <= b.4; let b_in_a = a.1 <= b.1 && b.3 <= a.3 && a.2 <= b.2 && b.4 <= a.4;
-            if a_in_b && b_in_a { continue; }
             if let (Some(pa), Some(pb)) = (exact.get(&a.0), exact.get(&b.0)) {
                 let rel = geodesy::exact_relation(pa, pb);
                 let mk = |edges: &mut Vec<GeoGraphEdge>, eid: &mut u64, x: u64, y: u64, t: GeoEdgeType| { edges.push(GeoGraphEdge { edge_id: *eid, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), serde_json::json!("exact")); p }, ..Default::default() }); *eid += 1; };
                 match rel { "within" => { mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses); } "encloses" => { mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses); } "overlaps" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps), "borders" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Borders), _ => {} }
                 continue;
             }                                       // identical boxes: no relation
+            if a_in_b && b_in_a { continue; }   // identical boxes and no exact shapes: no relation from boxes alone
             if a_in_b { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             else if b_in_a { edges.push(GeoGraphEdge { edge_id, from_node: b.0, to_node: a.0, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Encloses, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             else if interior { edges.push(GeoGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: GeoEdgeType::Overlaps, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
