@@ -188,6 +188,7 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
         109 => scene_3d(path, ext),
         112 => match ext {
             "mmcif" => bare(proteomics(json!({"MMCIF": {"file_path": path, "entry_id": null}}))),
+            "ent" => bare(proteomics(json!({"PDB": {"file_path": path, "pdb_id": null, "chain_ids": null}}))),   // 2026-11-26
             _ => no_reader(path, pipeline_id, ext),
         },
         114 => match ext {
@@ -225,7 +226,7 @@ fn cad(path: &str, ext: &str) -> Result<Prepared, String> {
     let variant = match ext {
         "step" | "stp" => "STEP",
         "iges" | "igs" => "IGES",
-        "brep" => "BREP",
+        "brep" | "brp" => "BREP",   // 2026-11-26: .brp = OCC text BRep (native reader)
         "occ" => "OCC",
         "f3d" => "F3D",
         "fcstd" => "FCStd",
@@ -349,7 +350,7 @@ mod tests {
         let exts = [
             "txt", "pdf", "csv", "cif", "gff", "graphml", "sbml", "rs", "html", "svg", "png", "mp3", "mp4", "tex", "mol", "pdb", "fasta", "gb", "edf", "obj", "glb", "gltf",
             "stl", "ply", "step", "stp", "iges", "brep", "occ", "f3d", "fcstd", "sat", "x_t", "x_b", "sldprt", "sldasm", "urdf", "mjcf", "bvh", "c3d", "osim", "slx", "mdl", "simulink",
-            "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif",
+            "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif", "ent", "brp",   // 2026-11-26: ent, brp added
         ];
         for e in exts {
             let key = modality_ext::modality_for_extension(e).unwrap_or_else(|| panic!(".{e} must be accepted"));

@@ -2199,6 +2199,46 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
+            // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — the host links a file with `Analyze` then `CreateGraph(analysis)`. Files the native engine
+            // can read now return a REAL ProteomicsAnalysisResult (so linking them builds a graph instead of failing): PDB / mmCIF / AlphaFold coordinates → one Protein +
+            // one ProteinStructure per chain (every model's conformers included) + every declared secondary-structure range; FASTA → one Protein per record. Values
+            // the file does not state stay absent (NaN / empty / Unknown), never invented. The full residue / contact topology is the protein_structure graph (graph-mcp).
+            let _ = (extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function);
+            let structure_path = match &data { ProteomicsDataSource::PDB { file_path, .. } | ProteomicsDataSource::MMCIF { file_path, .. } | ProteomicsDataSource::AlphaFold { file_path, .. } => Some(file_path.clone()), _ => None };
+            if let Some(fp) = structure_path {
+                let text = match std::fs::read_to_string(&fp) { Ok(t) => t, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{fp}: {e}")), ..Default::default() }) };
+                let fid = std::path::Path::new(&fp).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(); let low = fp.to_lowercase();
+                let st = match (if low.ends_with(".cif") || low.ends_with(".mmcif") { structure::parse_mmcif(&text, &fid) } else { structure::parse_pdb(&text, &fid) }) { Ok(st) => st, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{fp}: {e}")), ..Default::default() }) };
+                let method = match st.method.as_deref().map(|m| m.to_uppercase()) { Some(m) if m.contains("X-RAY") => StructureDeterminationMethod::X_Ray_Crystallography, Some(m) if m.contains("NMR") => StructureDeterminationMethod::NMR,
+                    Some(m) if m.contains("ELECTRON MICROSCOPY") || m.contains("CRYO") => StructureDeterminationMethod::CryoEM, Some(m) if m.contains("NEUTRON") => StructureDeterminationMethod::Neutron_Diffraction, _ => StructureDeterminationMethod::Unknown };
+                let mut res = ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("native structure read of {fp} ({}; {} chains)", st.format, st.chains.len()), ..Default::default() };
+                for c in &st.chains {
+                    let seq: String = c.residues.iter().map(|r| r.one).collect(); let pid = executor.generate_id(); let sid = executor.generate_id();
+                    let base = c.id.rsplit(':').next().unwrap_or(&c.id).to_string(); let nums: Vec<i32> = c.residues.iter().map(|r| r.number).collect();
+                    let (hf, ef) = structure::ss_fractions(c, &st.ss).unwrap_or((f32::NAN, f32::NAN));
+                    res.proteins.push(Protein { protein_id: pid, accession: st.uniprot.get(&base).cloned().unwrap_or_default(), entry_name: format!("{}:{}", st.id, c.id), full_name: format!("{} chain {}", st.id, c.id),
+                        sequence_length: seq.len() as u32, molecular_weight_da: structure::protein_mass(&seq).unwrap_or(f64::NAN), isoelectric_point: structure::isoelectric_point(&seq).map(|x| x as f32).unwrap_or(f32::NAN),
+                        sequence: seq, structure_ids: vec![sid], ..Default::default() });
+                    res.structures.push(ProteinStructure { structure_id: sid, protein_id: pid, pdb_id: Some(st.id.clone()), structure_method: method.clone(), resolution_angstrom: st.resolution, chain_id: c.id.clone(),
+                        residue_count: c.residues.len() as u32, coverage_start: nums.iter().min().copied().unwrap_or(0).max(0) as u32, coverage_end: nums.iter().max().copied().unwrap_or(0).max(0) as u32, file_path: Some(fp.clone()),
+                        secondary_structure_summary: SecondaryStructureSummary { helix_fraction: hf, sheet_fraction: ef, coil_fraction: if hf.is_finite() && ef.is_finite() { 1.0 - hf - ef } else { f32::NAN }, turn_fraction: f32::NAN }, ..Default::default() });
+                    for r in st.ss.iter().filter(|r| r.chain == base) {
+                        res.secondary_structure_regions.push(SecondaryStructureRegion { region_id: executor.generate_id(), protein_id: pid, region_type: match r.kind { structure::SsKind::Helix => SecondaryStructureType::AlphaHelix, structure::SsKind::Sheet => SecondaryStructureType::BetaStrand },
+                            start_residue: r.start.max(0) as u32, end_residue: r.end.max(0) as u32, length_aa: (r.end - r.start + 1).max(0) as u32, ..Default::default() });
+                    }
+                }
+                return Ok(ProteomicsModalityOutput { success: true, analysis: Some(res), ..Default::default() });
+            }
+            if let ProteomicsDataSource::FASTA { file_path, organism } = &data {
+                let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{file_path}: {e}")), ..Default::default() }) };
+                let mut res = ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("native FASTA read of {file_path}"), organism: organism.clone(), ..Default::default() };
+                for (id, seq) in seqprops::parse_fasta(&text) {
+                    let (acc, entry) = structure::split_uniprot_id(&id);
+                    res.proteins.push(Protein { protein_id: executor.generate_id(), accession: acc, entry_name: entry, full_name: id.clone(), sequence_length: seq.len() as u32,
+                        molecular_weight_da: structure::protein_mass(&seq).unwrap_or(f64::NAN), isoelectric_point: structure::isoelectric_point(&seq).map(|x| x as f32).unwrap_or(f32::NAN), organism: organism.clone().unwrap_or_default(), sequence: seq, ..Default::default() });
+                }
+                return Ok(ProteomicsModalityOutput { success: true, analysis: Some(res), ..Default::default() });
+            }
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
             // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {

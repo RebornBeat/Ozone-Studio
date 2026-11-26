@@ -44,6 +44,7 @@ mod semantic_relations;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+mod urdf;   // 2026-11-26: native URDF reader
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -1982,6 +1983,33 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     };
                     (joints, vec![], vec![kin_chain], dof)
                 }
+                // 2026-11-26 (EDITED, uncompiled/untested): URDF is READ NATIVELY (urdf.rs) — every link and joint. Before this, every linked .urdf returned success
+                // with NO joints and NO links (a fake empty success the R-FAB audit missed).
+                KinematicsDataSource::URDF { file_path } => {
+                    let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
+                    let robot = urdf::read(&text).map_err(|e| format!("{file_path}: {e}"))?;
+                    let link_ids: std::collections::HashMap<String, u64> = robot.links.iter().map(|l| (l.name.clone(), executor.generate_id())).collect();
+                    let joints: Vec<Joint> = robot.joints.iter().map(|uj| {
+                        let jt = match uj.kind.as_str() { "revolute" => JointType::Revolute, "continuous" => JointType::Continuous, "prismatic" => JointType::Prismatic, "fixed" => JointType::Fixed,
+                            "floating" => JointType::Floating, "planar" => JointType::Planar, other => JointType::Custom(other.to_string()) };
+                        Joint { joint_id: executor.generate_id(), name: uj.name.clone(), joint_type: jt, parent_link_id: link_ids.get(&uj.parent).copied().unwrap_or(0), child_link_id: link_ids.get(&uj.child).copied().unwrap_or(0),
+                            origin_mm: [uj.xyz_m[0] * 1000.0, uj.xyz_m[1] * 1000.0, uj.xyz_m[2] * 1000.0], orientation_rpy_rad: uj.rpy, axis: uj.axis,
+                            limits: JointLimits { lower: uj.lower.unwrap_or(f64::NAN), upper: uj.upper.unwrap_or(f64::NAN), velocity_limit: uj.velocity, effort_limit: uj.effort, acceleration_limit: None },
+                            is_mimic: uj.mimic.is_some(), mimic_multiplier: uj.mimic.as_ref().map(|m| m.1).unwrap_or(f64::NAN), damping: uj.damping.unwrap_or(f64::NAN), friction: uj.friction.unwrap_or(f64::NAN),
+                            gear_ratio: f64::NAN, ..Default::default() }
+                    }).collect();
+                    let children: std::collections::HashSet<&str> = robot.joints.iter().map(|j| j.child.as_str()).collect();
+                    let links: Vec<Link> = robot.links.iter().map(|ul| Link { link_id: link_ids[&ul.name], name: ul.name.clone(),
+                        parent_joint_id: robot.joints.iter().position(|j| j.child == ul.name).map(|i| joints[i].joint_id),
+                        child_joint_ids: robot.joints.iter().enumerate().filter(|(_, j)| j.parent == ul.name).map(|(i, _)| joints[i].joint_id).collect(),
+                        mass_kg: ul.mass_kg.unwrap_or(f64::NAN), cog_mm: ul.com_m.map(|c| [c[0] * 1000.0, c[1] * 1000.0, c[2] * 1000.0]).unwrap_or([f64::NAN; 3]),
+                        inertia_tensor_kg_mm2: ul.inertia.map(|t| { let mut o = [[0.0; 3]; 3]; for r in 0..3 { for c in 0..3 { o[r][c] = t[r][c] * 1e6; } } o }).unwrap_or([[f64::NAN; 3]; 3]),
+                        is_base: !children.contains(ul.name.as_str()), length_mm: f64::NAN, ..Default::default() }).collect();
+                    let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
+                    (joints, links, vec![], dof)
+                }
+                KinematicsDataSource::MJCF { .. } | KinematicsDataSource::SDF { .. } | KinematicsDataSource::BVH { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: this format is not read natively yet (URDF is) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
                 _ => (vec![], vec![], vec![], 0),
             };
 

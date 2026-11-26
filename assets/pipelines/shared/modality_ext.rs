@@ -81,14 +81,14 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         "obj" | "glb" | "gltf" | "stl" | "ply" => "3d",
 
         // ── parametric cad / kinematics / control / thermal / depth / geospatial / proteomics: self-describing sources only
-        "step" | "stp" | "iges" | "igs" | "brep" | "occ" | "f3d" | "fcstd" | "sat" | "x_t"
+        "step" | "stp" | "iges" | "igs" | "brep" | "brp" | "occ" | "f3d" | "fcstd" | "sat" | "x_t"
         | "x_b" | "sldprt" | "sldasm" => "parametric_cad",
         "urdf" | "mjcf" | "bvh" | "c3d" | "osim" => "kinematics",
         "slx" | "mdl" | "simulink" => "control_systems",
         "rjpeg" | "fff" => "thermal",
         "pcd" | "las" | "laz" => "depth",
         "geojson" | "kml" | "kmz" | "shp" | "gpx" | "osm" | "pbf" => "geospatial",
-        "mmcif" => "proteomics",
+        "mmcif" | "ent" => "proteomics",   // 2026-11-26: .ent = PDB-format protein entry (the native structure reader); .brp (OCC text BRep, FreeCAD's shape file) added to CAD above
 
         _ => return None,
     })

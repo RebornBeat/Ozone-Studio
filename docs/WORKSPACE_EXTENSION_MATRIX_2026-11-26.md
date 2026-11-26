@@ -1,0 +1,41 @@
+# Workspace file linking — every modality, by extension (2026-11-26)
+
+**Question answered:** can every modality's files be added to a workspace, and does adding one actually read it?
+
+**How linking works:** `shared/modality_ext.rs` decides whether an extension is ACCEPTED. Then `src/orchestrator/file_reader.rs` prepares that pipeline's `Analyze`-family input, the pipeline analyses the file, and `CreateGraph` builds the graph. An extension works end to end only if all three hold.
+
+**Status meanings:**
+- **READS:** native analysis, so a graph is built.
+- **REFUSES:** accepted, but the pipeline's Analyze honestly fails ("not implemented"), so the link fails and is retried.
+- **NOT ACCEPTED:** rejected at link time with the stated reason.
+
+| modality | accepted extensions | link status | native path that exists elsewhere / what is missing |
+|---|---|---|---|
+| text | txt md pdf doc(x) rtf odt csv tsv cif mol2 gff vcf graphml gexf dot sbml … | READS | — |
+| code | rs py js ts go java c cpp … json yaml toml xml html css svg | READS | Python and JS/TS parsers are not native yet (capture §5.5) |
+| math | tex latex nb m ipynb rmd qmd … | READS | — |
+| image | png jpg gif webp bmp tiff raw cr2 nef arw dng psd … | READS | — |
+| audio | mp3 wav flac ogg m4a aac aiff opus mid … | READS | — |
+| video | mp4 mov avi mkv webm … | READS | — |
+| chemistry | mol sdf pdb xyz smi smiles inchi | READS | `.pdb` goes to chemistry (the collision rule). Protein PDB structures are better served by proteomics: link them as `.ent` / `.mmcif`, or settle the rule (operator decision) |
+| dna | fasta fa fna faa fastq gbk gb genbank | READS | — |
+| eeg | edf bdf gdf set fif vhdr eeg cnt mff ncs nev ns* plx | **REFUSES** | `Analyze` → `analyze_eeg` is the honest not-implemented. The native EEGLAB `.set/.fdt` reader and span-wise `Measure` exist but `Analyze` does not route to them. **EDIT: route Analyze → native readers (EEGLAB first; EDF next)** |
+| 3d | obj glb gltf stl ply | READS | blend fbx dae usd 3ds not accepted (no reader) |
+| parametric_cad | step stp iges igs brep **brp** (new) occ fcstd | READS | — |
+| parametric_cad | f3d sat x_t x_b sldprt sldasm | **REFUSES** | proprietary / binary kernels with no native reader. **Decision: keep accepted (refusal names the format) or move to NOT ACCEPTED (acceptance == readability)** |
+| kinematics | urdf | READS (new: urdf.rs) | — |
+| kinematics | mjcf bvh c3d osim (and sdf by path rule) | **REFUSES** (new, honest) | was an EMPTY success until today. **EDIT: native MJCF (XML, reuse urdf.rs parse_xml), BVH (text), C3D (binary), OSIM (XML)** |
+| control_systems | slx mdl simulink | **REFUSES** | **EDIT: Simulink .slx is a zip of XML; .mdl is text — readable natively** |
+| thermal | rjpeg fff | **REFUSES** | the radiometric FLIR reader is missing. **EDIT: FLIR JPEG APP1 / FFF raw + Planck constants from the file's own metadata** |
+| depth | pcd las laz | **REFUSES** | header sniffing exists in file_reader but the depth Analyze refuses. **EDIT: native PCD (ascii/binary) and LAS reader; LAZ needs a decompressor** |
+| geospatial | geojson kml kmz shp gpx osm pbf | **REFUSES** | `Analyze` refuses, while the native `GeoStudy` (GeoJSON) exists. **EDIT: route Analyze(GeoJSON) → GeoStudy → GeoAnalysisResult; GPX / KML are XML (urdf.rs parse_xml reusable)** |
+| proteomics | mmcif **ent** (new) | READS (new: structure.rs routed) | `.cif` is read as text by the collision rule (small-molecule CIF vs mmCIF; an `_atom_site` content sniff would settle it) |
+| hyperspectral | (none accepted) | NOT ACCEPTED | `.hdr` is rejected as "not self-describing", but an ENVI header states samples / lines / bands / wavelengths and `ReadEnviCube` is now wired. **EDIT: accept `.hdr` → route Analyze → ReadEnviCube**. `.mat` cubes → `ReadMatCube` (the `.mat` extension is ambiguous across modalities) |
+| radar, sonar, electromagnetic, IMU, haptic, BCI, sound, biology, network_topology | (none accepted) | NOT ACCEPTED | their raw files need parameters the file does not state (sample rate, carrier, geometry). The native handlers take explicit parameters: RangeDopplerCfar, FuseOrientation, ComputeContactFrame. A workspace link of those files needs a **sidecar** stating the parameters. **EDIT: sidecar design `<file>.ozone.json`, accepted only when the sidecar states every required parameter** |
+| graph-mcp-only formats | kicad_pcb, nwk / newick / tre, npy / npz, urdf, pdb / cif (protein_structure) | graphable via `graph_build`, NOT via workspace link | **EDIT: let the workspace link fall back to a graph-mcp extractor when the host table rejects but an extractor accepts the extension** |
+
+**Changed today:**
+- `.brp` and `.ent` accepted, with reader branches and the unit-test list updated.
+- proteomics `Analyze` reads PDB / mmCIF / AlphaFold / FASTA.
+- kinematics reads URDF.
+- MJCF / BVH / C3D / OSIM / SDF stopped returning an empty success.
