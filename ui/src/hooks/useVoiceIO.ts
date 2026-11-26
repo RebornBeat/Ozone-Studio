@@ -157,13 +157,12 @@ export function useVoiceIO(opts: UseVoiceIOOptions): UseVoiceIO {
     try {
       if (!voiceActive) {
         setVoiceError(null);
-        await executePipeline(10, { action: 'StartListening' });
+        // (StartListening / StopListening removed 2026-11-26: the pipeline never listened; this UI owns push-to-talk capture on an explicit click.)
         await startCapture();
         setVoiceActive(true);
       } else {
         setVoiceActive(false);
         const wav = await stopCapture();
-        await executePipeline(10, { action: 'StopListening' });
         if (!wav) return;
         const res = await executePipeline(10, {
           action: 'ProcessAudio',

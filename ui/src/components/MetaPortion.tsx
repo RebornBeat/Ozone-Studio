@@ -422,13 +422,12 @@ export function MetaPortion({ width }: MetaPortionProps) {
 
     try {
       if (!voiceActive) {
-        await executePipeline(10, { action: 'StartListening' });
+        // (StartListening / StopListening removed 2026-11-26: the pipeline never listened; this UI owns push-to-talk capture on an explicit click.)
         await startWhisperCapture();
         setVoiceActive(true);
       } else {
         setVoiceActive(false);
         const wav = await stopWhisperCapture();
-        await executePipeline(10, { action: 'StopListening' });
 
         if (!wav) return;
         const transcribeResult = await executePipeline(10, {

@@ -679,3 +679,19 @@ Unchanged from §6–§8, plus:
   - the CodeModalityOutput Default compile error;
   - the list_devices cap.
 - **Next (general):** the live fake-success arms (review §5); the workspace_tab "would call" marker; then the §8.4 / §13 lists. Consciousness last, untouched.
+
+### 13.11 Context flow review (2026-11-26; `CONTEXT_FLOW_SPANOUT_FANOUT_AGGREGATION_REVIEW_2026-11-26.md`)
+- **ContextAggregation (21) is NOT superseded.** It is the step-context assembler (session, prior design, span-out, the keyword path, coordination and consciousness layers) and the home of the per-scope entry points (ForProject / ForQuery / …).
+- **Operator ruling:** its keyword path runs ALONGSIDE span-out because its searches are training signal: `keyword_hits.jsonl` → traversal_ml. My removal of it was REVERTED, and the rule is saved in memory.
+- **Plan (EDITs, not applied):**
+  - 21's fan-out calls the host span-out, scoped, while keeping its own searches;
+  - ForProject made real from the project's references;
+  - workspace_tab routed through 21 ForProject;
+  - the flat-vs-container project id resolved (`ProjectWorkspaceViewer` → pipelines 6 / 30: verify);
+  - one budget allocation;
+  - the coordination layer reports what it omits;
+  - session reconstruction spans out / chunks instead of dropping;
+  - the consciousness-layer findings go to the consciousness review.
+- **Removed general pipelines this session had zero runtime calls**, so no hit rows were lost.
+- **Also this turn:** voice listening / stop arms are honest refusals, ArchiveInteraction is real, the transcript / archive default caps are removed, and the UI listening no-ops are removed.
+- **workspace_tab GetProjectContext:** now spans out via `/context/span_out`. PENDING: plan step 3 + the id check.

@@ -157,10 +157,13 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
     
     match input {
         VoiceInput::StartListening { language } => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: false, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
+            // 2026-11-26 (fake-success audit): returned success without listening. Listening is the Ears tool (ears-mcp, background/push), the
+            // microphone is consent-gated and OFF until the operator turns it on; recorded audio is transcribed with ProcessAudio.
+            let _ = language;
+            Ok(VoiceOutput { error: Some("listening is not done by this pipeline: it is the Ears tool (ears-mcp), consent-gated (microphone OFF until the operator enables it); send recorded audio with ProcessAudio".to_string()), is_final: false, ..voice_none() })
         }
         VoiceInput::StopListening => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
+            Ok(VoiceOutput { error: Some("nothing to stop: this pipeline never listens (listening = the Ears tool, consent-gated)".to_string()), is_final: true, ..voice_none() })
         }
         VoiceInput::ProcessAudio { audio_base64, format } => {
             // Load settings to check if local Whisper or API
@@ -337,7 +340,9 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
                 error: err, played_locally: played.as_ref().map(|r: &Result<(), String>| r.is_ok()), profiles: if engine_used == "formant" { Some(serde_json::json!({ "approximations": approximations, "tables": avb::tables_source(), "profile_source": avb::take_provenance(), "cell_coverage": avb::take_cell_coverage(), "trajectories": avb::traj_source(), "duration_rules": avb::duration::source(), "segments": if return_segments.unwrap_or(false) { avb::last_segments().into_iter().map(|(l, a, b)| serde_json::json!({ "label": l, "start_ms": a, "end_ms": b })).collect::<Vec<_>>() } else { vec![] } })) } else { None }, engine: Some(engine_used.clone()) })
         }
         VoiceInput::StopSpeaking => {
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
+            // 2026-11-26: playback runs to completion INSIDE Speak (play_wav_b64_locally waits on the player), so nothing from this pipeline
+            // is playing when this call runs. Interrupting speech (barge-in) needs a playback the host owns — recorded as a gap, not faked.
+            Ok(VoiceOutput { error: Some("nothing to stop: speech playback completes inside Speak (it waits on the player); interruption (barge-in) is not built".to_string()), is_final: true, ..voice_none() })
         }
         VoiceInput::Modulate { emotion, variation } => {
             let e: avb::Emotion = serde_json::from_value(emotion).unwrap_or_default();
@@ -364,15 +369,20 @@ pub async fn execute(input: VoiceInput) -> Result<VoiceOutput, String> {
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: Some(settings), transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::GetTranscripts { limit } => {
-            let transcripts = load_transcripts(&storage_path, limit.unwrap_or(50) as usize);
+            let transcripts = load_transcripts(&storage_path, limit.map_or(usize::MAX, |l| l as usize)); // no default cap (2026-11-26; was 50)
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: Some(transcripts), archived: None, error: None, played_locally: None, profiles: None, engine: None })
         }
         VoiceInput::ArchiveInteraction { interaction_id } => {
-            // Archive a specific interaction for review
-            Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None })
+            // 2026-11-26: was an empty success. Now: the transcript entry `interaction_id` paired with the NEXT entry of the other speaker
+            // (a user turn and its reply, or a reply and the turn before it when the id is an assistant entry), appended to archived.json
+            // once (archiving the same id again is reported, not duplicated).
+            match archive_interaction(&storage_path, interaction_id) {
+                Ok(a) => Ok(VoiceOutput { success: true, archived: Some(vec![a]), ..voice_none() }),
+                Err(e) => Ok(VoiceOutput { error: Some(e), ..voice_none() }),
+            }
         }
         VoiceInput::GetArchived { limit } => {
-            let archived = load_archived_interactions(&storage_path, limit.unwrap_or(50) as usize);
+            let archived = load_archived_interactions(&storage_path, limit.map_or(usize::MAX, |l| l as usize)); // no default cap (2026-11-26; was 50)
             Ok(VoiceOutput { success: true, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: Some(archived), error: None, played_locally: None, profiles: None, engine: None })
         }
     }
@@ -426,6 +436,41 @@ fn load_transcripts(storage_path: &str, limit: usize) -> Vec<TranscriptEntry> {
     transcripts.reverse();
     transcripts.truncate(limit);
     transcripts
+}
+
+/// Every field empty / false (success false): arms fill what they produce.
+fn voice_none() -> VoiceOutput {
+    VoiceOutput { success: false, transcription: None, confidence: None, is_final: true, audio_base64: None, voices: None, settings: None, transcripts: None, archived: None, error: None, played_locally: None, profiles: None, engine: None }
+}
+
+/// Pair transcript `id` with the adjacent turn of the other speaker and append it to archived.json (once).
+fn archive_interaction(storage_path: &str, id: u64) -> Result<ArchivedInteraction, String> {
+    let t: Vec<TranscriptEntry> = std::fs::read_to_string(Path::new(storage_path).join("transcripts.json")).ok()
+        .and_then(|c| serde_json::from_str(&c).ok()).ok_or("no transcripts recorded yet")?;
+    let i = t.iter().position(|e| e.id == id).ok_or(format!("transcript {id} not found"))?;
+    let (user, asst) = if t[i].speaker == "assistant" {
+        (t[..i].iter().rev().find(|e| e.speaker != "assistant"), Some(&t[i]))
+    } else {
+        (Some(&t[i]), t[i + 1..].iter().find(|e| e.speaker == "assistant"))
+    };
+    let archived_file = Path::new(storage_path).join("archived.json");
+    let mut all: Vec<ArchivedInteraction> = std::fs::read_to_string(&archived_file).ok().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+    if let Some(a) = all.iter().find(|a| a.interaction_id == id) { return Err(format!("interaction {id} is already archived (at {})", a.timestamp)); }
+    let mut metadata = HashMap::new();
+    if user.is_none() { metadata.insert("note".to_string(), "no user turn found before this reply".to_string()); }
+    if asst.is_none() { metadata.insert("note".to_string(), "no assistant reply recorded after this turn".to_string()); }
+    let a = ArchivedInteraction {
+        interaction_id: id,
+        timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        user_audio_path: user.and_then(|u| u.audio_path.clone()),
+        user_transcript: user.map(|u| u.text.clone()).unwrap_or_default(),
+        assistant_audio_path: asst.and_then(|x| x.audio_path.clone()),
+        assistant_transcript: asst.map(|x| x.text.clone()).unwrap_or_default(),
+        metadata,
+    };
+    all.push(a.clone());
+    std::fs::write(&archived_file, serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| format!("archived.json unwritable: {e}"))?;
+    Ok(a)
 }
 
 fn load_archived_interactions(storage_path: &str, limit: usize) -> Vec<ArchivedInteraction> {

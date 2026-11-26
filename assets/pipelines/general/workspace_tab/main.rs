@@ -784,27 +784,37 @@ pub async fn execute(input: WorkspaceInput) -> Result<WorkspaceOutput, String> {
         }
         
         WorkspaceInput::GetProjectContext { project_id, token_budget } => {
-            let budget = token_budget.unwrap_or(4096);
-            let files = load_file_refs(project_id);
-            
-            // Aggregate context from files (simplified - real impl would call ContextAggregation pipeline)
-            let mut context_parts = vec![];
-            for file in &files {
-                context_parts.push(format!("File: {} ({})", file.name, file.modality));
-            }
-            
-            let context = if context_parts.is_empty() {
-                format!("Project context (no files linked, budget: {} tokens)", budget)
-            } else {
-                format!("Project context ({} files, budget: {} tokens):\n{}", 
-                    files.len(), budget, context_parts.join("\n"))
+            // 2026-11-26 (fake-success audit, then corrected against the context-flow doctrine): this used to return file NAMES labelled
+            // "Project context (budget: N tokens)" with an invented 4096 default that was never applied. Context is never assembled by a list:
+            // it SPANS OUT (docs/SPAN_OUT_AND_RESUME_2026-11-02.md). Seeds = the project's linked references (GetExternalReferences: file /
+            // URL / package reference containers — the project container itself is infrastructure and is never rendered or expanded through);
+            // the host's ONE span-out algorithm (POST /context/span_out) walks their captured relationships best-first, SCOPED to this project,
+            // until the budget. The budget is the caller's (the reading model's window share); no default.
+            let Some(budget) = token_budget else {
+                return Ok(WorkspaceOutput { success: false, workspace: None, workspaces: None, project: None, projects: None, files: None, context: None,
+                    error: Some("token_budget is required: the reading model's window share decides it (no invented default)".into()) });
             };
-            
+            let fail = |e: String| Ok(WorkspaceOutput { success: false, workspace: None, workspaces: None, project: None, projects: None, files: None, context: None, error: Some(e) });
+            let zid = load_workspaces().iter().flat_map(|w| load_projects(w.id)).find(|p| p.id == project_id).and_then(|p| p.zsei_container_id);
+            let Some(zid) = zid else { return fail(format!("project {project_id} has no ZSEI container yet (ListProjects backfills it); nothing to span out from")); };
+            let refs = match zsei_query(serde_json::json!({"GetExternalReferences": {"project_id": zid}})).await { Ok(r) => r, Err(e) => return fail(e) };
+            let seeds: Vec<u64> = refs.get("Containers").or(Some(&refs)).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
+            if seeds.is_empty() { return fail(format!("project {project_id} has no linked files, URLs or packages: no seeds to span out from")); }
+            let resp = reqwest::Client::new().post(format!("{}/context/span_out", ozone_host()))
+                .header("x-oz-internal", std::env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default())
+                .json(&serde_json::json!({"seeds": seeds, "budget_tokens": budget, "include_text": true, "project_id": zid}))
+                .send().await.map_err(|e| format!("span-out request failed: {e}"))?;
+            let v: serde_json::Value = resp.json().await.map_err(|e| format!("span-out response parse failed: {e}"))?;
+            if v.get("success").and_then(|b| b.as_bool()) != Some(true) {
+                return fail(v.get("error").and_then(|e| e.as_str()).unwrap_or("span-out failed").to_string());
+            }
+            let text = v.get("text").and_then(|t| t.as_str()).map(String::from).filter(|t| !t.trim().is_empty());
+            let err = if text.is_none() { Some(format!("span-out from {} seeds packed nothing", seeds.len())) } else { None };
             Ok(WorkspaceOutput {
-                success: true,
+                success: text.is_some(),
                 workspace: None, workspaces: None, project: None, projects: None, files: None,
-                context: Some(context),
-                error: None,
+                context: text,
+                error: err,
             })
         }
     }
