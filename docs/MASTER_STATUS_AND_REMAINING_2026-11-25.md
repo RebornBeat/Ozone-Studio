@@ -72,3 +72,4 @@ STILL NON-NATIVE (labelled, with plans): FreeCAD (Tier 3 regeneration only; STEP
 
 ## 11. Graph feedback loops (2026-11-25)
 Inventory: every modality is analyse → graph (open loop) except text (grammar from graphs), code (cross-file sidecar) and voice (graph-fitted tables). Rule, per-modality candidates, verdicts, gates and ledger F1–F14: docs/GRAPH_FEEDBACK_LOOPS_AUDIT_ALL_MODALITIES_2026-11-25.md.
+Feedback loops EDITED so far (2026-11-25): F1 contract, F2 lines, F3 video (candidates), F4 voice error-cell refit, F6 EEG suspect channels, F7 geospatial exact relations, F8 chemistry atom balance, F9 CAD topology checks, F11 code receiver types, F12 DNA splice signals, F13 proteomics transfer candidates, F14 by design. Remaining: F5 audio, F10 tracking loops; gates for F2/F3/F4 to RUN. Also: CAD C2b (.brp in FCStd) / C3 IGES / C4–C6 tessellation, native Python + JS/TS parsers, convex hull, cinema port, A8, identity hubs I1–I8, K17 tail.
