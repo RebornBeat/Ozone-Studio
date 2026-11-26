@@ -1879,6 +1879,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
             if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(executor, file_path)); }
             if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(executor, file_path)); }
+            if let CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } = &data { return Ok(native_brep_analysis(executor, file_path)); }   // 2026-11-26
             #[allow(unreachable_code, unused_variables)]
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
@@ -2395,7 +2396,13 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     if !unknown.is_empty() { notes.push(format!("FreeCAD object types without a CAD-vocabulary mapping (kept as Unknown, type in the name): {}", unknown.join(", "))); }
     // C2b (EDITED 2026-11-25, uncompiled/untested): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
     let mut faces: Vec<FaceInfo> = Vec::new(); let mut bodies: Vec<SolidBodyInfo> = Vec::new();
-    for (k, (name, text)) in d.brp_texts.iter().enumerate() {
+    for (k, (name, text)) in d.brp_texts.iter().enumerate() { brep_into(name, text, k, &mut faces, &mut bodies, &mut notes); }
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, bodies, processing_notes: notes, ..Default::default() };
+    CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+}
+
+/// One OCC .brp text → faces (surface type, tessellated area) + closed-shell bodies (volume, centroid) + notes. Shared by the FCStd reader and plain .brp files (2026-11-26).
+fn brep_into(name: &str, text: &str, k: usize, faces: &mut Vec<FaceInfo>, bodies: &mut Vec<SolidBodyInfo>, notes: &mut Vec<String>) {
         let b = brep::read(text);
         // C6/C7 (EDITED 2026-11-26, uncompiled/untested): enclosed volume + centroid of each closed shell of the stored tessellation (brep::shells states why when not computed)
         match brep::shells(&b) {
@@ -2410,8 +2417,17 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
         notes.push(format!("{name}: native BRep — shapes {:?}; {} surfaces; {} faces; {} stored triangulations (face areas are TESSELLATED approximations at the file's deflection; volume: see the shell notes){}", b.shape_counts, b.surfaces.len(), b.faces.len(), b.tri_areas.len(), if b.notes.is_empty() { String::new() } else { format!("; {}", b.notes.join("; ")) }));
         let st = |n: &str| { let base = n.trim_start_matches("TRIMMED(").trim_start_matches("OFFSET(").trim_end_matches(')'); match base { "PLANE" => SurfaceType::Plane, "CYLINDRICAL_SURFACE" => SurfaceType::Cylinder, "CONICAL_SURFACE" => SurfaceType::Cone, "SPHERICAL_SURFACE" => SurfaceType::Sphere, "TOROIDAL_SURFACE" => SurfaceType::Torus, "B_SPLINE_SURFACE" => SurfaceType::BSplineSurface, "SURFACE_OF_REVOLUTION" => SurfaceType::Revolution, "SURFACE_OF_LINEAR_EXTRUSION" => SurfaceType::Extrusion, _ => SurfaceType::Unrecognised } };
         for f in &b.faces { let s = f.surface.and_then(|i| b.surfaces.get(i - 1)); faces.push(FaceInfo { face_id: (k as u64 + 1) * 1_000_000 + f.index as u64, body_id: k as u64 + 1, surface_type: s.map(|x| st(&x.kind)).unwrap_or(SurfaceType::Unrecognised), area_mm2: f.area_mm2_tessellated.unwrap_or(f64::NAN), center_mm: [f64::NAN; 3], ..Default::default() }); }
-    }
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, bodies, processing_notes: notes, ..Default::default() };
+}
+
+/// 2026-11-26 (EDITED, uncompiled/untested): a plain OpenCASCADE .brp file (CADDataSource::BREP / OCC) is read by the same native BRep reader the FCStd path uses
+/// (it was only reachable inside .FCStd archives; a .brp given directly got the "not implemented" refusal).
+fn native_brep_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
+    let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e} (binary BRep is not read yet — C8)")), ..Default::default() } };
+    if !text.contains("CASCADE Topology") { return CADModalityOutput { success: false, error: Some(format!("{file_path}: not an OCC text BRep (no 'CASCADE Topology' header)")), ..Default::default() }; }
+    let (mut faces, mut bodies, mut notes) = (Vec::new(), Vec::new(), vec!["engine: native OCC BRep text reader (brep.rs)".to_string()]);
+    let name = std::path::Path::new(file_path).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    brep_into(&name, &text, 0, &mut faces, &mut bodies, &mut notes);
+    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "BRep".into(), source_path: Some(file_path.to_string()), is_assembly: false, faces, bodies, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 

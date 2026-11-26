@@ -2199,9 +2199,8 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         ProteomicsModalityAction::Analyze { data, extract_structure, extract_interactions, extract_modifications, extract_expression, extract_function } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomics analysis provider (proteomics-mcp) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 ProteomicsDataSource::FASTA { file_path, organism } => format!("FASTA: {} org={:?}", file_path, organism),
                 ProteomicsDataSource::PDB { file_path, pdb_id, .. } => format!("PDB: {} id={:?}", file_path, pdb_id),
@@ -2215,7 +2214,7 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
                 ProteomicsDataSource::RemoteQuery { database, query, .. } => format!("RemoteQuery: {:?} {}", database, query),
                 ProteomicsDataSource::MultiSource { sources } => format!("MultiSource: {} sources", sources.len()),
             };
-            Ok(ProteomicsModalityOutput { success: true, analysis: Some(ProteomicsAnalysisResult { analysis_id, source_description, ..Default::default() }), ..Default::default() })
+            return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{} — received: {}", "proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomics analysis provider (proteomics-mcp) to enable it", source_description)), ..Default::default() });
         }
 
         ProteomicsModalityAction::CreateGraph { analysis, project_id } => {

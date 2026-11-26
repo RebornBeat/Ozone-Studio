@@ -1855,9 +1855,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
         BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BCIModalityOutput { success: false, error: Some("BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 BCIDataSource::EEGWithMarkers { file_path, paradigm, .. } =>
                     format!("EEG+Markers: {} paradigm={:?}", file_path, paradigm),
@@ -1874,17 +1873,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                 BCIDataSource::LiveHardware { endpoint, hardware, channel_count, .. } =>
                     format!("Live {:?}: {} {} ch", hardware, endpoint, channel_count),
             };
-            let (electrode_count, sample_rate_hz, paradigm) = match &data {
-                BCIDataSource::InvasiveNeural { electrode_count, sample_rate_hz, .. } => (*electrode_count, *sample_rate_hz, None),
-                BCIDataSource::EEGWithMarkers { paradigm, .. } => (64, 1000, Some(paradigm.clone())),
-                BCIDataSource::LiveHardware { channel_count, sample_rate_hz, .. } => (*channel_count, *sample_rate_hz, None),
-                _ => (64, 250, None),
-            };
-            Ok(BCIModalityOutput {
-                success: true,
-                analysis: Some(BCIAnalysisResult { analysis_id, source_description, electrode_count, sample_rate_hz, paradigm, ..Default::default() }),
-                ..Default::default()
-            })
+            return Ok(BCIModalityOutput { success: false, error: Some(format!("{} — received: {}", "BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         BCIModalityAction::CreateGraph { analysis, project_id } => {

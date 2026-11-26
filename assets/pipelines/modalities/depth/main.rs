@@ -1672,9 +1672,8 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
         DepthModalityAction::Analyze { data, extract_surfaces, extract_objects, extract_normals, compute_topology, compute_occlusion } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(DepthModalityOutput { success: false, error: Some("depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 DepthDataSource::LiDARFile { file_path, format, .. } => format!("LiDAR {:?}: {}", format, file_path),
                 DepthDataSource::PCDFile { file_path, .. } => format!("PCD: {}", file_path),
@@ -1688,11 +1687,7 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
                 DepthDataSource::ExternalPointCloud { points, source_modality, .. } => format!("External {}: {} pts", source_modality, points.len()),
                 DepthDataSource::LiveStream { endpoint, sensor_type, .. } => format!("Live {:?}: {}", sensor_type, endpoint),
             };
-            Ok(DepthModalityOutput {
-                success: true,
-                analysis: Some(DepthAnalysisResult { analysis_id, source_description, ..Default::default() }),
-                ..Default::default()
-            })
+            return Ok(DepthModalityOutput { success: false, error: Some(format!("{} — received: {}", "depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         DepthModalityAction::CreateGraph { analysis, project_id } => {

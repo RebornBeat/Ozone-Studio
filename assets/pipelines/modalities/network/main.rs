@@ -1883,9 +1883,8 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
         NetworkModalityAction::Analyze { data, discover_hosts, map_services, analyze_flows, detect_anomalies, compute_resilience } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(NetworkModalityOutput { success: false, error: Some("network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 NetworkDataSource::NmapXML { file_path } => format!("nmap: {}", file_path),
                 NetworkDataSource::PcapFile { file_path, link_type } => format!("pcap: {} link={:?}", file_path, link_type),
@@ -1902,16 +1901,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                 NetworkDataSource::LiveCapture { interface, filter } => format!("live: {} filter={:?}", interface, filter),
                 NetworkDataSource::MultiSource { sources, .. } => format!("multi: {} sources", sources.len()),
             };
-            Ok(NetworkModalityOutput {
-                success: true,
-                analysis: Some(NetworkAnalysisResult {
-                    analysis_id, source_description,
-                    topology_type: TopologyType::Unknown,
-                    capture_timestamp: executor.generate_id() as f64 / 1e9,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
+            return Ok(NetworkModalityOutput { success: false, error: Some(format!("{} — received: {}", "network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         NetworkModalityAction::CreateGraph { analysis, project_id } => {

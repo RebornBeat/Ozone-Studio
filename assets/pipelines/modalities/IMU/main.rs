@@ -2008,10 +2008,9 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
         IMUModalityAction::Analyze { data, run_fusion, classify_motion, detect_events, estimate_trajectory, compute_vibration } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(IMUModalityOutput { success: false, error: Some("IMU analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a IMU analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let (source_description, sensor_model, sample_rate_hz) = match &data {
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
+            let (source_description, ..) = match &data {
                 IMUDataSource::CSVFile { file_path, .. } =>
                     (format!("CSV: {}", file_path), IMUSensorModel::Unknown, 100.0f32),
                 IMUDataSource::HDF5File { file_path, sample_rate_hz, .. } =>
@@ -2031,18 +2030,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                 IMUDataSource::MultiIMUFiles { streams } =>
                     (format!("MultiIMU: {} streams", streams.len()), IMUSensorModel::Unknown, streams.first().map(|s| s.sample_rate_hz).unwrap_or(100.0)),
             };
-
-            Ok(IMUModalityOutput {
-                success: true,
-                analysis: Some(IMUAnalysisResult {
-                    analysis_id,
-                    source_description,
-                    sensor_model,
-                    sample_rate_hz,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
+            return Ok(IMUModalityOutput { success: false, error: Some(format!("{} — received: {}", "IMU analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a IMU analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         IMUModalityAction::CreateGraph { analysis, project_id } => {

@@ -1649,9 +1649,8 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
         ThermalModalityAction::Analyze { data, detect_hotspots, detect_coldspots, compute_gradients, classify_materials, detect_anomalies } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(ThermalModalityOutput { success: false, error: Some("thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 ThermalDataSource::ThermalImageFile { file_path, format, sensor, .. } =>
                     format!("ThermalImage: {} {:?} sensor={:?}", file_path, format, sensor.as_ref().map(|s| &s.model)),
@@ -1672,7 +1671,7 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
                 ThermalDataSource::MultiSpectralThermal { lwir_path, mwir_path, .. } =>
                     format!("MultiSpectral: LWIR={} MWIR={:?}", lwir_path, mwir_path),
             };
-            Ok(ThermalModalityOutput { success: true, analysis: Some(ThermalAnalysisResult { analysis_id, source_description, ..Default::default() }), ..Default::default() })
+            return Ok(ThermalModalityOutput { success: false, error: Some(format!("{} — received: {}", "thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         ThermalModalityAction::CreateGraph { analysis, project_id } => {

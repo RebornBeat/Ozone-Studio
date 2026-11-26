@@ -2060,10 +2060,9 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
         HapticModalityAction::Analyze { data, extract_contact_events, extract_texture, extract_force_profiles, extract_vibration, classify_material } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(HapticModalityOutput { success: false, error: Some("haptic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a haptic analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let (source_description, sensor_model) = match &data {
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
+            let (source_description, ..) = match &data {
                 HapticDataSource::TactileArrayFile { file_path, sensor_model, array_rows, array_cols, sample_rate_hz, .. } =>
                     (format!("TactileArray: {} {:?} {}×{} @{:.0}Hz", file_path, sensor_model, array_rows, array_cols, sample_rate_hz), sensor_model.clone()),
                 HapticDataSource::ForceTorqueFile { file_path, sensor_model, sample_rate_hz, .. } =>
@@ -2083,7 +2082,7 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
                 HapticDataSource::RawData { pressure_maps, force_torque, .. } =>
                     (format!("RawData: {} pmaps {} ft samples", pressure_maps.len(), force_torque.len()), TactileSensorModel::Unknown),
             };
-            Ok(HapticModalityOutput { success: true, analysis: Some(HapticAnalysisResult { analysis_id, source_description, sensor_model, sample_rate_hz: 1000.0, ..Default::default() }), ..Default::default() })
+            return Ok(HapticModalityOutput { success: false, error: Some(format!("{} — received: {}", "haptic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a haptic analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         HapticModalityAction::CreateGraph { analysis, project_id } => {

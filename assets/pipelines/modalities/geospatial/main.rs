@@ -1853,9 +1853,8 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
         GeoModalityAction::Analyze { data, extract_features, build_topology, compute_terrain, extract_routes } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 GeoDataSource::GeoJSON { file_path } => format!("GeoJSON: {}", file_path),
                 GeoDataSource::Shapefile { file_path, .. } => format!("Shapefile: {}", file_path),
@@ -1874,11 +1873,7 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
                 GeoDataSource::WKT { text, .. } => format!("WKT (inline, {} bytes)", text.len()),
                 GeoDataSource::MultiSource { sources, .. } => format!("MultiSource: {} sources", sources.len()),
             };
-            Ok(GeoModalityOutput {
-                success: true,
-                analysis: Some(GeoAnalysisResult { analysis_id, source_description, crs: "EPSG:4326".into(), ..Default::default() }),
-                ..Default::default()
-            })
+            return Ok(GeoModalityOutput { success: false, error: Some(format!("{} — received: {}", "geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it", source_description)), ..Default::default() });
         }
 
         GeoModalityAction::CreateGraph { analysis, project_id, spatial } => {

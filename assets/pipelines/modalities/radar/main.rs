@@ -2201,13 +2201,8 @@ async fn analyze_radar_data(
     extract_polarimetry: bool,
 ) -> RadarModalityOutput {
     // HONESTY (audit X3): used to return a description-only analysis with `success: true`; an analysis that did not run FAILS.
-    #[allow(unreachable_code, unused_variables)]
-    {
-        return RadarModalityOutput { success: false, error: Some("radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis provider (MCP) to enable it".to_string()), ..Default::default() };
-    }
-    let analysis_id = executor.generate_id();
-
-    // Describe the data source for LLM context
+    // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+    // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
     let source_description = match &data {
         RadarDataSource::RawIQFile {
             file_path,
@@ -2243,23 +2238,7 @@ async fn analyze_radar_data(
             format!("Multi-file dataset: {} files", files.len())
         }
     };
-
-    // HONEST: Analyze does not touch raw IQ here. Radar parameters are NOT guessed from a text description;
-    // use RangeDopplerCfar (explicit IQ + wavelength/PRI) for real processing.
-    let mut analysis = RadarAnalysisResult {
-        analysis_id,
-        source_description: source_description.clone(),
-        ..Default::default()
-    };
-
-    analysis.processing_notes = vec!["no radar parameters derived: carrier/bandwidth/PRF are ABSENT (previous versions invented 9.4 GHz/100 MHz/1 kHz defaults); provide them explicitly to RangeDopplerCfar".to_string()];
-    let _ = (extract_targets, extract_weather, extract_velocity, extract_sar, extract_polarimetry, executor);
-
-    RadarModalityOutput {
-        success: true,
-        analysis: Some(analysis),
-        ..Default::default()
-    }
+    return RadarModalityOutput { success: false, error: Some(format!("{} — received: {}", "radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis provider (MCP) to enable it", source_description)), ..Default::default() };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -2053,10 +2053,9 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         BiologyModalityAction::Analyze { data, extract_pathways, extract_cell_types, extract_tissue, extract_organism, extract_ecology } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BiologyModalityOutput { success: false, error: Some("biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let (source_description, organism) = match &data {
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
+            let (source_description, ..) = match &data {
                 BiologyDataSource::PathwayFile { file_path, organism, .. } =>
                     (format!("PathwayFile: {} organism={}", file_path, organism), organism.clone()),
                 BiologyDataSource::ScRNAseqFile { file_path, species, tissue, cell_count, .. } =>
@@ -2082,7 +2081,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                 BiologyDataSource::MultiOmics { omics_files, integration_method } =>
                     (format!("MultiOmics: {} files method={:?}", omics_files.len(), integration_method), "multi-omics".into()),
             };
-            Ok(BiologyModalityOutput { success: true, analysis: Some(BiologyAnalysisResult { analysis_id, source_description, organism, ..Default::default() }), ..Default::default() })
+            return Ok(BiologyModalityOutput { success: false, error: Some(format!("{} — received: {}", "biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         BiologyModalityAction::CreateGraph { analysis, project_id } => {

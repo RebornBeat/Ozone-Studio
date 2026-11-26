@@ -2277,9 +2277,8 @@ pub async fn execute(input: ControlModalityAction) -> Result<ControlModalityOutp
         ControlModalityAction::Analyze { data, analyze_stability, analyze_performance, analyze_robustness, identify_system } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(ControlModalityOutput { success: false, error: Some("control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
+            // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
+            // the rest of that body was a fabricated success (invented defaults / an empty analysis) and is not kept (verdict per block: docs/SALVAGE_LEDGER_2026-11-26.md).
             let source_description = match &data {
                 ControlDataSource::MatlabFile { file_path, .. }        => format!("MATLAB: {}", file_path),
                 ControlDataSource::Simulink { file_path, .. }          => format!("Simulink: {}", file_path),
@@ -2293,11 +2292,7 @@ pub async fn execute(input: ControlModalityAction) -> Result<ControlModalityOutp
                 ControlDataSource::InlinePlant { plant }               => format!("InlinePlant: {}", plant.name),
                 ControlDataSource::LiveStream { endpoint, .. }         => format!("LiveStream: {}", endpoint),
             };
-            Ok(ControlModalityOutput {
-                success: true,
-                analysis: Some(ControlAnalysisResult { analysis_id, source_description, ..Default::default() }),
-                ..Default::default()
-            })
+            return Ok(ControlModalityOutput { success: false, error: Some(format!("{} — received: {}", "control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
         ControlModalityAction::CreateGraph { analysis, project_id } => {
