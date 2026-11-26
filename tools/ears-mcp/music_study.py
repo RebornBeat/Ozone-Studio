@@ -244,10 +244,25 @@ def study(path):
     r["file"] = os.path.basename(path)
     r["source_was_stereo"] = bool(stereo)
     mono = (a[0] + a[1]) / 2
-    r["chords"] = chords(mono)[:200]
+    r["chords"] = chords(mono)   # EDITED 2026-11-25: every chord segment kept (the old `[:200]` was a cap)
     r["sections"] = sections(mono)
-    r["loudness"] = lufs_ffmpeg(path)   # fast independent implementation; the in-repo lufs() is verified against it in the tests
+    r["loudness"] = native_loudness(path)   # EDITED 2026-11-25: the NATIVE audio engine's BS.1770-4 integrated loudness (any sample rate) replaces ffmpeg's ebur128
     return r
+
+
+def native_loudness(path):
+    """Integrated loudness from the audio PIPELINE (`Analyze` → `loudness_lufs`, BS.1770-4 K-weighting derived for any sample rate, -70 / -10 LU gating); when the engine
+    reports the value ABSENT (e.g. no 400 ms block above the absolute gate) the reason is returned, never 0.0. Loudness RANGE (LRA) is not native yet — listed, not dropped.
+    ffmpeg's ebur128 (`lufs_ffmpeg`) and the in-repo `lufs()` stay ONLY as parity references in the tests."""
+    import subprocess
+    binp = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
+    p = subprocess.run([binp, "--input", json.dumps({"action": {"type": "Analyze", "audio_data": {"FilePath": path}}})], capture_output=True, text=True, timeout=1800)
+    try: j = json.loads(p.stdout)
+    except Exception: return {"error": f"native audio engine returned no JSON: {(p.stderr or p.stdout)[:300]}", "not_native_yet": ["loudness_range_lu"]}
+    if not j.get("success"): return {"error": j.get("error"), "not_native_yet": ["loudness_range_lu"]}
+    res = j.get("result") or {}; absent = (res.get("absent") or (res.get("metadata") or {}).get("absent") or {})
+    if "loudness_lufs" in absent: return {"integrated_lufs": None, "absent_reason": absent["loudness_lufs"], "engine": "audio pipeline (BS.1770-4)", "not_native_yet": ["loudness_range_lu"]}
+    return {"integrated_lufs": res.get("loudness_lufs"), "engine": "audio pipeline (BS.1770-4)", "not_native_yet": ["loudness_range_lu"]}
 
 
 if __name__ == "__main__":
