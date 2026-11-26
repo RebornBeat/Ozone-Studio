@@ -1986,6 +1986,21 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): `FeelsForce` contact phase → force profile whose measured time span OVERLAPS the phase's [start, end]; the overlap length (s) rides on the edge. Times come from `ContactPhase.start/end_time_sec` and `ForceProfile.timestamps_sec` (first..last); a profile with no timestamps gets no relation. Other haptic relations (CausesVibration, material identification, contact location, slip) need products the analysis does not tie to a phase by id — triage.
+    {
+        let by_path = |suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        for fp in &analysis.force_profiles {
+            let (Some(t0), Some(t1)) = (fp.timestamps_sec.first(), fp.timestamps_sec.last()) else { continue };
+            let Some(fpn) = by_path(format!("/FP/{}", fp.profile_id)) else { continue };
+            for ph in &analysis.contact_sequence {
+                let ov = (ph.end_time_sec.min(*t1 as f64) - ph.start_time_sec.max(*t0 as f64)).max(0.0);
+                if ov > 0.0 { if let Some(pn) = by_path(format!("/Phase/{}", ph.phase_id)) {
+                    edges.push(HapticGraphEdge { edge_id, from_node: pn, to_node: fpn, edge_type: HapticEdgeType::FeelsForce, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("overlap_s".into(), serde_json::json!(ov)); p }, ..Default::default() }); edge_id += 1;
+                } }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&HapticGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
