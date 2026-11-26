@@ -1771,7 +1771,18 @@ async fn create_graph(
         for ge in &genes {
             let mut ex: Vec<&(u64, usize, usize)> = exons.iter().filter(|x| x.1 >= ge.1 && x.2 <= ge.2).collect(); ex.sort_by_key(|x| (x.1, x.2));
             if ge.3 == Strand::Reverse { ex.reverse(); } else if ge.3 == Strand::Unknown { continue; }
-            for w in ex.windows(2) { push(&mut edges, w[0].0, w[1].0, DNAEdgeType::SplicedTo); }
+            for w in ex.windows(2) {
+                // F12 (EDITED 2026-11-25): SPLICE-SIGNAL CHECK — the intron between two spliced exons is read from the analysed sequence (1-based inclusive coords) and checked for the
+                // canonical GT…AG (U2) donor/acceptor (reverse strand: reverse complement). Recorded on the SplicedTo edge as evidence (`splice_signal`: canonical | GC-AG | AT-AC | non-canonical | sequence unavailable) — never used to move a boundary.
+                let (a, b) = if ge.3 == Strand::Reverse { (w[1], w[0]) } else { (w[0], w[1]) };
+                let (i0, i1) = (a.2 + 1, b.1.saturating_sub(1));   // intron, 1-based inclusive
+                let sig = if i1 >= i0 + 3 && i1 <= analysis.sequence.len() {
+                    let intr: String = analysis.sequence[i0 - 1..i1].to_uppercase();
+                    let intr = if ge.3 == Strand::Reverse { intr.chars().rev().map(|c| match c { 'A' => 'T', 'T' => 'A', 'G' => 'C', 'C' => 'G', x => x }).collect::<String>() } else { intr };
+                    match (&intr[..2], &intr[intr.len() - 2..]) { ("GT", "AG") => "canonical GT-AG", ("GC", "AG") => "GC-AG", ("AT", "AC") => "AT-AC (U12)", _ => "non-canonical" }
+                } else { "sequence unavailable" };
+                let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: w[0].0, to_node: w[1].0, edge_type: DNAEdgeType::SplicedTo, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("splice_signal".to_string(), Value::from(sig)); p.insert("intron".to_string(), serde_json::json!([i0, i1])); p } });
+            }
         }
     }
 
