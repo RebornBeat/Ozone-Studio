@@ -441,6 +441,9 @@ pub struct Link {
     pub segment_type: BodySegmentType,
     pub material: Option<String>,
     pub is_base: bool,
+    /// 2026-11-26: URDF element presence (ported from the graph-mcp kin extractor so the engine carries every measure it had); None when the source is not URDF
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urdf_elements: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2006,7 +2009,8 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                         child_joint_ids: robot.joints.iter().enumerate().filter(|(_, j)| j.parent == ul.name).map(|(i, _)| joints[i].joint_id).collect(),
                         mass_kg: ul.mass_kg.unwrap_or(f64::NAN), cog_mm: ul.com_m.map(|c| [c[0] * 1000.0, c[1] * 1000.0, c[2] * 1000.0]).unwrap_or([f64::NAN; 3]),
                         inertia_tensor_kg_mm2: ul.inertia.map(|t| { let mut o = [[0.0; 3]; 3]; for r in 0..3 { for c in 0..3 { o[r][c] = t[r][c] * 1e6; } } o }).unwrap_or([[f64::NAN; 3]; 3]),
-                        is_base: !children.contains(ul.name.as_str()), length_mm: f64::NAN, ..Default::default() }).collect();
+                        is_base: !children.contains(ul.name.as_str()), length_mm: f64::NAN,
+                        urdf_elements: Some(serde_json::json!({"visual": ul.has_visual, "collision": ul.has_collision, "inertial": ul.has_inertial, "robot": robot.name})), ..Default::default() }).collect();
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
                 }

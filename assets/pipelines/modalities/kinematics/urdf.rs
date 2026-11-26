@@ -15,7 +15,7 @@ pub fn num(s: Option<&str>) -> Option<f64> { s?.trim().parse::<f64>().ok() }
 
 pub struct UJoint { pub name: String, pub kind: String, pub parent: String, pub child: String, pub xyz_m: [f64; 3], pub rpy: [f64; 3], pub axis: [f64; 3],
     pub lower: Option<f64>, pub upper: Option<f64>, pub velocity: Option<f64>, pub effort: Option<f64>, pub mimic: Option<(String, f64)>, pub damping: Option<f64>, pub friction: Option<f64> }
-pub struct ULink { pub name: String, pub mass_kg: Option<f64>, pub com_m: Option<[f64; 3]>, pub inertia: Option<[[f64; 3]; 3]> }
+pub struct ULink { pub name: String, pub mass_kg: Option<f64>, pub com_m: Option<[f64; 3]>, pub inertia: Option<[[f64; 3]; 3]>, pub has_visual: bool, pub has_collision: bool, pub has_inertial: bool }   // 2026-11-26: flags ported from graph-mcp kin.py
 pub struct Robot { pub name: String, pub links: Vec<ULink>, pub joints: Vec<UJoint> }
 
 pub fn read(text: &str) -> Result<Robot, String> {
@@ -25,7 +25,8 @@ pub fn read(text: &str) -> Result<Robot, String> {
         let inr = l.child("inertial");
         let inertia = inr.and_then(|i| i.child("inertia")).and_then(|t| { let g = |k| num(t.attr(k)); Some([[g("ixx")?, g("ixy")?, g("ixz")?], [g("ixy")?, g("iyy")?, g("iyz")?], [g("ixz")?, g("iyz")?, g("izz")?]]) });
         ULink { name: l.attr("name").unwrap_or("").to_string(), mass_kg: inr.and_then(|i| i.child("mass")).and_then(|m| num(m.attr("value"))),
-            com_m: inr.map(|i| i.child("origin").and_then(|o| vec3(o.attr("xyz"))).unwrap_or([0.0; 3])), inertia }
+            com_m: inr.map(|i| i.child("origin").and_then(|o| vec3(o.attr("xyz"))).unwrap_or([0.0; 3])), inertia,
+            has_visual: l.child("visual").is_some(), has_collision: l.child("collision").is_some(), has_inertial: inr.is_some() }
     }).collect();
     let mut joints = Vec::new();
     for j in root.all("joint") {
