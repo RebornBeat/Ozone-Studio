@@ -14,7 +14,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | depth | 6 | 0 | 0 | 6 |
 | dna | 8 | 0 | 1 | 7 |
 | electromagnetic | 7 | 0 | 0 | 7 |
-| geospatial | 9 | 0 | 1 | 8 |
+| geospatial | 8 | 0 | 1 | 7 |
 | haptic | 7 | 0 | 0 | 7 |
 | hyperspectral | 3 | 0 | 0 | 3 |
 | image | 5 | 0 | 1 | 4 |
@@ -27,7 +27,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **208** | **0** | **12** | **196** |
+| **total** | **207** | **0** | **12** | **195** |
 
 ## 3D — 15 types
 
@@ -72,10 +72,10 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (7): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf
 
-## geospatial — 9 types
+## geospatial — 8 types
 
 - **CROSS** (1): GeocodedFrom
-- **ANALYSIS** (8): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, HasElevationProfile, NearTo
+- **ANALYSIS** (7): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, NearTo
 
 ## haptic — 7 types
 

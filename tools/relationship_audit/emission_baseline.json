@@ -155,7 +155,6 @@
   "NeighborOf",
   "DerivedFromTerrain",
   "OnRoute",
-  "HasElevationProfile",
   "NearTo"
  ],
  "haptic": [

@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-85 of 208 types have at least one same-word field in their modality source (candidates); 123 have none.
+84 of 207 types have at least one same-word field in their modality source (candidates); 123 have none.
 
 ## 3D
 
@@ -137,7 +137,6 @@
 - `GeocodedFrom` → `geocoded`, `geocoded_places`
 - `DerivedFromTerrain` → `terrain_model_id`, `terrain_models`, `terrain_result`
 - `OnRoute` → `route`, `route_id`, `route_type`, `routes`
-- `HasElevationProfile` → `elevation_gain_m`, `elevation_loss_m`, `elevation_m`, `elevation_profiles`, `has_cycles`, `max_elevation_m`, `mean_elevation_m`, `min_elevation_m`
 - `NearTo` → **no field shares a word — product absent (measurement gap)**
 
 ## haptic

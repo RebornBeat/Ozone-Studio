@@ -1743,6 +1743,16 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — `elevation_profiles` are in the analysis but were never graphed: one ElevationProfileNode each (length, min/max elevation, cumulative gain/loss, sample count) and `HasElevationProfile` route → profile when `profile.route_id` matches a route node (exact id). A profile with no route id stays linked only to the root.
+    for ep in &analysis.elevation_profiles {
+        let pid = node_id; node_id += 1;
+        nodes.push(GeoGraphNode { node_id: pid, node_type: GeoNodeType::ElevationProfileNode, content: format!("Elevation profile: {:.0} m, {:.1}–{:.1} m, +{:.1}/−{:.1} m, {} samples", ep.total_length_m, ep.min_elevation_m, ep.max_elevation_m, ep.cumulative_gain_m, ep.cumulative_loss_m, ep.samples.len()), length_m: Some(ep.total_length_m), materialized_path: Some(format!("/Modalities/Geospatial/Project_{}/Graph_{}/ElevationProfile/{}", project_id, graph_id, ep.profile_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["elevation-profile".into()], hotness_score: 0.0, ..Default::default() });
+        edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: pid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        if let Some(rid) = ep.route_id { if let Some(&(_, rn)) = route_node_ids.iter().find(|(id, _)| *id == rid) {
+            edges.push(GeoGraphEdge { edge_id, from_node: rn, to_node: pid, edge_type: GeoEdgeType::HasElevationProfile, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
