@@ -166,6 +166,10 @@ pub struct ParsedMol {
     pub chirality: Vec<Option<bool>>,
     /// I2: per atom, its neighbours in SMILES order (atom index, or -1 for the bracket atom's implicit H) — the frame '@'/'@@' refers to
     pub nbr_order: Vec<Vec<i64>>,
+    /// I2b (EDITED 2026-11-26, uncompiled/untested): per bond (same index as `bonds`), the SMILES directional mark as written from `a` to `b`: Some(1) = '/', Some(-1) = '\\', None = no mark
+    pub bond_dir: Vec<Option<i8>>,
+    /// I2b: a directional mark sat on a ring-closure bond — that case is not interpreted; stereo identity involving this molecule is UNDECIDED (never guessed)
+    pub dir_on_ring_closure: bool,
 }
 
 impl ParsedMol {
@@ -568,6 +572,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
     let mut rings: BTreeMap<u32, (usize, Option<(f32, bool)>)> = BTreeMap::new();
     let mut stereo_seen = false;
     let (mut chir, mut nbr): (Vec<Option<bool>>, Vec<Vec<i64>>) = (Vec::new(), Vec::new());   // I2
+    let (mut bdir, mut pending_dir, mut dir_ring): (Vec<Option<i8>>, Option<i8>, bool) = (Vec::new(), None, false);   // I2b
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
@@ -583,6 +588,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
             '.' => {
                 prev = None;
                 pending = None;
+                pending_dir = None;
                 i += 1;
             }
             '-' => {
@@ -608,6 +614,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
             '/' | '\\' => {
                 stereo_seen = true;
                 pending = Some((1.0, false));
+                pending_dir = Some(if c == '/' { 1 } else { -1 });   // I2b
                 i += 1;
             }
             '%' => {
@@ -615,18 +622,18 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
                     return Err("'%' must be followed by two digits".to_string());
                 }
                 let n = (chars[i + 1].to_digit(10).unwrap() * 10 + chars[i + 2].to_digit(10).unwrap()) as u32;
-                let other = rings.get(&n).map(|x| x.0); ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n);
+                let other = rings.get(&n).map(|x| x.0); if pending_dir.take().is_some() { dir_ring = true; } ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n); while bdir.len() < mol.bonds.len() { bdir.push(None); }
                 i += 3;
             }
             d if d.is_ascii_digit() => {
-                let n = d.to_digit(10).unwrap(); let other = rings.get(&n).map(|x| x.0); ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n);
+                let n = d.to_digit(10).unwrap(); let other = rings.get(&n).map(|x| x.0); if pending_dir.take().is_some() { dir_ring = true; } ring_closure(&mut mol, &mut rings, prev, &mut pending, n)?; ring_nbr(&mut nbr, prev, other, n); while bdir.len() < mol.bonds.len() { bdir.push(None); }
                 i += 1;
             }
             '[' => {
                 let close = chars[i..].iter().position(|c| *c == ']').ok_or_else(|| "unterminated '[' atom".to_string())? + i;
                 let body: String = chars[i + 1..close].iter().collect(); let c_ = if body.contains("@@") { Some(true) } else if body.contains('@') { Some(false) } else { None };
                 let atom = parse_bracket(&chars[i + 1..close], &mut stereo_seen)?; let hcount = atom.implicit_h.unwrap_or(0);
-                let before = prev; add_atom(&mut mol, &mut prev, &mut pending, atom); link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(c_);
+                let before = prev; let nb0 = mol.bonds.len(); add_atom(&mut mol, &mut prev, &mut pending, atom); if mol.bonds.len() > nb0 { bdir.push(pending_dir.take()); } else { pending_dir = None; } link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(c_);
                 if hcount > 0 { nbr[mol.atoms.len() - 1].push(-1); }
                 i = close + 1;
             }
@@ -643,7 +650,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
                     return Err(format!("unexpected character '{}' at position {}", c, i));
                 };
                 let atom = PAtom { element: sym, charge: 0, isotope: None, pos: None, aromatic: arom, implicit_h: None, label: None };
-                let before = prev; add_atom(&mut mol, &mut prev, &mut pending, atom); link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(None);
+                let before = prev; let nb0 = mol.bonds.len(); add_atom(&mut mol, &mut prev, &mut pending, atom); if mol.bonds.len() > nb0 { bdir.push(pending_dir.take()); } else { pending_dir = None; } link_nbr(&mut nbr, before, mol.atoms.len() - 1); chir.push(None);
                 i += adv;
             }
         }
@@ -655,9 +662,10 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
         return Err("unclosed ring bond digit in SMILES".to_string());
     }
     if stereo_seen {
-        mol.note("tetrahedral @/@@ are interpreted (identity compares them); double-bond / \\ marks are parsed but NOT interpreted yet");
+        mol.note(if dir_ring { "tetrahedral @/@@ and double-bond / \\ marks are interpreted (identity compares them), EXCEPT a / \\ mark on a ring-closure bond: stereo identity with this molecule is undecided" } else { "tetrahedral @/@@ and double-bond / \\ marks are interpreted (identity compares them; a double bond is specified only when both ends carry a marked neighbour bond)" });
     }
-    mol.chirality = chir; mol.nbr_order = nbr;
+    while bdir.len() < mol.bonds.len() { bdir.push(None); }
+    mol.chirality = chir; mol.nbr_order = nbr; mol.bond_dir = bdir; mol.dir_on_ring_closure = dir_ring;
     // Hydrogens: bracket atoms were fixed at parse time (implicit_h Some);
     // organic-subset atoms are filled by the valence rule.
     apply_valence_fill(&mut mol, true);
@@ -1342,6 +1350,7 @@ fn same_molecule_inner(a: &ParsedMol, b: &ParsedMol, stereo_on: bool) -> Option<
         }
         Some(false)
     }
+    if stereo_on && (a.dir_on_ring_closure || b.dir_on_ring_closure) { return None; }   // I2b: uninterpreted directional mark → undecided, never guessed
     let stereo = stereo_on;
     let accept = |m: &[usize]| -> bool { if !stereo { return true; } stereo_consistent(a, b, &ga, &gb, m) };
     go(0, n, &ga, &ca, &cb, &adj_b, &mut map, &mut used, &mut budget, &accept)
@@ -1363,7 +1372,28 @@ fn stereo_consistent(a: &ParsedMol, b: &ParsedMol, ga: &HeavyGraph, gb: &HeavyGr
         let mut seen = vec![false; perm.len()]; let mut swaps = 0; for i in 0..perm.len() { if seen[i] { continue; } let mut j = i; let mut len = 0; while !seen[j] { seen[j] = true; j = perm[j]; len += 1; } swaps += len - 1; }
         if (ca.unwrap() == cb.unwrap()) != (swaps % 2 == 0) { return false; }
     }
+    // I2b (EDITED 2026-11-26, uncompiled/untested): every specified double bond must map onto a specified double bond with the same cis/trans relation. B's relation is
+    // re-expressed for the mapped substituents: choosing the OTHER substituent on one end flips cis ↔ trans (an sp2 end has at most two). One side specified, the other not = different.
+    let to_b = |o: usize| -> Option<usize> { pos_a.get(&o).map(|&h| gb.keep[m[h]]) };
+    let (da, db) = (double_bond_configs(a), double_bond_configs(b));
+    if da.len() != db.len() { return false; }
+    for &(u, n, v, w, cis) in &da {
+        let (Some(u2), Some(n2), Some(v2), Some(w2)) = (to_b(u), to_b(n), to_b(v), to_b(w)) else { return false };
+        let Some(&(bu, bn, bv, bw, bcis)) = db.iter().find(|c| (c.0 == u2 && c.2 == v2) || (c.0 == v2 && c.2 == u2)) else { return false };
+        let (bn, bw) = if bu == u2 { (bn, bw) } else { let _ = bv; (bw, bn) };
+        if (bcis ^ (n2 != bn) ^ (w2 != bw)) != cis { return false; }
+    }
     true
+}
+
+/// I2b: specified double bonds of a SMILES-parsed molecule as (u, n, v, w, cis): u=v is the double bond (non-aromatic, order 2), n / w a neighbour of u / v whose bond
+/// carries a '/' or '\\' mark, cis = n and w lie on the same side. Side of a neighbour: a mark written u→n gives n the mark's side; written n→u, the opposite side
+/// (F/C=C/F → trans, F/C=C\\F → cis). A double bond with a mark on only one end is unspecified (SMILES rule) and not listed.
+pub fn double_bond_configs(mol: &ParsedMol) -> Vec<(usize, usize, usize, usize, bool)> {
+    let side = |end: usize, skip: usize| -> Option<(usize, i8)> {
+        mol.bonds.iter().enumerate().filter(|(j, b)| *j != skip && (b.a == end || b.b == end)).find_map(|(j, b)| mol.bond_dir.get(j).copied().flatten().map(|d| if b.a == end { (b.b, d) } else { (b.a, -d) }))
+    };
+    mol.bonds.iter().enumerate().filter(|(_, b)| !b.aromatic && b.order == 2.0).filter_map(|(k, b)| { let ((n, sn), (w, sw)) = (side(b.a, k)?, side(b.b, k)?); Some((b.a, n, b.b, w, sn == sw)) }).collect()
 }
 /// I2: identity INCLUDING tetrahedral stereo (Some(true) same stereoisomer, Some(false) different constitution OR different stereo, None undecided)
 pub fn same_molecule_stereo(a: &ParsedMol, b: &ParsedMol) -> Option<bool> { same_molecule_inner(a, b, true) }

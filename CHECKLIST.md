@@ -7875,3 +7875,8 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - DNA/chemistry analysis structs, SemanticAnnotation and min_confidence cleaned; the canned unreachable DNA stubs are deleted.
   - Invented confidence constants removed from 4 consciousness crates.
   - The fleet inventory is in `docs/CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`; H-conf-fleet is still open.
+- **2026-11-26 identity:**
+  - I2b: cis/trans from `/` and `\`; a mark on a ring closure means undecided.
+  - I8b: name-without-id YES answers are applied; one candidate per (member, id).
+  - I9: identity_index.json, a derived node → hub lookup.
+  - I10: a speaker hub (corpus-scoped id). Place, Material and Emitter wait for registry DATA.

@@ -1049,13 +1049,13 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 for g in groups.iter_mut() { let r = &parsed[g[0]]; if r.3 != parsed[i].3 { continue; } match molparse::same_molecule(&r.2, &parsed[i].2) { Some(true) => { g.push(i); placed = true; break; } None => undecided.push(serde_json::json!({"a": r.0, "b": parsed[i].0})), Some(false) => {} } }
                 if !placed { groups.push(vec![i]); }
             }
-            // I2: inside each constitution group, STEREO subgroups (same_molecule_stereo: tetrahedral centres compared under the mapping) — stereoisomers share the constitution identity but are distinct entities
+            // I2: inside each constitution group, STEREO subgroups (same_molecule_stereo: tetrahedral centres and cis/trans double bonds (I2b) compared under the mapping) — stereoisomers share the constitution identity but are distinct entities
             let out: Vec<serde_json::Value> = groups.iter().map(|g| {
                 let mut sub: Vec<Vec<usize>> = Vec::new();
                 for &k in g { let mut placed = false; for sg in sub.iter_mut() { if molparse::same_molecule_stereo(&parsed[sg[0]].2, &parsed[k].2) == Some(true) { sg.push(k); placed = true; break; } } if !placed { sub.push(vec![k]); } }
                 serde_json::json!({"identity_key": parsed[g[0]].3, "members": g.iter().map(|&k| serde_json::json!({"id": parsed[k].0, "smiles": parsed[k].1})).collect::<Vec<_>>(), "stereo_subgroups": sub.iter().map(|sg| sg.iter().map(|&k| parsed[k].0.clone()).collect::<Vec<_>>()).collect::<Vec<_>>()})
             }).collect();
-            ("IdentityKeys", ChemistryResult::Identity(serde_json::json!({"groups": out, "undecided_pairs": undecided, "rejected": rejected, "basis": "molecular-graph isomorphism (constitution); stereo_subgroups split tetrahedral stereoisomers (double-bond geometry not yet interpreted)"})))
+            ("IdentityKeys", ChemistryResult::Identity(serde_json::json!({"groups": out, "undecided_pairs": undecided, "rejected": rejected, "basis": "molecular-graph isomorphism (constitution); stereo_subgroups split tetrahedral and double-bond (cis/trans) stereoisomers; a / \\ mark on a ring-closure bond leaves the pair undecided"})))
         }
         ChemistryAction::AnalyzeMolecule {
             molecule,
@@ -1936,7 +1936,7 @@ async fn create_graph(
     }
 
     // K17 (EDITED 2026-11-25, uncompiled/untested): ISOMERS — Molecule nodes with the SAME molecular formula (the parser's own formula) whose molecular graphs are
-    // NOT the same constitution (same_molecule = Some(false)) get `IsomerOf` {kind: constitutional}; the same constitution with different tetrahedral stereo
+    // NOT the same constitution (same_molecule = Some(false)) get `IsomerOf` {kind: constitutional}; the same constitution with different tetrahedral or cis/trans stereo
     // (same_molecule_stereo = Some(false)) gets `IsomerOf` {kind: stereoisomer}. Undecided pairs (search budget) are listed on the nodes (`isomer_undecided`), never an edge.
     {
         let mols: Vec<(u64, String, molparse::ParsedMol)> = nodes.iter().filter(|n| n.node_type == ChemistryNodeType::Molecule).filter_map(|n| { let f = n.properties.get("formula")?.as_str()?.to_string(); let m = molparse::parse_smiles(n.smiles.as_ref()?).ok()?; Some((n.node_id, f, m)) }).collect();

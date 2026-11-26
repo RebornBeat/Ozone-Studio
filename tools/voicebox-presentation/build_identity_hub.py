@@ -35,5 +35,6 @@ def main(a):
     hub = call("graph_build", {"modality": "identity_hub", "path": os.path.abspath(out)})["recorded_container_id"]
     links = [{"from": s, "to": hub, "type": "Mentions", "inverse": "ReferencedBy"} for s in sources if isinstance(s, int)]
     for k in range(0, len(links), 200): call("graph_link", {"links": links[k:k + 200]})
+    from identity_index import update_index; update_index("compound", hub, r["groups"])   # I9
     print(len(items), "notations →", len(r["groups"]), "identities;", len(r["rejected"]), "unresolved;", len(r["undecided_pairs"]), "undecided; hub container", hub)
 if __name__ == "__main__": main(sys.argv[1:]) if len(sys.argv) >= 2 else print(__doc__)

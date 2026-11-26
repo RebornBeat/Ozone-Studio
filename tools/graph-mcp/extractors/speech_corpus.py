@@ -12,7 +12,7 @@ def extract(path):
         c = r.get("corpus") or "unspecified"
         if c not in corp: corp_names.append(c); corp[c] = g.node("Corpus", c, f"corpus {c}", license=r.get("license"), source=r.get("source"))
         k = (c, r.get("speaker") or "unknown")
-        if k not in spk: spk[k] = g.node("Speaker", k[1], f"speaker {k[1]} in {c}", sex=r.get("sex"), language=r.get("language")); g.edge(corp[c], spk[k], "Contains")
+        if k not in spk: spk[k] = g.node("Speaker", k[1], f"speaker {k[1]} in {c}", sex=r.get("sex"), language=r.get("language"), corpus=c, corpus_speaker_id=f"{c}:{k[1]}");   # I10 2026-11-26: corpus-scoped speaker id (the speaker identity hub groups the same speaker across shards/graphs) g.edge(corp[c], spk[k], "Contains")
         rec = g.node("Recording", r.get("id") or os.path.basename(r["audio_path"]), (r.get("text") or "")[:200], audio_path=r["audio_path"], language=r.get("language"), license=r.get("license"), transcript=r.get("text"), split=r.get("split"))
         g.edge(spk[k], rec, "Contains")
         words = re.findall(r"[^\s]+", r.get("text") or ""); prev = None; wn = []

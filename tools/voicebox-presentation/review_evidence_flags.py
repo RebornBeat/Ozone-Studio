@@ -85,7 +85,7 @@ def main(a):
         except Exception as e: rep["reviews"].append({**i, "answer": None, "error": repr(e)[:300]})
     # E2: one capability gap for the whole undecided-isomorphism evidence (record_capability_gaps dedupes by kind+name), with every occurrence in the detail
     if cap_gaps:
-        try: rep["capability_gap"] = call("capability_gap", {"name": "molecular-graph canonicaliser beyond the isomorphism search budget", "detail": json.dumps({"why": "the native isomorphism search returned undecided (budget exhausted); a canonical labelling (e.g. a native nauty-style canonicaliser) decides these without a budget", "occurrences": cap_gaps})[:60000]})
+        try: rep["capability_gap"] = call("capability_gap", {"name": "molecular-graph canonicaliser beyond the isomorphism search budget", "detail": json.dumps({"why": "the native isomorphism search returned undecided — its budget ran out, or (I2b) a / \\ stereo mark sits on a ring-closure bond, which is not interpreted yet; a canonical labelling (a native nauty-style canonicaliser) with ring-closure bond-direction handling decides these", "occurrences": cap_gaps})[:60000]})
         except Exception as e: rep["capability_gap"] = {"error": repr(e)[:300]}
     yes = [r for r in rep["reviews"] if r["answer"] == "YES"]
     rep["summary"] = {"reviewed": len(rep["reviews"]), "yes": len(yes), "no": sum(1 for r in rep["reviews"] if r["answer"] == "NO"), "errors": sum(1 for r in rep["reviews"] if r["answer"] is None)}
