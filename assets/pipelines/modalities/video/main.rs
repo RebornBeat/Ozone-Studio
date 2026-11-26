@@ -50,7 +50,8 @@ pub enum VideoAction {
     /// 2026-11-25 (EDITED, uncompiled/untested): the same measurement over a whole VIDEO FILE — ffmpeg (the labelled external decoder; no native video codec stack exists) streams
     /// EVERY frame as raw RGB scaled to `width`×`height` (default 160×90: an analysis resolution for luma histograms, stated); only per-frame histograms are kept (bounded memory).
     /// Replaces PySceneDetect's fixed threshold (27) with the clip's own data-derived threshold. Empty `items` = one span over the whole clip.
-    MeasureFile { path: String, #[serde(default)] items: Vec<MeasureSpan>, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32> },
+    MeasureFile { path: String, #[serde(default)] items: Vec<MeasureSpan>, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32>, /// F3: audio onsets (s) of the same file from the audio pipeline — cross-modal evidence for near-threshold frame pairs
+        #[serde(default)] audio_onsets_s: Vec<f64> },
     /// Analyze video: scenes, shots, objects, timeline
     Analyze {
         video_data: VideoData,
@@ -807,7 +808,11 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
-        VideoAction::MeasureFile { path, items, width, height } => { let v = measure_video_file(&path, items, width.unwrap_or(160), height.unwrap_or(90))?; ("MeasureFile", VideoResult::Measured(v)) }
+        VideoAction::MeasureFile { path, items, width, height, audio_onsets_s } => { let mut v = measure_video_file(&path, items, width.unwrap_or(160), height.unwrap_or(90))?;
+            // F3 (EDITED 2026-11-25): CROSS-MODAL feedback — frame pairs just under the clip threshold (≥ 70 % of it) within ±2 frames of an AUDIO ONSET are listed as candidate cuts (evidence from another modality; NOT added to the boundaries unless the F3 gate adopts the rule)
+            if !audio_onsets_s.is_empty() && crate::feedback_enabled_video() { if let (Some(thr), Some(fps), Some(d)) = (v["boundary_threshold"].as_f64(), v["fps"].as_f64(), v.get("pair_distances").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|y| y.as_f64()).collect::<Vec<f64>>())) {
+                let cands: Vec<f64> = (0..d.len()).filter(|&i| d[i] <= thr && d[i] >= 0.7 * thr).map(|i| (i + 1) as f64 / fps).filter(|t| audio_onsets_s.iter().any(|o| (o - t).abs() <= 2.0 / fps)).collect();
+                v["candidate_cuts_near_audio_onsets_s"] = serde_json::json!(cands); v["f3_rule"] = serde_json::json!("pairs at 70-100 % of the threshold within ±2 frames of an audio onset (candidates only)"); } } ("MeasureFile", VideoResult::Measured(v)) }
         VideoAction::Measure { frames, items } => { let v = measure_video(&frames, &items)?; ("Measure", VideoResult::Measured(v)) }
 
         VideoAction::Analyze {
@@ -2575,5 +2580,8 @@ fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -
         let dd: Vec<f64> = idx.windows(2).map(|w| d[w[0]]).collect();
         serde_json::json!({"id": it.id, "status": "ok", "frames": idx.len(), "median_luma": med(&idx.iter().map(|&i| luma[i]).collect::<Vec<_>>()), "median_hist_distance": med(&dd), "shot_boundaries_s": bounds.iter().cloned().filter(|t| *t >= it.start_s && *t < it.end_s).collect::<Vec<_>>()})
     }).collect();
-    Ok(serde_json::json!({"spans": spans, "fps": fps, "frames": hist.len(), "analysis_resolution": [w, h], "boundary_threshold": thr, "boundary_threshold_basis": why, "shot_boundaries_s": bounds, "scene_count": bounds.len() + 1, "decoder": "ffmpeg (external, labelled)"}))
+    Ok(serde_json::json!({"pair_distances": d, "spans": spans, "fps": fps, "frames": hist.len(), "analysis_resolution": [w, h], "boundary_threshold": thr, "boundary_threshold_basis": why, "shot_boundaries_s": bounds, "scene_count": bounds.len() + 1, "decoder": "ffmpeg (external, labelled)"}))
 }
+
+/// F3 switch (shared contract semantics, local copy): OZONE_FEEDBACK=off kills it; it is computed only when OZONE_FEEDBACK_VIDEO=on (off until its gate passes)
+pub fn feedback_enabled_video() -> bool { if std::env::var("OZONE_FEEDBACK").map(|v| v == "off").unwrap_or(false) { return false; } std::env::var("OZONE_FEEDBACK_VIDEO").map(|v| v == "on").unwrap_or(false) }

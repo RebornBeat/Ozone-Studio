@@ -19,6 +19,8 @@ def conv_time(track, dur_ms, nuc, from_end=False):
 def _sk(lo, hi, nb=1500):
     from sketch import Sk
     return Sk(lo, hi, nb)
+ONLY = set(json.load(open(os.environ["OZONE_FIT_ONLY_CELLS"]))) if os.environ.get("OZONE_FIT_ONLY_CELLS") else None   # F4: loaded once per process
+ONLY_PLACE = {k.rsplit('|', 1)[0] for k in ONLY} if ONLY else set()
 def worker(cid):
     """partial result for ONE container: per-cell sketches of onset/offset F1–F3 deflections and per-place transition times (all vowel tokens; class filter from OZONE_FIT_CLASS + OZONE_FIT_SEXMAP)."""
     cache = json.load(open(os.environ["OZONE_FIT_CACHE"])); cls = os.environ.get("OZONE_FIT_CLASS") or None
@@ -44,6 +46,7 @@ def worker(cid):
                     # K3 (EDITED 2026-11-25, uncompiled/untested): TWO cell levels per token — the place cell `V|own` (as before) and the CONTEXT cell `V|own|other` (own = the neighbour on this side, other = the neighbour on the far side, "sil" at an edge/silence), which the engine's backoff lookup tries first
                     far = (place(right) if right else "sil") if side == "L" else (place(left) if left else "sil")
                     for key in (f'{t["ph"]}|{place(nb)}', f'{t["ph"]}|{place(nb)}|{far}'):
+                        if ONLY is not None and key not in ONLY and key not in ONLY_PLACE: continue   # F4: only the error-attributed cells (and their place cells)
                         cell = store.setdefault(key, [_sk(-2500, 2500), _sk(-2500, 2500), _sk(-2500, 2500)])
                         for j in range(3): cell[j].add(e[j] - nuc[j])
                 ti = conv_time(F[1], dur, nuc[1], from_end=(side == "R"))

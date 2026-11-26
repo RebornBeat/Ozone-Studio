@@ -17,7 +17,7 @@ def main(a):
     levers = (opt.get("--levers") or "dur,fit,fittrans,fitcons,fitf0,reduce,tables,vary,pause,range").split(","); bad = [l for l in levers if l not in ALL]
     if bad: raise SystemExit(f"unknown levers {bad}; known: {ALL}")
     extra = []
-    for k in ("--n", "--heldout", "--graph", "--sexmap"):
+    for k in ("--n", "--heldout", "--graph", "--sexmap", "--table"):   # --table: a candidate table (F4) rendered through every rung
         if k in opt: extra += [k, opt[k]] if k != "--n" else [opt[k]]
     os.makedirs(OUT, exist_ok=True); rungs = []; on = []; prev = None; adopted = []
     for i, lever in enumerate([None] + levers):
