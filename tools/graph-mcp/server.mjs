@@ -20,6 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_PY = path.join(os.homedir(), "ozone-models", "tools-venv", "bin", "python");   // numpy + sympy + shapely + trimesh + biopython + rdkit + opencv + scenedetect + tree-sitter (user-level venv)
 const PY = process.env.OZONE_GRAPH_PYTHON ?? (fs.existsSync(TOOLS_PY) ? TOOLS_PY : path.join(os.homedir(), "ozone-models", "ears", "ears-venv", "bin", "python"));
 const MODS = {
+  identity_hub: { ext: [".json"], graph: "structured" },
   corpus_index: { ext: [".json"], graph: "structured" },
   eeg_trials: { ext: [".json"], graph: "structured" },
   context_cells: { ext: [".jsonl"], graph: "structured" }, profile: { ext: [".json"], graph: "structured" }, run_record: { ext: [".json"], graph: "structured" }, span_events: { ext: [".jsonl"], graph: "structured" }, speech_links: { ext: [".jsonl"], graph: "structured" },

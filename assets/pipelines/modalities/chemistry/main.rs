@@ -49,6 +49,9 @@ pub struct ChemistryModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChemistryAction {
+    /// I1 (EDITED 2026-11-25, uncompiled/untested): COMPOUND IDENTITY for many notations at once — each item parsed natively, keyed by `molparse::identity_key`, and grouped
+    /// only when `same_molecule` CONFIRMS isomorphism (an undecided pair is reported, never merged; an unparsable item is reported with the parser's error).
+    IdentityKeys { items: Vec<(String, String)> },
     /// Analyze molecular structure
     AnalyzeMolecule {
         molecule: MoleculeData,
@@ -157,6 +160,8 @@ pub enum ChemistryResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    /// I1: identity groups (catch-all value kept LAST in this untagged enum)
+    Identity(serde_json::Value),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1036,6 +1041,18 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
+        ChemistryAction::IdentityKeys { items } => {
+            let mut parsed: Vec<(String, String, molparse::ParsedMol, String)> = Vec::new(); let mut rejected = Vec::new();
+            for (id, sm) in &items { match molparse::parse_smiles(sm) { Ok(m) => { let k = molparse::identity_key(&m); parsed.push((id.clone(), sm.clone(), m, k)); } Err(e) => rejected.push(serde_json::json!({"id": id, "smiles": sm, "error": e})) } }
+            let mut groups: Vec<Vec<usize>> = Vec::new(); let mut undecided = Vec::new();
+            for i in 0..parsed.len() {
+                let mut placed = false;
+                for g in groups.iter_mut() { let r = &parsed[g[0]]; if r.3 != parsed[i].3 { continue; } match molparse::same_molecule(&r.2, &parsed[i].2) { Some(true) => { g.push(i); placed = true; break; } None => undecided.push(serde_json::json!({"a": r.0, "b": parsed[i].0})), Some(false) => {} } }
+                if !placed { groups.push(vec![i]); }
+            }
+            let out: Vec<serde_json::Value> = groups.iter().map(|g| serde_json::json!({"identity_key": parsed[g[0]].3, "members": g.iter().map(|&k| serde_json::json!({"id": parsed[k].0, "smiles": parsed[k].1})).collect::<Vec<_>>()})).collect();
+            ("IdentityKeys", ChemistryResult::Identity(serde_json::json!({"groups": out, "undecided_pairs": undecided, "rejected": rejected, "basis": "molecular-graph isomorphism (constitution; stereo not distinguished)"})))
+        }
         ChemistryAction::AnalyzeMolecule {
             molecule,
             compute_properties,

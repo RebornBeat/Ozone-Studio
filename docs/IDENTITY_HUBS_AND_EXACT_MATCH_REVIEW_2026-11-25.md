@@ -35,3 +35,6 @@ Resolution rule for every hub (same as the Lexicon): (1) deterministic identity 
 
 ## 4. Edit ledger (I1–I8) — to do
 I1 Compound hub (graph container per identity; alternates; Unresolved compounds; links from chemistry/biology/proteomics/hyperspectral/text) · I2 stereo layer for compound identity · I3 Taxon hub (backbone import through quarantine/download_check; synonyms as alternates) · I4 Gene/Protein hub · I5 Drug hub · I6 canonical CIDR (normalise in the network builder now; trivial) · I7 code-symbol hub via the cross-file sidecar · I8 the yes/no review call site for equivalence candidates (call-site expansion; strength-N; review record on the edge) + the unresolved → resolved update path.
+
+## STATUS 2026-11-25
+I1 EDITED: chemistry `IdentityKeys` (groups confirmed by graph isomorphism; undecided + unparsable reported) + extractor `identity_hub` (IdentityHub > Compound with every notation kept as an alternate > MemberRef; Unresolved; UndecidedPair) + `build_identity_hub.py` (every SMILES-bearing node of every recorded graph, no cap; hub recorded; source graphs linked Mentions / ReferencedBy). Names are kept as alternates and are never an identity on their own. I6 done earlier (canonical CIDR). Next: I2 stereo layer, I3 Taxon, I4 Gene/Protein, I5 Drug, I7 code symbols, I8 the review call site for equivalence candidates.
