@@ -837,7 +837,7 @@ pub enum BiologyNodeType {
     // ORGAN/SYSTEM
     OrganNode, OrganSystemNode, PhysiologicalStateNode,
     // ORGANISM
-    PhenotypeNode, DiseaseNode, DrugTargetNode,
+    PhenotypeNode, DiseaseNode, DrugTargetNode, DrugNode,
     // ECOLOGICAL
     SpeciesNode, EcologicalInteractionNode, HabitatNode, BiodiversityNode,
     // NETWORK
@@ -1875,6 +1875,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
                     EcologicalInteractionType::Competition => BiologyEdgeType::Competes,
                     EcologicalInteractionType::Mutualism | EcologicalInteractionType::Commensalism => BiologyEdgeType::CoExistsWith,
                     EcologicalInteractionType::Parasitism => BiologyEdgeType::ParasitesOn,
+                    EcologicalInteractionType::Pollination => BiologyEdgeType::PolllinatesOrDispurses,   // K17: the analysis' own interaction class
                     _ => BiologyEdgeType::CoExistsWith,
                 };
                 edges.push(BiologyGraphEdge { edge_id, from_node: spa_nid, to_node: einid, edge_type: etype, weight: ei.strength.abs(), provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1968,6 +1969,27 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         // Metabolite cross-modal: → chemistry (106)
         edges.push(BiologyGraphEdge { edge_id, from_node: mnid, to_node: mnid, edge_type: BiologyEdgeType::ChemistryOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("target_modality".into(), serde_json::json!("chemistry")); p }, ..Default::default() });
         edge_id += 1; node_id += 1;
+    }
+
+    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP + exact-name relations. DrugNode per distinct drug named on a drug target (DrugBank id, else the name) and `DrugTargetedBy` target → drug (interaction type on the edge); `AssociatedWith` disease → drug-target node whose gene symbol is listed in the disease's `drug_targets`; `InhabitedBy` habitat → each detected species named in its `keystone_species` (scientific name, exact). Names that match nothing are skipped (never invented).
+    {
+        let by_path = |nodes: &Vec<BiologyGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        let mut drug_nid: HashMap<String, u64> = HashMap::new(); let mut gene_target: HashMap<String, u64> = HashMap::new();
+        for dt in &analysis.drug_targets {
+            let Some(tn) = by_path(&nodes, format!("/DrugTarget/{}", dt.target_id)) else { continue };
+            gene_target.insert(dt.gene_symbol.clone(), tn);
+            let Some(key) = dt.drugbank_id.clone().or_else(|| dt.drug_name.clone()) else { continue };
+            let dn = match drug_nid.get(&key) { Some(&d) => d, None => { let id = node_id; node_id += 1; nodes.push(BiologyGraphNode { node_id: id, node_type: BiologyNodeType::DrugNode, content: format!("Drug {} ({})", dt.drug_name.as_deref().unwrap_or("?"), dt.drugbank_id.as_deref().unwrap_or("no DrugBank id")), materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Drug/{}", project_id, graph_id, key)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["drug".into()], hotness_score: 0.0, ..Default::default() }); drug_nid.insert(key, id); id } };
+            edges.push(BiologyGraphEdge { edge_id, from_node: tn, to_node: dn, edge_type: BiologyEdgeType::DrugTargetedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("interaction_type".into(), serde_json::json!(format!("{:?}", dt.interaction_type))); p }, ..Default::default() }); edge_id += 1;
+        }
+        for dis in &analysis.disease_associations { if let Some(&dnid) = disease_id_to_nid.get(&dis.association_id) { for g in &dis.drug_targets { if let Some(&tn) = gene_target.get(g) {
+            edges.push(BiologyGraphEdge { edge_id, from_node: dnid, to_node: tn, edge_type: BiologyEdgeType::AssociatedWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } } } }
+        for hab in &analysis.habitat_features { let Some(hn) = by_path(&nodes, format!("/Habitat/{}", hab.feature_id)) else { continue };
+            for k in &hab.keystone_species { if let Some(sp) = analysis.species_detected.iter().find(|s| s.scientific_name == *k) { if let Some(&sn) = species_id_to_nid.get(&sp.species_id) {
+                edges.push(BiologyGraphEdge { edge_id, from_node: hn, to_node: sn, edge_type: BiologyEdgeType::InhabitedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            } } }
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──

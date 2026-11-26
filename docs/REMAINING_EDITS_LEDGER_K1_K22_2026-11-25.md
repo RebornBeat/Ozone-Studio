@@ -85,3 +85,4 @@ Emitted now (11 more types): **haptic** FeelsForce (contact phase ↔ force prof
 Geospatial: PRODUCT STEP elevation profiles graphed + HasElevationProfile (route → profile by route_id). (K17 update 4b, 2026-11-25)
 Math (K17 update 5, 2026-11-25): BindsVariable (variables introduced with a quantifier, by the introducing step), UsesVariable (step statement contains the variable name as an exact identifier token; defining step excluded).
 Code (K17 update 6, 2026-11-25): PRODUCT STEP Variable + Type nodes (were never graphed); TypeOf (exact declared-type name), Exports (exact exported-symbol name).
+Biology (K17 update 7, 2026-11-25): PRODUCT STEP DrugNode (new node type) + DrugTargetedBy; Pollination → PolllinatesOrDispurses (the analysis' own class); InhabitedBy habitat → keystone species (exact scientific name); AssociatedWith disease → drug target (exact gene symbol).

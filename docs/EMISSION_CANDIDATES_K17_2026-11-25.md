@@ -1,6 +1,6 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-80 of 203 types have at least one same-word field in their modality source (candidates); 123 have none.
+78 of 199 types have at least one same-word field in their modality source (candidates); 121 have none.
 
 ## 3D
 
@@ -56,15 +56,11 @@
 - `CommunicatesWith` → **no field shares a word — product absent (measurement gap)**
 - `LigandReceptorOf` → `ligand`, `receptor`
 - `LocatedIn` → **no field shares a word — product absent (measurement gap)**
-- `AssociatedWith` → `associated_diseases`, `associated_genes`, `associated_pathologies`, `associated_pathways`, `associated_processes`
 - `PathologyOf` → **no field shares a word — product absent (measurement gap)**
 - `RegulatesOrgan` → `organ_id`, `organ_ids`, `organ_involvement`, `organ_system`, `organ_systems`, `organelle_id`, `organelles`, `organism`
 - `CorrelatesWith` → **no field shares a word — product absent (measurement gap)**
 - `CausesDisease` → `associated_diseases`, `disease_associations`, `disease_name`, `disease_type`, `is_disease_related`
 - `PhenotypeOf` → `organism_phenotypes`, `phenotype_class`, `phenotype_id`
-- `DrugTargetedBy` → `drug_name`, `drug_targets`, `drugbank_id`
-- `PolllinatesOrDispurses` → **no field shares a word — product absent (measurement gap)**
-- `InhabitedBy` → **no field shares a word — product absent (measurement gap)**
 
 ## chemistry
 

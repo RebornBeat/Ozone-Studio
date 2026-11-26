@@ -70,15 +70,11 @@
   "CommunicatesWith",
   "LigandReceptorOf",
   "LocatedIn",
-  "AssociatedWith",
   "PathologyOf",
   "RegulatesOrgan",
   "CorrelatesWith",
   "CausesDisease",
-  "PhenotypeOf",
-  "DrugTargetedBy",
-  "PolllinatesOrDispurses",
-  "InhabitedBy"
+  "PhenotypeOf"
  ],
  "chemistry": [
   "ReactsWith",

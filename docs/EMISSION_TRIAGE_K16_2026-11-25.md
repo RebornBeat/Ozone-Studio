@@ -7,7 +7,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | 3D | 15 | 0 | 3 | 12 |
 | CAD | 9 | 0 | 0 | 9 |
 | IMU | 4 | 0 | 0 | 4 |
-| biology | 24 | 0 | 0 | 24 |
+| biology | 20 | 0 | 0 | 20 |
 | chemistry | 7 | 0 | 1 | 6 |
 | code | 7 | 0 | 0 | 7 |
 | control | 7 | 0 | 0 | 7 |
@@ -27,7 +27,7 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **203** | **0** | **12** | **191** |
+| **total** | **199** | **0** | **12** | **187** |
 
 ## 3D — 15 types
 
@@ -42,9 +42,9 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (4): AcceleratesAlong, RotatesAbout, ExperiencesForce, SensorMeasures
 
-## biology — 24 types
+## biology — 20 types
 
-- **ANALYSIS** (24): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, AssociatedWith, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf, DrugTargetedBy, PolllinatesOrDispurses, InhabitedBy
+- **ANALYSIS** (20): CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo, Transcribes, ExpressedIn, DrivesProcess, InhibitsProcess, OccursIn, Differentiates, CommunicatesWith, LigandReceptorOf, LocatedIn, PathologyOf, RegulatesOrgan, CorrelatesWith, CausesDisease, PhenotypeOf
 
 ## chemistry — 7 types
 
