@@ -654,3 +654,13 @@ Unchanged from §6–§8, plus:
 
 - **Ledgers:** salvage (51 verdicts), confidence inventory, capless, extractor port list, workspace matrix, pipeline review, security capture, voice Y-ledger, CHECKLIST.
 - **Known non-losses:** the deleted pipeline crates stay in git history (`git show 6f0f1a9^:assets/pipelines/general/<crate>/main.rs`, likewise `6a723f9^`). The H-empty files (sonar / EM real.rs, craft studies `__init__`) have been empty since their first commit.
+
+### 13.9 STOP POINT 2026-11-26 (commit `03bafab`)
+- **Where we are:** general pipelines, superseded set: features PORTED first, removals NOT yet done. Exact state is in `PIPELINE_USAGE_AND_SUPERSESSION_REVIEW_2026-11-26.md` §8.
+  - 8.1 ported;
+  - 8.2 read but unfinished: 33, 55, 1, 38, 2, 24 / 27 / 29, 34, rows 35 / 36;
+  - 8.3 the removal checklist;
+  - 8.4 everything after.
+- **Correction to the operator's question:** modalities are NOT all complete. §13.4 is their open list.
+- **Order agreed:** modalities + general first, then consciousness. Consciousness is untouched until its full capture.
+- Everything is EDITED, uncompiled and untested.
