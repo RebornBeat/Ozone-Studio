@@ -4,35 +4,35 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 | modality | never emitted | DERIVE | CROSS | ANALYSIS |
 |---|---|---|---|---|
-| 3D | 18 | 0 | 4 | 14 |
+| 3D | 15 | 0 | 3 | 12 |
 | CAD | 9 | 0 | 0 | 9 |
 | IMU | 4 | 0 | 0 | 4 |
 | biology | 24 | 0 | 0 | 24 |
 | chemistry | 7 | 0 | 1 | 6 |
 | code | 9 | 0 | 0 | 9 |
-| control | 9 | 0 | 1 | 8 |
-| depth | 8 | 0 | 0 | 8 |
+| control | 7 | 0 | 0 | 7 |
+| depth | 6 | 0 | 0 | 6 |
 | dna | 8 | 0 | 1 | 7 |
-| electromagnetic | 8 | 0 | 0 | 8 |
+| electromagnetic | 7 | 0 | 0 | 7 |
 | geospatial | 9 | 0 | 1 | 8 |
-| haptic | 8 | 0 | 0 | 8 |
-| hyperspectral | 5 | 0 | 0 | 5 |
+| haptic | 7 | 0 | 0 | 7 |
+| hyperspectral | 3 | 0 | 0 | 3 |
 | image | 5 | 0 | 1 | 4 |
-| kinematics | 9 | 0 | 1 | 8 |
+| kinematics | 5 | 0 | 0 | 5 |
 | math | 12 | 0 | 0 | 12 |
 | network | 11 | 0 | 0 | 11 |
 | proteomics | 8 | 0 | 0 | 8 |
-| radar | 21 | 0 | 1 | 20 |
+| radar | 19 | 0 | 0 | 19 |
 | sonar | 12 | 0 | 2 | 10 |
 | sound | 8 | 0 | 0 | 8 |
 | thermal | 6 | 0 | 1 | 5 |
 | video | 7 | 0 | 2 | 5 |
-| **total** | **225** | **0** | **16** | **209** |
+| **total** | **208** | **0** | **12** | **196** |
 
-## 3D — 18 types
+## 3D — 15 types
 
-- **CROSS** (4): TextureUses, ExportsToMJCF, SoundDescribes, MaterialFrom126
-- **ANALYSIS** (14): BoundTo, ShapeKeyAffects, DrivenBy, Animates, Drives, KeyframeAt, NLABlends, ModifiesAnimation, CollidesWith, CachedAs, HasModifier, ShaderConnectsTo, UVLayerOf, SimilarTo
+- **CROSS** (3): ExportsToMJCF, SoundDescribes, MaterialFrom126
+- **ANALYSIS** (12): BoundTo, DrivenBy, Animates, Drives, KeyframeAt, NLABlends, ModifiesAnimation, CollidesWith, CachedAs, ShaderConnectsTo, UVLayerOf, SimilarTo
 
 ## CAD — 9 types
 
@@ -55,46 +55,44 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (9): Exports, DependsOn, References, TypeOf, RelatesTo, SimilarTo, AlternativeTo, Refactors, Tests
 
-## control — 9 types
+## control — 7 types
 
-- **CROSS** (1): CascadeOuter
-- **ANALYSIS** (8): Stabilizes, OutputsTrajectory, FeedforwardTo, MeasuredBy, NoisyFrom, OutputToZero, SetPointFor, GainScheduledBy
+- **ANALYSIS** (7): Stabilizes, OutputsTrajectory, FeedforwardTo, NoisyFrom, OutputToZero, SetPointFor, GainScheduledBy
 
-## depth — 8 types
+## depth — 6 types
 
-- **ANALYSIS** (8): DistanceTo, SurfaceGeometryOf, FillsVolume, AbovePlane, BelowPlane, ReconstructedFrom, ScanCoverage, NormalField
+- **ANALYSIS** (6): DistanceTo, SurfaceGeometryOf, FillsVolume, ReconstructedFrom, ScanCoverage, NormalField
 
 ## dna — 8 types
 
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (7): TranscribesTo, TranslatesTo, RegulatedBy, Regulates, HomologousTo, SimilarTo, ImplementedBy
 
-## electromagnetic — 8 types
+## electromagnetic — 7 types
 
-- **ANALYSIS** (8): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, SameEmitterAs, PropagationModelOf
+- **ANALYSIS** (7): ObstructedBy, ReflectsFrom, DiffractsAround, TDOALocalizes, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf
 
 ## geospatial — 9 types
 
 - **CROSS** (1): GeocodedFrom
 - **ANALYSIS** (8): LocatedAt, ConnectsTo, ServedBy, ChangedTo, DerivedFromTerrain, OnRoute, HasElevationProfile, NearTo
 
-## haptic — 8 types
+## haptic — 7 types
 
-- **ANALYSIS** (8): FeelsForce, CausesVibration, CharacterizesMaterial, CorrelatesWithNormal, SlidesOn, IdentifiesMaterial, DeformsUnder, ContactLocatedAt
+- **ANALYSIS** (7): CausesVibration, CharacterizesMaterial, CorrelatesWithNormal, SlidesOn, IdentifiesMaterial, DeformsUnder, ContactLocatedAt
 
-## hyperspectral — 5 types
+## hyperspectral — 3 types
 
-- **ANALYSIS** (5): SimilarSpectralCurve, TemporalChangeFrom, ClassifiedAs, VegetationIndexOf, StressIndicatorOf
+- **ANALYSIS** (3): SimilarSpectralCurve, TemporalChangeFrom, ClassifiedAs
 
 ## image — 5 types
 
 - **CROSS** (1): DescribedBy
 - **ANALYSIS** (4): SimilarTo, Describes, ImplementedBy, Represents
 
-## kinematics — 9 types
+## kinematics — 5 types
 
-- **CROSS** (1): KinematicallyLinked
-- **ANALYSIS** (8): DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, SegmentProximal, SegmentDistal, StepEventOccursIn, GRFAppliesAt
+- **ANALYSIS** (5): DrivesJoint, GearMatesTo, TransmittedThrough, BioKinematicToMecha, GRFAppliesAt
 
 ## math — 12 types
 
@@ -108,10 +106,9 @@ Generated from tools/relationship_audit/emission_baseline.json minus reserved_ed
 
 - **ANALYSIS** (8): Catalyzes, Inhibits, ColocalizesWithProtein, InhibitedBy, ActivatedBy, SubstrateOf, CoexpressedWith, DerivedFromGene
 
-## radar — 21 types
+## radar — 19 types
 
-- **CROSS** (1): FormsImageOf
-- **ANALYSIS** (20): DetectedAtRange, InterferesWith, DerivedFromPulse, LocatedAt, AssociatedWeather, Performs, Implies, Contradicts, Elaborates, Summarizes, Supports, CausedBy, Enables, Prevents, FunctionalRole, InstanceOf, DerivedFrom, VersionOf, RefinesTo, ForkedFrom
+- **ANALYSIS** (19): DetectedAtRange, InterferesWith, DerivedFromPulse, LocatedAt, Performs, Implies, Contradicts, Elaborates, Summarizes, Supports, CausedBy, Enables, Prevents, FunctionalRole, InstanceOf, DerivedFrom, VersionOf, RefinesTo, ForkedFrom
 
 ## sonar — 12 types
 

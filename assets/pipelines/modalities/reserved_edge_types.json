@@ -28,20 +28,23 @@
   },
   "radar": {
    "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
-   "PartOf": "membership is carried by Contains/TracksTarget"
+   "PartOf": "membership is carried by Contains/TracksTarget",
+   "AssociatedWeather": "no weather-cell \u2194 target id in the analysis (VelocityVector.associated_target_id is a velocity association)",
+   "FormsImageOf": "needs SAR image \u2192 scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets"
   },
   "sonar": {
    "PartOf": "membership is carried by Contains"
   },
   "hyperspectral": {
    "Precedes": "nodes carry no time (chunk index only)",
-   "SpatiallyAdjacentTo": "nodes carry no spatial extent"
+   "SpatiallyAdjacentTo": "nodes carry no spatial extent",
+   "VegetationIndexOf": "no explicit id from an index to the assessed region/health node",
+   "StressIndicatorOf": "no explicit id from a stress indicator to the health node"
   },
-  "kinematics": {
-   "GaitPhaseContainsEvent": "the analysis carries no gait events (only phases)"
-  },
+  "kinematics": {},
   "3D": {
-   "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry"
+   "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry",
+   "TextureUses": "means a shader node uses a texture; needs shader-node \u2192 texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)"
   },
   "network": {
    "AuthenticatedBy": "needs an authentication product from the traffic analysis"
@@ -55,6 +58,10 @@
    "AdjacentColdRegion": "needs region geometry",
    "GradientBetween": "needs a gradient product between regions",
    "IsothermEncloses": "needs isotherm contour geometry"
+  },
+  "depth": {
+   "AbovePlane": "needs the scene's up-axis convention, which the analysis does not declare (normal sign is ambiguous)",
+   "BelowPlane": "same: up-axis convention not declared"
   }
  },
  "to_emit_next": {

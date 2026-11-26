@@ -1,11 +1,10 @@
 # K17 worklist — ANALYSIS-class types and the fields that may already carry their product (heuristic by words; verify at the call site)
 
-101 of 225 types have at least one same-word field in their modality source (candidates); 124 have none.
+85 of 208 types have at least one same-word field in their modality source (candidates); 123 have none.
 
 ## 3D
 
 - `BoundTo` → `bounding_box`, `bounding_boxes`
-- `ShapeKeyAffects` → `collision_shape`, `custom_shape_id`, `keyframe_count`, `keyframe_ids`, `keywords`, `reference_key`, `shape_key_count`, `shape_key_ids`
 - `DrivenBy` → **no field shares a word — product absent (measurement gap)**
 - `Animates` → **no field shares a word — product absent (measurement gap)**
 - `Drives` → **no field shares a word — product absent (measurement gap)**
@@ -14,8 +13,6 @@
 - `ModifiesAnimation` → **no field shares a word — product absent (measurement gap)**
 - `CollidesWith` → **no field shares a word — product absent (measurement gap)**
 - `CachedAs` → **no field shares a word — product absent (measurement gap)**
-- `HasModifier` → `apply_modifiers`, `has_custom_normals`, `has_non_manifold_edges`, `has_normals`, `has_uvs`, `has_vertex_colors`, `modifier_id`, `modifier_ids`
-- `TextureUses` → `texture_id`, `texture_ids`, `texture_type`, `textures`, `uses_fields`
 - `ShaderConnectsTo` → `shader_nodes`
 - `UVLayerOf` → `grease_pencil_layers`, `layer_id`, `layer_index`, `render_layers`, `uv_layer_count`, `vertex_color_layer_count`
 - `ExportsToMJCF` → **no field shares a word — product absent (measurement gap)**
@@ -96,9 +93,7 @@
 - `Stabilizes` → **no field shares a word — product absent (measurement gap)**
 - `OutputsTrajectory` → `control_trajectory`, `n_outputs`, `output_trajectory`, `outputs`, `state_trajectory`
 - `FeedforwardTo` → **no field shares a word — product absent (measurement gap)**
-- `MeasuredBy` → `measured_quantity`, `measured_value`
 - `NoisyFrom` → **no field shares a word — product absent (measurement gap)**
-- `CascadeOuter` → `outer_loop_id`
 - `OutputToZero` → `n_outputs`, `output_equilibrium`, `output_index`, `output_lower`, `output_names`, `output_range`, `output_trajectory`, `output_upper`
 - `SetPointFor` → `entry_point`, `operating_point`, `schedule_breakpoints`, `settling_time_max_sec`, `settling_time_sec`, `target_settling_time_sec`, `terminal_set`
 - `GainScheduledBy` → `dc_gain`, `feedback_gain`, `gain`, `gain_crossover_freq_rad_s`, `gain_margin_db`, `gain_margin_min_db`, `lqr_gain`, `schedule_gains`
@@ -108,8 +103,6 @@
 - `DistanceTo` → **no field shares a word — product absent (measurement gap)**
 - `SurfaceGeometryOf` → `surface_area_m2`, `surface_patches`
 - `FillsVolume` → `estimated_room_volume_m3`, `free_space_volume_m3`, `occluded_volume_m3`, `volume_m3`
-- `AbovePlane` → `ceiling_plane_id`, `extracted_planes`, `floor_plane_id`, `plane_id`, `plane_type`, `planes`, `wall_plane_ids`
-- `BelowPlane` → `ceiling_plane_id`, `extracted_planes`, `floor_plane_id`, `plane_id`, `plane_type`, `planes`, `wall_plane_ids`
 - `ReconstructedFrom` → `reconstructed_meshes`
 - `ScanCoverage` → `scan_count`, `scan_positions`, `scan_range_m`
 - `NormalField` → `has_normals`, `normal`
@@ -133,7 +126,6 @@
 - `TDOALocalizes` → `tdoa_localizations`, `tdoa_measurements_sec`
 - `AntennaPatternOf` → `antenna_gain_dbi`, `antenna_height_m`, `antenna_pattern`, `antenna_patterns`, `antenna_type`, `gain_pattern_e_plane`, `gain_pattern_h_plane`, `pattern_id`
 - `TemporallyCorrelatedWith` → **no field shares a word — product absent (measurement gap)**
-- `SameEmitterAs` → `emitter_class`, `emitter_id`, `emitters`
 - `PropagationModelOf` → `model`, `model_id`, `model_type`, `propagation_mode`, `propagation_model`, `propagation_models`, `propagation_paths`
 
 ## geospatial
@@ -150,7 +142,6 @@
 
 ## haptic
 
-- `FeelsForce` → `contact_force_n`, `force_closure`, `force_concentration`, `force_n`, `force_profiles`, `force_x_n`, `force_y_n`, `force_z_n`
 - `CausesVibration` → `vibration_events`, `vibration_spectra`, `vibration_spectrum`
 - `CharacterizesMaterial` → `material_identification`, `material_name`, `material_stiffness_n_per_mm`, `materialized_path`
 - `CorrelatesWithNormal` → `is_normalized`, `mean_normal_force_n`, `normal_direction`, `normal_force_at_slip_n`, `normal_force_n`
@@ -164,8 +155,6 @@
 - `SimilarSpectralCurve` → `spectral_id`, `spectral_index`, `spectral_index_value`, `spectral_mean`, `spectral_range_nm`, `spectral_resolution_nm`, `spectral_signatures`
 - `TemporalChangeFrom` → `change_type`
 - `ClassifiedAs` → `classified_classes`
-- `VegetationIndexOf` → `file_path_or_index`, `index_grid`, `index_id`, `index_type`, `source_chunk_index`, `spectral_index`, `spectral_index_value`, `step_index`
-- `StressIndicatorOf` → `indicator_id`, `plant_stress_indicators`, `stress_causes`, `stress_type`, `stressed_fraction`
 
 ## image
 
@@ -177,14 +166,10 @@
 
 ## kinematics
 
-- `KinematicallyLinked` → **no field shares a word — product absent (measurement gap)**
 - `DrivesJoint` → `base_joint_id`, `child_joint_ids`, `distal_joint_id`, `input_joint_id`, `joint_angle_means`, `joint_angles_current`, `joint_angles_home`, `joint_angles_rad`
 - `GearMatesTo` → `gear_ratio`
 - `TransmittedThrough` → **no field shares a word — product absent (measurement gap)**
 - `BioKinematicToMecha` → `kinematic_chains`, `kinematic_pair`, `mechanism_joints`, `mechanism_links`
-- `SegmentProximal` → `adjacent_segment_ids`, `body_segment`, `body_segments`, `insertion_segment_id`, `origin_segment_id`, `proximal_joint_id`, `segment_id`, `segment_type`
-- `SegmentDistal` → `adjacent_segment_ids`, `body_segment`, `body_segments`, `distal_joint_id`, `insertion_segment_id`, `origin_segment_id`, `segment_id`, `segment_type`
-- `StepEventOccursIn` → `cadence_steps_per_min`, `created_by_step`, `event_id`, `event_type`, `step_event_ids`, `step_events`, `step_index`, `step_length_m`
 - `GRFAppliesAt` → `grf_id`, `grf_magnitude_n`
 
 ## math
@@ -231,10 +216,8 @@
 
 - `DetectedAtRange` → `detected_features`, `max_unambiguous_range_m`, `peak_range_m`, `range_bins`, `range_doppler_map`, `range_m`, `range_max_m`, `range_min_m`
 - `InterferesWith` → **no field shares a word — product absent (measurement gap)**
-- `FormsImageOf` → `image_file_path`, `image_id`, `sar_image`, `sar_images`, `source_sar_image_id`
 - `DerivedFromPulse` → `pulse_compressed_profiles`, `pulse_duration_us`, `pulse_index`, `pulse_result`
 - `LocatedAt` → **no field shares a word — product absent (measurement gap)**
-- `AssociatedWeather` → `associated_target_id`, `weather_patterns`, `weather_result`
 - `Performs` → **no field shares a word — product absent (measurement gap)**
 - `Implies` → **no field shares a word — product absent (measurement gap)**
 - `Contradicts` → **no field shares a word — product absent (measurement gap)**

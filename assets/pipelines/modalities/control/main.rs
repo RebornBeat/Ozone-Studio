@@ -1894,10 +1894,18 @@ async fn create_graph(
                 edge_id += 1;
             }
         }
+        // K17 (EDITED 2026-11-25, uncompiled/untested): `MeasuredBy` — the loop's plant is measured by each of the loop's sensors (exact plant / sensor ids)
+        if let Some(&p_nid) = plant_nid.get(&floop.plant_id) { for sid_ in &floop.sensor_ids { if let Some(&s_nid) = sensor_nid.get(sid_) {
+            edges.push(ControlGraphEdge { edge_id, from_node: p_nid, to_node: s_nid, edge_type: ControlEdgeType::MeasuredBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+        } } }
         // Cascade loop hierarchy
         if let Some(outer_id) = floop.outer_loop_id {
             if let Some(&outer_nid) = loop_nid.get(&outer_id) {
                 edges.push(ControlGraphEdge { edge_id, from_node: outer_nid, to_node: lid, edge_type: ControlEdgeType::CascadeInner, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1;
+                // K17 (EDITED 2026-11-25, uncompiled/untested): stored inverse — inner loop → its outer loop
+                edges.push(ControlGraphEdge { edge_id, from_node: lid, to_node: outer_nid, edge_type: ControlEdgeType::CascadeOuter, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
                 edge_id += 1;
             }
         }

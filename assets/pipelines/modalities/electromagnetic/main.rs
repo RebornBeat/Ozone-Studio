@@ -1477,6 +1477,15 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         } }
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): `SameEmitterAs` between every pair of detected-signal nodes whose `emitter_id` is the same (exact id from the analysis' emitter association; signals without an emitter id get none). One edge per pair, emitter id on the edge.
+    {
+        let mut by_em: HashMap<u64, Vec<u64>> = HashMap::new();
+        for sig in &analysis.detected_signals { if let Some(em) = sig.emitter_id { if let Some(&(_, sn)) = signal_node_ids.iter().find(|(id, _)| *id == sig.signal_id) { by_em.entry(em).or_default().push(sn); } } }
+        for (em, v) in by_em { for i in 0..v.len() { for j in (i + 1)..v.len() {
+            edges.push(EMGraphEdge { edge_id, from_node: v[i], to_node: v[j], edge_type: EMEdgeType::SameEmitterAs, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("emitter_id".into(), serde_json::json!(em)); p }, ..Default::default() }); edge_id += 1;
+        } } }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&EMGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

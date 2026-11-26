@@ -1786,20 +1786,46 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         node_id += 1;
     }
 
-    // K17 (EDITED 2026-11-25, uncompiled/untested): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` link(parent) → link(child) through each joint (the joint id rides on the edge); `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
+    // K17 (EDITED 2026-11-25, uncompiled/untested): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` ("link connects two joints") each link → every joint attached to it; `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
     {
         let mut by_child: HashMap<u64, u64> = HashMap::new();                         // child_link_id → joint node id
         for j in &analysis.joints { if let Some(&jn) = joint_id_to_nid.get(&j.joint_id) { by_child.insert(j.child_link_id, jn); } }
         for j in &analysis.joints {
             let Some(&jn) = joint_id_to_nid.get(&j.joint_id) else { continue };
             if let (Some(&pl), Some(&cl)) = (link_id_to_nid.get(&j.parent_link_id), link_id_to_nid.get(&j.child_link_id)) {
-                edges.push(KinematicsGraphEdge { edge_id, from_node: pl, to_node: cl, edge_type: KinematicsEdgeType::LinkConnects, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("via_joint_id".into(), serde_json::json!(j.joint_id)); p }, ..Default::default() }); edge_id += 1;
+                // "link connects two joints": each link → every joint attached to it (as parent or child link)
+                for ln in [pl, cl] { edges.push(KinematicsGraphEdge { edge_id, from_node: ln, to_node: jn, edge_type: KinematicsEdgeType::LinkConnects, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
             }
             if let Some(&above) = by_child.get(&j.parent_link_id) {
                 edges.push(KinematicsGraphEdge { edge_id, from_node: jn, to_node: above, edge_type: KinematicsEdgeType::ParentJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
                 edges.push(KinematicsGraphEdge { edge_id, from_node: above, to_node: jn, edge_type: KinematicsEdgeType::ChildJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
         }
+    }
+
+    // K17 (EDITED 2026-11-25, uncompiled/untested): GAIT + BODY-SEGMENT relations, product step included. The analysis carries `step_events` (cycle id, time, % of cycle) that were never graphed → one StepEventNode each, `StepEventOccursIn` event → its gait cycle, `GaitPhaseContainsEvent` phase → event when the phase is of the SAME cycle and limb and the event's % of cycle lies in [start %, end %]. Body segments: `SegmentProximal` / `SegmentDistal` between segments that share a joint (A's distal joint = B's proximal joint); chains: `KinematicallyLinked` joint N → joint N+1. Ids that match nothing are skipped.
+    {
+        let by_path = |nodes: &Vec<KinematicsGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        for ev in &analysis.step_events {
+            let eid = node_id; node_id += 1;
+            nodes.push(KinematicsGraphNode { node_id: eid, node_type: KinematicsNodeType::StepEventNode, content: format!("StepEvent {:?} {:?} t={:.3}s {:.1}% of cycle", ev.event_type, ev.limb, ev.time_sec, ev.percent_of_cycle), materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/StepEvent/{}", project_id, graph_id, ev.event_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["step-event".into(), format!("{:?}", ev.event_type).to_lowercase()], hotness_score: 0.0, ..Default::default() });
+            if let Some(&gn) = gait_id_to_nid.get(&ev.cycle_id) { edges.push(KinematicsGraphEdge { edge_id, from_node: eid, to_node: gn, edge_type: KinematicsEdgeType::StepEventOccursIn, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            for ph in analysis.gait_phases.iter().filter(|p| p.cycle_id == ev.cycle_id && format!("{:?}", p.limb) == format!("{:?}", ev.limb) && ev.percent_of_cycle >= p.start_percent && ev.percent_of_cycle <= p.end_percent) {
+                if let Some(pn) = by_path(&nodes, format!("/Phase/{}", ph.phase_id)) { edges.push(KinematicsGraphEdge { edge_id, from_node: pn, to_node: eid, edge_type: KinematicsEdgeType::GaitPhaseContainsEvent, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }
+            }
+        }
+        // segments: A is PROXIMAL to B when A's distal joint is B's proximal joint (exact ids). `SegmentProximal` ("distal segment of proximal segment") proximal → distal, stored inverse `SegmentDistal` distal → proximal.
+        for a in &analysis.body_segments { for b in &analysis.body_segments {
+            if a.segment_id == b.segment_id { continue; }
+            if let (Some(ja), Some(jb)) = (a.distal_joint_id, b.proximal_joint_id) { if ja == jb { if let (Some(&an), Some(&bn)) = (seg_id_to_nid.get(&a.segment_id), seg_id_to_nid.get(&b.segment_id)) {
+                edges.push(KinematicsGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: KinematicsEdgeType::SegmentProximal, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+                edges.push(KinematicsGraphEdge { edge_id, from_node: bn, to_node: an, edge_type: KinematicsEdgeType::SegmentDistal, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+            } } }
+        } }
+        // chains: `KinematicallyLinked` joint N → joint N+1 in each chain's ordered joint list
+        for ch in &analysis.kinematic_chains { for w in ch.joint_ids.windows(2) { if let (Some(&a), Some(&b)) = (joint_id_to_nid.get(&w[0]), joint_id_to_nid.get(&w[1])) {
+            edges.push(KinematicsGraphEdge { edge_id, from_node: a, to_node: b, edge_type: KinematicsEdgeType::KinematicallyLinked, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
+        } } }
     }
 
     // ── HOOK 1: OnGraphCreated ──

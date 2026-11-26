@@ -1,7 +1,6 @@
 {
  "3D": [
   "BoundTo",
-  "ShapeKeyAffects",
   "VertexGroupWeights",
   "DrivenBy",
   "Animates",
@@ -11,7 +10,6 @@
   "ModifiesAnimation",
   "CollidesWith",
   "CachedAs",
-  "HasModifier",
   "TextureUses",
   "ShaderConnectsTo",
   "UVLayerOf",
@@ -106,9 +104,7 @@
   "Stabilizes",
   "OutputsTrajectory",
   "FeedforwardTo",
-  "MeasuredBy",
   "NoisyFrom",
-  "CascadeOuter",
   "OutputToZero",
   "SetPointFor",
   "GainScheduledBy"
@@ -146,7 +142,6 @@
   "TDOALocalizes",
   "AntennaPatternOf",
   "TemporallyCorrelatedWith",
-  "SameEmitterAs",
   "PropagationModelOf"
  ],
  "geospatial": [
@@ -164,7 +159,6 @@
   "NearTo"
  ],
  "haptic": [
-  "FeelsForce",
   "CausesVibration",
   "CharacterizesMaterial",
   "CorrelatesWithNormal",
@@ -190,15 +184,10 @@
   "Represents"
  ],
  "kinematics": [
-  "KinematicallyLinked",
   "DrivesJoint",
   "GearMatesTo",
   "TransmittedThrough",
   "BioKinematicToMecha",
-  "SegmentProximal",
-  "SegmentDistal",
-  "GaitPhaseContainsEvent",
-  "StepEventOccursIn",
   "GRFAppliesAt"
  ],
  "math": [

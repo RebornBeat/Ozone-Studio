@@ -2196,6 +2196,21 @@ async fn create_graph(
         edge_id += 1; node_id += 1;
     }
 
+    // K17 (EDITED 2026-11-25, uncompiled/untested): PRODUCT STEP — modifiers, shape keys and textures are in the analysis but were never graphed. Modifier nodes + `HasModifier` object → modifier (ObjectInfo.modifier_ids); ShapeKey nodes + `ShapeKeyAffects` shape key → the object's mesh data node (ObjectInfo.data_id → mesh node; the object itself when its data is not a graphed mesh); Texture nodes (Contains from the root). `TextureUses` means a SHADER NODE uses a texture and needs shader-node → texture ids (not carried) — reserved; it is not faked from material.texture_ids.
+    {
+        let mut mod_nid: HashMap<u64, u64> = HashMap::new(); let mut sk_nid: HashMap<u64, u64> = HashMap::new();
+        macro_rules! tnode { ($ty:expr, $content:expr, $path:expr, $kw:expr) => {{ let id = node_id; nodes.push(ThreeDGraphNode { node_id: id, node_type: $ty, content: $content, materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
+        macro_rules! tlink { ($a:expr, $b:expr, $t:expr) => {{ edges.push(ThreeDGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }}; }
+        for m in &analysis.modifiers { let id = tnode!(ThreeDNodeType::Modifier, format!("Modifier {} {:?}", m.name, m.modifier_type), format!("Modifier/{}", m.modifier_id), "modifier"); mod_nid.insert(m.modifier_id, id); }
+        for k in &analysis.shape_keys { let id = tnode!(ThreeDNodeType::ShapeKey, format!("ShapeKey {} value={:.3} ref={}", k.name, k.value, k.reference_key), format!("ShapeKey/{}", k.shapekey_id), "shape-key"); sk_nid.insert(k.shapekey_id, id); }
+        for t in &analysis.textures { let id = tnode!(ThreeDNodeType::Texture, format!("Texture {} {:?} {}x{}", t.name, t.texture_type, t.width, t.height), format!("Texture/{}", t.texture_id), "texture"); tlink!(root_id, id, ThreeDEdgeType::Contains); }
+        for o in &analysis.objects { let Some(&on) = obj_id_to_nid.get(&o.object_id) else { continue };
+            for mid in &o.modifier_ids { if let Some(&mn) = mod_nid.get(mid) { tlink!(on, mn, ThreeDEdgeType::HasModifier); } }
+            let target = o.data_id.and_then(|d| mesh_id_to_nid.get(&d).copied()).unwrap_or(on);
+            for kid in &o.shape_key_ids { if let Some(&kn) = sk_nid.get(kid) { tlink!(kn, target, ThreeDEdgeType::ShapeKeyAffects); } }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let graph_up = analysis.up_axis.clone();
     let mut save_errors: Vec<String> = Vec::new();
