@@ -5,53 +5,7 @@
 //!   <joint name type> with <parent link/> <child link/> <origin xyz rpy/> <axis xyz/> <limit lower upper velocity effort/> <mimic joint multiplier/> <dynamics damping friction/>
 //! Every link and joint is read (no caps). URDF lengths are metres → mm here; inertia kg·m² → kg·mm². A value the file does not state stays absent (NaN for
 //! limits, None for velocity / effort); URDF's own defaults are applied only where the URDF specification defines them (origin 0, axis (1,0,0)).
-use std::collections::BTreeMap;
-
-#[derive(Debug, Clone, Default)]
-pub struct El { pub name: String, pub attrs: BTreeMap<String, String>, pub children: Vec<El> }
-impl El {
-    pub fn child(&self, n: &str) -> Option<&El> { self.children.iter().find(|c| c.name == n) }
-    pub fn all<'a>(&'a self, n: &'a str) -> impl Iterator<Item = &'a El> + 'a { self.children.iter().filter(move |c| c.name == n) }
-    pub fn attr(&self, n: &str) -> Option<&str> { self.attrs.get(n).map(|s| s.as_str()) }
-}
-
-fn decode(s: &str) -> String { s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&") }
-
-/// Parse an XML document into its root element. Err names the position of the first malformation.
-pub fn parse_xml(text: &str) -> Result<El, String> {
-    let b = text.as_bytes(); let mut i = 0usize; let mut stack: Vec<El> = vec![El { name: "#document".into(), ..Default::default() }];
-    while i < b.len() {
-        if b[i] != b'<' { i += 1; continue; }
-        if text[i..].starts_with("<!--") { i = text[i..].find("-->").map(|k| i + k + 3).ok_or(format!("unterminated comment at byte {i}"))?; continue; }
-        if text[i..].starts_with("<?") { i = text[i..].find("?>").map(|k| i + k + 2).ok_or(format!("unterminated processing instruction at byte {i}"))?; continue; }
-        if text[i..].starts_with("<![CDATA[") { i = text[i..].find("]]>").map(|k| i + k + 3).ok_or(format!("unterminated CDATA at byte {i}"))?; continue; }
-        if text[i..].starts_with("<!") { i = text[i..].find('>').map(|k| i + k + 1).ok_or(format!("unterminated declaration at byte {i}"))?; continue; }
-        if text[i..].starts_with("</") {
-            let end = text[i..].find('>').map(|k| i + k).ok_or(format!("unterminated end tag at byte {i}"))?;
-            let name = text[i + 2..end].trim();
-            let el = stack.pop().ok_or("end tag with no open element")?;
-            if el.name != name { return Err(format!("end tag </{name}> closes <{}> at byte {i}", el.name)); }
-            stack.last_mut().ok_or("stack underflow")?.children.push(el); i = end + 1; continue;
-        }
-        // start tag: name, attributes, optional self-close
-        let mut j = i + 1; while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' && b[j] != b'/' { j += 1; }
-        let mut el = El { name: text[i + 1..j].to_string(), ..Default::default() };
-        loop {
-            while j < b.len() && b[j].is_ascii_whitespace() { j += 1; }
-            if j >= b.len() { return Err(format!("unterminated start tag <{}>", el.name)); }
-            if b[j] == b'>' { stack.push(el); i = j + 1; break; }
-            if b[j] == b'/' && b.get(j + 1) == Some(&b'>') { stack.last_mut().ok_or("stack underflow")?.children.push(el); i = j + 2; break; }
-            let k0 = j; while j < b.len() && b[j] != b'=' && !b[j].is_ascii_whitespace() && b[j] != b'>' { j += 1; }
-            let key = text[k0..j].to_string(); while j < b.len() && (b[j].is_ascii_whitespace() || b[j] == b'=') { j += 1; }
-            let q = *b.get(j).ok_or("attribute without value")?; if q != b'"' && q != b'\'' { return Err(format!("attribute {key} of <{}> is not quoted", el.name)); }
-            let v0 = j + 1; let v1 = text[v0..].find(q as char).map(|k| v0 + k).ok_or(format!("unterminated attribute {key}"))?;
-            el.attrs.insert(key, decode(&text[v0..v1])); j = v1 + 1;
-        }
-    }
-    let doc = stack.pop().ok_or("empty document")?;
-    if !stack.is_empty() { return Err(format!("unclosed element <{}>", doc.name)); }
-    doc.children.into_iter().next().ok_or_else(|| "no root element".to_string())
-}
+use crate::xml::parse_xml;   // 2026-11-26: the XML reader moved to shared/xml.rs (shared with GPX / KML)
 
 pub fn vec3(s: Option<&str>) -> Option<[f64; 3]> {
     let v: Vec<f64> = s?.split_whitespace().map(|x| x.parse::<f64>()).collect::<Result<_, _>>().ok()?;

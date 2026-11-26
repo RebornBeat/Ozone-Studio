@@ -44,6 +44,8 @@ mod semantic_relations;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/xml.rs"]
+mod xml;    // 2026-11-26: shared native XML reader
 mod urdf;   // 2026-11-26: native URDF reader
 
 // ─────────────────────────────────────────────────────────────────────────────

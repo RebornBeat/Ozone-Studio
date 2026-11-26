@@ -17,6 +17,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[path = "../../shared/xml.rs"]
+mod xml;   // 2026-11-26: shared native XML reader (GPX / KML)
 mod geodesy;   // 2026-11-25: native geodesy + GeoJSON validity (replaces pyproj/shapely in autotool_geo)
 use std::env;
 
@@ -1858,9 +1860,14 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
             // properties are carried. Other sources (KML, GPX, Shapefile, OSM …) keep the honest refusal below until their readers exist.
             let _ = (extract_features, build_topology, compute_terrain, extract_routes);
-            let gj_text = match &data { GeoDataSource::GeoJSON { file_path } => Some(std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?), GeoDataSource::GeoJSONText { text } => Some(text.clone()), _ => None };
-            if let Some(t) = gj_text {
-                let d: serde_json::Value = serde_json::from_str(&t).map_err(|e| format!("GeoJSON is not JSON: {e}"))?;
+            // GPX and KML (XML) are converted to the same GeoJSON structure first (xml_geo_to_geojson) — only coordinates the file states; then one mapping for all.
+            let gj: Option<serde_json::Value> = match &data {
+                GeoDataSource::GeoJSON { file_path } => Some(serde_json::from_str(&std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?).map_err(|e| format!("GeoJSON is not JSON: {e}"))?),
+                GeoDataSource::GeoJSONText { text } => Some(serde_json::from_str(text).map_err(|e| format!("GeoJSON is not JSON: {e}"))?),
+                GeoDataSource::GPX { file_path } => Some(xml_geo_to_geojson(file_path, "gpx")?),
+                GeoDataSource::KML { file_path } if file_path.to_lowercase().ends_with(".kml") => Some(xml_geo_to_geojson(file_path, "kml")?),
+                _ => None };
+            if let Some(d) = gj {
                 let feats: Vec<serde_json::Value> = match d["type"].as_str() { Some("FeatureCollection") => d["features"].as_array().cloned().unwrap_or_default(), Some("Feature") => vec![d.clone()], _ => vec![serde_json::json!({"type": "Feature", "geometry": d, "properties": {}})] };
                 let pts = |v: &serde_json::Value| -> Vec<[f64; 2]> { v.as_array().map(|a| a.iter().filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).collect()).unwrap_or_default() };
                 let gp = |p: &[f64; 2]| GeoPoint { lon: p[0], lat: p[1], alt_m: None, crs: Some("EPSG:4326".into()) };
@@ -2535,4 +2542,37 @@ fn ozone_input_arg(raw: &str) -> String {
         }),
         _ => raw.to_string(),
     }
+}
+
+/// 2026-11-26 (EDITED, uncompiled/untested): GPX / KML → a GeoJSON FeatureCollection (shared/xml.rs), so the native Analyze mapping handles them like GeoJSON.
+/// GPX: <wpt lat lon> → Point; <rte>/<rtept> → LineString; <trk>/<trkseg>/<trkpt> → one LineString per segment; names from <name>, elevations kept as the 3rd
+/// coordinate. KML: every <Placemark> (at any depth) → one feature per Point / LineString / Polygon it contains (MultiGeometry expanded), coordinates parsed from the
+/// "lon,lat[,alt]" text; polygons take outerBoundaryIs + innerBoundaryIs rings. KMZ (zipped) is not read here. Nothing is invented: an element without coordinates is skipped and counted.
+fn xml_geo_to_geojson(path: &str, kind: &str) -> Result<serde_json::Value, String> {
+    let root = xml::parse_xml(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
+    let mut feats: Vec<serde_json::Value> = Vec::new(); let mut skipped = 0usize;
+    let name_of = |e: &xml::El| e.child("name").map(|n| n.text.clone());
+    if kind == "gpx" {
+        let ll = |e: &xml::El| -> Option<Vec<f64>> { let (la, lo) = (e.attr("lat")?.trim().parse::<f64>().ok()?, e.attr("lon")?.trim().parse::<f64>().ok()?); let mut v = vec![lo, la]; if let Some(z) = e.child("ele").and_then(|z| z.text.trim().parse::<f64>().ok()) { v.push(z); } Some(v) };
+        for w in root.all("wpt") { match ll(w) { Some(c) => feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": c}, "properties": {"name": name_of(w), "gpx": "wpt"}})), None => skipped += 1 } }
+        for r in root.all("rte") { let c: Vec<Vec<f64>> = r.all("rtept").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(r), "gpx": "rte"}})); } else { skipped += 1; } }
+        for t in root.all("trk") { for (k, sgm) in t.all("trkseg").enumerate() { let c: Vec<Vec<f64>> = sgm.all("trkpt").filter_map(|p| ll(p)).collect(); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": name_of(t), "gpx": "trk", "segment": k}})); } else { skipped += 1; } } }
+    } else {
+        let coords = |e: &xml::El| -> Vec<Vec<f64>> { e.child("coordinates").map(|c| c.text.split_whitespace().filter_map(|t| { let v: Vec<f64> = t.split(',').filter_map(|x| x.parse::<f64>().ok()).collect(); if v.len() >= 2 { Some(v) } else { None } }).collect()).unwrap_or_default() };
+        let mut pms = Vec::new(); root.descendants("Placemark", &mut pms);
+        for pm in pms {
+            let nm = name_of(pm);
+            let (mut pts, mut lines, mut polys) = (Vec::new(), Vec::new(), Vec::new()); pm.descendants("Point", &mut pts); pm.descendants("LineString", &mut lines); pm.descendants("Polygon", &mut polys);
+            for p in pts { match coords(p).into_iter().next() { Some(c) => feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": c}, "properties": {"name": nm}})), None => skipped += 1 } }
+            for l in lines { let c = coords(l); if c.len() >= 2 { feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {"name": nm}})); } else { skipped += 1; } }
+            for pg in polys {
+                let ring = |b: &xml::El| -> Vec<Vec<f64>> { let mut lr = Vec::new(); b.descendants("LinearRing", &mut lr); lr.first().map(|r| coords(r)).unwrap_or_default() };
+                let outer = pg.child("outerBoundaryIs").map(|b| ring(b)).unwrap_or_default();
+                if outer.len() < 4 { skipped += 1; continue; }
+                let mut rings = vec![outer]; for ib in pg.all("innerBoundaryIs") { let r = ring(ib); if r.len() >= 4 { rings.push(r); } }
+                feats.push(serde_json::json!({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": rings}, "properties": {"name": nm}}));
+            }
+        }
+    }
+    Ok(serde_json::json!({"type": "FeatureCollection", "features": feats, "converted_from": kind, "elements_without_coordinates_skipped": skipped}))
 }

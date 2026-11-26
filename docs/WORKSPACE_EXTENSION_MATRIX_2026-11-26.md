@@ -43,3 +43,9 @@
 **Update (later on 2026-11-26):**
 - **eeg `.set`:** now READS. `Analyze` routes EEGLAB .set + .fdt to the native reader: every channel and event marker, duration / rate / samples, and whole-recording Welch band powers per channel. Quality is absent (NaN). EDF/BDF and the other EEG formats still REFUSE; native EDF is the next EDIT.
 - **geospatial `.geojson` (and inline GeoJSON):** now READS. `Analyze` maps every feature with the native geodesy: Points → locations; LineStrings → routes (geodesic length); Polygons → regions (geodesic area, perimeter, centroid; invalid rings recorded). KML, GPX, SHP and OSM still REFUSE; KML and GPX are XML, and urdf.rs `parse_xml` is reusable.
+- **geospatial `.gpx` / `.kml`:** now READ. They are converted to GeoJSON by the shared XML reader (`shared/xml.rs`, moved out of urdf.rs; text content and namespace-prefixed names handled) and mapped with the same native geodesy. KMZ (zipped), SHP and OSM still REFUSE.
+- **Still REFUSING after today:** eeg EDF/BDF/…; cad f3d / sat / x_t / x_b / sldprt / sldasm; kinematics mjcf / bvh / c3d / osim; control slx / mdl; thermal rjpeg / fff; depth pcd / las / laz; geospatial kmz / shp / osm / pbf.
+- **Not accepted but with a native reader now:** hyperspectral `.hdr` (ReadEnviCube).
+- **Not accepted because parameters are missing:** radar, sonar, EM, IMU, haptic, BCI. These need the sidecar design.
+- **Graph-mcp-only formats:** kicad_pcb, newick, npy / npz. These need the workspace → extractor fallback.
+- Each is an open EDIT, listed in the table above.
