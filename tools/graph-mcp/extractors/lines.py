@@ -18,7 +18,7 @@ def _vision(path, **ops):
     if not jr.get("success"): raise ValueError(f"native VisionStudy failed: {jr.get('error')}")
     return jr["result"]
 def extract(path):
-    v = _vision(path, lines=True, refine_lines=os.environ.get("OZONE_FEEDBACK", "on") != "off"); w0, h0 = v["size"]; w, h = w0, h0; sc = 1.0    # full resolution (the old 900-px downscale removed)
+    v = _vision(path, lines=True, refine_lines=os.environ.get("OZONE_FEEDBACK_LINES", "off") == "on")   # F2 is OFF until its gate (eval_lines_feedback.py) passes — doctrine: gated feedback; w0, h0 = v["size"]; w, h = w0, h0; sc = 1.0    # full resolution (the old 900-px downscale removed)
     segs = [tuple(map(float, s_)) for s_ in v["lines"]["segments"]]
     segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1])); total = len(segs)     # every segment (the [:400] cap removed)
     ang = lambda s: math.degrees(math.atan2(s[3] - s[1], s[2] - s[0])) % 180
