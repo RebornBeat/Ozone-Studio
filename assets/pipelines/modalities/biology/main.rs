@@ -2440,6 +2440,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         BiologyModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
                     BiologyOperation::RunPathwayEnrichment { gene_list, database } => {
@@ -2466,27 +2467,9 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                         graph.version_notes.push(VersionNote { version: graph.version + 1, note: "Signaling path inference run".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
                         graph.version += 1;
                     }
-                    BiologyOperation::CrossLinkToGenomics { dna_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::PathwayNode | BiologyNodeType::RegulatoryEdgeNode)) {
-                            graph.edges.push(BiologyGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: BiologyEdgeType::GenomicSequenceIn, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("dna_graph_id".into(), serde_json::json!(dna_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    BiologyOperation::CrossLinkToProteomics { prot_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::CellTypeNode | BiologyNodeType::CellularProcessNode)) {
-                            graph.edges.push(BiologyGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: BiologyEdgeType::StructureIn112, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("prot_graph_id".into(), serde_json::json!(prot_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    BiologyOperation::CrossLinkToChemistry { chem_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::MetaboliteNode)) {
-                            graph.edges.push(BiologyGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: BiologyEdgeType::ChemistryOf, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("chem_graph_id".into(), serde_json::json!(chem_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
+                    BiologyOperation::CrossLinkToGenomics { dna_graph_id } => { let _ = (&dna_graph_id,); not_done.push("CrossLinkToGenomics: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
+                    BiologyOperation::CrossLinkToProteomics { prot_graph_id } => { let _ = (&prot_graph_id,); not_done.push("CrossLinkToProteomics: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
+                    BiologyOperation::CrossLinkToChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossLinkToChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
                     BiologyOperation::ComputeBiodiversity => {
                         let species_nodes: Vec<&BiologyGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::SpeciesNode)).collect();
                         if !species_nodes.is_empty() {
@@ -2503,7 +2486,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(BiologyModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(BiologyModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

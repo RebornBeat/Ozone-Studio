@@ -2766,12 +2766,13 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
         } => {
             let mut graph = executor.load_graph(graph_id)?;
             // Execute operations without rendering
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    RadarOperation::ExportTargets => { /* export to CSV/GeoJSON */ }
-                    RadarOperation::UpdateTrack { track_id } => { /* update track state */ }
-                    RadarOperation::ReprocessPulse { pulse_id } => { /* reprocess */ }
-                    RadarOperation::RefineWeatherCells => { /* refine classifications */ }
+                    RadarOperation::ExportTargets => { not_done.push("ExportTargets: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    RadarOperation::UpdateTrack { track_id } => { let _ = (&track_id,); not_done.push("UpdateTrack: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    RadarOperation::ReprocessPulse { pulse_id } => { let _ = (&pulse_id,); not_done.push("ReprocessPulse: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    RadarOperation::RefineWeatherCells => { not_done.push("RefineWeatherCells: not implemented (its body was empty; it used to count as success)".to_string()); }
                     RadarOperation::CrossMatchWith3D { graph_id_3d } => {
                         // Add cross-modal edges to 3D graph nodes
                         let mut next_eid =
@@ -2806,7 +2807,7 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
             }
             executor.save_graph(&graph)?;
             Ok(RadarModalityOutput {
-                success: true,
+                success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) },
                 graph_id: Some(graph_id),
                 graph: Some(graph),
                 ..Default::default()

@@ -2604,31 +2604,20 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         ProteomicsModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    ProteomicsOperation::RebuildPPINetwork => { /* rebuild from scratch */ }
-                    ProteomicsOperation::RecomputeDifferentialExpression => { /* rerun DE stats */ }
-                    ProteomicsOperation::EnrichPathways { database } => { /* query pathway db */ }
-                    ProteomicsOperation::CrossLinkToDNA { dna_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, ProteomicsNodeType::ProteinNode)) {
-                            graph.edges.push(ProteomicsGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: ProteomicsEdgeType::CodingSequenceIn, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("dna_graph_id".into(), serde_json::json!(dna_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    ProteomicsOperation::CrossLinkToChemistry { chem_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, ProteomicsNodeType::EnzymeNode)) {
-                            graph.edges.push(ProteomicsGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: ProteomicsEdgeType::MechanismInChemistry, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("chem_graph_id".into(), serde_json::json!(chem_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    ProteomicsOperation::ExportInteractions => { /* export PPI to file */ }
+                    ProteomicsOperation::RebuildPPINetwork => { not_done.push("RebuildPPINetwork: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    ProteomicsOperation::RecomputeDifferentialExpression => { not_done.push("RecomputeDifferentialExpression: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    ProteomicsOperation::EnrichPathways { database } => { let _ = (&database,); not_done.push("EnrichPathways: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    ProteomicsOperation::CrossLinkToDNA { dna_graph_id } => { let _ = (&dna_graph_id,); not_done.push("CrossLinkToDNA: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
+                    ProteomicsOperation::CrossLinkToChemistry { chem_graph_id } => { let _ = (&chem_graph_id,); not_done.push("CrossLinkToChemistry: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
+                    ProteomicsOperation::ExportInteractions => { not_done.push("ExportInteractions: not implemented (its body was empty; it used to count as success)".to_string()); }
                 }
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(ProteomicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ProteomicsModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

@@ -2036,23 +2036,18 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
 
         SonarModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;
+            let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
             for op in operations {
                 match op {
-                    SonarOperation::ExportBathymetry => { /* export bathymetry */ }
-                    SonarOperation::BuildMosaic { .. } => { /* build side-scan mosaic */ }
-                    SonarOperation::RefineTargetClassification { target_id } => { /* refine */ }
-                    SonarOperation::CrossMatchWithBiology { bio_graph_id } => {
-                        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        for node in graph.nodes.iter().filter(|n| matches!(n.node_type, SonarNodeType::BiologicalNode)) {
-                            graph.edges.push(SonarGraphEdge { edge_id: next_eid, from_node: node.node_id, to_node: node.node_id, edge_type: SonarEdgeType::LinksToMarineBiology, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("bio_graph_id".into(), serde_json::json!(bio_graph_id)); p }, ..Default::default() });
-                            next_eid += 1;
-                        }
-                    }
-                    SonarOperation::UpdatePropagationModel => { /* re-run propagation */ }
+                    SonarOperation::ExportBathymetry => { not_done.push("ExportBathymetry: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    SonarOperation::BuildMosaic { .. } => { not_done.push("BuildMosaic: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    SonarOperation::RefineTargetClassification { target_id } => { let _ = (&target_id,); not_done.push("RefineTargetClassification: not implemented (its body was empty; it used to count as success)".to_string()); }
+                    SonarOperation::CrossMatchWithBiology { bio_graph_id } => { let _ = (&bio_graph_id,); not_done.push("CrossMatchWithBiology: not done — a cross-modal link needs a real matching key between the two graphs (shared identifiers); the previous body linked each node to ITSELF (a fabricated relationship) and was removed 2026-11-26".to_string()); }
+                    SonarOperation::UpdatePropagationModel => { not_done.push("UpdatePropagationModel: not implemented (its body was empty; it used to count as success)".to_string()); }
                 }
             }
             executor.save_graph(&graph)?;
-            Ok(SonarModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(SonarModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
     }
 }

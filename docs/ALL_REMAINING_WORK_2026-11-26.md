@@ -175,3 +175,16 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - Phone / USB OTG (no attach event; xHCI resume fault needs root).
 - Microphone OFF (consent gate).
 - Bearings study.
+
+## 9. Added after consolidation (2026-11-26)
+- **DONE (EDITED):**
+  - StreamToUI real in 18 crates (`shared/stream_ui.rs`);
+  - sound ExportProduct real writers;
+  - geospatial TemporalChange / BuildSpatialIndex real;
+  - depth Segment / ComputeOccupancy real (with `source_path`);
+  - HeadlessProcess EMPTY / SELF-LOOP ops honest in 6 crates (`HEADLESS_PROCESS_AUDIT_2026-11-26.md`).
+- **NOT EDITED (new):**
+  - HeadlessProcess NOTE-ONLY ops (13) + "SOMETHING" ops + 7 crates to read by hand;
+  - 3D StepSimulation / ExportScene / ApplyModifier / BooleanOperation / ComputeLOD;
+  - the CAD CheckInterference label;
+  - review the 2 stored self-loop edges (BCI, CAD).
