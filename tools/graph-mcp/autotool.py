@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Auto-run analysis tools: independent open-source libraries (user-level venv ~/ozone-models/tools-venv) that CROSS-CHECK and ENRICH the graph extractors. autotool.py <tool> <path> -> JSON on the last stdout line.
   scenes      NATIVE video MeasureFile (every frame; ffmpeg decoder labelled; clip-derived threshold) — PySceneDetect removed
-  mesh_check  trimesh: watertight, winding consistency, Euler number, genus, volume, bodies, convex-hull ratio (a second opinion for StudyMesh)
+  mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio listed not_computed) — trimesh removed
   geo         shapely + pyproj: per-feature validity (with reason), GEODESIC area (km2) and perimeter, centroid
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
   cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
@@ -23,17 +23,20 @@ def scenes(path):
     return {"fps": r["fps"], "native": {"scene_count": r["scene_count"], "cuts_s": r["shot_boundaries_s"], "threshold": r["boundary_threshold"], "threshold_basis": r["boundary_threshold_basis"], "frames": r["frames"]}, "decoder": r["decoder"]}
 
 def mesh_check(path):
-    import trimesh
-    raw = trimesh.load(path, force="mesh", process=False)
-    # rebuild from POSITIONS and FACES only: the OBJ loader splits vertices along UV / normal seams (Spot: 2930 positions became 3225 vertices in 13 "bodies"), which makes closed surfaces look open
-    m = trimesh.Trimesh(vertices=raw.vertices, faces=raw.faces, process=True)
-    bodies = m.split(only_watertight=False)
-    r = {"vertices": int(len(m.vertices)), "faces": int(len(m.faces)), "watertight": bool(m.is_watertight), "winding_consistent": bool(m.is_winding_consistent), "euler_number": int(m.euler_number), "bodies": len(bodies)}
-    if m.is_watertight:
-        r["volume"] = float(m.volume); r["genus"] = int((2 - m.euler_number) // 2) if len(bodies) == 1 else None
-        try: r["convex_hull_volume_ratio"] = round(float(m.volume / m.convex_hull.volume), 4)
-        except Exception: pass
-    r["surface_area"] = float(m.area)
+    """NATIVE (2026-11-25): the 3D pipeline's `StudyMesh` (own OBJ/STL/PLY/glTF readers; welded topology = the positions-only rebuild trimesh did): watertight (closed),
+    winding consistency (oriented), Euler number, bodies (components), genus, volume, surface area. trimesh removed; the convex-hull volume ratio is listed in
+    `not_computed` by the engine until a native hull exists."""
+    import subprocess
+    binp = os.environ.get("OZONE_3D_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "3D"))
+    p = subprocess.run([binp], input=json.dumps({"action": {"type": "StudyMesh", "data": {"FromFile": {"file_path": os.path.abspath(path), "object_name": None}}}}), capture_output=True, text=True, timeout=3600)
+    j = json.loads(p.stdout)
+    if not j.get("success"): raise RuntimeError(f"native StudyMesh failed: {j.get('error')}")
+    st = j["query_result"]; out = []
+    for m in st:
+        w = m.get("welded") or {}
+        out.append({"name": m["name"], "vertices": m["vertices"], "faces": m["faces"], "watertight": w.get("closed", m["closed"]), "winding_consistent": m["oriented"], "euler_number": m.get("euler_number"), "bodies": m.get("components"), "genus": m.get("genus"), "volume": m.get("volume"), "surface_area": m.get("surface_area"), "not_computed": m.get("not_computed")})
+    r = out[0] if len(out) == 1 else {"meshes": out}
+    if len(out) == 1: r["watertight"] = out[0]["watertight"]
     return r
 
 def geo(path):

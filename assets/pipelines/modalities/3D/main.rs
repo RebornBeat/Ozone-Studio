@@ -67,6 +67,9 @@ mod spatial;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ThreeDModalityAction {
+    /// 2026-11-25 (EDITED, uncompiled/untested): the NATIVE readers' geometry as arrays (every mesh of the file; glTF meshes placed by their first instancing node's world
+    /// matrix, as StudyMesh does) — replaces trimesh loading in graph-mcp extractors/mesh.py. No face cap.
+    ReadMesh { file_path: String },
     // ── ANALYSIS ──
     AnalyzeScene      { data: SceneDataSource,     extract_hierarchy: bool, extract_physics: bool, extract_animation: bool, extract_materials: bool },
     AnalyzeMesh       { data: MeshDataSource,       compute_normals: bool, compute_uv: bool, compute_topology: bool },
@@ -2345,6 +2348,21 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             }
             let _ = compute_topology; // edge/manifold topology is always computed from the faces
             Ok(ThreeDModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
+        }
+
+        ThreeDModalityAction::ReadMesh { file_path } => {
+            let bytes = std::fs::read(&file_path).map_err(|e| format!("cannot read '{}': {}", file_path, e))?;
+            let lower = file_path.to_lowercase();
+            let meshes: Vec<readers::Mesh> = if lower.ends_with(".obj") { readers::parse_obj(&String::from_utf8_lossy(&bytes))? }
+                else if lower.ends_with(".stl") { vec![readers::parse_stl(&bytes)?] }
+                else if lower.ends_with(".ply") { vec![readers::parse_ply(&bytes)?] }
+                else if lower.ends_with(".gltf") || lower.ends_with(".glb") {
+                    let dir = std::path::Path::new(&file_path).parent().map(|p| p.to_path_buf());
+                    let scene = readers::parse_gltf(&bytes, dir.as_deref())?;
+                    scene.meshes.iter().enumerate().map(|(mi, m)| match scene.nodes.iter().find(|n| n.mesh == Some(mi)) { Some(n) => mesh_study::to_world(m, &n.world), None => m.clone() }).collect()
+                } else { return Err(format!("no mesh reader for '{}' (supported: .obj .stl .ply .gltf .glb)", file_path)); };
+            let v = serde_json::json!(meshes.iter().map(|m| serde_json::json!({"name": m.name, "positions": m.positions, "faces": m.faces})).collect::<Vec<_>>());
+            Ok(ThreeDModalityOutput { success: true, query_result: Some(serde_json::json!({"meshes": v, "engine": "native 3D readers"})), ..Default::default() })
         }
 
         ThreeDModalityAction::StudyMesh { data } => {

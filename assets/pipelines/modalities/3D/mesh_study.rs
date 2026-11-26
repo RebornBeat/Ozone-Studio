@@ -117,6 +117,12 @@ pub struct MeshStudyResult {
     pub boundary_edges: usize,
     pub nonmanifold_edges: usize,
     pub volume: Option<f64>,
+    /// 2026-11-25 (ported from the removed trimesh path; EDITED, uncompiled): total surface area (fan triangulation of every face), Euler characteristic V − E + F of the
+    /// WELDED mesh, connected components (bodies) over shared welded vertices, genus per closed single-body mesh = (2 − χ) / 2 (None otherwise — stated)
+    pub surface_area: f64,
+    pub euler_number: Option<i64>,
+    pub components: Option<usize>,
+    pub genus: Option<i64>,
     pub not_computed: Vec<String>,
 }
 
@@ -286,6 +292,17 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         let wm = readers::metrics(&w);
         Some(WeldedTopology { vertices: w.positions.len(), seam_vertices_merged: p.len() - w.positions.len(), boundary_edges: wm.boundary_edges, nonmanifold_edges: wm.nonmanifold_edges, closed: wm.closed, oriented: wm.oriented, volume: wm.volume })
     };
+    // 2026-11-25: Euler characteristic and connected components on the WELDED mesh (positions only — the same rebuild trimesh did)
+    let topo: Option<(i64, usize)> = if p.is_empty() { None } else {
+        let w = weld(mesh); let nv = w.positions.len();
+        let mut edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+        let mut parent: Vec<usize> = (0..nv).collect();
+        fn find(p: &mut Vec<usize>, x: usize) -> usize { let mut r = x; while p[r] != r { r = p[r]; } let mut y = x; while p[y] != r { let n = p[y]; p[y] = r; y = n; } r }
+        for f in &w.faces { for k in 0..f.len() { let (a, c) = (f[k] as usize, f[(k + 1) % f.len()] as usize); edges.insert((a.min(c), a.max(c))); let (ra, rc) = (find(&mut parent, a), find(&mut parent, c)); if ra != rc { parent[ra] = rc; } } }
+        let used: std::collections::HashSet<usize> = w.faces.iter().flatten().map(|&v| v as usize).collect();
+        let roots: std::collections::HashSet<usize> = used.iter().map(|&v| find(&mut parent, v)).collect();
+        Some((used.len() as i64 - edges.len() as i64 + w.faces.len() as i64, roots.len()))
+    };
     MeshStudyResult {
         world_space: false,
         instances: 0,
@@ -316,7 +333,12 @@ pub fn study(mesh: &Mesh) -> MeshStudyResult {
         boundary_edges: m.boundary_edges,
         nonmanifold_edges: m.nonmanifold_edges,
         volume: m.volume,
+        surface_area: faces.iter().map(|f| { let mut a = 0f64; for k in 1..f.len().saturating_sub(1) { let (x, y, z) = (p[f[0] as usize], p[f[k] as usize], p[f[k + 1] as usize]); a += 0.5 * len(cross(sub(y, x), sub(z, x))); } a }).sum(),
+        euler_number: topo.map(|t| t.0),
+        components: topo.map(|t| t.1),
+        genus: topo.and_then(|t| if m.closed && t.1 == 1 { Some((2 - t.0) / 2) } else { None }),
         not_computed: vec![
+            "convex hull volume ratio (no native 3-D convex hull yet — the removed trimesh path computed it)".into(),
             "edge flow along features (needs curvature)".into(),
             "UV overlap and seam placement; UVs from glTF / PLY (readers do not keep UV coordinates yet)".into(),
             "silhouette and polygon-budget judgement (budgets are project-specific)".into(),

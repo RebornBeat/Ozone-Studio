@@ -6,7 +6,6 @@ interior vertices only). Edges: Contains, AdjacentTo (shared edges, mean dihedra
 import math, struct, os
 import numpy as np
 from graph_extract import G
-MAX_FACES = 300000
 ANGLE_DEG = 20.0
 
 def read_obj(path):
@@ -48,15 +47,24 @@ def read_stl(path):
 def extract(path):
     low = path.lower()
     if low.endswith((".glb", ".gltf", ".ply")):
-        import trimesh      # tools-venv: glTF / PLY via trimesh (scene meshes concatenated, world transforms applied)
-        m = trimesh.load(path, force="mesh"); v, f = np.asarray(m.vertices, float), np.asarray(m.faces, int)
+        # NATIVE (2026-11-25): the 3D pipeline's own readers (`ReadMesh`; glTF meshes in world space; scene meshes concatenated here exactly as before) — trimesh removed
+        import json as _j, subprocess as _sp
+        binp = os.environ.get("OZONE_3D_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "3D"))
+        r = _sp.run([binp], input=_j.dumps({"action": {"type": "ReadMesh", "file_path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=3600); jr = _j.loads(r.stdout)
+        if not jr.get("success"): raise ValueError(f"native ReadMesh failed: {jr.get('error')}")
+        vs, fs_ = [], []
+        for mm in jr["query_result"]["meshes"]:
+            off = len(vs); vs.extend(mm["positions"])
+            for fc in mm["faces"]:
+                for k in range(1, len(fc) - 1): fs_.append([fc[0] + off, fc[k] + off, fc[k + 1] + off])   # fan-triangulate (trimesh also loaded triangles)
+        v, f = np.asarray(vs, float).reshape(-1, 3), np.asarray(fs_, int).reshape(-1, 3)
         pedges = {}
         for a_, b_, c_ in f:
             for u_, w_ in ((a_, b_), (b_, c_), (c_, a_)): pedges[(min(u_, w_), max(u_, w_))] = pedges.get((min(u_, w_), max(u_, w_)), 0) + 1
         sizes = [3] * len(f)
     else:
         v, f, pedges, sizes = read_obj(path) if low.endswith(".obj") else read_stl(path)
-    if len(f) > MAX_FACES: raise ValueError(f"{len(f)} faces is over the {MAX_FACES}-face cap of this extractor")
+    # 2026-11-25: the MAX_FACES refusal is REMOVED (doctrine: never refuse for size — every face is graphed)
     p0, p1, p2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     cr = np.cross(p1 - p0, p2 - p0); area2 = np.linalg.norm(cr, axis=1)
     ok = area2 > 1e-12
