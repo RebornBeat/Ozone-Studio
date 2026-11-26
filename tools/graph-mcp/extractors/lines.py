@@ -18,7 +18,7 @@ def _vision(path, **ops):
     if not jr.get("success"): raise ValueError(f"native VisionStudy failed: {jr.get('error')}")
     return jr["result"]
 def extract(path):
-    v = _vision(path, lines=True); w0, h0 = v["size"]; w, h = w0, h0; sc = 1.0    # full resolution (the old 900-px downscale removed)
+    v = _vision(path, lines=True, refine_lines=os.environ.get("OZONE_FEEDBACK", "on") != "off"); w0, h0 = v["size"]; w, h = w0, h0; sc = 1.0    # full resolution (the old 900-px downscale removed)
     segs = [tuple(map(float, s_)) for s_ in v["lines"]["segments"]]
     segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1])); total = len(segs)     # every segment (the [:400] cap removed)
     ang = lambda s: math.degrees(math.atan2(s[3] - s[1], s[2] - s[0])) % 180
@@ -122,4 +122,11 @@ def extract(path):
     for i, (p, sup) in enumerate(vps):
         n = g.node("VanishingPoint", f"vanishing point {i + 1}", f"at ({p[0] / sc:.0f}, {p[1] / sc:.0f}) px, supported by {len(sup)} segments", x=float(p[0] / sc), y=float(p[1] / sc), supporters=len(sup), inside_image=bool(0 <= p[0] < w and 0 <= p[1] < h), beats_orientation_null=bool(len(sup) > null_max), beats_shuffle_null=bool(len(sup) > null_shuffle_max)); g.edge(root, n, "Contains")
         for k in sup: g.edge(ids[k], n, "ConnectedTo", kind="converges")
+    # F2 (2026-11-25): the FEEDBACK result — each refined line (collinear chain re-fit through all its edge pixels) is a RefinedLine node DerivedFrom its member segments; originals stay
+    rf = (v["lines"].get("refined") or {})
+    for k, rl in enumerate(rf.get("lines", [])):
+        x1, y1, x2, y2 = rl["segment"]; rn = g.node("RefinedLine", f"refined line {k + 1}", f"length {math.hypot(x2 - x1, y2 - y1):.0f} px from {len(rl['members'])} segments", x1=x1, y1=y1, x2=x2, y2=y2, members=len(rl["members"]), feedback="collinear re-fit")
+        g.edge(root, rn, "Contains")
+        for mi in rl["members"]:
+            if mi < len(ids): g.edge(rn, ids[mi], "DerivedFrom", relation="collinear")
     return g.out([f"Image lines {os.path.basename(path)}: {len(segs)} segments ({total} found), {nchain} collinear chains, {len(par[:600])} parallel pairs, {len(vps)} vanishing points (null maxima: {null_max} supporters for random orientations, {null_shuffle_max} for position-shuffled segments — each vanishing point is annotated with whether it beats them; none is dropped)."], parallel_pairs_total=len(par), vp_null_max_orientation=null_max, vp_null_max_shuffle=null_shuffle_max, segments_found=total, hough="project choices in the module header", entry_points=[root])

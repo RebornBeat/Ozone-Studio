@@ -50,7 +50,8 @@ pub struct ImageModalityInput {
 #[serde(tag = "type")]
 pub enum ImageAction {
     /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE vision measurements at FULL resolution (no downscale, no cap): `hue_tiles` (32×32 grid — or the image size if smaller — of circular-mean hue °, mean saturation, mean value), `lines` (Canny 50/150 on a 3×3 Gaussian grey, deterministic Hough segments with the old extractor's length/gap rules), `vfx` (alpha-matte edge width over the 4-neighbour boundary length, grain, CIELAB means vs `plate`).
-    VisionStudy { path: String, #[serde(default)] plate: Option<String>, #[serde(default)] hue_tiles: bool, #[serde(default)] lines: bool, #[serde(default)] vfx: bool },
+    VisionStudy { path: String, #[serde(default)] plate: Option<String>, #[serde(default)] hue_tiles: bool, #[serde(default)] lines: bool, #[serde(default)] vfx: bool, /// F2: feed the collinear relationship back (merge + re-fit); originals kept
+        #[serde(default)] refine_lines: bool },
     /// Analyze image and detect objects, regions, composition
     Analyze {
         image_data: ImageData,
@@ -1128,7 +1129,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         serde_json::from_value(input).map_err(|e| format!("Failed to parse input: {}", e))?;
 
     let result = match input.action {
-        ImageAction::VisionStudy { path, plate, hue_tiles, lines, vfx } => {
+        ImageAction::VisionStudy { path, plate, hue_tiles, lines, vfx, refine_lines } => {
             let im = vision::load(&path)?; let (w, h) = (im.w, im.h); let g = vision::gray(&im); let mut out = serde_json::Map::new();
             out.insert("size".into(), serde_json::json!([w, h]));
             if hue_tiles {
@@ -1142,7 +1143,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 let b = vision::gauss(&g, w, h, 3, None); let e = vision::canny(&b, w, h, 50.0, 150.0); let m = w.min(h) as f32;
                 let (minlen, gap) = ((0.05 * m).floor(), (0.015 * m).floor().max(2.0));
                 let segs = vision::hough_segments(&e, w, h, 360, (minlen as usize).max(30), minlen, gap);
-                out.insert("lines".into(), serde_json::json!({"segments": segs, "total": segs.len(), "edge_pixels": e.iter().filter(|x| **x).count(), "min_len_px": minlen, "max_gap_px": gap, "method": "deterministic Hough (OpenCV's probabilistic Hough is randomised — not segment-identical)"}));
+                let refined = if refine_lines && std::env::var("OZONE_FEEDBACK").map(|v| v != "off").unwrap_or(true) { let (r, it) = vision::refine_collinear(&segs, &e, w, 2.0, 2.0, gap); Some(serde_json::json!({"lines": r.iter().map(|(l, m)| serde_json::json!({"segment": l, "members": m})).collect::<Vec<_>>(), "iterations": it, "rule": "collinear (angle ≤ 2°, offset ≤ 2 px, gap ≤ max_gap) → total-least-squares re-fit through all member edge pixels; originals kept"})) } else { None };
+                out.insert("lines".into(), serde_json::json!({"refined": refined, "segments": segs, "total": segs.len(), "edge_pixels": e.iter().filter(|x| **x).count(), "min_len_px": minlen, "max_gap_px": gap, "method": "deterministic Hough (OpenCV's probabilistic Hough is randomised — not segment-identical)"}));
             }
             if vfx {
                 let mut v = serde_json::Map::new();

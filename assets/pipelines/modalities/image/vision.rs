@@ -74,3 +74,45 @@ pub fn grain(g: &[f32], w: usize, h: usize) -> f32 {
     let res: Vec<f32> = (0..w * h).filter(|&i| { let a = gx[i]; let c = gy[i]; (a * a + c * c).sqrt() <= thr }).map(|i| g[i] - b[i]).collect();
     if res.is_empty() { return 0.0; } let m = res.iter().sum::<f32>() / res.len() as f32; (res.iter().map(|x| (x - m).powi(2)).sum::<f32>() / res.len() as f32).sqrt()
 }
+
+/// F2 (EDITED 2026-11-25, uncompiled/untested): GRAPH FEEDBACK into the line finder. The collinear relationship (same direction within `angle_tol_deg`, perpendicular
+/// offset within `dist_tol` px, end-to-start gap along the line ≤ `max_gap`) groups segments into chains; each chain's line is RE-FIT by total least squares through
+/// ALL edge pixels within 1 px of its member segments, and its extent = the extreme projections. Repeated until no chain changes (iterations returned). The original
+/// segments are NOT replaced: each refined line lists the indices of the segments it came from (`members`), so nothing is lost and the gate can compare both.
+pub fn refine_collinear(segs: &[[f32; 4]], edges: &[bool], w: usize, angle_tol_deg: f32, dist_tol: f32, max_gap: f32) -> (Vec<([f32; 4], Vec<usize>)>, usize) {
+    let mut lines: Vec<([f32; 4], Vec<usize>)> = segs.iter().enumerate().map(|(i, s)| (*s, vec![i])).collect();
+    let ang = |s: &[f32; 4]| (s[3] - s[1]).atan2(s[2] - s[0]).to_degrees().rem_euclid(180.0);
+    let pts: Vec<(f32, f32)> = (0..edges.len()).filter(|&i| edges[i]).map(|i| ((i % w) as f32, (i / w) as f32)).collect();
+    let mut iters = 0;
+    loop {
+        iters += 1; let mut merged = false; let n = lines.len(); let mut used = vec![false; n]; let mut next: Vec<([f32; 4], Vec<usize>)> = Vec::new();
+        for i in 0..n {
+            if used[i] { continue; } used[i] = true; let mut group = vec![i];
+            for j in (i + 1)..n {
+                if used[j] { continue; } let (a, b) = (&lines[i].0, &lines[j].0);
+                let d = (ang(a) - ang(b)).abs(); if d.min(180.0 - d) > angle_tol_deg { continue; }
+                let (dx, dy) = (a[2] - a[0], a[3] - a[1]); let l = (dx * dx + dy * dy).sqrt().max(1e-6); let (ux, uy) = (dx / l, dy / l);
+                let perp = |x: f32, y: f32| ((x - a[0]) * -uy + (y - a[1]) * ux).abs(); if perp(b[0], b[1]) > dist_tol || perp(b[2], b[3]) > dist_tol { continue; }
+                let along = |x: f32, y: f32| (x - a[0]) * ux + (y - a[1]) * uy; let (b0, b1) = (along(b[0], b[1]).min(along(b[2], b[3])), along(b[0], b[1]).max(along(b[2], b[3])));
+                let gap = if b0 > l { b0 - l } else if b1 < 0.0 { -b1 } else { 0.0 }; if gap > max_gap { continue; }
+                used[j] = true; group.push(j);
+            }
+            if group.len() == 1 { next.push(lines[i].clone()); continue; }
+            merged = true;
+            let members: Vec<usize> = group.iter().flat_map(|g| lines[*g].1.clone()).collect();
+            // total-least-squares refit through every edge pixel within 1 px of any member segment
+            let near = |x: f32, y: f32| group.iter().any(|g| { let s = &lines[*g].0; let (dx, dy) = (s[2] - s[0], s[3] - s[1]); let l2 = (dx * dx + dy * dy).max(1e-6); let t = (((x - s[0]) * dx + (y - s[1]) * dy) / l2).clamp(0.0, 1.0); let (px, py) = (s[0] + t * dx, s[1] + t * dy); ((x - px).powi(2) + (y - py).powi(2)).sqrt() <= 1.0 });
+            let sel: Vec<(f32, f32)> = pts.iter().copied().filter(|(x, y)| near(*x, *y)).collect();
+            if sel.len() < 2 { next.push(lines[i].clone()); continue; }
+            let (mx, my) = (sel.iter().map(|p| p.0).sum::<f32>() / sel.len() as f32, sel.iter().map(|p| p.1).sum::<f32>() / sel.len() as f32);
+            let (mut sxx, mut syy, mut sxy) = (0f32, 0f32, 0f32); for (x, y) in &sel { sxx += (x - mx) * (x - mx); syy += (y - my) * (y - my); sxy += (x - mx) * (y - my); }
+            let th = 0.5 * (2.0 * sxy).atan2(sxx - syy); let (ux, uy) = (th.cos(), th.sin());
+            let proj: Vec<f32> = sel.iter().map(|(x, y)| (x - mx) * ux + (y - my) * uy).collect();
+            let (lo, hi) = (proj.iter().cloned().fold(f32::INFINITY, f32::min), proj.iter().cloned().fold(f32::NEG_INFINITY, f32::max));
+            next.push(([mx + lo * ux, my + lo * uy, mx + hi * ux, my + hi * uy], members));
+        }
+        lines = next;
+        if !merged || iters >= 50 { break; }
+    }
+    (lines.into_iter().filter(|(_, m)| m.len() > 1).collect(), iters)
+}
