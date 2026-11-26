@@ -373,17 +373,22 @@ fn traj() -> &'static Traj {
     T.get_or_init(|| tables_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map(|v| parse_traj(&v)).unwrap_or_default())
 }
 /// K6 (EDITED 2026-11-25, uncompiled/untested): MEASURED function-word vowel CENTRALISATION. `<data_dir>/voice/reductions.json` = the output of fit_reductions.py (`{"reductions": {"function_word_formant_shift": s, ...}}`, s < 1 = pulled toward the schwa centre; measured as the mean distance of function-word vowel formants to the schwa centre relative to content-word tokens of the SAME vowel). Absent file / absent value = no change; `OZONE_AVB_OFF=reduce` switches it off for comparison.
-/// L5 SAME-WORD RETRIEVAL (2026-11-26): the measured p50 duration (ms) of `phone` at position `pos` of `word`, from
-/// `<OZONE_ZSEI_DATA_DIR>/voice/same_word.json` (written by install_same_word.py from graph_tokens results). Only an EXACT (word, position,
-/// phone) measurement is returned — no nearest word, no other phone; None keeps the rule duration.
-pub fn same_word_ms(word: &str, pos: usize, phone: &str) -> Option<f32> {
+/// L5 SAME-WORD RETRIEVAL (2026-11-26): the measured p50 duration (ms) of `phone` with `stress` at position `pos` of `word`, from
+/// `<OZONE_ZSEI_DATA_DIR>/voice/same_word.json` (written by install_same_word.py from graph_tokens results). STRESS IS TRANSLATED, NOT
+/// STRIPPED (operator 2026-11-26): the engine's (symbol, stress 0/1/2) is looked up as the ARPAbet label `<SYM><stress>` (e.g. AH1); a bare
+/// `<SYM>` entry is used ONLY when the graph carries no stress marking for that phone at that position (an unmarked alignment); a measurement
+/// of a DIFFERENT stress is never used. No nearest word, no other phone; None keeps the rule duration.
+pub fn same_word_ms(word: &str, pos: usize, phone: &str, stress: u8) -> Option<f32> {
     static T: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
         std::fs::read_to_string(std::path::Path::new(&dir).join("voice").join("same_word.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
     }).as_ref()?;
-    let sym = phone.trim_end_matches(|c: char| c.is_ascii_digit()).to_uppercase();
-    t.get("words")?.get(word.to_lowercase())?.get(pos.to_string())?.get(&sym)?.get("p50_ms")?.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.0)
+    let base = phone.trim_end_matches(|c: char| c.is_ascii_digit()).to_uppercase();
+    let at = t.get("words")?.get(word.to_lowercase())?.get(pos.to_string())?.as_object()?;
+    let marked = at.keys().any(|k| k.trim_start_matches(base.as_str()).chars().next().map_or(false, |c| c.is_ascii_digit()) && k.starts_with(base.as_str()));
+    let entry = if marked { at.get(&format!("{base}{stress}"))? } else { at.get(&base)? };
+    entry.get("p50_ms")?.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.0)
 }
 
 pub fn function_word_shift() -> Option<f32> {
@@ -625,7 +630,7 @@ pub fn plan_with_dict(text: &str, profile: &Profile, hints: &crate::frontend::Hi
                 };
                 // L5: a measured same-word duration for this exact (word, position, phone) — when present, the phone's units are scaled so
                 // their total equals the measured p50 (proportions between the units kept). Applied after the rule durations below.
-                let sw_ms = if abl("sameword") { same_word_ms(&w.text, i, &p.sym) } else { None };
+                let sw_ms = if abl("sameword") { same_word_ms(&w.text, i, &p.sym, p.stress) } else { None };
                 let sw_first = segs.len();
                 for mut u in us {
                     let dctx = if abl("dur") && duration::carries_duration(&u) { Some((u.ms, duration::min_fraction(&u, v), duration::prcnt(&ctx))) } else { None };

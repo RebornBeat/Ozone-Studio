@@ -101,3 +101,8 @@ Profile REFRESH on re-fit: `voice_loop::ensure_profiles` compares each Voice Box
 - The engine (`avb.rs::same_word_ms`) scales a phone's units to the measured p50 ONLY on an exact (word, position, phone) match.
 - `OZONE_AVB_OFF=sameword` is the ladder ablation.
 - Position = the phone's index in the front-end word. Check at the run that it matches `graph_tokens`' `step0.index` base (0-based assumed), and that tone marks (non-segments) do not shift positions for tonal languages.
+**L5 correction (2026-11-26, operator):** stress is TRANSLATED, not stripped.
+- The installer keeps the graph's phone label exactly (`AH1` ≠ `AH0`).
+- The engine looks up `<SYM><stress>` from its own (symbol, stress).
+- A bare `<SYM>` is used only where the graph has no stress marking at that position (consonants; unmarked alignments).
+- A different stress's measurement is never used. The first version merged stressed and unstressed durations; that was wrong and is fixed.

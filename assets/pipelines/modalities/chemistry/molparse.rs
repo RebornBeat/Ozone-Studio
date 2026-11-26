@@ -417,31 +417,37 @@ fn finish_3d_only(mol: &mut ParsedMol) {
 /// Distance-based bonding: a bond exists when 0.4 < d < r1 + r2 + 0.45 (the
 /// common covalent-radius rule). Orders are NOT perceived (order 0.0).
 pub fn infer_bonds(mol: &mut ParsedMol) {
+    // CAPLESS (2026-11-26): every atom is processed — the "more than 5000 atoms: bond inference skipped" refusal is removed — and the pair
+    // search is an EXACT uniform cell grid (cell = the largest possible bond length, max(r_i) + max(r_j) + 0.45 A), so only atoms in the 27
+    // neighbouring cells are compared: O(n) expected instead of O(n^2). Same bond rule as before: 0.4 A < d < r_i + r_j + 0.45 A.
     let n = mol.atoms.len();
-    if n > 5000 {
-        mol.note("more than 5000 atoms: bond inference skipped");
-        return;
-    }
     if mol.atoms.iter().any(|a| element(&a.element).is_none()) {
         mol.note("an element is missing from the radius table: bond inference may be incomplete");
     }
     let existing: BTreeSet<(usize, usize)> = mol.bonds.iter().map(|b| (b.a.min(b.b), b.a.max(b.b))).collect();
-    for i in 0..n {
-        let (pi, ri) = match (mol.atoms[i].pos, element(&mol.atoms[i].element)) {
-            (Some(p), Some(e)) => (p, e.radius),
-            _ => continue,
-        };
-        for j in (i + 1)..n {
-            let (pj, rj) = match (mol.atoms[j].pos, element(&mol.atoms[j].element)) {
-                (Some(p), Some(e)) => (p, e.radius),
-                _ => continue,
-            };
-            let d = dist(&pi, &pj);
-            if d > 0.4 && d < ri + rj + 0.45 && !existing.contains(&(i, j)) {
-                mol.bonds.push(PBond { a: i, b: j, order: 0.0, aromatic: false });
+    let placed: Vec<(usize, [f64; 3], f64)> = (0..n).filter_map(|i| match (mol.atoms[i].pos, element(&mol.atoms[i].element)) { (Some(p), Some(e)) => Some((i, p, e.radius)), _ => None }).collect();
+    let rmax = placed.iter().map(|x| x.2).fold(0.0f64, f64::max);
+    let cell = (2.0 * rmax + 0.45).max(0.5);
+    let key = |p: &[f64; 3]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64, (p[2] / cell).floor() as i64);
+    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for (k, (_, p, _)) in placed.iter().enumerate() { grid.entry(key(p)).or_default().push(k); }
+    let mut new_bonds: Vec<(usize, usize)> = Vec::new();
+    for (k, (i, pi, ri)) in placed.iter().enumerate() {
+        let (cx, cy, cz) = key(pi);
+        for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+            if let Some(v) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                for &m in v {
+                    if m <= k { continue; }
+                    let (j, pj, rj) = placed[m];
+                    let d = dist(pi, &pj);
+                    let pair = ((*i).min(j), (*i).max(j));
+                    if d > 0.4 && d < ri + rj + 0.45 && !existing.contains(&pair) { new_bonds.push(pair); }
+                }
             }
-        }
+        } } }
     }
+    new_bonds.sort_unstable();
+    for (a, b) in new_bonds { mol.bonds.push(PBond { a, b, order: 0.0, aromatic: false }); }
     if !mol.bonds.is_empty() && mol.bonds.iter().all(|b| b.order == 0.0) {
         mol.note("bonds were inferred from interatomic distances; bond orders are not perceived");
     }
