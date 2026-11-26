@@ -25,6 +25,9 @@ for p in sys.argv[2:]:
         # the graph label is kept EXACTLY (an ARPAbet stress digit, e.g. AH1 / AH0, stays): stressed and unstressed realisations are different
         # measurements and are never merged (operator 2026-11-26). The engine translates its (symbol, stress) to the same form.
         phone, pos = str(key[0]).strip().upper(), str(int(key[1])) if key[1] is not None else None
+        # key = [phone, pos_in_word, stress(, speaker)]: the stress becomes part of the label (AH + 1 -> AH1) so the engine's (symbol, stress)
+        # lookup matches it exactly; a phone with no stress recorded keeps its bare label
+        if len(key) > 2 and key[2] is not None and not phone[-1:].isdigit(): phone = f"{phone}{int(key[2])}"
         p50 = ag[2].get("value") if isinstance(ag[2], dict) else None; count = ag[0].get("value") if isinstance(ag[0], dict) else None
         if pos is None or not isinstance(p50, (int, float)): continue
         entry.setdefault(pos, {})[phone] = {"p50_ms": round(float(p50), 1), "count": count}

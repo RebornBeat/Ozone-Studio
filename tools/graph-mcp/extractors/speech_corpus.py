@@ -20,9 +20,14 @@ def extract(path):
             n = g.node("Word", w.lower(), w, index=i); g.edge(rec, n, "Contains"); n_words += 1
             if prev: g.edge(prev, n, "Precedes")
             prev = n; wn.append(n)
-        pv = None
+        pv = None; piw = {}
         for j, p in enumerate(r.get("alignment") or []):
-            n = g.node("Phone", p["label"], p["label"], start_ms=p["start_ms"], end_ms=p["end_ms"], duration_ms=p["end_ms"] - p["start_ms"], index=j); n_phones += 1
+            # index = position in the RECORDING (kept); pos_in_word = position inside its word (2026-11-26: what same-word retrieval needs);
+            # stress = the Lexicon stress of this phone when the alignment carries it (absent = not known, never assumed)
+            extra = {}
+            if p.get("word_index") is not None: extra["pos_in_word"] = piw.get(p["word_index"], 0); piw[p["word_index"]] = extra["pos_in_word"] + 1
+            if p.get("stress") is not None: extra["stress"] = p["stress"]
+            n = g.node("Phone", p["label"], p["label"], start_ms=p["start_ms"], end_ms=p["end_ms"], duration_ms=p["end_ms"] - p["start_ms"], index=j, **extra); n_phones += 1
             g.edge(rec, n, "Contains")
             if pv: g.edge(pv, n, "Precedes")
             pv = n

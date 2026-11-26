@@ -50,21 +50,25 @@ def human(manifest, out_dir, iterations):
     words_todo = [w for w in words if w not in ph]
     for k in range(0, len(words_todo), 1500):
         o = call("lexicon_phones", {"language": "en", "words": words_todo[k:k + 1500]}); ph.update(o["phones"]); miss.update(o["missing"]); json.dump(ph, open(cache, "w"))
-    items, dropped = [], []
+    items, dropped = [], []; stress_by_item = {}
     for r in rows:
         ws = re.findall(r"[a-z']+", r["text"].lower())
         if any(w not in ph for w in ws): dropped.append({"id": r["id"], "reason": "words with no Lexicon entry: " + ", ".join(w for w in ws if w not in ph)}); continue
         # a silence slot between EVERY word (monotone, non-skipping aligner: a real pause takes many frames, a non-pause takes the 1-frame minimum) so pauses are measured, not absorbed into neighbouring phones
-        seq = ["SIL"]
+        seq = ["SIL"]; st = [None]
         for wi, w in enumerate(ws):
-            if wi: seq.append("SIL")
-            seq += [re.sub(r"\d", "", p) for p in ph[w].split()]
-        seq.append("SIL")
+            if wi: seq.append("SIL"); st.append(None)
+            # acoustic models are SHARED across stress (the alignment symbol is stress-free), but the lexicon STRESS is KEPT per slot
+            # (2026-11-26, operator: stress is translated, not stripped) and written to the sidecar so every aligned phone carries it
+            for p in ph[w].split():
+                seq.append(re.sub(r"\d", "", p)); d = re.search(r"\d", p); st.append(int(d.group()) if d else None)
+        seq.append("SIL"); st.append(None)
+        stress_by_item[r["id"]] = st
         items.append({"id": r["id"], "audio_path": r["audio_path"], "phones": seq})
     m = run_align(items, iterations, f"{out_dir}/model.json")
     # STREAMING: with OZONE_ALIGN_OUT_ITEMS the engine wrote one JSON line per item to that file and the response carries only the summary; the sidecar keeps everything else and points at the file
     items_file = os.environ.get("OZONE_ALIGN_OUT_ITEMS"); n_items = m.get("items_written_to_file") if items_file else len(m["items"])
-    json.dump({"curve": m["loglik_per_frame_by_iteration"], **({"items_file": items_file} if items_file else {"items": m["items"]}), "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"], "boundaries_refined": m.get("boundaries_refined")}, open(f"{out_dir}/alignments.json", "w"))
+    json.dump({"stress": stress_by_item, "curve": m["loglik_per_frame_by_iteration"], **({"items_file": items_file} if items_file else {"items": m["items"]}), "dropped_for_missing_words": dropped, "skipped": m["skipped"], "spec": m["spec"], "boundaries_refined": m.get("boundaries_refined")}, open(f"{out_dir}/alignments.json", "w"))
     print(json.dumps({"aligned": n_items, "dropped": len(dropped), "loglik_non_decreasing": m["loglik_non_decreasing"], "curve": m["loglik_per_frame_by_iteration"]}, indent=1))
 if __name__ == "__main__":
     a = sys.argv

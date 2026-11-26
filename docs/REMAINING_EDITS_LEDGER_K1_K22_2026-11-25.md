@@ -106,3 +106,13 @@ Profile REFRESH on re-fit: `voice_loop::ensure_profiles` compares each Voice Box
 - The engine looks up `<SYM><stress>` from its own (symbol, stress).
 - A bare `<SYM>` is used only where the graph has no stress marking at that position (consonants; unmarked alignments).
 - A different stress's measurement is never used. The first version merged stressed and unstressed durations; that was wrong and is fixed.
+
+**Stress through the whole speech graph (2026-11-26, EDITED; found from the operator's "translate, don't strip" question):**
+- **Root cause:** `mas_align_run.py` aligned stress-free symbols (shared acoustic models, a fair alignment choice) but kept the stress NOWHERE. So the graph's Phone nodes had no stress, and `graph_tokens` / L5 merged stressed and unstressed vowels. The fits were not affected: `fit_phone_acoustics` splits by stress through its own lexicon lookup.
+- **Fixed:**
+  - `mas_align_run` writes the lexicon stress per aligned slot (sidecar `stress`).
+  - `build_aligned_manifest` adds a `stress` field per aligned phone. `--lexicon <phones_cache.json>` rebuilds it for earlier runs; a slot mismatch is counted, never guessed. Labels stay stress-free.
+  - `speech_corpus` Phone nodes get `stress` and `pos_in_word` (the old `index` is the position in the RECORDING, which was the wrong field for same-word position).
+  - `graph_tokens` groups by (phone, pos_in_word, stress); the installer and engine key on `<SYM><stress>`.
+- **RUN (after the build):** rebuild the aligned manifests with `--lexicon`, then re-record the speech-corpus graphs, so existing graphs gain stress + pos_in_word.
+- **Same class checked:** `align_phones.py` and `wer_by_phone.py` keep stress. `export_recognizer_lexicon.py` strips it for the recogniser lexicon (stress-independent acoustic models: a choice, recorded).

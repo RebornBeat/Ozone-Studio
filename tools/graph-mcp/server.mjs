@@ -123,7 +123,9 @@ async function handle(tool, input) {
     const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
     const forms = [...new Set([word, word.toLowerCase(), word.toUpperCase(), word[0].toUpperCase() + word.slice(1).toLowerCase()])];
     const q = { graph_ids: ids, select: "Word", where: [{ field: "name", op: "in", value: forms }], steps: [{ edge: "Contains", dir: "out", type: "Phone" }],
-      group_by: ["step0.name", "step0.index", ...(input.per_speaker ? ["step0.speaker"] : [])],
+      // 2026-11-26: grouped by the phone's position INSIDE the word (`pos_in_word`; `index` is its position in the recording) and by its
+      // Lexicon STRESS, so stressed and unstressed realisations are separate measurements (operator: stress is translated, not stripped)
+      group_by: ["step0.name", "step0.pos_in_word", "step0.stress", ...(input.per_speaker ? ["step0.speaker"] : [])],
       aggregate: [{ op: "count" }, { op: "quantile", field: "step0.duration_ms", q: 0.1 }, { op: "quantile", field: "step0.duration_ms", q: 0.5 }, { op: "quantile", field: "step0.duration_ms", q: 0.9 }, { op: "hist", field: "step0.duration_ms", lo: 0, hi: 800, bins: 800 }] };
     const res = await fetch(`${host}/graph/query`, { method: "POST", headers: { "content-type": "application/json", "x-oz-internal": tok }, body: JSON.stringify(q) });
     const j = await res.json().catch(() => ({}));
