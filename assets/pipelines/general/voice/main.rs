@@ -447,7 +447,7 @@ fn load_archived_interactions(storage_path: &str, limit: usize) -> Vec<ArchivedI
 /// VoiceConfig fields arrive as OZONE_VOICE_* env vars (host maps
 /// config::VoiceConfig when spawning/forwarding — the pipeline stays
 /// standalone and backend-agnostic):
-///   OZONE_VOICE_BACKEND       "whisper_rs" | "whisper_cpp" | "api"
+///   OZONE_VOICE_BACKEND       "whisper_rs" | "whisper_cpp" | "native" (A8, after its gate) | "api"
 ///   OZONE_VOICE_MODEL_PATH    whisper model file (ggml/bin)
 ///   OZONE_VOICE_CPP_PATH      whisper.cpp CLI binary
 ///   OZONE_VOICE_API_ENDPOINT  transcription endpoint (api backend)
@@ -556,8 +556,8 @@ async fn transcribe_with_local_whisper(audio_base64: &str, format: &str) -> Resu
     }
 
     let backend = voice_env("OZONE_VOICE_BACKEND").unwrap_or_else(|| "whisper_cpp".to_string());
-    let model_path = voice_env("OZONE_VOICE_MODEL_PATH")
-        .ok_or("whisper model path not configured (OZONE_VOICE_MODEL_PATH)")?;
+    let model_path = if backend == "native" { String::new() } else { voice_env("OZONE_VOICE_MODEL_PATH")
+        .ok_or("whisper model path not configured (OZONE_VOICE_MODEL_PATH)")? };
 
     match backend.as_str() {
         "whisper_rs" => transcribe_rs(&audio_bytes, format, &model_path),
@@ -573,8 +573,23 @@ async fn transcribe_with_local_whisper(audio_base64: &str, format: &str) -> Resu
             audio::cleanup_temp_wav(&wav);
             result
         }
+        // A8 (EDITED 2026-11-25, uncompiled/untested): the NATIVE recogniser (own aligner models + Lexicon + graph LM) through the audio pipeline's `Recognize` on the same
+        // prepared 16 kHz WAV. NOT the default: OZONE_VOICE_BACKEND stays whisper_* until A4 (native vs Whisper WER on held-out HUMAN speech) is accepted.
+        // Needs OZONE_VOICE_ASR_MODEL (aligner model JSON), OZONE_VOICE_ASR_LEXICON (export_recognizer_lexicon.py), OZONE_VOICE_ASR_LM (build_graph_lm.py); OZONE_AUDIO_BIN optional.
+        "native" => {
+            let need = |k: &str| voice_env(k).ok_or(format!("native recogniser not configured ({k})"));
+            let (am, lx, lm) = (need("OZONE_VOICE_ASR_MODEL")?, need("OZONE_VOICE_ASR_LEXICON")?, need("OZONE_VOICE_ASR_LM")?);
+            let bin = voice_env("OZONE_AUDIO_BIN").unwrap_or_else(|| "target/pipelines/release/audio".to_string());
+            let wav = audio::prepare_wav_file_for_cli(&audio_bytes, format, &voice_ffmpeg())?;
+            let act = serde_json::json!({"action": {"type": "Recognize", "items": [{"id": "capture", "audio_path": wav.to_string_lossy()}], "model": am, "lexicon": lx, "lm": lm}});
+            let out = std::process::Command::new(&bin).arg("--input").arg(act.to_string()).output().map_err(|e| format!("audio pipeline not runnable at {bin}: {e}"));
+            audio::cleanup_temp_wav(&wav);
+            let out = out?; let j: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("Recognize returned no JSON: {e}"))?;
+            let items = j["result"]["metadata"]["items"].as_array().cloned().unwrap_or_default();
+            match items.first().and_then(|x| x["result"]["text"].as_str()) { Some(t) => Ok(t.to_string()), None => Err(format!("native recogniser produced no transcript: {}", j["result"]["metadata"]["skipped"])) }
+        }
         other => Err(format!(
-            "unknown local whisper backend '{other}' (expected whisper_rs | whisper_cpp)"
+            "unknown local backend '{other}' (expected whisper_rs | whisper_cpp | native)"
         )),
     }
 }
