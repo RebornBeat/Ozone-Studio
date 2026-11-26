@@ -140,6 +140,7 @@ fn modality_pipeline_id(modality: &str) -> Option<u64> {
         // too, so linking through this pipeline gives the same analysis as the host's graph_on_link path (file_reader.rs).
         "Proteomics" => Some(112),
         "Geospatial" => Some(117),
+        "Hyperspectral" => Some(126),   // 2026-11-26: ENVI .hdr → AnalyzeEnvi
         // UiDocument (127): html/htm/xhtml/css/scss/sass/less/svg. Wired
         // 2026-11-01 — previously "Web" had no dispatch and got a crude
         // line-count approximation.
@@ -436,6 +437,10 @@ fn analyze_action_payload(modality: &str, file_path: &str) -> Option<serde_json:
             let ext = std::path::Path::new(file_path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             let data = match ext.as_str() { "mmcif" => serde_json::json!({"MMCIF": {"file_path": file_path, "entry_id": null}}), "ent" => serde_json::json!({"PDB": {"file_path": file_path, "pdb_id": null, "chain_ids": null}}), _ => return None };
             Some(serde_json::json!({"type": "Analyze", "data": data, "extract_structure": true, "extract_interactions": true, "extract_modifications": true, "extract_expression": true, "extract_function": true}))
+        }
+        "Hyperspectral" => {   // 2026-11-26: path-only ENVI read (the header states the cube)
+            if !file_path.to_lowercase().ends_with(".hdr") { return None; }
+            Some(serde_json::json!({"type": "AnalyzeEnvi", "path": file_path}))
         }
         "Geospatial" => {
             let ext = std::path::Path::new(file_path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
@@ -778,6 +783,7 @@ fn detect_modality(path: &str) -> String {
             "cad" | "parametric_cad" => "CAD", // the shared table keys CAD files as parametric_cad (E2E M-a.step)
             "proteomics" => "Proteomics",   // 2026-11-26
             "geospatial" => "Geospatial",   // 2026-11-26
+            "hyperspectral" => "Hyperspectral",   // 2026-11-26
             "kinematics" => "Kinematics",
             "control_systems" | "control" => "Control",
             "data" => "Data",

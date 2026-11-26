@@ -232,10 +232,10 @@ fn read_cube(v: &Value) -> String {
         Err(e) => return fail(A, e),
     };
     let total = h.samples.saturating_mul(h.lines).saturating_mul(h.bands);
-    let max_cells = v.get("max_cells").and_then(|m| m.as_u64()).unwrap_or(64_000_000) as usize;
-    if total == 0 || total > max_cells {
-        return fail(A, format!("cube has {} cells (limit {}): refuse rather than truncate silently", total, max_cells));
-    }
+    // 2026-11-26: the default 64 M-cell REFUSAL is removed (never refuse for size). A limit applies only when the CALLER passes `max_cells`. Memory scales with the
+    // cube (the decoder holds it whole) — band-by-band streaming is an open EDIT (WORKSPACE_EXTENSION_MATRIX).
+    if total == 0 { return fail(A, "cube has 0 cells"); }
+    if let Some(max_cells) = v.get("max_cells").and_then(|m| m.as_u64()) { if total > max_cells as usize { return fail(A, format!("cube has {} cells, above the caller's max_cells {}", total, max_cells)); } }
     let data_path = v.get("data_path").and_then(|p| p.as_str()).map(|s| s.to_string()).or_else(|| {
         let stem = hdr_path.trim_end_matches(".hdr").trim_end_matches(".HDR").to_string();
         ["", ".img", ".dat", ".bsq", ".bil", ".bip", ".raw"].iter().map(|e| format!("{}{}", stem, e)).find(|p| *p != hdr_path && std::path::Path::new(p).is_file())

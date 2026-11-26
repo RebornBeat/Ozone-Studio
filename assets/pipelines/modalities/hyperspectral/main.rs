@@ -53,6 +53,9 @@ pub enum HyperspectralModalityAction {
     Measure { items: Vec<SpectrumItem> },
     /// H-dep (2026-11-26): a MATLAB .mat hyperspectral CUBE (rows × cols × bands, column-major) read natively; per-band statistics over EVERY pixel; with a ground-truth
     /// .mat label map (rows × cols), per-class pixel counts and mean spectra. `variable` picks the cube when the file holds several 3-D arrays.
+    /// 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK action for ENVI cubes — path-only (everything is read from the .hdr + data file), returns a real
+    /// HyperspectralAnalysisResult so the link flow's CreateGraph works; the full per-band / index / RX graph stays the ReadEnviCube handler (real.rs).
+    AnalyzeEnvi { path: String },
     ReadMatCube { path: String, #[serde(default)] variable: Option<String>, #[serde(default)] ground_truth_path: Option<String>, #[serde(default)] ground_truth_variable: Option<String> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
@@ -2041,6 +2044,22 @@ impl PipelineExecutor {
                     }
                 }
                 HyperspectralModalityAction::Measure { items } => Ok(HyperspectralModalityOutput { success: true, measured: Some(measure_spectra(&items)), ..Default::default() }),
+                HyperspectralModalityAction::AnalyzeEnvi { path } => {
+                    let text = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+                    let h = match real::parse_header(&text) { Ok(h) => h, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+                    // the data itself is decoded by the same handler (proves the cube is readable; its per-band statistics are reported, nothing invented)
+                    let probe: serde_json::Value = real::try_handle(&serde_json::json!({"type": "ReadEnviCube", "hdr_path": path}).to_string()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::Value::Null);
+                    if probe.get("success").and_then(|x| x.as_bool()) != Some(true) { return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: cube not readable — {}", probe.get("error").and_then(|e| e.as_str()).unwrap_or("no result"))), ..Default::default() }); }
+                    let to_nm = |w: f64| -> f64 { let u = h.wavelength_units.to_lowercase(); if u.starts_with("micro") || u == "um" || u == "µm" { w * 1000.0 } else { w } };
+                    let wl: Vec<f32> = h.wavelengths.iter().map(|w| to_nm(*w) as f32).collect();
+                    let mut diffs: Vec<f32> = wl.windows(2).map(|w| (w[1] - w[0]).abs()).collect(); diffs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let res = HyperspectralAnalysisResult { analysis_id: executor.generate_id(), band_count: h.bands as u32, spatial_width: h.samples as u32, spatial_height: h.lines as u32,
+                        spectral_range_nm: (wl.iter().cloned().fold(f32::INFINITY, f32::min), wl.iter().cloned().fold(f32::NEG_INFINITY, f32::max)),
+                        spectral_resolution_nm: diffs.get(diffs.len().saturating_sub(1) / 2).copied().unwrap_or(f32::NAN), spatial_resolution_m: f32::NAN, wavelengths_nm: wl,
+                        source_description: format!("native ENVI read of {path}: {}×{}×{} {} ({}); wavelength units {:?}; per-band statistics and indices in the ReadEnviCube graph", h.samples, h.lines, h.bands, h.interleave, if h.big_endian { "big-endian" } else { "little-endian" }, h.wavelength_units),
+                        ..Default::default() };
+                    Ok(HyperspectralModalityOutput { success: true, analysis: Some(res), measured: probe.get("results").cloned(), ..Default::default() })
+                }
                 HyperspectralModalityAction::ReadMatCube { path, variable, ground_truth_path, ground_truth_variable } => match read_mat_cube(&path, variable.as_deref(), ground_truth_path.as_deref(), ground_truth_variable.as_deref()) {
                     Ok(v) => Ok(HyperspectralModalityOutput { success: true, measured: Some(v), ..Default::default() }),
                     Err(e) => Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }),

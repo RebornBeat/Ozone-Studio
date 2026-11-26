@@ -65,3 +65,5 @@
   6. **EEG:** GDF, FIF, BrainVision vhdr / vmrk / eeg, CNT, MFF.
   7. The sidecar design for radar / sonar / EM / IMU / haptic / BCI raw files.
   8. The workspace → graph-mcp extractor fallback (KiCad, Newick, NumPy).
+- **hyperspectral `.hdr`:** now ACCEPTED and READ. The pattern decided: a path-only `AnalyzeEnvi` action reads the header and data natively (using the wired `real.rs` decoder) and returns the normal `HyperspectralAnalysisResult`, so the link flow is unchanged. The full per-band / NDVI / RX graph stays available as `ReadEnviCube`. Raw `.bil/.bip/.bsq/.img` are rejected with the instruction "link its .hdr". `ReadEnviCube`'s default 64 M-cell refusal is removed. **Open EDIT:** band-by-band streaming, since memory scales with the cube.
+- **The same pattern applies to the other `real.rs` handlers** when their modalities get linkable files: a path-only `Analyze*` action that fills the modality's analysis struct; the handler graph stays a second, richer view.

@@ -191,6 +191,10 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
             "ent" => bare(proteomics(json!({"PDB": {"file_path": path, "pdb_id": null, "chain_ids": null}}))),   // 2026-11-26
             _ => no_reader(path, pipeline_id, ext),
         },
+        126 => match ext {
+            "hdr" => bare(json!({"type": "AnalyzeEnvi", "path": path})),   // 2026-11-26: ENVI cube, path-only native read
+            _ => no_reader(path, pipeline_id, ext),
+        },
         114 => match ext {
             "rjpeg" | "fff" => bare(json!({"type": "Analyze", "data": {"FLIRRadiometric": {"file_path": path, "extract_embedded_metadata": true}},
                 "detect_hotspots": true, "detect_coldspots": true, "compute_gradients": true, "classify_materials": true, "detect_anomalies": true})),
@@ -350,7 +354,7 @@ mod tests {
         let exts = [
             "txt", "pdf", "csv", "cif", "gff", "graphml", "sbml", "rs", "html", "svg", "png", "mp3", "mp4", "tex", "mol", "pdb", "fasta", "gb", "edf", "obj", "glb", "gltf",
             "stl", "ply", "step", "stp", "iges", "brep", "occ", "f3d", "fcstd", "sat", "x_t", "x_b", "sldprt", "sldasm", "urdf", "mjcf", "bvh", "c3d", "osim", "slx", "mdl", "simulink",
-            "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif", "ent", "brp",   // 2026-11-26: ent, brp added
+            "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif", "ent", "brp", "hdr",   // 2026-11-26: ent, brp, hdr added
         ];
         for e in exts {
             let key = modality_ext::modality_for_extension(e).unwrap_or_else(|| panic!(".{e} must be accepted"));

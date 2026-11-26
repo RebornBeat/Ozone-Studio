@@ -88,7 +88,8 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         "rjpeg" | "fff" => "thermal",
         "pcd" | "las" | "laz" => "depth",
         "geojson" | "kml" | "kmz" | "shp" | "gpx" | "osm" | "pbf" => "geospatial",
-        "mmcif" | "ent" => "proteomics",   // 2026-11-26: .ent = PDB-format protein entry (the native structure reader); .brp (OCC text BRep, FreeCAD's shape file) added to CAD above
+        "mmcif" | "ent" => "proteomics",
+        "hdr" => "hyperspectral",   // 2026-11-26: an ENVI header states samples / lines / bands / interleave / data type / wavelengths — self-describing (AnalyzeEnvi)   // 2026-11-26: .ent = PDB-format protein entry (the native structure reader); .brp (OCC text BRep, FreeCAD's shape file) added to CAD above
 
         _ => return None,
     })
@@ -122,7 +123,8 @@ pub fn rejection_reason(ext: &str) -> String {
         "iq" | "rf" | "sigmf" | "cf32" | "cs16" => "electromagnetic captures need sample rate, centre frequency and gain, which the file does not state",
         "cphd" | "sicd" | "nitf" | "ntf" | "rs2" => "radar data needs sample rate / carrier frequency or the SAR format, polarization and orbit, which the file does not state",
         "xtf" | "jsf" | "s7k" | "gsf" | "all" | "wcd" | "xse" => "sonar data needs format, frequency, beam count and swath, which the file does not state",
-        "hdr" | "bil" | "bip" | "bsq" | "h4" | "hdf4" | "img" => "hyperspectral cubes need band count, wavelength range and resolution, which the file does not state",
+        "bil" | "bip" | "bsq" | "img" => "a raw ENVI data file: link its .hdr header, which describes it (the data file is found next to it)",
+        "h4" | "hdf4" => "HDF4 has no native reader yet",
         "hdf5" | "h5" | "haptic" | "force" | "mat" => "haptic data needs sensor model, array geometry and sample rate, which the file does not state",
         "" => "the file has no extension, so no reader can be chosen",
         _ => "no reader exists for this extension",
