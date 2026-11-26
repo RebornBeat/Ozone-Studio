@@ -120,11 +120,20 @@ def extract(path):
                     g.edge(parent, fnn, "Contains"); funcs.setdefault(nm, []).append((fnn, cs, None))
                     if is_test: tests.append((fnn, cs)); g.nodes[fnn - 1]["properties"]["is_test"] = True
     called = set()
+    owner_of = {}   # F11: function node -> impl owner (native Rust parse)
+    for nd in g.nodes:
+        if nd.get("node_type") == "Function" and (nd.get("properties") or {}).get("owner"): owner_of[nd["node_id"]] = nd["properties"]["owner"].split("::")[-1]
     for name, lst in funcs.items():
         for fnn, cs, _ in lst:
+            typed = {c.split("::")[-1]: c.split("::")[-2] for c in cs if "::" in c}   # method -> receiver type (only when the parser knew it)
             for c in cs:
+                if "::" in c: continue
                 if c in funcs and c != name:
-                    for tgt, _, _ in funcs[c]: g.edge(fnn, tgt, "Calls"); called.add(c)
+                    tg = funcs[c]
+                    if c in typed:   # F11: receiver type known -> link ONLY the method on that type when it exists (else fall back to every same-named function, as before)
+                        exact = [t for t in tg if owner_of.get(t[0]) == typed[c]]
+                        if exact: tg = exact
+                    for tgt, _, _ in tg: g.edge(fnn, tgt, "Calls", resolution="receiver type" if c in typed and tg and owner_of.get(tg[0][0]) == typed.get(c) else "name"); called.add(c)
     for tfn, cs in tests:
         for c in cs:
             if c in funcs and not c.startswith("test"):
