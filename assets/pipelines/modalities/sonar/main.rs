@@ -1720,35 +1720,8 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
         SonarModalityAction::Analyze { data, extract_targets, extract_bathymetry, extract_biology, extract_sub_bottom, extract_signatures } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(SonarModalityOutput { success: false, error: Some("sonar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sonar analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let source_description = match &data {
-                SonarDataSource::SingleBeamFile { file_path, frequency_hz, .. } =>
-                    format!("Single-beam: {} {}kHz", file_path, frequency_hz / 1000.0),
-                SonarDataSource::MultibeamFile { file_path, beam_count, swath_angle_deg, .. } =>
-                    format!("Multibeam: {} {} beams {:.0}° swath", file_path, beam_count, swath_angle_deg),
-                SonarDataSource::SideScanFile { file_path, frequency_hz, max_range_m, .. } =>
-                    format!("Side-scan: {} {}kHz range={:.0}m", file_path, frequency_hz / 1000.0, max_range_m),
-                SonarDataSource::SASFile { file_path, along_track_resolution_m, range_resolution_m, .. } =>
-                    format!("SAS: {} res={}×{}m", file_path, along_track_resolution_m, range_resolution_m),
-                SonarDataSource::SubBottomFile { file_path, frequency_hz, penetration_depth_m, .. } =>
-                    format!("Sub-bottom: {} {}kHz pen={:.0}m", file_path, frequency_hz / 1000.0, penetration_depth_m),
-                SonarDataSource::ADCPFile { file_path, bin_size_m, frequency_hz } =>
-                    format!("ADCP: {} {}kHz bin={:.1}m", file_path, frequency_hz / 1000.0, bin_size_m),
-                SonarDataSource::HydrophoneArray { files, .. } =>
-                    format!("Hydrophone array: {} channels", files.len()),
-                SonarDataSource::LiveStream { endpoint, sonar_type } =>
-                    format!("Live {:?}: {}", sonar_type, endpoint),
-            };
-
-            Ok(SonarModalityOutput {
-                success: true,
-                analysis: Some(SonarAnalysisResult {
-                    analysis_id, source_description, ..Default::default()
-                }),
-                ..Default::default()
-            })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(SonarModalityOutput { success: false, error: Some("sonar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sonar analysis provider (MCP) to enable it".to_string()), ..Default::default() });
         }
 
         SonarModalityAction::CreateGraph { analysis, project_id } => {
@@ -2008,10 +1981,8 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
 
         SonarModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(SonarModalityOutput { success: false, error: Some("sonar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
-            let export_path = format!("/tmp/sonar_export_{}_{:?}.dat", graph_id, format);
-            Ok(SonarModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(SonarModalityOutput { success: false, error: Some("sonar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
         }
 
         SonarModalityAction::StreamToUI { graph_id, .. } => {

@@ -1855,36 +1855,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
         BCIModalityAction::Analyze { data, decode_motor_imagery, sort_spikes, estimate_cognitive_state, extract_p300, extract_ssvep } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BCIModalityOutput { success: false, error: Some("BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis provider (MCP) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let source_description = match &data {
-                BCIDataSource::EEGWithMarkers { file_path, paradigm, .. } =>
-                    format!("EEG+Markers: {} paradigm={:?}", file_path, paradigm),
-                BCIDataSource::InvasiveNeural { file_path, recording_type, electrode_count, .. } =>
-                    format!("Invasive {:?}: {} {} electrodes", recording_type, file_path, electrode_count),
-                BCIDataSource::FNIRS { file_path, channel_count, .. } =>
-                    format!("fNIRS: {} {} channels", file_path, channel_count),
-                BCIDataSource::EEG_EMG_Combined { eeg_file, eeg_channels, emg_channels, .. } =>
-                    format!("EEG+EMG: {} {}EEG+{}EMG channels", eeg_file, eeg_channels, emg_channels),
-                BCIDataSource::PreprocessedFeatures { feature_file, feature_type, .. } =>
-                    format!("Features {:?}: {}", feature_type, feature_file),
-                BCIDataSource::Synthetic { paradigm, trial_count, snr_db, .. } =>
-                    format!("Synthetic {:?}: {} trials SNR={:.0}dB", paradigm, trial_count, snr_db),
-                BCIDataSource::LiveHardware { endpoint, hardware, channel_count, .. } =>
-                    format!("Live {:?}: {} {} ch", hardware, endpoint, channel_count),
-            };
-            let (electrode_count, sample_rate_hz, paradigm) = match &data {
-                BCIDataSource::InvasiveNeural { electrode_count, sample_rate_hz, .. } => (*electrode_count, *sample_rate_hz, None),
-                BCIDataSource::EEGWithMarkers { paradigm, .. } => (64, 1000, Some(paradigm.clone())),
-                BCIDataSource::LiveHardware { channel_count, sample_rate_hz, .. } => (*channel_count, *sample_rate_hz, None),
-                _ => (64, 250, None),
-            };
-            Ok(BCIModalityOutput {
-                success: true,
-                analysis: Some(BCIAnalysisResult { analysis_id, source_description, electrode_count, sample_rate_hz, paradigm, ..Default::default() }),
-                ..Default::default()
-            })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(BCIModalityOutput { success: false, error: Some("BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis provider (MCP) to enable it".to_string()), ..Default::default() });
         }
 
         BCIModalityAction::CreateGraph { analysis, project_id } => {
@@ -2329,74 +2301,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
 
         BCIModalityAction::CalibrateDecoder { training_data, paradigm, decoder_type } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for decoder calibration (accuracy/kappa/confusion matrix/feature importance were formula-simulated or literal). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BCIModalityOutput { success: false, error: Some("decoder calibration (accuracy/kappa/confusion matrix/feature importance were formula-simulated or literal) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
-            let class_labels: Vec<String> = {
-                let mut labels: Vec<String> = training_data.iter().map(|t| t.true_label.clone()).collect();
-                labels.sort(); labels.dedup(); labels
-            };
-            let n_trials = training_data.len();
-            let n_classes = class_labels.len();
-
-            // Stratified accuracy estimate: LDA proxy
-            // In production: train actual LDA/SVM/EEGNet from features
-            let correct_per_class: Vec<u32> = class_labels.iter().map(|label| {
-                let class_trials: Vec<&CalibrationTrial> = training_data.iter()
-                    .filter(|t| &t.true_label == label).collect();
-                let n_class = class_trials.len();
-                // Simulate 70-85% accuracy based on feature SNR
-                let mean_high_gamma = class_trials.iter()
-                    .map(|t| t.features.high_gamma_power.iter().sum::<f32>() / t.features.high_gamma_power.len().max(1) as f32)
-                    .sum::<f32>() / n_class.max(1) as f32;
-                let estimated_correct = (n_class as f32 * (0.7 + (mean_high_gamma / 50.0).min(0.15))) as u32;
-                estimated_correct.min(n_class as u32)
-            }).collect();
-
-            let total_correct: u32 = correct_per_class.iter().sum();
-            let cv_accuracy = total_correct as f32 / n_trials.max(1) as f32;
-            let chance = 1.0 / n_classes.max(1) as f32;
-            let kappa = if (1.0 - chance).abs() < 1e-6 { 0.0 }
-                else { (cv_accuracy - chance) / (1.0 - chance) };
-
-            // Confusion matrix (estimated)
-            let mut confusion_matrix = vec![vec![0u32; n_classes]; n_classes];
-            for (ci, count) in correct_per_class.iter().enumerate() {
-                confusion_matrix[ci][ci] = *count;
-                let class_trials: Vec<&CalibrationTrial> = training_data.iter()
-                    .filter(|t| t.true_label == class_labels[ci]).collect();
-                let errors = class_trials.len() as u32 - count;
-                // Distribute errors evenly among other classes
-                if errors > 0 && n_classes > 1 {
-                    let per_class_errors = errors / (n_classes as u32 - 1).max(1);
-                    for cj in 0..n_classes {
-                        if cj != ci { confusion_matrix[ci][cj] = per_class_errors; }
-                    }
-                }
-            }
-
-            // Feature importance: approximate from beta band power correlation with labels
-            let mut feature_importance: HashMap<String, f32> = HashMap::new();
-            feature_importance.insert("beta_band_power".into(), 0.35);
-            feature_importance.insert("alpha_band_power".into(), 0.25);
-            feature_importance.insert("high_gamma_power".into(), 0.20);
-            feature_importance.insert("csp_features".into(), 0.15);
-            feature_importance.insert("ersp_db".into(), 0.05);
-
-            Ok(BCIModalityOutput {
-                success: true,
-                calibration: Some(DecoderCalibration {
-                    calibration_id: executor.generate_id(),
-                    decoder_type,
-                    training_trial_count: n_trials as u32,
-                    class_labels,
-                    cross_validated_accuracy: cv_accuracy,
-                    kappa_coefficient: kappa,
-                    calibration_date: executor.now_iso8601(),
-                    feature_importance,
-                    confusion_matrix,
-                }),
-                ..Default::default()
-            })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(BCIModalityOutput { success: false, error: Some("decoder calibration (accuracy/kappa/confusion matrix/feature importance were formula-simulated or literal) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
         }
 
         BCIModalityAction::GenerateCommand { graph_id, decoded_state, command_space } => {
@@ -2625,22 +2531,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
 
         BCIModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(BCIModalityOutput { success: false, error: Some("BCI export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
-            let ext = match &format {
-                BCIExportFormat::NWB => "nwb",
-                BCIExportFormat::MNE_FIF => "fif",
-                BCIExportFormat::BIDS => "json",
-                BCIExportFormat::EDF => "edf",
-                BCIExportFormat::CSV_Spikes => "csv",
-                BCIExportFormat::CSV_Commands => "csv",
-                BCIExportFormat::MAT => "mat",
-                BCIExportFormat::HDF5 => "h5",
-                BCIExportFormat::ROS_Bag => "bag",
-                BCIExportFormat::Custom(ref s) => "dat",
-            };
-            let export_path = format!("/tmp/bci_export_{}_{:?}.{}", graph_id, format, ext);
-            Ok(BCIModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(BCIModalityOutput { success: false, error: Some("BCI export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
         }
 
         BCIModalityAction::StreamToUI { graph_id, .. } => {

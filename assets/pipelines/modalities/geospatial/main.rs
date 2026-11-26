@@ -1853,32 +1853,8 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
         GeoModalityAction::Analyze { data, extract_features, build_topology, compute_terrain, extract_routes } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it".to_string()), ..Default::default() }); }
-            let analysis_id = executor.generate_id();
-            let source_description = match &data {
-                GeoDataSource::GeoJSON { file_path } => format!("GeoJSON: {}", file_path),
-                GeoDataSource::Shapefile { file_path, .. } => format!("Shapefile: {}", file_path),
-                GeoDataSource::KML { file_path } => format!("KML: {}", file_path),
-                GeoDataSource::GPX { file_path } => format!("GPX: {}", file_path),
-                GeoDataSource::OSM { file_path, extract_features } => format!("OSM: {} features={:?}", file_path, extract_features),
-                GeoDataSource::GeoTIFF { file_path, band_interpretation } => format!("GeoTIFF [{:?}]: {}", band_interpretation, file_path),
-                GeoDataSource::DEM { file_path, .. } => format!("DEM: {}", file_path),
-                GeoDataSource::WebMapService { url, layer, .. } => format!("WMS: {}/{}", url, layer),
-                GeoDataSource::WebFeatureService { url, type_name, .. } => format!("WFS: {}/{}", url, type_name),
-                GeoDataSource::GeoPackage { file_path, layers } => format!("GPKG: {} layers={:?}", file_path, layers),
-                GeoDataSource::CSVPoints { file_path, .. } => format!("CSV points: {}", file_path),
-                GeoDataSource::NetCDF { file_path, variable } => format!("NetCDF: {}/{}", file_path, variable),
-                GeoDataSource::LiveGPS { endpoint, .. } => format!("Live GPS: {}", endpoint),
-                GeoDataSource::GeoJSONText { text } => format!("GeoJSON (inline, {} bytes)", text.len()),
-                GeoDataSource::WKT { text, .. } => format!("WKT (inline, {} bytes)", text.len()),
-                GeoDataSource::MultiSource { sources, .. } => format!("MultiSource: {} sources", sources.len()),
-            };
-            Ok(GeoModalityOutput {
-                success: true,
-                analysis: Some(GeoAnalysisResult { analysis_id, source_description, crs: "EPSG:4326".into(), ..Default::default() }),
-                ..Default::default()
-            })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(GeoModalityOutput { success: false, error: Some("geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it".to_string()), ..Default::default() });
         }
 
         GeoModalityAction::CreateGraph { analysis, project_id, spatial } => {
@@ -2120,14 +2096,8 @@ Return ONLY valid JSON:
 
         GeoModalityAction::TransformCoordinates { points, from_crs, to_crs } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for CRS transformation (coordinates were left unchanged and only RELABELLED with the new CRS — wrong data presented as transformed; no PROJ binding exists). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("CRS transformation (coordinates were left unchanged and only RELABELLED with the new CRS — wrong data presented as transformed; no PROJ binding exists) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
-            // In production: use PROJ library bindings. Here: identity transform with metadata
-            let transformed = points.into_iter().map(|mut p| {
-                p.crs = Some(to_crs.clone());
-                p
-            }).collect();
-            Ok(GeoModalityOutput { success: true, transformed_points: Some(transformed), ..Default::default() })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(GeoModalityOutput { success: false, error: Some("CRS transformation (coordinates were left unchanged and only RELABELLED with the new CRS — wrong data presented as transformed; no PROJ binding exists) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() });
         }
 
         GeoModalityAction::TerrainAnalysis { graph_id, analysis_type, params } => {
@@ -2312,19 +2282,8 @@ Return ONLY valid JSON:
 
         GeoModalityAction::ExportProduct { graph_id, format } => {
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("geospatial export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
-            let ext = match &format {
-                GeoExportFormat::GeoJSON => "geojson", GeoExportFormat::Shapefile => "shp",
-                GeoExportFormat::KML => "kml", GeoExportFormat::KMZ => "kmz",
-                GeoExportFormat::GeoPackage => "gpkg", GeoExportFormat::GeoTIFF_Raster => "tif",
-                GeoExportFormat::CSV_Points => "csv", GeoExportFormat::GPX_Route => "gpx",
-                GeoExportFormat::OSM_XML => "osm", GeoExportFormat::MVT_Tiles => "mvt",
-                GeoExportFormat::FlatGeobuf => "fgb", GeoExportFormat::TopoJSON => "topojson",
-                GeoExportFormat::Custom(e) => e.as_str(),
-            };
-            let export_path = format!("/tmp/geo_export_{}.{}", graph_id, if ext.is_empty() { "dat" } else { ext });
-            Ok(GeoModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(GeoModalityOutput { success: false, error: Some("geospatial export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() });
         }
 
         GeoModalityAction::StreamToUI { graph_id, .. } => {

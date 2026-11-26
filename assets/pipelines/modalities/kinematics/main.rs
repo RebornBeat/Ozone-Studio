@@ -2744,43 +2744,20 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
 
         KinematicsModalityAction::ImportFromCAD { cad_graph_id, joint_ids, project_id } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for import from a CAD graph. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("import from a CAD graph is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
-            // In production: load CAD graph and extract joint geometry
-            // Build a skeleton chain from the joint IDs
-            let analysis = KinematicsAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("Imported from CAD graph {} ({} joints)", cad_graph_id, joint_ids.len()),
-                system_type: KinematicsSystemType::SerialManipulator,
-                dof_total: joint_ids.len() as u32,
-                dof_actuated: joint_ids.len() as u32,
-                ..Default::default()
-            };
-            Ok(create_graph(&executor, analysis, project_id).await)
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(KinematicsModalityOutput { success: false, error: Some("import from a CAD graph is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() });
         }
 
         KinematicsModalityAction::ImportFrom3D { graph_id_3d, armature_node_id, project_id } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for import from a 3D armature. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("import from a 3D armature is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
-            // In production: load 3D graph, walk armature hierarchy → joints → chain
-            let analysis = KinematicsAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("Imported from 3D graph {} armature {}", graph_id_3d, armature_node_id),
-                system_type: KinematicsSystemType::SerialManipulator,
-                ..Default::default()
-            };
-            Ok(create_graph(&executor, analysis, project_id).await)
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(KinematicsModalityOutput { success: false, error: Some("import from a 3D armature is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() });
         }
 
         KinematicsModalityAction::ExportToControl { graph_id, chain_node_id } => {
             // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for export to a control system. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("export to a control system is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
-            let graph = executor.load_graph(graph_id)?;
-            let export_path = format!("/tmp/kin_control_export_{}_{}.json", graph_id, chain_node_id);
-            // In production: serialize joint space description to control system format
-            Ok(KinematicsModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-26: the unreachable canned / fabricated body that followed this honest early return was DELETED (git history keeps it)
+            return Ok(KinematicsModalityOutput { success: false, error: Some("export to a control system is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() });
         }
 
         KinematicsModalityAction::TriggerSemanticHook { graph_id, hook } => {
