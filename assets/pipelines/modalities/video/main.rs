@@ -52,6 +52,11 @@ pub enum VideoAction {
     /// Replaces PySceneDetect's fixed threshold (27) with the clip's own data-derived threshold. Empty `items` = one span over the whole clip.
     MeasureFile { path: String, #[serde(default)] items: Vec<MeasureSpan>, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32>, /// F3: audio onsets (s) of the same file from the audio pipeline — cross-modal evidence for near-threshold frame pairs
         #[serde(default)] audio_onsets_s: Vec<f64> },
+    /// CINEMA (EDITED 2026-11-25, uncompiled/untested; port of craft-mcp studies/video.py + autotool `cinema`): shot cuts from the clip's own threshold (MeasureFile rule),
+    /// PACING (shots, average shot length, CV), per-shot GRADE consistency (median luma, warm balance (R−B)/(R+B), across-shot spread), per-shot COMPOSITION (keyframe
+    /// luminance-contrast centroid vs the rule-of-thirds points, 1/12-frame tolerance), AUDIO–VISUAL SYNC (spectral-flux onsets via an own radix-2 FFT on ffmpeg-decoded mono
+    /// audio; cut→nearest-onset distance vs a DETERMINISTIC chance baseline = the same distance for an evenly spaced grid of times). ffmpeg stays the labelled decoder.
+    Cinema { path: String, #[serde(default)] width: Option<u32>, #[serde(default)] height: Option<u32> },
     /// Analyze video: scenes, shots, objects, timeline
     Analyze {
         video_data: VideoData,
@@ -813,6 +818,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             if !audio_onsets_s.is_empty() && crate::feedback_enabled_video() { if let (Some(thr), Some(fps), Some(d)) = (v["boundary_threshold"].as_f64(), v["fps"].as_f64(), v.get("pair_distances").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|y| y.as_f64()).collect::<Vec<f64>>())) {
                 let cands: Vec<f64> = (0..d.len()).filter(|&i| d[i] <= thr && d[i] >= 0.7 * thr).map(|i| (i + 1) as f64 / fps).filter(|t| audio_onsets_s.iter().any(|o| (o - t).abs() <= 2.0 / fps)).collect();
                 v["candidate_cuts_near_audio_onsets_s"] = serde_json::json!(cands); v["f3_rule"] = serde_json::json!("pairs at 70-100 % of the threshold within ±2 frames of an audio onset (candidates only)"); } } ("MeasureFile", VideoResult::Measured(v)) }
+        VideoAction::Cinema { path, width, height } => { let v = cinema_study(&path, width.unwrap_or(160), height.unwrap_or(90))?; ("Cinema", VideoResult::Measured(v)) }
         VideoAction::Measure { frames, items } => { let v = measure_video(&frames, &items)?; ("Measure", VideoResult::Measured(v)) }
 
         VideoAction::Analyze {
@@ -2585,3 +2591,70 @@ fn measure_video_file(path: &str, mut items: Vec<MeasureSpan>, w: u32, h: u32) -
 
 /// F3 switch (shared contract semantics, local copy): OZONE_FEEDBACK=off kills it; it is computed only when OZONE_FEEDBACK_VIDEO=on (off until its gate passes)
 pub fn feedback_enabled_video() -> bool { if std::env::var("OZONE_FEEDBACK").map(|v| v == "off").unwrap_or(false) { return false; } std::env::var("OZONE_FEEDBACK_VIDEO").map(|v| v == "on").unwrap_or(false) }
+
+/// Cinema core (EDITED 2026-11-25, uncompiled/untested) — see `VideoAction::Cinema`.
+fn cinema_study(path: &str, w: u32, h: u32) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let m = measure_video_file(path, vec![], w, h)?;
+    let fps = m["fps"].as_f64().ok_or("no fps")?; let frames = m["frames"].as_u64().unwrap_or(0) as usize; let dur = frames as f64 / fps;
+    let cuts: Vec<f64> = m["shot_boundaries_s"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+    let mut bounds = vec![0.0]; bounds.extend(cuts.iter().cloned()); bounds.push(dur);
+    let lens: Vec<f64> = bounds.windows(2).map(|b| b[1] - b[0]).collect();
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let sd = |v: &[f64]| { let m = mean(v); (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt() };
+    let asl = mean(&lens);
+    // second decode pass: per-frame RGB means + the keyframe (middle frame) of every shot kept for composition — every shot, no cap
+    let mids: Vec<usize> = bounds.windows(2).map(|b| (((b[0] + b[1]) / 2.0) * fps) as usize).collect();
+    let mut child = std::process::Command::new("ffmpeg").args(["-v", "error", "-i", path, "-vf", &format!("scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ffmpeg (external decoder) not runnable: {e}"))?;
+    let mut out = child.stdout.take().ok_or("no ffmpeg stdout")?; let fsz = (w * h * 3) as usize; let mut buf = vec![0u8; fsz];
+    let (mut rgb, mut keys): (Vec<[f64; 3]>, std::collections::HashMap<usize, Vec<u8>>) = (Vec::new(), std::collections::HashMap::new());
+    let mut fi = 0usize;
+    loop { if out.read_exact(&mut buf).is_err() { break; } let n = (w * h) as f64; let mut s = [0f64; 3]; for p in buf.chunks_exact(3) { s[0] += p[0] as f64; s[1] += p[1] as f64; s[2] += p[2] as f64; } rgb.push([s[0] / n, s[1] / n, s[2] / n]); if mids.contains(&fi) { keys.insert(fi, buf.clone()); } fi += 1; }
+    let _ = child.wait();
+    let mut shots = Vec::new(); let (mut warm, mut lum, mut thirds) = (Vec::new(), Vec::new(), 0usize);
+    for (k, b) in bounds.windows(2).enumerate() {
+        let (a, z) = ((b[0] * fps) as usize, ((b[1] * fps) as usize).min(rgb.len()));
+        if z <= a { continue; }
+        let sl = &rgb[a..z]; let r = mean(&sl.iter().map(|x| x[0]).collect::<Vec<_>>()); let g = mean(&sl.iter().map(|x| x[1]).collect::<Vec<_>>()); let bl = mean(&sl.iter().map(|x| x[2]).collect::<Vec<_>>());
+        let wb = (r - bl) / (r + bl).max(1e-9); let y = 0.299 * r + 0.587 * g + 0.114 * bl; warm.push(wb); lum.push(y);
+        // composition: centroid of the top-10 % local luminance contrast (|∇Y|) of the keyframe; "on thirds" if within 1/12 of the frame of a thirds intersection
+        let focal = keys.get(&mids[k]).map(|f| {
+            let yy = |x: u32, yv: u32| { let i = ((yv * w + x) * 3) as usize; 0.299 * f[i] as f64 + 0.587 * f[i + 1] as f64 + 0.114 * f[i + 2] as f64 };
+            let mut gm: Vec<(f64, u32, u32)> = Vec::new(); for yv in 1..h - 1 { for x in 1..w - 1 { let gx = yy(x + 1, yv) - yy(x - 1, yv); let gy = yy(x, yv + 1) - yy(x, yv - 1); gm.push(((gx * gx + gy * gy).sqrt(), x, yv)); } }
+            if gm.is_empty() { return (0.5, 0.5, false); }
+            gm.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)); let top = &gm[..(gm.len() / 10).max(1)];
+            let tw: f64 = top.iter().map(|t| t.0).sum::<f64>().max(1e-9); let (cx, cy) = (top.iter().map(|t| t.0 * t.1 as f64).sum::<f64>() / tw / w as f64, top.iter().map(|t| t.0 * t.2 as f64).sum::<f64>() / tw / h as f64);
+            let on = [1.0 / 3.0, 2.0 / 3.0].iter().any(|&tx| [1.0 / 3.0, 2.0 / 3.0].iter().any(|&ty| (cx - tx).abs() <= 1.0 / 12.0 && (cy - ty).abs() <= 1.0 / 12.0)); (cx, cy, on) });
+        if let Some((_, _, true)) = focal { thirds += 1; }
+        shots.push(serde_json::json!({"shot": k + 1, "start_s": b[0], "end_s": b[1], "mean_rgb": [r, g, bl], "warm_balance": wb, "mean_luma": y, "focal_xy": focal.map(|f| [f.0, f.1]), "focal_on_thirds": focal.map(|f| f.2)}));
+    }
+    // audio: ffmpeg → mono f32 at 22050 Hz; spectral flux (N 2048, hop 512, Hann); onsets = local maxima above mean + 1.5 sd (the reference rule)
+    let sr = 22050.0; let av = (|| -> Result<serde_json::Value, String> {
+        let o = std::process::Command::new("ffmpeg").args(["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "22050", "-f", "f32le", "pipe:1"]).output().map_err(|e| e.to_string())?;
+        let a: Vec<f32> = o.stdout.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        if a.iter().fold(0f32, |m, x| m.max(x.abs())) <= 1e-4 { return Ok(serde_json::json!({"note": "no audio signal"})); }
+        let (n, hop) = (2048usize, 512usize); let win: Vec<f64> = (0..n).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos()).collect();
+        let mut prev: Option<Vec<f64>> = None; let mut flux = Vec::new(); let mut s0 = 0;
+        loop { if s0 > 0 && s0 + n > a.len() { break; } let mut re: Vec<f64> = (0..n).map(|i| a.get(s0 + i).copied().unwrap_or(0.0) as f64 * win[i]).collect(); let mut im = vec![0f64; n]; fft(&mut re, &mut im);
+            let mg: Vec<f64> = (0..=n / 2).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).collect(); if let Some(p) = &prev { flux.push(mg.iter().zip(p).map(|(x, y)| (x - y).max(0.0)).sum::<f64>()); } prev = Some(mg); s0 += hop; }
+        let (fm, fs) = (mean(&flux), sd(&flux)); let thr = fm + 1.5 * fs;
+        let onsets: Vec<f64> = (1..flux.len().saturating_sub(1)).filter(|&i| flux[i] > thr && flux[i] >= flux[i - 1] && flux[i] >= flux[i + 1]).map(|i| i as f64 * hop as f64 / sr).collect();
+        if onsets.is_empty() || cuts.is_empty() { return Ok(serde_json::json!({"audio_onsets": onsets.len(), "transitions": cuts.len(), "note": "no onsets or no cuts — sync not measurable"})); }
+        let near = |t: f64| onsets.iter().map(|o| (t - o).abs()).fold(f64::INFINITY, f64::min);
+        let mut d: Vec<f64> = cuts.iter().map(|&t| near(t)).collect(); d.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut ch: Vec<f64> = (0..400).map(|i| near((i as f64 + 0.5) * dur / 400.0)).collect(); ch.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (md, mc) = (d[(d.len() - 1) / 2], ch[(ch.len() - 1) / 2]);
+        Ok(serde_json::json!({"transitions": cuts.len(), "audio_onsets": onsets.len(), "audio_onsets_s": onsets, "median_distance_to_nearest_onset_s": md, "chance_median_distance_s": mc, "chance_basis": "400 evenly spaced times over the clip (deterministic)", "closer_than_chance": md < 0.7 * mc, "within_0_1_s": d.iter().filter(|x| **x <= 0.1).count(), "within_0_25_s": d.iter().filter(|x| **x <= 0.25).count()}))
+    })().unwrap_or_else(|e| serde_json::json!({"note": format!("audio not analysed: {e}")}));
+    Ok(serde_json::json!({"engine": "native video Cinema (ffmpeg = labelled decoder)", "pacing": {"shots": lens.len(), "transitions": cuts.len(), "average_shot_length_s": asl, "shot_length_cv": if asl > 0.0 { sd(&lens) / asl } else { 0.0 }, "boundary_threshold": m["boundary_threshold"].clone(), "boundary_threshold_basis": m["boundary_threshold_basis"].clone()},
+        "composition_and_grade": {"keyframes": shots.len(), "shots_with_focal_point_on_a_thirds_point": thirds, "warm_balance_std_across_shots": sd(&warm), "mean_luminance_std_across_shots": sd(&lum), "focal_basis": "centroid of the top-10 % luminance-gradient pixels of the middle frame"},
+        "shots": shots, "audio_visual_sync": av,
+        "not_computed": ["transition KIND (dissolve / fade / wipe — only hard boundaries by the histogram rule)", "shot SIZE (needs subject detection)", "180-degree rule", "match-on-action", "J / L cuts", "camera movement type"]}))
+}
+/// iterative radix-2 FFT (n a power of two), in place
+fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len(); let mut j = 0;
+    for i in 1..n { let mut bit = n >> 1; while j & bit != 0 { j ^= bit; bit >>= 1; } j |= bit; if i < j { re.swap(i, j); im.swap(i, j); } }
+    let mut len = 2; while len <= n { let ang = -2.0 * std::f64::consts::PI / len as f64; for s in (0..n).step_by(len) { for k in 0..len / 2 { let (c, sn) = ((ang * k as f64).cos(), (ang * k as f64).sin()); let (a, b) = (s + k, s + k + len / 2);
+        let (tr, ti) = (re[b] * c - im[b] * sn, re[b] * sn + im[b] * c); re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } } len <<= 1; }
+}

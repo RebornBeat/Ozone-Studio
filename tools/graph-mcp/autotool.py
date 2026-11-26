@@ -4,12 +4,12 @@
   mesh_check  NATIVE 3D StudyMesh: watertight, winding, Euler number, genus, volume, bodies, surface area (convex-hull ratio native since 2026-11-25) — trimesh removed
   geo         NATIVE geospatial GeoStudy: validity (with reason), WGS84 area (authalic) + Vincenty perimeter, centroid — every feature (pyproj/shapely removed)
   protein     NATIVE proteomics pipeline SequenceProperties (ported ProtParam methods; instability index listed not_native_yet)
-  cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (ArtStudy keyframes), audio-visual sync
+  cinema      cinematography measurements of a video: pacing (grouped transitions, average shot length, rhythm), per-shot composition + grading consistency (native video Cinema), audio-visual sync
               (distance from each transition to the nearest audio onset)
   vfx         NATIVE image VisionStudy: matte edge width, grain vs plate, CIELAB match — OpenCV removed
   chem        NATIVE chemistry pipeline over every molecule (SSSR rings, Lipinski counts, functional groups, graph identity) — RDKit removed
 Each tool is read-only on its input."""
-import json, os, sys
+import json, os, subprocess, sys
 
 def scenes(path):
     """NATIVE detection (2026-11-25): the video PIPELINE's `MeasureFile` — every frame (ffmpeg as the labelled decoder), luma-histogram distances, the clip's OWN
@@ -105,50 +105,12 @@ def vfx(path, plate=None):
     return out
 
 def cinema(path):
-    import subprocess, tempfile, numpy as np
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "craft-mcp")); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ears-mcp"))
-    from studies import video as V
-    import music_study as M
-    r = V.study(path); fps = r["stream"]["fps"]; dur = r["stream"]["duration"]; trans = r.get("transitions") or [{"kind": "hard cut", "start_s": c, "end_s": c} for c in r["cut_times_s"]]
-    bounds = [0.0] + [t["start_s"] for t in trans] + [dur]; lens = [b - a for a, b in zip(bounds, bounds[1:])]
-    out = {"pacing": {"shots": len(lens), "transitions": len(trans), "average_shot_length_s": round(float(np.mean(lens)), 3), "shot_length_cv": round(float(np.std(lens) / np.mean(lens)), 3) if np.mean(lens) > 0 else 0.0,
-                      "kinds": {k: sum(1 for t in trans if t["kind"] == k) for k in {t["kind"] for t in trans}}}}
-    # per-shot composition + grading consistency from ArtStudy keyframes (image pipeline binary)
-    exe = os.environ.get("OZONE_IMAGE_PIPELINE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "image")
-    keys = []
-    if os.path.exists(exe):
-        with tempfile.TemporaryDirectory() as td:
-            for i, (a, b) in enumerate(zip(bounds, bounds[1:])):
-                if i >= 60: break
-                png = os.path.join(td, f"k{i}.png"); subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{(a + b) / 2:.3f}", "-i", path, "-frames:v", "1", "-y", png], capture_output=True, timeout=60)
-                if os.path.exists(png):
-                    q = subprocess.run([exe], input=json.dumps({"action": {"type": "ArtStudy", "image_data": {"FilePath": png}}}), capture_output=True, text=True, timeout=60)
-                    try: k = json.loads(q.stdout)["result"]; keys.append({"shot": i + 1, "key": k["value"]["key"], "mean": k["value"]["mean"], "temperature": k["colour_temperature"]["relationship"], "warm_balance": k["colour_temperature"]["overall"], "focal_on_thirds": k["composition"]["on_a_thirds_point"], "light_side": k["light"]["side"]})
-                    except Exception: pass
-    if keys:
-        wb = np.array([k["warm_balance"] for k in keys]); mean = np.array([k["mean"] for k in keys])
-        out["composition_and_grade"] = {"keyframes": len(keys), "shots_with_focal_point_on_a_thirds_point": sum(1 for k in keys if k["focal_on_thirds"]), "warm_balance_std_across_shots": round(float(wb.std()), 4), "mean_luminance_std_across_shots": round(float(mean.std()), 4),
-                                         "temperature_relationship_counts": {t: sum(1 for k in keys if k["temperature"] == t) for t in {k["temperature"] for k in keys}}, "value_key_counts": {t: sum(1 for k in keys if k["key"] == t) for t in {k["key"] for k in keys}}}
-    # audio-visual sync: each transition vs the nearest audio onset
-    try:
-        a = M.load(path); mono = (a[0] + a[1]) / 2
-        if np.abs(mono).max() > 1e-4:
-            N2, H2 = 2048, 512; win = np.hanning(N2); prev = None; flux = []
-            for s0 in range(0, max(1, len(mono) - N2), H2):
-                seg = mono[s0:s0 + N2]; seg = np.pad(seg, (0, N2 - len(seg))) if len(seg) < N2 else seg; mg = np.abs(np.fft.rfft(seg * win))
-                if prev is not None: flux.append(float(np.sum(np.maximum(mg - prev, 0))))
-                prev = mg
-            f = np.array(flux); thr = f.mean() + 1.5 * f.std(); onsets = [i * H2 / M.SR for i in range(1, len(f) - 1) if f[i] > thr and f[i] >= f[i - 1] and f[i] >= f[i + 1]]
-            if onsets and trans:
-                d = [min(abs(t["start_s"] - o) for o in onsets) for t in trans]
-                # CHANCE BASELINE: with many onsets even random cut times sit close to one (found on the real Sintel trailer: 85 onsets in 52 s), so a small distance alone is not evidence of sync
-                rng = np.random.default_rng(1); rnd = rng.uniform(0, dur, 400); chance = float(np.median([min(abs(t - o) for o in onsets) for t in rnd]))
-                out["audio_visual_sync"] = {"transitions": len(trans), "audio_onsets": len(onsets), "median_distance_to_nearest_onset_s": round(float(np.median(d)), 3), "chance_median_distance_s": round(chance, 3),
-                                            "closer_than_chance": bool(np.median(d) < 0.7 * chance), "within_0_1_s": sum(1 for x in d if x <= 0.1), "within_0_25_s": sum(1 for x in d if x <= 0.25)}
-        else: out["audio_visual_sync"] = {"note": "no audio signal"}
-    except Exception as e: out["audio_visual_sync"] = {"note": f"audio not analysed: {str(e)[:80]}"}
-    out["not_computed"] = ["shot SIZE (wide / medium / close-up: needs people / subject detection)", "180-degree rule", "match-on-action", "J / L cuts", "camera movement TYPE per grouped shot (the raw study has it per raw shot)"]
-    return out
+    """2026-11-25 (EDITED, not run): NATIVE — the video pipeline's `Cinema` action (pacing, grade, composition, audio-visual sync with a deterministic chance baseline).
+    The former craft-mcp studies/video.py + numpy + music_study path is retired (kept on disk as the parity reference)."""
+    binp = os.environ.get("OZONE_VIDEO_PIPELINE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "video")
+    p = subprocess.run([binp], input=json.dumps({"action": {"type": "Cinema", "path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=86400); j = json.loads(p.stdout)
+    if not j.get("success"): raise RuntimeError(f"native Cinema failed: {j.get('error')}")
+    return j["result"]
 
 TOOLS = {"scenes": scenes, "mesh_check": mesh_check, "geo": geo, "protein": protein, "chem": chem, "cinema": cinema, "vfx": vfx}
 if __name__ == "__main__":
