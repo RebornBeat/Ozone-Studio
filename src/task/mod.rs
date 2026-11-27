@@ -1904,7 +1904,7 @@ Ok(task_id)
         let logs = self.logs.read().await;
         logs.get(&task_id)
             .map(|l| {
-                let limit = limit.unwrap_or(100);
+                let limit = limit.unwrap_or(usize::MAX);   // 2026-11-27: no default cap (was the last 100 logs, with no total)
                 l.iter().rev().take(limit).cloned().collect()
             })
             .unwrap_or_default()

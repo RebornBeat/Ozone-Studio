@@ -2630,7 +2630,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                 BCIExportFormat::Custom(ref s) => "dat",
             };
             let export_path = format!("/tmp/bci_export_{}_{:?}.{}", graph_id, format, ext);
-            Ok(BCIModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
+            Ok(BCIModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
         }
 
         BCIModalityAction::StreamToUI { graph_id, .. } => {

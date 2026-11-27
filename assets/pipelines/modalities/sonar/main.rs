@@ -2005,7 +2005,8 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
             #[allow(unreachable_code, unused_variables)]
             { return Ok(SonarModalityOutput { success: false, error: Some("sonar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
             let export_path = format!("/tmp/sonar_export_{}_{:?}.dat", graph_id, format);
-            Ok(SonarModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
+            Ok(SonarModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
         }
 
         SonarModalityAction::StreamToUI { graph_id, .. } => {

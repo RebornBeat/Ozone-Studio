@@ -1104,7 +1104,8 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let sr = pcm.sample_rate;
             let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * sr as f32) as usize).max(1);
             let total = (n / w).max(1);
-            let want = max_windows.unwrap_or(5).clamp(1, 200).min(total);
+            // 2026-11-27: default = EVERY window (was 5, and never more than 200 even when asked: "every window" callers were silently capped); a caller states fewer when it wants a sample
+            let want = max_windows.unwrap_or(total).max(1).min(total);
             let rows: Vec<Value> = (0..want).map(|i| {
                 let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
                 let end = (start + w).min(n);
@@ -2968,7 +2969,7 @@ async fn update_graph(graph_id: u64, updates: AudioGraphUpdate) -> Result<AudioG
 
 async fn query_graph(graph_id: u64, query: AudioQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
-    let limit = query.limit.unwrap_or(100);
+    let limit = query.limit.unwrap_or(usize::MAX);   // 2026-11-27: no default cap (was 100); a caller states a limit when it wants one
 
     let (nodes, edges) = match query.query_type.clone() {
         AudioQueryType::FindSpeaker { speaker_id } => {
@@ -3070,7 +3071,8 @@ async fn query_graph(graph_id: u64, query: AudioQuery) -> Result<QueryResult, St
             (matching_nodes, vec![])
         }
 
-        _ => (vec![], vec![]),
+        // 2026-11-27: an unimplemented query type returned ZERO matches as a success (indistinguishable from "nothing matched"); now an error
+        other => return Err(format!("query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched", other)),
     };
 
     Ok(QueryResult {

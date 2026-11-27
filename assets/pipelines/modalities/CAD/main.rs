@@ -2079,16 +2079,10 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
         }
 
         CADModalityAction::TessellateToMesh { graph_id, part_node_id, chord_tolerance_mm, angle_tolerance_deg } => {
-            let graph = executor.load_graph(graph_id)?;
-            let node = graph.nodes.iter().find(|n| n.node_id == part_node_id);
-            let face_count = node.and_then(|n| n.bounding_box.as_ref()).map(|_| 100u32).unwrap_or(50);
-            let vertex_count = face_count * 3;
-            let triangle_count = face_count * 2;
-            Ok(CADModalityOutput {
-                success: true,
-                tessellation: Some(TessellationResult { part_node_id, vertex_count, triangle_count, mesh_file_path: Some(format!("/tmp/cad_tess_{}.obj", part_node_id)), chord_tolerance_mm, angle_tolerance_deg }),
-                ..Default::default()
-            })
+            // 2026-11-27: this arm was a FABRICATED SUCCESS — face_count = 100 when the node had a bounding box else 50, vertex / triangle counts derived from
+            // that, and a mesh_file_path (/tmp/cad_tess_<id>.obj) that was never written. General B-rep tessellation is C5b (not built), so nothing is produced.
+            let _ = (graph_id, chord_tolerance_mm, angle_tolerance_deg);
+            Ok(CADModalityOutput { success: false, error: Some(format!("TessellateToMesh (part {part_node_id}): general B-rep tessellation is not built yet (C5b) — no mesh was produced and no counts are reported")), ..Default::default() })
         }
 
         CADModalityAction::ExportForKinematics { graph_id, joint_ids } => {
@@ -2143,7 +2137,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
                 CADExportFormat::DXF => "dxf", CADExportFormat::SVG => "svg",
                 CADExportFormat::Custom(ext) => ext,
             };
-            Ok(CADModalityOutput { success: true, export_path: Some(format!("/tmp/cad_export_{}.{}", part_node_id, ext)), ..Default::default() })
+            Ok(CADModalityOutput { success: false, error: Some(format!("CAD export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote)")), ..Default::default() })
         }
 
         CADModalityAction::ExportDrawing { graph_id, drawing_node_id, format } => {
@@ -2152,7 +2146,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
                 DrawingExportFormat::DXF => "dxf", DrawingExportFormat::DWG => "dwg",
                 DrawingExportFormat::PNG { .. } => "png", DrawingExportFormat::Custom(e) => e,
             };
-            Ok(CADModalityOutput { success: true, export_path: Some(format!("/tmp/cad_drawing_{}.{}", drawing_node_id, ext)), ..Default::default() })
+            Ok(CADModalityOutput { success: false, error: Some(format!("CAD drawing export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote)")), ..Default::default() })
         }
 
         CADModalityAction::QueryGraph { graph_id, query } => {

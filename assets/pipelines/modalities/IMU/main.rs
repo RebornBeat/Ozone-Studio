@@ -2763,7 +2763,8 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                 IMUExportFormat::Custom(_) => "dat",
             };
             let export_path = format!("/tmp/imu_export_{}_{}.{}", graph_id, executor.generate_id(), ext);
-            Ok(IMUModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
+            Ok(IMUModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
         }
 
         IMUModalityAction::StreamToUI { graph_id, .. } => {

@@ -2285,23 +2285,10 @@ impl PipelineExecutor {
                 }
 
                 HyperspectralModalityAction::ClassifyLandCover { graph_id, classifier, training_samples } => {
-                    let graph = executor.load_graph(graph_id)?;
-                    let n_classes = training_samples.as_ref().map(|s| {
-                        let mut classes: Vec<&str> = s.iter().map(|t| t.class_label.as_str()).collect();
-                        classes.dedup();
-                        classes.len()
-                    }).unwrap_or(5);
-
-                    Ok(HyperspectralModalityOutput {
-                        success: true,
-                        land_cover_map: Some(LandCoverMap {
-                            map_id: executor.generate_id(),
-                            class_map: vec![vec![0u16]],
-                            overall_accuracy: None,
-                            kappa_coefficient: None,
-                        }),
-                        ..Default::default()
-                    })
+                    // 2026-11-27: this arm was a FABRICATED SUCCESS — a 1x1 class map [[0]] and an invented 5 classes when no training samples were given.
+                    // No classifier is built here (supervised or unsupervised), so nothing is classified.
+                    let _ = (graph_id, classifier, training_samples);
+                    Ok(HyperspectralModalityOutput { success: false, error: Some("ClassifyLandCover: no land-cover classifier is built in this pipeline yet — no class map is returned (the old arm returned a fabricated 1x1 map)".to_string()), ..Default::default() })
                 }
 
                 HyperspectralModalityAction::QueryGraph { graph_id, query } => {
@@ -2429,7 +2416,8 @@ impl PipelineExecutor {
             #[allow(unreachable_code, unused_variables)]
             { return Ok(HyperspectralModalityOutput { success: false, error: Some("hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
                     let export_path = format!("/tmp/hsi_export_{}_{:?}.dat", graph_id, format);
-                    Ok(HyperspectralModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+                    // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
+                    Ok(HyperspectralModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
                 }
 
                 HyperspectralModalityAction::StreamToUI { graph_id, .. } => {

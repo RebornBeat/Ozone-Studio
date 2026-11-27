@@ -1291,7 +1291,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
                 .logs
                 .get(&task_id)
                 .map(|logs| {
-                    let limit = limit.unwrap_or(100) as usize;
+                    let limit = limit.map(|l| l as usize).unwrap_or(usize::MAX);   // 2026-11-27: no default cap (was the last 100 logs)
                     logs.iter().rev().take(limit).cloned().collect()
                 })
                 .unwrap_or_default();

@@ -159,3 +159,22 @@ Applied:
 ('sound', [('CrossLinkToBiology', 'SELF-LOOP'), ('CrossLinkToGeo', 'SELF-LOOP'), ('ExtractAllSignatures', 'NOTE-ONLY'), ('ReRunSpeciesID', 'NOTE-ONLY'), ('_', 'CATCH-ALL')])
 ('thermal', [('ComputeHeatBalance', 'NOTE-ONLY'), ('RecomputeAnomalies', 'NOTE-ONLY')])
 ```
+
+## Fake-success sweep, round 2 (2026-11-27; EDITED)
+**Export arms.** These 13 reported `success: true` with a `/tmp/...` export path and NEVER wrote the file. They are now honest refusals. **OPEN:** real writers per format, as 3D / sound / network / control have.
+- kinematics `ExportControl`;
+- depth, haptic, geospatial, thermal, biology, sonar, IMU, BCI, hyperspectral, proteomics `ExportProduct`;
+- CAD `ExportPart` and `ExportDrawing`.
+
+Radar and EM were already honest.
+
+**Other fake successes found and refused:**
+- **CAD `TessellateToMesh`:** a face count of 100 or 50 was invented, the vertex / triangle counts were derived from it, and the mesh path was never written. General tessellation is C5b.
+- **hyperspectral `ClassifyLandCover`:** a 1×1 `[[0]]` class map, with 5 classes invented when there were no training samples.
+- **kinematics `From3D` / `FromCAD`:** the `_ =>` catch-all returned empty joints and links as success.
+- **Query catch-alls in 7 crates** (dna, image, audio, video, math, chemistry, eeg): `_ => (vec![], vec![])` returned ZERO matches as a success for an unimplemented query type. Now an error. The default query `limit` of 100 is removed (no default cap).
+
+**Default caps removed:**
+- audio / sound `Describe` measured 5 windows by default and at most 200, even when every window was asked for. Now every window by default.
+- task_manager `GetLogs` and host `get_logs` returned the last 100 logs with no total.
+- **Recorded:** the host API paging defaults (`/chat` 500, 100, tasks 50, activity 100) are paging WITH totals or offsets, so they stay; CONSCIOUSNESS default limits (10 / 20 / 50) are left for the consciousness pass (last).

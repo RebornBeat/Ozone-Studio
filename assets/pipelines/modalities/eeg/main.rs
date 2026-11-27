@@ -1977,7 +1977,7 @@ async fn update_graph(graph_id: u64, updates: EEGGraphUpdate) -> Result<EEGGraph
 
 async fn query_graph(graph_id: u64, query: EEGQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
-    let limit = query.limit.unwrap_or(100);
+    let limit = query.limit.unwrap_or(usize::MAX);   // 2026-11-27: no default cap (was 100); a caller states a limit when it wants one
     let min_confidence = query.min_confidence.unwrap_or(0.0);
 
     let (nodes, edges) = match query.query_type.clone() {
@@ -2019,7 +2019,8 @@ async fn query_graph(graph_id: u64, query: EEGQuery) -> Result<QueryResult, Stri
             (matching_nodes, vec![])
         }
 
-        _ => (vec![], vec![]),
+        // 2026-11-27: an unimplemented query type returned ZERO matches as a success (indistinguishable from "nothing matched"); now an error
+        other => return Err(format!("query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched", other)),
     };
 
     Ok(QueryResult {

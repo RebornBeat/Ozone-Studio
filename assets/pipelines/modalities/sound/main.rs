@@ -1960,7 +1960,8 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
             let m = match acoustics::decode(bytes) { Ok(m) => m, Err(e) => return Ok(SoundReconstructionOutput { success: false, error: Some(e), ..Default::default() }) };
             let w = ((window_s.unwrap_or(6.0).clamp(0.2, 60.0) * m.sr as f32) as usize).max(1);
             let total = (m.x.len() / w).max(1);
-            let want = max_windows.unwrap_or(5).clamp(1, 200).min(total);
+            // 2026-11-27: default = EVERY window (was 5, and never more than 200 even when asked: "every window" callers were silently capped); a caller states fewer when it wants a sample
+            let want = max_windows.unwrap_or(total).max(1).min(total);
             let rows: Vec<serde_json::Value> = (0..want).map(|i| {
                 let start = if want == 1 { 0 } else { (i * (total - 1) / (want - 1)) * w };
                 let end = (start + w).min(m.x.len());

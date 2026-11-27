@@ -2577,7 +2577,8 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
                 _ => "tsv",
             };
             let export_path = format!("/tmp/proteomics_export_{}.{}", graph_id, ext);
-            Ok(ProteomicsModalityOutput { success: true, export_path: Some(export_path), ..Default::default() })
+            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
+            Ok(ProteomicsModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
         }
 
         ProteomicsModalityAction::StreamToUI { graph_id, .. } => {
