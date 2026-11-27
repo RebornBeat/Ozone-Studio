@@ -50,6 +50,7 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 // Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
 mod geometry;
+mod osm;   // 2026-11-27: native OSM XML reader
 mod shp;   // 2026-11-27: native ESRI Shapefile reader (.shp / .dbf / .prj)
 use geometry::SpatialParams;
 
@@ -2002,7 +2003,7 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — GeoJSON (file or inline text) is READ NATIVELY into a real GeoAnalysisResult with the same
             // geodesy GeoStudy uses: Point / MultiPoint → locations; LineString / MultiLineString → routes (geodesic length, Vincenty with the counted haversine fallback);
             // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
-            // properties are carried. GPX, KML, KMZ and Shapefile (geographic CRS) are read natively (2026-11-27); OSM / PBF keep the honest refusal below until their readers exist.
+            // properties are carried. GPX, KML, KMZ, Shapefile (geographic CRS) and OSM XML are read natively (2026-11-27); OSM PBF keeps the honest refusal below until their readers exist.
             let _ = (extract_features, build_topology, compute_terrain, extract_routes);
             // GPX and KML (XML) are converted to the same GeoJSON structure first (xml_geo_to_geojson) — only coordinates the file states; then one mapping for all.
             let gj: Option<serde_json::Value> = match &data {
@@ -2021,6 +2022,8 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
                     if cs != "geographic" { return Err(format!("{file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly", fc["prj"].as_str().map(|w| w.chars().take(80).collect::<String>()).unwrap_or_else(|| "no .prj".into()))); }
                     Some(fc)
                 }
+                // 2026-11-27: OSM XML read natively (osm.rs); PBF is stated as not read
+                GeoDataSource::OSM { file_path, .. } if file_path.to_lowercase().ends_with(".osm") => Some(osm::read_osm_xml(file_path)?),
                 GeoDataSource::KML { file_path } if file_path.to_lowercase().ends_with(".kmz") => Some(xml_geo_text_to_geojson(&kmz_kml_text(file_path)?, "kml", file_path)?),
                 _ => None };
             if let Some(d) = gj {
@@ -2046,6 +2049,9 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
                                 let area = (geodesy::ring_area_m2(&pl[0]) - pl[1..].iter().map(|h| geodesy::ring_area_m2(h)).sum::<f64>()).abs();
                                 let c = geodesy::centroid(&[pl.clone()]).map(|c| gp(&c)).unwrap_or_default();
                                 res.regions.push(GeoRegion { region_id: executor.generate_id(), name: name.clone(), polygon: GeoPolygon { exterior: pl[0].iter().map(|p| gp(p)).collect(), holes: pl[1..].iter().map(|h| h.iter().map(|p| gp(p)).collect()).collect(), area_m2: area, perimeter_m: geodesy::path_length_m(&pl[0], &mut fallbacks), centroid: c }, area_km2: area / 1e6, properties: props.clone(), ..Default::default() }); } }
+                        // 2026-11-27: a feature WITHOUT geometry (OSM way with nodes outside the extract, a membership-only relation, a null shape) is
+                        // reported with its id, name and the reader's reason — it was folded into "type '' is not mapped"
+                        "" => invalid.push(format!("{} ({}): no geometry — {}", f["id"].as_str().unwrap_or("(no id)"), name.clone().unwrap_or_else(|| "(unnamed)".into()), f["geometry_absent"].as_str().unwrap_or("the source gave none"))),
                         other => invalid.push(format!("geometry type '{other}' is not mapped (kept out, counted)")),
                     }
                 }

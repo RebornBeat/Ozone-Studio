@@ -307,3 +307,9 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - **BVH read natively (bvh.rs):** every joint is a Link, with its offset and end sites. Joints carry the channels (3 rotations = Spherical). The FULL motion series and per-channel stats are on the link; units are the file's, never assumed. Bad frame lines are reported, never padded.
   - **Fake success fixed:** From3D / FromCAD fell into `_ =>`, which returned an EMPTY SUCCESS. They are now explicit refusals.
   - **OPEN:** AnalyzeGait from BVH (it refuses honestly today; bvh.rs now supplies the data).
+- **2026-11-27, OSM XML read natively (osm.rs):**
+  - tagged nodes → points; ways → lines, or polygons by the stated area rule;
+  - multipolygon / boundary relations assembled into rings by role (unclosed rings reported);
+  - ways with nodes outside the extract keep their tags with the reason (no partial geometry);
+  - features without geometry are reported by id with the reason (they were folded into "type '' not mapped").
+  - **OPEN:** OSM PBF (protobuf); a geometry-less feature as a graph node (today it is a reported row).
