@@ -89,3 +89,7 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
   - `Scene.confidence` becomes `cut_score: Option<f32>`: the MEASURED ffmpeg scene score of the opening cut; None for scene 1, where the old 1.0 was not a score. It is carried into the node properties.
   - The keyframe score moves to the node property `keyframe_score`.
   - **Removed:** every other confidence (Shot, DetectedObject, ObjectTrack.avg_confidence, ObjectAppearance, TimestampedBox, AudioSegment, VideoGraphNode, SemanticAnnotation), the silence segment's 1.0, and both `min_confidence` query filters. Weights are 1.0 (present).
+- **image (DONE 2026-11-27):**
+  - Every confidence field is removed: DetectedObject, ImageRegion, TextRegion, WordBox, DetectedFace, FaceLandmark, ImageGraphNode, SemanticAnnotation. There is no detector in the crate; these were only set in tests or as 1.0.
+  - The `(conf: …)` content strings and both `min_confidence` filters are removed. Weights are 1.0.
+  - **Found:** the test `assert_eq!(a.confidence, 0.5)` referenced the analysis field removed on 2026-11-26, so it would not have compiled. Removed.

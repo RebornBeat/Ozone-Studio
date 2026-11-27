@@ -239,8 +239,6 @@ pub struct DetectedObject {
     pub object_id: String,
     /// Object label/class
     pub label: String,
-    /// Detection confidence (0.0 - 1.0)
-    pub confidence: f32,
     /// Bounding box location
     pub bounding_box: BoundingBox,
     /// Segmentation mask (if available)
@@ -320,8 +318,6 @@ pub struct ImageRegion {
     pub bounding_box: BoundingBox,
     /// Region description
     pub description: Option<String>,
-    /// Confidence score
-    pub confidence: f32,
     /// Polygon points (for non-rectangular regions)
     pub polygon: Option<Vec<(f32, f32)>>,
     /// Semantic label
@@ -350,8 +346,6 @@ pub enum RegionType {
 pub struct TextRegion {
     /// Detected text content
     pub text: String,
-    /// Detection confidence
-    pub confidence: f32,
     /// Bounding box
     pub bounding_box: BoundingBox,
     /// Detected language
@@ -377,7 +371,6 @@ pub enum TextDirection {
 pub struct WordBox {
     pub word: String,
     pub bounding_box: BoundingBox,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -398,8 +391,6 @@ pub struct DetectedFace {
     pub landmarks: Vec<FaceLandmark>,
     /// Face attributes
     pub attributes: FaceAttributes,
-    /// Detection confidence
-    pub confidence: f32,
     /// Face embedding (for recognition)
     pub embedding: Option<Vec<f32>>,
 }
@@ -412,8 +403,6 @@ pub struct FaceLandmark {
     pub x: f32,
     /// Y coordinate
     pub y: f32,
-    /// Confidence
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -717,8 +706,6 @@ pub struct ImageGraphNode {
     pub content: String,
     /// Bounding box (if applicable)
     pub bounding_box: Option<BoundingBox>,
-    /// Confidence score
-    pub confidence: f32,
     /// Node properties
     pub properties: HashMap<String, Value>,
     /// Semantic annotations (added by ZSEI hooks)
@@ -749,7 +736,6 @@ pub enum ImageNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -826,8 +812,6 @@ pub struct ImageQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -908,8 +892,6 @@ pub enum ZSEIHookType {
 pub struct HookOptions {
     /// Maximum nodes to process
     pub max_nodes: Option<usize>,
-    /// Minimum confidence for results
-    pub min_confidence: Option<f32>,
     /// Whether to use async processing
     pub async_processing: bool,
     /// Custom parameters
@@ -1384,10 +1366,15 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
     let mut art: Option<art_study::ArtStudyResult> = None;
     let mut decoded_color: Option<String> = None;
     if matches!(format, "PNG" | "JPEG" | "GIF" | "BMP") {
-        if (hdr_w as u64) * (hdr_h as u64) > MAX_DECODE_PIXELS {
+        // 2026-11-27: the fixed 64 MP limit is replaced by a DATA-DERIVED guard: the full decode needs about w*h*4 bytes (RGBA8, plus the
+        // per-pixel statistics pass); it is refused only when that exceeds the memory AVAILABLE now (/proc/meminfo), naming tiled decoding as
+        // the fix. Where MemAvailable cannot be read, the decode is attempted (no invented number).
+        let need = (hdr_w as u64) * (hdr_h as u64) * 4;
+        let avail = mem_available_bytes();
+        if avail.map_or(false, |a| need > a) {
             absent_reasons.push(Value::String(format!(
-                "pixel statistics: absent — {}x{} exceeds the {}-pixel decode limit",
-                hdr_w, hdr_h, MAX_DECODE_PIXELS
+                "pixel statistics: absent — {}x{} needs about {} bytes to decode and only {} are available: this image needs TILED decoding (decode limit is memory, not a fixed size)",
+                hdr_w, hdr_h, need, avail.unwrap_or(0)
             )));
         } else {
             let decoded = std::panic::catch_unwind(|| image::load_from_memory(bytes));
@@ -1492,8 +1479,12 @@ fn analyze_image_bytes(bytes: &[u8], analyze_colors: bool) -> Result<ImageAnalys
     })
 }
 
-/// Decode limit (pixels). Larger images keep header facts only.
-const MAX_DECODE_PIXELS: u64 = 64_000_000;
+/// 2026-11-27: MemAvailable from /proc/meminfo (bytes), the data-derived decode guard; None where it cannot be read.
+fn mem_available_bytes() -> Option<u64> {
+    let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let l = t.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    l.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb * 1024)
+}
 
 fn r4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
@@ -1952,7 +1943,6 @@ async fn create_graph(
             height: analysis.height as f32,
             rotation: 0.0,
         }),
-        confidence: 1.0,   // legacy ImageGraphNode field (H-conf-fleet removes it); the root node states facts, not a score
         properties: {
             let mut props = HashMap::new();
             props.insert("width".to_string(), Value::from(analysis.width));
@@ -1985,9 +1975,8 @@ async fn create_graph(
             node_id: obj_node_id,
             node_type: ImageNodeType::Object,
             label: obj.label.clone(),
-            content: format!("Object: {} (conf: {:.2})", obj.label, obj.confidence),
+            content: format!("Object: {}", obj.label),
             bounding_box: Some(obj.bounding_box.clone()),
-            confidence: obj.confidence,
             properties: obj.attributes.clone(),
             annotations: vec![],
         });
@@ -1998,7 +1987,7 @@ async fn create_graph(
             from_node: image_node_id,
             to_node: obj_node_id,
             edge_type: ImageEdgeType::Contains,
-            weight: obj.confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -2046,7 +2035,6 @@ async fn create_graph(
                 .clone()
                 .unwrap_or_else(|| "Region".to_string()),
             bounding_box: Some(region.bounding_box.clone()),
-            confidence: region.confidence,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -2056,7 +2044,7 @@ async fn create_graph(
             from_node: image_node_id,
             to_node: region_node_id,
             edge_type: ImageEdgeType::Contains,
-            weight: region.confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -2085,7 +2073,6 @@ async fn create_graph(
                 label: format!("ValueZone:{}", z.value_class),
                 content: format!("{} value zone (relative to this picture) covering {:.0}% of it (mean luminance {:.2})", z.value_class, z.area_share * 100.0, z.mean_luminance),
                 bounding_box: Some(BoundingBox { x: z.bbox[0] * iw, y: z.bbox[1] * ih, width: (z.bbox[2] - z.bbox[0]) * iw, height: (z.bbox[3] - z.bbox[1]) * ih, rotation: 0.0 }),
-                confidence: 1.0,
                 properties: props,
                 annotations: vec![],
             });
@@ -2114,7 +2101,7 @@ async fn create_graph(
         let largest = |class: &str| -> Option<u64> { art.zones.iter().enumerate().filter(|(_, z)| z.value_class == class).max_by(|x, y| x.1.tiles.cmp(&y.1.tiles)).and_then(|(i, _)| zone_node.get(i).copied()) };
         let mut comp = |label: &str, content: String, props: HashMap<String, Value>, rel: Vec<u64>, nodes: &mut Vec<ImageGraphNode>, edges: &mut Vec<ImageGraphEdge>| {
             let nid = node_id_counter;
-            nodes.push(ImageGraphNode { node_id: nid, node_type: ImageNodeType::Composition, label: label.to_string(), content, bounding_box: None, confidence: 1.0, properties: props, annotations: vec![] });
+            nodes.push(ImageGraphNode { node_id: nid, node_type: ImageNodeType::Composition, label: label.to_string(), content, bounding_box: None, properties: props, annotations: vec![] });
             edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: image_node_id, to_node: nid, edge_type: ImageEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
             for t in rel {
                 edges.push(ImageGraphEdge { edge_id: edges.len() as u64 + 1, from_node: nid, to_node: t, edge_type: ImageEdgeType::RelatesTo, weight: 1.0, properties: HashMap::new() });
@@ -2145,7 +2132,6 @@ async fn create_graph(
             label: "Text".to_string(),
             content: text.text.clone(),
             bounding_box: Some(text.bounding_box.clone()),
-            confidence: text.confidence,
             properties: {
                 let mut props = HashMap::new();
                 if let Some(lang) = &text.language {
@@ -2161,7 +2147,7 @@ async fn create_graph(
             from_node: image_node_id,
             to_node: text_node_id,
             edge_type: ImageEdgeType::Contains,
-            weight: text.confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -2175,9 +2161,8 @@ async fn create_graph(
             node_id: face_node_id,
             node_type: ImageNodeType::Face,
             label: "Face".to_string(),
-            content: format!("Face detected (conf: {:.2})", face.confidence),
+            content: "Face detected".to_string(),
             bounding_box: Some(face.bounding_box.clone()),
-            confidence: face.confidence,
             properties: serde_json::to_value(&face.attributes)
                 .ok()
                 .and_then(|v| v.as_object().cloned())
@@ -2191,7 +2176,7 @@ async fn create_graph(
             from_node: image_node_id,
             to_node: face_node_id,
             edge_type: ImageEdgeType::Contains,
-            weight: face.confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -2211,7 +2196,6 @@ async fn create_graph(
                 color.percentage * 100.0
             ),
             bounding_box: None,
-            confidence: 1.0,
             properties: {
                 let mut props = HashMap::new();
                 props.insert("hex".to_string(), Value::from(color.hex.clone()));
@@ -2375,7 +2359,6 @@ async fn update_graph(graph_id: u64, updates: ImageGraphUpdate) -> Result<ImageG
 async fn query_graph(graph_id: u64, query: ImageQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
 
-    let min_confidence = query.min_confidence.unwrap_or(0.0);
     let limit = query.limit.unwrap_or(100);
 
     let (nodes, edges) = match query.query_type.clone() {
@@ -2386,7 +2369,6 @@ async fn query_graph(graph_id: u64, query: ImageQuery) -> Result<QueryResult, St
                 .filter(|n| {
                     n.node_type == ImageNodeType::Object
                         && labels.iter().any(|l| n.label.to_lowercase().contains(&l.to_lowercase()))
-                        && n.confidence >= min_confidence
                 })
                 .take(limit)
                 .cloned()
@@ -2411,8 +2393,8 @@ async fn query_graph(graph_id: u64, query: ImageQuery) -> Result<QueryResult, St
                     if n.node_type != ImageNodeType::Region {
                         return false;
                     }
-                    // In production, would check actual region type
-                    n.confidence >= min_confidence
+                    // 2026-11-27: the min_confidence filter is removed (no confidence); every Region node matches
+                    true
                 })
                 .take(limit)
                 .cloned()
@@ -2429,7 +2411,6 @@ async fn query_graph(graph_id: u64, query: ImageQuery) -> Result<QueryResult, St
                 .filter(|n| {
                     n.node_type == ImageNodeType::Text
                         && n.content.to_lowercase().contains(&pattern_lower)
-                        && n.confidence >= min_confidence
                 })
                 .take(limit)
                 .cloned()
@@ -2442,7 +2423,7 @@ async fn query_graph(graph_id: u64, query: ImageQuery) -> Result<QueryResult, St
             let matching_nodes: Vec<_> = graph
                 .nodes
                 .iter()
-                .filter(|n| n.node_type == node_type && n.confidence >= min_confidence)
+                .filter(|n| n.node_type == node_type)
                 .take(limit)
                 .cloned()
                 .collect();
@@ -2878,7 +2859,6 @@ mod tests {
             objects: vec![DetectedObject {
                 object_id: "obj_1".to_string(),
                 label: "cat".to_string(),
-                confidence: 0.95,
                 bounding_box: BoundingBox {
                     x: 100.0,
                     y: 100.0,
@@ -3122,7 +3102,7 @@ mod tests {
         let a = analyze_image_bytes(&b, true).unwrap();
         assert_eq!((a.width, a.height), (100_000, 100_000));
         assert!(a.metadata.get("absent_reasons").unwrap().to_string().contains("decode limit"));
-        assert_eq!(a.confidence, 0.5);
+        // 2026-11-27: `assert_eq!(a.confidence, 0.5)` removed — the analysis confidence field was removed 2026-11-26 (this test would not compile)
     }
 
     #[test]
