@@ -451,3 +451,35 @@ All nine are open for: G-EDIT check (do mutations write back?).
   - NOT_BUILT_REGISTER;
   - FULL_STATE (§13.x);
   - the K / X / Y ledgers.
+
+---
+
+## 10. G-EDIT fix: EDITED 2026-11-27 (after this capture; uncompiled)
+
+**17 crates** (BCI, biology, CAD, control, depth, electromagnetic, geospatial, haptic, hyperspectral, IMU, kinematics, network, proteomics, radar, sonar, sound, thermal):
+- `persist_<m>_graph` writes the FULL graph under the container id it returns.
+- `load_graph` reads that registered file first (an error names the file on a schema mismatch); legacy `local/` only when no registered file exists.
+- `save_graph` rewrites the registered file once it exists (durable tmp + rename); before registration, `local/` as before.
+- So create → modify / query / export by the returned id works, and the host indexes the modified graph.
+
+**3D:**
+- The registered file now holds the full graph (+ `zsei_container_id`); later saves rewrite it, keeping that key.
+- Load reads it, falling back to `local/` for a pre-2026-11-27 partial registered file.
+
+**audio, chemistry, dna, eeg, video:** `update_graph` now WRITES the updated graph back (it was lost in memory).
+
+**text:**
+- UpdateGraph writes back (it was an in-process cache only).
+- Insert / Reorder were EMPTY arms reporting success: now refused.
+- A schema-mismatched file is logged, not "not found".
+
+**Semantic hooks:**
+- 7 crates (audio, chemistry, dna, eeg, video, image, math): `trigger_semantic_hook` did NOTHING and returned success. Now success false, with the reason.
+- **Host `graphs.rs` PASS 2:** marked every graph `SemanticEnriched` regardless of the hook result. Now it advances only on a reported success; otherwise it warns with the reason.
+
+**Still OPEN:**
+- **Host notification of a modification:** `save_graph` is synchronous and writes the file; the container's keywords / topics are not refreshed after an edit. Needs an `UpdateContainer` ripple from the async callers, or a beacon on `graphs/`.
+- **Graphs registered before 2026-11-27:** their registered file is partial and their full copy sits under an old local id (no mapping), so they must be RE-EXTRACTED (RUNS step "re-extract").
+- **Real semantic-hook processing** for those 7 modalities (today: an honest refusal).
+- **code / math / image:** confirm their write-back paths at the build pass.
+- **Test rows:** create → update by id → query → export → host `/graph/query` sees the update, per crate.

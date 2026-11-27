@@ -1422,10 +1422,10 @@ impl PipelineExecutor {
         let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".into());
         let abs = std::path::Path::new(&dir).join(format!("graphs/3d_graph_{}.json", g.graph_id));
         if let Some(p) = abs.parent() { let _ = std::fs::create_dir_all(p); }
-        std::fs::write(&abs, serde_json::to_string_pretty(&serde_json::json!({
-            "graph_id": g.graph_id, "zsei_container_id": cid, "project_id": project_id,
-            "nodes": g.nodes, "edges": g.edges, "root_node_id": g.root_node_id,
-        })).map_err(|e| e.to_string())?).map_err(|e| format!("content write failed: {e}"))?;
+        // 2026-11-27 (G-EDIT fix): the FULL graph (so it loads back whole) plus the container id; later saves rewrite this same file
+        let mut full = serde_json::to_value(g).map_err(|e| e.to_string())?;
+        full["zsei_container_id"] = serde_json::json!(cid); full["registered_project_id"] = serde_json::json!(project_id);
+        std::fs::write(&abs, serde_json::to_string_pretty(&full).map_err(|e| e.to_string())?).map_err(|e| format!("content write failed: {e}"))?;
         Ok(cid)
     }
 
@@ -1502,15 +1502,35 @@ impl PipelineExecutor {
         r["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response (not substituting an empty object)".to_string())
     }
 
+    // 2026-11-27 (G-EDIT fix): once registered (graphs/3d_graph_<id>.json exists) every save rewrites THAT file — the one the host indexes —
+    // keeping its zsei_container_id; before registration, local/ as before. Durable replace.
     fn save_graph(&self, g: &ThreeDGraph) -> Result<(), String> {
-        let path = format!("{}/local/3d_graph_{}.json", self.zsei_path, g.graph_id);
-        if let Some(p) = std::path::Path::new(&path).parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
-        std::fs::write(&path, serde_json::to_string_pretty(g).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let registered = std::path::Path::new(&data_dir).join(format!("graphs/3d_graph_{}.json", g.graph_id));
+        let mut v = serde_json::to_value(g).map_err(|e| e.to_string())?;
+        let path = if registered.exists() {
+            if let Ok(old) = std::fs::read_to_string(&registered).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
+                for k in ["zsei_container_id", "registered_project_id"] { if let Some(x) = old.get(k) { v[k] = x.clone(); } }
+            }
+            registered
+        } else { std::path::PathBuf::from(format!("{}/local/3d_graph_{}.json", self.zsei_path, g.graph_id)) };
+        if let Some(p) = path.parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    // 2026-11-27 (G-EDIT fix): the registered graph first (extra keys like zsei_container_id are ignored by the struct), legacy local/ otherwise.
     fn load_graph(&self, id: u64) -> Result<ThreeDGraph, String> {
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let registered = std::path::Path::new(&data_dir).join(format!("graphs/3d_graph_{}.json", id));
+        if registered.exists() {
+            let t = std::fs::read_to_string(&registered).map_err(|e| format!("{}: {e}", registered.display()))?;
+            if let Ok(g) = serde_json::from_str::<ThreeDGraph>(&t) { return Ok(g); }
+            // a registered file written before 2026-11-27 holds only part of the graph: the local copy is the full one (reported if it is missing too)
+        }
         let path = format!("{}/local/3d_graph_{}.json", self.zsei_path, id);
-        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("no full graph {id} (registered {} partial or absent; {path}): {e}", registered.display()))?).map_err(|e| e.to_string())
     }
 
     fn generate_id(&self) -> u64 {

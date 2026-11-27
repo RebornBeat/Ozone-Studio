@@ -1136,15 +1136,30 @@ impl PipelineExecutor {
         r["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response (not substituting an empty object)".to_string())
     }
 
+    // 2026-11-27 (G-EDIT fix, FULL_STATE_CAPTURE §1): ONE copy. Once the graph is REGISTERED (graphs/biology_<id>.json exists — persist writes it
+    // under the container id the output returns) every save goes THERE, the file the host indexes and spans out over; before registration
+    // (CreateGraph's intermediate saves under the local id) it goes to local/ as before. Durable replace (tmp + rename).
     fn save_graph(&self, g: &BiologyGraph) -> Result<(), String> {
-        let path = format!("{}/local/biology_graph_{}.json", self.zsei_path, g.graph_id);
-        if let Some(p) = std::path::Path::new(&path).parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
-        std::fs::write(&path, serde_json::to_string_pretty(g).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let registered = std::path::Path::new(&data_dir).join(format!("graphs/biology_{}.json", g.graph_id));
+        let path = if registered.exists() { registered } else { std::path::PathBuf::from(format!("{}/local/biology_graph_{}.json", self.zsei_path, g.graph_id)) };
+        if let Some(p) = path.parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(g).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    // 2026-11-27 (G-EDIT fix): the REGISTERED graph (graphs/biology_<id>.json — the id CreateGraph returns) is read first; the legacy local/ copy
+    // only when no registered file exists. A registered file that does not parse is an ERROR naming the file (never a silent fallback to a stale copy).
     fn load_graph(&self, id: u64) -> Result<BiologyGraph, String> {
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let registered = std::path::Path::new(&data_dir).join(format!("graphs/biology_{}.json", id));
+        if registered.exists() {
+            let t = std::fs::read_to_string(&registered).map_err(|e| format!("{}: {e}", registered.display()))?;
+            return serde_json::from_str(&t).map_err(|e| format!("{}: the registered graph does not match the graph schema: {e}", registered.display()));
+        }
         let path = format!("{}/local/biology_graph_{}.json", self.zsei_path, id);
-        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("no graph {} (neither {} nor {path}): {e}", id, registered.display()))?).map_err(|e| e.to_string())
     }
 
     fn generate_id(&self) -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 }
@@ -1480,9 +1495,8 @@ async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     let rel = format!("graphs/biology_{}.json", new_id);
     let abs = std::path::Path::new(&dir).join(&rel);
     if let Some(parent) = abs.parent() { let _ = std::fs::create_dir_all(parent); }
-    std::fs::write(&abs, serde_json::to_string_pretty(&serde_json::json!({
-        "graph_id": new_id, "nodes": graph.nodes, "edges": graph.edges
-    })).map_err(|e| e.to_string())?).map_err(|e| format!("graph content write failed: {e}"))?;
+    graph.graph_id = new_id;   // 2026-11-27 (G-EDIT fix): the FULL graph is written under the container id it is returned with, so load_graph / save_graph use this one file
+    std::fs::write(&abs, serde_json::to_string_pretty(&*graph).map_err(|e| e.to_string())?).map_err(|e| format!("graph content write failed: {e}"))?;
     let _ = zsei_query(serde_json::json!({
         "UpdateContainer": { "container_id": new_id, "updates": { "storage": {
             "db_shard_id": null, "vector_index_ref": null, "object_store_path": rel,

@@ -7468,8 +7468,8 @@ RESPOND ONLY WITH JSON."#,
 
             match delta.operation {
                 DeltaOperation::Insert => {
-                    // Add new nodes/edges based on delta content
-                    // Implementation depends on what's being inserted
+                    // 2026-11-27: was an EMPTY arm that still reported success. Inserting parsed content is not built: refused, nothing changed.
+                    return TextModalityOutput { success: false, error: Some("UpdateGraph Insert is not built (content would need parsing into nodes) — the graph was NOT changed".into()), ..Default::default() };
                 }
                 DeltaOperation::Delete => {
                     // Remove nodes in affected_nodes
@@ -7492,8 +7492,20 @@ RESPOND ONLY WITH JSON."#,
                     }
                 }
                 DeltaOperation::Reorder => {
-                    // Reorder nodes (update edge weights or positions)
+                    // 2026-11-27: was an EMPTY arm that still reported success. Refused, nothing changed.
+                    return TextModalityOutput { success: false, error: Some("UpdateGraph Reorder is not built — the graph was NOT changed".into()), ..Default::default() };
                 }
+            }
+            // 2026-11-27 (G-EDIT): the change lived only in this process's cache (lost when the call ended). It is written back (durable replace)
+            // to graphs/text_<id>.json — the file load_graph_from_disk and the host read.
+            {
+                let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                let path = std::path::PathBuf::from(format!("{}/graphs/text_{}.json", data_dir, graph_id));
+                let tmp = path.with_extension("json.tmp");
+                let saved = serde_json::to_string_pretty(&*graph).map_err(|e| e.to_string())
+                    .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
+                    .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+                if let Err(e) = saved { return TextModalityOutput { success: false, error: Some(format!("graph update NOT saved ({}): {e}", path.display())), ..Default::default() }; }
             }
 
             TextModalityOutput {
@@ -7520,7 +7532,8 @@ RESPOND ONLY WITH JSON."#,
             .unwrap_or_else(|_| "zsei_data".to_string());
         let path = format!("{}/graphs/text_{}.json", data_dir, graph_id);
         let raw = tokio::fs::read_to_string(&path).await.ok()?;
-        let graph: TextGraph = serde_json::from_str(&raw).ok()?;
+        // 2026-11-27: a file that exists but does not parse was reported as "not found"; the reason is now logged (the caller still sees not found)
+        let graph: TextGraph = match serde_json::from_str(&raw) { Ok(g) => g, Err(e) => { tracing::warn!(graph_id, path = %path, error = %e, "TextGraph file exists but does not match the schema"); return None; } };
         self.graph_cache.write().await.insert(graph_id, graph.clone());
         tracing::info!(graph_id, path = %path, "TextGraph loaded from disk into cache");
         Some(graph)

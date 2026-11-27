@@ -2032,6 +2032,15 @@ async fn update_graph(graph_id: u64, updates: ChemistryGraphUpdate) -> Result<Ch
     graph.metadata.edge_count = graph.edges.len();
     graph.updated_at = now;
 
+    // 2026-11-27 (G-EDIT, FULL_STATE_CAPTURE §1): the updates were applied IN MEMORY and returned as success but NEVER WRITTEN — every
+    // modification was lost. The updated graph is now written back (durable replace) to the registered file get_graph reads and the host indexes.
+    {
+        let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let abs = std::path::Path::new(&dir).join(format!("graphs/chemistry_{}.json", graph_id));
+        let tmp = abs.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &abs).map_err(|e| format!("graph update NOT saved ({}): {e}", abs.display()))?;
+    }
     Ok(graph)
 }
 
@@ -2188,12 +2197,12 @@ async fn trigger_semantic_hook(
 
     Ok(HookResult {
         hook_type,
-        success: true,
+        success: false,
         nodes_processed: graph.nodes.len(),
         edges_added: graph.edges.len(),
         annotations_added: 0,
         processing_time_ms: start_time.elapsed().as_millis() as u64,
-        errors: vec![],
+        errors: vec!["no semantic-hook processing is built for this modality: nothing was done (2026-11-27: this reported success with zero work)".to_string()],
     })
 }
 

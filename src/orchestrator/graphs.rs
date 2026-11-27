@@ -296,9 +296,15 @@ impl PromptOrchestrator {
                     "hook_type": "OnInferRelationships"
                 }
             });
-            let _ = self.executor.execute(text_pipeline_id, hook_input).await;
-            if let Some(gs) = state.graph_states.get_mut(&text_graph_id) {
-                gs.state = ModalityGraphState::SemanticEnriched;
+            // 2026-11-27: the hook's result was IGNORED and the graph marked SemanticEnriched regardless (most hooks did nothing). Now only a
+            // hook that reports success (top-level or result.success) advances the state; otherwise the reason is logged and the state stays.
+            let hook_out = self.executor.execute(text_pipeline_id, hook_input).await;
+            let ok = hook_out.as_ref().map(|v| v.get("success").and_then(|x| x.as_bool()).unwrap_or(false)
+                && v.get("result").and_then(|r| r.get("success")).and_then(|x| x.as_bool()).unwrap_or(true)).unwrap_or(false);
+            if ok {
+                if let Some(gs) = state.graph_states.get_mut(&text_graph_id) { gs.state = ModalityGraphState::SemanticEnriched; }
+            } else {
+                tracing::warn!(stage = "4b", graph_id = *&text_graph_id, "semantic hook did not enrich this graph (state not advanced): {:?}", hook_out.as_ref().map(|v| v.get("result").and_then(|r| r.get("errors")).cloned().or_else(|| v.get("error").cloned())).unwrap_or_else(|e| Some(serde_json::json!(e.to_string()))));
             }
         }
 
@@ -318,9 +324,15 @@ impl PromptOrchestrator {
                     "hook_type": "OnInferRelationships"
                 }
             });
-            let _ = self.executor.execute(pipeline_id, hook_input).await;
-            if let Some(gs) = state.graph_states.get_mut(graph_id) {
-                gs.state = ModalityGraphState::SemanticEnriched;
+            // 2026-11-27: the hook's result was IGNORED and the graph marked SemanticEnriched regardless (most hooks did nothing). Now only a
+            // hook that reports success (top-level or result.success) advances the state; otherwise the reason is logged and the state stays.
+            let hook_out = self.executor.execute(pipeline_id, hook_input).await;
+            let ok = hook_out.as_ref().map(|v| v.get("success").and_then(|x| x.as_bool()).unwrap_or(false)
+                && v.get("result").and_then(|r| r.get("success")).and_then(|x| x.as_bool()).unwrap_or(true)).unwrap_or(false);
+            if ok {
+                if let Some(gs) = state.graph_states.get_mut(graph_id) { gs.state = ModalityGraphState::SemanticEnriched; }
+            } else {
+                tracing::warn!(stage = "4b", graph_id = *graph_id, "semantic hook did not enrich this graph (state not advanced): {:?}", hook_out.as_ref().map(|v| v.get("result").and_then(|r| r.get("errors")).cloned().or_else(|| v.get("error").cloned())).unwrap_or_else(|e| Some(serde_json::json!(e.to_string()))));
             }
         }
 

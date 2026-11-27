@@ -3842,12 +3842,12 @@ async fn trigger_semantic_hook(
 
     Ok(HookResult {
         hook_type,
-        success: true,
+        success: false,
         nodes_processed: graph.nodes.len(),
         edges_added: graph.edges.len(),
         annotations_added: 0,
         processing_time_ms: start_time.elapsed().as_millis() as u64,
-        errors: vec![],
+        errors: vec!["no semantic-hook processing is built for this modality: nothing was done (2026-11-27: this reported success with zero work)".to_string()],
     })
 }
 
