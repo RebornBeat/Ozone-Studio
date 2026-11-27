@@ -25,7 +25,7 @@ run_record, identity_hub, evidence_review, profile, corpus_index, eeg_trials, co
 | text | sections / paragraphs / sentences, entities, definitions, citations, discourse cues, readability | the text pipeline (Analyze) | compare per feature: definitions, citation regexes, discourse cues, readability (Flesch etc.), MATTR | text Analyze output → the graph |
 | audio | music study (chords, sections, onsets; numpy) | `shared/acoustics.rs` + audio Analyze (onsets, loudness, LRA, tempo / key) | the chord templates (triads) and the chroma-novelty sections. Audio itself lists chords and sections as absent, so the port CLOSES those gaps | audio Analyze → the timeline graph |
 | sigseries | converged (sigseries_legacy kept): native EEG SignalWindows; array reading still Python (native npz/npy/csv readers OPEN) |
-| grid | 2-D field → 32×32 tile terciles → zones | thermal `real.rs` ComputeGridRegions (wired) | the tercile-zone definition, or replace it with ComputeGridRegions' own regions (decide by comparing on real fields) | ComputeGridRegions |
+| grid | converged (grid_legacy kept): native thermal ComputeTileZones (tercile tile zones; single-tile zones now kept); array reading still Python |
 | pcb | KiCad (.kicad_pcb: components, pads, nets, tracks, vias, zones, decoupling) | **none** | everything: a native KiCad S-expression reader (new crate module, e.g. in `network` or a new `electronics` pipeline) | — |
 | phylo_graph | Newick (clades, tips, genus monophyly) | **none** | a native Newick reader (biology pipeline) | — |
 | net | edge lists (CSV / whitespace / JSON) | network pipeline: Analyze refuses (description only) | the edge-list reader + degrees + components into the network pipeline | — |

@@ -276,3 +276,6 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - The 5000-beat cap is removed.
   - `MAX_ANALYSIS_FRAMES` skipping samples on long audio is recorded as OPEN (capless).
 - **2026-11-27, same bug class as the audio hop (sampling that skips data):** in geospatial CreateGraph, routes tested ~3 points and trajectories ~5 points for the regions they pass through. Now every point is tested, holes are honoured, there is one edge per region, and nested regions each get linked.
+- **2026-11-27, sigseries + grid converged:** native EEG `SignalWindows` and thermal `ComputeTileZones`; legacy copies are explicit-only.
+  - **Fixed natively:** grid single-tile zones were dropped (only counted); ComputeGridRegions' 4M-cell refusal is removed; `"confidence": "certain"` becomes `basis`.
+  - **OPEN:** native .npz / .npy / .csv array readers (the extractors still read the arrays in numpy; reading only).
