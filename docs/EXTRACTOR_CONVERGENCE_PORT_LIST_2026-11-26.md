@@ -40,3 +40,15 @@ run_record, identity_hub, evidence_review, profile, corpus_index, eeg_trials, co
 
 ## Open gaps this exposes (each an EDIT)
 Native readers for KiCad, Newick, edge lists, GEO matrices and GRN edge lists; the audio chords and sections (closing the audio pipeline's own "absent" list).
+
+## Status 2026-11-26 / 27 (EDITED; operator rule: the Python version becomes `<name>_legacy.py`, explicit-only, until the native path is built, run and compared)
+| extractor | state |
+|---|---|
+| kin | converged (kin_legacy kept) |
+| chem | converged (chem_legacy kept). Native molparse now capless (cell-grid bonds, no 5000-atom skip) |
+| dna | converged (dna_legacy kept). Ported natively first: GC per 500 bp window, circular origin-wrap ORFs (forward; reverse = gap), soft-masking. Native multi-record CHIMERA bug fixed (one record per call) |
+| protein | converged (protein_legacy kept). Ported natively first: GRAVY 50-residue windows, tryptic digest + monoisotopic masses (unknown residues never 0) |
+| geo | NATIVE PORT DONE (exact point-in-polygon with holes, NearTo); the extractor itself NOT yet switched (geo.py still the Python parse). Gaps: region-region holes in exact_relation; GPX 50-point segments |
+| text | readability + normalize ported (Readability / NormalizeWhitespace actions); definitions / citations / discourse cues / MATTR comparison still to do; extractor not switched |
+| audio (chords + sections), sigseries, grid | not started |
+| pcb (KiCad), phylo (Newick), net (edge lists), expr (GEO matrices), grn | no native reader yet |

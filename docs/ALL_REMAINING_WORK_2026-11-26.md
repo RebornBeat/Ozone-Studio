@@ -234,3 +234,19 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - **Per-language Lexicon lookup** in the aligner (it was hard-coded to "en"; cache keys `lang|word` for non-English).
 
 **Recorded gap:** stress extraction in the aligner reads ARPAbet digits. A non-English Lexicon in IPA marks stress with ˈ / ˌ, which needs a translation (IPA stress → 1 / 2 / 0), done the way the English digits are carried. Do this before the first non-English alignment.
+
+## 14. Progress (2026-11-26 → 27; EDITED)
+- **Convergence:** dna, protein (native ports first; legacy kept); geo native port; chem capless. Status table in EXTRACTOR_CONVERGENCE_PORT_LIST.
+- **Same-class bugs fixed:**
+  - native DNA multi-record chimera;
+  - protein unknown residues as 0 Da;
+  - `prot_nodes.append` swallowed into a comment (by my own cap-removal edit; checked everywhere else: no other instance);
+  - geo holes ignored for point-in-polygon.
+- **Next in order:**
+  1. Switch geo.py to the native path (geo_legacy kept).
+  2. Text feature comparison (definitions / citations / discourse / MATTR) and port.
+  3. Audio chords + sections (closes audio's own "absent" list).
+  4. Sigseries per-window band peaks + channel correlations → EEG / IMU Measure.
+  5. Grid tercile zones vs ComputeGridRegions.
+  6. The new native readers (KiCad, Newick, edge lists, GEO matrices, GRN).
+  7. The rest of §1.
