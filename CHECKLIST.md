@@ -7912,3 +7912,34 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] 2026-11-26 context flow review: 21 kept (keyword path = training signal, operator); plan in `CONTEXT_FLOW_SPANOUT_FANOUT_AGGREGATION_REVIEW_2026-11-26.md` §5 (not applied); workspace_tab GetProjectContext pending the id check / ForProject routing.
 - [ ] 2026-11-26 consolidated remaining work: `docs/ALL_REMAINING_WORK_2026-11-26.md` (§0 ContextAggregation answer + data: 21 = 0.18 % of search rows; host-native assembly recommended, operator decision; §1 not-edited list; §2–§7 build / runs / data / decisions / UI / consciousness).
 - [x] 2026-11-26 training-data integrity (EDITED): lossy_lines reader (9 sites), unreadable lines counted, durable_write fsync (`1cf1c68`).
+
+## 2026-11-27 — CC: convergence + fake-success / silent-loss sweep (EDITED, uncompiled, untested; no build, no test)
+- **Converged (native measurement; legacy copies explicit-only `<name>_legacy`):**
+  - text (`structure.rs`), sigseries (EEG `SignalWindows`), grid (thermal `ComputeTileZones`);
+  - net (network `ReadEdgeList`), phylo (dna `ReadNewick`), grn (biology `ReadRegulatoryNetwork`), pcb (CAD `ReadKicadPcb`);
+  - audio chords + sections (native, Python kept as the parity reference).
+- **New native readers:** KMZ, ESRI Shapefile (a projected CRS is refused, never measured), BrainVision EEG, BVH.
+- **Fake successes REFUSED:**
+  - 13 export arms that reported unwritten /tmp files;
+  - CAD TessellateToMesh, hyperspectral ClassifyLandCover;
+  - geospatial Terrain / Overlay / Coverage-by-time, kinematics From3D / FromCAD;
+  - query catch-alls (7 crates).
+- **Loaders made real:**
+  - chemistry and EEG `get_graph` returned an empty graph for any id;
+  - audio / video / image invented source / project / time.
+- **Silent loss fixed:**
+  - serve handlers substituted a different action on a parse failure;
+  - audio hop skipped samples; geospatial region links sampled 3 / 5 points;
+  - uidocument truncated to a removed host limit;
+  - grid single-tile zones; net self-loops; GRN autoregulation + invented sign;
+  - KiCad 5 / arcs; Newick annotations / multi-tree;
+  - expr median fill (invented values); model prompt `.take(N)` slices;
+  - host `read_jsonl` (one bad byte emptied the file).
+- **Caps:**
+  - a fixed-size refusal is now a MemAvailable guard (graph_build, 5 MCPs, image decode);
+  - `maxBuffer` is now Infinity (20 tool modules);
+  - sharded graph recording;
+  - default limits removed (query 100, logs, Describe windows).
+- **Confidence:** removed in math / text / audio / video / image / methodology_create, relation JSON (18 sites), and uidocument's invented numbers. Measured values renamed (`tempo_autocorr_ratio`, `key_profile_r`, `template_r`, `boundary_novelty`, `cut_score`). Host `Relation.verification` added. The host + UI pass is recorded (CONFIDENCE_FIELD_INVENTORY).
+- **Model replies:** unreadable replies are captured whole (`shared/llm_review.rs` → `model_calls/llm_unparsed_review.jsonl`, `GET /capture/unparsed-replies`).
+- **Ledgers:** ALL_REMAINING_WORK §16, SUPERSEDED_CODE_REGISTER, CAPLESS_HANDLING_REVIEW, HEADLESS_PROCESS_AUDIT (round 2), CONFIDENCE_FIELD_INVENTORY, EXTRACTOR_CONVERGENCE_PORT_LIST.
