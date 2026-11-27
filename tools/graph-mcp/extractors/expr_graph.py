@@ -13,7 +13,9 @@ def extract(path):
     r = E.study(path, n_perm=20)
     ids, samples, X, meta, cat = E.parse_geo_matrix(path) if path.endswith("series_matrix.txt") else E.parse_plain_matrix(path)
     g = G(); N = len(samples)
-    L = np.log2(np.where(np.isnan(X), np.nanmedian(X), X) + 1) if r["scale"]["detected"].startswith("linear") else np.where(np.isnan(X), np.nanmedian(X), X)
+    # 2026-11-27: no median fill (invented values) — the sample correlation uses the probes measured in every sample (the study reports the excluded ones)
+    X = X[~np.isnan(X).any(axis=1)]
+    L = np.log2(X + 1) if r["scale"]["detected"].startswith("linear") else X
     R = np.corrcoef(L.T)   # 2026-11-26: sample–sample correlation over EVERY gene (the top-2000-variance selection was a fixed cut)
     outl = {o["sample"] for o in r["outlier_arrays"]}
     sid = {}
@@ -41,4 +43,4 @@ def extract(path):
         for t in de["top_genes"]:   # 2026-11-26: every reported gene (the [:20] cap removed)
             gn = g.node("Gene", t["id"], f"probe {t['id']}: log2 difference {t['log2_difference']}, Welch t {t['welch_t']}", log2_difference=t["log2_difference"], welch_t=t["welch_t"])
             if first in gnode: g.edge(gn, gnode[first], "RelatesTo", kind="differential")
-    return g.out([f"Expression {os.path.basename(path)}: {N} samples, {len(ids)} probes, {len(outl)} flagged outlier arrays, group variable {gvar}."], samples=N, probes=len(ids), outliers=sorted(outl))
+    return g.out([f"Expression {os.path.basename(path)}: {N} samples, {len(ids)} probes ({r.get('probes_with_missing_values_excluded', 0)} with missing values excluded from the multivariate analyses, never filled), {len(outl)} flagged outlier arrays, group variable {gvar}."], samples=N, probes=len(ids), probes_with_missing_values=r.get("probes_with_missing_values"), outliers=sorted(outl))

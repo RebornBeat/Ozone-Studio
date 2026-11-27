@@ -104,12 +104,18 @@ def welch_t(X, g1, g2):
     return (ma - mb), (ma - mb) / se
 
 
-def study(path, n_perm=200, top_genes=2000, seed=1):
+def study(path, n_perm=200, top_genes=None, seed=1):   # 2026-11-27: top_genes default None = EVERY probe (the fixed 2000-most-variable cut is removed)
     with open(path, errors="replace") as fh: head = fh.read(2000)
     ids, samples, X, meta, cat = parse_geo_matrix(path) if head.count("!Series_") or path.endswith("series_matrix.txt") else parse_plain_matrix(path)
     G, N = X.shape
     out = {"file": os.path.basename(path), "genes_or_probes": G, "samples": N, "missing_fraction": round(float(np.isnan(X).mean()), 5), "metadata_variables": list(cat.keys())}
-    X = np.where(np.isnan(X), np.nanmedian(X), X)
+    # 2026-11-27: missing values were FILLED with the matrix-wide median (invented values entering PCA, correlations and t-tests). Now the
+    # multivariate analyses use the probes measured in EVERY sample; the excluded probes are COUNTED and listed, never filled.
+    complete = ~np.isnan(X).any(axis=1)
+    out["probes_with_missing_values_excluded"] = int((~complete).sum())
+    out["probes_with_missing_values"] = [ids[i] for i in np.where(~complete)[0]]
+    X = X[complete]; ids = [ids[i] for i in np.where(complete)[0]]; G = X.shape[0]
+    if G == 0: raise ValueError("no probe is measured in every sample: nothing can be analysed without inventing values (reported, not filled)")
     p99 = float(np.percentile(X, 99)); mn = float(X.min())
     linear = (p99 > 100 and mn >= 0)
     out["scale"] = {"detected": "linear intensities/counts" if linear else "already log-like", "min": round(mn, 3), "p99": round(p99, 2), "analysed_as": "log2(x+1)" if linear else "as given"}
@@ -122,7 +128,7 @@ def study(path, n_perm=200, top_genes=2000, seed=1):
     if linear: out["per_sample"]["total_signal_cv"] = round(float(X.sum(0).std() / X.sum(0).mean()), 4)
     out["per_sample"]["zero_fraction_mean"] = round(float((X == 0).mean()), 4)
     # sample correlation + outliers
-    sel = np.argsort(L.var(1))[::-1][:min(top_genes, G)]
+    sel = np.argsort(L.var(1))[::-1][:G if top_genes is None else min(top_genes, G)]
     Z = L[sel] - L[sel].mean(1, keepdims=True)
     R = np.corrcoef(L[sel].T); mc = (R.sum(1) - 1) / (N - 1)
     mad = np.median(np.abs(mc - np.median(mc))) * 1.4826 + 1e-12; z = (mc - np.median(mc)) / mad

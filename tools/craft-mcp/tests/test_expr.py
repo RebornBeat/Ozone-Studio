@@ -75,7 +75,8 @@ class RealGSE1297(unittest.TestCase):
 
     def test_pca_variance_equals_an_independent_eigendecomposition(self):
         ids, samples, X, meta, cat = self.parsed
-        L = np.log2(np.where(np.isnan(X), np.nanmedian(X), X) + 1); sel = np.argsort(L.var(1))[::-1][:2000]; Z = L[sel] - L[sel].mean(1, keepdims=True)
+        # 2026-11-27: mirrors the study — probes measured in every sample (no median fill), EVERY probe (no 2000 cut)
+        Xc = X[~np.isnan(X).any(axis=1)]; L = np.log2(Xc + 1); Z = L - L.mean(1, keepdims=True)
         ev = np.sort(np.linalg.eigvalsh(Z.T @ Z))[::-1]; frac = ev[:5] / ev.sum()
         for a, b in zip(self.r["pca"]["variance_explained_first5"], frac): self.assertAlmostEqual(a, float(b), places=3)
 

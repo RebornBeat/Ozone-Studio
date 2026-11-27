@@ -279,3 +279,12 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - **2026-11-27, sigseries + grid converged:** native EEG `SignalWindows` and thermal `ComputeTileZones`; legacy copies are explicit-only.
   - **Fixed natively:** grid single-tile zones were dropped (only counted); ComputeGridRegions' 4M-cell refusal is removed; `"confidence": "certain"` becomes `basis`.
   - **OPEN:** native .npz / .npy / .csv array readers (the extractors still read the arrays in numpy; reading only).
+- **2026-11-27, net / phylo / grn converged** (native network ReadEdgeList, dna ReadNewick, biology ReadRegulatoryNetwork). Each fixed silent data loss in the legacy; details in the register.
+- **2026-11-27, expression (expr) — invented-value fix (Python; the native port is OPEN):**
+  - The study FILLED missing values with the matrix-wide median, so PCA, correlations and t-tests ran on invented values. Now the probes measured in every sample are used, and the excluded probes are COUNTED and LISTED.
+  - The fixed top-2000-variance cut is removed (every probe). The extractor and the test mirror this.
+  - **OPEN:**
+    - native GEO series-matrix reader + PCA / Welch / permutation port;
+    - the control-group regex `control|ctrl|normal|healthy|wt` is a static rule standing in for a judgement (CALL_SITE_EXPANSION candidate);
+    - top-3 SimilarTo is a fixed count;
+    - categorical variables with more than N/2 levels are skipped (rule).
