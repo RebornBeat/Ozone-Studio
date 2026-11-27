@@ -2578,7 +2578,6 @@ async fn add_relationship(container_id: u64, target_id: u64) -> Result<(), Strin
     relationships.push(serde_json::json!({
         "target_id": target_id,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "CrossModalLink"
     }));
 

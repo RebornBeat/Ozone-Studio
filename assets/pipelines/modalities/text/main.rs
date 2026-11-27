@@ -459,7 +459,7 @@ async fn link_related_containers(container_id: u64, project_id: u64, own_keyword
             continue;
         }
 
-        let confidence = (0.3 + 0.15 * shared_count as f32).min(0.9);
+        // 2026-11-27: the invented `confidence = (0.3 + 0.15 * shared_count).min(0.9)` is removed (the host retired Relation.confidence; a relation is present or absent)
         // E2: BORDERLINE CONFIRMATION — at the exact minimum floor, the
         // formula is a guess; a real model call judges whether these two
         // containers are genuinely related. Only fires on borderline hits
@@ -478,13 +478,11 @@ async fn link_related_containers(container_id: u64, project_id: u64, own_keyword
         let mut new_edge = serde_json::json!({
             "target_id": container_id,
             "relation_type": "SimilarTo",
-            "confidence": confidence,
             "discovered_via": "TextAnalysis"
         });
         let mut reverse_edge = serde_json::json!({
             "target_id": candidate_id,
             "relation_type": "SimilarTo",
-            "confidence": confidence,
             "discovered_via": "TextAnalysis"
         });
         if let Some(h) = hops {
@@ -7744,7 +7742,6 @@ RESPOND ONLY WITH JSON."#,
         relationships.push(serde_json::json!({
             "target_id": target_id,
             "relation_type": "RelatedTo",
-            "confidence": 1.0,
             "discovered_via": "Manual"
         }));
         let mut context_updated = context.clone();

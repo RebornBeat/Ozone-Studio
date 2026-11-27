@@ -3401,7 +3401,7 @@ async fn link_related_containers(container_id: u64, project_id: u64, own_keyword
             continue;
         }
 
-        let confidence = (0.3 + 0.15 * shared_count as f32).min(0.9);
+        // 2026-11-27: the invented `confidence = (0.3 + 0.15 * shared_count).min(0.9)` is removed (the host retired Relation.confidence; a relation is present or absent)
         // TWO distinct edges: the candidate points at the new graph, the
         // new graph points at the candidate. (Found live: reusing ONE edge
         // object for both sides wrote target_id=container_id into the new
@@ -3409,13 +3409,11 @@ async fn link_related_containers(container_id: u64, project_id: u64, own_keyword
         let mut new_edge = serde_json::json!({
             "target_id": container_id,
             "relation_type": "SimilarTo",
-            "confidence": confidence,
             "discovered_via": "MathAnalysis"
         });
         let mut reverse_edge = serde_json::json!({
             "target_id": candidate_id,
             "relation_type": "SimilarTo",
-            "confidence": confidence,
             "discovered_via": "MathAnalysis"
         });
         if let Some(h) = hops {
@@ -3818,7 +3816,6 @@ async fn add_relationship(container_id: u64, target_id: u64) -> Result<(), Strin
     relationships.push(serde_json::json!({
         "target_id": target_id,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "Manual"
     }));
 

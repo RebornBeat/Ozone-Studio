@@ -1335,7 +1335,6 @@ async fn add_cross_modal_relationship(container_id: u64, target_id: u64) -> Resu
     relationships.push(serde_json::json!({
         "target_id": target_id,
         "relation_type": "RelatedTo",
-        "confidence": 1.0,
         "discovered_via": "Manual"
     }));
 

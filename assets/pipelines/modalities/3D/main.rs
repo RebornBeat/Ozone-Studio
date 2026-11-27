@@ -1474,7 +1474,6 @@ impl PipelineExecutor {
         relationships.push(serde_json::json!({
             "target_id": target_id,
             "relation_type": "RelatedTo",
-            "confidence": 1.0,
             "discovered_via": "Manual"
         }));
 

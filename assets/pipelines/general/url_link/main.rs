@@ -131,7 +131,6 @@ async fn link_relation_both_ways(project_id: u64, ref_container_id: u64) {
         relationships.push(serde_json::json!({
             "target_id": to_id,
             "relation_type": relation_type,
-            "confidence": 1.0,
             "discovered_via": "Manual"
         }));
         let mut updated_context = context.clone();

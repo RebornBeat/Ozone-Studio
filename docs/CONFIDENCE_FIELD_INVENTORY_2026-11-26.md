@@ -77,3 +77,7 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
   - **Host (FIXED, same day):** `Relation.verification: Option<String>` added (serde default, skipped when None), and the 13 struct-literal sites set `verification: None`. Before this, the class was stripped on every UpdateContainer round-trip, the same class of bug as `graph_hops`.
   - `shared/link_handler.rs`: `confidence: 1.0` removed.
   - **Rule-provenance CLASSES stay as they are, to be renamed `basis` with their readers:** geospatial `geometry.rs` `DerivedRel.confidence` ("certain" / "derived"), 3D `glue.rs` / `spatial.rs` ("derived"), uidocument `a11y_json.rs` / `rules.rs` / `svg.rs`. These are classes, not numbers.
+- **2026-11-27, relation JSON sweep:** every relation the pipelines write was checked against the host `Relation` fields (`target_id`, `relation_type`, `discovered_via`, `graph_hops`, `verification`). No other key is being stripped.
+  - `"confidence"` is REMOVED from all 18 relation-JSON sites in 13 crates (kinematics, image, CAD, audio, video, math, 3D, code, eeg, text, file_link, url_link, package_link). The host discarded every one of them.
+  - The INVENTED formula `(0.3 + 0.15 × shared_count).min(0.9)` is removed from text / code / math.
+  - **Still OPEN in math:** `confidence = if is_valid { 0.90 } else { 0.40 }` and others (inventory row "math"); a separate cleanup.
