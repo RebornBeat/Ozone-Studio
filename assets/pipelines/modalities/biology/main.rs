@@ -2017,7 +2017,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
     let mut deg: HashMap<u64, u32> = HashMap::new();
     for e in &edges { *deg.entry(e.from_node).or_insert(0) += 1; *deg.entry(e.to_node).or_insert(0) += 1; }
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
-    for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { n.hotness_score = (n.hotness_score + (d as f32 / max_deg) * 0.15).min(1.0); } }
+    for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
     // Remove cross-modal self-loops — keep as metadata markers only
     edges.retain(|e| e.from_node != e.to_node || matches!(e.edge_type, BiologyEdgeType::GenomicSequenceIn | BiologyEdgeType::StructureIn112 | BiologyEdgeType::ChemistryOf | BiologyEdgeType::MetabolicHeatIn | BiologyEdgeType::AcousticSignatureIn | BiologyEdgeType::VegetationSignalIn | BiologyEdgeType::GeospatialLocation));

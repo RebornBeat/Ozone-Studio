@@ -250,3 +250,9 @@ Nothing here is new scope: each line points to where it is defined. Status words
   5. Grid tercile zones vs ComputeGridRegions.
   6. The new native readers (KiCad, Newick, edge lists, GEO matrices, GRN).
   7. The rest of §1.
+
+## 15. Hotness doctrine sweep (2026-11-27, EDITED)
+- 19 sites in 18 modality crates (the "OnEdgeCompletion" hook template) added `degree / max_degree × 0.1 / 0.15 / 0.2` (invented factors) to `hotness_score`.
+- Hotness = OBSERVED USE only (memories `trust-stored-hotness` and `no-paid-no-quota-policy-train-forever`), so these writes are REMOVED.
+- Every pipeline now creates nodes at 0.0 and never writes hotness.
+- The host's only writer is `keyword_program` (packed / returned traced searches = observed use).

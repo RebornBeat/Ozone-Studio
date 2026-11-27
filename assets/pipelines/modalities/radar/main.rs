@@ -2134,7 +2134,7 @@ async fn create_graph(
     let max_edges = edge_counts.values().copied().max().unwrap_or(1) as f32;
     for node in &mut nodes {
         if let Some(&count) = edge_counts.get(&node.node_id) {
-            node.hotness_score = (node.hotness_score + (count as f32 / max_edges) * 0.2).min(1.0);
+            let _ = count as f32 / max_edges; /* 2026-11-26: graph degree (x 0.2) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */
         }
     }
 

@@ -1510,7 +1510,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
     let mut deg: HashMap<u64, u32> = HashMap::new();
     for e in &edges { *deg.entry(e.from_node).or_insert(0) += 1; *deg.entry(e.to_node).or_insert(0) += 1; }
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
-    for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { n.hotness_score = (n.hotness_score + (d as f32 / max_deg) * 0.15).min(1.0); } }
+    for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
     let mut final_graph = EMGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
     if let Err(e) = executor.save_graph(&final_graph) {
@@ -2094,7 +2094,7 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
                     for n in &mut graph.nodes {
                         if let Some(&d) = deg.get(&n.node_id) {
-                            n.hotness_score = (n.hotness_score + (d as f32 / max_deg) * 0.1).min(1.0);
+                            let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.1) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */
                         }
                     }
                 }

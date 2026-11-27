@@ -1909,7 +1909,7 @@ async fn create_graph(
     let max_deg = deg.values().copied().max().unwrap_or(1) as f32;
     for n in &mut nodes {
         if let Some(&d) = deg.get(&n.node_id) {
-            n.hotness_score = (n.hotness_score + (d as f32 / max_deg) * 0.2).min(1.0);
+            let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.2) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */
         }
     }
     // Remove self-loop cross-modal placeholder edges from final graph
