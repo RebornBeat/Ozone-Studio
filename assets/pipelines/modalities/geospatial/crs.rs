@@ -66,6 +66,22 @@ impl Proj {
         Ok(Proj { kind, a, f, fe, fn_, unit_m, name, datum_note })
     }
 
+    /// 2026-11-27: a projected CRS named by EPSG code — 3857 (Web Mercator), 32601–32660 (UTM north) and 32701–32760 (UTM south) on WGS 84, or a
+    /// WKT string. Anything else is refused with the reason (no guessed parameters).
+    pub fn from_code_or_wkt(s: &str) -> Result<Proj, String> {
+        let t = s.trim();
+        if t.to_uppercase().starts_with("PROJCS") { return Proj::from_wkt(t); }
+        let code: u32 = t.to_uppercase().trim_start_matches("EPSG:").parse().map_err(|_| format!("CRS '{t}' is neither an EPSG code nor a PROJCS WKT"))?;
+        let (a, f) = (6378137.0, 1.0 / 298.257223563);
+        let mk = |kind: Kind, fn_: f64, name: String| Proj { kind, a, f, fe: if name.starts_with("UTM") { 500000.0 } else { 0.0 }, fn_, unit_m: 1.0, name, datum_note: "WGS 84".into() };
+        match code {
+            3857 | 900913 => Ok(mk(Kind::WebMercator { lon0: 0.0 }, 0.0, "Web Mercator (EPSG:3857)".into())),
+            32601..=32660 => { let z = code - 32600; Ok(mk(Kind::TransverseMercator { k0: 0.9996, lon0: -183.0 + 6.0 * z as f64 }, 0.0, format!("UTM zone {z}N (EPSG:{code})"))) }
+            32701..=32760 => { let z = code - 32700; Ok(mk(Kind::TransverseMercator { k0: 0.9996, lon0: -183.0 + 6.0 * z as f64 }, 10_000_000.0, format!("UTM zone {z}S (EPSG:{code})"))) }
+            _ => Err(format!("EPSG:{code} is not built here (3857 and WGS 84 UTM 326xx / 327xx are; others by WKT)")),
+        }
+    }
+
     /// projected (x, y) in the file's linear unit → (lon, lat) degrees
     pub fn inverse(&self, x: f64, y: f64) -> (f64, f64) {
         let (x, y) = (x * self.unit_m - self.fe, y * self.unit_m - self.fn_);

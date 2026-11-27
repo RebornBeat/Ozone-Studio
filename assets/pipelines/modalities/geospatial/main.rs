@@ -2331,14 +2331,13 @@ Return ONLY valid JSON:
         }
 
         GeoModalityAction::TransformCoordinates { points, from_crs, to_crs } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for CRS transformation (coordinates were left unchanged and only RELABELLED with the new CRS — wrong data presented as transformed; no PROJ binding exists). It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("CRS transformation (coordinates were left unchanged and only RELABELLED with the new CRS — wrong data presented as transformed; no PROJ binding exists) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
-            // In production: use PROJ library bindings. Here: identity transform with metadata
-            let transformed = points.into_iter().map(|mut p| {
-                p.crs = Some(to_crs.clone());
-                p
-            }).collect();
+            // 2026-11-27: REAL now for projected → geographic (crs.rs inverse projections): from = EPSG 3857 / WGS 84 UTM 326xx / 327xx or a PROJCS WKT,
+            // to = EPSG:4326 / WGS84. A projected point carries x in `lon` and y in `lat` (stated). Every other pair (forward projection, datum shifts)
+            // is refused with the reason — coordinates are never relabelled as transformed (the R-FAB fault).
+            let to_ok = matches!(to_crs.trim().to_uppercase().as_str(), "EPSG:4326" | "WGS84" | "CRS84" | "OGC:CRS84" | "4326");
+            if !to_ok { return Ok(GeoModalityOutput { success: false, error: Some(format!("TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed")), ..Default::default() }); }
+            let pj = match crs::Proj::from_code_or_wkt(&from_crs) { Ok(p) => p, Err(e) => return Ok(GeoModalityOutput { success: false, error: Some(format!("TransformCoordinates from '{from_crs}': {e}")), ..Default::default() }) };
+            let transformed = points.into_iter().map(|mut p| { let (lon, lat) = pj.inverse(p.lon, p.lat); p.lon = lon; p.lat = lat; p.crs = Some("EPSG:4326".into()); p }).collect();
             Ok(GeoModalityOutput { success: true, transformed_points: Some(transformed), ..Default::default() })
         }
 
