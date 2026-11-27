@@ -402,8 +402,6 @@ pub struct AudioSegment {
     pub segment_type: SegmentType,
     /// Speaker ID (if applicable)
     pub speaker_id: Option<String>,
-    /// Confidence score
-    pub confidence: f32,
     /// Energy level (RMS)
     pub energy: f32,
     /// Segment label/description
@@ -472,14 +470,10 @@ pub struct Transcription {
     pub text: String,
     /// Detected language
     pub language: String,
-    /// Language confidence
-    pub language_confidence: f32,
     /// Word-level details
     pub words: Vec<TranscribedWord>,
     /// Sentence-level details
     pub sentences: Vec<TranscribedSentence>,
-    /// Overall transcription confidence
-    pub confidence: f32,
     /// Alternative transcriptions
     pub alternatives: Vec<AlternativeTranscription>,
     /// Set when no transcription was produced (honesty rule): the reason.
@@ -495,8 +489,6 @@ pub struct TranscribedWord {
     pub start_time: f32,
     /// End time in seconds
     pub end_time: f32,
-    /// Confidence score
-    pub confidence: f32,
     /// Speaker ID
     pub speaker_id: Option<String>,
     /// Punctuation after word
@@ -513,8 +505,6 @@ pub struct TranscribedSentence {
     pub end_time: f32,
     /// Speaker ID
     pub speaker_id: Option<String>,
-    /// Confidence
-    pub confidence: f32,
     /// Detected sentiment
     pub sentiment: Option<Sentiment>,
 }
@@ -529,7 +519,6 @@ pub struct Sentiment {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AlternativeTranscription {
     pub text: String,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -540,8 +529,6 @@ pub struct DiarizationResult {
     pub turns: Vec<SpeakerTurn>,
     /// Total speakers detected
     pub num_speakers: u32,
-    /// Diarization confidence
-    pub confidence: f32,
     /// Set when no diarization was produced (honesty rule): the reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub absent_reason: Option<String>,
@@ -552,7 +539,6 @@ pub struct SpeakerTurn {
     pub speaker_id: String,
     pub start_time: f32,
     pub end_time: f32,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -560,11 +546,11 @@ pub struct MusicAnalysis {
     /// Tempo in BPM
     pub tempo_bpm: f32,
     /// Tempo confidence
-    pub tempo_confidence: f32,
+    pub tempo_autocorr_ratio: f32,   // 2026-11-27: was tempo_confidence — MEASURED: onset-autocorrelation peak / zero-lag energy
     /// Musical key
     pub key: String,
     /// Key confidence
-    pub key_confidence: f32,
+    pub key_profile_r: f32,   // 2026-11-27: was key_confidence — MEASURED: Pearson r of the chroma with the Krumhansl-Kessler profile
     /// Mode (major/minor)
     pub mode: String,
     /// Time signature
@@ -601,7 +587,7 @@ pub struct MusicSection {
     /// End time
     pub end_time: f32,
     /// Confidence
-    pub confidence: f32,
+    pub boundary_novelty: f32,   // 2026-11-27: MEASURED chroma novelty at the opening boundary (was named confidence)
     /// Repetition index (1st verse, 2nd verse, etc.)
     pub repetition: Option<u32>,
 }
@@ -615,7 +601,7 @@ pub struct ChordEvent {
     /// End time
     pub end_time: f32,
     /// Confidence
-    pub confidence: f32,
+    pub template_r: f32,   // 2026-11-27: MEASURED Pearson r with the best triad template (was named confidence)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -654,8 +640,6 @@ pub struct GenreClassification {
 pub struct InstrumentDetection {
     /// Instrument name
     pub instrument: String,
-    /// Confidence
-    pub confidence: f32,
     /// Time ranges where detected
     pub time_ranges: Vec<(f32, f32)>,
 }
@@ -668,8 +652,6 @@ pub struct AudioEvent {
     pub start_time: f32,
     /// End time
     pub end_time: f32,
-    /// Confidence
-    pub confidence: f32,
     /// Event description
     pub description: Option<String>,
     /// Additional properties
@@ -786,8 +768,6 @@ pub struct AudioGraphNode {
     pub content: String,
     /// Time range (if applicable)
     pub time_range: Option<TimeRange>,
-    /// Confidence score
-    pub confidence: f32,
     /// Node properties
     pub properties: HashMap<String, Value>,
     /// Semantic annotations
@@ -844,7 +824,6 @@ pub enum AudioNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -915,8 +894,6 @@ pub struct AudioQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -983,7 +960,6 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }
@@ -1980,14 +1956,12 @@ fn activity_segments(f: &Features, duration: f32) -> (Vec<AudioSegment>, f64, f6
         let end = if k + 1 == n { duration } else { (((*b + 1) as f64) * hop_s).min(duration as f64) as f32 };
         let mean_rms = f.rms[*a..=*b].iter().sum::<f64>() / (*b - *a + 1) as f64;
         let seg_db = to_db(mean_rms);
-        let conf = ((seg_db - threshold).abs() / 20.0).clamp(0.0, 1.0) as f32;
         segs.push(AudioSegment {
             segment_id: format!("seg_{}", k + 1),
             start_time: start,
             end_time: end.max(start),
             segment_type: if *act { SegmentType::Unknown } else { SegmentType::Silence },
             speaker_id: None,
-            confidence: conf,
             energy: mean_rms as f32,
             label: Some(if *act {
                 "active sound (speech/music classification not run)".to_string()
@@ -2091,9 +2065,9 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
     }
     MusicAnalysis {
         tempo_bpm: tempo as f32,
-        tempo_confidence: tempo_conf as f32,
+        tempo_autocorr_ratio: tempo_conf as f32,
         key,
-        key_confidence: key_conf as f32,
+        key_profile_r: key_conf as f32,
         mode,
         time_signature: String::new(),
         beats,
@@ -2111,7 +2085,7 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
 
 /// CHORDS (port of music_study.chords, 2026-11-27): chroma summed over `seg_s` segments, Pearson-correlated with the 24 major / minor
 /// triad templates; the best template labels the segment when its correlation > 0.6 (the legacy RULE, kept), else "N"; equal adjacent
-/// labels merge. `confidence` carries the MEASURED template correlation of the segment (not a model's self-report); "N" carries the best
+/// labels merge. `template_r` carries the MEASURED template correlation of the segment (not a model's self-report); "N" carries the best
 /// correlation that failed the rule. Difference from the legacy: the engine's frame grid (~32 ms window, 60–5000 Hz) instead of a 4096-sample
 /// window over 55–2000 Hz — recorded for the comparison run.
 fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<ChordEvent> {
@@ -2140,7 +2114,7 @@ fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<Chord
         let t1 = t0 + seg_s as f32;
         match out.last_mut() {
             Some(last) if last.chord == lab => { last.end_time = t1; }
-            _ => out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, confidence: if best == f64::MIN { 0.0 } else { best as f32 } }),
+            _ => out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 } }),
         }
         i += per;
     }
@@ -2150,7 +2124,7 @@ fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<Chord
 /// SECTION BOUNDARIES (port of music_study.sections, 2026-11-27): novelty = 1 - Pearson(mean chroma of the `win_s` before, mean chroma of
 /// the `win_s` after) at each frame; local maxima above 0.25 (the legacy project-choice threshold, kept as a RULE) are boundaries, taken
 /// strongest first and at least one window apart. Sections are the spans between boundaries; `label` is positional ("section N") — no
-/// verse / chorus naming (not computed); `confidence` carries the MEASURED novelty at the section's opening boundary (0 for the first).
+/// verse / chorus naming (not computed); `boundary_novelty` carries the MEASURED novelty at the section's opening boundary (0 for the first).
 fn sections_from_chroma(frames: &[[f64; 12]], hop_s: f64, duration: f32, win_s: f64) -> Vec<MusicSection> {
     if hop_s <= 0.0 { return vec![]; }
     let k = ((win_s / hop_s) as usize).max(2);
@@ -2172,10 +2146,10 @@ fn sections_from_chroma(frames: &[[f64; 12]], hop_s: f64, duration: f32, win_s: 
     let mut prev_t = 0.0f32; let mut prev_nov = 0.0f32;
     for (n, &i) in chosen.iter().enumerate() {
         let t = (i as f64 * hop_s) as f32;
-        out.push(MusicSection { label: format!("section {}", n + 1), start_time: prev_t, end_time: t, confidence: prev_nov, repetition: None });
+        out.push(MusicSection { label: format!("section {}", n + 1), start_time: prev_t, end_time: t, boundary_novelty: prev_nov, repetition: None });
         prev_t = t; prev_nov = nov[i] as f32;
     }
-    out.push(MusicSection { label: format!("section {}", chosen.len() + 1), start_time: prev_t, end_time: duration, confidence: prev_nov, repetition: None });
+    out.push(MusicSection { label: format!("section {}", chosen.len() + 1), start_time: prev_t, end_time: duration, boundary_novelty: prev_nov, repetition: None });
     out
 }
 
@@ -2235,7 +2209,6 @@ fn detect_signal_events(pcm: &Pcm, f: &Features, types: &[AudioEventType]) -> (V
                                 event_type: AudioEventType::Clipping,
                                 start_time: (a as f64 / sr) as f32,
                                 end_time: (i as f64 / sr) as f32,
-                                confidence: 1.0,
                                 description: Some("run of full-scale samples (measured)".to_string()),
                                 properties: props,
                             });
@@ -2262,7 +2235,6 @@ fn detect_signal_events(pcm: &Pcm, f: &Features, types: &[AudioEventType]) -> (V
                                     event_type: AudioEventType::Dropout,
                                     start_time: (a as f64 / sr) as f32,
                                     end_time: (i as f64 / sr) as f32,
-                                    confidence: 1.0,
                                     description: Some("run of exact digital zeros inside the signal (measured)".to_string()),
                                     properties: HashMap::new(),
                                 });
@@ -2292,7 +2264,6 @@ fn detect_signal_events(pcm: &Pcm, f: &Features, types: &[AudioEventType]) -> (V
                             event_type: AudioEventType::NoiseSpike,
                             start_time: (a as f64 * hop_s) as f32,
                             end_time: ((i as f64) * hop_s).min(pcm.duration() as f64) as f32,
-                            confidence: (excess / 30.0).clamp(0.0, 1.0) as f32,
                             description: Some("frame level > 15 dB above the previous 1 s median (measured)".to_string()),
                             properties: props,
                         });
@@ -2501,10 +2472,8 @@ async fn transcribe_audio(
     Ok(Transcription {
         text: String::new(),
         language: language.unwrap_or_default(),
-        language_confidence: 0.0,
         words: vec![],
         sentences: vec![],
-        confidence: 0.0,
         alternatives: vec![],
         absent_reason: Some(ABSENT_ASR.to_string()),
     })
@@ -2520,7 +2489,6 @@ async fn diarize_audio(
         speakers: vec![],
         turns: vec![],
         num_speakers: 0,
-        confidence: 0.0,
         absent_reason: Some(ABSENT_DIARIZATION.to_string()),
     })
 }
@@ -2640,7 +2608,6 @@ async fn create_graph(
             start: 0.0,
             end: analysis.duration_seconds,
         }),
-        confidence: 1.0,
         properties: {
             let mut props = HashMap::new();
             props.insert(
@@ -2681,7 +2648,6 @@ async fn create_graph(
             label: "Spectrogram".to_string(),
             content: format!("{}x{} band-energy grid", grid.rows, grid.cols),
             time_range: Some(TimeRange { start: 0.0, end: analysis.duration_seconds }),
-            confidence: 1.0,
             properties: props,
             annotations: vec![],
         });
@@ -2711,7 +2677,6 @@ async fn create_graph(
                 start: segment.start_time,
                 end: segment.end_time,
             }),
-            confidence: segment.confidence,
             properties: {
                 let mut props = HashMap::new();
                 props.insert("energy".to_string(), Value::from(segment.energy));
@@ -2732,7 +2697,7 @@ async fn create_graph(
             from_node: audio_node_id,
             to_node: seg_node_id,
             edge_type: AudioEdgeType::Contains,
-            weight: segment.confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -2779,7 +2744,6 @@ async fn create_graph(
                 speaker.total_speaking_time, speaker.turn_count
             ),
             time_range: None,
-            confidence: 1.0,
             properties: {
                 let mut props = HashMap::new();
                 props.insert(
@@ -2829,7 +2793,6 @@ async fn create_graph(
                     start: sentence.start_time,
                     end: sentence.end_time,
                 }),
-                confidence: sentence.confidence,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -2839,7 +2802,7 @@ async fn create_graph(
                 from_node: audio_node_id,
                 to_node: sent_node_id,
                 edge_type: AudioEdgeType::TranscribedAs,
-                weight: sentence.confidence,
+                weight: 1.0,   // present (2026-11-27: was a confidence)
                 properties: HashMap::new(),
             });
 
@@ -2863,7 +2826,6 @@ async fn create_graph(
                     start: section.start_time,
                     end: section.end_time,
                 }),
-                confidence: section.confidence,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -2873,7 +2835,7 @@ async fn create_graph(
                 from_node: audio_node_id,
                 to_node: section_node_id,
                 edge_type: AudioEdgeType::Contains,
-                weight: section.confidence,
+                weight: 1.0,   // present (2026-11-27: was a confidence)
                 properties: HashMap::new(),
             });
 
@@ -3006,7 +2968,6 @@ async fn update_graph(graph_id: u64, updates: AudioGraphUpdate) -> Result<AudioG
 
 async fn query_graph(graph_id: u64, query: AudioQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
-    let min_confidence = query.min_confidence.unwrap_or(0.0);
     let limit = query.limit.unwrap_or(100);
 
     let (nodes, edges) = match query.query_type.clone() {
@@ -3034,7 +2995,7 @@ async fn query_graph(graph_id: u64, query: AudioQuery) -> Result<QueryResult, St
                 .nodes
                 .iter()
                 .filter(|n| {
-                    n.node_type == AudioNodeType::Segment && n.confidence >= min_confidence
+                    n.node_type == AudioNodeType::Segment
                 })
                 .take(limit)
                 .cloned()
@@ -3101,7 +3062,7 @@ async fn query_graph(graph_id: u64, query: AudioQuery) -> Result<QueryResult, St
             let matching_nodes: Vec<_> = graph
                 .nodes
                 .iter()
-                .filter(|n| n.node_type == node_type && n.confidence >= min_confidence)
+                .filter(|n| n.node_type == node_type)
                 .take(limit)
                 .cloned()
                 .collect();
@@ -3591,7 +3552,7 @@ mod tests {
         let f = analyze_signal(&pcm);
         let m = music_from_features(&f, pcm.duration(), true);
         assert!((m.tempo_bpm - 117.19).abs() < 2.5, "got {}", m.tempo_bpm);
-        assert!(m.tempo_confidence > 0.2);
+        assert!(m.tempo_autocorr_ratio > 0.2);
         assert!(m.beats.len() >= 20);
         assert!(m.absent.contains_key("chords") && m.absent.contains_key("time_signature"));
     }
