@@ -1,0 +1,453 @@
+# Full state capture: 2026-11-27
+
+> **Operator, 2026-11-27:** "ensure we can natively edit on the graph with everything on the graph, and create and modify, nothing lost … a full state capture of all … all other modalities … all ledgers … all new findings, state of all open, done and new to capture."
+
+**Status of everything below:** all of it is EDITED. Nothing is compiled, built or tested; the build pass runs on the operator's go.
+
+**Ledgers this document indexes (§9):**
+- ALL_REMAINING_WORK (§0–§16);
+- SUPERSEDED_CODE_REGISTER;
+- CAPLESS_HANDLING_REVIEW;
+- HEADLESS_PROCESS_AUDIT (round 2);
+- CONFIDENCE_FIELD_INVENTORY;
+- EXTRACTOR_CONVERGENCE_PORT_LIST;
+- CHECKLIST (2026-11-27 entry).
+
+---
+
+## 0. The principle this capture is organised around
+
+The graph is the place where everything lives and is worked on:
+1. **Create:** every input becomes nodes and relationships, with the FULL measured content: geometry, series, attributes, provenance.
+2. **Read back:** a graph loads exactly as it was stored. No invented fields, no silently emptied parts.
+3. **Modify:** UpdateGraph, hooks, links and refinement change THAT graph, the one the host indexes and spans out over. Not a side copy.
+4. **Nothing lost:** no caps, no slices, no dropped records, no stripped geometry. Unreadable input is captured for review, never discarded.
+5. **Honest outputs:** an action that did not do its work fails with the reason. Never a success with nothing, or with invented values.
+
+Each item below is labelled by which of these it serves.
+
+---
+
+## 1. NEW CRITICAL FINDING: G-EDIT. Most modality graphs cannot be modified (or queried / exported) by the id they return
+
+**Where:** 17 crates (BCI, biology, CAD, control, depth, electromagnetic, geospatial, haptic, hyperspectral, IMU, kinematics, network, proteomics, radar, sonar, sound, thermal). Read in depth; the same structure is in each.
+
+**What happens:**
+1. CreateGraph builds the graph under a locally generated id N.
+2. `executor.save_graph` writes it to `<zsei>/local/<m>_graph_<N>.json`, twice (after "created" and after "enriched").
+3. `persist_<m>_graph` creates the ZSEI container C, writes `graphs/<m>_<C>.json`, points the container's `object_store_path` at it, then sets `graph.graph_id = C`.
+4. The output returns `graph_id: C`.
+
+**Consequence:**
+- Every later action takes `graph_id = C` and calls `executor.load_graph(C)`, which reads `local/<m>_graph_<C>.json`. **That file was never written.** This hits UpdateGraph, QueryGraph, TriggerSemanticHook, LinkToModality, ExportProduct, HeadlessProcess, StreamToUI, Segment and the rest.
+- So the graph the host knows **cannot be modified, queried, streamed or exported** through its own id.
+- Where an action does load a graph (by N), its `save_graph` writes ONLY the local copy. The registered `graphs/<m>_<C>.json`, which the host's span-out / graph_index / `/graph/query` read, never sees the change. **Two copies diverge; the indexed one is stale.**
+
+**3D (variant):** the internal id is kept, so loads work. But the registered `graphs/3d_graph_<id>.json` is written once at creation, and every later `save_graph` goes only to `local/`, so it is stale.
+
+**The other 9 crates** (audio, chemistry, dna, eeg, image, math, text, video, code) use `get_graph` from the registered sidecar (`graphs/<m>_<id>.json`):
+- chemistry / eeg / audio / video / image were fixed today to read it faithfully.
+- **Checked 2026-11-27 (read, not run): UpdateGraph write-back.**
+  - **audio, chemistry, dna, eeg, video:** `update_graph` applies the updates IN MEMORY, returns success, and **never writes anything**. Every modification is silently LOST: a fake-success modify.
+  - **image:** writes back (`persist_image_graph`). **math:** writes back (`fs::write`).
+  - **text / code** (`update_graph` is a method): still to read.
+
+**Fix (next edit, one pattern, every crate): ONE copy, the registered one.**
+- `save_graph` writes the full graph to `graphs/<m>_<id>.json` (the path the container points at), durable replace.
+- `load_graph` reads it.
+- `persist_<m>_graph` writes there once, with the container id as the id, before any later save.
+- A legacy `local/` file is migrated on first load (read, then saved to the registered path), never silently ignored.
+- The host is told of modifications through the existing ripple (`UpdateContainer`), so span-out / graph_index / keywords see the new content.
+
+**Test rows (for the build pass):**
+- create → update by the returned id → query → export;
+- the registered file equals the local view; the host `/graph/query` sees the update.
+
+---
+
+## 2. Per-modality state (graph-native view)
+
+Legend:
+- **R** = native reader(s) for raw files.
+- **Geom** = full geometry / series kept on the graph.
+- **Exp** = export writes a real file.
+- **G-EDIT** = §1 bug present.
+- **legacy** = Python legacy kept explicit-only.
+
+### Fully native modalities (17 crates with the G-EDIT bug)
+
+**3D**
+- R: OBJ / STL / PLY / glTF (earlier).
+- Exp: real (ExportScene).
+- G-EDIT: **variant** (registered copy is stale).
+- Open: StepSimulation / ApplyModifier / Boolean / LOD made honest (refuse); general tessellation C5b.
+
+**BCI**
+- Exp: refused (no writer).
+- G-EDIT: **yes**.
+- Open: LLM self-reported states (confidence cleanup); export writers.
+
+**biology**
+- R: ReadRegulatoryNetwork (GRN) **new 2026-11-27**.
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: GEO series matrix native reader + PCA / Welch / permutation (expr port); craft-mcp grn study port.
+
+**CAD**
+- R: STEP / IGES / BRep / FCStd; **KiCad .kicad_pcb new 2026-11-27**.
+- Exp: refused (part / drawing).
+- G-EDIT: **yes**.
+- Open: C5b tessellation (TessellateToMesh now refuses, was fabricated); C8; IGES orientation; PMI / assembly; ee-mcp pcb_study port.
+
+**control**
+- Exp: real (JSON only).
+- G-EDIT: **yes**.
+- Open: other export formats.
+
+**depth**
+- R: PCD / LAS (LAZ refused).
+- Geom: clusters keep centroid + bbox only.
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: geometry audit (cluster membership, plane polygons); `euclidean_cluster` is UNUSED dead code (silent size-drop + O(n²)), to wire properly or remove after review; LAS / PCD streaming.
+
+**electromagnetic**
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: sidecar `<file>.ozone.json` parameters.
+
+**geospatial**
+- R: GeoJSON / GPX / KML, plus **new 2026-11-27**: KMZ, Shapefile, OSM XML, CRS transforms.
+- Geom: **FIXED 2026-11-27** (polygons + holes, lines, tracks + timestamps).
+- Exp: **REAL 2026-11-27** (GeoJSON / CSV / GPX / KML).
+- G-EDIT: **yes**.
+- Open: OSM PBF; TM with non-zero origin, Albers / polar / datum shifts; region-region holes in `exact_relation`; GPX segments; spatial index; the 80-character evidence cut; Terrain / Overlay / time-Coverage now refuse (were fabricated).
+
+**haptic**
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: sidecar; LLM self-reports.
+
+**hyperspectral**
+- R: ENVI.
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: ENVI band streaming; ClassifyLandCover now refuses (was fabricated).
+
+**IMU**
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: K14 span Measure; sidecar.
+
+**kinematics**
+- R: URDF; **BVH new 2026-11-27**.
+- Geom: BVH full series.
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: MJCF / C3D / OSIM / SDF; AnalyzeGait from BVH; From3D / FromCAD now refuse (were empty successes).
+
+**network**
+- R: **ReadEdgeList new 2026-11-27**.
+- Exp: real.
+- G-EDIT: **yes**.
+- Open: dense-network sharding; similarity blocking.
+
+**proteomics**
+- R: FASTA / PDB / mmCIF.
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: structural alignment (salvage).
+
+**radar**
+- Exp: refused (already honest).
+- G-EDIT: **yes**.
+- Open: CAP-track; sidecar.
+
+**sonar**
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: CAP-track; sidecar.
+
+**sound**
+- Exp: real.
+- G-EDIT: **yes**.
+
+**thermal**
+- R: grid arrays; **ComputeTileZones new 2026-11-27**.
+- Geom: **FIXED 2026-11-27** (ComputeGridRegions `pixel_runs`).
+- Exp: refused.
+- G-EDIT: **yes**.
+- Open: FLIR rjpeg / fff.
+
+### Modalities read through the registered sidecar (9 crates)
+
+All nine are open for: G-EDIT check (do mutations write back?).
+
+**audio**
+- R: WAV etc.
+- Exp: n/a.
+- **Fixed today:**
+  - native chords + sections;
+  - hop never skips samples;
+  - 5000-beat cap removed;
+  - Describe measures every window (was 5, max 200);
+  - get_graph honest;
+  - confidence cleaned.
+
+**chemistry**
+- R: molparse (XYZ etc.).
+- Exp: n/a.
+- **Fixed today:** get_graph was FAKE (empty graph for any id), now loads.
+- Open: SMARTS / MACCS / conjugation / stereo; logP / DIWV data.
+
+**code**
+- R: rust symbols (syn).
+- Exp: real.
+- Open: Python / JS / TS grammars.
+
+**dna**
+- R: FASTA / GenBank; **Newick new 2026-11-27**.
+- Exp: n/a.
+- Open: reverse-strand wrap ORFs; craft-mcp phylo study port.
+
+**eeg**
+- R: EDF / BDF / EEGLAB / MAT; **BrainVision + GDF 2.x new 2026-11-27**.
+- Exp: n/a.
+- **Fixed today:**
+  - get_graph was FAKE (300 s / 256 Hz / 19 channels invented), now loads;
+  - SignalWindows native.
+- Open: FIF / CNT / MFF; GDF 1.x; `.vmrk` / `.eeg` linked alone (sidecar rule).
+
+**image**
+- R: PNG / JPEG / GIF / BMP.
+- Exp: n/a.
+- **Fixed today:** confidence removed; decode guard is memory-based; get_graph name / time.
+- Open: tiled decoding; dominant top-6 (decide).
+
+**math**
+- Exp: n/a.
+- **Fixed today:** confidence removed crate-wide.
+
+**text**
+- R: StructureDocument **new**.
+- Exp: n/a.
+- **Fixed today:** serve-handler action substitution.
+
+**video**
+- Exp: n/a.
+- **Fixed today:** Scene cut_score measured; confidence removed; get_graph honest.
+
+### uidocument
+- Truncation to the removed host limit is gone; full text / attributes kept; unmapped relations reported; invented confidence numbers removed.
+- Open: rename `confidence` classes to `basis` (rules / svg / a11y_json).
+
+---
+
+## 3. DONE on 2026-11-27 (commits `01b392c` … `5d1607c`; full lines in CHECKLIST)
+
+**Convergence** (Python extractor → native engine; `<name>_legacy` kept explicit-only per the LEGACY rule):
+- geo, text, sigseries, grid, net, phylo, grn, pcb;
+- audio chords + sections (Python kept as the parity reference).
+
+**New native readers:**
+- KMZ, Shapefile, OSM XML, CRS (TM / UTM, Web Mercator, LCC);
+- TransformCoordinates (real projected → 4326);
+- BrainVision, GDF 2.x, BVH;
+- GRN, Newick, KiCad, edge lists.
+
+**Fabrications refused** (they claimed success):
+- 13 export arms;
+- CAD TessellateToMesh; hyperspectral ClassifyLandCover;
+- geospatial Terrain / Overlay / time-Coverage (and its invented 5000 m default);
+- kinematics From3D / FromCAD;
+- 7 query catch-alls;
+- the chemistry / eeg fake graph loaders; invented sources and times in the audio / video / image loaders.
+
+**Silent loss removed:**
+- serve handlers substituted a different action;
+- audio hop skipped samples;
+- geospatial 3- / 5-point sampling;
+- uidocument truncation;
+- grid single tiles; net self-loops / repeats; GRN autoregulation + invented +1 sign;
+- KiCad 5 / arcs; Newick annotations / multi-tree;
+- expr median fill; model-prompt slices (batching / pair-batching);
+- host `read_jsonl` (one bad byte emptied a file);
+- geometry stripping (geospatial, thermal).
+
+**Caps:**
+- MemAvailable guards (graph_build, 5 MCPs, image decode);
+- `maxBuffer` → Infinity (20 tool modules);
+- sharded recording;
+- default limits removed (queries, logs, Describe).
+
+**Confidence:**
+- removed (math, text, audio, video, image, methodology_create, 18 relation JSON sites, uidocument numbers, semantic_relations);
+- measured values renamed;
+- host `Relation.verification` added (it was stripped on every round-trip).
+
+**Review capture:**
+- `shared/llm_review.rs` (18 crates + control);
+- `GET /capture/unparsed-replies`;
+- the host's one JSONL reader.
+
+**Studies kept current but honest:** grn sign words, pcb_study KiCad 5 / arc counts, phylo multi-tree / annotation counts, expr complete-probe analysis.
+
+---
+
+## 4. Bug classes found, and where each was searched
+
+| class | fixed | still to search / open |
+|---|---|---|
+| fake success (claims work not done) | exports (13), tessellation, land cover, terrain, overlay, coverage, From3D / FromCAD, query catch-alls, fake loaders | HeadlessProcess NOTE-ONLY ops (13) + "SOMETHING" ops; 7 crates to read by hand (ledger §9) |
+| G-EDIT (modify / query / export by the returned id fails; divergent copies) | — | **all 18 crates (§1)**; mutation write-back in the 9 sidecar crates |
+| geometry / series stripped in the graph | geospatial, thermal | depth, hyperspectral, CAD faces, sonar / radar tracks, IMU trajectories (CAPLESS §geometry) |
+| silent drop / skip / sample | listed in §3 | depth `euclidean_cluster` (unused); consciousness readers (voice_loop, chat_signal) |
+| invented values (constants presented as measurements) | listed in §3 | consciousness constants; ToneProfile; self_awareness formula; host AMT confidence |
+| fixed caps / slices | listed in §3 | image dominant top-6 (decide); timeouts (progress-based?); affinity base64 / browser download / farm 32 KB bounds (DECIDE) |
+| self-reported confidence | 6 crates + relations | host + UI pass (84 lines, CONFIDENCE inventory); uidocument class rename; consciousness |
+| unreadable model output dropped | 18 crates captured | reader → review / refinement loop; retry policy per call site |
+| lossy file readers | host + 9 earlier sites | consciousness 2 sites |
+
+---
+
+## 5. OPEN: everything not yet edited (consolidated; source ledger in brackets)
+
+**A. Graph-native (this capture; highest):**
+1. G-EDIT single-copy fix (§1), 18 crates, plus mutation write-back in the 9 sidecar crates.
+2. Geometry kept on the graph for depth / hyperspectral / CAD / sonar / radar / IMU.
+3. Exports: real writers per format for depth (PLY / XYZ / OBJ), thermal, biology, sonar, IMU, BCI, hyperspectral, proteomics, kinematics, CAD, haptic, radar, EM. A writer needs the geometry first (A2).
+4. Geometry-less features (OSM etc.) as graph nodes, not only reported rows.
+
+**B. Readers / formats [ALL_REMAINING §1.9, §1.10]:**
+- OSM PBF; Simulink; FLIR rjpeg / fff;
+- MJCF / OSIM / C3D / SDF;
+- EEG FIF / CNT / MFF; GDF 1.x; LAZ; HDF4; v7.3 HDF5 .mat;
+- native npz / npy / csv array readers (sigseries / grid still read arrays in numpy);
+- GEO series matrix (expr);
+- capless streaming: ENVI bands, MAT elements, EEGLAB embedded, LAS / PCD.
+
+**C. Study ports (current Python → native):** craft-mcp phylo, grn, expr; ee-mcp pcb_study; craft-mcp video (parity reference).
+
+**D. CRS:** TM with a latitude of origin; Albers; polar stereographic; Mercator 1SP ellipsoidal; datum shifts (NAD27 / ED50).
+
+**E. Other open edits [ALL_REMAINING §1]:**
+- sidecar `<file>.ozone.json` (radar / sonar / EM / IMU / haptic / BCI raw);
+- CAD C5b / C8 / IGES orientation / PMI;
+- parsers (Python / JS / TS);
+- chemistry SMARTS / MACCS / conjugation / stereo;
+- salvage leftovers;
+- CAP-diar / CAP-track;
+- K17 emission per modality + ratchet;
+- K14 span Measure (IMU / radar / video / hyperspectral);
+- relationship kinds 2–4;
+- I10 hubs;
+- browser-mcp Xvfb;
+- similar past tasks.
+
+**F. Voice [Y / K / X ledgers]:**
+- Y17 grid run;
+- X7 profile route;
+- levers L5 / K9 / K3 / K6 / K11;
+- reference voices as graph entities;
+- living baseline;
+- LID;
+- IPA stress translation (non-English);
+- V8 CJK.
+
+**G. Confidence:** host + UI pass (§4); uidocument rename.
+
+**H. Review loop:** read `llm_unparsed_review.jsonl`; a retry / strength-N policy per call site.
+
+**I. Context [ALL_REMAINING §0, §5]:** host-native step-context assembly; 21's extra keyword search (training signal, KEPT); mid-step re-gather. All three are operator decisions.
+
+**J. UI (last) [§6]. K. Consciousness (last) [§7], plus: default limits 10 / 20 / 50, voice_loop / chat_signal readers, constants.**
+
+**L. LEGACY retirements:** each `_legacy` file is retired only after its native path is built, run on the same data and compared (the register's gate).
+
+---
+
+## 6. Build-pass compile risk: modules written 2026-11-27 (none compiled)
+
+**New files:**
+- `text/structure.rs`;
+- `eeg/signal_windows.rs`, `eeg/brainvision.rs`, `eeg/gdf.rs`;
+- `network/edgelist.rs`; `dna/newick.rs`; `biology/grn.rs`; `CAD/kicad.rs`;
+- `geospatial/shp.rs`, `geospatial/osm.rs`, `geospatial/crs.rs`;
+- `kinematics/bvh.rs`;
+- `shared/llm_review.rs`; `tools/shared/mem_guard.mjs` (node-checked).
+
+**Larger edits:**
+- the geospatial ExportProduct writers;
+- thermal ComputeTileZones;
+- the audio / video / chemistry / eeg / image loaders and persists;
+- the confidence removals (struct field deletions in math / text / audio / video / image);
+- host `Relation.verification` (13 literal sites);
+- `durable_write::read_jsonl`;
+- the grpc unparsed route.
+
+**New deps (the generator scans them):** `zip` (geospatial), `regex` (text), `chrono` (geospatial).
+
+**Specific things to watch:**
+- recursive async calls with `Box::pin` (batching);
+- `ref other` in the math query catch-all;
+- closures capturing a mutable counter (kicad `num`);
+- `let … else` (kicad, bvh, osm);
+- `crate::xml` reuse in osm.
+
+---
+
+## 7. Decisions pending (operator) [ALL_REMAINING §5 + new]
+
+- **New today:**
+  - image dominant colours top-6 vs every bin;
+  - affinity base64 / browser download / farm message bounds;
+  - progress-based timeouts;
+  - whether a GRS 1980 datum may be treated as WGS 84 (stated ~1–2 m) or must be refused.
+- **Carried:**
+  - context assembly;
+  - `.cif` sniff;
+  - OpenRouter key rotation;
+  - auto_start;
+  - the second ASR model;
+  - K17 priority;
+  - F gates;
+  - L210;
+  - H21;
+  - X14 / SPSS;
+  - Piper removal.
+
+---
+
+## 8. Next edits, in order
+
+1. **G-EDIT fix** (§1), every crate, plus write-back checks in the sidecar crates.
+2. **Geometry on the graph** for depth / hyperspectral / CAD / sonar / radar / IMU, then their export writers.
+3. Readers (§5B); then study ports (§5C); then CRS extensions (§5D).
+4. Confidence host + UI pass; review-loop reader.
+5. UI; consciousness (last).
+6. Build pass, runs, EU sync: on the operator's go.
+
+---
+
+## 9. Ledger index
+
+- `docs/ALL_REMAINING_WORK_2026-11-26.md`: §0–§16, the running list.
+- `docs/SUPERSEDED_CODE_REGISTER_2026-11-26.md`: every `_legacy` file and parity reference, with its retirement gate.
+- `docs/CAPLESS_HANDLING_REVIEW_2026-11-26.md`: caps, slices, readers, geometry stripping.
+- `docs/HEADLESS_PROCESS_AUDIT_2026-11-26.md`: fake-success audits, rounds 1 and 2.
+- `docs/CONFIDENCE_FIELD_INVENTORY_2026-11-26.md`: per-crate status and the host inventory.
+- `docs/EXTRACTOR_CONVERGENCE_PORT_LIST_2026-11-26.md`: convergence status.
+- `CHECKLIST.md`: the additive 2026-11-27 entry.
+- Earlier, still current:
+  - PIPELINE_USAGE_AND_SUPERSESSION_REVIEW;
+  - CONTEXT_FLOW_SPANOUT_FANOUT_AGGREGATION_REVIEW;
+  - SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW;
+  - SALVAGE_LEDGER;
+  - SECURITY_MCP capture;
+  - WORKSPACE_EXTENSION_MATRIX;
+  - LIVE_SURGERY_TEST_PLAN;
+  - MASTER_TEST_GUIDE;
+  - TEST_ROWS_PER_EDIT;
+  - NOT_BUILT_REGISTER;
+  - FULL_STATE (§13.x);
+  - the K / X / Y ledgers.
