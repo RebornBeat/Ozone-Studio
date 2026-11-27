@@ -7943,3 +7943,11 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **Confidence:** removed in math / text / audio / video / image / methodology_create, relation JSON (18 sites), and uidocument's invented numbers. Measured values renamed (`tempo_autocorr_ratio`, `key_profile_r`, `template_r`, `boundary_novelty`, `cut_score`). Host `Relation.verification` added. The host + UI pass is recorded (CONFIDENCE_FIELD_INVENTORY).
 - **Model replies:** unreadable replies are captured whole (`shared/llm_review.rs` → `model_calls/llm_unparsed_review.jsonl`, `GET /capture/unparsed-replies`).
 - **Ledgers:** ALL_REMAINING_WORK §16, SUPERSEDED_CODE_REGISTER, CAPLESS_HANDLING_REVIEW, HEADLESS_PROCESS_AUDIT (round 2), CONFIDENCE_FIELD_INVENTORY, EXTRACTOR_CONVERGENCE_PORT_LIST.
+- [x] 2026-11-27 (later; EDITED, uncompiled) — FULL_STATE_CAPTURE_2026-11-27 written.
+  - **G-EDIT found + fixed:** 17 crates could not load / modify / query / export a graph by the id they return (a stale side copy); 3D's registered copy was stale; UpdateGraph never persisted in audio / chemistry / dna / eeg / video / text; 7 semantic hooks were no-op successes; host PASS 2 marked graphs enriched regardless.
+  - **Also done:** OSM XML, CRS (TM / UTM / Web Mercator / LCC + TransformCoordinates), GDF 2.x readers; geospatial full geometry on the graph + real GeoJSON / CSV / GPX / KML export; thermal exact component shapes.
+  - [ ] **OPEN:**
+    - host refresh after a graph edit;
+    - re-extract pre-2026-11-27 graphs;
+    - geometry on the graph for depth / hyperspectral / CAD / sonar / radar / IMU, then their exports;
+    - the rest per the capture §5.
