@@ -34,6 +34,7 @@ mod semantic_relations;
 
 #[path = "../../shared/capture.rs"]
 mod capture;
+mod grn;   // 2026-11-27: native regulatory-network reader (replaces the craft-mcp grn edge reading for the graph tool)
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -99,6 +100,9 @@ pub enum BiologyModalityAction {
         network_analysis: bool,
     },
     QueryGraph { graph_id: u64, query: BiologyGraphQuery },
+    /// 2026-11-27 (EDITED, uncompiled/untested): read a directed regulatory edge list natively (grn.rs: autoregulation kept, sign words /
+    /// values kept, unknown signs null, every record kept, feed-forward loops). Read-only: no graph is stored by this action.
+    ReadRegulatoryNetwork { path: String },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: BiologySemanticHook },
     ExportProduct { graph_id: u64, format: BiologyExportFormat },
@@ -2351,6 +2355,11 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                 BiologyGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
             Ok(BiologyModalityOutput { success: true, query_result: Some(result), ..Default::default() })
+        }
+
+        BiologyModalityAction::ReadRegulatoryNetwork { path } => {
+            let r = grn::read_grn(&path)?;
+            Ok(BiologyModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 
         BiologyModalityAction::GetGraph { graph_id } => {
