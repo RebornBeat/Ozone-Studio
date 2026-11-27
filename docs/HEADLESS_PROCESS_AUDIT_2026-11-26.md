@@ -189,3 +189,8 @@ Radar and EM were already honest.
   - **audio and video:** invented the source (hash `hash_<id>`, 10 s / 44 100 Hz / WAV, 60 s / 1920×1080 / 30 fps / MP4), project 1 and "now" timestamps. They also silently replaced nodes / edges that failed to parse with an empty list.
   - **image:** invented the name, project and timestamps.
   - **Now:** each persist stores name / project / source (or recording_info) / metadata / timestamps; each loader reads them and errors on a node / edge parse failure. An older sidecar gives STATED unknowns, never invented values.
+- **Model replies, same sweep (confetti doctrine):**
+  - **Was:** `extract_json_array` / `extract_json_object` in 18 modality crates (plus control's `_static`) returned "[]" / "{}" when a reply had no JSON. The 58 callers then `unwrap_or_default()`-ed, so an unreadable reply was an EMPTY result with no trace.
+  - **Now:** they go through `shared/llm_review.rs`. Every reply with no bracket pair, or with invalid bracketed JSON, is appended WHOLE to `zsei_data/llm_unparsed_review.jsonl` (crate, expected kind, reason). Callers keep their shape.
+  - Call failures were already captured (`capture::capture_zero_shot_call`); `max_tokens` is already a hint, not a cap (prompt pipeline).
+  - **OPEN:** the review / refinement loop must READ `llm_unparsed_review.jsonl` (wire a reader); a retry-on-unreadable policy (the strength-N loop) per call site.

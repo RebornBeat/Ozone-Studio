@@ -44,6 +44,8 @@ mod capture;
 mod ozone_serve;
 #[path = "../../shared/stream_ui.rs"]
 mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
+#[path = "../../shared/llm_review.rs"]
+mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
 // Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
@@ -1115,8 +1117,8 @@ impl PipelineExecutor {
 
     fn generate_id(&self) -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 }
     fn now_iso8601(&self) -> String { format!("{}", self.generate_id()) }
-    fn extract_json_array(raw: &str) -> String { if let (Some(s), Some(e)) = (raw.find('['), raw.rfind(']')) { raw[s..=e].to_string() } else { "[]".to_string() } }
-    fn extract_json_object(raw: &str) -> String { if let (Some(s), Some(e)) = (raw.find('{'), raw.rfind('}')) { raw[s..=e].to_string() } else { "{}".to_string() } }
+    fn extract_json_array(raw: &str) -> String { llm_review::extract_reviewed(raw, '[', ']', "[]", env!("CARGO_PKG_NAME")) }   // 2026-11-27: unreadable replies are recorded for review (shared/llm_review.rs), never dropped silently
+    fn extract_json_object(raw: &str) -> String { llm_review::extract_reviewed(raw, '{', '}', "{}", env!("CARGO_PKG_NAME")) }   // 2026-11-27: unreadable replies are recorded for review (shared/llm_review.rs), never dropped silently
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
