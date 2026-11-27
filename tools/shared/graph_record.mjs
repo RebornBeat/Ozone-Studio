@@ -23,7 +23,7 @@ export function dataDir() {
 /** Validate + normalise a graph: unique ids, every edge endpoint exists, `name` set (the fan-out reads `name`), weights 1.0. Throws on structural errors. */
 export function normaliseGraph({ nodes, edges }) {
   if (!Array.isArray(nodes) || !nodes.length) throw new Error("graph has no nodes");
-  if (nodes.length > MAX_NODES || (edges?.length ?? 0) > MAX_EDGES) throw new Error(`graph is over the ${MAX_NODES}-node / ${MAX_EDGES}-edge cap`);
+  // (2026-11-27: the per-file node / edge limits no longer REJECT a graph — recordGraph SHARDS a larger one; see recordSharded)
   const ids = new Set();
   const ns = nodes.map((n, i) => {
     const node_id = Number(n.node_id ?? i + 1);
@@ -62,11 +62,14 @@ function containerBody(name, modality, parentId, keywords, topics) {
 export async function recordGraph(g) {
   try {
     const { nodes, edges } = normaliseGraph(g);
+    if (nodes.length > MAX_NODES || edges.length > MAX_EDGES) return await recordSharded(g, nodes, edges);
     const subject = String(g.subject ?? "").split("/").pop().slice(0, 120) || "unnamed";
     const name = `Graph[${g.kind}]: ${subject}`;
     const types = [...new Set(nodes.map((n) => n.node_type))];
-    const words = new Set([g.kind, subject.toLowerCase(), ...subject.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2), g.modality, "graph", ...types.map((t) => t.toLowerCase()), ...nodes.slice(0, 400).flatMap((n) => n.name.toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3))]);
-    const keywords = [...words].slice(0, 80);
+    // 2026-11-27: keywords from EVERY node (was the first 400 nodes, cut to 80 keywords: later nodes were unreachable by keyword search); the
+    // host's keyword gate (shape rules on write) still applies
+    const words = new Set([g.kind, subject.toLowerCase(), ...subject.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2), g.modality, "graph", ...types.map((t) => t.toLowerCase()), ...nodes.flatMap((n) => n.name.toLowerCase().split(/[^a-z0-9.\-]+/).filter((w) => w.length > 3))]);
+    const keywords = [...words];
     const topics = [...(g.summary ?? []).map((x) => String(x).slice(0, 300)).slice(0, 10), `graph:${g.kind}`, `subject:${subject}`, `modality:${g.modality}`, `nodes:${nodes.length}`, `edges:${edges.length}`, `node_types:${types.join(",").slice(0, 300)}`];
     const parent = g.parent_id ?? 8;
     const created = await zq({ CreateContainer: { parent_id: parent, container: containerBody(name, MODALITY[g.modality] ?? "Structured", parent, keywords, topics) } });
@@ -107,4 +110,48 @@ export async function deleteGraph(id) {
   const rel = c?.local_state?.storage?.object_store_path;
   await zq({ DeleteContainer: { container_id: id } });
   if (rel) { try { fs.unlinkSync(path.join(dataDir(), rel)); } catch { /* gone */ } }
+}
+
+
+/** SHARDED RECORDING (2026-11-27; capless: a graph over the per-file limits used to FAIL to record). Nodes are ordered breadth-first from the
+ *  entry points (any edge direction, so related nodes stay together; unreached nodes follow in their order) and packed GREEDILY into shards
+ *  that stay within MAX_NODES nodes AND MAX_EDGES internal edges. Each shard is recorded as its own graph container (a child of one parent
+ *  container); the parent's graph file lists the shards and holds EVERY cross-shard edge as {from_shard, from_node, to_shard, to_node,
+ *  edge_type, properties} — nothing is dropped. Span-out reaches the shards through the parent's structural children; graph_index reads each
+ *  shard file. Returns the parent id plus the shard ids. */
+async function recordSharded(g, nodes, edges) {
+  const adj = new Map(nodes.map((n) => [n.node_id, []]));
+  for (const e of edges) { adj.get(e.from_node).push(e.to_node); adj.get(e.to_node).push(e.from_node); }
+  const order = [], seen = new Set();
+  const starts = [...(g.entry_points ?? []).map(Number).filter((x) => adj.has(x)), ...nodes.map((n) => n.node_id)];
+  for (const s0 of starts) {
+    if (seen.has(s0)) continue; seen.add(s0); const q = [s0];
+    for (let qi = 0; qi < q.length; qi++) { const u = q[qi]; order.push(u); for (const v of adj.get(u)) if (!seen.has(v)) { seen.add(v); q.push(v); } }
+  }
+  const shardOf = new Map(); const shards = []; let cur = [], curEdges = 0;
+  for (const u of order) {
+    const internal = adj.get(u).filter((v) => shardOf.get(v) === shards.length).length;   // edges to nodes already in the current shard
+    if (cur.length && (cur.length + 1 > MAX_NODES || curEdges + internal > MAX_EDGES)) { shards.push(cur); cur = []; curEdges = 0; }
+    shardOf.set(u, shards.length); cur.push(u); curEdges += adj.get(u).filter((v) => shardOf.get(v) === shards.length && v !== u).length;
+  }
+  if (cur.length) shards.push(cur);
+  const byId = new Map(nodes.map((n) => [n.node_id, n]));
+  const subject = String(g.subject ?? "").split("/").pop().slice(0, 120) || "unnamed";
+  const parent = await recordGraph({ ...g, subject: `${subject} (sharded: ${shards.length} parts)`, nodes: [{ node_id: 1, node_type: "ShardedGraph", name: `${g.kind}: ${subject}`,
+    content: `${nodes.length} nodes / ${edges.length} edges in ${shards.length} shards`, properties: { nodes: nodes.length, edges: edges.length, shards: shards.length } }], edges: [], entry_points: [1] });
+  if (!parent.id) return { id: null, reason: `sharded parent not recorded: ${parent.reason}` };
+  const shardIds = [], cross = [];
+  for (let k = 0; k < shards.length; k++) {
+    const set = new Set(shards[k]);
+    const sub = { ...g, subject: `${subject} [shard ${k + 1}/${shards.length}]`, parent_id: parent.id, nodes: shards[k].map((id) => byId.get(id)),
+      edges: edges.filter((e) => set.has(e.from_node) && set.has(e.to_node)), entry_points: (g.entry_points ?? []).map(Number).filter((x) => set.has(x)) };
+    const r = await recordGraph(sub);
+    if (!r.id) return { id: parent.id, reason: `shard ${k + 1} not recorded: ${r.reason}`, shards: shardIds };
+    shardIds.push(r.id);
+  }
+  for (const e of edges) { const a = shardOf.get(e.from_node), b = shardOf.get(e.to_node); if (a !== b) cross.push({ from_shard: shardIds[a], from_node: e.from_node, to_shard: shardIds[b], to_node: e.to_node, edge_type: e.edge_type, properties: e.properties }); }
+  const abs = path.join(dataDir(), parent.file);
+  const pj = JSON.parse(fs.readFileSync(abs, "utf8")); pj.analysis = { ...(pj.analysis ?? {}), shards: shardIds, cross_shard_edges: cross, sharding: "breadth-first from entry points; greedy packing within the per-file node / edge limits" };
+  fs.writeFileSync(abs, JSON.stringify(pj));
+  return { id: parent.id, file: parent.file, sharded: true, shards: shardIds, cross_shard_edges: cross.length, nodes: nodes.length, edges: edges.length };
 }

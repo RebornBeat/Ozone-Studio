@@ -67,7 +67,7 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
 | graph-mcp `graph_build` | 512 MB fixed (removed 11-26, which exposed OOM) | **(b)** MemAvailable guard (11-27) |
 | `text.py` | 5 MB fixed refusal | REMOVED (the guard above covers memory) |
 | `phylo_graph.py` / `grn_graph.py` | 20 000 nodes / edges | REMOVED |
-| `tools/shared/graph_record.mjs` | 50 000 nodes / 200 000 edges: the whole recording fails | **OPEN, high:** generic SHARDED recording (sub-graph containers under one parent, cross-shard edges kept as relations; speech_corpus already shards by speaker) |
+| `tools/shared/graph_record.mjs` | 50 000 nodes / 200 000 edges: the whole recording failed; keywords from the first 400 nodes, cut to 80 | **FIXED (2026-11-27):** generic SHARDED recording (breadth-first from entry points, greedy packing within both limits; shard containers under one parent; EVERY cross-shard edge kept in the parent's file); keywords from every node |
 | craft-mcp 512 MB, ee-mcp 64 MB, cad-mcp 256 MB, ears-mcp MAX_BYTES, document-mcp (OZONE_DOCUMENT_MAX_MB), affinity-runner 20 MB base64 | fixed file-size refusals | **OPEN:** per tool, stream where possible, else the MemAvailable guard (each tool is read before changing) |
 | browser-mcp download cap | fixed byte cap on downloads | **DECIDE:** a security bound on untrusted downloads (quarantine) or a cap? Read with download_check's own rules |
 | browser-farm 32 KB value / command | message-size bounds on a remote control channel | **DECIDE:** protocol / security bound (likely keep, labelled) vs cap |
