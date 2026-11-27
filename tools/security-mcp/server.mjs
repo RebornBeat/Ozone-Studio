@@ -44,7 +44,7 @@ const PORT = Number(process.env.OZONE_SECURITY_PORT ?? 3240);
 
 function run(cmd, args) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 10000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: 10000, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err?.code ?? 0, stdout: stdout ?? "", stderr: (stderr ?? "").trim() });
     });
   });

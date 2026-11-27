@@ -44,7 +44,7 @@ const VENV_PYTHON = path.join(HERE, ".venv", "bin", "python3");
 
 function runPython(pythonBin, scriptPath, stdinObj, timeoutMs = 15000) {
   return new Promise((resolve) => {
-    const child = execFile(pythonBin, [scriptPath], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile(pythonBin, [scriptPath], { timeout: timeoutMs, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
       if (err && !stdout) {
         resolve({ success: false, error: (stderr || err.message || "python worker failed").trim() });
         return;

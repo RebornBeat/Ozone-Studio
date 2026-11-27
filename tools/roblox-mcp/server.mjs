@@ -35,7 +35,7 @@ function settings() {
   try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(path.join(DATA, "tool_settings", "roblox-mcp.json"), "utf8")) }; } catch { return { ...DEFAULTS }; }
 }
 function run(cmd, args, timeout = 15000) {
-  return new Promise((resolve) => execFile(cmd, args, { timeout, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) =>
+  return new Promise((resolve) => execFile(cmd, args, { timeout, encoding: "utf8", maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) =>
     resolve(err ? { ok: false, missing: err.code === "ENOENT", error: String(stderr || err.message).trim().slice(0, 300), stdout: stdout ?? "" } : { ok: true, stdout })));
 }
 function appId(s, key) {

@@ -34,7 +34,7 @@ function reply(res, code, body) {
 function runWorker(relPath) {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ root: ROOT, path: relPath });
-    execFile(PYTHON, [WORKER, payload], { timeout: 120000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(PYTHON, [WORKER, payload], { timeout: 120000, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
       if (err) {
         reject(new Error(`code graph worker failed: ${String(stderr || err.message).trim().slice(0, 400)}`));
         return;

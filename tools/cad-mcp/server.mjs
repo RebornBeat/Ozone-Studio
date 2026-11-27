@@ -42,7 +42,7 @@ async function handle(tool, input) {
     const abs = path.resolve(String(input.path ?? ""));
     if (!MESH_EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing mesh file (${MESH_EXT.join(" ")})`);
     if (!fs.existsSync(THREED)) return { success: false, error: `the 3D pipeline binary is missing (${THREED})` };
-    const stdout = await new Promise((resolve, reject) => execFile(THREED, ["--input", JSON.stringify({ type: "StudyMesh", data: { FromFile: { file_path: abs, object_name: null } } })], { timeout: 120000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" }, (e, so) => (so ? resolve(so) : reject(e ?? new Error("no output")))));
+    const stdout = await new Promise((resolve, reject) => execFile(THREED, ["--input", JSON.stringify({ type: "StudyMesh", data: { FromFile: { file_path: abs, object_name: null } } })], { timeout: 120000, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so) => (so ? resolve(so) : reject(e ?? new Error("no output")))));
     const r = JSON.parse(stdout);
     if (!r.success) return { success: false, error: r.error ?? "StudyMesh failed" };
     const studies = r.query_result;

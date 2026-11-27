@@ -80,3 +80,5 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
   - It silently skipped edges with no host relation name.
   - Now: every node and edge is kept, text and attributes are kept full, and unmapped relations are reported in `bounds.unmapped_relations`. The test is inverted (a large document is NOT truncated).
 - **image decode (2026-11-27):** the fixed 64 MP limit is replaced by a MemAvailable guard (w×h×4 bytes vs memory available now; the reason names tiled decoding). **OPEN:** tiled / streamed decoding for images larger than memory.
+- **execFile `maxBuffer` (2026-11-27): FIXED.** Every tool had fixed output limits (8 / 16 / 32 / 64 / 256 MB) that KILLED the child and failed the call when its output was larger. That hit ee, android, cerebrix, craft, code-graph, dna, connectome, ears, threed, security (5 modules), cad, roblox, graph and document. They are now `Infinity`; the output is in memory either way.
+  - **Still fixed and kept:** `timeout` values. They guard against hangs. **OPEN:** whether long jobs (studies over large files) need progress-based timeouts instead of fixed ones.

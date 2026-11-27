@@ -48,7 +48,7 @@ const ACTIVE_TEXT = [
   ["desktop_entry", /^\[Desktop Entry\]/m],
 ];
 
-const run = (cmd, args, timeout = 60000) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, missing: e?.code === "ENOENT", stdout: so ?? "", stderr: String(se ?? "").trim() })));
+const run = (cmd, args, timeout = 60000) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so, se) => res({ ok: !e, missing: e?.code === "ENOENT", stdout: so ?? "", stderr: String(se ?? "").trim() })));
 const which = (cmd) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, cmd)).find((p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 const check = (name, pass, evidence) => ({ check: name, pass: pass === null ? null : !!pass, evidence }); // pass:null = not applicable / not performed (said, never silently passed)
 

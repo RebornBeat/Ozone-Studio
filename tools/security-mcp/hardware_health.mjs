@@ -2,7 +2,7 @@
 // Every unreadable source is REPORTED as unreadable with the reason (never a silent zero). Tools: usb_ports, usb_events, crash_forensics, memory_pressure, build_guard.
 import fs from "node:fs";
 import { execFile } from "node:child_process";
-const run = (cmd, args, timeout = 15000) => new Promise((r) => execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (e, so, se) => r({ ok: !e, stdout: so ?? "", stderr: (se ?? "").trim() })));
+const run = (cmd, args, timeout = 15000) => new Promise((r) => execFile(cmd, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (e, so, se) => r({ ok: !e, stdout: so ?? "", stderr: (se ?? "").trim() })));
 const rd = (p) => { try { return fs.readFileSync(p, "utf8").trim(); } catch { return null; } };
 const ls = (p) => { try { return fs.readdirSync(p); } catch { return []; } };
 const USB = "/sys/bus/usb/devices";

@@ -77,7 +77,7 @@ function queryCircuitService(input, timeoutMs = 12000) {
 
 function runPython(pythonBin, scriptPath, stdinObj, timeoutMs = 20000) {
   return new Promise((resolve) => {
-    const child = execFile(pythonBin, [scriptPath], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile(pythonBin, [scriptPath], { timeout: timeoutMs, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
       if (err && !stdout) {
         resolve({ success: false, error: (stderr || err.message || "worker failed").trim() });
         return;

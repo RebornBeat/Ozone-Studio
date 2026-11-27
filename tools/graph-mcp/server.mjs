@@ -50,7 +50,7 @@ const AUTO = {   // auto-run analysis tools (autotool.py): tool -> accepted exte
   autotool_chem: { run: "chem", ext: [".sdf", ".smi", ".smiles"], modality: "chemistry", say: (r) => r.molecules.slice(0, 5).map((m) => `Molecule ${m.formula}: mass ${m.molecular_weight}, ${m.rings} rings, ${m.h_bond_donors} H-bond donors, ${m.h_bond_acceptors} acceptors, groups ${(Array.isArray(m.functional_groups) ? m.functional_groups.map((g) => g?.name ?? g?.group_type ?? String(g)) : Object.keys(m.functional_groups ?? {})).join(", ") || "none"}.`).concat(r.rejected?.length ? [`${r.rejected.length} of ${r.total} molecules rejected by the native parser (listed with errors).`] : []) },
 };
 const TOOLS = ["graph_modalities", "graph_build", "graph_crosslink", "judge_yes_no", "phone_profile_export", "graph_query", "graph_index", "graph_hit", "graph_link", "graph_tokens", "capability_gap", ...Object.keys(AUTO)];
-const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
+const run = (args, timeout) => new Promise((res) => execFile(PY, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding: "utf8" }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-400) })));
 
 async function handle(tool, input) {
   if (tool === "graph_modalities") return { success: true, output: Object.fromEntries(Object.entries(MODS).map(([k, v]) => [k, v.ext])) };

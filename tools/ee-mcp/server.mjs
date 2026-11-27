@@ -23,7 +23,7 @@ function kicad() {
   const dir = path.join(os.homedir(), "Apps");
   try { return fs.readdirSync(dir).filter((n) => /^kicad.*\.AppImage$/i.test(n)).map((n) => path.join(dir, n)).sort().pop() ?? null; } catch { return null; }
 }
-const run = (cmd, args, timeout = 240000, cwd) => new Promise((res) => execFile(cmd, args, { timeout, cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(0, 300) })));
+const run = (cmd, args, timeout = 240000, cwd) => new Promise((res) => execFile(cmd, args, { timeout, cwd, encoding: "utf8", maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(0, 300) })));
 function checkFile(p, ext) {
   const abs = path.resolve(String(p ?? ""));
   if (!abs.toLowerCase().endsWith(ext) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing ${ext} file`);

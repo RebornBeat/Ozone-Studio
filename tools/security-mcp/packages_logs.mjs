@@ -18,7 +18,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFile } from "node:child_process";
 
-const run = (cmd, args, timeout = 30000) => new Promise((r) => execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024 }, (e, so, se) => r({ ok: !e, code: e?.code ?? 0, stdout: so ?? "", stderr: (se ?? "").trim() })));
+const run = (cmd, args, timeout = 30000) => new Promise((r) => execFile(cmd, args, { timeout, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (e, so, se) => r({ ok: !e, code: e?.code ?? 0, stdout: so ?? "", stderr: (se ?? "").trim() })));
 const rd = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
 const REPO = process.env.OZONE_REPO_ROOT || path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
 

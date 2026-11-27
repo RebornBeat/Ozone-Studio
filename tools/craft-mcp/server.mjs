@@ -44,7 +44,7 @@ const MODS = {
 };
 Object.assign(MODS, JSON.parse(fs.existsSync(path.join(HERE, "modalities.extra.json")) ? fs.readFileSync(path.join(HERE, "modalities.extra.json"), "utf8") : "{}"));
 
-const run = (args, timeout = 300000) => new Promise((res) => execFile(PY, args, { timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-300) })));
+const run = (args, timeout = 300000) => new Promise((res) => execFile(PY, args, { timeout, encoding: "utf8", maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (e, so, se) => res({ ok: !e, out: String(so ?? ""), err: String(se ?? e?.message ?? "").slice(-300) })));
 function facts(o, depth = 0, prefix = "") {
   // readable sentences from a study result: scalar facts and short nested ones (no raw arrays of numbers)
   const out = [];

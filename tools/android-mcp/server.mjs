@@ -52,7 +52,7 @@ const PORT = Number(process.env.OZONE_ANDROID_PORT ?? 3277);
 const DATA_DIR = path.resolve(process.env.OZONE_ANDROID_DATA_DIR ?? path.join(HERE, "data"));
 const SCREENSHOT_DIR = path.join(DATA_DIR, "screenshots");
 const APK_DIR = path.join(DATA_DIR, "apks");
-const MAX_BUFFER = 16 * 1024 * 1024;
+const MAX_BUFFER = Infinity;   // 2026-11-27: was 16 MB — a larger adb output (screencap, pulled file) failed the call
 const SERIAL_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 

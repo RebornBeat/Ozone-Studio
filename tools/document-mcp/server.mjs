@@ -35,7 +35,7 @@ const PORT = Number(process.env.OZONE_DOCUMENT_PORT ?? 3282);
 const MAX_BYTES = Number(process.env.OZONE_DOCUMENT_MAX_MB ?? 200) * 1024 * 1024;   // 2026-11-27: no longer enforced (memory guard); kept so an old env setting is not an error
 const TOOLS = ["document_info", "document_extract", "document_images", "document_formats"];
 
-function run(cmd, args, { timeout = 120000, maxBuffer = 256 * 1024 * 1024, encoding = "utf8" } = {}) {
+function run(cmd, args, { timeout = 120000, maxBuffer = Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */, encoding = "utf8" } = {}) {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout, maxBuffer, encoding }, (err, stdout, stderr) => {
       if (err && err.code === "ENOENT") resolve({ ok: false, missing: true, error: `${cmd} not installed` });

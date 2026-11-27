@@ -32,7 +32,7 @@ const CAD_CLOCK = path.join(HERE, "clock_cad.py");
 
 function runBlender(scriptPath, args, timeoutMs = 20000) {
   return new Promise((resolve) => {
-    execFile("blender", ["--background", "--python", scriptPath, "--", ...args], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("blender", ["--background", "--python", scriptPath, "--", ...args], { timeout: timeoutMs, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
       if (err) {
         const timedOut = err.killed || err.signal === "SIGTERM";
         resolve({
@@ -92,7 +92,7 @@ const server = createServer((req, res) => {
       } else if (tool === "cad_clock_generate") {
         // Solid-model clock (CadQuery/OpenCascade) -> STEP + STL. Separate process from Blender; never run together.
         const outDir = input.output_dir || `/tmp/ozone_cad_clock_${Date.now()}`;
-        const out = await new Promise((resolve) => execFile(CAD_PY, [CAD_CLOCK, outDir, String(input.radius_mm ?? 150)], { timeout: 120000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const out = await new Promise((resolve) => execFile(CAD_PY, [CAD_CLOCK, outDir, String(input.radius_mm ?? 150)], { timeout: 120000, maxBuffer: Infinity /* 2026-11-27: no fixed output cap (a large output failed the call) */ }, (err, stdout, stderr) => {
           if (err) { resolve({ success: false, error: (stderr || err.message || "cad failed").trim().slice(-600) }); return; }
           const line = stdout.split("\n").reverse().find((l) => l.trim().startsWith("{"));
           try { resolve(JSON.parse(line)); } catch { resolve({ success: false, error: `bad cad worker output: ${stdout.slice(-300)}` }); }
