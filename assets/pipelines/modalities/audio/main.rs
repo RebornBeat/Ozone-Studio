@@ -1691,6 +1691,8 @@ struct Features {
     centroid_hz: Vec<f64>,
     flux: Vec<f64>,
     chroma: [f64; 12],
+    /// 2026-11-27: per-FRAME chroma (same bins as `chroma`), for chords and section boundaries
+    chroma_frames: Vec<[f64; 12]>,
     /// frames x SPEC_ROWS band energies in dB (flattened row-major by frame)
     band_db: Vec<f32>,
     band_edges_hz: Vec<f32>,
@@ -1724,6 +1726,7 @@ fn analyze_signal(pcm: &Pcm) -> Features {
     let mut centroid = Vec::new();
     let mut flux = Vec::new();
     let mut chroma = [0.0f64; 12];
+    let mut chroma_frames: Vec<[f64; 12]> = Vec::new();
     let mut band_db: Vec<f32> = Vec::new();
     let mut prev: Option<Vec<f64>> = None;
     let mut start = 0usize;
@@ -1741,14 +1744,17 @@ fn analyze_signal(pcm: &Pcm) -> Features {
             None => 0.0,
         };
         flux.push(fl);
+        let mut cf = [0.0f64; 12];
         for (k, m) in mags.iter().enumerate().skip(1) {
             let f = k as f64 * bin_hz;
             if f >= 60.0 && f <= 5000.0 {
                 let midi = 69.0 + 12.0 * (f / 440.0).log2();
                 let pc = (midi.round() as i64).rem_euclid(12) as usize;
                 chroma[pc] += *m;
+                cf[pc] += *m;
             }
         }
+        chroma_frames.push(cf);
         for r in 0..SPEC_ROWS {
             let (lo, hi) = (band_edges[r], band_edges[r + 1]);
             let k0 = (lo / bin_hz).floor() as usize;
@@ -1771,6 +1777,7 @@ fn analyze_signal(pcm: &Pcm) -> Features {
         centroid_hz: centroid,
         flux,
         chroma,
+        chroma_frames,
         band_db,
         band_edges_hz: band_edges.iter().map(|&e| e as f32).collect(),
     }
@@ -2035,7 +2042,8 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
                 ph += 0.5;
             }
             let mut t = best_phase;
-            while (t.round() as usize) < f.flux.len() && beats.len() < 5000 {
+            // 2026-11-27: the 5000-beat cap is removed (a long recording keeps every beat)
+            while (t.round() as usize) < f.flux.len() {
                 beats.push((t * hop_s) as f32);
                 t += period;
             }
@@ -2052,8 +2060,15 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
     }
     absent.insert("time_signature".to_string(), "meter detection is not implemented".to_string());
     absent.insert("downbeats".to_string(), "needs meter detection, which is not implemented".to_string());
-    absent.insert("sections".to_string(), "structure segmentation is not implemented".to_string());
-    absent.insert("chords".to_string(), "no chord-recognition model in this pipeline".to_string());
+    // 2026-11-27: chords + section boundaries PORTED from ears-mcp music_study.py (chord templates / chroma novelty) — rules, labelled
+    let chords = chords_from_chroma(&f.chroma_frames, hop_s, 0.5);
+    if chords.is_empty() {
+        absent.insert("chords".to_string(), "no chroma frames (audio too short)".to_string());
+    }
+    let sections = sections_from_chroma(&f.chroma_frames, hop_s, duration, 4.0);
+    if sections.is_empty() {
+        absent.insert("sections".to_string(), "no chroma-novelty boundary (or audio shorter than two 4 s windows)".to_string());
+    }
     absent.insert("melody".to_string(), "no pitch-tracking model in this pipeline".to_string());
     absent.insert("genre".to_string(), "no genre classifier in this pipeline".to_string());
     absent.insert("instruments".to_string(), "no instrument classifier in this pipeline".to_string());
@@ -2080,8 +2095,8 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
         time_signature: String::new(),
         beats,
         downbeats: vec![],
-        sections: vec![],
-        chords: vec![],
+        sections,
+        chords,
         melody: None,
         genre: None,
         instruments: vec![],
@@ -2089,6 +2104,76 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
         valence_curve: vec![],
         absent,
     }
+}
+
+/// CHORDS (port of music_study.chords, 2026-11-27): chroma summed over `seg_s` segments, Pearson-correlated with the 24 major / minor
+/// triad templates; the best template labels the segment when its correlation > 0.6 (the legacy RULE, kept), else "N"; equal adjacent
+/// labels merge. `confidence` carries the MEASURED template correlation of the segment (not a model's self-report); "N" carries the best
+/// correlation that failed the rule. Difference from the legacy: the engine's frame grid (~32 ms window, 60–5000 Hz) instead of a 4096-sample
+/// window over 55–2000 Hz — recorded for the comparison run.
+fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<ChordEvent> {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    if frames.is_empty() || hop_s <= 0.0 { return vec![]; }
+    let mut tmpl: Vec<(String, [f64; 12])> = Vec::new();
+    for root in 0..12 {
+        for (suffix, iv) in [("", [0usize, 4, 7]), ("m", [0, 3, 7])] {
+            let mut t = [0.0f64; 12];
+            for i in iv { t[(root + i) % 12] = 1.0; }
+            tmpl.push((format!("{}{}", NAMES[root], suffix), t));
+        }
+    }
+    let per = ((seg_s / hop_s) as usize).max(1);
+    let mut out: Vec<ChordEvent> = Vec::new();
+    let mut i = 0;
+    while i < frames.len() {
+        let mut c = [0.0f64; 12];
+        for fr in &frames[i..(i + per).min(frames.len())] { for k in 0..12 { c[k] += fr[k]; } }
+        let (mut lab, mut best) = ("N".to_string(), f64::MIN);
+        if c.iter().sum::<f64>() > 0.0 {
+            for (name, t) in &tmpl { let r = pearson(&c, t); if r > best { best = r; lab = name.clone(); } }
+            if best <= 0.6 { lab = "N".to_string(); }
+        }
+        let t0 = (i as f64 * hop_s) as f32;
+        let t1 = t0 + seg_s as f32;
+        match out.last_mut() {
+            Some(last) if last.chord == lab => { last.end_time = t1; }
+            _ => out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, confidence: if best == f64::MIN { 0.0 } else { best as f32 } }),
+        }
+        i += per;
+    }
+    out
+}
+
+/// SECTION BOUNDARIES (port of music_study.sections, 2026-11-27): novelty = 1 - Pearson(mean chroma of the `win_s` before, mean chroma of
+/// the `win_s` after) at each frame; local maxima above 0.25 (the legacy project-choice threshold, kept as a RULE) are boundaries, taken
+/// strongest first and at least one window apart. Sections are the spans between boundaries; `label` is positional ("section N") — no
+/// verse / chorus naming (not computed); `confidence` carries the MEASURED novelty at the section's opening boundary (0 for the first).
+fn sections_from_chroma(frames: &[[f64; 12]], hop_s: f64, duration: f32, win_s: f64) -> Vec<MusicSection> {
+    if hop_s <= 0.0 { return vec![]; }
+    let k = ((win_s / hop_s) as usize).max(2);
+    if frames.len() <= 2 * k { return vec![]; }
+    let mean = |a: usize, b: usize| { let mut m = [0.0f64; 12]; for fr in &frames[a..b] { for j in 0..12 { m[j] += fr[j]; } } let n = (b - a) as f64; m.iter_mut().for_each(|x| *x /= n); m };
+    let sd = |m: &[f64; 12]| { let mu = m.iter().sum::<f64>() / 12.0; (m.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 12.0).sqrt() };
+    let mut nov = vec![0.0f64; frames.len()];
+    for i in k..(frames.len() - k) {
+        let (a, b) = (mean(i - k, i), mean(i, i + k));
+        nov[i] = if sd(&a) > 0.0 && sd(&b) > 0.0 { 1.0 - pearson(&a, &b) } else { 0.0 };
+    }
+    let mut peaks: Vec<usize> = (1..nov.len() - 1).filter(|&i| nov[i] > 0.25 && nov[i] >= nov[i - 1] && nov[i] >= nov[i + 1]).collect();
+    peaks.sort_by(|&a, &b| nov[b].partial_cmp(&nov[a]).unwrap_or(std::cmp::Ordering::Equal));
+    let mut chosen: Vec<usize> = Vec::new();
+    for i in peaks { if chosen.iter().all(|&j| (i as i64 - j as i64).unsigned_abs() as usize > k) { chosen.push(i); } }
+    if chosen.is_empty() { return vec![]; }
+    chosen.sort();
+    let mut out = Vec::new();
+    let mut prev_t = 0.0f32; let mut prev_nov = 0.0f32;
+    for (n, &i) in chosen.iter().enumerate() {
+        let t = (i as f64 * hop_s) as f32;
+        out.push(MusicSection { label: format!("section {}", n + 1), start_time: prev_t, end_time: t, confidence: prev_nov, repetition: None });
+        prev_t = t; prev_nov = nov[i] as f32;
+    }
+    out.push(MusicSection { label: format!("section {}", chosen.len() + 1), start_time: prev_t, end_time: duration, confidence: prev_nov, repetition: None });
+    out
 }
 
 fn pearson(a: &[f64], b: &[f64]) -> f64 {

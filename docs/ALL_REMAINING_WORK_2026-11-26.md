@@ -271,3 +271,7 @@ Nothing here is new scope: each line points to where it is defined. Status words
 4. The new native readers (KiCad, Newick, edge lists, GEO, GRN).
 5. Per-tool capless streaming.
 6. The remaining §1 list.
+- **2026-11-27 audio:**
+  - Native chords and section boundaries (per-frame chroma, ported rules); `music_study` reports native values with Python as the parity reference.
+  - The 5000-beat cap is removed.
+  - `MAX_ANALYSIS_FRAMES` skipping samples on long audio is recorded as OPEN (capless).

@@ -244,10 +244,31 @@ def study(path):
     r["file"] = os.path.basename(path)
     r["source_was_stereo"] = bool(stereo)
     mono = (a[0] + a[1]) / 2
-    r["chords"] = chords(mono)   # EDITED 2026-11-25: every chord segment kept (the old `[:200]` was a cap)
-    r["sections"] = sections(mono)
+    # 2026-11-27: chords + sections are measured by the NATIVE audio engine (AnalyzeMusic; ported from the functions below). The Python
+    # chords() / sections() stay as the PARITY REFERENCE (legacy rule: kept for comparison until the native run is recorded), reported
+    # beside the native values, never in their place.
+    nm = native_music(path)
+    r["chords"] = nm.get("chords"); r["sections"] = nm.get("sections")
+    if nm.get("error"): r["native_music_error"] = nm["error"]
+    r["parity_reference_python"] = {"chords": chords(mono), "sections": sections(mono), "status": "PARITY REFERENCE ONLY (legacy Python measurement)"}
     r["loudness"] = native_loudness(path)   # EDITED 2026-11-25: the NATIVE audio engine's BS.1770-4 integrated loudness (any sample rate) replaces ffmpeg's ebur128
     return r
+
+
+def native_music(path):
+    """Chords + section boundaries from the audio PIPELINE (`AnalyzeMusic`, chords_from_chroma / sections_from_chroma); an absent value
+    comes back with the engine's reason, never an empty list pretending to be a measurement."""
+    import subprocess
+    binp = os.environ.get("OZONE_AUDIO_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "pipelines", "release", "audio"))
+    p = subprocess.run([binp, "--input", json.dumps({"action": {"type": "AnalyzeMusic", "audio_data": {"FilePath": path}, "extract_beats": True, "extract_chords": True}})], capture_output=True, text=True, timeout=86400)
+    try: j = json.loads(p.stdout)
+    except Exception: return {"error": f"native audio engine returned no JSON: {(p.stderr or p.stdout)[:300]}"}
+    if not j.get("success"): return {"error": j.get("error")}
+    res = j.get("result") or {}; absent = res.get("absent") or {}
+    out = {"engine": "audio pipeline AnalyzeMusic"}
+    for k in ("chords", "sections"):
+        out[k] = res.get(k) if res.get(k) else {"value": None, "absent_reason": absent.get(k, "not reported")}
+    return out
 
 
 def native_loudness(path):
