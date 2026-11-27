@@ -288,3 +288,8 @@ Nothing here is new scope: each line points to where it is defined. Status words
     - the control-group regex `control|ctrl|normal|healthy|wt` is a static rule standing in for a judgement (CALL_SITE_EXPANSION candidate);
     - top-3 SimilarTo is a fixed count;
     - categorical variables with more than N/2 levels are skipped (rule).
+- **2026-11-27, the three Python STUDIES that keep the lossy readers until their native port (current code, not legacy):**
+  - **grn:** a non-numeric sign word was +1 (invented). Sign words are now read and anything else is unknown; coherence is computed only with all three signs known.
+  - **pcb_study:** KiCad 5 `module` footprints are read; arcs are COUNTED as not analysed; numbers that defaulted to 0.0 are COUNTED.
+  - **phylo:** a multi-tree file is no longer refused (the first tree is studied, further trees counted); stripped `[..]` annotations are COUNTED.
+  - The native readers (ReadKicadPcb, ReadNewick, ReadRegulatoryNetwork) read all of it. The study ports stay OPEN.

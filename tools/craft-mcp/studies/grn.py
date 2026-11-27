@@ -22,8 +22,11 @@ def read_edges(path):
             if len(p) < 2: continue
             sign = 1
             if len(p) >= 3:
+                # 2026-11-27: a non-numeric third column became +1 (INVENTED). Sign words are read; anything else is UNKNOWN (None), never guessed
                 try: sign = 1 if float(p[2]) >= 0 else -1
-                except ValueError: sign = 1
+                except ValueError:
+                    w = p[2].lower()
+                    sign = 1 if w in ("+", "activation", "activates", "activator", "activating", "positive") else -1 if w in ("-", "repression", "represses", "repressor", "repressing", "inhibition", "inhibits", "inhibitor", "negative") else None
             edges.append((p[0], p[1], sign))
     if not edges: raise ValueError("no edges found")
     return edges
@@ -48,6 +51,7 @@ def count_ffl(out, sign=None):
                 if x in out.get(z, ()) or y in out.get(z, ()): continue
                 n += 1
                 if sign is not None:
+                    if None in (sign[(x, z)], sign[(x, y)], sign[(y, z)]): continue   # 2026-11-27: coherence needs all three signs known
                     direct = sign[(x, z)]; indirect = sign[(x, y)] * sign[(y, z)]
                     if direct == indirect: coh += 1
                     else: inc += 1

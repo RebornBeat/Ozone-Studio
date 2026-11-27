@@ -34,10 +34,14 @@ def find(node, name):
     return [c for c in node if isinstance(c, list) and c and c[0] == name]
 
 
+UNPARSED = []   # 2026-11-27: every number that failed to parse (the 0.0 default is still returned for the arithmetic below, but each one is COUNTED and reported — the native reader returns it absent)
+
+
 def num(x, d=0.0):
     try:
         return float(x)
     except Exception:
+        UNPARSED.append(str(x)[:40])
         return d
 
 
@@ -119,6 +123,7 @@ def zone_net_name(z, nets):
 
 
 def study(path):
+    UNPARSED.clear()
     with open(path, encoding="utf8") as fh:
         tree = parse(fh.read())
     nets = {int(n[1]): n[2] for n in find(tree, "net") if len(n) >= 3 and n[1].lstrip("-").isdigit()}
@@ -163,7 +168,7 @@ def study(path):
             gnd_zones.append({"net": zname, "layer": (find(z, "layer") or [[None, None]])[0][1] if find(z, "layer") else None})
     # footprints: reference, value, position, pads (absolute, net)
     fps = []
-    for f in find(tree, "footprint"):
+    for f in find(tree, "footprint") + find(tree, "module"):   # 2026-11-27: KiCad 5 boards use (module …): they gave ZERO footprints before
         at = find(f, "at")[0]
         fx, fy, rot = num(at[1]), num(at[2]), num(at[3]) if len(at) > 3 else 0.0
         ref = val = ""
@@ -231,6 +236,7 @@ def study(path):
         "footprints": len(fps), "footprints_by_prefix": by_prefix, "nets": len(all_net_names(tree, nets)),
         "pad_extent_mm": [round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)],
         "tracks": len(segs), "track_width_histogram_mm": dict(sorted(wh.items())), "vias": len(vias),
+        "arc_tracks_not_analysed": len(find(tree, "arc")), "unparsed_numbers_defaulted_to_0": len(UNPARSED),   # 2026-11-27: KiCad 7+ arcs were silently ignored; now counted (the native ReadKicadPcb measures them)
         "corners": {"right_angle": right, "forty_five": diag, "other": other},
         "ground_zones": gnd_zones, "has_ground_plane": bool(gnd_zones),
         "decoupling_100n": {"count": len(dec), "within_3mm": sum(1 for d in dist if d <= 3.0), "farther_than_10mm": sum(1 for d in dist if d > 10.0), "median_mm": dist[len(dist) // 2] if dist else None, "worst": dec and max(dec, key=lambda d: d["distance_mm"])},

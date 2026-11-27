@@ -20,7 +20,10 @@ class Node:
 
 
 def parse_newick(text):
-    s = re.sub(r"\[[^\]]*\]", "", text).strip()          # comments
+    # 2026-11-27: [..] comments carry NHX / BEAST annotations; they are still removed for THIS parser (the native ReadNewick keeps them on
+    # their node), but now COUNTED in parse_newick.stripped_annotations so the study reports what it did not read
+    parse_newick.stripped_annotations = len(re.findall(r"\[[^\]]*\]", text))
+    s = re.sub(r"\[[^\]]*\]", "", text).strip()
     i = 0
     def label():
         nonlocal i
@@ -57,7 +60,10 @@ def parse_newick(text):
         return n
     root = subtree()
     if i < len(s) and s[i] == ";": i += 1
-    if s[i:].strip(): raise ValueError("unexpected text after the tree")
+    # 2026-11-27: a file with several trees was REFUSED here; the first tree is studied and the rest are COUNTED (parse_newick.more_trees);
+    # the native ReadNewick reads every tree
+    rest = s[i:].strip(); parse_newick.more_trees = rest.count(";") if rest else 0
+    if rest and not rest.endswith(";"): raise ValueError("unexpected text after the tree (not a further ';'-terminated tree)")
     return root
 
 
@@ -155,7 +161,7 @@ def study(path):
     internal = [n for n in nodes if n.children]
     unary = [n for n in internal if len(n.children) == 1]
     degs = [len(n.children) for n in internal]
-    out = {"file": os.path.basename(path), "tips": len(tips), "internal_nodes": len(internal), "unary_nodes": len(unary),
+    out = {"file": os.path.basename(path), "annotations_not_read": getattr(parse_newick, "stripped_annotations", 0), "further_trees_not_studied": getattr(parse_newick, "more_trees", 0), "tips": len(tips), "internal_nodes": len(internal), "unary_nodes": len(unary),
            "polytomies": sum(1 for d in degs if d > 2), "max_children": max(degs) if degs else 0,
            "root_children": len(root.children), "root_looks": "rooted (bifurcating root)" if len(root.children) == 2 else "trifurcating or multifurcating root (unrooted-looking)" if len(root.children) >= 3 else "unary root",
            "depth_nodes": depth_max(root), "cherries": sum(1 for n in internal if len(n.children) == 2 and all(not c.children for c in n.children)),
