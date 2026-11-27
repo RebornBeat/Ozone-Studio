@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[path = "../../shared/matfile.rs"]
+mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
 mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
 mod matfile;   // 2026-11-25: native MATLAB Level-5 reader (replaces scipy.io.loadmat for EEGLAB .set)
 use std::collections::HashMap;
@@ -62,6 +63,18 @@ pub enum EEGAction {
         bands: Vec<FrequencyBand>,
         #[serde(default)]
         segment_seconds: Option<f32>,
+    },
+    /// 2026-11-27 (EDITED, uncompiled/untested): native MULTICHANNEL WINDOW ANALYSIS (signal_windows.rs) for any time series (EEG / IMU /
+    /// haptic): channel stats, per-window channel power, per-band peak channel, channel-pair power correlations. Needs raw channels and a
+    /// stated sample rate (EEGData::Raw). Bands, window length and the |r| nomination threshold are the caller's (no defaults invented
+    /// beyond the legacy's stated 1 s / 0.5).
+    SignalWindows {
+        eeg_data: EEGData,
+        bands: Vec<signal_windows::WindowBand>,
+        #[serde(default)]
+        window_s: Option<f64>,
+        #[serde(default)]
+        min_abs_r: Option<f64>,
     },
     /// Full EEG analysis
     Analyze {
@@ -197,6 +210,7 @@ pub enum EEGResult {
     Link(LinkResult),
     Hook(HookResult),
     Empty,
+    SignalWindows(signal_windows::SignalWindowsResult),
     /// 2026-11-25: untagged catch-all value variant kept LAST so it cannot shadow the typed variants on deserialisation
     MatContents(serde_json::Value),
 }
@@ -948,6 +962,15 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 matfile::MatVal::Unsupported { class, reason } => serde_json::json!({"class": "unsupported", "mx_class": class, "reason": reason}),
             } }
             ("ReadMat", EEGResult::MatContents(serde_json::Value::Object(vars.iter().map(|(k, v)| (k.clone(), js(v))).collect())))
+        }
+
+        EEGAction::SignalWindows { eeg_data, bands, window_s, min_abs_r } => {
+            let (chs, fs) = match &eeg_data {
+                EEGData::Raw { channels, sample_rate, .. } => (channels.iter().map(|c| (c.name.clone(), c.data.clone())).collect::<Vec<_>>(), *sample_rate as f64),
+                _ => return Err("SignalWindows needs raw channel data (EEGData::Raw) with a stated sample_rate; a file must be decoded by its reader first".to_string()),
+            };
+            let r = signal_windows::signal_windows(&chs, fs, window_s.unwrap_or(1.0), &bands, min_abs_r.unwrap_or(0.5))?;
+            ("SignalWindows", EEGResult::SignalWindows(r))
         }
 
         EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
