@@ -170,6 +170,18 @@ fn compute_grid_regions(v: &Value) -> String {
     order.sort_by(|&a, &b| comps[b].px.cmp(&comps[a].px).then(a.cmp(&b)));
     let keep: std::collections::HashSet<usize> = order.iter().cloned().collect();
     let key_of = |i: usize| format!("region{}", i);
+    // 2026-11-27: the component SHAPE — every pixel, run-length encoded per row as [y, x_start, x_end_inclusive] — so the region is not reduced to its
+    // bbox + count (geometry stripping); exact, lossless, no cap
+    let mut runs: HashMap<usize, Vec<[usize; 3]>> = HashMap::new();
+    for y in 0..h {
+        let mut x = 0;
+        while x < w {
+            let l = label[y * w + x];
+            if l < 0 || !keep.contains(&(l as usize)) { x += 1; continue; }
+            let x0 = x; while x + 1 < w && label[y * w + x + 1] == l { x += 1; }
+            runs.entry(l as usize).or_default().push([y, x0, x]); x += 1;
+        }
+    }
 
     let mut nodes = vec![node(
         "grid",
@@ -202,6 +214,7 @@ fn compute_grid_regions(v: &Value) -> String {
                 "peak": r6(c.peak),
                 "peak_xy": [c.peak_xy.0, c.peak_xy.1],
                 "centroid_px": [r6(c.sx / c.px as f64 + 0.5), r6(c.sy / c.px as f64 + 0.5)],
+                "pixel_runs": runs.get(&i).cloned().unwrap_or_default(),
                 // 2026-11-27: was "confidence": "certain" (no confidence values, operator doctrine) — the basis is stated instead
                 "basis": "threshold component (deterministic)"
             }),
