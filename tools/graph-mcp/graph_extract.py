@@ -24,7 +24,7 @@ EXTRACTORS = {
     "chemistry": ("chem", [".xyz"]), "kinematics": ("kin", [".urdf"]),
     # LEGACY comparison extractors (2026-11-26): the pre-convergence Python versions, run ONLY when named explicitly; never auto-picked
     "chemistry_legacy": ("chem_legacy", [".xyz"]), "kinematics_legacy": ("kin_legacy", [".urdf"]),
-    "geospatial_legacy": ("geo_legacy", [".geojson", ".json", ".gpx"]), "protein_legacy": ("protein_legacy", [".fa", ".fasta", ".faa"]), "dna_legacy": ("dna_legacy", [".fa", ".fasta", ".fna", ".txt"]), "network": ("net", [".csv", ".json", ".txt", ".gml"]), "geospatial": ("geo", [".geojson", ".json", ".gpx"]),
+    "text_legacy": ("text_legacy", [".txt", ".md"]), "geospatial_legacy": ("geo_legacy", [".geojson", ".json", ".gpx"]), "protein_legacy": ("protein_legacy", [".fa", ".fasta", ".faa"]), "dna_legacy": ("dna_legacy", [".fa", ".fasta", ".fna", ".txt"]), "network": ("net", [".csv", ".json", ".txt", ".gml"]), "geospatial": ("geo", [".geojson", ".json", ".gpx"]),
     "signal": ("sigseries", [".csv", ".npz", ".npy"]), "grid": ("grid", [".csv", ".npy", ".mat"]), "lines": ("lines", [".png", ".jpg", ".jpeg"]), "hue": ("hue", [".png", ".jpg", ".jpeg"]), "text": ("text", [".txt", ".md"]), "code": ("codegraph", [".py", ".rs", ".js", ".mjs", ".ts"]), "math": ("mathdoc", [".math", ".txt"]), "audio": ("audio", [".wav", ".mp3", ".flac", ".ogg", ".m4a"]), "radar": ("radar_graph", [".json"]), "baseline": ("baseline_graph", [".json"]), "video": ("video", [".mp4", ".mkv", ".webm", ".mov", ".avi"]),
 }
 

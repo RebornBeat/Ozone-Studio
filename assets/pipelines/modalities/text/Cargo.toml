@@ -11,6 +11,7 @@ name = "text"
 path = "main.rs"
 
 [dependencies]
+regex = "1.10"
 async-trait = "0.1.81"
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.11", features = ["json"] }

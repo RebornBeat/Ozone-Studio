@@ -49,6 +49,6 @@ Native readers for KiCad, Newick, edge lists, GEO matrices and GRN edge lists; t
 | dna | converged (dna_legacy kept). Ported natively first: GC per 500 bp window, circular origin-wrap ORFs (forward; reverse = gap), soft-masking. Native multi-record CHIMERA bug fixed (one record per call) |
 | protein | converged (protein_legacy kept). Ported natively first: GRAVY 50-residue windows, tryptic digest + monoisotopic masses (unknown residues never 0) |
 | geo | converged (geo_legacy kept): native Analyze + CreateGraph(structural_only). Gaps: region-region holes in exact_relation; GPX 50-point segments |
-| text | readability + normalize ported (Readability / NormalizeWhitespace actions); definitions / citations / discourse cues / MATTR comparison still to do; extractor not switched |
+| text | converged (text_legacy kept): native Readability + NormalizeWhitespace + StructureDocument (faithful port) |
 | audio (chords + sections), sigseries, grid | not started |
 | pcb (KiCad), phylo (Newick), net (edge lists), expr (GEO matrices), grn | no native reader yet |

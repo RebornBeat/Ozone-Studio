@@ -1408,6 +1408,10 @@ pub enum TextModalityAction {
     /// Deterministic whitespace normalization (readability.rs `normalize_whitespace`; ported from pipeline 20, paragraph breaks kept).
     NormalizeWhitespace { text: String },
 
+    /// 2026-11-27: native DOCUMENT STRUCTURE (structure.rs — port of the graph tool's text extractor): sections, paragraphs, sentences, discourse
+    /// cues, definitions, citations, entities + years, entity co-occurrence, readability. Deterministic, no model.
+    StructureDocument { text: String },
+
     /// Detect modalities present in a chunk — 1x1 in order, dual 5x
     /// validation. No true_text, no unknown: prose is covered by sentence
     /// extraction; only non-prose spans are reported.
@@ -1562,6 +1566,10 @@ pub struct TextModalityOutput {
     /// Native text statistics + readability (TextModalityAction::Readability).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub readability: Option<readability::Readability>,
+
+    /// Native document structure (TextModalityAction::StructureDocument).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub document_structure: Option<Value>,
 }
 
 impl Default for TextModalityOutput {
@@ -1569,6 +1577,7 @@ impl Default for TextModalityOutput {
         Self {
             success: false,
             readability: None,
+            document_structure: None,
             error: None,
             analysis: None,
             graph_id: None,
@@ -2534,6 +2543,7 @@ impl TextModalityPipeline {
 
             TextModalityAction::Readability { text } => TextModalityOutput { success: true, readability: Some(readability::measure(&text)), ..Default::default() },
             TextModalityAction::NormalizeWhitespace { text } => TextModalityOutput { success: true, normalized_text: Some(readability::normalize_whitespace(&text)), ..Default::default() },
+            TextModalityAction::StructureDocument { text } => TextModalityOutput { success: true, document_structure: Some(structure::structure(&text)), ..Default::default() },
 
             TextModalityAction::TriggerSemanticHook {
                 graph_id,
@@ -8333,6 +8343,8 @@ mod ozone_serve;
 
 // Native text statistics + readability (2026-11-26).
 mod readability;
+// Native document structure (2026-11-27; port of the graph tool's text extractor).
+mod structure;
 
 /// K-ALGORITHM contracts (shared with the host crate — single source).
 #[path = "../../../../shared/contracts/k_validation.rs"]
