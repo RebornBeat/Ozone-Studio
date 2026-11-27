@@ -3,16 +3,21 @@
 //! with `extract_json_array` / `extract_json_object`, which returned "[]" / "{}" when no bracket pair was found — and the callers then parsed with
 //! `unwrap_or_default()`, so an unreadable reply became an EMPTY result with no trace. This keeps the callers' shape (they still receive the
 //! fallback) but every reply that has no bracket pair, or whose bracketed text is NOT valid JSON, is appended — whole, uncut — to
-//! `<data>/llm_unparsed_review.jsonl` with the crate, the expected kind and the reason, where the review / refinement loop reads it.
+//! `<capture data dir>/model_calls/llm_unparsed_review.jsonl` with the crate, the expected kind and the reason, where the review / refinement loop reads it.
 //! Call failures (`llm_zero_shot` returning Err) are recorded the same way through `record_call_failure`.
 use std::io::Write;
 
+/// Same directory + env as shared/capture.rs (`<capture data dir>/model_calls/`), so the host's capture routes and the review loop read it beside
+/// `pipeline_zero_shot_calls.jsonl` (host route: GET /capture/unparsed-replies).
 fn review_path() -> std::path::PathBuf {
-    let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    std::path::Path::new(&dir).join("llm_unparsed_review.jsonl")
+    let dir = std::env::var("OZONE_CAPTURE_DATA_DIR").or_else(|_| std::env::var("OZONE_ZSEI_DATA_DIR")).unwrap_or_else(|_| "zsei_data".to_string());
+    std::path::Path::new(&dir).join("model_calls").join("llm_unparsed_review.jsonl")
 }
 
-fn append(rec: serde_json::Value) {
+fn append(mut rec: serde_json::Value) {
+    // trace spine (same as capture.rs): joins the row to the run that caused it
+    if let Ok(t) = std::env::var("OZONE_TRACE_ID") { if !t.is_empty() { rec["trace_id"] = serde_json::json!(t); } }
+    if let Ok(t) = std::env::var("OZONE_PARENT_SPAN") { if !t.is_empty() { rec["parent_span"] = serde_json::json!(t); } }
     let p = review_path();
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
     match std::fs::OpenOptions::new().create(true).append(true).open(&p) {

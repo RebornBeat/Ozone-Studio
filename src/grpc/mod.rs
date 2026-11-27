@@ -3314,15 +3314,27 @@ const CAPTURE_MAX_LIMIT: usize = 500;
 /// Read a JSONL file into `Vec<T>`. Missing file → empty vec (not an
 /// error). Each line parsed independently — a malformed/unparseable line
 /// is skipped, not fatal to the rest of the file.
+/// 2026-11-27: was `read_to_string` + silent `filter_map(.ok())`. ONE invalid-UTF-8 byte made read_to_string fail and the WHOLE capture route
+/// returned nothing; a line that did not parse vanished. Now: lines are read lossily (durable_write::lossy_lines — never stops at a bad
+/// line), and every line that does not parse is COUNTED and reported (warn with the path and count). A missing file is an empty list.
 fn read_jsonl<T: serde::de::DeserializeOwned>(path: &str) -> Vec<T> {
-    let content = match std::fs::read_to_string(path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound { tracing::warn!(path, error = %e, "capture file could not be opened"); }
+            return Vec::new();
+        }
     };
-    content
-        .lines()
-        .filter_map(|line| serde_json::from_str::<T>(line).ok())
-        .collect()
+    let (mut out, mut bad) = (Vec::new(), 0usize);
+    let mut lines = crate::durable_write::lossy_lines(f);
+    for line in lines.by_ref() {
+        if line.trim().is_empty() { continue; }
+        match serde_json::from_str::<T>(&line) { Ok(v) => out.push(v), Err(_) => bad += 1 }
+    }
+    if bad > 0 || lines.invalid_utf8 > 0 || lines.io_errors > 0 {
+        tracing::warn!(path, unparsed_lines = bad, invalid_utf8_lines = lines.invalid_utf8, read_errors = lines.io_errors, "capture file has lines that could not be read (counted, not hidden)");
+    }
+    out
 }
 
 /// One row from `{data_dir}/model_calls/decision_review.jsonl`, as
@@ -4302,6 +4314,34 @@ async fn get_pipeline_zero_shot_calls(
     let limit = q.limit.unwrap_or(CAPTURE_DEFAULT_LIMIT).min(CAPTURE_MAX_LIMIT);
     let page: Vec<&PipelineZeroShotCallRow> =
         filtered.into_iter().skip(offset).take(limit).collect();
+    Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnparsedRepliesQuery {
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+    #[serde(rename = "crate")]
+    pub crate_name: Option<String>,
+}
+
+/// GET /capture/unparsed-replies (2026-11-27) — rows of `model_calls/llm_unparsed_review.jsonl` written by shared/llm_review.rs: model replies a
+/// modality pipeline could NOT read (no JSON / invalid JSON), kept whole for review. Filter by `crate`, then page (total reported).
+async fn get_unparsed_replies(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<UnparsedRepliesQuery>,
+) -> Json<serde_json::Value> {
+    let data_dir = {
+        let runtime = state.runtime.read().await;
+        runtime.config.general.data_dir.clone()
+    };
+    let path = format!("{}/model_calls/llm_unparsed_review.jsonl", data_dir);
+    let rows: Vec<serde_json::Value> = read_jsonl(&path);
+    let filtered: Vec<&serde_json::Value> = rows.iter().filter(|r| q.crate_name.as_deref().map_or(true, |c| r.get("crate").and_then(|v| v.as_str()) == Some(c))).collect();
+    let total = filtered.len();
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(CAPTURE_DEFAULT_LIMIT).min(CAPTURE_MAX_LIMIT);
+    let page: Vec<&serde_json::Value> = filtered.into_iter().skip(offset).take(limit).collect();
     Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
 }
 
@@ -6140,6 +6180,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
             "/capture/pipeline-zero-shot-calls",
             get(get_pipeline_zero_shot_calls),
         )
+        // 2026-11-27: model replies the modality pipelines could not read (shared/llm_review.rs) — the review loop's input, never dropped
+        .route("/capture/unparsed-replies", get(get_unparsed_replies))
         .route("/capture/tool-calls", get(get_tool_calls))
         .route("/config/get", post(get_config))
         .route("/config/set", post(set_config))
