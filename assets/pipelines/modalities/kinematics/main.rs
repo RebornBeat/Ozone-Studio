@@ -48,6 +48,7 @@ mod ozone_serve;
 mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 #[path = "../../shared/xml.rs"]
 mod xml;    // 2026-11-26: shared native XML reader
+mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2015,9 +2016,43 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
                 }
-                KinematicsDataSource::MJCF { .. } | KinematicsDataSource::SDF { .. } | KinematicsDataSource::BVH { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
+                // 2026-11-27 (EDITED, uncompiled/untested): BVH READ NATIVELY (bvh.rs) — every joint becomes a Link (segment) with its offset and end sites, and the
+                // joint from its parent carries the BVH channels (a 3-rotation joint is spherical); the motion summary per channel and the FULL series stay on the link's
+                // `urdf_elements.bvh` (nothing dropped). Units are the file's.
+                KinematicsDataSource::BVH { file_path } => {
+                    let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
+                    let b = bvh::read(&text).map_err(|e| format!("{file_path}: {e}"))?;
+                    let bj = b["joints"].as_array().cloned().unwrap_or_default();
+                    let link_ids: Vec<u64> = bj.iter().map(|_| executor.generate_id()).collect();
+                    let mut joints: Vec<Joint> = Vec::new(); let mut jid_of_child: std::collections::HashMap<usize, u64> = std::collections::HashMap::new();
+                    for (k, j) in bj.iter().enumerate() {
+                        let Some(par) = j["parent"].as_u64().map(|x| x as usize) else { continue };
+                        let chans: Vec<String> = j["channels"].as_array().map(|a| a.iter().filter_map(|c| c["channel"].as_str().map(String::from)).collect()).unwrap_or_default();
+                        let rot = chans.iter().filter(|c| c.ends_with("rotation")).count(); let pos = chans.iter().filter(|c| c.ends_with("position")).count();
+                        let jt = match (rot, pos) { (0, 0) => JointType::Fixed, (_, p) if p > 0 => JointType::Floating, (3, 0) => JointType::Spherical, _ => JointType::Custom(format!("bvh rotational ({})", chans.join(" "))) };
+                        let id = executor.generate_id(); jid_of_child.insert(k, id);
+                        joints.push(Joint { joint_id: id, name: j["name"].as_str().unwrap_or("").to_string(), joint_type: jt, parent_link_id: link_ids[par], child_link_id: link_ids[k],
+                            origin_mm: [f64::NAN; 3], orientation_rpy_rad: [f64::NAN; 3], axis: [f64::NAN; 3],
+                            limits: JointLimits { lower: f64::NAN, upper: f64::NAN, ..Default::default() }, gear_ratio: f64::NAN, ..Default::default() });   // the offset (file units) is on the child link's urdf_elements.bvh
+                    }
+                    let series = b["series"].as_array().cloned().unwrap_or_default();
+                    let links: Vec<Link> = bj.iter().enumerate().map(|(k, j)| {
+                        let idx: Vec<usize> = j["channels"].as_array().map(|a| a.iter().filter_map(|c| c["index"].as_u64().map(|x| x as usize)).collect()).unwrap_or_default();
+                        Link { link_id: link_ids[k], name: j["name"].as_str().unwrap_or("").to_string(), parent_joint_id: jid_of_child.get(&k).copied(),
+                            child_joint_ids: bj.iter().enumerate().filter(|(_, c)| c["parent"].as_u64() == Some(k as u64)).filter_map(|(ci, _)| jid_of_child.get(&ci).copied()).collect(),
+                            mass_kg: f64::NAN, cog_mm: [f64::NAN; 3], inertia_tensor_kg_mm2: [[f64::NAN; 3]; 3], is_base: j["parent"].is_null(), length_mm: f64::NAN,
+                            urdf_elements: Some(serde_json::json!({"bvh": {"offset_file_units": j["offset"], "end_sites": j["end_sites"], "channels": j["channels"],
+                                "series": idx.iter().map(|&i| series.get(i).cloned().unwrap_or(serde_json::Value::Null)).collect::<Vec<_>>(), "frame_time_s": b["frame_time_s"], "frames": b["frames"]}})),
+                            ..Default::default() }
+                    }).collect();
+                    let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
+                    (joints, links, vec![], dof)
+                }
+                // 2026-11-27: From3D / FromCAD fell into a `_ =>` arm that returned an EMPTY SUCCESS (no joints, no links). Now an explicit refusal.
+                KinematicsDataSource::From3D { .. } | KinematicsDataSource::FromCAD { .. } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned")), ..Default::default() }),
+                KinematicsDataSource::MJCF { .. } | KinematicsDataSource::SDF { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: this format is not read natively yet (URDF is) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
-                _ => (vec![], vec![], vec![], 0),
             };
 
             Ok(KinematicsModalityOutput {

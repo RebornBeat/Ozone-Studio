@@ -299,7 +299,11 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - **Still awaiting:**
     - OSM / PBF;
     - Simulink, FLIR rjpeg / fff;
-    - MJCF / OSIM / BVH / C3D;
+    - MJCF / OSIM / C3D (BVH DONE 2026-11-27);
     - EEG GDF / FIF / CNT / MFF;
     - LAZ, HDF4.
   - **BrainVision (DONE same day):** brainvision.rs reads the .vhdr / .vmrk / .eeg (INT_16 / INT_32 / FLOAT_32, multiplexed / vectorized, per-channel resolution, every marker), span by span. Analyze gives channels, markers as events and whole-recording band powers in 60 s chunks; Measure works on .vhdr. ASCII DataFormat is stated as not read. A `.vmrk` / `.eeg` linked ALONE is still refused at Analyze; they belong to their .vhdr (OPEN: a sidecar rule that links them to the header's graph).
+- **2026-11-27, kinematics:**
+  - **BVH read natively (bvh.rs):** every joint is a Link, with its offset and end sites. Joints carry the channels (3 rotations = Spherical). The FULL motion series and per-channel stats are on the link; units are the file's, never assumed. Bad frame lines are reported, never padded.
+  - **Fake success fixed:** From3D / FromCAD fell into `_ =>`, which returned an EMPTY SUCCESS. They are now explicit refusals.
+  - **OPEN:** AnalyzeGait from BVH (it refuses honestly today; bvh.rs now supplies the data).
