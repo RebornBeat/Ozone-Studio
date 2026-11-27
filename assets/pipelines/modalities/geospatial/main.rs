@@ -1132,8 +1132,21 @@ impl PipelineExecutor {
 
     async fn infer_geographic_relationships_validated(&self, nodes: &[GeoGraphNode]) -> (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) {
         if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+        // 2026-11-27: was `.take(25)` — nodes past 25 were never related (a silent cut). Now every PAIR of 12-node batches is sent together (each
+        // prompt holds at most 24), so every node pair appears in some prompt; edges are merged, accepted / rejected records concatenated.
+        if nodes.len() > 25 {
+            let chunks: Vec<&[GeoGraphNode]> = nodes.chunks(12).collect();
+            let (mut out, mut val): (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) = (Vec::new(), semantic_relations::Validated::default());
+            for i in 0..chunks.len() { for j in i..chunks.len() {
+                let combined: Vec<GeoGraphNode> = if i == j { chunks[i].to_vec() } else { chunks[i].iter().chain(chunks[j].iter()).cloned().collect() };
+                let (e, v) = Box::pin(self.infer_geographic_relationships_validated(&combined)).await;
+                for r in e { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
+                val.accepted.extend(v.accepted); val.rejected.extend(v.rejected);
+            } }
+            return (out, val);
+        }
 
-        let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+        let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({
             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
             "content": n.content.chars().take(80).collect::<String>(),
             "name": n.name,
@@ -1196,7 +1209,9 @@ Return ONLY valid JSON array:
 
     async fn classify_region_types_llm(&self, regions: &[GeoRegion]) -> Vec<(u64, String)> {
         if regions.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = regions.iter().take(20).map(|r| serde_json::json!({
+        // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
+        if regions.len() > 20 { let mut out = Vec::new(); for ch in regions.chunks(20) { out.extend(Box::pin(self.classify_region_types_llm(ch)).await); } return out; }
+        let list: Vec<serde_json::Value> = regions.iter().map(|r| serde_json::json!({
             "region_id": r.region_id, "name": r.name, "area_km2": r.area_km2,
             "admin_level": r.admin_level, "properties": r.properties,
         })).collect();

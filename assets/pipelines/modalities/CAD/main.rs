@@ -1049,7 +1049,17 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn infer_feature_relationships(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
         if features.len() < 2 { return vec![]; }
-        let list: Vec<serde_json::Value> = features.iter().take(30).map(|f| serde_json::json!({
+        // 2026-11-27: was `.take(30)` — features past 30 were never related (a silent cut). Now every PAIR of 15-feature batches is sent together
+        // (each prompt holds at most 30), so every feature pair appears in some prompt; duplicate proposals are merged.
+        if features.len() > 30 {
+            let chunks: Vec<&[FeatureInfo]> = features.chunks(15).collect(); let mut out: Vec<(u64, u64, CADEdgeType, String)> = Vec::new();
+            for i in 0..chunks.len() { for j in i..chunks.len() {
+                let combined: Vec<FeatureInfo> = if i == j { chunks[i].to_vec() } else { chunks[i].iter().chain(chunks[j].iter()).cloned().collect() };
+                for r in Box::pin(self.infer_feature_relationships(&combined)).await { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
+            } }
+            return out;
+        }
+        let list: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
             "feature_id": f.feature_id, "name": &f.name,
             "type": format!("{:?}", f.feature_type),
             "params": f.parameters,

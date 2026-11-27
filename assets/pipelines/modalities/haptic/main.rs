@@ -1088,7 +1088,9 @@ Return ONLY valid JSON array of material candidates (most likely first):
     /// LLM zero-shot: infer contact type from force profile shape
     async fn classify_contact_events_llm(&self, events: &[ContactEvent]) -> Vec<(u64, ContactType)> {
         if events.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = events.iter().take(20).map(|ev| serde_json::json!({
+        // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
+        if events.len() > 20 { let mut out = Vec::new(); for ch in events.chunks(20) { out.extend(Box::pin(self.classify_contact_events_llm(ch)).await); } return out; }
+        let list: Vec<serde_json::Value> = events.iter().map(|ev| serde_json::json!({
             "event_id": ev.event_id,
             "duration_sec": ev.duration_sec,
             "peak_force_n": ev.peak_force_n,

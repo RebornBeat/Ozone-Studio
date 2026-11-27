@@ -887,7 +887,9 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn classify_clusters_llm(&self, clusters: &[PointCluster]) -> Vec<(u64, String, String)> {
         if clusters.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = clusters.iter().take(20).map(|c| serde_json::json!({
+        // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
+        if clusters.len() > 20 { let mut out = Vec::new(); for ch in clusters.chunks(20) { out.extend(Box::pin(self.classify_clusters_llm(ch)).await); } return out; }
+        let list: Vec<serde_json::Value> = clusters.iter().map(|c| serde_json::json!({
             "cluster_id": c.cluster_id,
             "point_count": c.point_count,
             "size_xyz_m": [c.bounding_box.size[0], c.bounding_box.size[1], c.bounding_box.size[2]],
