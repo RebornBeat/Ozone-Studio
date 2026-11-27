@@ -74,8 +74,7 @@ pub struct PrincipleInput { pub name: String, pub description: String, pub prior
 pub struct HeuristicInput {
     pub condition: String,
     pub action: String,
-    #[serde(default)]
-    pub confidence: Option<f32>,
+    // 2026-11-27: `confidence` REMOVED (a model's self-reported score; nothing read it). serde ignores the key if a model still sends it.
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
