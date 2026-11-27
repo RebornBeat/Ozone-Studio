@@ -192,19 +192,14 @@ impl PromptOrchestrator {
                     r.map_err(|e| format!("modality '{modality}' ParseExpression failed: {e}"))?
                 };
                 let parse_result = parse_out.get("result").cloned();
-                let confidence = parse_result
-                    .as_ref()
-                    .and_then(|p| p.get("confidence"))
-                    .and_then(|c| c.as_f64())
-                    .unwrap_or(0.0) as f32; // absence is 0.0, never an invented 0.5 (docs/CONTRACTS.md §5.1)
+                // 2026-11-27: no `confidence` (MathAnalysisResult no longer declares it)
                 serde_json::json!({
                     "action": {
                         "type": "CreateGraph",
                         "analysis": {
                             "analysis_type": "Expression",
                             "parse_result": parse_result,
-                            "proof_analysis": null,
-                            "confidence": confidence
+                            "proof_analysis": null
                         },
                         "project_id": project_id,
                         // INTENTIONALLY false (2026-11-01): stage-4b graphs are built from

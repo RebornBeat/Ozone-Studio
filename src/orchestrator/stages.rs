@@ -785,14 +785,13 @@ impl PromptOrchestrator {
                         .get("relation_type")
                         .and_then(|t| t.as_str())
                         .unwrap_or("Related");
-                    let confidence = rel.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
                     let discovered_via = rel
                         .get("discovered_via")
                         .and_then(|d| d.as_str())
                         .unwrap_or("Unknown");
                     lines.push(format!(
-                        "  - {} (#{}) <-> #{}: {} {:.2} via {}",
-                        path, graph_id, target_id, relation_type, confidence, discovered_via
+                        "  - {} (#{}) <-> #{}: {} via {}",   // 2026-11-27: the retired relation confidence (always 0.00) is no longer printed
+                        path, graph_id, target_id, relation_type, discovered_via
                     ));
                 }
             }
