@@ -33,6 +33,7 @@ use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
 mod brep;   // C2b (EDITED 2026-11-25): native OpenCASCADE .brp text reader
 mod iges;   // C3 (EDITED 2026-11-25): native IGES reader
+mod kicad;  // 2026-11-27: native KiCad .kicad_pcb reader (replaces the ee-mcp s-expression reading for the graph tool)
 mod fcstd;  // C2 (EDITED 2026-11-25): native FreeCAD .FCStd reader (zip + Document.xml)
 use std::env;
 
@@ -57,6 +58,9 @@ pub enum CADModalityAction {
     CreateGraph       { analysis: CADAnalysisResult, project_id: u64 },
     UpdateGraph       { graph_id: u64, updates: Vec<CADUpdate>, project_id: u64 },
     QueryGraph        { graph_id: u64, query: CADGraphQuery },
+    /// 2026-11-27 (EDITED, uncompiled/untested): read a KiCad .kicad_pcb natively (kicad.rs: KiCad 5 `module` + 6–9 `footprint`, arcs with true
+    /// arc length, unparseable numbers absent + counted, decoupling candidates by the stated rule). Read-only: no graph is stored.
+    ReadKicadPcb { path: String },
     GetGraph          { graph_id: u64 },
     // ── GEOMETRY OPERATIONS ──
     EvaluateFeature   { graph_id: u64, feature_node_id: u64 },
@@ -2198,6 +2202,11 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
                 CADGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
             Ok(CADModalityOutput { success: true, query_result: Some(result), ..Default::default() })
+        }
+
+        CADModalityAction::ReadKicadPcb { path } => {
+            let r = kicad::read_kicad_pcb(&path)?;
+            Ok(CADModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 
         CADModalityAction::GetGraph { graph_id } => {

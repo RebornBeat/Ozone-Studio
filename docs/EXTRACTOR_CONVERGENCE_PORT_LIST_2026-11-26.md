@@ -26,7 +26,7 @@ run_record, identity_hub, evidence_review, profile, corpus_index, eeg_trials, co
 | audio | music study (chords, sections, onsets; numpy) | `shared/acoustics.rs` + audio Analyze (onsets, loudness, LRA, tempo / key) | the chord templates (triads) and the chroma-novelty sections. Audio itself lists chords and sections as absent, so the port CLOSES those gaps | audio Analyze → the timeline graph |
 | sigseries | converged (sigseries_legacy kept): native EEG SignalWindows; array reading still Python (native npz/npy/csv readers OPEN) |
 | grid | converged (grid_legacy kept): native thermal ComputeTileZones (tercile tile zones; single-tile zones now kept); array reading still Python |
-| pcb | KiCad (.kicad_pcb: components, pads, nets, tracks, vias, zones, decoupling) | **none** | everything: a native KiCad S-expression reader (new crate module, e.g. in `network` or a new `electronics` pipeline) | — |
+| pcb | converged (pcb_legacy kept): native CAD ReadKicadPcb; ee-mcp pcb_study still Python (OPEN) |
 | phylo_graph | Newick (clades, tips, genus monophyly) | **none** | a native Newick reader (biology pipeline) | — |
 | net | converged (net_legacy kept): native network ReadEdgeList (self-loops + multiplicity kept) |
 | expr_graph | GEO series matrix (samples, groups, PCA, DE via craft studies) | **none** (biology Analyze refuses) | the series-matrix reader, PCA, Welch t + permutation FDR (craft expr.py) | — |

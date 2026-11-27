@@ -1,85 +1,40 @@
-"""PCB graph from a .kicad_pcb (read-only): Board > Component > Pad, Net, per-net Track and Via groups, Zone, and the decoupling relationship.
-Edges: Contains (board->component->pad, net->track group), ConnectedTo (pad -> net), Supports{kind:decoupling, distance_mm} (a 100 nF-class capacitor -> the nearest IC pad on the same power net;
-the 1-3 mm guide distance is a measurement property, not a score), ConnectedTo (track group / via group -> net). Uses the same s-expression parser as tools/ee-mcp/pcb_study.py."""
-import math, os, re, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ee-mcp"))
-import pcb_study as P
+"""PCB graph from a .kicad_pcb — CONVERGED onto the native CAD engine (2026-11-27; EDITED, not run). Reading is native: `ReadKicadPcb`
+(kicad.rs: KiCad 5 `module` and 6–9 `footprint`; segments AND arcs (true arc length) grouped per net; vias; zones; unparseable numbers
+absent and counted, never 0.0). Graph: Board > Component > Pad, Net, per-net TrackGroup and ViaGroup, Zone. Edges: Contains, ConnectedTo
+(pad / track group / via group / zone -> net), Supports{kind: decoupling, distance_mm} from the engine's decoupling candidates (a stated
+name / value RULE — 100 nF-class C* to the nearest U* pad on the same non-ground net — not a judgement)."""
+import json, os, subprocess
 from graph_extract import G
+BIN = os.environ.get("OZONE_CAD_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "CAD"))
 
 def extract(path):
-    with open(path, encoding="utf8") as fh: tree = P.parse(fh.read())
-    g = G()
-    board = g.node("Board", os.path.basename(path), "KiCad PCB")
-    layers = [l[1] for ls in P.find(tree, "layers") for l in ls[1:] if isinstance(l, list) and len(l) > 1]
-    nets = {}
-    for n in P.find(tree, "net"):
-        if len(n) >= 3 and n[1].lstrip("-").isdigit() and n[2]:
-            nets[int(n[1])] = g.node("Net", n[2], f"net {n[2]}", code=int(n[1]))
-    by_name = {g.nodes[i - 1]["name"]: i for i in nets.values()}
-    def net_node(pad_net):
-        if pad_net is None: return None
-        if isinstance(pad_net, str) and pad_net.lstrip("-").isdigit(): return nets.get(int(pad_net))
-        return by_name.get(pad_net)
-    comps, pads_all = [], []
-    for f in P.find(tree, "footprint"):
-        at = P.find(f, "at")[0]; fx, fy, rot = P.num(at[1]), P.num(at[2]), (P.num(at[3]) if len(at) > 3 else 0.0)
-        ref = val = ""
-        for p_ in P.find(f, "property"):
-            if p_[1] == "Reference": ref = p_[2]
-            if p_[1] == "Value": val = p_[2]
-        if not ref:
-            for t in P.find(f, "fp_text"):
-                if t[1] == "reference": ref = t[2]
-                if t[1] == "value": val = t[2]
-        c = g.node("Component", ref or "?", f"{ref} {val}".strip(), reference=ref, value=val, x=fx, y=fy, rotation=rot)
-        g.edge(board, c, "Contains"); comps.append((c, ref, val))
-        cs, sn = math.cos(math.radians(-rot)), math.sin(math.radians(-rot))
-        for pd in P.find(f, "pad"):
-            pat = P.find(pd, "at")
-            if not pat: continue
-            px, py = P.num(pat[0][1]), P.num(pat[0][2]); net = P.find(pd, "net")
-            nm = net[0][2] if net and len(net[0]) > 2 else (net[0][1] if net else None)
-            pn = g.node("Pad", f"{ref}.{pd[1]}", f"pad {pd[1]} of {ref}", x=fx + px * cs - py * sn, y=fy + px * sn + py * cs, net=nm)
-            g.edge(c, pn, "Contains")
-            nn = net_node(nm)
-            if nn: g.edge(pn, nn, "ConnectedTo")
-            pads_all.append((pn, c, ref, val, nm, fx + px * cs - py * sn, fy + px * sn + py * cs))
-    # tracks and vias grouped per net
-    per = {}
-    for s in P.find(tree, "segment"):
-        st, en = P.find(s, "start")[0], P.find(s, "end")[0]; nt = P.find(s, "net"); k = nt[0][1] if nt else None
-        d = per.setdefault(k, {"n": 0, "len": 0.0, "w": set(), "layers": set()})
-        d["n"] += 1; d["len"] += math.hypot(P.num(en[1]) - P.num(st[1]), P.num(en[2]) - P.num(st[2])); d["w"].add(round(P.num(P.find(s, "width")[0][1]), 3))
-        ly = P.find(s, "layer"); d["layers"].add(ly[0][1] if ly else "?")
-    vias = {}
-    for v in P.find(tree, "via"):
-        nt = P.find(v, "net"); k = nt[0][1] if nt else None; vias[k] = vias.get(k, 0) + 1
-    for k, d in per.items():
-        t = g.node("TrackGroup", f"tracks net {k}", f"{d['n']} segments, {d['len']:.2f} mm", segments=d["n"], length_mm=round(d["len"], 3), widths_mm=sorted(d["w"]), layers=sorted(d["layers"]))
-        g.edge(board, t, "Contains")
-        nn = net_node(k)
-        if nn: g.edge(t, nn, "ConnectedTo")
-    for k, n in vias.items():
-        vn = g.node("ViaGroup", f"vias net {k}", f"{n} vias", count=n); g.edge(board, vn, "Contains")
-        nn = net_node(k)
-        if nn: g.edge(vn, nn, "ConnectedTo")
-    for z in P.find(tree, "zone"):
-        nm = P.find(z, "net_name"); ly = P.find(z, "layer")
-        zn = g.node("Zone", f"zone {nm[0][1] if nm else '?'}", "copper zone", layer=ly[0][1] if ly else None); g.edge(board, zn, "Contains")
-        if nm and nm[0][1] in by_name: g.edge(zn, by_name[nm[0][1]], "ConnectedTo")
-    # decoupling: 100 nF-class caps -> nearest IC pad on the same non-ground net
-    is100 = lambda v: bool(re.search(r"(^|\b)(100\s*n|0[.,]1\s*u|100000\s*p|104)", v or "", re.I))
-    isgnd = lambda n: bool(n and re.search(r"gnd|ground|vss", str(n), re.I))
-    dec = 0
-    for c, ref, val in comps:
-        if not ref.upper().startswith("C") or not is100(val): continue
-        mine = [p for p in pads_all if p[1] == c and p[4] and not isgnd(p[4])]
-        best = None
-        for p in mine:
-            for q in pads_all:
-                if q[2].upper().startswith("U") and q[4] == p[4]:
-                    d = math.hypot(p[5] - q[5], p[6] - q[6])
-                    if best is None or d < best[0]: best = (d, q[1], p[4])
-        if best: g.edge(c, best[1], "Supports", kind="decoupling", distance_mm=round(best[0], 2), net=best[2]); dec += 1
-    return g.out([f"PCB {os.path.basename(path)}: {len(comps)} components, {len(pads_all)} pads, {len(nets)} nets, {sum(d['n'] for d in per.values())} track segments in {len(per)} net groups, {sum(vias.values())} vias, {dec} decoupling relationships."],
-                 copper_layers=[l for l in layers if l.endswith('.Cu')], entry_points=[board])
+    p = subprocess.run([BIN], input=json.dumps({"type": "ReadKicadPcb", "path": os.path.abspath(path)}), capture_output=True, text=True, timeout=86400)
+    if not p.stdout.strip(): raise RuntimeError(f"native CAD engine failed: {p.stderr[:500]}")
+    o = json.loads(p.stdout)
+    if not o.get("success"): raise RuntimeError(f"native CAD engine: {o.get('error')}")
+    r = o["query_result"]; g = G()
+    board = g.node("Board", os.path.basename(path), "KiCad PCB", unparsed_numbers=r["unparsed_numbers"])
+    nets = {n["name"]: g.node("Net", n["name"], f"net {n['name']}", code=n["code"]) for n in r["nets"] if n["name"]}
+    comps = []
+    for f in r["footprints"]:
+        c = g.node("Component", f["reference"] or "?", f"{f['reference']} {f['value']}".strip(), reference=f["reference"], value=f["value"], x=f["x"], y=f["y"], rotation=f["rotation"], kind=f["kind"])
+        g.edge(board, c, "Contains"); comps.append(c)
+    for pd in r["pads"]:
+        pn = g.node("Pad", f"{pd['reference']}.{pd['number']}", f"pad {pd['number']} of {pd['reference']}", x=pd["x"], y=pd["y"], net=pd["net"], pad_rotation=pd["pad_rotation"])
+        g.edge(comps[pd["footprint"]], pn, "Contains")
+        if pd["net"] in nets: g.edge(pn, nets[pd["net"]], "ConnectedTo")
+    for t in r["track_groups"]:
+        tn = g.node("TrackGroup", f"tracks net {t['net']}", f"{t['segments']} segments + {t['arcs']} arcs, {t['length_mm']:.2f} mm", segments=t["segments"], arcs=t["arcs"], length_mm=round(t["length_mm"], 3), widths_mm=sorted(t["widths_mm"]), layers=sorted(t["layers"]))
+        g.edge(board, tn, "Contains")
+        if t["net"] in nets: g.edge(tn, nets[t["net"]], "ConnectedTo")
+    for v in r["via_groups"]:
+        vn = g.node("ViaGroup", f"vias net {v['net']}", f"{v['count']} vias", count=v["count"]); g.edge(board, vn, "Contains")
+        if v["net"] in nets: g.edge(vn, nets[v["net"]], "ConnectedTo")
+    for z in r["zones"]:
+        zn = g.node("Zone", f"zone {z['net'] or '(no net)'}", "copper zone", layer=z["layer"], layers=z["layers"]); g.edge(board, zn, "Contains")
+        if z["net"] in nets: g.edge(zn, nets[z["net"]], "ConnectedTo")
+    for d in r["decoupling_candidates"]:
+        g.edge(comps[d["capacitor"]], comps[d["ic"]], "Supports", kind="decoupling", distance_mm=round(d["distance_mm"], 2), net=d["net"], rule="name / value pattern (stated)")
+    copper = [l for l in r["layers"] if l.endswith(".Cu")]
+    return g.out([f"PCB {os.path.basename(path)}: {len(comps)} components, {len(r['pads'])} pads, {len(nets)} nets, {sum(t['segments'] for t in r['track_groups'])} segments + {sum(t['arcs'] for t in r['track_groups'])} arcs, {sum(v['count'] for v in r['via_groups'])} vias, {len(r['decoupling_candidates'])} decoupling candidates (native engine)."],
+                 copper_layers=copper, rules=r.get("rules"), engine="native CAD ReadKicadPcb", entry_points=[board])
