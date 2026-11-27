@@ -1,34 +1,22 @@
-"""Network graph from an edge list (CSV 'a,b' / whitespace / JSON {"edges":[[a,b],...]}): Node nodes with degree, ConnectedTo edges (one per pair), Component nodes (Contains) — every edge (the 20 000 cap removed 2026-11-26) — edges."""
-import json, os, re
+"""Network graph from an edge list — CONVERGED onto the native network engine (2026-11-27; EDITED, not run). Reading is native:
+`ReadEdgeList` (edgelist.rs: GML / JSON / text edge lists; self-loops and repeated pairs KEPT with multiplicity; GML labels and the
+`directed` header kept; isolated GML nodes kept). This file maps: Node (degree, component, label), ConnectedTo {multiplicity, self_loop,
+extra columns}, Component nodes (Contains). The legacy (net_legacy.py) dropped self-loops and repeats silently."""
+import json, os, subprocess
 from graph_extract import G
+BIN = os.environ.get("OZONE_NETWORK_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "network"))
+
 def extract(path):
-    txt = open(path, encoding="utf8", errors="ignore").read()
-    if path.lower().endswith(".gml") or re.search(r"^\s*graph\s*\[", txt, re.M):   # GML: edge [ source A target B ] (found with the real Zachary karate-club file)
-        edges = [(a, b) for a, b in re.findall(r"edge\s*\[\s*source\s+(\S+)\s+target\s+(\S+)", txt)]
-    elif txt.lstrip().startswith("{"): edges = [tuple(map(str, e[:2])) for e in json.loads(txt)["edges"]]
-    else:
-        edges = []
-        for line in txt.splitlines():
-            t = line.replace(",", " ").split()
-            if len(t) >= 2 and not line.lstrip().startswith("#"): edges.append((t[0], t[1]))
-    # 2026-11-26: the 20 000-edge cap is removed (every edge is graphed)
-    names = sorted({x for e in edges for x in e}); g = G(); nid = {n: g.node("Node", n, f"node {n}") for n in names}
-    seen = set(); deg = {n: 0 for n in names}; adj = {n: set() for n in names}
-    for a, b in edges:
-        k = tuple(sorted((a, b)))
-        if a == b or k in seen: continue
-        seen.add(k); g.edge(nid[a], nid[b], "ConnectedTo"); deg[a] += 1; deg[b] += 1; adj[a].add(b); adj[b].add(a)
-    for n in names: g.nodes[nid[n] - 1]["properties"]["degree"] = deg[n]
-    comp = {}; comps = []
-    for n in names:
-        if n in comp: continue
-        st = [n]; comp[n] = len(comps); mem = [n]
-        while st:
-            u = st.pop()
-            for w in adj[u]:
-                if w not in comp: comp[w] = len(comps); st.append(w); mem.append(w)
-        comps.append(mem)
-    for i, mem in enumerate(comps):
-        c = g.node("Component", f"component {i + 1}", f"{len(mem)} nodes", size=len(mem))
-        for m in mem: g.edge(c, nid[m], "Contains")
-    return g.out([f"Network {os.path.basename(path)}: {len(names)} nodes, {len(seen)} links, {len(comps)} connected component(s)."])
+    p = subprocess.run([BIN], input=json.dumps({"type": "ReadEdgeList", "path": os.path.abspath(path)}), capture_output=True, text=True, timeout=86400)
+    if not p.stdout.strip(): raise RuntimeError(f"native network engine failed: {p.stderr[:500]}")
+    o = json.loads(p.stdout)
+    if not o.get("success"): raise RuntimeError(f"native network engine: {o.get('error')}")
+    r = o["query_result"]; g = G()
+    nid = [g.node("Node", n["label"], f"node {n['id']}", id=n["id"], degree=n["degree"], component=n["component"]) for n in r["nodes"]]
+    for e in r["edges"]:
+        g.edge(nid[e["a"]], nid[e["b"]], "ConnectedTo", multiplicity=e["multiplicity"], self_loop=e["self_loop"], **({"extra": e["extra"]} if e["extra"] else {}))
+    comps = [g.node("Component", f"component {i + 1}", f"{size} nodes", size=size) for i, size in enumerate(r["components"])]
+    for i, n in enumerate(r["nodes"]): g.edge(comps[n["component"]], nid[i], "Contains")
+    loops = sum(1 for e in r["edges"] if e["self_loop"]); multi = sum(1 for e in r["edges"] if e["multiplicity"] > 1)
+    return g.out([f"Network {os.path.basename(path)}: {len(nid)} nodes, {len(r['edges'])} links ({r['edge_records']} edge records; {loops} self-loops, {multi} repeated pairs kept), {len(comps)} connected component(s) (native engine)."],
+                 directed=r.get("directed"), notes=r.get("notes"), engine="native network ReadEdgeList")

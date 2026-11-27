@@ -28,7 +28,7 @@ run_record, identity_hub, evidence_review, profile, corpus_index, eeg_trials, co
 | grid | converged (grid_legacy kept): native thermal ComputeTileZones (tercile tile zones; single-tile zones now kept); array reading still Python |
 | pcb | KiCad (.kicad_pcb: components, pads, nets, tracks, vias, zones, decoupling) | **none** | everything: a native KiCad S-expression reader (new crate module, e.g. in `network` or a new `electronics` pipeline) | — |
 | phylo_graph | Newick (clades, tips, genus monophyly) | **none** | a native Newick reader (biology pipeline) | — |
-| net | edge lists (CSV / whitespace / JSON) | network pipeline: Analyze refuses (description only) | the edge-list reader + degrees + components into the network pipeline | — |
+| net | converged (net_legacy kept): native network ReadEdgeList (self-loops + multiplicity kept) |
 | expr_graph | GEO series matrix (samples, groups, PCA, DE via craft studies) | **none** (biology Analyze refuses) | the series-matrix reader, PCA, Welch t + permutation FDR (craft expr.py) | — |
 | grn_graph | directed edge list, feed-forward loops | **none** | the edge list + motif search | — |
 

@@ -40,6 +40,7 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 
 #[path = "../../shared/capture.rs"]
 mod capture;
+mod edgelist;   // 2026-11-27: native generic graph reader (GML / JSON / text edge lists; replaces graph-mcp net.py)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -112,6 +113,9 @@ pub enum NetworkModalityAction {
         method: SegmentationMethod,
     },
     QueryGraph { graph_id: u64, query: NetworkGraphQuery },
+    /// 2026-11-27 (EDITED, uncompiled/untested): read a generic graph file (GML / JSON / text edge list) natively — nodes with degree and
+    /// component, edges with multiplicity and self-loops kept (edgelist.rs). Read-only: no graph is stored by this action.
+    ReadEdgeList { path: String },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: NetworkSemanticHook },
     ExportProduct { graph_id: u64, format: NetworkExportFormat },
@@ -2416,6 +2420,11 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                 NetworkGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
             Ok(NetworkModalityOutput { success: true, query_result: Some(result), ..Default::default() })
+        }
+
+        NetworkModalityAction::ReadEdgeList { path } => {
+            let r = edgelist::read_edge_list(&path)?;
+            Ok(NetworkModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 
         NetworkModalityAction::GetGraph { graph_id } => {
