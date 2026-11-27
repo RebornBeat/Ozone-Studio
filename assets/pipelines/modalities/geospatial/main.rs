@@ -1832,6 +1832,38 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
+    // PORTED 2026-11-26 from the graph-tool extractor (port-first): (1) POINT IN POLYGON, exact — every location point against every region
+    // polygon: Within when inside the exterior ring and NOT inside any hole (the extractor used the outer ring only — a point in a hole counted as
+    // inside; HOLES are honoured here). (2) NearTo — every location / region to its NEAREST other one (geodesic, parameter-free; the distance on
+    // the edge). Exact all-pairs O(n^2) (capless OPEN: a cell-grid nearest search for very large collections, CAPLESS_HANDLING_REVIEW).
+    // Recorded, not done here: region-region exact relations use the exterior shell only (holes not yet in geodesy::exact_relation); GPX
+    // 50-point segment chunks (elevation_profiles carry the gain / loss per route).
+    {
+        let ll = |p: &GeoPoint| [p.lon, p.lat];
+        for (loc, &(_, lnid)) in analysis.locations.iter().zip(location_node_ids.iter()) {
+            let pt = ll(&loc.point);
+            for r in &analysis.regions {
+                let Some(&(_, rnid)) = region_node_ids.iter().find(|(id, _)| *id == r.region_id) else { continue };
+                let ext: Vec<[f64; 2]> = r.polygon.exterior.iter().map(ll).collect();
+                if ext.len() < 3 || !geodesy::pip(pt, &ext) { continue; }
+                if r.polygon.holes.iter().any(|h| { let hr: Vec<[f64; 2]> = h.iter().map(ll).collect(); hr.len() >= 3 && geodesy::pip(pt, &hr) }) { continue; }
+                let mut pr = HashMap::new(); pr.insert("basis".to_string(), serde_json::json!("exact point-in-polygon (holes honoured)"));
+                edges.push(GeoGraphEdge { edge_id, from_node: lnid, to_node: rnid, edge_type: GeoEdgeType::Within, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+        let pts: Vec<(u64, GeoPoint)> = analysis.locations.iter().zip(location_node_ids.iter()).map(|(l, &(_, n))| (n, l.point.clone()))
+            .chain(analysis.regions.iter().filter_map(|r| region_node_ids.iter().find(|(id, _)| *id == r.region_id).map(|&(_, n)| (n, r.polygon.centroid.clone())))).collect();
+        for (i, (ni, pi)) in pts.iter().enumerate() {
+            let best = pts.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (nj, pj))| (*nj, haversine_distance_m(pi, pj))).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            if let Some((nj, d)) = best {
+                let mut pr = HashMap::new(); pr.insert("distance_m".to_string(), serde_json::json!(d)); pr.insert("basis".to_string(), serde_json::json!("nearest other location / region (centroid), haversine"));
+                edges.push(GeoGraphEdge { edge_id, from_node: *ni, to_node: nj, edge_type: GeoEdgeType::NearTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: pr, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // K17 (EDITED 2026-11-25, uncompiled/untested): ROUTE CONNECTIVITY — two routes `ConnectsTo` each other when an ENDPOINT of one equals an endpoint of the other EXACTLY
     // (same lon/lat as stored; no snapping tolerance — a near-miss is not asserted as a junction). The shared point is kept on the edge. Interior crossings are not tested
     // here (they need segment intersection and the operator's call on whether a crossing without a node is a junction — over/underpasses).
