@@ -2310,39 +2310,28 @@ Return ONLY valid JSON:
         }
 
         GeoModalityAction::TerrainAnalysis { graph_id, analysis_type, params } => {
-            let graph = executor.load_graph(graph_id)?;
-            let terrain_node = graph.nodes.iter().find(|n| matches!(n.node_type, GeoNodeType::TerrainModelNode));
-            let bbox = terrain_node.and_then(|n| n.bounding_box.clone()).unwrap_or_default();
-            let result = RasterLayer {
-                layer_id: executor.generate_id(),
-                name: format!("{:?}", analysis_type),
-                band_interpretation: match analysis_type {
-                    TerrainAnalysisType::Slope => RasterBandInterpretation::Grayscale,
-                    TerrainAnalysisType::Hillshade => RasterBandInterpretation::Grayscale,
-                    _ => RasterBandInterpretation::Custom(format!("{:?}", analysis_type)),
-                },
-                bounding_box: bbox.clone(),
-                resolution_m: 1.0, width_px: 100, height_px: 100,
-                min_value: 0.0, max_value: 90.0, mean_value: 15.0,
-                no_data_value: Some(-9999.0),
-                crs: "EPSG:4326".into(),
-                file_path: None,
-            };
-            Ok(GeoModalityOutput { success: true, terrain_result: Some(result), ..Default::default() })
+            // 2026-11-27: this arm was a FABRICATED SUCCESS — a 100x100 raster at 1 m with min 0 / max 90 / mean 15 and an invented CRS, computed from nothing.
+            // No DEM is read and no slope / aspect / hillshade is computed here, so nothing is returned.
+            let _ = (graph_id, params);
+            Ok(GeoModalityOutput { success: false, error: Some(format!("TerrainAnalysis {:?}: terrain analysis is not built (no DEM reader, no slope / aspect computation) — no raster is returned (the old arm invented one)", analysis_type)), ..Default::default() })
         }
 
         GeoModalityAction::CoverageAnalysis { graph_id, origin, mode, time_minutes, distance_m } => {
             let graph = executor.load_graph(graph_id)?;
-            // Simplified circular isochrone approximation
             let speed_ms: f64 = match mode {
                 RoutingMode::Walking => 1.4,
                 RoutingMode::Cycling => 4.0,
                 RoutingMode::Driving => 13.9,
                 _ => 10.0,
             };
-            let limit_dist_m: f64 = if let Some(d) = distance_m { d as f64 }
-                else if let Some(t) = time_minutes { t as f64 * 60.0 * speed_ms }
-                else { 5000.0 };
+            // 2026-11-27: only a STATED distance gives an honest result — a straight-line (geodesic-radius) buffer, labelled as such. A time limit needs a road /
+            // path network and speeds (the old arm assumed 1.4 / 4.0 / 13.9 / 10 m/s and drew a circle), and no limit at all used an invented 5000 m: both refused.
+            let _ = speed_ms;
+            let limit_dist_m: f64 = match (distance_m, time_minutes) {
+                (Some(d), _) => d as f64,
+                (None, Some(_)) => return Ok(GeoModalityOutput { success: false, error: Some("CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds)".into()), ..Default::default() }),
+                (None, None) => return Ok(GeoModalityOutput { success: false, error: Some("CoverageAnalysis needs a distance_m (or a time with a routing network); no limit is invented (the old default was 5000 m)".into()), ..Default::default() }),
+            };
 
             // Build approximate circular polygon (16-point approximation)
             let n_sides = 16;
@@ -2358,21 +2347,20 @@ Return ONLY valid JSON:
                 coverage_id: executor.generate_id(),
                 origin: origin.clone(),
                 polygon: GeoPolygon { exterior: exterior.clone(), holes: vec![], area_m2, perimeter_m: 2.0 * std::f64::consts::PI * limit_dist_m, centroid: origin.clone() },
-                coverage_type: if time_minutes.is_some() { CoverageType::Isochrone } else { CoverageType::Isodistance },
+                coverage_type: CoverageType::Isodistance,   // 2026-11-27: always a distance buffer now (time-based is refused)
                 reachable_area_km2: area_m2 / 1e6,
-                time_or_distance_limit: time_minutes.map(|t| t as f64).unwrap_or(limit_dist_m),
-                unit: if time_minutes.is_some() { "minutes".into() } else { "meters".into() },
-                mode: format!("{:?}", mode),
+                time_or_distance_limit: limit_dist_m,
+                unit: "meters".into(),
+                mode: format!("{:?} — STRAIGHT-LINE buffer of the stated distance (no network; 16-vertex polygon, local flat-earth offsets)", mode),
             };
             Ok(GeoModalityOutput { success: true, coverage_area: Some(cov), ..Default::default() })
         }
 
         GeoModalityAction::Overlay { graph_id_a, graph_id_b, operation, project_id } => {
-            let graph_a = executor.load_graph(graph_id_a)?;
-            let graph_b = executor.load_graph(graph_id_b)?;
-            // Union: merge all nodes from both graphs
-            let mut merged_analysis = GeoAnalysisResult { crs: "EPSG:4326".into(), source_description: format!("Overlay {:?}: {} + {}", operation, graph_id_a, graph_id_b), ..Default::default() };
-            Ok(create_graph(&executor, merged_analysis, project_id).await)
+            // 2026-11-27: this arm was a FAKE SUCCESS — it loaded both graphs and then created an EMPTY graph ("merge all nodes" was never done) for every
+            // operation. Polygon overlay (union / intersection / difference) is not built, so nothing is created.
+            let _ = (executor.load_graph(graph_id_a)?, executor.load_graph(graph_id_b)?, project_id);
+            Ok(GeoModalityOutput { success: false, error: Some(format!("Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one)", operation)), ..Default::default() })
         }
 
         GeoModalityAction::TemporalChange { before_graph_id, after_graph_id, change_type } => {

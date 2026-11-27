@@ -178,3 +178,9 @@ Radar and EM were already honest.
 - audio / sound `Describe` measured 5 windows by default and at most 200, even when every window was asked for. Now every window by default.
 - task_manager `GetLogs` and host `get_logs` returned the last 100 logs with no total.
 - **Recorded:** the host API paging defaults (`/chat` 500, 100, tasks 50, activity 100) are paging WITH totals or offsets, so they stay; CONSCIOUSNESS default limits (10 / 20 / 50) are left for the consciousness pass (last).
+- **geospatial (same sweep):**
+  - **TerrainAnalysis:** invented a 100×100 raster, min 0 / max 90 / mean 15. Now REFUSED.
+  - **Overlay:** created an EMPTY graph for every operation. Now REFUSED.
+  - **CoverageAnalysis:**
+    - by time it drew a circle from assumed speeds; with no limit it used an invented 5000 m. Both are REFUSED.
+    - a STATED distance gives a straight-line buffer, labelled as such (no network).
