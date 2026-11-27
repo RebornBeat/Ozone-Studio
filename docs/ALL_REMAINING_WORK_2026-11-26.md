@@ -313,3 +313,11 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - ways with nodes outside the extract keep their tags with the reason (no partial geometry);
   - features without geometry are reported by id with the reason (they were folded into "type '' not mapped").
   - **OPEN:** OSM PBF (protobuf); a geometry-less feature as a graph node (today it is a reported row).
+- **2026-11-27, CRS transform (salvage §1.16, partly):**
+  - **crs.rs** gives native inverse projections from a WKT PROJCS:
+    - Transverse Mercator / UTM (Krüger 4th order, checked in Python against a published UTM example: within 0.5 m, the example's own rounding);
+    - Web Mercator;
+    - Lambert Conformal Conic with two standard parallels.
+  - Only WGS 84 / GRS 1980 datums are accepted; any other is REFUSED (datum shift not built). The linear unit and the prime meridian are applied.
+  - Shapefiles with a projected .prj are now transformed instead of refused.
+  - **OPEN:** TM with a non-zero latitude of origin; other projections (Albers, polar stereographic, Mercator 1SP ellipsoidal); datum shifts (NAD27, ED50); the `TransformCoordinates` action (still refused) can now use crs.rs, given a WKT.

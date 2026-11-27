@@ -51,6 +51,7 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
 mod geometry;
 mod osm;   // 2026-11-27: native OSM XML reader
+mod crs;   // 2026-11-27: native inverse projections (TM / UTM, Web Mercator, LCC) on WGS 84 / GRS 1980
 mod shp;   // 2026-11-27: native ESRI Shapefile reader (.shp / .dbf / .prj)
 use geometry::SpatialParams;
 
@@ -2015,10 +2016,19 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
                 // 2026-11-27: ESRI Shapefile read natively (shp.rs). The measures are geodesic, so a projected / unrecognised / missing CRS is REFUSED with
                 // the reason (a CRS transform is the recorded gap) — metres are never measured as degrees
                 GeoDataSource::Shapefile { file_path, crs } => {
-                    let fc = shp::read_shapefile(file_path)?;
+                    let mut fc = shp::read_shapefile(file_path)?;
                     let mut cs = fc["crs_status"].as_str().unwrap_or("missing").to_string();
                     // a CALLER-STATED geographic CRS counts only when the file has no .prj of its own (a stated fact, never a guess)
                     if cs == "missing" && crs.as_deref().map_or(false, |c| matches!(c.to_uppercase().as_str(), "EPSG:4326" | "WGS84" | "CRS84" | "OGC:CRS84")) { cs = "geographic".into(); }
+                    // 2026-11-27: a PROJECTED .prj is now transformed to lon / lat natively (crs.rs: Transverse Mercator / UTM, Web Mercator, LCC on
+                    // WGS 84 / GRS 1980); an unsupported projection or a datum needing a shift is refused with the reason
+                    if cs == "projected" {
+                        let wkt = fc["prj"].as_str().unwrap_or("").to_string();
+                        let pj = crs::Proj::from_wkt(&wkt).map_err(|e| format!("{file_path}: projected CRS '{}' — {e}", wkt.chars().take(80).collect::<String>()))?;
+                        crs::transform_feature_collection(&mut fc, &pj);
+                        fc["crs_transform"] = serde_json::json!({"from": pj.name, "datum": pj.datum_note, "method": "native inverse projection (crs.rs)"});
+                        cs = "geographic".into();
+                    }
                     if cs != "geographic" { return Err(format!("{file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly", fc["prj"].as_str().map(|w| w.chars().take(80).collect::<String>()).unwrap_or_else(|| "no .prj".into()))); }
                     Some(fc)
                 }
