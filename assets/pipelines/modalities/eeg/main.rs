@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[path = "../../shared/matfile.rs"]
+mod gdf;   // 2026-11-27: native GDF 2.x reader
 mod brainvision;   // 2026-11-27: native BrainVision (.vhdr / .vmrk / .eeg) reader
 mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
 mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
@@ -976,7 +977,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 
         EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
             // 2026-11-25: an EEGLAB .set file path is read NATIVELY, span by span (only each item's samples are read from the .fdt — bounded memory, every item measured)
-            let result = if let EEGData::FilePath(p) = &eeg_data { let low = p.to_lowercase(); if low.ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else if low.ends_with(".edf") || low.ends_with(".bdf") { measure_edf(p, &items, &bands, segment_seconds)? } else if low.ends_with(".vhdr") { measure_brainvision(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
+            let result = if let EEGData::FilePath(p) = &eeg_data { let low = p.to_lowercase(); if low.ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else if low.ends_with(".edf") || low.ends_with(".bdf") { measure_edf(p, &items, &bands, segment_seconds)? } else if low.ends_with(".vhdr") { measure_brainvision(p, &items, &bands, segment_seconds)? } else if low.ends_with(".gdf") { measure_gdf(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
             ("Measure", EEGResult::Measured(result))
         }
 
@@ -1115,6 +1116,29 @@ async fn analyze_eeg(
             metadata.insert("start".to_string(), Value::from(e.start.clone())); metadata.insert("sampling_rates_hz".to_string(), serde_json::json!(rates)); metadata.insert("reader_notes".to_string(), serde_json::json!(e.notes));
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: data_sigs.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: data_sigs.first().map(|s| (s.spr * e.records) as u64).unwrap_or(0),
+                channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
+                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+        }
+    }
+    // 2026-11-27 (EDITED, uncompiled/untested): GDF 2.x READ NATIVELY (gdf.rs): every signal (own rate, unit, transducer, prefilter), the event
+    // table as events, whole-recording Welch band powers per sampling-rate group in 60 s chunks (record-span reads; nothing resampled or dropped).
+    if let EEGData::FilePath(p) = _eeg_data {
+        if p.to_lowercase().ends_with(".gdf") {
+            let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
+            let g = gdf::open(p)?; let dur = g.duration_s();
+            let mut spans = Vec::new(); let mut t = 0.0;
+            while t < dur { let t1 = (t + 60.0).min(dur); spans.extend(gdf_span_measures(&g, "chunk", t, t1, &FrequencyBand::standard_bands(), None)?); t = t1; }
+            let band_powers = aggregate_chunks(spans, dur);
+            let channels: Vec<ChannelInfo> = g.signals.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone(), quality_score: f32::NAN }).collect();
+            let events: Vec<EEGEvent> = g.events.iter().enumerate().map(|(i, (t0, typ, ch, du))| EEGEvent { event_id: format!("gdf_{}", i + 1), event_type: EventType::Custom(format!("GDF event 0x{typ:04x}")),
+                start_time: *t0 as f32, end_time: (*t0 + du.unwrap_or(0.0)) as f32, channels: ch.filter(|c| *c > 0).and_then(|c| g.signals.get(c as usize - 1)).map(|s| vec![s.label.clone()]).unwrap_or_default(),
+                confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("GDF event table")), ("type_code".to_string(), Value::from(*typ))]) }).collect();
+            let rates: std::collections::BTreeSet<String> = g.signals.iter().map(|s| format!("{}", s.fs)).collect();
+            let mut metadata = HashMap::new();
+            metadata.insert("engine".to_string(), Value::from(format!("native {} reader", g.version)));
+            metadata.insert("sampling_rates_hz".to_string(), serde_json::json!(rates)); metadata.insert("reader_notes".to_string(), serde_json::json!(g.notes));
+            return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
+                sample_rate: g.signals.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: g.signals.first().map(|s| s.spr as u64 * g.records).unwrap_or(0),
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
                 quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
         }
@@ -2352,6 +2376,28 @@ fn aggregate_chunks(spans: Vec<SpanMeasure>, dur: f64) -> Vec<BandPower> {
         }
     }
     acc.into_values().map(|(a, tt, n, mut bp)| { bp.absolute_power = (a / n) as f32; bp.relative_power = if tt > 0.0 { (100.0 * a / tt) as f32 } else { 0.0 }; bp.time_window = Some(TimeWindow { start: 0.0, end: dur as f32 }); bp }).collect()
+}
+
+/// 2026-11-27: GDF spans, per sampling-rate group (whole records covering the span; record granularity stated in the note).
+fn gdf_span_measures(g: &gdf::Gdf, id: &str, t0: f64, t1: f64, bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<Vec<SpanMeasure>, String> {
+    let data = g.read_span(t0, t1)?;
+    let mut groups: std::collections::BTreeMap<u64, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, s) in g.signals.iter().enumerate() { groups.entry(s.fs.to_bits()).or_default().push(i); }
+    let mut out = Vec::new();
+    for (bits, idx) in groups {
+        let fs = f64::from_bits(bits);
+        let raw = EEGData::Raw { channels: idx.iter().map(|&i| ChannelData { name: g.signals[i].label.clone(), data: data[i].clone(), unit: g.signals[i].unit.clone() }).collect(), sample_rate: fs as f32, start_time: None };
+        let len_s = data.get(idx[0]).map(|d| d.len() as f64 / fs).unwrap_or(0.0);
+        let mut m = measure_spans(&raw, &[MeasureSpan { id: format!("{id}@{fs}Hz"), start_s: 0.0, end_s: len_s }], bands, segment_seconds)?;
+        for bp in m.spans[0].band_powers.iter_mut() { bp.time_window = Some(TimeWindow { start: t0 as f32, end: t1 as f32 }); }
+        out.push(m.spans.remove(0));
+    }
+    Ok(out)
+}
+fn measure_gdf(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
+    let g = gdf::open(path)?; let mut spans = Vec::new();
+    for it in items { spans.extend(gdf_span_measures(&g, &it.id, it.start_s, it.end_s, bands, segment_seconds)?); }
+    Ok(MeasureResult { sample_rate: g.signals.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), spans, note: format!("{} read natively in whole records of {} s (a span is widened to whole records); per sampling-rate group", g.version, g.record_s) })
 }
 
 /// 2026-11-27: BrainVision spans — each item's samples are read alone from the .eeg (seek; constant memory), then the shared Welch measure.

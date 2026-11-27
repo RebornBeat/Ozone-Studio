@@ -300,7 +300,7 @@ Nothing here is new scope: each line points to where it is defined. Status words
     - OSM / PBF;
     - Simulink, FLIR rjpeg / fff;
     - MJCF / OSIM / C3D (BVH DONE 2026-11-27);
-    - EEG GDF / FIF / CNT / MFF;
+    - EEG FIF / CNT / MFF (GDF 2.x DONE 2026-11-27: gdf.rs, typed records, scaling, event table; GDF 1.x refused with the reason);
     - LAZ, HDF4.
   - **BrainVision (DONE same day):** brainvision.rs reads the .vhdr / .vmrk / .eeg (INT_16 / INT_32 / FLOAT_32, multiplexed / vectorized, per-channel resolution, every marker), span by span. Analyze gives channels, markers as events and whole-recording band powers in 60 s chunks; Measure works on .vhdr. ASCII DataFormat is stated as not read. A `.vmrk` / `.eeg` linked ALONE is still refused at Analyze; they belong to their .vhdr (OPEN: a sidecar rule that links them to the header's graph).
 - **2026-11-27, kinematics:**
