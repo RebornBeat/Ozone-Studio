@@ -1693,7 +1693,9 @@ async fn persist_eeg_graph(graph: &mut EEGGraph) -> Result<(), String> {
     let abs = std::path::Path::new(&dir).join(&rel);
     if let Some(parent) = abs.parent() { let _ = std::fs::create_dir_all(parent); }
     std::fs::write(&abs, serde_json::to_string_pretty(&serde_json::json!({
-        "graph_id": new_id, "nodes": graph.nodes, "edges": graph.edges
+        "graph_id": new_id, "nodes": graph.nodes, "edges": graph.edges,
+        // 2026-11-27: everything needed to load the graph back is stored (get_graph used to return an EMPTY graph with invented fields)
+        "name": graph.name, "project_id": graph.project_id, "recording_info": graph.recording_info, "metadata": graph.metadata, "created_at": graph.created_at, "updated_at": graph.updated_at
     })).map_err(|e| e.to_string())?).map_err(|e| format!("graph content write failed: {e}"))?;
     let _ = zsei_query(serde_json::json!({
         "UpdateContainer": { "container_id": new_id, "updates": { "storage": {
@@ -2033,24 +2035,30 @@ async fn query_graph(graph_id: u64, query: EEGQuery) -> Result<QueryResult, Stri
 }
 
 async fn get_graph(graph_id: u64) -> Result<EEGGraph, String> {
+    // 2026-11-27: this returned an EMPTY graph (no nodes, no edges) with invented fields (project 1, "now" timestamps, a 300 s / 256 Hz / 19-channel recording)
+    // for ANY graph id — every action that loads a graph worked on nothing. It now loads the persisted sidecar (graphs/eeg_<id>.json, written by persist_eeg_graph);
+    // a parse failure is an error; fields an older sidecar did not store are STATED unknowns (0 / NaN / empty), never invented.
+    let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let abs = std::path::Path::new(&dir).join(format!("graphs/eeg_{}.json", graph_id));
+    let raw = std::fs::read_to_string(&abs).map_err(|e| format!("no persisted eeg graph at {}: {e}", abs.display()))?;
+    let sidecar: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("corrupt eeg graph sidecar {}: {e}", abs.display()))?;
+    let nodes = serde_json::from_value(sidecar.get("nodes").cloned().unwrap_or(serde_json::json!([])))
+        .map_err(|e| format!("eeg graph sidecar {}: nodes do not match the node schema: {e}", abs.display()))?;
+    let edges = serde_json::from_value(sidecar.get("edges").cloned().unwrap_or(serde_json::json!([])))
+        .map_err(|e| format!("eeg graph sidecar {}: edges do not match the edge schema: {e}", abs.display()))?;
+    let recording_info: RecordingInfo = sidecar.get("recording_info").and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or(RecordingInfo { recording_id: String::new(), duration_seconds: f32::NAN, sample_rate: f32::NAN, num_channels: 0, subject_id: None, session_id: None });
     Ok(EEGGraph {
         graph_id,
-        name: format!("EEG Graph {}", graph_id),
+        name: sidecar.get("name").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| format!("eeg graph {}", graph_id)),
         modality: MODALITY.to_string(),
-        project_id: 1,
-        recording_info: RecordingInfo {
-            recording_id: "rec_1".to_string(),
-            duration_seconds: 300.0,
-            sample_rate: 256.0,
-            num_channels: 19,
-            subject_id: None,
-            session_id: None,
-        },
-        nodes: vec![],
-        edges: vec![],
-        metadata: GraphMetadata::default(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: chrono::Utc::now().to_rfc3339(),
+        project_id: sidecar.get("project_id").and_then(|v| v.as_u64()).unwrap_or(0),
+        recording_info,
+        nodes,
+        edges,
+        metadata: sidecar.get("metadata").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+        created_at: sidecar.get("created_at").and_then(|v| v.as_str()).map(String::from).unwrap_or_default(),
+        updated_at: sidecar.get("updated_at").and_then(|v| v.as_str()).map(String::from).unwrap_or_default(),
     })
 }
 

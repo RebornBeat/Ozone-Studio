@@ -1064,6 +1064,8 @@ async fn persist_image_graph(graph: &mut ImageGraph) -> Result<(), String> {
         serde_json::to_string_pretty(&serde_json::json!({
             "graph_id": new_id, "nodes": graph.nodes, "edges": graph.edges,
             "source": graph.source, "metadata": graph.metadata,
+            // 2026-11-27: name / project / timestamps stored too (get_graph invented them)
+            "name": graph.name, "project_id": graph.project_id, "created_at": graph.created_at, "updated_at": graph.updated_at,
         }))
         .map_err(|e| e.to_string())?,
     )
@@ -2517,15 +2519,16 @@ async fn get_graph(graph_id: u64) -> Result<ImageGraph, String> {
         .unwrap_or_default();
     Ok(ImageGraph {
         graph_id,
-        name: format!("Image Graph {}", graph_id),
+        // 2026-11-27: name / project / timestamps are read from the sidecar (they were invented: a generic name, project 0, "now")
+        name: sidecar.get("name").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| format!("Image Graph {}", graph_id)),
         modality: MODALITY.to_string(),
-        project_id: 0,
+        project_id: sidecar.get("project_id").and_then(|v| v.as_u64()).unwrap_or(0),
         source,
         nodes,
         edges,
         metadata,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: chrono::Utc::now().to_rfc3339(),
+        created_at: sidecar.get("created_at").and_then(|v| v.as_str()).map(String::from).unwrap_or_default(),
+        updated_at: sidecar.get("updated_at").and_then(|v| v.as_str()).map(String::from).unwrap_or_default(),
     })
 }
 

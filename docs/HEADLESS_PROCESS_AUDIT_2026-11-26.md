@@ -184,3 +184,8 @@ Radar and EM were already honest.
   - **CoverageAnalysis:**
     - by time it drew a circle from assumed speeds; with no limit it used an invented 5000 m. Both are REFUSED.
     - a STATED distance gives a straight-line buffer, labelled as such (no network).
+- **Graph LOADERS (`get_graph`), same sweep:**
+  - **chemistry and EEG:** returned an EMPTY graph with invented fields for ANY id (EEG: a 300 s / 256 Hz / 19-channel recording). Every action that loads a graph worked on nothing. They now load the persisted sidecar.
+  - **audio and video:** invented the source (hash `hash_<id>`, 10 s / 44 100 Hz / WAV, 60 s / 1920×1080 / 30 fps / MP4), project 1 and "now" timestamps. They also silently replaced nodes / edges that failed to parse with an empty list.
+  - **image:** invented the name, project and timestamps.
+  - **Now:** each persist stores name / project / source (or recording_info) / metadata / timestamps; each loader reads them and errors on a node / edge parse failure. An older sidecar gives STATED unknowns, never invented values.
