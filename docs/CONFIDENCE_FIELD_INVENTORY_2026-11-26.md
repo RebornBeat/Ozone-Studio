@@ -93,3 +93,14 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
   - Every confidence field is removed: DetectedObject, ImageRegion, TextRegion, WordBox, DetectedFace, FaceLandmark, ImageGraphNode, SemanticAnnotation. There is no detector in the crate; these were only set in tests or as 1.0.
   - The `(conf: …)` content strings and both `min_confidence` filters are removed. Weights are 1.0.
   - **Found:** the test `assert_eq!(a.confidence, 0.5)` referenced the analysis field removed on 2026-11-26, so it would not have compiled. Removed.
+
+## Host inventory (2026-11-27): 84 non-consciousness lines. Deferred to the coordinated HOST + UI pass (UI last, per the operator)
+| struct | where | note |
+|---|---|---|
+| CrossModalPair.confidence | src/cross_modal_index.rs:39 | copied from `rel.confidence` (retired, reads 0.0): remove |
+| AMTBranchSummary / AMTRelationSummary / AMTNode / AMTRelation | src/orchestrator/mod.rs:609–719 | AMT node confidence = `verified ? 1 : 0` duplicates `verified`: remove; UI graphViewTypes / graphViewData / NodeDetailPanel read it |
+| ExtractedEntity / OrchKnowledgeRef | src/orchestrator/mod.rs:826 / 865 | the mirror of the text crate fields removed today: remove |
+| TaskRecommendation.confidence | src/types/ui.rs:277 | UI type: decide with the task-recommendation review |
+| PatternInfo.confidence | src/types/container.rs:1143 | read the writers first |
+| ToneProfile.confidence | src/types/container.rs:1521 | CONSCIOUSNESS (last): rename to `assertiveness` |
+| task GateDecision.confidence | src/task/mod.rs:148 | read first: gates are yes / no |
