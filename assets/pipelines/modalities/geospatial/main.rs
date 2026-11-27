@@ -1530,13 +1530,15 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: rn_id, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
 
-        // Route passes through regions that contain any of its points
-        for pt in r.geometry.points.iter().step_by(r.geometry.points.len().max(1) / 3 + 1) {
+        // Route passes through regions that contain any of its points. 2026-11-27: EVERY point is tested (was ~3 sampled points: most
+        // crossings were missed, and the `break` linked only the first region per sampled point); holes honoured; one edge per region.
+        let mut seen_regions: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        for pt in r.geometry.points.iter() {
             for (reg_data, &(_, reg_nid)) in analysis.regions.iter().zip(region_node_ids.iter()) {
-                if point_in_polygon(pt, &reg_data.polygon.exterior) {
+                if !seen_regions.contains(&reg_nid) && point_in_polygon(pt, &reg_data.polygon.exterior) && !reg_data.polygon.holes.iter().any(|h| h.len() >= 3 && point_in_polygon(pt, h)) {
+                    seen_regions.insert(reg_nid);
                     edges.push(GeoGraphEdge { edge_id, from_node: rn_id, to_node: reg_nid, edge_type: GeoEdgeType::RoutesThrough, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
-                    edge_id += 1;
-                    break;
+                    edge_id += 1;   // (no `break`: a point inside nested regions links to each)
                 }
             }
         }
@@ -1658,14 +1660,14 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: tid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
 
-        // Trajectory through regions
-        let sample_points: Vec<&TrajectoryPoint> = traj.points.iter().step_by(traj.points.len().max(1) / 5 + 1).collect();
-        for tp in &sample_points {
+        // Trajectory through regions. 2026-11-27: EVERY point is tested (was ~5 sampled points); holes honoured; one edge per region.
+        let mut seen_regions: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        for tp in traj.points.iter() {
             for (reg_data, &(_, reg_nid)) in analysis.regions.iter().zip(region_node_ids.iter()) {
-                if point_in_polygon(&tp.point, &reg_data.polygon.exterior) {
+                if !seen_regions.contains(&reg_nid) && point_in_polygon(&tp.point, &reg_data.polygon.exterior) && !reg_data.polygon.holes.iter().any(|h| h.len() >= 3 && point_in_polygon(&tp.point, h)) {
+                    seen_regions.insert(reg_nid);
                     edges.push(GeoGraphEdge { edge_id, from_node: tid, to_node: reg_nid, edge_type: GeoEdgeType::TrajectoryPassesThrough, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, ..Default::default() });
-                    edge_id += 1;
-                    break;
+                    edge_id += 1;   // (no `break`: a point inside nested regions links to each)
                 }
             }
         }

@@ -275,3 +275,4 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - Native chords and section boundaries (per-frame chroma, ported rules); `music_study` reports native values with Python as the parity reference.
   - The 5000-beat cap is removed.
   - `MAX_ANALYSIS_FRAMES` skipping samples on long audio is recorded as OPEN (capless).
+- **2026-11-27, same bug class as the audio hop (sampling that skips data):** in geospatial CreateGraph, routes tested ~3 points and trajectories ~5 points for the regions they pass through. Now every point is tested, holes are honoured, there is one edge per region, and nested regions each get linked.
