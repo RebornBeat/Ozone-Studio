@@ -1128,7 +1128,6 @@ pub struct KnowledgeRef {
     /// concept | principle | procedure | entity | process | tool | material
     pub knowledge_kind: String,
     pub topic_path: Vec<String>,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1182,7 +1181,6 @@ pub struct ZeroShotRelationRecord {
     pub relation: String,
     pub evidence: String,
     pub discovered_via: String,
-    pub confidence: f32,
 }
 
 /// Grammar edge types whose meaning matches a ZSEI relation exactly. Other edge
@@ -1237,7 +1235,6 @@ fn apply_zero_shot_relations(sent: &mut SentenceNode, entity_labels: &[String]) 
             relation: a.relation,
             evidence: a.evidence,
             discovered_via: "ZeroShot".to_string(),
-            confidence: 1.0,
         })
         .collect();
     rejected.extend(verdict.rejected.into_iter().map(|r| format!("{} :: {}", r.reason, r.raw)));
@@ -1802,7 +1799,6 @@ pub struct ProcessedChunk {
 pub struct ExtractedEntity {
     pub text: String,
     pub entity_type: String,
-    pub confidence: f32,
     pub start_offset: Option<usize>,
     pub end_offset: Option<usize>,
 }
@@ -1832,7 +1828,6 @@ pub struct Entity {
     pub entity_type: EntityType,
     pub start_offset: usize,
     pub end_offset: usize,
-    pub confidence: f32,
     pub metadata: HashMap<String, Value>,
 }
 
@@ -2020,7 +2015,6 @@ pub struct TextPosition {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: String,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -4495,7 +4489,6 @@ RESPOND ONLY WITH JSON ARRAY."#,
                             Some(ExtractedEntity {
                                 text: v.get("text")?.as_str()?.to_string(),
                                 entity_type: v.get("type")?.as_str()?.to_string(),
-                                confidence: 1.0, // an entity the model listed is AFFIRMED (present); confidence retired — never requested, never required (a missing one used to DROP the entity)
                                 start_offset: None,
                                 end_offset: None,
                             })
@@ -4719,7 +4712,6 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                 entity_type: EntityType::from_str(&e.entity_type),
                 start_offset: e.start_offset.unwrap_or(0),
                 end_offset: e.end_offset.unwrap_or(0),
-                confidence: e.confidence,
                 metadata: HashMap::new(),
             })
             .collect();
@@ -5065,7 +5057,6 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                     entity_type: EntityType::from_str(&e.entity_type),
                     start_offset: e.start_offset.unwrap_or(0),
                     end_offset: e.end_offset.unwrap_or(0),
-                    confidence: e.confidence,
                     metadata: HashMap::new(),
                 })
                 .collect()
@@ -6650,12 +6641,6 @@ If nothing relates, return empty arrays."#,
                                                 .collect()
                                         })
                                         .unwrap_or_default(),
-                                    confidence: kv
-                                        .get("confidence")
-                                        .and_then(|v| v.as_f64())
-                                        // Absence of claim → 0.0 (no evidence
-                                        // captured), never a fabricated mid-score.
-                                        .unwrap_or(0.0) as f32,
                                 })
                             })
                             .collect()
@@ -7072,10 +7057,6 @@ RESPOND ONLY WITH JSON."#,
                         "entity_type".to_string(),
                         serde_json::to_value(&entity.entity_type).unwrap(),
                     );
-                    props.insert(
-                        "confidence".to_string(),
-                        serde_json::json!(entity.confidence),
-                    );
                     props
                 },
             ));
@@ -7085,7 +7066,7 @@ RESPOND ONLY WITH JSON."#,
                 doc_node_id,
                 entity_node_id,
                 TextEdgeType::Contains,
-                entity.confidence,
+                1.0,   // 2026-11-27: present (was the entity's self-reported confidence, now removed)
             ));
             edge_id += 1;
             // LIVE NODE EVENT (2026-10-19, additive, same fire-and-forget
@@ -8664,7 +8645,7 @@ mod tests {
                 Ok(serde_json::json!({"response": r#"["test", "keyword", "extraction"]"#}))
             } else if prompt.contains("entities") {
                 Ok(
-                    serde_json::json!({"response": r#"[{"text": "John", "type": "PERSON", "confidence": 0.9}]"#}),
+                    serde_json::json!({"response": r#"[{"text": "John", "type": "PERSON"}]"#}),
                 )
             } else if prompt.contains("topics") {
                 Ok(serde_json::json!({"response": r#"["testing", "software"]"#}))
@@ -8763,7 +8744,6 @@ mod tests {
                 entity_type: EntityType::Person,
                 start_offset: 0,
                 end_offset: 4,
-                confidence: 0.9,
                 metadata: HashMap::new(),
             }],
             topics: vec![Topic {
