@@ -153,7 +153,8 @@ async function recordSharded(g, nodes, edges) {
   // shards that share at least one cross-shard edge are linked at CONTAINER level (both ways), so span-out — which walks container
   // relationships — crosses from one shard to its neighbours; the node-level edges themselves are in the parent's file
   const pairs = new Set(cross.map((c) => `${c.from_shard}|${c.to_shard}`));
-  for (const pr of pairs) { const [a, b] = pr.split("|").map(Number); if (a !== b) { await addEdges(a, [edge(b, "RelatedTo")]); } }
+  const done = new Set();
+  for (const pr of pairs) { const [a, b] = pr.split("|").map(Number); const k = a < b ? `${a}|${b}` : `${b}|${a}`; if (a !== b && !done.has(k)) { done.add(k); await addEdges(a, [edge(b, "RelatedTo")]); await addEdges(b, [edge(a, "RelatedTo")]); } }
   const abs = path.join(dataDir(), parent.file);
   const pj = JSON.parse(fs.readFileSync(abs, "utf8")); pj.analysis = { ...(pj.analysis ?? {}), shards: shardIds, cross_shard_edges: cross, sharding: "breadth-first from entry points; greedy packing within the per-file node / edge limits" };
   fs.writeFileSync(abs, JSON.stringify(pj));
