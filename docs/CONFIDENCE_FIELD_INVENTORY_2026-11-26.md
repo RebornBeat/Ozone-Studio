@@ -65,3 +65,10 @@
 | assets/pipelines/shared/semantic_relations.rs | json key 1, other 1, test: json key 2 |
 
 **Totals:** field 81, init 0/1/None 47, init OTHER CONSTANT 2, init computed/propagated 43, json key 25, other 25, read 31, test: init 0/1/None 1, test: init OTHER CONSTANT 7, test: json key 3, test: read 2
+
+## Scanner gap found 2026-11-27
+The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/uidocument/src/*.rs` (a library crate) was MISSED.
+- **Found there:** `graph.rs` `conf_number` turned rule classes into INVENTED numbers (certain 1.0, derived 0.8, else 0.5) on every edge.
+- **FIXED:** the numbers are removed and the rule class is emitted as `basis` (nodes and edges). The host's default relation weight is 1.0 = present.
+- **OPEN:** the `confidence` STRING fields in `rules.rs` / `svg.rs` structs (rule-provenance classes) should be renamed `basis` with their readers.
+- **OPEN:** re-run the inventory over every `.rs` file of every crate (`src/`, `shared/`), not only `main.rs`.

@@ -73,3 +73,8 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
 | browser-farm 32 KB value / command | message-size bounds on a remote control channel | **DECIDE:** protocol / security bound (likely keep, labelled) vs cap |
 | geospatial-mcp Overpass radius ≤ 5000 m | respect for a shared free external service | KEEP (an external service's fair-use limit, stated; not a data cap) |
 - **Audio engine (2026-11-27):** the 5000-beat cap is removed. **FIXED same day (hop clamped to <= window; every sample read):** `MAX_ANALYSIS_FRAMES` (40 000) widens the hop on long audio. When the hop exceeds the window, samples between frames are NEVER READ (silent skip): an EDIT is needed (chunked feature passes or a frame-summary stream). `energy_curve` at most 600 points: a display resolution, to be labelled or chunked.
+- **uidocument graph assembly (2026-11-27): FIXED.**
+  - It truncated itself to 5,000 nodes / 20,000 edges for a host limit that NO LONGER EXISTS (src/mcp_graph.rs: never refused or cut by size).
+  - It clipped every text and attribute value to 500 characters.
+  - It silently skipped edges with no host relation name.
+  - Now: every node and edge is kept, text and attributes are kept full, and unmapped relations are reported in `bounds.unmapped_relations`. The test is inverted (a large document is NOT truncated).

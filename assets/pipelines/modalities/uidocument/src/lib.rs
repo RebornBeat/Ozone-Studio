@@ -555,7 +555,8 @@ mod tests {
     }
 
     #[test]
-    fn truncation_is_bounded_and_recorded() {
+    // 2026-11-27: inverted — the host no longer refuses by size, so NOTHING is truncated: every element becomes a node
+    fn large_document_is_not_truncated() {
         let mut html = String::from("<html><body>");
         for _ in 0..(graph::MAX_NODES + 50) {
             html.push_str("<i></i>");
@@ -563,9 +564,8 @@ mod tests {
         html.push_str("</body></html>");
         let out = analyze(&json!({"flavor":"html","html":html}));
         assert_eq!(out["success"], true);
-        assert!(out["graph"]["nodes"].as_array().unwrap().len() <= graph::MAX_NODES);
-        assert!(out["graph"]["edges"].as_array().unwrap().len() <= graph::MAX_EDGES);
-        assert_eq!(out["graph"]["bounds"]["truncated"], true);
+        assert!(out["graph"]["nodes"].as_array().unwrap().len() > graph::MAX_NODES);
+        assert_eq!(out["graph"]["bounds"]["truncated"], false);
     }
 
     #[test]

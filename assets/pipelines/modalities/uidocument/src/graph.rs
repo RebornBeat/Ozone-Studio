@@ -1,9 +1,9 @@
 //! Graph assembly in the exact shape src/mcp_graph.rs accepts:
 //!   nodes: {"key","kind","label","parent"?,"attributes"?}
-//!   edges: {"from","to","relation","confidence"?}
-//! (plus `id` = key, and provenance fields the host ignores). The host REFUSES a
-//! graph over 5,000 nodes / 20,000 edges or with an unknown relation name, so
-//! this module truncates itself (recorded in `bounds`) and maps relation names
+//!   edges: {"from","to","relation"}
+//! (plus `id` = key, and provenance fields the host ignores). 2026-11-27: the host NO LONGER refuses by size
+//! (src/mcp_graph.rs: "NEVER refused or cut by size"), so this module no longer truncates nodes, edges or
+//! text (MAX_NODES / MAX_EDGES / MAX_ATTR_VALUE kept only as REPORTED reference sizes); it maps relation names
 //! unless `relation_mode` is "semantic" (use that once the host accepts the
 //! UiDocument relation names).
 //!
@@ -17,6 +17,7 @@ use serde_json::{json, Map, Value};
 use crate::html::Dom;
 use crate::rules::Facts;
 
+// 2026-11-27: reference sizes only (reported in `bounds`); nothing is dropped or clipped by them any more
 pub const MAX_NODES: usize = 5_000;
 pub const MAX_EDGES: usize = 20_000;
 const MAX_LABEL: usize = 200;
@@ -73,6 +74,7 @@ fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+#[allow(dead_code)]   // 2026-11-27: no longer emitted (invented numbers); kept only so the LEGACY mapping is readable for comparison
 fn conf_number(class: &str) -> f64 {
     match class {
         "certain" => 1.0,
@@ -151,7 +153,7 @@ pub fn build(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: bool
 pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: bool, geometry_reason: &str, svg_mode: bool) -> Built {
     let mut nodes: Vec<Value> = Vec::new();
     let mut truncation: Vec<String> = Vec::new();
-    let mut dropped_nodes = 0usize;
+    let dropped_nodes = 0usize;   // 2026-11-27: nothing is dropped any more (kept for the report shape)
     let mut with_geom = 0usize;
     let mut without_geom = 0usize;
 
@@ -165,7 +167,7 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         "key": "doc", "id": "doc", "kind": "UiDocument", "label": clip(&doc_label, MAX_LABEL),
         "attributes": {
             "url": dom.url, "flags": doc_flags, "provenance": doc_prov,
-            "rule": "html.struct.element", "confidence": "certain", "untrusted": true,
+            "rule": "html.struct.element", "basis": "certain", "untrusted": true,
         },
     }));
 
@@ -173,15 +175,11 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         if dom.is_context[i] && !include_context {
             continue;
         }
-        if nodes.len() >= MAX_NODES {
-            dropped_nodes += 1;
-            continue;
-        }
         let n = &dom.nodes[i];
         let mut attrs = Map::new();
         attrs.insert("tag".to_string(), json!(n.tag));
         if !n.text.is_empty() {
-            attrs.insert("text".to_string(), json!(clip(&n.text, MAX_ATTR_VALUE)));
+            attrs.insert("text".to_string(), json!(n.text));   // 2026-11-27: full text (was clipped to MAX_ATTR_VALUE)
         }
         let is_password = n.tag == "input" && n.attrs.get("type").map_or(false, |t| t.eq_ignore_ascii_case("password"));
         let mut kept = Map::new();
@@ -190,13 +188,13 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
                 continue;
             }
             if let Some(v) = n.attrs.get(*k) {
-                kept.insert(k.to_string(), json!(clip(v, MAX_ATTR_VALUE)));
+                kept.insert(k.to_string(), json!(v));
             }
         }
         if svg_mode {
             for k in SVG_KEPT_ATTRS.iter() {
                 if let Some(v) = n.attrs.get(*k) {
-                    kept.insert(k.to_string(), json!(clip(v, MAX_ATTR_VALUE)));
+                    kept.insert(k.to_string(), json!(v));
                 }
             }
         }
@@ -237,7 +235,8 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         attrs.insert("flags".to_string(), flags);
         attrs.insert("provenance".to_string(), prov);
         attrs.insert("rule".to_string(), json!("html.struct.element"));
-        attrs.insert("confidence".to_string(), json!("certain"));
+        // 2026-11-27: the rule's provenance CLASS ("certain" = read from the markup) — named `basis`, not a confidence
+        attrs.insert("basis".to_string(), json!("certain"));
         attrs.insert("untrusted".to_string(), json!(true));
         let parent_key = match n.parent {
             Some(p) if p != 0 => dom.nodes[p].key.clone(),
@@ -253,16 +252,12 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
     }
 
     for x in &facts.extra {
-        if nodes.len() >= MAX_NODES {
-            dropped_nodes += 1;
-            continue;
-        }
         let mut attrs = Map::new();
         for (k, v) in &x.props {
             attrs.insert(k.clone(), v.clone());
         }
         attrs.insert("rule".to_string(), json!(x.rule));
-        attrs.insert("confidence".to_string(), json!(x.confidence));
+        attrs.insert("basis".to_string(), json!(x.confidence));
         attrs.insert("untrusted".to_string(), json!(true));
         nodes.push(json!({
             "key": x.key, "id": x.key, "kind": x.kind, "label": x.label,
@@ -278,18 +273,24 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
     let mut edges: Vec<Value> = Vec::new();
     let mut external: Vec<Value> = Vec::new();
     let mut dropped_edges = 0usize;
+    let mut unmapped: Vec<Value> = Vec::new();
     for e in &facts.edges {
         let relation = match mode {
             RelationMode::Semantic => Some(e.relation.clone()),
             RelationMode::Host => host_relation(&e.relation),
         };
+        // 2026-11-27: an edge with no host relation name was a SILENT `continue`; it is now kept in `unmapped` (reported, never dropped)
         let relation = match relation {
             Some(r) => r,
-            None => continue,
+            None => {
+                unmapped.push(json!({"from": e.from, "to": e.to, "semantic": e.relation, "basis": e.confidence, "rule": e.rule}));
+                continue;
+            }
         };
+        // 2026-11-27: the invented numeric confidence (certain 1.0 / derived 0.8 / else 0.5, conf_number) is REMOVED; the rule's class is `basis`
         let mut edge = json!({
             "from": e.from, "to": e.to, "relation": relation,
-            "confidence": conf_number(&e.confidence), "confidence_class": e.confidence, "rule": e.rule,
+            "basis": e.confidence, "rule": e.rule,
         });
         if relation != e.relation {
             edge["semantic"] = json!(e.relation);
@@ -297,11 +298,7 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         let from_ok = emitted_set.contains(e.from.as_str());
         let to_ok = emitted_set.contains(e.to.as_str());
         if from_ok && to_ok {
-            if edges.len() >= MAX_EDGES {
-                dropped_edges += 1;
-            } else {
-                edges.push(edge);
-            }
+            edges.push(edge);
         } else if context_keys.contains(e.from.as_str()) || context_keys.contains(e.to.as_str()) {
             external.push(edge);
         } else {
@@ -309,11 +306,9 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         }
     }
 
-    if dropped_nodes > 0 {
-        truncation.push(format!("{} node(s) beyond the {}-node host limit were dropped (document order, later nodes first)", dropped_nodes, MAX_NODES));
-    }
+    let _ = dropped_nodes;
     if dropped_edges > 0 {
-        truncation.push(format!("{} edge(s) dropped (edge limit {} or an endpoint was not emitted)", dropped_edges, MAX_EDGES));
+        truncation.push(format!("{} edge(s) not emitted: an endpoint key is not a node of this document", dropped_edges));
     }
     let mut notes: Vec<String> = dom.notes.clone();
     notes.extend(facts.notes.iter().cloned());
@@ -331,6 +326,7 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
         "nodes": nodes.len(), "edges": edges.len(),
         "max_nodes": MAX_NODES, "max_edges": MAX_EDGES,
         "truncated": !truncation.is_empty(), "truncation": truncation,
+        "unmapped_relations": unmapped,
         "geometry": {"with": with_geom, "without": without_geom, "reason_when_absent": geometry_reason},
         "relation_mode": mode_name,
         "notes": notes, "rule_hits": rule_hits,
