@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordStudy } from "../shared/study_record.mjs";
+import { assertFitsInMemory } from "../shared/mem_guard.mjs";
 
 const PORT = Number(process.env.OZONE_CRAFT_PORT ?? 3288);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +65,7 @@ async function handle(tool, input) {
   if (!spec) return { success: false, error: `unknown modality '${mod}' (${Object.keys(MODS).join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!spec.ext.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing ${mod} file (${spec.ext.join(" ")})`);
-  if (fs.statSync(abs).size > 512 * 1024 * 1024) throw new Error("file is over the size cap");
+  assertFitsInMemory(fs.statSync(abs).size, "craft_study");   // 2026-11-27: was a fixed 512 MB refusal
   const r = await run([path.join(HERE, "craft_study.py"), mod, abs]);
   const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
   if (!line) return { success: false, error: `study produced no result: ${r.err}` };

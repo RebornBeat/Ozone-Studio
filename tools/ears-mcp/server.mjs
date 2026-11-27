@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { recordStudy } from "../shared/study_record.mjs";
 import { guardOk, internalTokenValue } from "../shared/guard.mjs";
+import { assertFitsInMemory } from "../shared/mem_guard.mjs";
 
 const PORT = Number(process.env.OZONE_EARS_PORT ?? 3283);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,7 @@ const TOOLS = ["ears_status", "ears_detectors", "ears_identify", "ears_listen", 
 const SPEECH_SCRIPT = path.join(HERE, "speech_study.py");
 const MUSIC_SCRIPT = path.join(HERE, "music_study.py");
 const AUDIO_EXT = new Set(["wav", "mp3", "flac", "ogg", "m4a", "aac", "opus", "webm"]);
-const MAX_BYTES = Number(process.env.OZONE_EARS_MAX_BYTES ?? 200 * 1024 * 1024);
+const MAX_BYTES = Number(process.env.OZONE_EARS_MAX_BYTES ?? 200 * 1024 * 1024);   // 2026-11-27: no longer enforced (memory guard)
 const startedAt = Date.now();
 
 const DEFAULTS = { listen: "off", consent_acknowledged: false, device: "default", max_seconds: 10, window_s: 30, listen_s: 5, keep_audio: false, detector: "yamnet", record_to_graph: true };
@@ -69,7 +70,7 @@ function checkAudioPath(p) {
   if (!p || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing local audio file");
   const ext = path.extname(abs).slice(1).toLowerCase();
   if (!AUDIO_EXT.has(ext)) throw new Error(`'.${ext}' is not an audio type this tool reads (${[...AUDIO_EXT].join(", ")})`);
-  if (fs.statSync(abs).size > MAX_BYTES) throw new Error("audio file is over the size cap");
+  assertFitsInMemory(fs.statSync(abs).size, "ears-mcp");   // 2026-11-27: was a fixed 200 MB (OZONE_EARS_MAX_BYTES) refusal
   return abs;
 }
 

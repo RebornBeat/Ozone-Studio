@@ -13,6 +13,7 @@ import { guardOk } from "../shared/guard.mjs";
 import { recordStudy, summaries } from "../shared/study_record.mjs";
 import { recordGraph } from "../shared/graph_record.mjs";
 import { execFile } from "node:child_process";
+import { assertFitsInMemory } from "../shared/mem_guard.mjs";
 
 const PORT = Number(process.env.OZONE_CAD_PORT ?? 3286);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -87,7 +88,7 @@ async function handle(tool, input) {
   if (!app) return { success: false, error: "FreeCAD is not installed (no AppImage in ~/Apps)" };
   const abs = path.resolve(String(input.path ?? ""));
   if (!EXT.includes(path.extname(abs).toLowerCase()) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing CAD file (${EXT.join(" ")})`);
-  if (fs.statSync(abs).size > 256 * 1024 * 1024) throw new Error("file is over the size cap");
+  assertFitsInMemory(fs.statSync(abs).size, "cad_study");   // 2026-11-27: was a fixed 256 MB refusal
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ozone-cad-"));
   try {
     const dst = path.join(dir, path.basename(abs)); fs.copyFileSync(abs, dst);

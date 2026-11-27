@@ -68,7 +68,8 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
 | `text.py` | 5 MB fixed refusal | REMOVED (the guard above covers memory) |
 | `phylo_graph.py` / `grn_graph.py` | 20 000 nodes / edges | REMOVED |
 | `tools/shared/graph_record.mjs` | 50 000 nodes / 200 000 edges: the whole recording failed; keywords from the first 400 nodes, cut to 80 | **FIXED (2026-11-27):** generic SHARDED recording (breadth-first from entry points, greedy packing within both limits; shard containers under one parent; EVERY cross-shard edge kept in the parent's file); keywords from every node |
-| craft-mcp 512 MB, ee-mcp 64 MB, cad-mcp 256 MB, ears-mcp MAX_BYTES, document-mcp (OZONE_DOCUMENT_MAX_MB), affinity-runner 20 MB base64 | fixed file-size refusals | **OPEN:** per tool, stream where possible, else the MemAvailable guard (each tool is read before changing) |
+| craft-mcp 512 MB, ee-mcp 64 MB, cad-mcp 256 MB, ears-mcp MAX_BYTES, document-mcp (OZONE_DOCUMENT_MAX_MB) | fixed file-size refusals | **(b) DONE 2026-11-27:** shared `tools/shared/mem_guard.mjs` `assertFitsInMemory` (MemAvailable). **OPEN:** streaming per tool |
+| affinity-runner 20 MB base64 | payload size of a base64 argument to another MCP server | **DECIDE:** a protocol / message bound of the receiving server (read its limits) vs a cap |
 | browser-mcp download cap | fixed byte cap on downloads | **DECIDE:** a security bound on untrusted downloads (quarantine) or a cap? Read with download_check's own rules |
 | browser-farm 32 KB value / command | message-size bounds on a remote control channel | **DECIDE:** protocol / security bound (likely keep, labelled) vs cap |
 | geospatial-mcp Overpass radius ≤ 5000 m | respect for a shared free external service | KEEP (an external service's fair-use limit, stated; not a data cap) |

@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardOk } from "../shared/guard.mjs";
 import { recordStudy, summaries } from "../shared/study_record.mjs";
+import { assertFitsInMemory } from "../shared/mem_guard.mjs";
 
 const PORT = Number(process.env.OZONE_EE_PORT ?? 3285);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ const run = (cmd, args, timeout = 240000, cwd) => new Promise((res) => execFile(
 function checkFile(p, ext) {
   const abs = path.resolve(String(p ?? ""));
   if (!abs.toLowerCase().endsWith(ext) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`\`path\` must be an existing ${ext} file`);
-  if (fs.statSync(abs).size > 64 * 1024 * 1024) throw new Error("file is over the size cap");
+  assertFitsInMemory(fs.statSync(abs).size, "ee-mcp");   // 2026-11-27: was a fixed 64 MB refusal
   return abs;
 }
 function workCopy(abs) {

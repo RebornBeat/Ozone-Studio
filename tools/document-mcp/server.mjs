@@ -32,7 +32,7 @@ import path from "node:path";
 import os from "node:os";
 
 const PORT = Number(process.env.OZONE_DOCUMENT_PORT ?? 3282);
-const MAX_BYTES = Number(process.env.OZONE_DOCUMENT_MAX_MB ?? 200) * 1024 * 1024;
+const MAX_BYTES = Number(process.env.OZONE_DOCUMENT_MAX_MB ?? 200) * 1024 * 1024;   // 2026-11-27: no longer enforced (memory guard); kept so an old env setting is not an error
 const TOOLS = ["document_info", "document_extract", "document_images", "document_formats"];
 
 function run(cmd, args, { timeout = 120000, maxBuffer = 256 * 1024 * 1024, encoding = "utf8" } = {}) {
@@ -57,7 +57,7 @@ function checkPath(p) {
   const abs = path.resolve(p);
   const st = fs.statSync(abs, { throwIfNoEntry: false });
   if (!st || !st.isFile()) throw new Error(`not a readable file: ${abs}`);
-  if (st.size > MAX_BYTES) throw new Error(`file is ${st.size} bytes, over the ${MAX_BYTES} byte limit (OZONE_DOCUMENT_MAX_MB)`);
+  assertFitsInMemory(st.size, "document-mcp");   // 2026-11-27: was a fixed 200 MB (OZONE_DOCUMENT_MAX_MB) refusal
   return { abs, size: st.size };
 }
 
@@ -223,6 +223,7 @@ function reply(res, code, body) {
 }
 
 import { guardOk } from "../shared/guard.mjs";
+import { assertFitsInMemory } from "../shared/mem_guard.mjs";
 const server = createServer((req, res) => {
   if (!guardOk(req, res)) return; // loopback guard (tools/shared/guard.mjs)
   if (req.method !== "POST" || !(req.url ?? "").startsWith("/call")) { reply(res, 404, { error: "POST /call only" }); return; }
