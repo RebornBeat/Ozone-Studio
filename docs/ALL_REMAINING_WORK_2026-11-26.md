@@ -256,3 +256,18 @@ Nothing here is new scope: each line points to where it is defined. Status words
 - Hotness = OBSERVED USE only (memories `trust-stored-hotness` and `no-paid-no-quota-policy-train-forever`), so these writes are REMOVED.
 - Every pipeline now creates nodes at 0.0 and never writes hotness.
 - The host's only writer is `keyword_program` (packed / returned traced searches = observed use).
+
+## 16. Progress (2026-11-27; EDITED)
+- **Converged:** geo (CreateGraph `structural_only`, no model hook / save) and text (native `structure.rs`, a faithful port). Legacy copies kept, explicit-only.
+- **Generic sharded graph recording:** nothing fails to record. Shards are linked at container level for span-out. Recorder keywords come from every node.
+- **Size-refusal sweep:** `graph_build` → MemAvailable-derived guard; text 5 MB and phylo / grn 20k refusals removed. Per-tool file caps are capless OPEN rows (stream first); security / fair-use bounds marked DECIDE / KEEP.
+- **Hotness doctrine:** 19 degree-based writes removed.
+- **Serve handlers substituting a DIFFERENT action on a parse failure** (text → GetGraph 0, voice → StopListening, task_manager → GetDetails 0): now explicit errors. The text one fired on EVERY host call in serve mode (it parsed the inner action as the whole input).
+
+**Next:**
+1. Audio chords + sections.
+2. Sigseries → EEG / IMU Measure.
+3. Grid vs ComputeGridRegions.
+4. The new native readers (KiCad, Newick, edge lists, GEO, GRN).
+5. Per-tool capless streaming.
+6. The remaining §1 list.

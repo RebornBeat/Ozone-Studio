@@ -891,8 +891,11 @@ fn main() {
     // env (bootstrap + gRPC updates export it).
     if let Some(opts) = ozone_serve::serve_mode() {
         let handler = std::sync::Arc::new(|action_payload: serde_json::Value| {
-            let input: VoiceInput = serde_json::from_value(action_payload)
-                .unwrap_or(VoiceInput::StopListening);
+            // 2026-11-27: an unparseable payload used to be SUBSTITUTED by a different action (VoiceInput::StopListening); now it is an error
+            let input: VoiceInput = match serde_json::from_value(action_payload) {
+                Ok(i) => i,
+                Err(e) => return serde_json::json!({"success": false, "error": format!("unreadable action payload ({e})")}),
+            };
             let rt = tokio::runtime::Runtime::new().expect("serve runtime");
             match rt.block_on(execute(input)) {
                 Ok(output) => serde_json::to_value(&output)

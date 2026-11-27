@@ -8620,12 +8620,16 @@ async fn main() {
     if let Some(opts) = ozone_serve::serve_mode() {
         let pipeline_for_serve = pipeline.clone();
         let handler = Arc::new(move |action_payload: serde_json::Value| {
-            let input: TextModalityInput = serde_json::from_value(
-                action_payload.get("action").cloned().unwrap_or(action_payload),
-            )
-            .unwrap_or_else(|_| TextModalityInput {
-                action: TextModalityAction::GetGraph { graph_id: 0 },
-            });
+            // 2026-11-27: the host sends data = {"action": {...}}. The old line parsed the INNER action as the whole TextModalityInput, which
+            // fails, and then SILENTLY ran GetGraph {graph_id: 0} instead of the requested action. Now: {"action": …} or a bare action is
+            // accepted, and a payload that parses as neither is an ERROR naming why (never a substituted action).
+            let parsed: Result<TextModalityInput, String> = serde_json::from_value::<TextModalityInput>(action_payload.clone())
+                .or_else(|_| serde_json::from_value::<TextModalityAction>(action_payload.clone()).map(|action| TextModalityInput { action }))
+                .map_err(|e| format!("text pipeline: unreadable action payload ({e})"));
+            let input = match parsed {
+                Ok(i) => i,
+                Err(e) => return serde_json::json!({"success": false, "error": e}),
+            };
             let pipeline = pipeline_for_serve.clone();
             let rt = tokio::runtime::Runtime::new().expect("serve runtime");
             let output = rt.block_on(pipeline.execute(input));

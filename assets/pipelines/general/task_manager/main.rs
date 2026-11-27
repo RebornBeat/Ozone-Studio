@@ -1912,8 +1912,11 @@ fn main() {
     if let Some(opts) = ozone_serve::serve_mode() {
         const TASK_MANAGER_PIPELINE_ID: u64 = 5; // pipeline #5
         let handler = std::sync::Arc::new(|action_payload: serde_json::Value| {
-            let input: TaskManagerInput = serde_json::from_value(action_payload)
-                .unwrap_or_else(|_| TaskManagerInput::GetDetails { task_id: 0 });
+            // 2026-11-27: an unparseable payload used to be SUBSTITUTED by a different action (|_| TaskManagerInput::GetDetails { task_id: 0 }); now it is an error
+            let input: TaskManagerInput = match serde_json::from_value(action_payload) {
+                Ok(i) => i,
+                Err(e) => return serde_json::json!({"success": false, "error": format!("unreadable action payload ({e})")}),
+            };
             let rt = tokio::runtime::Runtime::new().expect("serve runtime");
             match rt.block_on(execute(input)) {
                 Ok(output) => serde_json::to_value(&output)
