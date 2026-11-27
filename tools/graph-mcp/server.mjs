@@ -153,9 +153,14 @@ async function handle(tool, input) {
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
-  // 2026-11-26: the 512 MB refusal is REMOVED (operator doctrine "chunk, never refuse by size"). graph_build never reads the file itself; each
-  // extractor does. Extractors that still load a file whole are the CAPLESS OPEN rows (streaming / sharded recording per extractor), tracked in
-  // CAPLESS_HANDLING_REVIEW — a size limit here only hid them.
+  // 2026-11-27: the fixed 512 MB refusal is REPLACED by a DATA-DERIVED guard. Several extractors still load a file whole (the CAPLESS OPEN rows),
+  // so on this machine a file larger than the AVAILABLE memory would crash the session (OOM — found live before). The guard reads MemAvailable
+  // from /proc/meminfo and refuses only a file that cannot fit, naming streaming as the fix; no invented size. Remove per extractor once it streams.
+  {
+    const size = fs.statSync(abs).size;
+    let avail = null; try { const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/); if (m) avail = Number(m[1]) * 1024; } catch {}
+    if (avail !== null && size > avail) throw new Error(`file is ${size} bytes and only ${avail} bytes of memory are available: this extractor still loads files whole — it needs STREAMING (CAPLESS_HANDLING_REVIEW), not a smaller file`);
+  }
   const ext = path.extname(abs).toLowerCase();
   let mod = input.modality;
   if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext) && v.auto !== false).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }

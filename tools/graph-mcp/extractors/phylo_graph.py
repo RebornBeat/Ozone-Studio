@@ -10,7 +10,7 @@ from studies import phylo as P
 def extract(path):
     with open(path, encoding="utf8", errors="replace") as fh: root = P.parse_newick(fh.read())
     nodes = list(P.walk(root))
-    if len(nodes) > 20000: raise ValueError("over the 20 000-node cap")
+    # 2026-11-27: the fixed 20 000-node refusal is REMOVED (arbitrary; a large tree is recorded whole — sharded recording when it passes the recorder limit, CAPLESS OPEN)
     g = G(); gid = {}
     cnt = {}
     for n in reversed(nodes): cnt[id(n)] = 1 if not n.children else sum(cnt[id(c)] for c in n.children)

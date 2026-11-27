@@ -47,7 +47,7 @@ def cue(sent):
     return None
 def extract(path):
     raw = open(path, encoding="utf8", errors="ignore").read()
-    if len(raw) > 5_000_000: raise ValueError("over the 5 MB cap")
+    # 2026-11-27: the fixed 5 MB refusal is REMOVED (no invented size); graph_build's memory-derived guard protects the machine
     lines = raw.splitlines(); g = G()
     doc = g.node("Document", os.path.basename(path), f"{len(raw)} characters", characters=len(raw))
     head = re.compile(r"^\s*(?:#{1,6}\s+.+|CHAPTER\s+[IVXLC\d]+\b.*|Chapter\s+[IVXLC\d]+\b.*|[A-Z][A-Z0-9 ,.'\-:]{3,60})\s*$")

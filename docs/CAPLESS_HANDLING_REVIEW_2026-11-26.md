@@ -58,3 +58,17 @@ No caps means every item is processed, so it is not enough to delete a limit. Ea
 | chem.py 400-atom refusal | graph-mcp extractor | **FIXED:** converged onto native (chem_legacy keeps the old behaviour for comparison only) |
 | security-mcp `process_top` default 15 / clamp 100 | security-mcp | **FIXED:** a caller limit only |
 | voice GetTranscripts / GetArchived default 50 | voice pipeline | **FIXED** |
+
+## Size-refusal sweep (2026-11-27): rule = STREAM FIRST, then drop the limit; until then a DATA-DERIVED guard, never an invented number
+On this machine, removing a limit from a tool that loads a file WHOLE replaces a refusal with an out-of-memory crash (that happened live). So a fixed size cap is replaced by: (a) streaming, when the tool can stream; or (b) until then, a guard that refuses only when the file cannot fit in the AVAILABLE memory (`/proc/meminfo` MemAvailable) and names streaming as the fix.
+
+| where | was | now |
+|---|---|---|
+| graph-mcp `graph_build` | 512 MB fixed (removed 11-26, which exposed OOM) | **(b)** MemAvailable guard (11-27) |
+| `text.py` | 5 MB fixed refusal | REMOVED (the guard above covers memory) |
+| `phylo_graph.py` / `grn_graph.py` | 20 000 nodes / edges | REMOVED |
+| `tools/shared/graph_record.mjs` | 50 000 nodes / 200 000 edges: the whole recording fails | **OPEN, high:** generic SHARDED recording (sub-graph containers under one parent, cross-shard edges kept as relations; speech_corpus already shards by speaker) |
+| craft-mcp 512 MB, ee-mcp 64 MB, cad-mcp 256 MB, ears-mcp MAX_BYTES, document-mcp (OZONE_DOCUMENT_MAX_MB), affinity-runner 20 MB base64 | fixed file-size refusals | **OPEN:** per tool, stream where possible, else the MemAvailable guard (each tool is read before changing) |
+| browser-mcp download cap | fixed byte cap on downloads | **DECIDE:** a security bound on untrusted downloads (quarantine) or a cap? Read with download_check's own rules |
+| browser-farm 32 KB value / command | message-size bounds on a remote control channel | **DECIDE:** protocol / security bound (likely keep, labelled) vs cap |
+| geospatial-mcp Overpass radius ≤ 5000 m | respect for a shared free external service | KEEP (an external service's fair-use limit, stated; not a data cap) |

@@ -9,7 +9,7 @@ from studies import grn as R
 
 def extract(path):
     edges = R.read_edges(path)
-    if len(edges) > 20000: raise ValueError("over the 20 000-edge cap")
+    # 2026-11-27: the fixed 20 000-edge refusal is REMOVED (arbitrary; sharded recording past the recorder limit, CAPLESS OPEN)
     out, inn, sign = R.build(edges); names = sorted(set(out) | set(inn), key=str)
     od = {n: len(out.get(n, ())) for n in names}; idg = {n: len(inn.get(n, ())) for n in names}
     hubs = set(); g = G(); gid = {}   # 2026-11-26: the fixed top-5 `hub` label is removed (a fixed count standing in for a judgement); out-degree is the measured fact
