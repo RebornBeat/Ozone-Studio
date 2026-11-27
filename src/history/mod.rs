@@ -176,9 +176,7 @@ impl History {
     }
 
     fn read_rows(&self, scope: &str, id: &str) -> Vec<VersionRow> {
-        std::fs::read_to_string(self.index_path(scope, id))
-            .map(|t| t.lines().filter_map(|l| serde_json::from_str::<VersionRow>(l).ok()).collect())
-            .unwrap_or_default()
+        crate::durable_write::read_jsonl::<VersionRow>(self.index_path(scope, id))   // 2026-11-27: lossy + counted reader
     }
 
     /// Every recorded version of one item, oldest first.
@@ -576,9 +574,8 @@ impl History {
                 if !valid_part(&cid) {
                     continue;
                 }
-                let path: Option<String> = std::fs::read_to_string(fh.join(format!("{cid}.jsonl")))
-                    .ok()
-                    .and_then(|t| t.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter_map(|v| v["path"].as_str().map(|s| s.to_string())).last());
+                let path: Option<String> = crate::durable_write::read_jsonl::<serde_json::Value>(fh.join(format!("{cid}.jsonl")))   // 2026-11-27: lossy + counted
+                    .into_iter().filter_map(|v| v["path"].as_str().map(|s| s.to_string())).last();
                 let mut snaps: Vec<(u64, PathBuf)> = Vec::new();
                 if let Ok(files) = std::fs::read_dir(d.path()) {
                     for f in files.filter_map(|e| e.ok()) {

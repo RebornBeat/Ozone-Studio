@@ -228,7 +228,7 @@ pub(crate) fn summarize_refinement_candidates() {
             "methodology_id": id, "methodology": name, "walks_flagged": walks, "rules_not_applicable": rules,
         })).collect::<Vec<_>>(),
         "uncovered_rule_refs": uncovered,
-        "actions": std::fs::read_to_string(format!("{}/methodology_refinement_actions.jsonl", data_dir)).map(|t| t.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).collect::<Vec<_>>()).unwrap_or_default(),
+        "actions": crate::durable_write::read_jsonl::<serde_json::Value>(format!("{}/methodology_refinement_actions.jsonl", data_dir)),   // 2026-11-27: lossy + counted reader
         "note": "evidence only — no methodology is changed by this report; a sound methodology has no optional rules",
     });
     crate::durable_write::replace(format!("{}/methodology_refinement_report.json", data_dir), serde_json::to_string_pretty(&report).unwrap_or_default().into_bytes());
@@ -261,7 +261,7 @@ async fn act_on_refinement_candidates(
     }
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let read_lines = |name: &str| -> Vec<serde_json::Value> {
-        std::fs::read_to_string(format!("{}/{}", data_dir, name)).map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default()
+        crate::durable_write::read_jsonl(format!("{}/{}", data_dir, name))   // 2026-11-27: lossy + counted reader
     };
     // methodology id -> (name, rule text -> (rule key, request-term sets it was flagged on))
     let mut flagged: BTreeMap<u64, (String, BTreeMap<String, (String, Vec<Vec<String>>)>)> = BTreeMap::new();

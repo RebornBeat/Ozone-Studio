@@ -166,8 +166,7 @@ impl Vault {
     }
 
     pub fn audit_tail(&self, n: usize) -> Vec<serde_json::Value> {
-        let text = std::fs::read_to_string(self.dir.join("audit.jsonl")).unwrap_or_default();
-        let rows: Vec<serde_json::Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let rows: Vec<serde_json::Value> = crate::durable_write::read_jsonl(self.dir.join("audit.jsonl"));   // 2026-11-27: lossy + counted reader
         rows.into_iter().rev().take(n).collect::<Vec<_>>().into_iter().rev().collect()
     }
 

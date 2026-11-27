@@ -2521,9 +2521,8 @@ async fn get_methodology_refinement() -> Json<serde_json::Value> {
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .filter(|v| v.is_object())
         .unwrap_or_else(|| serde_json::json!({}));
-    let actions: Vec<serde_json::Value> = read("methodology_refinement_actions.jsonl")
-        .map(|t| t.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).collect())
-        .unwrap_or_default();
+    // 2026-11-27: the lossy, counted reader (was read_to_string + silent filter_map)
+    let actions: Vec<serde_json::Value> = crate::durable_write::read_jsonl(format!("{}/methodology_refinement_actions.jsonl", data_dir));
     let candidates = read("methodology_refinement_candidates.jsonl").map(|t| t.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0);
     Json(serde_json::json!({ "success": true, "report": report, "actions": actions, "candidates": candidates }))
 }
@@ -3318,23 +3317,7 @@ const CAPTURE_MAX_LIMIT: usize = 500;
 /// returned nothing; a line that did not parse vanished. Now: lines are read lossily (durable_write::lossy_lines — never stops at a bad
 /// line), and every line that does not parse is COUNTED and reported (warn with the path and count). A missing file is an empty list.
 fn read_jsonl<T: serde::de::DeserializeOwned>(path: &str) -> Vec<T> {
-    let f = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound { tracing::warn!(path, error = %e, "capture file could not be opened"); }
-            return Vec::new();
-        }
-    };
-    let (mut out, mut bad) = (Vec::new(), 0usize);
-    let mut lines = crate::durable_write::lossy_lines(f);
-    for line in lines.by_ref() {
-        if line.trim().is_empty() { continue; }
-        match serde_json::from_str::<T>(&line) { Ok(v) => out.push(v), Err(_) => bad += 1 }
-    }
-    if bad > 0 || lines.invalid_utf8 > 0 || lines.io_errors > 0 {
-        tracing::warn!(path, unparsed_lines = bad, invalid_utf8_lines = lines.invalid_utf8, read_errors = lines.io_errors, "capture file has lines that could not be read (counted, not hidden)");
-    }
-    out
+    crate::durable_write::read_jsonl(path)
 }
 
 /// One row from `{data_dir}/model_calls/decision_review.jsonl`, as

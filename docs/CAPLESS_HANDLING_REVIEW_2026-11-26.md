@@ -96,3 +96,4 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
   **Recorded, not changed:**
   - image `dominant` colours are the top 6 bins (a definitional count; the full histogram is not returned). DECIDE whether to return every populated bin.
   - the 80-character content cut in the geospatial relationship prompt (evidence must come from that text). OPEN: send full content (chunked).
+- **Host JSONL readers (2026-11-27): FIXED.** `read_to_string` + silent `filter_map(.ok())` read the capture routes (grpc `read_jsonl`), vault audit, meta_loop refinement actions / flags, history version rows and file history, and `/methodology/refinement`. One invalid-UTF-8 byte made the WHOLE file read as empty, and unparsed lines vanished. All of them now use `durable_write::read_jsonl`: lossy lines that never stop, unparsed lines counted and warned. **Left for the consciousness pass:** `src/consciousness/voice_loop.rs:82` and `chat_signal.rs:63`.

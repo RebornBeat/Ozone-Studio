@@ -839,3 +839,27 @@ mod lossy_lines_tests {
         assert_eq!(it.invalid_utf8, 1);
     }
 }
+
+
+/// 2026-11-27: the ONE JSONL reader for the host. Every line is read (lossy UTF-8 — one bad byte never empties the file, never stops the read);
+/// every line that does not parse as `T` is COUNTED and reported (warn with the path and counts) — never silently dropped. Missing file = empty.
+pub fn read_jsonl<T: serde::de::DeserializeOwned>(path: impl AsRef<std::path::Path>) -> Vec<T> {
+    let path = path.as_ref();
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound { tracing::warn!(path = %path.display(), error = %e, "jsonl file could not be opened"); }
+            return Vec::new();
+        }
+    };
+    let (mut out, mut bad) = (Vec::new(), 0usize);
+    let mut lines = lossy_lines(f);
+    for line in lines.by_ref() {
+        if line.trim().is_empty() { continue; }
+        match serde_json::from_str::<T>(&line) { Ok(v) => out.push(v), Err(_) => bad += 1 }
+    }
+    if bad > 0 || lines.invalid_utf8 > 0 || lines.io_errors > 0 {
+        tracing::warn!(path = %path.display(), unparsed_lines = bad, invalid_utf8_lines = lines.invalid_utf8, read_errors = lines.io_errors, "jsonl lines could not be read (counted, not hidden)");
+    }
+    out
+}
