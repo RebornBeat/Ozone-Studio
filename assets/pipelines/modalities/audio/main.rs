@@ -1711,7 +1711,10 @@ fn analyze_signal(pcm: &Pcm) -> Features {
     }
     let frames_needed = if mono.len() > win { (mono.len() - win) / hop + 1 } else { 1 };
     if frames_needed > MAX_ANALYSIS_FRAMES {
-        hop = (mono.len() / MAX_ANALYSIS_FRAMES).max(1);
+        // 2026-11-27: the hop may widen on long audio (memory), but NEVER beyond the window: a hop > window left the samples between
+        // frames unread (a silent skip). At most hop = win, so every sample is in at least one frame; the frame count may then exceed
+        // MAX_ANALYSIS_FRAMES — correctness over the frame budget.
+        hop = (mono.len() / MAX_ANALYSIS_FRAMES).max(1).min(win);
     }
     let nfft = win;
     let w = hann(win);
