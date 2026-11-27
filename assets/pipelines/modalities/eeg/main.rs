@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[path = "../../shared/matfile.rs"]
+mod brainvision;   // 2026-11-27: native BrainVision (.vhdr / .vmrk / .eeg) reader
 mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
 mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
 mod matfile;   // 2026-11-25: native MATLAB Level-5 reader (replaces scipy.io.loadmat for EEGLAB .set)
@@ -975,7 +976,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 
         EEGAction::Measure { eeg_data, items, bands, segment_seconds } => {
             // 2026-11-25: an EEGLAB .set file path is read NATIVELY, span by span (only each item's samples are read from the .fdt — bounded memory, every item measured)
-            let result = if let EEGData::FilePath(p) = &eeg_data { let low = p.to_lowercase(); if low.ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else if low.ends_with(".edf") || low.ends_with(".bdf") { measure_edf(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
+            let result = if let EEGData::FilePath(p) = &eeg_data { let low = p.to_lowercase(); if low.ends_with(".set") { measure_eeglab(p, &items, &bands, segment_seconds)? } else if low.ends_with(".edf") || low.ends_with(".bdf") { measure_edf(p, &items, &bands, segment_seconds)? } else if low.ends_with(".vhdr") { measure_brainvision(p, &items, &bands, segment_seconds)? } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? } } else { measure_spans(&eeg_data, &items, &bands, segment_seconds)? };
             ("Measure", EEGResult::Measured(result))
         }
 
@@ -1115,6 +1116,28 @@ async fn analyze_eeg(
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: data_sigs.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: data_sigs.first().map(|s| (s.spr * e.records) as u64).unwrap_or(0),
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
+                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+        }
+    }
+    // 2026-11-27 (EDITED, uncompiled/untested): BrainVision (.vhdr + .vmrk + .eeg) READ NATIVELY (brainvision.rs): every channel (name, reference,
+    // resolution, unit), every marker as an event, whole-recording Welch band powers in 60 s chunks read span by span (constant memory, every sample used).
+    if let EEGData::FilePath(p) = _eeg_data {
+        if p.to_lowercase().ends_with(".vhdr") {
+            let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
+            let bv = brainvision::open(p)?; let dur = bv.duration_s();
+            let mut items = Vec::new(); let mut t = 0.0; while t < dur { let t1 = (t + 60.0).min(dur); items.push(MeasureSpan { id: format!("chunk@{t}"), start_s: t, end_s: t1 }); t = t1; }
+            let m = measure_brainvision(p, &items, &FrequencyBand::standard_bands(), None)?;
+            let band_powers = aggregate_chunks(m.spans, dur);
+            let channels: Vec<ChannelInfo> = bv.channels.iter().map(|c| ChannelInfo { name: c.name.clone(), channel_type: ChannelType::EEG, location: None, reference: if c.reference.is_empty() { None } else { Some(c.reference.clone()) }, sample_rate: Some(bv.fs as f32), unit: c.unit.clone(), quality_score: f32::NAN }).collect();
+            let events: Vec<EEGEvent> = bv.markers.iter().enumerate().map(|(i, mk)| { let t0 = (mk.position.saturating_sub(1)) as f64 / bv.fs; EEGEvent { event_id: format!("mk_{}", i + 1),
+                event_type: EventType::Custom(format!("{}:{}", mk.kind, mk.description)), start_time: t0 as f32, end_time: (t0 + mk.size as f64 / bv.fs) as f32,
+                channels: if mk.channel == 0 { vec![] } else { bv.channels.get(mk.channel as usize - 1).map(|c| vec![c.name.clone()]).unwrap_or_default() }, confidence: f32::NAN, amplitude: None, frequency: None,
+                properties: HashMap::from([("source".to_string(), Value::from("BrainVision marker")), ("date".to_string(), mk.date.clone().map(Value::from).unwrap_or(Value::Null))]) } }).collect();
+            let mut metadata = HashMap::new();
+            metadata.insert("engine".to_string(), Value::from(format!("native BrainVision reader ({}, {})", bv.fmt, if bv.multiplexed { "MULTIPLEXED" } else { "VECTORIZED" })));
+            metadata.insert("reader_notes".to_string(), serde_json::json!(bv.notes));
+            return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
+                sample_rate: bv.fs as f32, num_samples: bv.n_samples, channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
                 quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
         }
     }
@@ -2320,6 +2343,19 @@ fn aggregate_chunks(spans: Vec<SpanMeasure>, dur: f64) -> Vec<BandPower> {
         }
     }
     acc.into_values().map(|(a, tt, n, mut bp)| { bp.absolute_power = (a / n) as f32; bp.relative_power = if tt > 0.0 { (100.0 * a / tt) as f32 } else { 0.0 }; bp.time_window = Some(TimeWindow { start: 0.0, end: dur as f32 }); bp }).collect()
+}
+
+/// 2026-11-27: BrainVision spans — each item's samples are read alone from the .eeg (seek; constant memory), then the shared Welch measure.
+fn measure_brainvision(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
+    let bv = brainvision::open(path)?; let mut spans = Vec::with_capacity(items.len());
+    for it in items {
+        let (a, b) = ((it.start_s * bv.fs).floor().max(0.0) as u64, (it.end_s * bv.fs).floor().max(0.0) as u64);
+        let data = bv.read_span(a, b)?;
+        let raw = EEGData::Raw { channels: bv.channels.iter().zip(data).map(|(c, d)| ChannelData { name: c.name.clone(), data: d, unit: c.unit.clone() }).collect(), sample_rate: bv.fs as f32, start_time: None };
+        let mut m = measure_spans(&raw, &[MeasureSpan { id: it.id.clone(), start_s: 0.0, end_s: it.end_s - it.start_s }], bands, segment_seconds)?;
+        spans.push(m.spans.remove(0));
+    }
+    Ok(MeasureResult { sample_rate: bv.fs as f32, spans, note: format!("BrainVision {} read natively span by span; Welch as measure_spans", bv.fmt) })
 }
 
 fn measure_eeglab(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], segment_seconds: Option<f32>) -> Result<MeasureResult, String> {
