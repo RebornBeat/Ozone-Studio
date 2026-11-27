@@ -85,3 +85,7 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
   - **Removed:** every confidence placeholder (1.0 / 0.0), the invented segment mapping `|dB − threshold| / 20` and the noise-spike `excess / 30` (`excess_db` stays as the measured property). Also `language_confidence` and both unread or unneeded `min_confidence` query filters. Node / edge weights are now 1.0 (present).
   - **Measured values renamed to what they are:** `tempo_autocorr_ratio` (was tempo_confidence), `key_profile_r` (was key_confidence), `ChordEvent.template_r` and `MusicSection.boundary_novelty` (my chords / sections port earlier today had put them in `confidence`).
 - **Remaining crates:** video (field 11), image (`min_confidence` filters node confidence), and the consciousness rows (LAST, per the operator).
+- **video (DONE 2026-11-27):**
+  - `Scene.confidence` becomes `cut_score: Option<f32>`: the MEASURED ffmpeg scene score of the opening cut; None for scene 1, where the old 1.0 was not a score. It is carried into the node properties.
+  - The keyframe score moves to the node property `keyframe_score`.
+  - **Removed:** every other confidence (Shot, DetectedObject, ObjectTrack.avg_confidence, ObjectAppearance, TimestampedBox, AudioSegment, VideoGraphNode, SemanticAnnotation), the silence segment's 1.0, and both `min_confidence` query filters. Weights are 1.0 (present).

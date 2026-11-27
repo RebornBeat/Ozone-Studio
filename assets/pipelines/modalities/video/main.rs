@@ -275,8 +275,10 @@ pub struct Scene {
     pub key_objects: Vec<String>,
     /// Scene type/category
     pub scene_type: Option<SceneType>,
-    /// Detection confidence
-    pub confidence: f32,
+    /// 2026-11-27 (was `confidence`): the MEASURED ffmpeg scene score of the cut that OPENS this scene; None for the first scene (it
+    /// starts at 0 by definition — the old 1.0 there was not a score)
+    #[serde(default)]
+    pub cut_score: Option<f32>,
     /// Thumbnail frame number
     pub thumbnail_frame: u64,
 }
@@ -321,8 +323,6 @@ pub struct Shot {
     pub shot_type: ShotType,
     /// Camera movement
     pub camera_movement: Option<CameraMovement>,
-    /// Confidence
-    pub confidence: f32,
 }
 
 impl Shot {
@@ -398,7 +398,6 @@ pub enum KeyframeSignificance {
 pub struct DetectedObject {
     pub object_id: String,
     pub label: String,
-    pub confidence: f32,
     pub bounding_box: BoundingBox,
     pub attributes: HashMap<String, Value>,
 }
@@ -425,8 +424,6 @@ pub struct ObjectTrack {
     pub first_seen: f32,
     /// Last appearance timestamp
     pub last_seen: f32,
-    /// Average confidence
-    pub avg_confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -437,8 +434,6 @@ pub struct ObjectAppearance {
     pub end_time: f32,
     /// Bounding boxes with timestamps
     pub bounding_boxes: Vec<TimestampedBox>,
-    /// Confidence
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -446,7 +441,6 @@ pub struct TimestampedBox {
     pub timestamp: f32,
     pub frame_number: u64,
     pub bounding_box: BoundingBox,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -483,7 +477,6 @@ pub struct AudioSegment {
     pub start_time: f32,
     pub end_time: f32,
     pub segment_type: String,
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -549,7 +542,6 @@ pub struct VideoGraphNode {
     pub content: String,
     pub time_range: Option<TimeRange>,
     pub frame_range: Option<FrameRange>,
-    pub confidence: f32,
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -596,7 +588,6 @@ pub enum VideoNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -660,8 +651,6 @@ pub struct VideoQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -765,7 +754,6 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }
@@ -1260,8 +1248,8 @@ fn scenes_from_cuts(cuts: &[(f64, f64)], duration: f64, fps: f64, min_len: f64) 
             last = *t;
         }
     }
-    let mut bounds: Vec<(f64, f64)> = vec![(0.0, 1.0)];
-    bounds.extend(kept);
+    let mut bounds: Vec<(f64, Option<f64>)> = vec![(0.0, None)];
+    bounds.extend(kept.into_iter().map(|(t, sc)| (t, Some(sc))));
     let mut scenes = Vec::new();
     for (i, (start, score)) in bounds.iter().enumerate() {
         let end = bounds.get(i + 1).map(|b| b.0).unwrap_or(duration);
@@ -1281,7 +1269,7 @@ fn scenes_from_cuts(cuts: &[(f64, f64)], duration: f64, fps: f64, min_len: f64) 
             dominant_colors: Vec::new(),
             key_objects: Vec::new(),
             scene_type: None,
-            confidence: *score as f32,
+            cut_score: score.map(|v| v as f32),
             thumbnail_frame: sf + (ef.saturating_sub(sf)) / 2,
         });
     }
@@ -1306,7 +1294,7 @@ fn analyze_video_blocking(
             match scene_cuts_for(path, 0.4) {
                 Ok(cuts) => {
                     res.scenes = scenes_from_cuts(&cuts, dur, fps, 0.0);
-                    notes.push(Value::String("scenes: ffmpeg select(scene>0.4); confidence = the cut's scene score; scene 1 starts at 0 by definition (confidence 1.0 is not a score)".to_string()));
+                    notes.push(Value::String("scenes: ffmpeg select(scene>0.4); cut_score = the opening cut's measured scene score; scene 1 starts at 0 by definition (cut_score None)".to_string()));
                 }
                 Err(e) => notes.push(Value::String(format!("scenes: absent — {e}"))),
             }
@@ -1346,9 +1334,9 @@ fn analyze_video_blocking(
                     Ok((_, err, true)) => {
                         a.silence_segments = parse_silence(&err, dur)
                             .into_iter()
-                            .map(|(s, e)| AudioSegment { start_time: s as f32, end_time: e as f32, segment_type: "silence".to_string(), confidence: 1.0 })
+                            .map(|(s, e)| AudioSegment { start_time: s as f32, end_time: e as f32, segment_type: "silence".to_string() })
                             .collect();
-                        notes.push(Value::String("audio silence: ffmpeg silencedetect noise<=-35dB d>=0.5s (threshold decision; confidence 1.0 = rule satisfied)".to_string()));
+                        notes.push(Value::String("audio silence: ffmpeg silencedetect noise<=-35dB d>=0.5s (threshold decision; a segment is present when the rule is satisfied)".to_string()));
                     }
                     Ok((_, err, false)) => notes.push(Value::String(format!("audio silence: absent — ffmpeg failed: {}", tail(&err, 2)))),
                     Err(e) => notes.push(Value::String(format!("audio silence: absent — {e}"))),
@@ -1494,7 +1482,6 @@ async fn create_graph(
             start: 0,
             end: analysis.frame_count,
         }),
-        confidence: 1.0,
         properties: {
             let mut props = HashMap::new();
             props.insert("width".to_string(), Value::from(analysis.width));
@@ -1534,9 +1521,9 @@ async fn create_graph(
                 start: scene.start_frame,
                 end: scene.end_frame,
             }),
-            confidence: scene.confidence,
             properties: {
                 let mut props = HashMap::new();
+                if let Some(cs) = scene.cut_score { props.insert("cut_score".to_string(), serde_json::json!(cs)); }
                 if let Some(st) = &scene.scene_type {
                     props.insert(
                         "scene_type".to_string(),
@@ -1620,7 +1607,6 @@ async fn create_graph(
                 start: shot.start_frame,
                 end: shot.end_frame,
             }),
-            confidence: shot.confidence,
             properties: {
                 let mut props = HashMap::new();
                 props.insert("geom".to_string(), serde_json::json!({"frame": "time:video", "kind": "span", "start": shot.start_time, "end": shot.end_time}));
@@ -1636,7 +1622,7 @@ async fn create_graph(
                 from_node: scene_node_id,
                 to_node: shot_node_id,
                 edge_type: VideoEdgeType::Contains,
-                weight: shot.confidence,
+                weight: 1.0,   // present (2026-11-27: was a confidence)
                 properties: HashMap::new(),
             });
         }
@@ -1661,9 +1647,9 @@ async fn create_graph(
                 start: keyframe.frame_number,
                 end: keyframe.frame_number,
             }),
-            confidence: keyframe.score,
             properties: {
                 let mut props = HashMap::new();
+                props.insert("keyframe_score".to_string(), serde_json::json!(keyframe.score));   // 2026-11-27: was the node's confidence
                 props.insert("geom".to_string(), serde_json::json!({"frame": "time:video", "kind": "span", "start": keyframe.timestamp, "end": keyframe.timestamp}));
                 props
             },
@@ -1704,7 +1690,6 @@ async fn create_graph(
                 end: track.last_seen,
             }),
             frame_range: None,
-            confidence: track.avg_confidence,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -1714,7 +1699,7 @@ async fn create_graph(
             from_node: video_node_id,
             to_node: track_node_id,
             edge_type: VideoEdgeType::Contains,
-            weight: track.avg_confidence,
+            weight: 1.0,   // present (2026-11-27: was a confidence)
             properties: HashMap::new(),
         });
 
@@ -1824,7 +1809,6 @@ async fn update_graph(graph_id: u64, updates: VideoGraphUpdate) -> Result<VideoG
 async fn query_graph(graph_id: u64, query: VideoQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
     let limit = query.limit.unwrap_or(100);
-    let min_confidence = query.min_confidence.unwrap_or(0.0);
 
     let (nodes, edges) = match query.query_type.clone() {
         VideoQueryType::FindScenes { scene_types } => {
@@ -1832,7 +1816,7 @@ async fn query_graph(graph_id: u64, query: VideoQuery) -> Result<QueryResult, St
                 .nodes
                 .iter()
                 .filter(|n| {
-                    n.node_type == VideoNodeType::Scene && n.confidence >= min_confidence
+                    n.node_type == VideoNodeType::Scene
                 })
                 .take(limit)
                 .cloned()
@@ -1906,7 +1890,7 @@ async fn query_graph(graph_id: u64, query: VideoQuery) -> Result<QueryResult, St
             let matching_nodes: Vec<_> = graph
                 .nodes
                 .iter()
-                .filter(|n| n.node_type == node_type && n.confidence >= min_confidence)
+                .filter(|n| n.node_type == node_type)
                 .take(limit)
                 .cloned()
                 .collect();
