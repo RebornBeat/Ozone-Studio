@@ -1186,7 +1186,8 @@ Return ONLY valid JSON array:
             "has_holes": analysis.features.iter().any(|f| matches!(f.feature_type, FeatureType::Hole { .. })),
             "has_gears": analysis.assembly_constraints.iter().any(|c| matches!(c.constraint_type, AssemblyConstraintType::GearMate { .. })),
             "dof_total": analysis.assemblies.iter().map(|a| a.degree_of_freedom).sum::<u32>(),
-            "sample_part_names": analysis.parts.iter().take(5).map(|p| &p.name).collect::<Vec<_>>(),
+            // 2026-11-27: was the first 5 part names (a judgement from a slice); EVERY part name is sent — the prompt pipeline chunks to the reading model's window
+            "part_names": analysis.parts.iter().map(|p| &p.name).collect::<Vec<_>>(),
         });
         let prompt = format!(r#"
 Classify the mechanical function of this CAD assembly:

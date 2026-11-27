@@ -82,3 +82,17 @@ On this machine, removing a limit from a tool that loads a file WHOLE replaces a
 - **image decode (2026-11-27):** the fixed 64 MP limit is replaced by a MemAvailable guard (w×h×4 bytes vs memory available now; the reason names tiled decoding). **OPEN:** tiled / streamed decoding for images larger than memory.
 - **execFile `maxBuffer` (2026-11-27): FIXED.** Every tool had fixed output limits (8 / 16 / 32 / 64 / 256 MB) that KILLED the child and failed the call when its output was larger. That hit ee, android, cerebrix, craft, code-graph, dna, connectome, ears, threed, security (5 modules), cad, roblox, graph and document. They are now `Infinity`; the output is in memory either way.
   - **Still fixed and kept:** `timeout` values. They guard against hangs. **OPEN:** whether long jobs (studies over large files) need progress-based timeouts instead of fixed ones.
+- **Model-prompt slices (2026-11-27): FIXED.** Previously several judgements were made from a slice:
+  - classification lists were cut at 20 / 25 / 30;
+  - kinematics `joint_types` showed the first 5;
+  - CAD `sample_part_names` showed the first 5.
+
+  Now:
+  - batches of N for item classification;
+  - every PAIR of batches for relationship inference;
+  - per-type counts over every joint;
+  - every part name.
+
+  **Recorded, not changed:**
+  - image `dominant` colours are the top 6 bins (a definitional count; the full histogram is not returned). DECIDE whether to return every populated bin.
+  - the 80-character content cut in the geospatial relationship prompt (evidence must come from that text). OPEN: send full content (chunked).

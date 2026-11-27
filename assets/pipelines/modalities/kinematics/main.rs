@@ -1225,7 +1225,8 @@ Return ONLY valid JSON array:
             "has_biomechanics": !analysis.body_segments.is_empty(),
             "has_muscles": !analysis.muscle_groups.is_empty(),
             "system_type": format!("{:?}", analysis.system_type),
-            "joint_types": analysis.joints.iter().take(5).map(|j| format!("{:?}", j.joint_type)).collect::<Vec<_>>(),
+            // 2026-11-27: was the first 5 joint types only (the model judged the system from a slice); now the count per type over EVERY joint
+            "joint_type_counts": analysis.joints.iter().fold(std::collections::BTreeMap::<String, usize>::new(), |mut m, j| { *m.entry(format!("{:?}", j.joint_type)).or_insert(0) += 1; m }),
         });
         let prompt = format!(r#"
 Classify this kinematic system:
