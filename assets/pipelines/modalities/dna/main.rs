@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
 mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
 
@@ -54,6 +55,9 @@ pub enum DNAAction {
     GenBankInfo { path: String, #[serde(default)] fasta_path: Option<String> },
     /// every gene / CDS feature whose /gene qualifier equals `gene_name` (case-insensitive): 1-based inclusive spans, strand, locus_tag, product
     FindGene { path: String, gene_name: String },
+    /// 2026-11-27 (EDITED, uncompiled/untested): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
+    /// multi-tree files read; unparseable lengths kept raw; genus monophyly incl. single-tip genera).
+    ReadNewick { path: String },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
@@ -983,6 +987,10 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let mut v = similarity::neighbours(sets, k, &format!("Jaccard of canonical {kk}-mers (strand-independent)"));
             v["skipped_windows"] = serde_json::json!(skipped);
             ("SimilarityNeighbours", DNAResult::Json(v))
+        }
+        DNAAction::ReadNewick { path } => {
+            let r = newick::read_newick(&path)?;
+            ("ReadNewick", DNAResult::Json(r))
         }
         DNAAction::FindGene { path, gene_name } => {
             let r = genbank::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?);

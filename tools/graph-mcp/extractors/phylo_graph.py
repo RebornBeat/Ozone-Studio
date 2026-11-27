@@ -1,47 +1,42 @@
-"""Phylogeny graph (Newick): Tree root -> Clade (internal) and Tip nodes with Contains edges parent -> child (Structure), Genus nodes (genus = first token of the tip label, a stated convention) grouping their tips with Contains edges and
-`monophyletic` true/false from the one-cut rule, plus a RelatesTo edge from each genus to the clade that is the MRCA of its tips. Branch lengths and node names go in properties when present (nothing invented). Capped at 20 000 nodes."""
-import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "craft-mcp"))
+"""Phylogeny graph (Newick) — CONVERGED onto the native dna engine (2026-11-27; EDITED, not run). Reading is native: `ReadNewick`
+(newick.rs — iterative; EVERY tree of the file; `[..]` annotations kept on their node; unparseable branch lengths kept raw; genus
+monophyly with single-tip genera listed). Graph per tree: Tree root -> Clade (internal) and Tip nodes (Contains parent -> child), Genus
+nodes (genus = first space / underscore token of a tip label — a naming CONVENTION) containing their tips, `monophyletic` from the one-cut
+rule, RelatesTo{kind: mrca} genus -> its MRCA clade. Several trees: one Forest node Contains each Tree. Nothing is capped."""
+import json, os, subprocess
 from graph_extract import G
-from studies import phylo as P
-
+BIN = os.environ.get("OZONE_DNA_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "dna"))
 
 def extract(path):
-    with open(path, encoding="utf8", errors="replace") as fh: root = P.parse_newick(fh.read())
-    nodes = list(P.walk(root))
-    # 2026-11-27: the fixed 20 000-node refusal is REMOVED (arbitrary; a large tree is recorded whole — sharded recording when it passes the recorder limit, CAPLESS OPEN)
-    g = G(); gid = {}
-    cnt = {}
-    for n in reversed(nodes): cnt[id(n)] = 1 if not n.children else sum(cnt[id(c)] for c in n.children)
-    for n in nodes:
-        props = {"tips_below": cnt[id(n)]}
-        if n.length is not None: props["branch_length"] = n.length
-        if not n.children: gid[id(n)] = g.node("Tip", n.name or "(unnamed tip)", f"tip {n.name or ''}".strip(), **props)
-        elif n.parent is None: gid[id(n)] = g.node("Tree", n.name or "tree root", f"root with {len(n.children)} children, {cnt[id(n)]} tips", **props)
-        else: gid[id(n)] = g.node("Clade", n.name or f"clade of {cnt[id(n)]} tips", f"clade with {len(n.children)} children, {cnt[id(n)]} tips", **{**props, "children": len(n.children)})
-    for n in nodes:
-        for c in n.children: g.edge(gid[id(n)], gid[id(c)], "Contains")
-    mono, non = P.monophyly_by_genus(root)
-    tips = [t for t in P.tips_of(root) if t.name]
-    groups = {}
-    for t in tips:
-        gn = P.genus(t.name)
-        if gn: groups.setdefault(gn, []).append(t)
-    def mrca(ns):
-        paths = []
-        for n in ns:
-            p = []; x = n
-            while x is not None: p.append(x); x = x.parent
-            paths.append(p[::-1])
-        k = 0
-        while all(len(p) > k for p in paths) and len({id(p[k]) for p in paths}) == 1: k += 1
-        return paths[0][k - 1]
-    monoset = {a for a, _, _ in mono}
-    for gn, ts in sorted(groups.items()):
-        if len(ts) < 2: continue
-        node = g.node("Genus", gn, f"genus {gn}: {len(ts)} tips, {'monophyletic' if gn in monoset else 'NOT monophyletic'}", tips=len(ts), monophyletic=gn in monoset)
-        for t in ts: g.edge(node, gid[id(t)], "Contains")
-        g.edge(node, gid[id(mrca(ts))], "RelatesTo", kind="mrca")
-    return g.out([f"Phylogeny {os.path.basename(path)}: {len(tips)} tips, {sum(1 for n in nodes if n.children)} internal nodes, {len(mono)} monophyletic and {len(non)} non-monophyletic genera."],
-                 tips=len(tips), genera_monophyletic=len(mono), genera_not_monophyletic=len(non))
+    p = subprocess.run([BIN], input=json.dumps({"action": {"type": "ReadNewick", "path": os.path.abspath(path)}}), capture_output=True, text=True, timeout=86400)
+    if not p.stdout.strip(): raise RuntimeError(f"native dna engine failed: {p.stderr[:500]}")
+    o = json.loads(p.stdout)
+    if not o.get("success"): raise RuntimeError(f"native dna engine: {o.get('error')}")
+    r = o["result"]; trees = r["trees"]; g = G()
+    forest = g.node("Forest", os.path.basename(path), f"{len(trees)} trees") if len(trees) > 1 else None
+    entry = [forest] if forest else []
+    mono_n = non_n = tips_n = 0
+    for ti, t in enumerate(trees):
+        gid = {}
+        for n in t["nodes"]:
+            props = {"tips_below": n["tips_below"]}
+            if n["length"] is not None: props["branch_length"] = n["length"]
+            if n["length_raw"] is not None: props["branch_length_unparsed"] = n["length_raw"]
+            if n["annotations"]: props["annotations"] = n["annotations"]
+            if not n["children"]: gid[n["index"]] = g.node("Tip", n["name"] or "(unnamed tip)", f"tip {n['name'] or ''}".strip(), **props)
+            elif n["parent"] is None: gid[n["index"]] = g.node("Tree", n["name"] or (f"tree {ti + 1}" if forest else "tree root"), f"root with {len(n['children'])} children, {n['tips_below']} tips", tree=ti, **props)
+            else: gid[n["index"]] = g.node("Clade", n["name"] or f"clade of {n['tips_below']} tips", f"clade with {len(n['children'])} children, {n['tips_below']} tips", children=len(n["children"]), **props)
+        for n in t["nodes"]:
+            for c in n["children"]: g.edge(gid[n["index"]], gid[c], "Contains")
+        root = gid[t["nodes"][0]["index"]]
+        if forest: g.edge(forest, root, "Contains")
+        else: entry.append(root)
+        for gn in t["genera"]:
+            node = g.node("Genus", gn["genus"], f"genus {gn['genus']}: {len(gn['tips'])} tips, {'monophyletic' if gn['monophyletic'] else 'NOT monophyletic'}",
+                          tips=len(gn["tips"]), monophyletic=gn["monophyletic"], singleton=gn["singleton"], tips_under_mrca=gn["tips_under_mrca"])
+            for k in gn["tips"]: g.edge(node, gid[k], "Contains")
+            g.edge(node, gid[gn["mrca"]], "RelatesTo", kind="mrca")
+            if not gn["singleton"]: mono_n += gn["monophyletic"]; non_n += not gn["monophyletic"]
+        tips_n += t["tips"]
+    return g.out([f"Phylogeny {os.path.basename(path)}: {len(trees)} tree(s), {tips_n} tips; {mono_n} monophyletic and {non_n} non-monophyletic multi-tip genera (native engine)."],
+                 trees=len(trees), genus_rule=r.get("genus_rule"), engine="native dna ReadNewick", entry_points=entry)
