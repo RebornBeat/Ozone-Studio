@@ -566,8 +566,6 @@ pub struct ParseResult {
     pub properties: Vec<MathProperty>,
     /// Normalized form
     pub normalized: Option<String>,
-    /// Parse confidence
-    pub confidence: f32,
     /// Text-style content keywords extracted from the RAW input string
     /// (P4, math isolation fix): ParseExpression character-tokenizes
     /// formulas, so prose-heavy inputs (a .tex file that is mostly
@@ -759,8 +757,6 @@ pub struct MathProperty {
     pub property: String,
     /// Whether it holds
     pub holds: bool,
-    /// Confidence
-    pub confidence: f32,
     /// Proof/justification
     pub justification: Option<String>,
 }
@@ -785,8 +781,6 @@ pub struct ProofAnalysis {
     pub definitions_used: Vec<Definition>,
     /// Is proof valid?
     pub is_valid: bool,
-    /// Validation confidence
-    pub confidence: f32,
     /// Proof gaps (if any)
     pub gaps: Vec<ProofGap>,
     /// Proof technique
@@ -822,8 +816,6 @@ pub struct ProofStep {
     pub discharged_assumptions: Vec<usize>,
     /// Step type
     pub step_type: StepType,
-    /// Confidence in this step
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1054,8 +1046,6 @@ pub struct ProofContext {
 pub struct VerificationResult {
     /// Is step valid?
     pub is_valid: bool,
-    /// Confidence
-    pub confidence: f32,
     /// Validation details
     pub details: Vec<ValidationDetail>,
     /// Errors found
@@ -1145,8 +1135,6 @@ pub struct MathAnalysisResult {
     pub parse_result: Option<ParseResult>,
     /// Proof analysis (if applicable)
     pub proof_analysis: Option<ProofAnalysis>,
-    /// Overall confidence
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1238,7 +1226,6 @@ pub struct MathGraphNode {
     pub label: String,
     pub content: String,
     pub step_number: Option<usize>,
-    pub confidence: f32,
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -1271,7 +1258,6 @@ pub enum MathGraphNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -1326,7 +1312,6 @@ pub struct GraphMetadata {
     pub variables_count: usize,
     pub assumptions_count: usize,
     pub is_verified: bool,
-    pub verification_confidence: f32,
     pub semantic_enriched: bool,
     pub cross_modal_links: usize,
     /// Real captured metrics from link_related_containers (present only
@@ -1426,7 +1411,6 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }
@@ -1960,7 +1944,7 @@ impl PipelineExecutor for SubprocessExecutor {
 async fn resolve_implicit_step_references(
     executor: &dyn PipelineExecutor,
     unresolved_steps: &[(usize, String)],
-) -> Vec<(usize, Vec<usize>, Vec<String>, f32)> {
+) -> Vec<(usize, Vec<usize>, Vec<String>)> {
     let steps_json: Vec<serde_json::Value> = unresolved_steps
         .iter()
         .map(|(n, statement)| serde_json::json!({"step_number": n, "statement": statement}))
@@ -2040,8 +2024,7 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
                             .and_then(|c| c.as_array())
                             .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
                             .unwrap_or_default();
-                        let confidence = 1.0f32; // affirmed citation (confidence retired — no longer requested from the model)
-                        Some((step_number, cited_steps, cited_theorems, confidence))
+                        Some((step_number, cited_steps, cited_theorems))
                     })
                     .collect();
             }
@@ -2478,7 +2461,6 @@ async fn parse_expression(
             range: None,
             properties: vec![],
             normalized: Some(mexpr::to_string(&ex)),
-            confidence: 1.0, // deterministic parse of the full input
         });
     }
 
@@ -2579,7 +2561,6 @@ async fn parse_expression(
         range: None,
         properties: vec![],
         normalized: Some(expression.to_string()),
-        confidence: 0.0, // keyword heuristic only: no AST was built, the whole input is one Symbol node
     })
 }
 
@@ -2637,7 +2618,6 @@ async fn analyze_proof(
             } else {
                 StepType::Deduction
             },
-            confidence: 0.0,
         };
         steps.push(step);
     }
@@ -2672,7 +2652,6 @@ async fn analyze_proof(
     }
     let _ = check_completeness; // completeness checking is not implemented either; reported as not performed (gaps stays empty = unknown)
     let is_valid = false;
-    let confidence = 0.0;
 
     // P4 extended to proofs: parse_result is always None here, so the
     // existing P4 supplement in derive_math_keywords never fired for proof
@@ -2693,7 +2672,6 @@ async fn analyze_proof(
         theorems_used,
         definitions_used,
         is_valid,
-        confidence,
         gaps,
         proof_technique,
         scope_tree: None,
@@ -2757,11 +2735,9 @@ async fn verify_step(
     applied_rules.push(step.justification.justification_type.clone().to_string());
 
     let is_valid = errors.is_empty();
-    let confidence = if is_valid { 0.90 } else { 0.40 };
 
     Ok(VerificationResult {
         is_valid,
-        confidence,
         details,
         errors,
         warnings,
@@ -2895,7 +2871,6 @@ async fn create_graph(
         label: "Mathematical Content".to_string(),
         content: format!("{:?} analysis", analysis.analysis_type),
         step_number: None,
-        confidence: analysis.confidence,
         properties: HashMap::new(),
         annotations: vec![],
     });
@@ -2915,7 +2890,6 @@ async fn create_graph(
                 label: format!("Step {}", step.step_number),
                 content: step.statement.clone(),
                 step_number: Some(step.step_number),
-                confidence: step.confidence,
                 properties: {
                     let mut props = HashMap::new();
                     props.insert("step_type".to_string(), serde_json::to_value(&step.step_type).unwrap_or(Value::Null));
@@ -3003,7 +2977,6 @@ async fn create_graph(
                     label: format!("Assumption {}", assumption.assumption_id),
                     content: assumption.statement.clone(),
                     step_number: Some(step.step_number),
-                    confidence: 1.0,
                     properties: HashMap::new(),
                     annotations: vec![],
                 });
@@ -3029,7 +3002,6 @@ async fn create_graph(
                     label: var.name.clone(),
                     content: format!("{} : {:?}", var.name, var.var_type),
                     step_number: Some(step.step_number),
-                    confidence: 1.0,
                     properties: HashMap::new(),
                     annotations: vec![],
                 });
@@ -3086,7 +3058,6 @@ async fn create_graph(
                 label: var.name.clone(),
                 content: format!("{} : {:?}", var.name, var.var_type),
                 step_number: None,
-                confidence: 1.0,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -3117,7 +3088,6 @@ async fn create_graph(
 
     let scope_tree = analysis.proof_analysis.as_ref().and_then(|p| p.scope_tree.clone());
     let is_verified = analysis.proof_analysis.as_ref().map(|p| p.is_valid).unwrap_or(false);
-    let verification_confidence = analysis.confidence;
 
     let mut graph = MathGraph {
         graph_id,
@@ -3135,7 +3105,6 @@ async fn create_graph(
             variables_count,
             assumptions_count,
             is_verified,
-            verification_confidence,
             semantic_enriched: false,
             cross_modal_links: 0,
             link_metrics: None,
@@ -4104,7 +4073,6 @@ mod tests {
             analysis_type: MathAnalysisType::Proof,
             parse_result: None,
             proof_analysis: Some(analysis),
-            confidence: 0.9,
         };
         let graph = create_graph(graph_analysis, 1, None, false).await.unwrap();
         let follows_count = graph.edges.iter().filter(|e| e.edge_type == MathEdgeType::FollowsStep).count();
@@ -4143,7 +4111,6 @@ mod tests {
                         assumptions: vec![],
                         discharged_assumptions: vec![],
                         step_type: StepType::Given,
-                        confidence: 1.0,
                     },
                     ProofStep {
                         step_number: 2,
@@ -4159,14 +4126,12 @@ mod tests {
                         assumptions: vec![],
                         discharged_assumptions: vec![],
                         step_type: StepType::Conclusion,
-                        confidence: 0.95,
                     },
                 ],
                 axioms_used: vec![],
                 theorems_used: vec![],
                 definitions_used: vec![],
                 is_valid: true,
-                confidence: 0.95,
                 gaps: vec![],
                 proof_technique: ProofTechnique::Direct,
                 scope_tree: None,
@@ -4177,7 +4142,6 @@ mod tests {
                 }],
                 content_keywords: vec![],
             }),
-            confidence: 0.95,
         };
 
         let graph = create_graph(analysis, 1, Some("Test".to_string()), false).await.unwrap();
