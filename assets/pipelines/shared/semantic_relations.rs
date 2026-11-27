@@ -212,11 +212,13 @@ pub fn zsei_relation_json(target_id: u64, relation: &str) -> Value {
 }
 
 pub fn zsei_relation_json_for(target_id: u64, relation: &str, verification: &str) -> Value {
-    let confidence = if verification == VERIFIED_STRUCTURAL { 0.5 } else { 1.0 };
+    // 2026-11-27: the invented confidence (structural 0.5 / verbatim 1.0) is REMOVED — the host retired Relation.confidence (never written
+    // back), so the number was both invented and discarded. The verification class is stated instead. OPEN: the host Relation has no
+    // field for it, so it is dropped on deserialisation — a host field (or a typed DiscoveryMethod variant) is needed to keep it.
     json!({
         "target_id": target_id,
         "relation_type": relation,
-        "confidence": confidence,
+        "verification": verification,
         "discovered_via": "ZeroShot",
         "graph_hops": null,
     })
@@ -272,7 +274,7 @@ mod tests {
         let r = zsei_relation_json(7, "Above");
         assert_eq!(r["discovered_via"], "ZeroShot");
         assert_eq!(r["relation_type"], "Above");
-        assert_eq!(r["confidence"], 1.0);
+        assert!(r.get("confidence").is_none());
     }
 
     #[test]
@@ -300,7 +302,7 @@ mod tests {
         assert_eq!(v.accepted.len(), 1);
         assert_eq!(v.accepted[0].verification, VERIFIED_STRUCTURAL);
         assert_eq!(v.accepted[0].relation, "RelatedTo");
-        assert_eq!(zsei_relation_json_for(1, "RelatedTo", VERIFIED_STRUCTURAL)["confidence"], 0.5);
+        assert_eq!(zsei_relation_json_for(1, "RelatedTo", VERIFIED_STRUCTURAL)["verification"], VERIFIED_STRUCTURAL);
     }
 
     #[test]

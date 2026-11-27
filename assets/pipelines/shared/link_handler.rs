@@ -85,7 +85,7 @@ where
     relationships.push(json!({
         "target_id": target_id,
         "relation_type": LINK_RELATION_TYPE,
-        "confidence": 1.0,
+        // 2026-11-27: "confidence": 1.0 removed — the host retired Relation.confidence (a relationship is present or absent)
         "discovered_via": LINK_DISCOVERED_VIA
     }));
     let mut context_updated = context.clone();

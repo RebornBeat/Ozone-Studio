@@ -72,3 +72,8 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
 - **FIXED:** the numbers are removed and the rule class is emitted as `basis` (nodes and edges). The host's default relation weight is 1.0 = present.
 - **OPEN:** the `confidence` STRING fields in `rules.rs` / `svg.rs` structs (rule-provenance classes) should be renamed `basis` with their readers.
 - **OPEN:** re-run the inventory over every `.rs` file of every crate (`src/`, `shared/`), not only `main.rs`.
+- **2026-11-27 sweep of the non-`main.rs` files:**
+  - `shared/semantic_relations.rs`: an invented confidence (structural 0.5 / verbatim 1.0) was written into the relation JSON. The host retired that field, so the number was discarded. It is REMOVED, and the class is stated as `verification`.
+  - **OPEN (host):** `Relation` has no field for the verification class, so it is lost on deserialisation. A host field or a `DiscoveryMethod` variant is needed.
+  - `shared/link_handler.rs`: `confidence: 1.0` removed.
+  - **Rule-provenance CLASSES stay as they are, to be renamed `basis` with their readers:** geospatial `geometry.rs` `DerivedRel.confidence` ("certain" / "derived"), 3D `glue.rs` / `spatial.rs` ("derived"), uidocument `a11y_json.rs` / `rules.rs` / `svg.rs`. These are classes, not numbers.
