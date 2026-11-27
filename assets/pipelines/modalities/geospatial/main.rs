@@ -77,6 +77,10 @@ pub enum GeoModalityAction {
         /// Geometric-pass tunables (fork D); absent = the recorded defaults.
         #[serde(default)]
         spatial: Option<SpatialParams>,
+        /// 2026-11-26: return the STRUCTURAL graph only (every geometric relation, no model hook, nothing saved / persisted) — what the graph
+        /// tool's converged geo extractor records. Default false = the full build as before.
+        #[serde(default)]
+        structural_only: bool,
     },
     /// Update graph with new features
     UpdateGraph {
@@ -1422,10 +1426,10 @@ async fn persist_geo_graph(graph: &mut GeoGraph) -> Result<(), String> {
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64) -> GeoModalityOutput {
-    create_graph_with(executor, analysis, project_id, SpatialParams::default()).await
+    create_graph_with(executor, analysis, project_id, SpatialParams::default(), false).await
 }
 
-async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams) -> GeoModalityOutput {
+async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, structural_only: bool) -> GeoModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();
@@ -1887,6 +1891,11 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
+    if structural_only {
+        // structural graph only: no model hook, nothing saved or persisted (the caller records it)
+        let g = GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes, edges, root_node_id: root_id, ..Default::default() };
+        return GeoModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(g), ..Default::default() };
+    }
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -2036,8 +2045,8 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             return Ok(GeoModalityOutput { success: false, error: Some(format!("{} — received: {}", "geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it", source_description)), ..Default::default() });
         }
 
-        GeoModalityAction::CreateGraph { analysis, project_id, spatial } => {
-            Ok(create_graph_with(&executor, analysis, project_id, spatial.unwrap_or_default()).await)
+        GeoModalityAction::CreateGraph { analysis, project_id, spatial, structural_only } => {
+            Ok(create_graph_with(&executor, analysis, project_id, spatial.unwrap_or_default(), structural_only).await)
         }
 
         GeoModalityAction::UpdateGraph { graph_id, updates, project_id } => {
