@@ -16,7 +16,7 @@ def call(action):
 
 def extract(path):
     low = path.lower(); ap = os.path.abspath(path)
-    src = {"GPX": {"file_path": ap}} if low.endswith(".gpx") else {"KML": {"file_path": ap}} if low.endswith(".kml") else {"GeoJSON": {"file_path": ap}}
+    src = {"GPX": {"file_path": ap}} if low.endswith(".gpx") else {"KML": {"file_path": ap}} if low.endswith((".kml", ".kmz")) else {"GeoJSON": {"file_path": ap}}   # 2026-11-27: .kmz read natively
     a = call({"type": "Analyze", "data": src, "extract_features": True, "build_topology": True, "compute_terrain": True, "extract_routes": True})["analysis"]
     gr = call({"type": "CreateGraph", "analysis": a, "project_id": 0, "structural_only": True})["graph"]
     g = G(); ids = {}

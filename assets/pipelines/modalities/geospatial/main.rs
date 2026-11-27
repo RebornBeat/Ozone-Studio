@@ -48,6 +48,7 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 // Geometric engine (fork D, 2026-10-31, UNCOMPILED): spatial relations from geometry,
 // grid index, GeoJSON/WKT/CSV readers, EPSG:4326<->3857. Pure, no new dependencies.
 mod geometry;
+mod shp;   // 2026-11-27: native ESRI Shapefile reader (.shp / .dbf / .prj)
 use geometry::SpatialParams;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1984,7 +1985,7 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — GeoJSON (file or inline text) is READ NATIVELY into a real GeoAnalysisResult with the same
             // geodesy GeoStudy uses: Point / MultiPoint → locations; LineString / MultiLineString → routes (geodesic length, Vincenty with the counted haversine fallback);
             // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
-            // properties are carried. Other sources (KML, GPX, Shapefile, OSM …) keep the honest refusal below until their readers exist.
+            // properties are carried. GPX, KML, KMZ and Shapefile (geographic CRS) are read natively (2026-11-27); OSM / PBF keep the honest refusal below until their readers exist.
             let _ = (extract_features, build_topology, compute_terrain, extract_routes);
             // GPX and KML (XML) are converted to the same GeoJSON structure first (xml_geo_to_geojson) — only coordinates the file states; then one mapping for all.
             let gj: Option<serde_json::Value> = match &data {
@@ -1992,6 +1993,18 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
                 GeoDataSource::GeoJSONText { text } => Some(serde_json::from_str(text).map_err(|e| format!("GeoJSON is not JSON: {e}"))?),
                 GeoDataSource::GPX { file_path } => Some(xml_geo_to_geojson(file_path, "gpx")?),
                 GeoDataSource::KML { file_path } if file_path.to_lowercase().ends_with(".kml") => Some(xml_geo_to_geojson(file_path, "kml")?),
+                // 2026-11-27: KMZ = a zip holding the KML (doc.kml by convention, else the first .kml member) — read natively, then the same KML mapping
+                // 2026-11-27: ESRI Shapefile read natively (shp.rs). The measures are geodesic, so a projected / unrecognised / missing CRS is REFUSED with
+                // the reason (a CRS transform is the recorded gap) — metres are never measured as degrees
+                GeoDataSource::Shapefile { file_path, crs } => {
+                    let fc = shp::read_shapefile(file_path)?;
+                    let mut cs = fc["crs_status"].as_str().unwrap_or("missing").to_string();
+                    // a CALLER-STATED geographic CRS counts only when the file has no .prj of its own (a stated fact, never a guess)
+                    if cs == "missing" && crs.as_deref().map_or(false, |c| matches!(c.to_uppercase().as_str(), "EPSG:4326" | "WGS84" | "CRS84" | "OGC:CRS84")) { cs = "geographic".into(); }
+                    if cs != "geographic" { return Err(format!("{file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly", fc["prj"].as_str().map(|w| w.chars().take(80).collect::<String>()).unwrap_or_else(|| "no .prj".into()))); }
+                    Some(fc)
+                }
+                GeoDataSource::KML { file_path } if file_path.to_lowercase().ends_with(".kmz") => Some(xml_geo_text_to_geojson(&kmz_kml_text(file_path)?, "kml", file_path)?),
                 _ => None };
             if let Some(d) = gj {
                 let feats: Vec<serde_json::Value> = match d["type"].as_str() { Some("FeatureCollection") => d["features"].as_array().cloned().unwrap_or_default(), Some("Feature") => vec![d.clone()], _ => vec![serde_json::json!({"type": "Feature", "geometry": d, "properties": {}})] };
@@ -2663,8 +2676,25 @@ fn ozone_input_arg(raw: &str) -> String {
 /// GPX: <wpt lat lon> → Point; <rte>/<rtept> → LineString; <trk>/<trkseg>/<trkpt> → one LineString per segment; names from <name>, elevations kept as the 3rd
 /// coordinate. KML: every <Placemark> (at any depth) → one feature per Point / LineString / Polygon it contains (MultiGeometry expanded), coordinates parsed from the
 /// "lon,lat[,alt]" text; polygons take outerBoundaryIs + innerBoundaryIs rings. KMZ (zipped) is not read here. Nothing is invented: an element without coordinates is skipped and counted.
+/// 2026-11-27: the KML text inside a KMZ (zip): `doc.kml` when present, else the first `.kml` member; the member list is named on failure.
+fn kmz_kml_text(path: &str) -> Result<String, String> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("{path}: not a readable KMZ (zip): {e}"))?;
+    let names: Vec<String> = (0..z.len()).filter_map(|i| z.by_index(i).ok().map(|m| m.name().to_string())).collect();
+    let pick = names.iter().find(|n| n.eq_ignore_ascii_case("doc.kml")).or_else(|| names.iter().find(|n| n.to_lowercase().ends_with(".kml"))).cloned()
+        .ok_or_else(|| format!("{path}: the KMZ holds no .kml member (members: {})", names.join(", ")))?;
+    let mut s = String::new();
+    z.by_name(&pick).map_err(|e| format!("{path}: {pick}: {e}"))?.read_to_string(&mut s).map_err(|e| format!("{path}: {pick}: {e}"))?;
+    Ok(s)
+}
+
 fn xml_geo_to_geojson(path: &str, kind: &str) -> Result<serde_json::Value, String> {
-    let root = xml::parse_xml(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
+    xml_geo_text_to_geojson(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?, kind, path)
+}
+
+fn xml_geo_text_to_geojson(text: &str, kind: &str, path: &str) -> Result<serde_json::Value, String> {
+    let root = xml::parse_xml(text).map_err(|e| format!("{path}: {e}"))?;
     let mut feats: Vec<serde_json::Value> = Vec::new(); let mut skipped = 0usize;
     let name_of = |e: &xml::El| e.child("name").map(|n| n.text.clone());
     if kind == "gpx" {

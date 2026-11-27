@@ -293,3 +293,12 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - **pcb_study:** KiCad 5 `module` footprints are read; arcs are COUNTED as not analysed; numbers that defaulted to 0.0 are COUNTED.
   - **phylo:** a multi-tree file is no longer refused (the first tree is studied, further trees counted); stripped `[..]` annotations are COUNTED.
   - The native readers (ReadKicadPcb, ReadNewick, ReadRegulatoryNetwork) read all of it. The study ports stay OPEN.
+- **2026-11-27, awaiting-extractor formats (§1.9):**
+  - **KMZ:** read natively (zip → doc.kml → the KML mapping).
+  - **Shapefile:** read natively (shp.rs: every shape type incl. Z, rings → outer / holes by orientation, DBF attributes, .prj CRS). A projected / unrecognised / missing CRS is REFUSED with the reason. A caller-stated EPSG:4326 counts only when there is no .prj. The CRS transform is the recorded gap (salvage §1.16).
+  - **Still awaiting:**
+    - OSM / PBF;
+    - Simulink, FLIR rjpeg / fff;
+    - MJCF / OSIM / BVH / C3D;
+    - EEG GDF / FIF / BrainVision / CNT / MFF;
+    - LAZ, HDF4.
