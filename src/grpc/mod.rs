@@ -3674,6 +3674,7 @@ pub(crate) async fn link_containers(
         confidence: 1.0,
         discovered_via: crate::types::container::DiscoveryMethod::ToolOutput,
         graph_hops: None,
+        verification: None,
     });
     zsei
         .query(crate::types::zsei::ZSEIQuery::UpdateContainer {

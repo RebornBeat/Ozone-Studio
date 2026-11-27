@@ -589,6 +589,7 @@ async fn persist(
             confidence,
             discovered_via: DiscoveryMethod::ToolOutput,
             graph_hops: None,
+            verification: None,
         });
     }
     for (from_id, rels) in by_source {

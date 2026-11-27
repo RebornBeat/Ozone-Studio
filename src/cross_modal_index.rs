@@ -156,6 +156,7 @@ mod tests {
             confidence: 1.0,
             discovered_via: DiscoveryMethod::Manual,
             graph_hops: None,
+            verification: None,
         }
     }
 

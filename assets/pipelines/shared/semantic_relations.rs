@@ -213,8 +213,8 @@ pub fn zsei_relation_json(target_id: u64, relation: &str) -> Value {
 
 pub fn zsei_relation_json_for(target_id: u64, relation: &str, verification: &str) -> Value {
     // 2026-11-27: the invented confidence (structural 0.5 / verbatim 1.0) is REMOVED — the host retired Relation.confidence (never written
-    // back), so the number was both invented and discarded. The verification class is stated instead. OPEN: the host Relation has no
-    // field for it, so it is dropped on deserialisation — a host field (or a typed DiscoveryMethod variant) is needed to keep it.
+    // back), so the number was both invented and discarded. The verification class is stated instead, kept by the host's new
+    // Relation.verification field (2026-11-27).
     json!({
         "target_id": target_id,
         "relation_type": relation,

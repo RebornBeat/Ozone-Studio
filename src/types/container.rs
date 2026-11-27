@@ -347,6 +347,10 @@ pub struct Relation {
     /// store dropped it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph_hops: Option<u32>,
+    /// 2026-11-27: HOW the relation was verified when it was proposed (e.g. semantic_relations "verbatim" / "structural"). Provenance, not a
+    /// score. Without this field the pipelines' stated class was stripped on every UpdateContainer round-trip (same class as graph_hops).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<String>,
 }
 
 /// Relationship types (§6.2)

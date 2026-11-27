@@ -239,6 +239,7 @@ pub fn compute_jurisdiction_edges_to_add(
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             });
         }
     }
@@ -254,6 +255,7 @@ pub fn compute_jurisdiction_edges_to_add(
                     confidence: 0.9,
                     discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
                 });
             }
         }

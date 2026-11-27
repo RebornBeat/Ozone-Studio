@@ -270,6 +270,7 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
                             confidence: 1.0,
                             discovered_via: DiscoveryMethod::Manual,
                             graph_hops: None,
+                            verification: None,
                         });
                     }
                     // Subject edge: only when the caller supplied a real
@@ -287,6 +288,7 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
                             confidence: 1.0,
                             discovered_via: DiscoveryMethod::Manual,
                             graph_hops: None,
+                            verification: None,
                         });
                     }
                     rels

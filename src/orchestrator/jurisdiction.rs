@@ -1320,6 +1320,7 @@ mod graph_tests {
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             }],
         );
         eu.global_state.container_id = 101;
@@ -1335,6 +1336,7 @@ mod graph_tests {
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             }],
         );
         se.global_state.container_id = 102;
@@ -1352,6 +1354,7 @@ mod graph_tests {
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             }],
         );
         distractor.global_state.container_id = 103;
@@ -1634,6 +1637,7 @@ mod graph_tests {
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             }],
         );
         eu.global_state.container_id = 101;
@@ -1648,6 +1652,7 @@ mod graph_tests {
                 confidence: 0.9,
                 discovered_via: DiscoveryMethod::Manual,
                 graph_hops: None,
+                verification: None,
             }],
         );
         se.global_state.container_id = 102;
