@@ -1501,6 +1501,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             keywords: { let mut kw = vec!["region".into(), rtype.to_lowercase()]; if let Some(ref name) = r.name { kw.push(name.to_lowercase()); } kw },
             hotness_score: 0.0,
             embedding_hint: Some(format!("geographic region: {} type: {}", r.name.as_deref().unwrap_or("unknown"), rtype)),
+            // 2026-11-27: the FULL polygon (exterior + holes, GeoJSON) is kept on the node — the graph used to keep only a bbox + centroid (geometry stripped)
+            attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "Polygon", "coordinates": std::iter::once(&r.polygon.exterior).chain(r.polygon.holes.iter()).map(|ring| ring.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()).collect::<Vec<_>>()}))]),
             ..Default::default()
         });
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: rid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1545,6 +1547,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["route".into(), format!("{:?}", r.route_type).to_lowercase()]; if let Some(ref n) = r.name { kw.push(n.to_lowercase()); } kw },
             hotness_score: 0.0,
+            // 2026-11-27: the FULL line (GeoJSON) is kept on the node (was stripped)
+            attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "LineString", "coordinates": r.geometry.points.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()}))]),
             ..Default::default()
         });
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: rn_id, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1675,6 +1679,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 kw
             },
             hotness_score: 0.0,
+            // 2026-11-27: the FULL track (GeoJSON line + per-point timestamps) is kept on the node (was stripped)
+            attributes: HashMap::from([("geometry".to_string(), serde_json::json!({"type": "LineString", "coordinates": traj.points.iter().map(|p| vec![p.point.lon, p.point.lat]).collect::<Vec<_>>()})), ("timestamps".to_string(), serde_json::json!(traj.points.iter().map(|p| serde_json::to_value(&p.timestamp).unwrap_or(serde_json::Value::Null)).collect::<Vec<_>>()))]),
             ..Default::default()
         });
         edges.push(GeoGraphEdge { edge_id, from_node: root_id, to_node: tid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -2518,21 +2524,71 @@ Return ONLY valid JSON:
         }
 
         GeoModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(GeoModalityOutput { success: false, error: Some("geospatial export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
-            let ext = match &format {
-                GeoExportFormat::GeoJSON => "geojson", GeoExportFormat::Shapefile => "shp",
-                GeoExportFormat::KML => "kml", GeoExportFormat::KMZ => "kmz",
-                GeoExportFormat::GeoPackage => "gpkg", GeoExportFormat::GeoTIFF_Raster => "tif",
-                GeoExportFormat::CSV_Points => "csv", GeoExportFormat::GPX_Route => "gpx",
-                GeoExportFormat::OSM_XML => "osm", GeoExportFormat::MVT_Tiles => "mvt",
-                GeoExportFormat::FlatGeobuf => "fgb", GeoExportFormat::TopoJSON => "topojson",
-                GeoExportFormat::Custom(e) => e.as_str(),
+            // 2026-11-27: REAL writers for GeoJSON, CSV points, GPX and KML from the stored graph (full geometry is kept on the nodes since 2026-11-27;
+            // a node without stored geometry is written as its point, or listed as not exportable — never a bbox posing as a shape). Files go to
+            // <data>/exports/ (durable), not /tmp. Other formats are refused with the reason (no file claimed that was not written).
+            let graph = executor.load_graph(graph_id)?;
+            let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+            let geom_of = |n: &GeoGraphNode| -> Option<serde_json::Value> { n.attributes.get("geometry").cloned().or_else(|| n.point.as_ref().map(|p| serde_json::json!({"type": "Point", "coordinates": [p.lon, p.lat]}))) };
+            let mut skipped: Vec<u64> = Vec::new();
+            let (ext, body) = match &format {
+                GeoExportFormat::GeoJSON => {
+                    let feats: Vec<serde_json::Value> = graph.nodes.iter().filter_map(|n| match geom_of(n) { Some(g) => Some(serde_json::json!({"type": "Feature", "id": n.node_id, "geometry": g,
+                        "properties": {"node_type": format!("{:?}", n.node_type), "name": n.name, "content": n.content, "area_km2": n.area_km2, "length_m": n.length_m, "elevation_m": n.elevation_m, "region_type": n.region_type, "route_type": n.route_type, "poi_type": n.poi_type}})), None => { skipped.push(n.node_id); None } }).collect();
+                    ("geojson", serde_json::to_string_pretty(&serde_json::json!({"type": "FeatureCollection", "features": feats})).map_err(|e| e.to_string())?)
+                }
+                GeoExportFormat::CSV_Points => {
+                    let q = |t: &str| format!("\"{}\"", t.replace('"', "\"\""));
+                    let mut out = String::from("node_id,node_type,name,lon,lat,elevation_m\n");
+                    for n in &graph.nodes { match &n.point { Some(p) => out.push_str(&format!("{},{},{},{},{},{}\n", n.node_id, q(&format!("{:?}", n.node_type)), q(n.name.as_deref().unwrap_or("")), p.lon, p.lat, n.elevation_m.map(|e| e.to_string()).unwrap_or_default())), None => skipped.push(n.node_id) } }
+                    ("csv", out)
+                }
+                GeoExportFormat::GPX_Route => {
+                    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Ozone-Studio geospatial\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n");
+                    for n in &graph.nodes {
+                        match (n.attributes.get("geometry"), &n.point) {
+                            (Some(g), _) if g["type"] == "LineString" => {
+                                let ts = n.attributes.get("timestamps").and_then(|t| t.as_array()).cloned().unwrap_or_default();
+                                out.push_str(&format!("  <trk><name>{}</name><trkseg>\n", esc(n.name.as_deref().unwrap_or(&n.content))));
+                                for (k, c) in g["coordinates"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+                                    let time = ts.get(k).and_then(|t| t.as_f64()).and_then(|t| chrono::DateTime::from_timestamp(t as i64, ((t.fract()) * 1e9) as u32)).map(|d| format!("<time>{}</time>", d.to_rfc3339())).unwrap_or_default();
+                                    out.push_str(&format!("    <trkpt lat=\"{}\" lon=\"{}\">{}</trkpt>\n", c[1], c[0], time));
+                                }
+                                out.push_str("  </trkseg></trk>\n");
+                            }
+                            (None, Some(p)) => out.push_str(&format!("  <wpt lat=\"{}\" lon=\"{}\"><name>{}</name></wpt>\n", p.lat, p.lon, esc(n.name.as_deref().unwrap_or(&n.content)))),
+                            _ => skipped.push(n.node_id),   // polygons have no GPX form (stated)
+                        }
+                    }
+                    out.push_str("</gpx>\n"); ("gpx", out)
+                }
+                GeoExportFormat::KML => {
+                    let coords = |a: &serde_json::Value| a.as_array().map(|v| v.iter().map(|c| format!("{},{}", c[0], c[1])).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+                    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>\n");
+                    for n in &graph.nodes {
+                        let Some(g) = geom_of(n) else { skipped.push(n.node_id); continue };
+                        let shape = match g["type"].as_str() {
+                            Some("Point") => format!("<Point><coordinates>{},{}</coordinates></Point>", g["coordinates"][0], g["coordinates"][1]),
+                            Some("LineString") => format!("<LineString><coordinates>{}</coordinates></LineString>", coords(&g["coordinates"])),
+                            Some("Polygon") => { let rings = g["coordinates"].as_array().cloned().unwrap_or_default();
+                                let mut s = format!("<Polygon><outerBoundaryIs><LinearRing><coordinates>{}</coordinates></LinearRing></outerBoundaryIs>", rings.first().map(|r| coords(r)).unwrap_or_default());
+                                for h in rings.iter().skip(1) { s.push_str(&format!("<innerBoundaryIs><LinearRing><coordinates>{}</coordinates></LinearRing></innerBoundaryIs>", coords(h))); }
+                                s + "</Polygon>" }
+                            _ => { skipped.push(n.node_id); continue }
+                        };
+                        out.push_str(&format!("  <Placemark><name>{}</name><description>{}</description>{}</Placemark>\n", esc(n.name.as_deref().unwrap_or("")), esc(&n.content), shape));
+                    }
+                    out.push_str("</Document></kml>\n"); ("kml", out)
+                }
+                other => return Ok(GeoModalityOutput { success: false, error: Some(format!("export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written", other)), ..Default::default() }),
             };
-            let export_path = format!("/tmp/geo_export_{}.{}", graph_id, if ext.is_empty() { "dat" } else { ext });
-            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
-            Ok(GeoModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
+            let dir = std::path::Path::new(&std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("exports");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let path = dir.join(format!("geo_{graph_id}.{ext}"));
+            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut out = GeoModalityOutput { success: true, export_path: Some(path.to_string_lossy().to_string()), ..Default::default() };
+            if !skipped.is_empty() { out.error = Some(format!("{} node(s) had no exportable geometry for this format and are not in the file: {:?}", skipped.len(), skipped)); }
+            Ok(out)
         }
 
         GeoModalityAction::StreamToUI { graph_id, .. } => {

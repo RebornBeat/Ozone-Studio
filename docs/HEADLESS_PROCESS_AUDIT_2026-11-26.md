@@ -194,3 +194,6 @@ Radar and EM were already honest.
   - **Now:** they go through `shared/llm_review.rs`. Every reply with no bracket pair, or with invalid bracketed JSON, is appended WHOLE to `zsei_data/llm_unparsed_review.jsonl` (crate, expected kind, reason). Callers keep their shape.
   - Call failures were already captured (`capture::capture_zero_shot_call`); `max_tokens` is already a hint, not a cap (prompt pipeline).
   - **OPEN:** the review / refinement loop must READ `llm_unparsed_review.jsonl` (wire a reader); a retry-on-unreadable policy (the strength-N loop) per call site.
+- **geospatial ExportProduct: REAL (2026-11-27).**
+  - **Formats:** GeoJSON, CSV points, GPX (tracks with times, waypoints), KML (point / line / polygon with holes), written to `<data>/exports/`. Nodes with no exportable geometry for the format are listed in `error` (the file is still written). Other formats are refused.
+  - **Root fix found on the way:** region polygons (with holes), route lines and trajectory tracks (with timestamps) were STRIPPED when the graph was built (only bbox + centroid were kept). Now stored on the node as `attributes.geometry` / `timestamps`.
