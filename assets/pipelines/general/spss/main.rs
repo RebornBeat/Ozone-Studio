@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 
+#[path = "../../shared/ozone_serve.rs"]
+mod ozone_serve;
+
 #[path = "../../shared/acoustics.rs"]
 #[allow(dead_code)]
 mod acoustics;

@@ -113,6 +113,8 @@ impl AuthSystem {
                     decided_at: now_secs(),
                     decided_by: "env".into(),
                     origin: "OZONE_APPROVED_KEYS".into(),
+                    device_type: String::new(),   // not stated (never a guessed type)
+                    primary: false,
                 });
             }
         }

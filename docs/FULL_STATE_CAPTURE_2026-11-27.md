@@ -483,3 +483,28 @@ All nine are open for: G-EDIT check (do mutations write back?).
 - **Real semantic-hook processing** for those 7 modalities (today: an honest refusal).
 - **code / math / image:** confirm their write-back paths at the build pass.
 - **Test rows:** create → update by id → query → export → host `/graph/query` sees the update, per crate.
+
+---
+
+## 11. BUILD PASS (operator go, 2026-11-27): results so far
+
+**Generator, write step only:**
+- `scan_deps` / `toml_for` / `wire_serve_module` were applied to all 59 crates. Its `cargo check` of every crate was NOT run: that is the memory-heavy path; each crate is built under the guard instead.
+- 29 Cargo.toml files changed. Mostly dependency reorders. **Additions:** `zip` (geospatial), `reqwest` (library_tab). **Other:** spss header comment replaced, version 0.1.0 → 0.4.0; ozone_serve wired into spss.
+
+**Host `cargo check`:** 1 error, now FIXED.
+- `src/auth/mod.rs:107` built a `KeyEntry` without the `device_type` / `primary` fields added on 2026-11-26.
+- Re-check: clean (warnings only).
+
+**Host `cargo test --lib`:**
+- **First attempt:** OOM-killed at the 3500 MB cap during the test link. Re-run with `CARGO_PROFILE_DEV_DEBUG=0` and a 4500 MB cap.
+- **Result:** 389 passed, 3 failed. All three were fixed, and the re-run gives **392 passed, 0 failed**.
+  1. **`durable_write` retry test:** the wait loop counted '\n' characters. After failures the first successful append starts with a protective '\n', so the loop stopped early. Fixed to count rows. The worker was correct.
+  2. **`graph_index` histogram test:** the expectation was wrong. 4 bins over 0..200 are 50 wide, so 100 and 140 both fall in bin 2. Fixed to [0,0,2,0]; the code was correct.
+  3. **`graph_fanout` classification test:** a REAL bug. The H9 edit (2026-11-25) put "Overlaps" in the Flow list, shadowing its Spatial meaning. Removed from Flow. **Recorded:** "OccursDuring" in the same Flow list shadows its Order entry (decide which).
+
+**In progress:**
+- host `cargo build --release` (4500 MB cap);
+- pipelines next, one at a time (`build_pipes.sh`, release, shared `target/pipelines`), in the order audio → voice → spss → eeg → the rest; then per-crate `cargo test`.
+
+**Memory note:** the 3500 MB default cap is too small to link the host's test binary. Use `CARGO_PROFILE_DEV_DEBUG=0` and 4500 MB, or raise the guard default (a DECISION; not changed in the script).

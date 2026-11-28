@@ -86,9 +86,11 @@ pub fn classify(rel: &str) -> EdgeClass {
         return Provenance;
     }
     // H9 (EDITED 2026-11-25, uncompiled/untested): the training / profile / run vocabulary — what a thing was gated by, selected by, realised as, validated by — is dependency (Flow); held-out marking is bookkeeping (Provenance)
-    if matches!(r, "Selects" | "Uses" | "GatedBy" | "RunOf" | "ValidatedBy" | "Realises" | "InContext" | "MeasuredIn" | "Variant" | "Overlaps" | "SameTrialAs" | "CorrelatesWithIntent" | "NamedBy" | "OccursDuring" | "ReferencedBy") {
+    if matches!(r, "Selects" | "Uses" | "GatedBy" | "RunOf" | "ValidatedBy" | "Realises" | "InContext" | "MeasuredIn" | "Variant" | "SameTrialAs" | "CorrelatesWithIntent" | "NamedBy" | "OccursDuring" | "ReferencedBy") {
         return Flow;
     }
+    // 2026-11-27 (found by the unit test): "Overlaps" was in the Flow list above, which shadowed the SPATIAL meaning every modality emits
+    // (geospatial / image / uidocument / CAD); removed there. NOTE: "OccursDuring" in that list also shadows its Order entry below (recorded).
     if matches!(r, "HeldOut") {
         return Provenance;
     }

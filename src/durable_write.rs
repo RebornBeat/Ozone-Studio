@@ -734,7 +734,9 @@ mod tests {
         // Fix the cause; the worker must write both rows, in order, without anyone calling anything again.
         std::fs::remove_file(&blocker).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < deadline && std::fs::read_to_string(&log).map(|t| t.matches('\n').count() < 2).unwrap_or(true) {
+        // 2026-11-27: wait on ROWS, not newline characters — after failed attempts the first successful append starts with a protective
+        // '\n' (dirty), so "\nfirst\n" already has two newlines while only one row exists (the test stopped waiting too early)
+        while Instant::now() < deadline && std::fs::read_to_string(&log).map(|t| t.lines().filter(|l| !l.is_empty()).count() < 2).unwrap_or(true) {
             std::thread::sleep(Duration::from_millis(100));
         }
         let text = std::fs::read_to_string(&log).unwrap();

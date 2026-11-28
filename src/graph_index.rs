@@ -218,7 +218,8 @@ mod tests {
             "group_by": ["name", "step1.sex"], "aggregate": [{"op":"count"}, {"op":"mean","field":"duration_ms"}, {"op":"hist","field":"duration_ms","lo":0.0,"hi":200.0,"bins":4}] })).unwrap();
         assert_eq!(r["matches"], 3); let gs = r["groups"].as_array().unwrap(); assert_eq!(gs.len(), 2);
         let aa = gs.iter().find(|x| x["key"][0] == "AA").unwrap(); assert_eq!(aa["key"][1], "female"); assert_eq!(aa["aggregates"][0]["value"], 2); assert!((aa["aggregates"][1]["value"].as_f64().unwrap() - 120.0).abs() < 1e-9);
-        assert_eq!(aa["aggregates"][2]["value"]["bins"], json!([0, 1, 1, 0]));
+        // 2026-11-27: 4 bins over 0..200 are 50 ms wide: 100 ms and 140 ms both fall in bin 2 [100, 150) — the old expectation [0,1,1,0] was wrong
+        assert_eq!(aa["aggregates"][2]["value"]["bins"], json!([0, 0, 2, 0]));
         let r2 = run_query(&json!({ "graph_ids": [990001], "select": "Phone", "where": [{"field":"duration_ms","op":"ge","value":100}] })).unwrap(); assert_eq!(r2["matches"], 2);
     }
 }
