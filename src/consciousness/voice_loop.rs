@@ -624,15 +624,8 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
                         },
                         Err(e) => self_heard_note = Some(e),
                     }
-                    // keep the 50 most recent self-heard renders; older ones are removed (the SoundEvents keep their metadata)
-                    if let Ok(rd) = std::fs::read_dir(&dir) {
-                        let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-                        files.sort();
-                        let excess = files.len().saturating_sub(50);
-                        for f in files.into_iter().take(excess) {
-                            let _ = std::fs::remove_file(f);
-                        }
-                    }
+                    // 2026-11-30 (operator: capture every Voice Box output for live training; doctrine: never cap training data): every self-heard render is
+                    // KEPT. The former "keep the 50 most recent, delete the rest" cap is removed; the spoken row + SoundEvents point at this file.
                 }
             }
         }
