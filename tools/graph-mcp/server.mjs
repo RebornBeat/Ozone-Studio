@@ -227,7 +227,7 @@ async function hostGraph(abs, waitS) {
   if (!j.success) return { success: false, error: j.error ?? `host /graph/file failed (${r.status})` };
   const row = j.result?.row ?? {};
   return { success: !j.result?.pending && !String(row.status ?? "").startsWith("failed"), output: { source: "host graph (graph_on_link: modality Analyze → CreateGraph)", ...j.result,
-    graph_container_id: row.graph_id ?? row.graph_container_id ?? null } };
+    graph_container_id: row.graph_container_id } };   // the ledger's key (no alternate-key chain)
 }
 const reply = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
 const server = createServer((req, res) => {

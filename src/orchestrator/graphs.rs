@@ -840,6 +840,14 @@ impl PromptOrchestrator {
                 let analysis = self
                     .process_modality(file_content, pipeline_id, available_modalities, None, None, None, Some(&file_spec.file_path))
                     .await?;
+                // 2026-11-30: the same rule as the typed arm below (walk B4) — a reported failure surfaces with its own message
+                if let Some(err) = file_reader::analysis_failure(&analysis) {
+                    if file_reader::is_missing_capability(&err) {
+                        tracing::warn!(file_path = %file_spec.file_path, pipeline_id, "attached file: no real analysis for this file ({err}) — MISSING CAPABILITY, no graph");
+                        return Ok(None);
+                    }
+                    return Err(format!("{}: pipeline {pipeline_id} Analyze failed: {err}", file_spec.file_path));
+                }
                 let graph_result = self
                     .executor
                     .execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, project_id))

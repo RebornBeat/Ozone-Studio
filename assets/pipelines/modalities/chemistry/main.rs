@@ -2356,7 +2356,7 @@ mod tests {
         // "not fabricated" check is now that the value is the real measure — identical molecules 1, different molecules strictly between 0 and 1
         let same = execute(serde_json::json!({"action": {"type": "CompareMolecules", "molecule1": {"SMILES": "CCO"}, "molecule2": {"SMILES": "OCC"}, "method": "Tanimoto"}})).await.unwrap();
         let c = execute(serde_json::json!({"action": {"type": "CompareMolecules", "molecule1": {"SMILES": "CCO"}, "molecule2": {"SMILES": "CCN"}, "method": "Tanimoto"}})).await.unwrap();
-        let val = |v: &serde_json::Value| -> f64 { let r = &v["result"]; r["similarity"].as_f64().or_else(|| r["tanimoto"].as_f64()).or_else(|| r["score"].as_f64()).unwrap_or(f64::NAN) };
+        let val = |v: &serde_json::Value| -> f64 { let r = &v["result"]; r["similarity"].as_f64().expect("SimilarityResult.similarity") };
         assert!((val(&same) - 1.0).abs() < 1e-9, "same molecule: {}", same);
         assert!(val(&c) > 0.0 && val(&c) < 1.0, "CCO vs CCN: {}", c);
     }

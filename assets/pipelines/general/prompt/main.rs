@@ -1819,7 +1819,17 @@ async fn execute_mcp(input: PromptInput, config: &ModelConfig) -> Result<PromptO
             "max_tokens": input.max_tokens,
             "model": config.api_model,
         },
-        "context": { "source": "mcp-model", "internal": true },
+        // 2026-11-30: the call carries WHERE it came from (the walk's trace + the host-set origin: pipeline, workspace, project, task), so the
+        // host's tool-call event can be re-expanded into the AMT / task it belongs to (it reached the AMT only as a flat child of the
+        // SharedContext root: 1,024 such events in one I-Loop context). Absent values are absent, never invented.
+        "context": {
+            "source": "mcp-model", "internal": true,
+            "trace_id": env::var("OZONE_TRACE_ID").ok().filter(|v| !v.is_empty()),
+            "parent_span": env::var("OZONE_PARENT_SPAN").ok().filter(|v| !v.is_empty()),
+            "origin": env::var("OZONE_ORIGIN").ok().and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok()),
+            // read by the host's CalledFrom (top-level task_id), from the same origin
+            "task_id": env::var("OZONE_ORIGIN").ok().and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok()).and_then(|o| o.get("task_id").and_then(|t| t.as_u64())),
+        },
     });
     // No client timeout: an agent-backed model AWAITS its report by design (the same as an agent provider step); a host-callable tool answers on its own.
     let mut req = reqwest::Client::new().post(format!("{host}/mcp/call")).json(&body);

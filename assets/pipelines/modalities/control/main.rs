@@ -3419,7 +3419,8 @@ fn fopdt_from_tf(num: &[f64], den: &[f64]) -> Result<(f64, f64, f64), String> {
     if y.len() < 10 { return Err("step response too short".to_string()); }
     // 2026-11-30: the DC gain is EXACT for a stable plant: G(0) = num(0)/den(0) (coefficients highest power first: the constant term is last).
     // The final simulated sample was used before; at 10/slowest-pole it has not settled for repeated poles ((s+1)^3: 0.9972, not 1).
-    let k = match (num.last(), den.last()) { (Some(n0), Some(d0)) if d0.abs() > 1e-300 => n0 / d0, _ => *y.last().unwrap() };
+    // no fallback to the simulated value: a plant whose den(0) is 0 has a pole at the origin (not strictly stable, refused above) — an error, said
+    let k = match (num.last(), den.last()) { (Some(n0), Some(d0)) if d0.abs() > 1e-300 => n0 / d0, _ => return Err("DC gain undefined: den(0) = 0 (a pole at the origin)".to_string()) };
     if k.abs() < 1e-9 { return Err("zero DC gain: cannot fit a first-order-plus-dead-time model".to_string()); }
     let mut best_i = 1usize;
     let mut best_s = f64::NEG_INFINITY;

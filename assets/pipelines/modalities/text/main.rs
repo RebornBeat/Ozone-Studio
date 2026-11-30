@@ -7012,7 +7012,7 @@ RESPOND ONLY WITH JSON."#,
                     props.insert("readability_score".to_string(), serde_json::json!(score));
                 }
                 if let Some(r) = &analysis.readability_detail {
-                    props.insert("readability".to_string(), serde_json::to_value(r).unwrap_or(serde_json::Value::Null));
+                    props.insert("readability".to_string(), serde_json::to_value(r).expect("Readability serialises (plain numbers / strings)"));
                 }
                 props
             },

@@ -610,6 +610,15 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 return Err(format!("analyze failed: {e}"));
             }
         };
+        if let Some(err) = file_reader::analysis_failure(&analysis) {
+            if file_reader::is_missing_capability(&err) {
+                // a visible gap (the route table's awaiting-extractor meaning), never a fault retried forever
+                put_row(job.container_id, ledger_row(job, &hash, &modality, pipeline_id, "awaiting_extractor", json!({"task_id": task_id, "reason": err.clone()})));
+                return Ok(());
+            }
+            put_row(job.container_id, ledger_row(job, &hash, &modality, pipeline_id, "failed_analyze", json!({"task_id": task_id, "error": err.clone()})));
+            return Err(format!("analyze failed: {err}"));
+        }
         tick(tasks, task_id, "analyze", "pipeline Analyze returned").await;
         let created = match executor.execute(pipeline_id, file_reader::create_graph_input(pipeline_id, &analysis, job.project_id)).await {
             Ok(g) => g,

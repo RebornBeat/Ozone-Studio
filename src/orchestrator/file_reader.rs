@@ -101,6 +101,19 @@ pub fn text_analyze_input(pipeline_id: u64, text: &str, available_modalities: &[
 // ── CreateGraph input and graph id, per shape ─────────────────────────────────────────────────────────────────────────────────
 
 /// The `CreateGraph` input built from the `Analyze` output. `link_to_existing` exists only on the text / code / math actions.
+/// 2026-11-30: a pipeline that exits cleanly but REPORTS failure (`"success": false`) — the executor returns it as Ok. Its own error, so no caller
+/// goes on to CreateGraph with a null analysis (found live: the text pipeline's designed "call site produced no sentences" failure reached text
+/// CreateGraph as `analysis_result: null` and panicked; the same rule the walk's typed arm got on walk B4). None = the output did not report failure.
+pub fn analysis_failure(output: &Value) -> Option<String> {
+    (output.get("success").and_then(|v| v.as_bool()) == Some(false))
+        .then(|| output.get("error").and_then(|e| e.as_str()).unwrap_or("the pipeline reported failure without a reason").to_string())
+}
+
+/// An honest stub's failure ("… not implemented …") is a MISSING CAPABILITY, not a retryable fault (Stubs Fail and Never Fabricate; walk B4).
+pub fn is_missing_capability(err: &str) -> bool {
+    err.contains("not implemented")
+}
+
 pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id: u64) -> Value {
     match shape_of(pipeline_id) {
         Shape::Math => {
@@ -336,6 +349,14 @@ mod tests {
         assert_eq!(bare["analysis"]["nodes"], 1);
         assert_eq!(graph_id_of(102, &json!({"result": {"graph_id": 4}})), Some(4));
         assert_eq!(graph_id_of(109, &json!({"graph_id": 8})), Some(8));
+        // 2026-11-30: a pipeline that REPORTS failure is surfaced with its own error (never a null analysis passed on to CreateGraph)
+        let text_fail = json!({"success": false, "error": "text Analyze: the call site produced no sentences (text_sentence_list) for non-empty text"});
+        assert_eq!(analysis_failure(&text_fail).as_deref(), Some("text Analyze: the call site produced no sentences (text_sentence_list) for non-empty text"));
+        assert!(!is_missing_capability(&analysis_failure(&text_fail).unwrap()));
+        assert_eq!(analysis_failure(&json!({"success": false})).as_deref(), Some("the pipeline reported failure without a reason"));
+        assert!(is_missing_capability("CAD analysis is not implemented in this pipeline"));
+        assert_eq!(analysis_failure(&json!({"success": true, "analysis": {}})), None);
+        assert_eq!(analysis_failure(&json!({"result": {"width": 3}})), None);
         assert_eq!(graph_id_of(109, &json!({})), None);
     }
 

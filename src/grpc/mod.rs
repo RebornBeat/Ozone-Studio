@@ -8196,6 +8196,10 @@ async fn mcp_call(
     let ripple_emitted = {
         let data_dir = runtime.config.general.data_dir.clone();
         let zsei = runtime.zsei.read().await;
+        // 2026-11-30: WHERE the call came from (task / step / site / walk trace — the same `called_from` provenance the output graph gets
+        // below), so the event can be re-expanded into the AMT / task it belongs to instead of reaching it only as a flat child of the
+        // SharedContext root. Absent fields stay absent.
+        let from = crate::mcp_graph::CalledFrom::from_context(&call_tool, "mcp-call", call_ctx_json.as_ref());
         let req = crate::context_mirror::MirrorRequest {
             kind: "tool_call".to_string(),
             agent: call_agent.clone(),
@@ -8206,6 +8210,10 @@ async fn mcp_call(
                 "tool": call_tool,
                 "success": result.success,
                 "error": result.error,
+                "called_from": {"provider": from.provider, "site": from.site, "task_id": from.task_id, "step_index": from.step_index,
+                    "rule_refs": from.rule_refs, "trace_id": from.trace_id},
+                "called_from_keywords": from.keywords(),
+                "caller_context": call_ctx_json,
             })),
             // Caller's declared scope (global when none was passed).
             scope: Some(call_scope.to_string()),

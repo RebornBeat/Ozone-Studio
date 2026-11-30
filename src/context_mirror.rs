@@ -209,6 +209,11 @@ pub async fn mirror(zsei: &ZSEI, data_dir: &str, req: &MirrorRequest) -> Result<
         keywords.push(format!("file:{}", f));
     }
     keywords.extend(scope_keywords(&scope, ws, proj));
+    // 2026-11-30: host-made `call:*` provenance keywords (mcp_graph::CalledFrom::keywords — task / step / site / trace), so a tool-call event
+    // is found from the task or walk it belongs to. Only `call:` keywords are taken from the detail.
+    if let Some(ks) = req.detail.as_ref().and_then(|d| d.get("called_from_keywords")).and_then(|v| v.as_array()) {
+        keywords.extend(ks.iter().filter_map(|k| k.as_str()).filter(|k| k.starts_with("call:")).map(String::from));
+    }
     if let Some(dk) = &dedupe_keyword {
         keywords.push(dk.clone());
     }

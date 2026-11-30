@@ -314,3 +314,22 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **A whole-codebase fallback audit is NOT DONE** (the fake-success sweeps of 11-26 / 27 covered exports and stubs, not every `unwrap_or`).
 - **L9. 113 pending agent requests:** 108 from runs 11-17 → 11-25 (callers ended; records) + 5 from this run. NOT ANSWERED.
 - **L10. Superseded / reverted** (kept as records): divergence stage 2 code (`e5c65b9`, `b259c5e` on main) and the npz → eeg drop (docs/evidence).
+- **L11. Agent requests served 2026-11-30** (5 from this host run). Each was read in full before answering:
+  - `ar-54a6484f` AMT deepen;
+  - `ar-77becc46` assistant check-up;
+  - `ar-e1e6200c` voice choice;
+  - `ar-cfe84e01` plan simulation;
+  - `ar-06456244` I-Loop reflection.
+
+  The 108 from 11-17 → 11-25 remain as records.
+
+  **CORRECTION by the operator** to my I-Loop reflection: I wrote that span-out "needs to collapse repeated events into counts". **That is wrong.** Span-out context is never collapsed or cut. The real item is to check that every event is RE-EXPANDED CORRECTLY into its AMT. The observation (of ~273k chars of context, ~265k were coordination events under SharedContext root 8: 1,024 `MCP tool call: agent_claude-code`, 96 sensor ticks, 28 I-Loop reflections, reached at hops 3) is kept as EVIDENCE for that check.
+
+  **OPEN — check:** for each such event, did the AMT re-expansion attach it where it belongs (its finding / task / walk AMT, with its relationships)? Or does it reach the reflection only as a flat child of the root?
+- **L12. firewall_status finding 40123:** a persistent root-permission refusal (`nft` / `iptables` need root; security-mcp never escalates, by design since 2026-09-29). AMT re-expansions of it keep failing or pausing. Also, the tool drafts 'amt-controller' / 'firewall_status-provider-installation' were judged "not a real tool specification" (7 paused runs). **OPEN:** operator decision on a root-readable source.
+- **L13. Tool-call events placed for AMT re-expansion (2026-11-30): COMPILED, NOT LIVE yet.**
+  - The host's `/mcp/call` event now carries `called_from` (provider, site, task, step, rule refs, trace) plus `call:*` keywords, the same provenance its output graph already got.
+  - The prompt binary's `mcp` model call now passes the walk trace, the host-set origin and the `task_id` in its context.
+  - **OPEN:** the semantic call-site label (e.g. amt_detail_extraction) still does not reach pipeline 9; the host writes it only into its own capture rows. A wider change across the host's pipeline-9 spawn paths.
+  - **To verify live:** after the restart, new tool-call events show `call:trace:` / `call:task:`, and re-expansion reaches them from their task / walk.
+- **L8 update:** the fallback removals were re-tested: control 25 / 25, chemistry 19 / 19, text 44 + 1 ignored. The host unit tests (with the analysis_failure assertions) are 392 / 392.
