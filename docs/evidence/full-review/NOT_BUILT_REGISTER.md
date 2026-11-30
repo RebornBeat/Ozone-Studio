@@ -343,3 +343,14 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Answers that carried the wrong cause** (final, cannot be re-reported): ar-54a6484f, ar-cfe84e01, ar-06456244; ar-77becc46 in part. They were corrected in ar-2095e1fa, ar-2dea01a7 and ar-4d66b67a.
   - **OPERATOR ACTION:** opt the security-mcp tools into autostart (`POST /mcp/tools/<tool>/autostart`, internal token, which I do not script) or start security-mcp. Then the sensor ticks should succeed and the findings can be closed with evidence.
 - **L14. Self-confirmation:** `ar-18ea06dd` (a strength-N YES/NO vote: "is this voice fitting?") judged a voice choice that I (claude-code) made in `ar-e1e6200c`. The chooser and the validator were the same agent. Under the feedback-loop rule against self-confirmation, the voice validation vote should route to a different model than the chooser. **OPEN design item.**
+- **LIVE results after the restart (2026-11-30 18:38 UTC, binary built 14:37 local):**
+  - **L2 analysis_failure: LIVE.** The linked note's ledger row is `failed_analyze` with the pipeline's real error ("call site produced no sentences (text_sentence_list)"), retried with growing spacing (10 / 20 / 40 / 60 s). No null analysis, no panic, no substitute. It succeeds once the routing decision (§A row 69) gives the call site a model.
+  - **L13 tool-call provenance: LIVE.** The new `MCP tool call: agent_claude-code` events carry `called_from` {trace_id …} and `call:tool:` / `call:site:mcp-call` / `call:trace:<id>` keywords. Requests carry trace_id, parent_span and origin {call_site: "prompt", workspace / project / task null for internal loops}.
+  - **Still OPEN:** the semantic site label (site = "mcp-call", origin = "prompt"); the check that re-expansion now places these events under their trace / AMT (next I-Loop / AMT pass).
+- **Requests served after the restart:** 9 more:
+  - AMT deepen ar-eb1613e4;
+  - 4 strength-N votes ar-bbdc91c1, ar-133762b4, ar-d6567782, ar-5bc32f90, all on MY own voice choice: the L14 self-confirmation, now 5 / 5 votes from the chooser;
+  - safety gate ar-c9b1da8c (Proceed; write actions to stay operator-gated);
+  - jurisdiction ar-358058ff (Allow);
+  - voice ar-20993978;
+  - I-Loop ar-d88cb960.
