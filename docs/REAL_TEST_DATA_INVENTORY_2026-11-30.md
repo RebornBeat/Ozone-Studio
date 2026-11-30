@@ -5,6 +5,11 @@ Operator 2026-11-30: get real files (small datasets) for EVERY modality and acce
 **Source of truth:** `modality_ext` (255 host extensions, 7 graph-tool, 93 awaiting) against the files in `~/ozone-data` and the git repo.
 
 **Rules:**
+- **Web path (operator 2026-11-30: "Ozone has a native indexer for web — ensure it is used properly"):** every source goes through Ozone's own web stack:
+  1. find it with `web_search` (web-mcp → pipeline 56), not from memory;
+  2. LINK the source URL through the URLLinkPipeline (#31), so it is indexed in ZSEI (GetURLContext) with its provenance on the graph;
+  3. only then fetch the bytes.
+  - Batch 1 (EEG) gave the URLs directly and skips steps 1–2. Its source URLs are to be linked through pipeline 31 once its downloads finish (recorded, not dropped).
 - Every download goes through security-mcp `download_check` (HTTPS only, 0700 quarantine, magic bytes / active content / archive listing; released only if every check passes).
 - Downloads are run as Ozone walks (graphed), never as my own scripts with the internal token.
 - Small files only. Each file is recorded with its source, licence and sha256 in `~/ozone-data/real/MANIFEST_SOURCES.tsv`.
