@@ -1,0 +1,157 @@
+# Graph-path divergence review (2026-11-30)
+
+> **Operator (2026-11-30):** "why would … structured document … is it not the analyze graph? … what text legacy is comparison and why … you are identifying different paths in terms of how the graph is analyzed and divergence when there shouldn't be — do a full thorough review."
+
+This is a review only. **No code was changed for it.** Every fact below was read from the code on 2026-11-30, at HEAD `39adb8d` plus the uncommitted test-pass edits listed in §7.
+
+---
+
+## 1. Direct answers
+
+**Is `StructureDocument` the Analyze graph? No.**
+- `StructureDocument` is a NEW action I added to the text pipeline on 2026-11-27 (`assets/pipelines/modalities/text/structure.rs`, commit `ab6c370`).
+- It is a line-for-line port of the STATIC rules in the graph tool's old Python extractor:
+  - a regex sentence split;
+  - an English connective list for discourse relations;
+  - capitalised word runs as entities;
+  - regex definition / citation patterns;
+  - co-occurrence ≥ 2.
+- The text pipeline's real `Analyze` does NOT use it. Nothing in the host calls it (0 references in `src/`). Its only caller is the graph tool's `text.py`.
+- The same is true of the `Readability` action.
+
+**What is `text_legacy.py`?**
+- The pre-2026-11-27 graph-tool extractor (`tools/graph-mcp/extractors/text.py`), copied aside under the LEGACY rule ("legacy for training / comparison only until fully transferred") when `text.py` was switched to call `StructureDocument`.
+- It is "comparison" in the sense of the SUPERSEDED register: the old output to compare against the converged one before retiring it.
+- **But both sides of that comparison are the SAME static method**, the port and its source. The comparison that matters, static against the call-site analysis, was never set up.
+
+**Why there is divergence:** see §3. In short, there have been TWO ways of turning a file into a graph since 2026-11-18. On 2026-11-26 / 27 the convergence work made the second one call native code, but it converged onto NEW standalone native actions instead of onto each modality's own analysis. So the divergence moved into the engines rather than being removed.
+
+---
+
+## 2. The paths that exist today
+
+### 2.1 Text
+
+| # | Path | How the graph is made | Who uses it |
+|---|---|---|---|
+| T1 | **Host text pipeline `Analyze` → `CreateGraph`** (`text/main.rs` 2385, 2467) | MODEL CALL SITES (all judged / logged):<br>• `text_section_event`, `text_paragraph`, `text_sentence_list` (sentence listing, judged by pipeline 9), `text_span_start` / `end`, `text_next_sentence`;<br>• `text_entities`, `text_topics`, `text_keywords`;<br>• `text_grammar_extraction` / `relationships`, `text_sentence_relationships`, `text_embedded_modality`, `text_sentiment`.<br>Nodes: Document / Section / Paragraph / Sentence / Entity / Topic / Keyword / Reference / Chunk / Grammar* / InferredConcept. Relations: Supports / Elaborates / Causes / Contradicts / … | **the host:** every linked `.txt` / `.md` / `.pdf` / `.docx` … (`modality_ext` routes them to text), `/orchestrate` stage 4b |
+| T2 | **graph-mcp `text.py` → text pipeline `StructureDocument`** (since 2026-11-27) | STATIC port (regex / word lists). Its own node set (Definition, Citation, cue relations) | only an agent calling the `graph_build` MCP tool with `modality: text` |
+| T3 | `text_legacy.py` (Python) | the same static rules in Python | explicit `text_legacy` only |
+| T4 | text pipeline `Readability` action | static sentence split + Flesch formulas | only T2 |
+
+**Result:** a linked document gets the T1 graph. If an agent also calls `graph_build` on it, a SECOND graph container (`Graph[text]: <name>`) is recorded beside it, built a different way, linked as "RelatedTo". **Two analyses of one file that disagree** (Alice: T1 is call-site sentences; T2 averages 54 words per "sentence").
+
+### 2.2 Every modality: does a host analysis exist, and what does the graph tool do?
+
+`graph_build` is called by the HOST only for formats with NO host pipeline: `.kicad_pcb`, Newick, `.npz`, `.cif` (`modality_ext::graph_extractor_for_extension`). For every other format, the graph-mcp extractors run only when an agent calls the tool, and each records its OWN graph container.
+
+| graph-mcp modality | extensions | host pipeline for the same files | graph-mcp extractor today | same analysis as the host? |
+|---|---|---|---|---|
+| text | .txt .md | text (call sites) | StructureDocument (static port) | **NO: diverges** |
+| code | .py .rs .js .ts | code (ParseRust / syn etc.) | codegraph.py (tree-sitter / Python ast / regex fallback) | **NO** |
+| code_symbols | .rs .json | code | native ParseRust | partly (the same parser; the graph is built by the tool) |
+| lines, hue | .png .jpg | image (Analyze + art_study) | numpy / cv2 studies | **NO** |
+| audio | .wav .mp3 … | audio Analyze (incl. chords / sections since 2026-11-27) | music_study (native AnalyzeMusic + Python parity) | measures shared; **the graph is built separately** |
+| video | .mp4 … | video Analyze | Cinema (native) | measures shared; graph separate |
+| mesh | .obj .stl .glb .ply | 3D | StudyMesh (native) | measures shared; graph separate |
+| dna | .fa .fasta | dna AnalyzeSequence | the same action | measures the same; **graph built separately** (Window / ORF / Protein mapping in Python) |
+| protein | .faa .fasta | dna route (.fasta) / proteomics | proteomics SequenceProperties | separate |
+| chemistry | .xyz | chemistry AnalyzeMolecule | the same action | graph separate |
+| kinematics | .urdf | kinematics AnalyzeChain (urdf.rs) | the same reader | graph separate |
+| geospatial | .geojson .gpx | geospatial Analyze → CreateGraph (with model hooks / call sites) | Analyze → CreateGraph **`structural_only`** (my 2026-11-27 flag: skips the hooks) | **NO:** the same structure, but WITHOUT the call-site relations the host graph gets |
+| network | .csv .json .gml | text / code (generic) | network ReadEdgeList (new) | no host graph for edge lists; the new action is used only by the tool |
+| signal | .npz .npy .csv | none (.npz is a graph-tool route); EEG Analyze for EDF / BDF / GDF / BrainVision / EEGLAB | eeg SignalWindows (new) | **a different method from EEG Analyze** (Welch band powers) for the same kind of data |
+| grid | .npy .csv .mat | none (thermal Analyze for thermal sources) | thermal ComputeTileZones (new) | separate from thermal Analyze / ComputeGridRegions |
+| phylogeny | .nwk … | none (graph-tool route) | dna ReadNewick (new) | the only path, but **its graph is built by the tool, not by a dna / biology CreateGraph** (no hooks, no call sites) |
+| regulatory | .txt .tsv .csv | text (generic) | biology ReadRegulatoryNetwork (new) | the same pattern |
+| pcb | .kicad_pcb | none (graph-tool route) | CAD ReadKicadPcb (new) | the same pattern |
+| expression | .txt | text | craft-mcp expr study (Python) | separate |
+| math | .math .txt | text / math | math ExprStudy | separate |
+| speech_corpus, eeg_trials, corpus_index, identity_hub, profile, … (`.json` / `.jsonl`) | data products of our own tools | the host would treat them as code / generic JSON | purpose-built recorders | not duplicates (no host analysis of these) |
+
+---
+
+## 3. Why it is like this (history, from the commits and ledgers)
+
+1. **2026-11-18 "graph fork":** the graph-mcp raw-data extractors were written in Python. At the time several host modality pipelines returned fake or empty results. The extractors gave model-free graphs from the raw file and recorded them as their own containers.
+2. The host pipelines were then made real (R-FAB audits, 2026-11-04 → 26). From that point the two paths coexisted for the same formats. **Nothing decided which one is THE graph of a file.**
+3. **2026-11-26 rule "measurement belongs in the modality engine"** ([[feedback_measurement_belongs_in_the_modality_engine]]): the Python measurements were to move into the native engines ("port first, then switch the extractor").
+4. **2026-11-26 / 27, my convergence edits:** for each extractor I added a NEW native action reproducing that extractor's own method (StructureDocument, SignalWindows, ComputeTileZones, ReadEdgeList, ReadNewick, ReadRegulatoryNetwork, ReadKicadPcb, `structural_only`) and pointed the extractor at it.
+   - That moved the static method INTO the engines as a second analysis beside each engine's real Analyze.
+   - It did not merge the two paths.
+   - For text and geospatial it went AGAINST the aligned direction: judgements go through their call sites, and static rules only nominate ([[feedback_call_site_expansion_where_intelligence_helps]]).
+5. **2026-11-30, test pass:** the Alice failure exposed it. I started patching the static splitter. Stopped by the operator.
+
+---
+
+## 4. What the aligned model says (no new decision; collected from the existing doctrine)
+
+- **One analysis per file per modality:** the modality pipeline's own analysis (Analyze → CreateGraph, with its hooks and call sites), recorded once and modified in place (G-EDIT, FULL_STATE_CAPTURE §1).
+- **Static rules:**
+  - (a) a MEASUREMENT (readability formulas over given sentences, Welch power, geodesic area) feeding that analysis; or
+  - (b) a NOMINATOR whose output goes to the call site that decides; or
+  - (c) a FORMAT rule (a file specification) that stays static.
+
+  A static rule never replaces a call site, and it never builds a second graph.
+- **LEGACY** = training / comparison only, until the call-site path is built, run and compared.
+- **Graph tool (graph-mcp):**
+  - for formats a host pipeline owns, there should be no separate graph. The tool should hand the file to the host analysis (link / analyze) and return THAT graph;
+  - for formats with no host pipeline (pcb / newick / npz / cif, our own JSONL products), the reader belongs IN the modality pipeline, and the graph should be built by that pipeline's CreateGraph (hooks, call sites, G-EDIT single copy), with the tool only routing.
+
+---
+
+## 5. Today's convergence edits measured against §4
+
+| Edit (2026-11-26 / 27) | §4 verdict |
+|---|---|
+| **text:** `structure.rs` StructureDocument + `text.py` switched to it; `readability.rs` sentence split | **DIVERGES.** A static second analysis beside T1. The readability FORMULAS are a valid measurement (a), but over T1's call-site sentences, not their own regex split |
+| **geospatial:** `CreateGraph structural_only` + `geo.py` | **DIVERGES.** The same engine, but the hooks / call sites are skipped, so the tool's graph lacks what the host graph has |
+| **eeg:** SignalWindows (npz arrays) | a second EEG analysis method (per-window peak channel, power correlations) beside Analyze's Welch band powers; it should be part of / consistent with EEG Analyze |
+| **thermal:** ComputeTileZones | a second grid analysis beside thermal Analyze / ComputeGridRegions |
+| **network** ReadEdgeList, **dna** ReadNewick, **biology** ReadRegulatoryNetwork, **CAD** ReadKicadPcb | the READERS are right (format rules, (c)). **The graph is built by graph-mcp Python, not by the modality's CreateGraph:** no hooks, no call sites, outside the G-EDIT single-copy fix |
+| audio chords / sections | **CONVERGED correctly:** they are inside audio's own Analyze (`music_from_features`), so the host graph has them. music_study only reads them |
+| dna AnalyzeSequence, chemistry AnalyzeMolecule, kinematics urdf, proteomics SequenceProperties, video Cinema, 3D StudyMesh | measures shared with the host analysis (good); the graph-tool graph is still a separate container |
+| Rules added inside the readers: KiCad decoupling, GRN sign words, phylo genus-by-token, signal \|r\| ≥ 0.5, tercile zones, chord r > 0.6, novelty > 0.25, text co-occurrence ≥ 2 | should be NOMINATORS feeding call sites (b). Today they produce edges / labels directly |
+
+---
+
+## 6. Proposed target (FOR THE OPERATOR'S DECISION; nothing applied)
+
+1. **Text:**
+   - `graph_build modality=text` hands the file to the host text analysis (T1) and returns its graph.
+   - `StructureDocument` is not used to build graphs. Either remove it after the comparison, or keep its rules only as nominators that T1's call sites take as hints.
+   - Readability = the formulas run over T1's sentence nodes; stored on T1's Document node.
+2. **Geospatial:** drop `structural_only` from the tool path. The tool returns the host's geospatial graph (with its call sites).
+3. **Formats with no host pipeline** (pcb / newick / npz / grid / edge lists / GRN): wire each native reader into its modality pipeline's Analyze, so CreateGraph (hooks, call sites, single registered copy) builds the graph. graph-mcp only routes. The reader rules that decide things become nominators to named call sites (list §5, last row).
+4. **One analysis per modality:**
+   - EEG: SignalWindows becomes part of EEG Analyze (or Analyze calls it), not a parallel method.
+   - thermal: ComputeTileZones and ComputeGridRegions become measurements inside thermal Analyze.
+5. **The graph-tool extractors for host-owned formats** (code, image lines / hue, audio, video, mesh, dna, protein, chem, kin, math, expr) get the same treatment as text: return the host graph. Their Python becomes LEGACY (comparison) under the register's gate.
+6. **Comparison runs** (RUN, with a model): each legacy static graph against the host call-site graph, on the same files (Alice etc.), recorded before any retirement.
+7. **CALL_SITE_EXPANSION_REVIEW §A:** add the §5 rules with their proposed sites.
+
+**Questions for the operator:**
+- (a) Is "the tool returns the host graph" (one graph per file) the intended model, or should the tool's raw / model-free graph remain a separate, labelled layer (e.g. for model-free / offline use)?
+- (b) For `StructureDocument`: remove after comparison, or keep as nominator hints?
+- (c) The order of these items relative to the rest of the build / test pass.
+
+---
+
+## 7. State of the test pass when this review was written
+
+- **Uncommitted edits** (all compile-or-test fixes; none touch the paths above except where noted):
+  - `voice/ipa.rs` notes made thread-local (test race);
+  - `math/main.rs` stdin fallback (graph-tool calls printed usage);
+  - graph-mcp:
+    - `text.py` / `geo.py` keyword collisions (**both are the divergent paths above**);
+    - `dna.py` key `wraps` restored;
+    - `codegraph.py` crash on approximate functions;
+  - `tests/test_extractors.py`: grn `hub` → measured out-degree; phylo singletons.
+- **The rejected edit (NOT written):** extending the static sentence splitter in `readability.rs`.
+- **Pipeline tests:**
+  - methodology_create and package_link pass;
+  - voice had 1 failure (the race, edited, not re-run);
+  - the other 20 crates were REFUSED by the memory guard because I ran the Python tests at the same time. They must be re-run alone.
+- **graph-mcp `test_extractors` (ears venv):**
+  - 4 BiologyGraphs pass, including the published yeast FFL count (70) and the primate genus monophyly 63 / 10;
+  - remaining failures: Alice (T2 divergence, §2.1); geojson Within to the scene root (a T2 / `structural_only` difference); math (binary not rebuilt); Rust cyclomatic 4 vs 5 (tree-sitter vs syn counting, another two-path difference); hue (`cv2` not installed).
