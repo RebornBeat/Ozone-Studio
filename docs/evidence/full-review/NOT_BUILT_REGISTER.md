@@ -500,3 +500,26 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 - **P9 Decision OPEN:** whether live self-heard renders join the Voice Box evaluation set (they are engine output, not ground truth).
 - **P10 Unexplained:** the 2026-11-24 render missing from disk (VOICE_LIVE_CAPTURE_STATE update).
 - **P11 Living-baseline default voice (11-23):** docs-only, by decision.
+
+## Q. CALL SITES DESIGNED, NOT BUILT (CALL_SITE_EXPANSION_REVIEW §A "NEEDS SITE"): 18, to BUILD (operator rule: nothing stays designed-only)
+- **Each one:** a yes/no strength-N site whose static rule only NOMINATES, with real evidence in the question. Until it is built, the rule's output is labelled a nomination.
+- **The 18 rows:**
+  - 39 IMU near-tie dominant axis (low priority)
+  - 40 `.pdb` protein vs small-molecule content sniff (only when ambiguous)
+  - 41 `.cif` `_atom_site` sniff
+  - 42 "is creating an extractor for format X needed now?" (awaiting_extractor → tool creation)
+  - 43 CAD intended open surface (weld tolerance / closedness)
+  - 45 chemistry borderline bond (1.1–1.3 × covalent radii)
+  - 46 BCI cognitive-state claims (site + labelled DATA)
+  - 47 haptic reference-material match
+  - 48 hyperspectral RX anomaly review
+  - 51 EDF annotation → EventType
+  - 53 GRN regulatory hub (degree evidence)
+  - 55 text entity relation from co-occurrence (→ relationship_judgement)
+  - 57 PCB decoupling (the `Supports{decoupling}` edge must SAY it is a nomination: TO VERIFY in pcb.py)
+  - 59 GRN free-text sign label
+  - 60 signal channel relation (|r| ≥ 0.5 nominates)
+  - 62 audio chord (basis marks the nomination: N7)
+  - 63 thermal detail-zone merge
+  - 64 audio section boundary
+- **Order:** start with the ones whose nominations feed the graph today (55, 57, 60, 62, 64, 63), then the routing sniffs (40, 41), then the rest.

@@ -7974,3 +7974,8 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - **KiCad 10 net list fixed** (LoRa 0 → 43 nets).
   - **BiologyGraphs tests restored** (4 / 4).
   - **Host release rebuilt.**
+- [x] 2026-11-30 (evening) — CC: edits before restart, all in the register (N1–N10):
+  - text offsets; actors created-only (ends the security re-expansion loop); nested call sites through the user chain (/model/call);
+  - no self-votes (voice + text); chord nominations; call-site labels (19 crates); native .npz for the signal route; voice capture (no cap, no silent empty).
+  - Host stopped gracefully (imminent OOM, O1). Reconciliation: call sites code ↔ registry; Voice Box items P1–P11; designed-not-built sites Q (18).
+- [ ] OPEN: O1 cause; restart + resume the download walk; Q sites; voice P2 run order; operator decisions (P1, P9, key, readiness).

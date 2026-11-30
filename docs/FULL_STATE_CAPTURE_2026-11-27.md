@@ -636,3 +636,32 @@ All nine are open for: G-EDIT check (do mutations write back?).
 - the audio chord defect;
 - the text live-host test (`cargo test -- --ignored` with the host up);
 - restarting the host on the new release binary (`/graph/file` live).
+
+## 15. STATE 2026-11-30 (end of day): where everything stands (full detail in docs/evidence/full-review/NOT_BUILT_REGISTER.md sections L–Q)
+- **LIVE today:**
+  - security-mcp starts on call; the sensor ticks succeed;
+  - tool-call events carry provenance;
+  - a failed pipeline Analyze = failed_analyze, retried;
+  - KiCad 10 nets.
+- **Host STOPPED** at ~23:03 UTC (graceful, imminent OOM: RSS 4.6 → 5.7 GB in 16 min; cause unknown, sampler ready). The download walk is PAUSED (watchdog).
+- **Built in the restart window** (results in the register when the job ends):
+  - L16 text offsets; the actors created-only (the root cause of the re-expansion loop);
+  - M2 nested call sites through the chain; M4 no self-votes (voice + text); M3 chord basis;
+  - N8 labels; L6 native .npz; voice capture fixes;
+  - k_validation test race fix.
+- **Reconciled:**
+  - 83 call-site labels code ↔ registry (19 added, §40; no orphans);
+  - Voice Box ledger items carried into the register (P1–P11);
+  - 18 designed-not-built call sites listed for building (Q).
+- **Decisions open (operator):**
+  - live renders → evaluation set (P9);
+  - Y17 table decisions (P1);
+  - the OpenRouter key / vault unlock;
+  - live-training readiness, before keyword continuous training is left on unattended.
+- **Next:**
+  - finish the build window;
+  - investigate O1 with the sampler;
+  - restart (operator);
+  - resume the download walk with M2 live;
+  - build the Q sites;
+  - run the voice P2 order.
