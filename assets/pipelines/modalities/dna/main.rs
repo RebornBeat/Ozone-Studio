@@ -1629,7 +1629,8 @@ async fn create_graph(
 
     // Create gene nodes
     for gene in &analysis.genes {
-        let gene_node_id = node_id_counter;
+        let gene_node_id = node_id_counter;   // 2026-11-30: ids from ONE counter (exons were counter + 1000 → collisions past ~1000 nodes)
+        node_id_counter += 1;
         nodes.push(DNAGraphNode {
             node_id: gene_node_id,
             node_type: DNANodeType::Gene,
@@ -1684,7 +1685,7 @@ async fn create_graph(
 
         // Create exon nodes
         for exon in &gene.exons {
-            let exon_node_id = node_id_counter + 1000;
+            let exon_node_id = node_id_counter; node_id_counter += 1;
             nodes.push(DNAGraphNode {
                 node_id: exon_node_id,
                 node_type: DNANodeType::Exon,
@@ -1709,7 +1710,7 @@ async fn create_graph(
             });
         }
 
-        node_id_counter += 1;
+        // (the gene's id was taken at the top of the loop)
     }
 
     // Create feature nodes
