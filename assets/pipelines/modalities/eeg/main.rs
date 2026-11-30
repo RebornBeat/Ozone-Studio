@@ -365,7 +365,6 @@ pub struct EEGAnalysisResult {
     /// Sleep stages (if applicable)
     pub sleep_stages: Option<Vec<SleepStage>>,
     /// Recording quality metrics
-    pub quality: RecordingQuality,
     /// Metadata
     pub metadata: HashMap<String, Value>,
 }
@@ -384,8 +383,6 @@ pub struct ChannelInfo {
     pub sample_rate: Option<f32>,
     /// Unit of measurement
     pub unit: String,
-    /// Signal quality
-    pub quality_score: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -418,8 +415,6 @@ pub struct EEGEvent {
     pub end_time: f32,
     /// Channels where event was detected
     pub channels: Vec<String>,
-    /// Detection confidence
-    pub confidence: f32,
     /// Peak amplitude
     pub amplitude: Option<f32>,
     /// Peak frequency
@@ -507,8 +502,6 @@ pub struct SleepStage {
     pub end_time: f32,
     /// Sleep stage
     pub stage: SleepStageType,
-    /// Confidence
-    pub confidence: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -521,28 +514,7 @@ pub enum SleepStageType {
     Unknown,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct RecordingQuality {
-    /// Overall quality score
-    pub overall_score: f32,
-    /// Percentage of good data
-    pub good_data_percent: f32,
-    /// Artifact percentage
-    pub artifact_percent: f32,
-    /// Channel quality scores
-    pub channel_quality: HashMap<String, f32>,
-    /// Issues detected
-    pub issues: Vec<QualityIssue>,
-}
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct QualityIssue {
-    pub issue_type: String,
-    pub severity: f32,
-    pub channels: Vec<String>,
-    pub time_range: Option<TimeWindow>,
-    pub description: String,
-}
 
 // ============================================================================
 // ADDITIONAL RESULT TYPES
@@ -720,7 +692,6 @@ pub struct EEGGraphNode {
     pub content: String,
     pub time_range: Option<TimeWindow>,
     pub channels: Vec<String>,
-    pub confidence: f32,
     pub properties: HashMap<String, Value>,
     pub annotations: Vec<SemanticAnnotation>,
 }
@@ -742,7 +713,6 @@ pub enum EEGNodeType {
 pub struct SemanticAnnotation {
     pub annotation_type: String,
     pub value: Value,
-    pub confidence: f32,
     pub source: String,
 }
 
@@ -807,8 +777,6 @@ pub struct EEGQuery {
     pub parameters: HashMap<String, Value>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
-    pub min_confidence: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -875,7 +843,6 @@ pub enum ZSEIHookType {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct HookOptions {
     pub max_nodes: Option<usize>,
-    pub min_confidence: Option<f32>,
     pub async_processing: bool,
     pub parameters: HashMap<String, Value>,
 }
@@ -1108,8 +1075,8 @@ async fn analyze_eeg(
             let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
             let e = edf::open(p)?; let dur = e.duration_s();   // streaming reader: header only here
             let data_sigs: Vec<&edf::SignalInfo> = e.signals.iter().filter(|s| !s.is_annotation).collect();
-            let channels: Vec<ChannelInfo> = data_sigs.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone(), quality_score: f32::NAN }).collect();
-            let events: Vec<EEGEvent> = e.annotations()?.iter().enumerate().map(|(i, (on, du, text))| EEGEvent { event_id: format!("ann_{}", i + 1), event_type: EventType::Custom(text.clone()), start_time: *on as f32, end_time: (*on + du.unwrap_or(0.0)) as f32, channels: vec![], confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("EDF+ annotation"))]) }).collect();
+            let channels: Vec<ChannelInfo> = data_sigs.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone() }).collect();
+            let events: Vec<EEGEvent> = e.annotations()?.iter().enumerate().map(|(i, (on, du, text))| EEGEvent { event_id: format!("ann_{}", i + 1), event_type: EventType::Custom(text.clone()), start_time: *on as f32, end_time: (*on + du.unwrap_or(0.0)) as f32, channels: vec![], amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("EDF+ annotation"))]) }).collect();
             let band_powers = edf_whole_band_powers(&e, &FrequencyBand::standard_bands())?;
             let rates: std::collections::BTreeSet<String> = data_sigs.iter().map(|s| format!("{}", s.fs)).collect();
             let mut metadata = HashMap::new();
@@ -1118,7 +1085,7 @@ async fn analyze_eeg(
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: data_sigs.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: data_sigs.first().map(|s| (s.spr * e.records) as u64).unwrap_or(0),
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
-                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+                metadata });
         }
     }
     // 2026-11-27 (EDITED, uncompiled/untested): GDF 2.x READ NATIVELY (gdf.rs): every signal (own rate, unit, transducer, prefilter), the event
@@ -1130,10 +1097,10 @@ async fn analyze_eeg(
             let mut spans = Vec::new(); let mut t = 0.0f64;
             while t < dur { let t1 = (t + 60.0).min(dur); spans.extend(gdf_span_measures(&g, "chunk", t, t1, &FrequencyBand::standard_bands(), None)?); t = t1; }
             let band_powers = aggregate_chunks(spans, dur);
-            let channels: Vec<ChannelInfo> = g.signals.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone(), quality_score: f32::NAN }).collect();
+            let channels: Vec<ChannelInfo> = g.signals.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone() }).collect();
             let events: Vec<EEGEvent> = g.events.iter().enumerate().map(|(i, (t0, typ, ch, du))| EEGEvent { event_id: format!("gdf_{}", i + 1), event_type: EventType::Custom(format!("GDF event 0x{typ:04x}")),
                 start_time: *t0 as f32, end_time: (*t0 + du.unwrap_or(0.0)) as f32, channels: ch.filter(|c| *c > 0).and_then(|c| g.signals.get(c as usize - 1)).map(|s| vec![s.label.clone()]).unwrap_or_default(),
-                confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("GDF event table")), ("type_code".to_string(), Value::from(*typ))]) }).collect();
+                amplitude: None, frequency: None, properties: HashMap::from([("source".to_string(), Value::from("GDF event table")), ("type_code".to_string(), Value::from(*typ))]) }).collect();
             let rates: std::collections::BTreeSet<String> = g.signals.iter().map(|s| format!("{}", s.fs)).collect();
             let mut metadata = HashMap::new();
             metadata.insert("engine".to_string(), Value::from(format!("native {} reader", g.version)));
@@ -1141,7 +1108,7 @@ async fn analyze_eeg(
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: g.signals.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: g.signals.first().map(|s| s.spr as u64 * g.records).unwrap_or(0),
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
-                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+                metadata });
         }
     }
     // 2026-11-27 (EDITED, uncompiled/untested): BrainVision (.vhdr + .vmrk + .eeg) READ NATIVELY (brainvision.rs): every channel (name, reference,
@@ -1153,17 +1120,17 @@ async fn analyze_eeg(
             let mut items = Vec::new(); let mut t = 0.0; while t < dur { let t1 = (t + 60.0).min(dur); items.push(MeasureSpan { id: format!("chunk@{t}"), start_s: t, end_s: t1 }); t = t1; }
             let m = measure_brainvision(p, &items, &FrequencyBand::standard_bands(), None)?;
             let band_powers = aggregate_chunks(m.spans, dur);
-            let channels: Vec<ChannelInfo> = bv.channels.iter().map(|c| ChannelInfo { name: c.name.clone(), channel_type: ChannelType::EEG, location: None, reference: if c.reference.is_empty() { None } else { Some(c.reference.clone()) }, sample_rate: Some(bv.fs as f32), unit: c.unit.clone(), quality_score: f32::NAN }).collect();
+            let channels: Vec<ChannelInfo> = bv.channels.iter().map(|c| ChannelInfo { name: c.name.clone(), channel_type: ChannelType::EEG, location: None, reference: if c.reference.is_empty() { None } else { Some(c.reference.clone()) }, sample_rate: Some(bv.fs as f32), unit: c.unit.clone() }).collect();
             let events: Vec<EEGEvent> = bv.markers.iter().enumerate().map(|(i, mk)| { let t0 = (mk.position.saturating_sub(1)) as f64 / bv.fs; EEGEvent { event_id: format!("mk_{}", i + 1),
                 event_type: EventType::Custom(format!("{}:{}", mk.kind, mk.description)), start_time: t0 as f32, end_time: (t0 + mk.size as f64 / bv.fs) as f32,
-                channels: if mk.channel == 0 { vec![] } else { bv.channels.get(mk.channel as usize - 1).map(|c| vec![c.name.clone()]).unwrap_or_default() }, confidence: f32::NAN, amplitude: None, frequency: None,
+                channels: if mk.channel == 0 { vec![] } else { bv.channels.get(mk.channel as usize - 1).map(|c| vec![c.name.clone()]).unwrap_or_default() }, amplitude: None, frequency: None,
                 properties: HashMap::from([("source".to_string(), Value::from("BrainVision marker")), ("date".to_string(), mk.date.clone().map(Value::from).unwrap_or(Value::Null))]) } }).collect();
             let mut metadata = HashMap::new();
             metadata.insert("engine".to_string(), Value::from(format!("native BrainVision reader ({}, {})", bv.fmt, if bv.multiplexed { "MULTIPLEXED" } else { "VECTORIZED" })));
             metadata.insert("reader_notes".to_string(), serde_json::json!(bv.notes));
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: bv.fs as f32, num_samples: bv.n_samples, channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
-                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+                metadata });
         }
     }
     // 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK PATH — an EEGLAB .set (+ .fdt) is READ NATIVELY (read_eeglab, the reader Measure already uses): every
@@ -1177,12 +1144,12 @@ async fn analyze_eeg(
             let mut items = Vec::new(); let mut t = 0.0; while t < dur { let t1 = (t + 60.0).min(dur); items.push(MeasureSpan { id: format!("chunk@{t}"), start_s: t, end_s: t1 }); t = t1; }
             let m = measure_eeglab(p, &items, &FrequencyBand::standard_bands(), None)?;
             let band_powers = aggregate_chunks(m.spans, dur);
-            let channels: Vec<ChannelInfo> = r.labels.iter().map(|l| ChannelInfo { name: l.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: None, unit: "uV".into(), quality_score: f32::NAN }).collect();
-            let events: Vec<EEGEvent> = r.events.iter().enumerate().map(|(i, (ty, lat))| { let t = ((lat - 1.0) / r.srate) as f32; EEGEvent { event_id: format!("evt_{}", i + 1), event_type: EventType::Custom(ty.clone()), start_time: t, end_time: t, channels: vec![], confidence: f32::NAN, amplitude: None, frequency: None, properties: HashMap::from([("latency_samples".to_string(), Value::from(*lat)), ("source".to_string(), Value::from("EEGLAB event marker"))]) } }).collect();
+            let channels: Vec<ChannelInfo> = r.labels.iter().map(|l| ChannelInfo { name: l.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: None, unit: "uV".into() }).collect();
+            let events: Vec<EEGEvent> = r.events.iter().enumerate().map(|(i, (ty, lat))| { let t = ((lat - 1.0) / r.srate) as f32; EEGEvent { event_id: format!("evt_{}", i + 1), event_type: EventType::Custom(ty.clone()), start_time: t, end_time: t, channels: vec![], amplitude: None, frequency: None, properties: HashMap::from([("latency_samples".to_string(), Value::from(*lat)), ("source".to_string(), Value::from("EEGLAB event marker"))]) } }).collect();
             let mut metadata = HashMap::new(); metadata.insert("engine".to_string(), Value::from("native EEGLAB reader (shared/matfile.rs + .fdt); Welch band powers over the whole recording"));
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32, sample_rate: r.srate as f32, num_samples: r.pnts as u64,
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
-                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+                metadata });
         }
     }
     #[allow(unreachable_code, unused_variables)]
@@ -1199,7 +1166,6 @@ async fn analyze_eeg(
             reference: Some("A1".to_string()),
             sample_rate: None,
             unit: "μV".to_string(),
-            quality_score: 0.95,
         },
         ChannelInfo {
             name: "Fp2".to_string(),
@@ -1208,7 +1174,6 @@ async fn analyze_eeg(
             reference: Some("A2".to_string()),
             sample_rate: None,
             unit: "μV".to_string(),
-            quality_score: 0.92,
         },
         ChannelInfo {
             name: "Cz".to_string(),
@@ -1217,7 +1182,6 @@ async fn analyze_eeg(
             reference: Some("Avg".to_string()),
             sample_rate: None,
             unit: "μV".to_string(),
-            quality_score: 0.98,
         },
     ];
 
@@ -1232,7 +1196,6 @@ async fn analyze_eeg(
             start_time: 10.5,
             end_time: 12.0,
             channels: vec!["O1".to_string(), "O2".to_string()],
-            confidence: 0.0,
             amplitude: Some(45.0),
             frequency: Some(10.0),
             properties: HashMap::new(),
@@ -1244,7 +1207,6 @@ async fn analyze_eeg(
             start_time: 120.0,
             end_time: 121.5,
             channels: vec!["Cz".to_string(), "C3".to_string(), "C4".to_string()],
-            confidence: 0.0,
             amplitude: Some(30.0),
             frequency: Some(12.0),
             properties: HashMap::new(),
@@ -1277,12 +1239,8 @@ async fn analyze_eeg(
         });
     }
 
-    let quality_score = match depth {
-        AnalysisDepth::Surface => 0.70,
-        AnalysisDepth::Standard => 0.85,
-        AnalysisDepth::Deep => 0.92,
-        AnalysisDepth::Comprehensive => 0.95,
-    };
+    // 2026-11-30: the depth → "quality score" table (0.70 / 0.85 / 0.92 / 0.95: invented, no measurement) is removed with the quality fields
+    let _ = depth;
 
     Ok(EEGAnalysisResult {
         recording_id: format!("rec_{}", generate_graph_id()),
@@ -1295,13 +1253,6 @@ async fn analyze_eeg(
         connectivity: None,
         artifacts,
         sleep_stages: None,
-        quality: RecordingQuality {
-            overall_score: quality_score,
-            good_data_percent: 95.0,
-            artifact_percent: 5.0,
-            channel_quality: HashMap::new(),
-            issues: vec![],
-        },
         metadata: HashMap::new(),
     })
 }
@@ -1332,7 +1283,6 @@ async fn detect_events(
             start_time: (i as f32 + 1.0) * 10.0,
             end_time: (i as f32 + 1.0) * 10.0 + 1.0,
             channels: vec!["Cz".to_string()],
-            confidence: 0.0,
             amplitude: Some(50.0),
             frequency: Some(10.0),
             properties: HashMap::new(),
@@ -1550,7 +1500,6 @@ async fn stage_sleep(
                 start_time: i as f32 * epoch_len,
                 end_time: (i + 1) as f32 * epoch_len,
                 stage,
-                confidence: 0.0,
             }
         })
         .collect();
@@ -1756,7 +1705,6 @@ async fn create_graph(
             end: analysis.duration_seconds,
         }),
         channels: analysis.channels.iter().map(|c| c.name.clone()).collect(),
-        confidence: 1.0,
         properties: {
             let mut props = HashMap::new();
             props.insert("duration".to_string(), Value::from(analysis.duration_seconds));
@@ -1777,8 +1725,18 @@ async fn create_graph(
             content: format!("{:?} channel", channel.channel_type),
             time_range: None,
             channels: vec![channel.name.clone()],
-            confidence: channel.quality_score,
-            properties: HashMap::new(),
+            // 2026-11-30: the engine's MEASURED band powers of this channel (Welch; absolute + relative per band) and its unit / rate are kept ON
+            // the graph — they were computed by Analyze and then left out of the graph entirely
+            properties: {
+                let mut props = HashMap::new();
+                let bands: serde_json::Map<String, Value> = analysis.band_powers.iter().filter(|b| b.channel == channel.name)
+                    .map(|b| (b.band.name.clone(), serde_json::json!({"absolute_power": b.absolute_power, "relative_power_percent": b.relative_power, "low_hz": b.band.low_freq, "high_hz": b.band.high_freq})))
+                    .collect();
+                if !bands.is_empty() { props.insert("band_powers".to_string(), Value::Object(bands)); }
+                props.insert("unit".to_string(), Value::from(channel.unit.clone()));
+                if let Some(sr) = channel.sample_rate { props.insert("sample_rate".to_string(), Value::from(sr)); }
+                props
+            },
             annotations: vec![],
         });
 
@@ -1832,7 +1790,6 @@ async fn create_graph(
                 end: event.end_time,
             }),
             channels: event.channels.clone(),
-            confidence: event.confidence,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -1842,7 +1799,7 @@ async fn create_graph(
             from_node: rec_node_id,
             to_node: evt_node_id,
             edge_type: EEGEdgeType::Contains,
-            weight: event.confidence,
+            weight: 1.0,
             properties: HashMap::new(),
         });
 
@@ -1862,7 +1819,6 @@ async fn create_graph(
                 end: artifact.end_time,
             }),
             channels: artifact.channels.clone(),
-            confidence: artifact.severity,
             properties: HashMap::new(),
             annotations: vec![],
         });
@@ -1893,7 +1849,6 @@ async fn create_graph(
                     end: stage.end_time,
                 }),
                 channels: vec![],
-                confidence: stage.confidence,
                 properties: HashMap::new(),
                 annotations: vec![],
             });
@@ -1903,7 +1858,7 @@ async fn create_graph(
                 from_node: rec_node_id,
                 to_node: stage_node_id,
                 edge_type: EEGEdgeType::Contains,
-                weight: stage.confidence,
+                weight: 1.0,
                 properties: HashMap::new(),
             });
 
@@ -2014,14 +1969,13 @@ async fn update_graph(graph_id: u64, updates: EEGGraphUpdate) -> Result<EEGGraph
 async fn query_graph(graph_id: u64, query: EEGQuery) -> Result<QueryResult, String> {
     let graph = get_graph(graph_id).await?;
     let limit = query.limit.unwrap_or(usize::MAX);   // 2026-11-27: no default cap (was 100); a caller states a limit when it wants one
-    let min_confidence = query.min_confidence.unwrap_or(0.0);
 
     let (nodes, edges) = match query.query_type.clone() {
         EEGQueryType::GetNodesByType { node_type } => {
             let matching_nodes: Vec<_> = graph
                 .nodes
                 .iter()
-                .filter(|n| n.node_type == node_type && n.confidence >= min_confidence)
+                .filter(|n| n.node_type == node_type)
                 .take(limit)
                 .cloned()
                 .collect();
