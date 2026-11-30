@@ -1124,7 +1124,15 @@ async fn analyze_eeg(
             let events: Vec<EEGEvent> = bv.markers.iter().enumerate().map(|(i, mk)| { let t0 = (mk.position.saturating_sub(1)) as f64 / bv.fs; EEGEvent { event_id: format!("mk_{}", i + 1),
                 event_type: EventType::Custom(format!("{}:{}", mk.kind, mk.description)), start_time: t0 as f32, end_time: (t0 + mk.size as f64 / bv.fs) as f32,
                 channels: if mk.channel == 0 { vec![] } else { bv.channels.get(mk.channel as usize - 1).map(|c| vec![c.name.clone()]).unwrap_or_default() }, amplitude: None, frequency: None,
-                properties: HashMap::from([("source".to_string(), Value::from("BrainVision marker")), ("date".to_string(), mk.date.clone().map(Value::from).unwrap_or(Value::Null))]) } }).collect();
+                properties: {
+                    let mut pr = HashMap::from([("source".to_string(), Value::from("BrainVision marker")), ("date".to_string(), mk.date.clone().map(Value::from).unwrap_or(Value::Null))]);
+                    // 2026-11-30: a marker naming a channel the header does not list keeps its raw index and says so (it was silently channel-less)
+                    if mk.channel != 0 && bv.channels.get(mk.channel as usize - 1).is_none() {
+                        pr.insert("channel_index".to_string(), Value::from(mk.channel));
+                        pr.insert("channel_unresolved".to_string(), Value::from(format!("marker channel {} is not among the {} header channels", mk.channel, bv.channels.len())));
+                    }
+                    pr
+                } } }).collect();
             let mut metadata = HashMap::new();
             metadata.insert("engine".to_string(), Value::from(format!("native BrainVision reader ({}, {})", bv.fmt, if bv.multiplexed { "MULTIPLEXED" } else { "VECTORIZED" })));
             metadata.insert("reader_notes".to_string(), serde_json::json!(bv.notes));
