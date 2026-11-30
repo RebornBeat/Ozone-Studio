@@ -3886,15 +3886,20 @@ fn parse_cli_input() -> Result<Value, String> {
     }
     let raw = match input_json {
         Some(s) => s,
-        None => {
-            let positional = args.get(1).cloned();
-            positional.ok_or_else(|| {
-                format!(
-                    "Usage: {} --input <json> --execution-id <id>  (or a bare positional JSON arg for manual testing)",
-                    args.get(0).cloned().unwrap_or_else(|| "math_analysis".to_string())
-                )
-            })?
-        }
+        None => match args.get(1).cloned() {
+            Some(p) => p,
+            None => {
+                // 2026-11-30 (test pass): no --input and no positional arg → read the action from STDIN (the graph-mcp extractors call this way;
+                // every other pipeline got this fallback 2026-11-26 — math was missed and printed usage with exit 0, which the caller read as no JSON)
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin().read_to_string(&mut buf).map_err(|e| format!("stdin unreadable: {e}"))?;
+                if buf.trim().is_empty() {
+                    return Err(format!("Usage: {} --input <json> --execution-id <id>  (or JSON on stdin, or a bare positional JSON arg)", args.get(0).cloned().unwrap_or_else(|| "math_analysis".to_string())));
+                }
+                buf
+            }
+        },
     };
     let v: Value = serde_json::from_str(&raw).map_err(|e| format!("Failed to parse input JSON: {}", e))?;
     Ok(v.get("data").cloned().unwrap_or(v))

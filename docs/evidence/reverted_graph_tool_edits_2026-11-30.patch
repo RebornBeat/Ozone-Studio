@@ -1,0 +1,91 @@
+diff --git a/tools/graph-mcp/extractors/codegraph.py b/tools/graph-mcp/extractors/codegraph.py
+index 90df46b..25449a1 100644
+--- a/tools/graph-mcp/extractors/codegraph.py
++++ b/tools/graph-mcp/extractors/codegraph.py
+@@ -147,6 +147,6 @@ def extract(path):
+         for fnn, _, node in lst:
+             if name not in called and not name.startswith(("test", "__")) and name != "main" and not g.nodes[fnn - 1]["properties"].get("is_test") and not (node is not None and node.decorator_list):
+                 g.nodes[fnn - 1]["properties"]["dead_candidate"] = True; dead += 1
+-    hi = sum(1 for lst in funcs.values() for fnn, _, _ in lst if g.nodes[fnn - 1]["properties"]["cyclomatic_complexity"] > 10)
++    hi = sum(1 for lst in funcs.values() for fnn, _, _ in lst if (g.nodes[fnn - 1]["properties"].get("cyclomatic_complexity") or 0) > 10)   # 2026-11-30: approximate (no-parser) functions carry no complexity — the old index crashed the whole extraction
+     return g.out([f"Code {os.path.basename(path.rstrip('/'))}: {len(mods)} modules, {sum(len(v) for v in funcs.values())} functions ({hi} above complexity 10), {len(tests)} tests, {dead} dead-code candidates."],
+                  approximate_languages=n_approx > 0, rules="cyclomatic = 1 + decisions; dead candidate = never called by name in the set", entry_points=[root])
+diff --git a/tools/graph-mcp/extractors/dna.py b/tools/graph-mcp/extractors/dna.py
+index 4dfddc7..9c023eb 100644
+--- a/tools/graph-mcp/extractors/dna.py
++++ b/tools/graph-mcp/extractors/dna.py
+@@ -52,7 +52,7 @@ def extract(path):
+         for k, o in enumerate(orfs):
+             strand = "+" if o.get("strand") in ("Forward", "+") else "-"
+             on = g.node("ORF", f"ORF{k + 1} {strand}{o['start']}-{o['end']}", f"{o['protein_length']} codons, strand {strand}, frame {o['frame'] + 1}", start=o["start"], end=o["end"], strand=strand,
+-                        frame=o["frame"] + 1, codons=o["protein_length"], wraps_origin=bool(o.get("wraps_origin")), stop_codon=o.get("stop_codon"))
++                        frame=o["frame"] + 1, codons=o["protein_length"], wraps=bool(o.get("wraps_origin")), stop_codon=o.get("stop_codon"))
+             pn = g.node("Protein", f"protein of ORF{k + 1}", o["protein_sequence"][:200], length=o["protein_length"], sequence=o["protein_sequence"])
+             g.edge(sn, on, "Contains"); g.edge(on, pn, "TranslatesTo"); onodes.append((on, o))
+         for i in range(len(onodes)):
+diff --git a/tools/graph-mcp/extractors/geo.py b/tools/graph-mcp/extractors/geo.py
+index ee8a555..9d78ec5 100644
+--- a/tools/graph-mcp/extractors/geo.py
++++ b/tools/graph-mcp/extractors/geo.py
+@@ -21,7 +21,7 @@ def extract(path):
+     gr = call({"type": "CreateGraph", "analysis": a, "project_id": 0, "structural_only": True})["graph"]
+     g = G(); ids = {}
+     for n in gr.get("nodes") or []:
+-        props = {k: v for k, v in n.items() if k not in ("node_id", "node_type", "content", "version_notes", "keywords", "hotness_score", "provisional", "provisional_status", "materialized_path") and v is not None}
++        props = {k: v for k, v in n.items() if k not in ("node_id", "node_type", "content", "name", "version_notes", "keywords", "hotness_score", "provisional", "provisional_status", "materialized_path") and v is not None}
+         ids[n["node_id"]] = g.node(str(n.get("node_type")), (n.get("name") or str(n.get("node_type")))[:80], n.get("content", ""), **props)
+     for e in gr.get("edges") or []:
+         if e["from_node"] in ids and e["to_node"] in ids:
+diff --git a/tools/graph-mcp/extractors/text.py b/tools/graph-mcp/extractors/text.py
+index 555def7..758220d 100644
+--- a/tools/graph-mcp/extractors/text.py
++++ b/tools/graph-mcp/extractors/text.py
+@@ -15,7 +15,7 @@ def extract(path):
+     o = json.loads(p.stdout); o = o.get("output", o)
+     if not o.get("success"): raise RuntimeError(f"native text engine: {o.get('error')}")
+     d = o["document_structure"]; rd = d.get("readability") or {}
+-    g = G(); doc = g.node("Document", os.path.basename(path), f"{len(raw)} characters", characters=len(raw), **{k: v for k, v in rd.items() if k != "basis" and v is not None})
++    g = G(); doc = g.node("Document", os.path.basename(path), f"{len(raw)} characters", characters=len(raw), **{("native_" + k if k in ("characters", "name", "content", "node_type") else k): v for k, v in rd.items() if k != "basis" and v is not None})   # 2026-11-30: a readability key equal to a node argument collided (test pass)
+     ents, cites = {}, {}; prev_sec = None; sn = []
+     for si, sec in enumerate(d.get("sections") or []):
+         title = sec["title"]; sn_ = g.node("Section", title[:60], f"{len(sec['paragraphs'])} paragraphs", index=si); g.edge(doc, sn_, "Contains")
+diff --git a/tools/graph-mcp/tests/test_extractors.py b/tools/graph-mcp/tests/test_extractors.py
+index a19bddd..8dab00e 100644
+--- a/tools/graph-mcp/tests/test_extractors.py
++++ b/tools/graph-mcp/tests/test_extractors.py
+@@ -381,10 +381,12 @@ class BiologyGraphs(unittest.TestCase):
+         p = tempfile.mktemp(suffix=".nwk"); open(p, "w").write("((Homo_a,Homo_b)H,(Pan_a,(Pan_b,Gorilla_c)X)Y)R;")
+         r = phylo_graph.extract(p); os.unlink(p); valid(r)
+         types = Counter(n["node_type"] for n in r["nodes"])
+-        self.assertEqual((types["Tip"], types["Genus"], types["Tree"]), (5, 2, 1))
+-        gen = {n["name"]: n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"}
++        # 2026-11-30: single-tip genera are KEPT as Genus nodes (flagged singleton) since the native ReadNewick — the legacy dropped them
++        self.assertEqual((types["Tip"], types["Genus"], types["Tree"]), (5, 3, 1))
++        gen = {n["name"]: n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus" and not n["properties"]["singleton"]}
+         self.assertEqual(gen, {"Homo": True, "Pan": False})          # Pan_a and Pan_b are separated by Gorilla_c under their MRCA
+-        self.assertEqual(etypes(r)["RelatesTo"], 2)
++        self.assertEqual([n["name"] for n in r["nodes"] if n["node_type"] == "Genus" and n["properties"]["singleton"]], ["Gorilla"])
++        self.assertEqual(etypes(r)["RelatesTo"], 3)
+ 
+     @unittest.skipUnless(os.path.exists(f"{BIO}/otl_primates.nwk"), "real OTL Primates tree not downloaded")
+     def test_phylogeny_graph_real_tree_equals_the_study(self):
+@@ -392,7 +394,7 @@ class BiologyGraphs(unittest.TestCase):
+         r = phylo_graph.extract(f"{BIO}/otl_primates.nwk"); valid(r); st = phylo.study(f"{BIO}/otl_primates.nwk")
+         types = Counter(n["node_type"] for n in r["nodes"])
+         self.assertEqual(types["Tip"], st["tips"]); self.assertEqual(types["Clade"] + types["Tree"], st["internal_nodes"])
+-        gm = [n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"]
++        gm = [n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus" and not n["properties"]["singleton"]]   # the study counts multi-tip genera
+         self.assertEqual((sum(gm), len(gm) - sum(gm)), (st["genus_monophyly"]["monophyletic"], st["genus_monophyly"]["not_monophyletic"]))
+ 
+     @unittest.skipUnless(os.path.exists(f"{BIO}/geo_GSE1297_series_matrix.txt"), "real GEO series not downloaded")
+@@ -412,7 +414,9 @@ class BiologyGraphs(unittest.TestCase):
+         motifs = [n for n in r["nodes"] if n["node_type"] == "Motif"]
+         self.assertEqual(len(motifs), 70)                                                # Milo et al. 2002 Table 1: FFL N_real = 70
+         self.assertEqual(etypes(r)["Regulates"], 1079); self.assertEqual(etypes(r)["PartOf"], 70 * 3)
+-        self.assertEqual(sum(1 for n in r["nodes"] if n["node_type"] == "Gene" and n["properties"]["hub"]), 5)
++        # 2026-11-30: the fixed top-5 `hub` LABEL was removed 2026-11-26 (a fixed count standing in for a judgement); the MEASURED out-degree is the fact
++        genes = [n for n in r["nodes"] if n["node_type"] == "Gene"]
++        self.assertTrue(all("hub" not in n["properties"] for n in genes) and all(isinstance(n["properties"]["out_degree"], int) for n in genes))
+ 
+ if __name__ == "__main__":
+     unittest.main()

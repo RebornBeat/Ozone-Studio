@@ -6,8 +6,13 @@
 use super::*;
 use std::collections::BTreeMap;
 
-static UNRENDERED: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
-static APPROX: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
+// 2026-11-30 (test pass): the notes were ONE process-wide static; a synthesis on another thread (parallel tests, and concurrent requests in
+// serve mode) called reset_notes() and wiped this thread's notes mid-synthesis (found as a flaky test). Synthesis and take_notes run on the
+// same thread (no await between them in main.rs), so the notes are THREAD-LOCAL: each synthesis sees exactly its own notes.
+thread_local! {
+    static UNRENDERED: std::cell::RefCell<BTreeMap<String, usize>> = std::cell::RefCell::new(BTreeMap::new());
+    static APPROX: std::cell::RefCell<BTreeMap<String, usize>> = std::cell::RefCell::new(BTreeMap::new());
+}
 /// Chao tone level (1..5) of a tone token: superscript digits ¹..⁵ and tone letters ˩˨˧˦˥; other tone punctuation (⁻ ⁽ ⁾) has no level
 pub fn tone_level(tok: &str) -> Option<u8> {
     let mut it = tok.chars();
@@ -26,15 +31,15 @@ pub fn note_unrendered(sym: &str) {
     note(&UNRENDERED, sym.to_string());
 }
 pub fn reset_notes() {
-    UNRENDERED.lock().unwrap().clear();
-    APPROX.lock().unwrap().clear();
+    UNRENDERED.with(|m| m.borrow_mut().clear());
+    APPROX.with(|m| m.borrow_mut().clear());
 }
 /// (symbols not rendered at all, approximations) of the synthesis since the last reset
 pub fn take_notes() -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
-    (std::mem::take(&mut *UNRENDERED.lock().unwrap()), std::mem::take(&mut *APPROX.lock().unwrap()))
+    (UNRENDERED.with(|m| std::mem::take(&mut *m.borrow_mut())), APPROX.with(|m| std::mem::take(&mut *m.borrow_mut())))
 }
-fn note(map: &std::sync::Mutex<BTreeMap<String, usize>>, what: String) {
-    *map.lock().unwrap().entry(what).or_insert(0) += 1;
+fn note(map: &'static std::thread::LocalKey<std::cell::RefCell<BTreeMap<String, usize>>>, what: String) {
+    map.with(|m| *m.borrow_mut().entry(what).or_insert(0) += 1);
 }
 
 struct Parsed {
