@@ -52,3 +52,10 @@ Operator 2026-11-30: get real files (small datasets) for EVERY modality and acce
 ## Status
 - INVENTORY: done (this file).
 - DOWNLOADS: NOT STARTED. They need security-mcp running, which the on-call start (register M1) provides after the host restart.
+
+## Status update 2026-11-30 23:20 UTC
+- **Batch 1 (EEG, 6 files):**
+  - first walk run-1796067352753784331 stalled on the OpenRouter key (L15);
+  - re-submitted with model claude-code (run-1796071470980160331): PAUSED by the watchdog in its text step (task 899) before any download.
+  - **Nothing downloaded yet.** Resume after the restart, with M2 live.
+- **Batches 2+:** not started; each via web_search → URL link (pipeline 31, ZSEI) → download_check.

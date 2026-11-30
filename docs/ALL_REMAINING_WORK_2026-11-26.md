@@ -321,3 +321,21 @@ Nothing here is new scope: each line points to where it is defined. Status words
   - Only WGS 84 / GRS 1980 datums are accepted; any other is REFUSED (datum shift not built). The linear unit and the prime meridian are applied.
   - Shapefiles with a projected .prj are now transformed instead of refused.
   - **OPEN:** TM with a non-zero latitude of origin; other projections (Albers, polar stereographic, Mercator 1SP ellipsoidal); datum shifts (NAD27, ED50); the `TransformCoordinates` action (still refused) can now use crs.rs, given a WKT.
+
+## Update 2026-11-30 (additive; nothing above is removed)
+- **Since 11-26**, everything done or found is in:
+  - `docs/evidence/full-review/NOT_BUILT_REGISTER.md` §L–§Q;
+  - `docs/FULL_STATE_CAPTURE_2026-11-27.md` §12–§15;
+  - `docs/GRAPH_PATH_DIVERGENCE_REVIEW_2026-11-30.md` §8–§14;
+  - `docs/PIPELINE_TESTS_NEEDED_2026-11-30.md`, `docs/REAL_TEST_DATA_INVENTORY_2026-11-30.md`, `docs/VOICE_LIVE_CAPTURE_STATE_2026-11-30.md`;
+  - ZERO_SHOT_CALL_REGISTRY §39–§40; CALL_SITE_EXPANSION_REVIEW §A rows 57–69.
+- **Remaining, consolidated:**
+  1. O1 host memory growth (cause);
+  2. the restart + live verification of N1–N10;
+  3. the 18 Q call sites;
+  4. the Voice Box P1–P7 runs / edits;
+  5. the real-data acquisition (batch 1 paused; batches 2+ via web_search → URL link → download_check);
+  6. L7 graph-mcp test conversion;
+  7. the OMEX span unit;
+  8. EEG native readers on real recordings;
+  9. operator decisions (P1, P9, the OpenRouter key, live-training readiness).
