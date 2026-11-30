@@ -379,3 +379,17 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Re-submitted** with the per-walk model `claude-code` (run-1796071470980160331).
   - **Rule for my walks until the key is back:** always pass `model: claude-code`.
   - **AMT scoping observation:** the download walk's AMT pulled in firewall-triage branches through the "security-mcp" keyword (the AMT flagged them `branch_unattributed` / merged them; caught, not adopted silently).
+- **L16. DEFECT (found live 2026-11-30, EEG download walk, trace 52b03df1): text call-site OFFSETS.**
+  - The prompts promise CHARACTER offsets ("char offset", "Scan from character offset"), but the text pipeline uses the replies as BYTE indexes into `chunk_text` (floor_to_char_boundary byte slicing; node positions).
+  - In text with multi-byte characters every boundary after them shifts. Here three em dashes (3 bytes each) moved paragraph 3 by 6 bytes, so its proposed text began with ".fdt)".
+  - **Consequences in this walk:**
+    - my YES vote `ar-4e39d71b` approved paragraph 2 cut short (missing "(.fdt)"; I did not check its end; final);
+    - paragraph 3 was rejected (NO, `ar-47ecf2ed`). The pipeline then advanced past its start, so the walk's text graph LOST that paragraph (`ar-53a4864c` answered found:false honestly).
+  - **Sites to fix (convert at the model boundary only: bytes → chars into prompts, chars → bytes from replies), all in text/main.rs:**
+    - entities text_span_start / end (2874 / 2878);
+    - sections `position` (3344 / 3417 / 3498) + "Scan from character offset";
+    - paragraphs start / end (3618 / 3700 / 3713) + "ended at offset";
+    - sentences "ending at offset" (3071) and span_start / end (3880 / 3958 / 5710 / 6603 / 6637 / 6716).
+  - **Same class to search in every modality crate whose call sites exchange offsets.**
+  - Status: OPEN, to be edited after this walk's text stage (the running process is not disturbed).
+- **L14 extended:** the text pipeline's validation votes (text_yes_no_vote: paragraph order / coherence) are also answered by the agent that proposed the boundary. My wrong YES above shows that a self-vote is no check.
