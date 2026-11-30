@@ -5032,13 +5032,13 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             // never see a degenerate zero.
             word_count = text.split_whitespace().count();
         }
-        let sentence_count = if total_sentence_nodes > 0 {
-            total_sentence_nodes
-        } else {
-            text.split(|c| c == '.' || c == '!' || c == '?')
-                .filter(|s| !s.trim().is_empty())
-                .count()
-        };
+        // 2026-11-30 (operator ruling: the analysis is the call-site graph): when the call site produced NO sentence for non-empty text, the old
+        // code COUNTED sentences by splitting the raw text on . ! ? — a static rule standing in for the failed judgement, presented as a graph
+        // metric. Now that is a FAILED analysis (the caller — graph_on_link / the walk — retries it; no-silent-fallback doctrine).
+        if total_sentence_nodes == 0 && !text.trim().is_empty() {
+            return TextModalityOutput { success: false, error: Some("text Analyze: the call site produced no sentences (text_sentence_list) for non-empty text — analysis incomplete, nothing counted by a static split".to_string()), ..Default::default() };
+        }
+        let sentence_count = total_sentence_nodes;
         let character_count: usize = all_processed_chunks
             .iter()
             .map(|c| c.cleaned_text.len())

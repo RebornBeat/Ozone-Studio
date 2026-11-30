@@ -203,7 +203,7 @@ This is a review only. **No code was changed for it.** Every fact below was read
 - **text:**
   - readability is measured in the HOST analysis over the call-site sentences (`measure_sentences` → `readability_score` + Document `readability`);
   - `StructureDocument` / `structure.rs` and the static `measure` are labelled LEGACY in the code.
-- **Recorded, NOT changed (same class):** the text Analyze fallback that COUNTS sentences by splitting on punctuation when the call site produced none (`sentence_count`, text/main.rs ~5032). A static rule stands in for the failed judgement. It should be an honest zero + reason, or a retry (no-silent-fallback doctrine). Next edit.
+- **FIXED same day (was recorded):** the text Analyze fallback that COUNTS sentences by splitting on punctuation when the call site produced none (`sentence_count`, text/main.rs ~5032). A static rule stands in for the failed judgement. It should be an honest zero + reason, or a retry (no-silent-fallback doctrine). Next edit.
 
 ## 10. Stage 2 plan (formats only the tool handled → their host pipelines)
 
