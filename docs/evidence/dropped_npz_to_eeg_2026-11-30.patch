@@ -1,0 +1,343 @@
+diff --git a/assets/pipelines/modalities/eeg/Cargo.lock b/assets/pipelines/modalities/eeg/Cargo.lock
+index 975f879..25ba637 100644
+--- a/assets/pipelines/modalities/eeg/Cargo.lock
++++ b/assets/pipelines/modalities/eeg/Cargo.lock
+@@ -17,6 +17,15 @@ dependencies = [
+  "libc",
+ ]
+ 
++[[package]]
++name = "arbitrary"
++version = "1.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
++dependencies = [
++ "derive_arbitrary",
++]
++
+ [[package]]
+ name = "autocfg"
+ version = "1.5.1"
+@@ -124,6 +133,23 @@ dependencies = [
+  "cfg-if",
+ ]
+ 
++[[package]]
++name = "crossbeam-utils"
++version = "0.8.23"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
++
++[[package]]
++name = "derive_arbitrary"
++version = "1.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.5",
++]
++
+ [[package]]
+ name = "displaydoc"
+ version = "0.2.7"
+@@ -682,6 +708,7 @@ dependencies = [
+  "serde",
+  "serde_json",
+  "tokio",
++ "zip",
+ ]
+ 
+ [[package]]
+@@ -1576,6 +1603,21 @@ dependencies = [
+  "syn 3.0.5",
+ ]
+ 
++[[package]]
++name = "zip"
++version = "2.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
++dependencies = [
++ "arbitrary",
++ "crc32fast",
++ "crossbeam-utils",
++ "flate2",
++ "indexmap",
++ "memchr",
++ "zopfli",
++]
++
+ [[package]]
+ name = "zlib-rs"
+ version = "0.6.9"
+@@ -1587,3 +1629,15 @@ name = "zmij"
+ version = "1.0.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
++
++[[package]]
++name = "zopfli"
++version = "0.8.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
++dependencies = [
++ "bumpalo",
++ "crc32fast",
++ "log",
++ "simd-adler32",
++]
+diff --git a/assets/pipelines/modalities/eeg/Cargo.toml b/assets/pipelines/modalities/eeg/Cargo.toml
+index aed4836..c71bd58 100644
+--- a/assets/pipelines/modalities/eeg/Cargo.toml
++++ b/assets/pipelines/modalities/eeg/Cargo.toml
+@@ -17,6 +17,7 @@ reqwest = { version = "0.11", features = ["json"] }
+ serde = { version = "1.0", features = ["derive"] }
+ serde_json = "1.0"
+ tokio = { version = "1.35", features = ["full"] }
++zip = { version = "2", default-features = false, features = ["deflate"] }
+ 
+ # Own workspace root: independent unit — builds anywhere, connects over the wire.
+ [workspace]
+diff --git a/assets/pipelines/modalities/eeg/main.rs b/assets/pipelines/modalities/eeg/main.rs
+index 383d66d..aec79ce 100644
+--- a/assets/pipelines/modalities/eeg/main.rs
++++ b/assets/pipelines/modalities/eeg/main.rs
+@@ -21,6 +21,7 @@
+ use serde::{Deserialize, Serialize};
+ use serde_json::Value;
+ mod gdf;   // 2026-11-27: native GDF 2.x reader
++mod arrays;   // 2026-11-30: native NumPy .npy / .npz reader (signal arrays the host now routes here)
+ mod brainvision;   // 2026-11-27: native BrainVision (.vhdr / .vmrk / .eeg) reader
+ mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
+ mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
+@@ -385,7 +386,7 @@ pub struct ChannelInfo {
+     /// Unit of measurement
+     pub unit: String,
+     /// Signal quality
+-    pub quality_score: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub quality_score: f32,
+ }
+ 
+ #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+@@ -419,7 +420,7 @@ pub struct EEGEvent {
+     /// Channels where event was detected
+     pub channels: Vec<String>,
+     /// Detection confidence
+-    pub confidence: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub confidence: f32,
+     /// Peak amplitude
+     pub amplitude: Option<f32>,
+     /// Peak frequency
+@@ -521,14 +522,22 @@ pub enum SleepStageType {
+     Unknown,
+ }
+ 
++
++/// 2026-11-30 (build / run pass): a value that is UNKNOWN is NaN in this pipeline (never an invented 0); serde writes NaN as JSON `null`, and a
++/// plain `f32` refused to read `null` back — so every native reader's analysis (EDF / BDF / GDF / BrainVision / EEGLAB / .npz) FAILED in
++/// CreateGraph ("invalid type: null, expected f32"). Fields that may be unknown read `null` back as NaN.
++fn nan_if_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
++    Ok(<Option<f32> as serde::Deserialize>::deserialize(d)?.unwrap_or(f32::NAN))
++}
++
+ #[derive(Debug, Serialize, Deserialize, Clone, Default)]
+ pub struct RecordingQuality {
+     /// Overall quality score
+-    pub overall_score: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub overall_score: f32,
+     /// Percentage of good data
+-    pub good_data_percent: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub good_data_percent: f32,
+     /// Artifact percentage
+-    pub artifact_percent: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub artifact_percent: f32,
+     /// Channel quality scores
+     pub channel_quality: HashMap<String, f32>,
+     /// Issues detected
+@@ -720,13 +729,15 @@ pub struct EEGGraphNode {
+     pub content: String,
+     pub time_range: Option<TimeWindow>,
+     pub channels: Vec<String>,
+-    pub confidence: f32,
++    #[serde(deserialize_with = "nan_if_null")] pub confidence: f32,
+     pub properties: HashMap<String, Value>,
+     pub annotations: Vec<SemanticAnnotation>,
+ }
+ 
+ #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+ pub enum EEGNodeType {
++    /// 2026-11-30: a fixed-length analysis window (signal arrays: per-window channel power, peak channel per band)
++    Window,
+     Recording,
+     Channel,
+     Event,
+@@ -1121,6 +1132,32 @@ async fn analyze_eeg(
+                 quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
+         }
+     }
++    // 2026-11-30 (operator ruling: one analysis per file, by this pipeline): a signal .npz (data = channels × samples, fs, names) is READ NATIVELY
++    // (arrays.rs). ONE EEG analysis: Welch band powers in 60 s chunks (the same method as every other EEG input) AND the per-window measures
++    // that were the graph tool's own method (signal_windows.rs: channel stats, per-window power, per-band peak channel, power correlations —
++    // the |r| >= 0.5 rule only NOMINATES) in metadata.signal_windows, which CreateGraph turns into Window nodes. No fs in the file → refused.
++    if let EEGData::FilePath(p) = _eeg_data {
++        if p.to_lowercase().ends_with(".npz") {
++            let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
++            let (names, chans, fs) = arrays::read_signal_npz(p)?;
++            let fs = fs.filter(|f| *f > 0.0).ok_or_else(|| format!("{p}: the .npz states no sample rate (`fs`) — none is assumed; add `fs` to the file"))?;
++            let n = chans.iter().map(|c| c.len()).min().unwrap_or(0); let dur = n as f64 / fs;
++            let raw_all = |a: usize, b: usize| EEGData::Raw { channels: names.iter().zip(&chans).map(|(nm, d)| ChannelData { name: nm.clone(), data: d[a.min(d.len())..b.min(d.len())].to_vec(), unit: "as stored".into() }).collect(), sample_rate: fs as f32, start_time: None };
++            let mut spans = Vec::new(); let mut t = 0.0f64;
++            while t < dur { let t1 = (t + 60.0).min(dur); let (a, b) = ((t * fs) as usize, (t1 * fs) as usize);
++                let mut m = measure_spans(&raw_all(a, b), &[MeasureSpan { id: format!("chunk@{t}"), start_s: 0.0, end_s: t1 - t }], &FrequencyBand::standard_bands(), None)?; spans.push(m.spans.remove(0)); t = t1; }
++            let band_powers = aggregate_chunks(spans, dur);
++            let bands: Vec<signal_windows::WindowBand> = FrequencyBand::standard_bands().iter().map(|b| signal_windows::WindowBand { name: b.name.clone(), low_hz: b.low_freq as f64, high_hz: b.high_freq as f64 }).collect();
++            let sw = signal_windows::signal_windows(&names.iter().cloned().zip(chans.iter().cloned()).collect::<Vec<_>>(), fs, 1.0, &bands, 0.5)?;
++            let channels: Vec<ChannelInfo> = names.iter().map(|nm| ChannelInfo { name: nm.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(fs as f32), unit: "as stored".into(), quality_score: f32::NAN }).collect();
++            let mut metadata = HashMap::new();
++            metadata.insert("engine".to_string(), Value::from("native .npz reader (arrays.rs); Welch band powers + per-window measures (signal_windows.rs)"));
++            metadata.insert("signal_windows".to_string(), serde_json::to_value(&sw).unwrap_or(Value::Null));
++            return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
++                sample_rate: fs as f32, num_samples: n as u64, channels, events: vec![], band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
++                quality: RecordingQuality { overall_score: f32::NAN, good_data_percent: f32::NAN, artifact_percent: f32::NAN, ..Default::default() }, metadata });
++        }
++    }
+     // 2026-11-27 (EDITED, uncompiled/untested): GDF 2.x READ NATIVELY (gdf.rs): every signal (own rate, unit, transducer, prefilter), the event
+     // table as events, whole-recording Welch band powers per sampling-rate group in 60 s chunks (record-span reads; nothing resampled or dropped).
+     if let EEGData::FilePath(p) = _eeg_data {
+@@ -1940,6 +1977,41 @@ async fn create_graph(
+         }
+     }
+ 
++    // ── WINDOWS (2026-11-30): the per-window measures of a signal array (metadata.signal_windows) — Window nodes (Precedes chain) with each
++    // channel's power, ConnectedTo the channel carrying each band's peak power, and channel-pair CorrelatesWith edges for power correlation
++    // |r| >= 0.5 (a NOMINATION rule, labelled; the semantic hook judges) ──
++    if let Some(sw) = analysis.metadata.get("signal_windows") {
++        let ch_node: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.label.clone(), n.node_id)).collect();
++        let names: Vec<String> = sw["channels"].as_array().map(|a| a.iter().map(|c| c["name"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
++        let mut nid = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
++        let mut prev: Option<u64> = None;
++        for w in sw["windows"].as_array().cloned().unwrap_or_default() {
++            let (t0, t1) = (w["start_s"].as_f64().unwrap_or(0.0) as f32, w["end_s"].as_f64().unwrap_or(0.0) as f32);
++            let wid = nid; nid += 1;
++            nodes.push(EEGGraphNode { node_id: wid, node_type: EEGNodeType::Window, label: format!("{t0:.1}-{t1:.1} s"), content: format!("window {}", w["index"]),
++                time_range: Some(TimeWindow { start: t0, end: t1 }), channels: names.clone(), confidence: f32::NAN,
++                properties: HashMap::from([("mean_power".to_string(), w["mean_power"].clone()), ("channel_power".to_string(), w["channel_power"].clone())]), annotations: vec![] });
++            let id = edges.len() as u64 + 1; edges.push(EEGGraphEdge { edge_id: id, from_node: rec_node_id, to_node: wid, edge_type: EEGEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
++            if let Some(p) = prev { let id = edges.len() as u64 + 1; edges.push(EEGGraphEdge { edge_id: id, from_node: p, to_node: wid, edge_type: EEGEdgeType::Precedes, weight: 1.0, properties: HashMap::new() }); }
++            prev = Some(wid);
++            for pk in w["band_peaks"].as_array().cloned().unwrap_or_default() {
++                if let Some(&cn) = pk["channel"].as_u64().and_then(|i| names.get(i as usize)).and_then(|nm| ch_node.get(nm)) {
++                    let id = edges.len() as u64 + 1;
++                    edges.push(EEGGraphEdge { edge_id: id, from_node: wid, to_node: cn, edge_type: EEGEdgeType::ConnectedTo, weight: 1.0,
++                        properties: HashMap::from([("band_peak".to_string(), pk["band"].clone()), ("power".to_string(), pk["power"].clone())]) });
++                }
++            }
++        }
++        for c in sw["correlations"].as_array().cloned().unwrap_or_default() {
++            let (a, b) = (c["a"].as_u64().and_then(|i| names.get(i as usize)).and_then(|n| ch_node.get(n)), c["b"].as_u64().and_then(|i| names.get(i as usize)).and_then(|n| ch_node.get(n)));
++            if let (Some(&a), Some(&b)) = (a, b) {
++                let id = edges.len() as u64 + 1;
++                edges.push(EEGGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: EEGEdgeType::CorrelatesWith, weight: 1.0,
++                    properties: HashMap::from([("r".to_string(), c["r"].clone()), ("measure".to_string(), serde_json::json!("Pearson r of per-window power")), ("nominated_by".to_string(), serde_json::json!("|r| >= 0.5 rule (a nomination, judged by the semantic hook)"))]) });
++            }
++        }
++    }
++
+     let nodes_len = nodes.len();
+     let edge_count = edges.len();
+     Ok(EEGGraph {
+diff --git a/assets/pipelines/shared/modality_ext.rs b/assets/pipelines/shared/modality_ext.rs
+index f1be17c..871d4bf 100644
+--- a/assets/pipelines/shared/modality_ext.rs
++++ b/assets/pipelines/shared/modality_ext.rs
+@@ -84,7 +84,8 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
+ 
+         // ── eeg (the pipeline opens the file by path and sniffs the format)
+         "edf" | "bdf" | "gdf" | "set" | "fif" | "vhdr" | "vmrk" | "eeg" | "cnt" | "avg" | "mff"
+-        | "ncs" | "nev" | "ns2" | "ns3" | "ns4" | "ns5" | "ns6" | "plx" => "eeg",
++        | "ncs" | "nev" | "ns2" | "ns3" | "ns4" | "ns5" | "ns6" | "plx"
++        | "npz" => "eeg",   // 2026-11-30: signal arrays (.npz: data + fs + names) read natively by the eeg pipeline (one graph per file)
+ 
+         // ── 3d: the five formats the 3D pipeline reads
+         "obj" | "glb" | "gltf" | "stl" | "ply" => "3d",
+@@ -120,7 +121,7 @@ pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
+     Some(match lower.trim_start_matches('.') {
+         // "kicad_pcb" → host CAD since 2026-11-30 (no longer a graph-tool route)
+         // "nwk" | "newick" | "tre" | "tree" → host dna (AnalyzePhylogeny) since 2026-11-30 (no longer a graph-tool route)
+-        "npz" => "signal",
++        // "npz" → host eeg since 2026-11-30 (no longer a graph-tool route)
+         "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route
+         _ => return None,
+     })
+@@ -176,6 +177,12 @@ pub fn resolve_modality(path: &str) -> Option<&'static str> {
+     if ext.eq_ignore_ascii_case("sdf") && sdf_is_kinematics(path) {
+         return Some("kinematics");
+     }
++    // 2026-11-30: .npz is a CONTAINER of named arrays, not one format (a signal, a hyperspectral cube, control data …). Only a SIGNAL layout
++    // (a `data` member) goes to eeg; any other layout has no reader yet (route() says so with its member list — never a wrong pipeline that
++    // fails and is retried forever).
++    if ext.eq_ignore_ascii_case("npz") {
++        return match npz_members(path) { Some(m) if m.iter().any(|x| x == "data") => base, _ => None };
++    }
+     base
+ }
+ 
+@@ -226,6 +233,12 @@ pub enum Route {
+ pub fn route(path: &str) -> Route {
+     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
+     if let Some(k) = resolve_modality(path) { return Route::Host(k); }
++    if ext.eq_ignore_ascii_case("npz") {
++        return Route::NoExtractorYet(match npz_members(path) {
++            Some(m) => format!("an .npz of arrays [{}]: only the SIGNAL layout (`data` channels × samples, `fs`, optional `names`) has a reader (eeg); no reader takes this layout yet", m.join(", ")),
++            None => "an .npz whose member list could not be read (not a readable zip)".to_string(),
++        });
++    }
+     if let Some(g) = graph_extractor_for_extension(ext) { return Route::GraphTool(g); }
+     Route::NoExtractorYet(rejection_reason(ext))
+ }
+@@ -290,3 +303,31 @@ pub fn validate_file(path: &str, key: &str, ext: &str) -> Result<(), String> {
+     }
+     Ok(())
+ }
++
++
++/// 2026-11-30: the array names in an .npz (zip central directory only — std, no decompression): `data.npy` → "data". None = not a readable zip.
++pub fn npz_members(path: &str) -> Option<Vec<String>> {
++    use std::io::{Read, Seek, SeekFrom};
++    let mut f = std::fs::File::open(path).ok()?;
++    let len = f.metadata().ok()?.len();
++    let tail = len.min(65_557);
++    f.seek(SeekFrom::Start(len - tail)).ok()?;
++    let mut buf = vec![0u8; tail as usize]; f.read_exact(&mut buf).ok()?;
++    let eocd = (0..buf.len().saturating_sub(21)).rev().find(|&i| buf[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])?;
++    let le16 = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
++    let le32 = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64;
++    let (entries, cd_size, cd_off) = (le16(&buf, eocd + 10), le32(&buf, eocd + 12), le32(&buf, eocd + 16));
++    // ZIP64 archives keep 0xFFFFFFFF here; their member list needs the zip64 record (not read: None = "could not be read", stated by the caller)
++    if cd_off == 0xFFFF_FFFF || cd_size == 0xFFFF_FFFF { return None; }
++    f.seek(SeekFrom::Start(cd_off)).ok()?;
++    let mut cd = vec![0u8; cd_size as usize]; f.read_exact(&mut cd).ok()?;
++    let (mut o, mut out) = (0usize, Vec::new());
++    for _ in 0..entries {
++        if o + 46 > cd.len() || cd[o..o + 4] != [0x50, 0x4b, 0x01, 0x02] { return None; }
++        let (n, x, c) = (le16(&cd, o + 28), le16(&cd, o + 30), le16(&cd, o + 32));
++        let name = String::from_utf8_lossy(cd.get(o + 46..o + 46 + n)?).to_string();
++        out.push(name.trim_end_matches(".npy").to_string());
++        o += 46 + n + x + c;
++    }
++    Some(out)
++}
+diff --git a/tools/graph-mcp/server.mjs b/tools/graph-mcp/server.mjs
+index 09d65ed..19df861 100644
+--- a/tools/graph-mcp/server.mjs
++++ b/tools/graph-mcp/server.mjs
+@@ -215,6 +215,7 @@ function hostOwned(mod, ext) {
+   if (HOST_OWNED.has(mod)) return true;
+   if (mod === "code_symbols") return ext === ".rs";
+   if (mod === "protein_structure") return ext !== ".cif";
++  if (mod === "signal") return ext === ".npz";   // .npz: host eeg since 2026-11-30 (.npy / .csv: still the tool until a stated-modality route exists)
+   return false;
+ }
+ async function hostGraph(abs, waitS) {

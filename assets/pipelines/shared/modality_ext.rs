@@ -120,7 +120,7 @@ pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
     Some(match lower.trim_start_matches('.') {
         // "kicad_pcb" → host CAD since 2026-11-30 (no longer a graph-tool route)
         // "nwk" | "newick" | "tre" | "tree" → host dna (AnalyzePhylogeny) since 2026-11-30 (no longer a graph-tool route)
-        "npz" => "signal",
+        "npz" => "signal",   // (route() checks the members first: only the signal layout goes to the graph tool)
         "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route
         _ => return None,
     })
@@ -226,6 +226,16 @@ pub enum Route {
 pub fn route(path: &str) -> Route {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
     if let Some(k) = resolve_modality(path) { return Route::Host(k); }
+    // 2026-11-30: .npz is a CONTAINER of named arrays, not one format (a signal, a hyperspectral cube, control data …). Only the SIGNAL layout
+    // (a `data` member) goes to the graph tool's signal extractor; any other layout is a visible awaiting-extractor gap with its member list —
+    // never routed to an extractor that fails on it and is retried forever (found: indian_pines.npz [cube, gt, class_names], ced_train1.npz [u, y, ts]).
+    if ext.eq_ignore_ascii_case("npz") {
+        if npz_members(path).map_or(false, |m| m.iter().any(|x| x == "data")) { return Route::GraphTool("signal"); }
+        return Route::NoExtractorYet(match npz_members(path) {
+            Some(m) => format!("an .npz of arrays [{}]: only the SIGNAL layout (`data` channels × samples, `fs`, optional `names`) has an extractor (graph tool `signal`); no reader takes this layout yet", m.join(", ")),
+            None => "an .npz whose member list could not be read (not a readable zip)".to_string(),
+        });
+    }
     if let Some(g) = graph_extractor_for_extension(ext) { return Route::GraphTool(g); }
     Route::NoExtractorYet(rejection_reason(ext))
 }
@@ -289,4 +299,32 @@ pub fn validate_file(path: &str, key: &str, ext: &str) -> Result<(), String> {
         };
     }
     Ok(())
+}
+
+
+/// 2026-11-30: the array names in an .npz (zip central directory only — std, no decompression): `data.npy` → "data". None = not a readable zip.
+pub fn npz_members(path: &str) -> Option<Vec<String>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let tail = len.min(65_557);
+    f.seek(SeekFrom::Start(len - tail)).ok()?;
+    let mut buf = vec![0u8; tail as usize]; f.read_exact(&mut buf).ok()?;
+    let eocd = (0..buf.len().saturating_sub(21)).rev().find(|&i| buf[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])?;
+    let le16 = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
+    let le32 = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64;
+    let (entries, cd_size, cd_off) = (le16(&buf, eocd + 10), le32(&buf, eocd + 12), le32(&buf, eocd + 16));
+    // ZIP64 archives keep 0xFFFFFFFF here; their member list needs the zip64 record (not read: None = "could not be read", stated by the caller)
+    if cd_off == 0xFFFF_FFFF || cd_size == 0xFFFF_FFFF { return None; }
+    f.seek(SeekFrom::Start(cd_off)).ok()?;
+    let mut cd = vec![0u8; cd_size as usize]; f.read_exact(&mut cd).ok()?;
+    let (mut o, mut out) = (0usize, Vec::new());
+    for _ in 0..entries {
+        if o + 46 > cd.len() || cd[o..o + 4] != [0x50, 0x4b, 0x01, 0x02] { return None; }
+        let (n, x, c) = (le16(&cd, o + 28), le16(&cd, o + 30), le16(&cd, o + 32));
+        let name = String::from_utf8_lossy(cd.get(o + 46..o + 46 + n)?).to_string();
+        out.push(name.trim_end_matches(".npy").to_string());
+        o += 46 + n + x + c;
+    }
+    Some(out)
 }
