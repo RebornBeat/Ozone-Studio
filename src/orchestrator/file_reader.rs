@@ -185,8 +185,6 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
             "fasta" | "fa" | "fna" | "ffn" | "faa" | "frn" | "fastq" | "fq" | "gbk" | "gb" | "genbank" => {
                 wrapped(json!({"type": "AnalyzeSequence", "sequence": {"FilePath": path}, "compute_statistics": true}))
             }
-            // 2026-11-30: Newick → the dna pipeline's native phylogeny analysis (its CreateGraph builds the graph)
-            "nwk" | "newick" | "tre" | "tree" => wrapped(json!({"type": "AnalyzePhylogeny", "path": path})),
             _ => no_reader(path, pipeline_id, ext),
         },
         109 => scene_3d(path, ext),
@@ -233,7 +231,6 @@ fn scene_3d(path: &str, ext: &str) -> Result<Prepared, String> {
 fn cad(path: &str, ext: &str) -> Result<Prepared, String> {
     let variant = match ext {
         "step" | "stp" => "STEP",
-        "kicad_pcb" => "KiCad",   // 2026-11-30: native KiCad reader in CAD (kicad.rs)
         "iges" | "igs" => "IGES",
         "brep" | "brp" => "BREP",   // 2026-11-26: .brp = OCC text BRep (native reader)
         "occ" => "OCC",
@@ -381,8 +378,7 @@ mod tests {
             assert!(modality_ext::modality_for_extension(no_host).is_none(), ".{no_host} has no host pipeline");
             assert!(modality_ext::rejection_reason(no_host).contains("no extractor yet"));
         }
-        // 2026-11-30: .kicad_pcb is a HOST route now (CAD reads it natively; one graph per file) — no longer the graph tool
-        assert!(matches!(modality_ext::route("/x/a.kicad_pcb"), modality_ext::Route::Host("parametric_cad")));
+        assert!(matches!(modality_ext::route("/x/a.kicad_pcb"), modality_ext::Route::GraphTool("pcb")));
         assert!(matches!(modality_ext::route("/x/a.iq"), modality_ext::Route::NoExtractorYet(_)));
     }
 

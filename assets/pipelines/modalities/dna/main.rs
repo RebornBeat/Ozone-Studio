@@ -58,9 +58,6 @@ pub enum DNAAction {
     /// 2026-11-27 (EDITED, uncompiled/untested): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
     /// multi-tree files read; unparseable lengths kept raw; genus monophyly incl. single-tip genera).
     ReadNewick { path: String },
-    /// 2026-11-30: the host's analysis of a Newick file — the same native reader, returned as a DNAAnalysisResult (phylogeny) so CreateGraph
-    /// builds the graph (no second graph in the graph tool)
-    AnalyzePhylogeny { path: String },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
@@ -290,10 +287,6 @@ pub struct DNAAnalysisResult {
     pub quality_scores: Option<Vec<u8>>,
     /// Metadata
     pub metadata: HashMap<String, Value>,
-    /// 2026-11-30: a PHYLOGENY read natively from a Newick file (newick.rs: every tree, node, length, annotation, genus monophyly) — the host
-    /// routes Newick here so create_graph builds its ONE graph (operator ruling: one graph per file)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phylogeny: Option<Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -745,8 +738,6 @@ impl SequencePosition {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum DNANodeType {
-    // 2026-11-30: phylogeny (Newick)
-    Phylogeny, Tree, Clade, Tip, Genus,
     Sequence,
     Gene,
     Exon,
@@ -781,8 +772,6 @@ pub struct DNAGraphEdge {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum DNAEdgeType {
-    // 2026-11-30: phylogeny — a genus to the most recent common ancestor of its tips
-    MostRecentCommonAncestor,
     // Structural
     Contains,
     ContainedBy,
@@ -1000,13 +989,6 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             let mut v = similarity::neighbours(sets, k, &format!("Jaccard of canonical {kk}-mers (strand-independent)"));
             v["skipped_windows"] = serde_json::json!(skipped);
             ("SimilarityNeighbours", DNAResult::Json(v))
-        }
-        DNAAction::AnalyzePhylogeny { path } => {
-            let r = newick::read_newick(&path)?;
-            let stem = std::path::Path::new(&path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-            ("AnalyzePhylogeny", DNAResult::Analysis(DNAAnalysisResult { sequence_id: stem.clone(), name: Some(stem), length: 0, sequence_type: SequenceType::default(), sequence: String::new(),
-                gc_content: None, statistics: SequenceStatistics::default(), genes: vec![], features: vec![], variants: vec![], orfs: vec![], quality_scores: None,
-                metadata: HashMap::from([("source".to_string(), Value::from("Newick (native newick.rs)")), ("path".to_string(), Value::from(path.clone()))]), phylogeny: Some(r) }))
         }
         DNAAction::ReadNewick { path } => {
             let r = newick::read_newick(&path)?;
@@ -1361,7 +1343,6 @@ async fn analyze_sequence(
             m.insert("all_lowercase".to_string(), serde_json::json!(!raw_case.is_empty() && soft_bp == raw_case.chars().filter(|c| c.is_ascii_alphabetic()).count()));
             m
         },
-        phylogeny: None,
     })
 }
 
@@ -1601,23 +1582,21 @@ async fn create_graph(
     let mut edges = Vec::new();
     let mut node_id_counter: u64 = 1;
 
-    // Create root sequence node (2026-11-30: for a PHYLOGENY the root is the Phylogeny file node — there is no sequence, so no empty
-    // zero-length Sequence node is invented; the trees hang under it)
+    // Create root sequence node
     let seq_node_id = node_id_counter;
-    let is_phylogeny = analysis.phylogeny.is_some();
     nodes.push(DNAGraphNode {
         node_id: seq_node_id,
-        node_type: if is_phylogeny { DNANodeType::Phylogeny } else { DNANodeType::Sequence },
+        node_type: DNANodeType::Sequence,
         label: analysis.name.clone().unwrap_or_else(|| "Sequence".to_string()),
-        content: if is_phylogeny { format!("phylogeny: {} tree(s)", analysis.phylogeny.as_ref().and_then(|p| p["trees"].as_array()).map(|t| t.len()).unwrap_or(0)) } else { format!("{} bp {:?}", analysis.length, analysis.sequence_type) },
-        position: if is_phylogeny { None } else { Some(SequencePosition {
+        content: format!("{} bp {:?}", analysis.length, analysis.sequence_type),
+        position: Some(SequencePosition {
             start: 1,
             end: analysis.length,
-        }) },
+        }),
         strand: None,
         properties: {
             let mut props = HashMap::new();
-            if !is_phylogeny { props.insert("length".to_string(), Value::from(analysis.length)); }
+            props.insert("length".to_string(), Value::from(analysis.length));
             if let Some(gc) = analysis.gc_content {
                 props.insert("gc_content".to_string(), Value::from(gc));
             }
@@ -1832,46 +1811,6 @@ async fn create_graph(
                     match (&intr[..2], &intr[intr.len() - 2..]) { ("GT", "AG") => "canonical GT-AG", ("GC", "AG") => "GC-AG", ("AT", "AC") => "AT-AC (U12)", _ => "non-canonical" }
                 } else { "sequence unavailable" };
                 let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: w[0].0, to_node: w[1].0, edge_type: DNAEdgeType::SplicedTo, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("splice_signal".to_string(), Value::from(sig)); p.insert("intron".to_string(), serde_json::json!([i0, i1])); p } });
-            }
-        }
-    }
-
-    // ── PHYLOGENY (2026-11-30) — every tree, clade and tip (lengths, raw unparsed lengths, [..] annotations kept), Genus nodes grouped by the
-    // tip-label NAMING CONVENTION (first space / underscore token — labelled as a convention, a nomination, not a taxonomic judgement) with the
-    // MEASURED monophyly (one cut separates the genus) and a MostRecentCommonAncestor edge; several trees → several Tree nodes ──
-    if let Some(ph) = &analysis.phylogeny {
-        let mut nid = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-        let mut mk = |nodes: &mut Vec<DNAGraphNode>, t: DNANodeType, label: String, props: &Value| -> u64 {
-            let id = nid; nid += 1;
-            nodes.push(DNAGraphNode { node_id: id, node_type: t, label: label.clone(), content: label, position: None, strand: None,
-                properties: props.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(), annotations: vec![] });
-            id
-        };
-        let mut link = |edges: &mut Vec<DNAGraphEdge>, a: u64, b: u64, t: DNAEdgeType, props: HashMap<String, Value>| {
-            let id = edges.len() as u64 + 1; edges.push(DNAGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: props });
-        };
-        for (ti, tree) in ph["trees"].as_array().cloned().unwrap_or_default().iter().enumerate() {
-            let tnodes = tree["nodes"].as_array().cloned().unwrap_or_default();
-            let mut gid: HashMap<u64, u64> = HashMap::new();
-            for n in &tnodes {
-                let idx = n["index"].as_u64().unwrap_or(0);
-                let (t, label) = if n["parent"].is_null() { (DNANodeType::Tree, n["name"].as_str().map(String::from).unwrap_or_else(|| format!("tree {}", ti + 1))) }
-                    else if n["children"].as_array().map_or(true, |c| c.is_empty()) { (DNANodeType::Tip, n["name"].as_str().unwrap_or("(unnamed tip)").to_string()) }
-                    else { (DNANodeType::Clade, n["name"].as_str().map(String::from).unwrap_or_else(|| format!("clade of {} tips", n["tips_below"]))) };
-                let is_root = n["parent"].is_null();
-                let id = mk(&mut nodes, t, label, n);
-                gid.insert(idx, id);
-                if is_root { link(&mut edges, seq_node_id, id, DNAEdgeType::Contains, HashMap::new()); }
-            }
-            for n in &tnodes {
-                let p = gid[&n["index"].as_u64().unwrap_or(0)];
-                for c in n["children"].as_array().cloned().unwrap_or_default() { if let Some(&ci) = c.as_u64().and_then(|c| gid.get(&c)) { link(&mut edges, p, ci, DNAEdgeType::Contains, HashMap::new()); } }
-            }
-            for g in tree["genera"].as_array().cloned().unwrap_or_default() {
-                let mut props = g.clone(); props["grouped_by"] = Value::from(ph["genus_rule"].clone());
-                let gn = mk(&mut nodes, DNANodeType::Genus, g["genus"].as_str().unwrap_or("").to_string(), &props);
-                for t in g["tips"].as_array().cloned().unwrap_or_default() { if let Some(&tn) = t.as_u64().and_then(|t| gid.get(&t)) { link(&mut edges, gn, tn, DNAEdgeType::Contains, HashMap::new()); } }
-                if let Some(&m) = g["mrca"].as_u64().and_then(|m| gid.get(&m)) { link(&mut edges, gn, m, DNAEdgeType::MostRecentCommonAncestor, HashMap::from([("monophyletic".to_string(), g["monophyletic"].clone())])); }
             }
         }
     }
