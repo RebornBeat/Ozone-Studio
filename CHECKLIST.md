@@ -7951,3 +7951,14 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
     - re-extract pre-2026-11-27 graphs;
     - geometry on the graph for depth / hyperspectral / CAD / sonar / radar / IMU, then their exports;
     - the rest per the capture §5.
+- [x] 2026-11-30 — CC: divergence correction.
+  - **Kept:** one host graph per host-owned file (`/graph/file`; `graph_build` returns it).
+  - **Reverted my stage-2 moves:** KiCad / Newick / npz into CAD / dna / eeg. The route table is the design (host / graph tool / awaiting).
+  - **EEG:** confidence / quality removed; band powers on the graph.
+  - **Bug fixes:** id collisions, text failed-analysis, compile fixes.
+  - **Ledgers:** GRAPH_PATH_DIVERGENCE_REVIEW §8–13, FULL_STATE §12–13.
+- [ ] **OPEN:**
+  - the host release rebuild;
+  - pipeline tests run alone;
+  - the audits: measured data left off graphs; unverified "hook judges" claims; new edge types vs graph_fanout;
+  - the `.npz` member route awaits operator confirmation.

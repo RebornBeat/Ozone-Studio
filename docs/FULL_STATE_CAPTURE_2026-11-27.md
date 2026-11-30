@@ -577,3 +577,40 @@ All nine are open for: G-EDIT check (do mutations write back?).
   - the guard default cap (3500 MB is too small for host test links);
   - the earlier list in §7.
 - **Ledgers:** §9 index (ALL_REMAINING §0–§16, SUPERSEDED register, CAPLESS, HEADLESS round 2, CONFIDENCE inventory, convergence list, CHECKLIST, K / X / Y ledgers, LIVE_SURGERY_TEST_PLAN, MASTER_TEST_GUIDE, TEST_ROWS_PER_EDIT, NOT_BUILT_REGISTER, SALVAGE_LEDGER, the security capture, the workspace matrix).
+
+---
+
+## 13. STATE 2026-11-30 (after the divergence correction): where everything stands
+
+**Build pass** (operator go):
+- **Builds clean:** the host check; all 59 pipelines in release (`39adb8d`), plus later rebuilds of text, geospatial, CAD, dna, math and eeg.
+- **Host unit tests:** 392 / 392 (2026-11-27).
+- **NOT yet done:**
+  - the host RELEASE rebuild (the binary is from 2026-11-27; the host changed since: auth fix, `/graph/file`, file_reader, graphs PASS 2);
+  - per-crate pipeline `cargo test` (the first run was refused by the memory guard because I ran the Python tests alongside);
+  - graph-mcp extractor tests in their legacy-comparison form.
+
+**Divergence (GRAPH_PATH_DIVERGENCE_REVIEW):**
+- **Kept:** stage 1 (ONE host graph per host-owned file; the graph tool returns it; `legacy: true` = an inline comparison).
+- **Reverted / dropped:** stage 2 (moving graph-tool formats into CAD / dna / eeg). It was my invention; the route table is the design.
+- **Full account:** review §8–§13.
+
+**EEG:** confidence / quality removed (doctrine); band powers on the graph.
+
+**Fixed bugs that stay:**
+- dna / math node-id collisions;
+- the text failed-analysis fix;
+- the `.npz` member-based route (**OPERATOR CONFIRMATION PENDING:** extension re-routing is an operator decision);
+- dna duplicate `Translate` (kept as TranslateFrame), code duplicate Default, task_manager call site, network brace, dna gc_percent comment swallow, eeg `#[path]` displacement, CAD `&executor`, voice notes race, math stdin.
+
+**New classes to search everywhere** (next audit rows):
+1. **MEASURED data never put on the graph** (EEG band powers were). Audit every modality: analysis fields that create_graph drops.
+2. **Comments claiming a hook / call site judges something.** Verify each one, or remove it.
+3. **New edge types not in `graph_fanout::classify`.**
+4. **Literal structs missed when a field is added** (KeyEntry), **mid-line comment swallow**, **attribute displacement** (§12.1).
+
+**Order from here (no new paths):**
+1. Host release rebuild; per-crate pipeline tests, run alone; fix failures on the DESIGNED path only.
+2. Commit; update this capture, CHECKLIST, ALL_REMAINING.
+3. The audits (1)–(3) above.
+4. Then §5 of this capture (A–L) in its order. The convergence items for host-owned formats are DONE by stage 1. The graph-tool-route formats keep the graph tool on native readers.
