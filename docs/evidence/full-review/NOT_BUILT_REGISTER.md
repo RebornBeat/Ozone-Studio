@@ -538,3 +538,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - depth: build + 11 tests OK.
 - **NOT built / tested (the job was stopped):** geospatial, kinematics, CAD, haptic, radar, network, thermal, electromagnetic, biology, sonar, 3D, IMU, BCI, sound, hyperspectral, control, proteomics (their only change is the N8 `call_site` label in the `llm_zero_shot` json literal), and the host release.
 - **Live verification of N1–N10: NOT done** (host stopped).
+- **R completed (2026-11-30, resumed on the operator's "build"):**
+  - text: 44 / 0 / 1 ignored (k_validation race fix VERIFIED);
+  - all 17 remaining crates built + tests OK: geospatial 28, kinematics 11, CAD 11, haptic 16, radar 16, network 11, thermal 15, electromagnetic 11, biology 11, sonar 11, 3D 48, IMU 17, BCI 11, sound 22, hyperspectral 16, control 25, proteomics 20;
+  - host release built (19:52 local).
+  - **All of N1–N10 are now BUILT + unit-tested. Live verification follows** (live surgery run, host with the memory sampler).
