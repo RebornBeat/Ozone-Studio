@@ -190,3 +190,35 @@ This is a review only. **No code was changed for it.** Every fact below was read
    - readability measured inside the host text analysis over its sentences;
    - SignalWindows / ComputeTileZones folded into eeg / thermal analysis of array input.
 4. **Tests:** the graph-mcp extractor tests for host-owned formats become LEGACY comparison tests (explicit `_legacy` modalities). Host-graph tests go to the pipelines and to RUN rows (call sites need a model).
+
+## 9. Stage 1 DONE (2026-11-30; commits `d241413`, `a27ec04`; host `cargo check` clean; text + geospatial release builds OK)
+
+- **Reverted:** the test-pass edits that invested in the tool's own graphs. Kept as `docs/evidence/reverted_graph_tool_edits_2026-11-30.patch`.
+- **Host `POST /graph/file`** → `graph_on_link::graph_for_path`: the ONE graph of a linked file (it queues the same job; it waits for the ledger row). An unlinked file gets an error naming the fix (link it). Linking stays explicit.
+- **graph-mcp `graph_build`:**
+  - host-owned formats return the host graph;
+  - `legacy: true` = an inline labelled comparison through `<name>_legacy`, not recorded;
+  - the memory guard covers only the local readers.
+- **geospatial:** `structural_only` removed.
+- **text:**
+  - readability is measured in the HOST analysis over the call-site sentences (`measure_sentences` → `readability_score` + Document `readability`);
+  - `StructureDocument` / `structure.rs` and the static `measure` are labelled LEGACY in the code.
+- **Recorded, NOT changed (same class):** the text Analyze fallback that COUNTS sentences by splitting on punctuation when the call site produced none (`sentence_count`, text/main.rs ~5032). A static rule stands in for the failed judgement. It should be an honest zero + reason, or a retry (no-silent-fallback doctrine). Next edit.
+
+## 10. Stage 2 plan (formats only the tool handled → their host pipelines)
+
+| format | extension(s) | host pipeline | the reader already written | routing |
+|---|---|---|---|---|
+| KiCad board | .kicad_pcb | CAD | kicad.rs (ReadKicadPcb) | by extension (unique) |
+| Newick | .nwk .newick .tre .tree | dna (phylogeny) | newick.rs (ReadNewick) | by extension (unique) |
+| signal arrays | .npz (.npy / .csv when stated) | eeg | signal_windows.rs measures + a native npz / npy reader (to write) | .npz by extension; .npy / .csv need a stated modality (shared with grid / text) |
+| grids | .npy .csv .mat (when stated) | thermal | ComputeTileZones / ComputeGridRegions | a stated modality (shared extensions) |
+| edge lists | .gml (.csv / .json / .txt when stated) | network | edgelist.rs | .gml by extension; the others by a stated modality |
+| GRN / expression | .txt .tsv .csv (when stated) | biology | grn.rs; expression = OPEN (native GEO reader) | a stated modality |
+
+**For each:**
+1. Analyze reads with the native reader.
+2. CreateGraph builds the graph (hooks, call sites, the single registered copy).
+3. The decision rules (decoupling, sign words, thresholds) are NOMINATIONS the hooks / call sites judge.
+4. The tool's graph-building `.py` becomes legacy.
+5. **"A stated modality":** a link with an explicit modality (FileLink / `ozone_link` already carry a `modality` hint field — to check) wins over the extension table. Without it, the extension table decides, as today.
