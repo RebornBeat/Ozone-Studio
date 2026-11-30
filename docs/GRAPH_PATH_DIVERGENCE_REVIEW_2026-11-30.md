@@ -155,3 +155,38 @@ This is a review only. **No code was changed for it.** Every fact below was read
 - **graph-mcp `test_extractors` (ears venv):**
   - 4 BiologyGraphs pass, including the published yeast FFL count (70) and the primate genus monophyly 63 / 10;
   - remaining failures: Alice (T2 divergence, §2.1); geojson Within to the scene root (a T2 / `structural_only` difference); math (binary not rebuilt); Rust cyclomatic 4 vs 5 (tree-sitter vs syn counting, another two-path difference); hue (`cv2` not installed).
+
+---
+
+## 8. OPERATOR RULING (2026-11-30)
+
+> "I already did [decide] and you diverged from a set path … identify all from revert to now … what is the actual code it should take … take the insight from all and continue with the fix, ensuring no work is lost."
+
+**The path is already decided:** ONE graph per file = the modality pipeline's Analyze → CreateGraph, run by the host (graph_on_link), with the semantic / call-site layers added to that same graph by the walks (`record_semantic_layer`). The graph tool must not build a second graph.
+
+### 8.1 Every edit since the divergence point (what diverged, and the insight it carries)
+
+| Commit / state | Edit | Diverged how | Insight kept |
+|---|---|---|---|
+| `daf8523`, `01b392c` | geospatial exact point-in-polygon + holes; NearTo; **`CreateGraph structural_only`**; `geo.py` → it | `structural_only` = a hook-less second graph | exact Within with holes + NearTo stay in the ENGINE (the host graph uses them); `structural_only` is REMOVED |
+| `ab6c370` | text **StructureDocument** (`structure.rs`) + `text.py` → it; `readability.rs` (Readability / NormalizeWhitespace, 2026-11-26) | a static second text analysis | the readability FORMULAS become a measurement in the host text graph, over its call-site sentences. `structure.rs` → LEGACY (comparison only), not a graph path |
+| `f215869` | eeg **SignalWindows**; `sigseries.py` → it | a second EEG method | the measures become part of the eeg pipeline's analysis of array input (the npz / npy route moves to the host) |
+| `d78982d` | thermal **ComputeTileZones**; `grid.py` → it; ComputeGridRegions shapes (`5d1607c`) | a second grid analysis | it becomes part of thermal Analyze for grid input (the route moves to the host) |
+| `53400c3`, `b55838e`, `739e380`, `d3b0a8c` | network ReadEdgeList, dna ReadNewick, biology ReadRegulatoryNetwork, CAD ReadKicadPcb; the tool's `.py` builds the graph | the graph is built OUTSIDE the modality's CreateGraph (no hooks, no call sites, outside G-EDIT) | the READERS are right (format rules). Wire each into its pipeline's Analyze → CreateGraph; the host routes those extensions there. The decision rules inside them (KiCad decoupling, GRN sign words, …) become NOMINATIONS (labelled `nominated_by`), not asserted facts |
+| `2d19b66`, `bd0a14c` | expr / grn / pcb / phylo STUDY honesty fixes | none (studies stay studies) | kept |
+| 2026-11-30 **uncommitted** | `text.py` / `geo.py` keyword fixes; `dna.py` `wraps` key; `codegraph.py` crash fix; test expectations changed (grn hub, phylo singletons) | all of them invested in the tool's own graphs | **REVERTED** (the tool no longer builds those graphs). The codegraph crash and the phylo / grn facts are recorded here for the legacy comparison |
+| 2026-11-30 uncommitted | `voice/ipa.rs` thread-local notes; `math/main.rs` stdin fallback | not divergent (host voice; a generic binary input path) | kept |
+
+### 8.2 The actual code (target), in implementation order
+
+1. **graph-mcp `graph_build`:**
+   - for every modality whose files the host owns: link the file through FileLink (exactly as `ozone_link`), wait for its graph_on_link ledger row, and return the host graph id + ledger row;
+   - extractors for those modalities are no longer run by `graph_build`; they stay on disk as LEGACY (explicit `<name>_legacy` only).
+   - The tool's own data-product recorders (speech_corpus, eeg_trials, corpus_index, identity_hub, profile, run_record, …) stay: they are not file analyses.
+2. **The host owns the formats that had only the tool:** `modality_ext` + `file_reader` route `.kicad_pcb` → CAD, Newick → dna, `.npz` / `.npy` signal arrays → eeg, grids → thermal, edge lists → network, GRN / expression → biology. Each pipeline's Analyze reads them with the native reader; its CreateGraph builds the graph (hooks, call sites, single registered copy).
+3. **Engines:**
+   - `structural_only` removed;
+   - StructureDocument / `structure.rs` labelled LEGACY;
+   - readability measured inside the host text analysis over its sentences;
+   - SignalWindows / ComputeTileZones folded into eeg / thermal analysis of array input.
+4. **Tests:** the graph-mcp extractor tests for host-owned formats become LEGACY comparison tests (explicit `_legacy` modalities). Host-graph tests go to the pipelines and to RUN rows (call sites need a model).
