@@ -393,3 +393,30 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Same class to search in every modality crate whose call sites exchange offsets.**
   - Status: OPEN, to be edited after this walk's text stage (the running process is not disturbed).
 - **L14 extended:** the text pipeline's validation votes (text_yes_no_vote: paragraph order / coherence) are also answered by the agent that proposed the boundary. My wrong YES above shows that a self-vote is no check.
+
+## N. EDITS 2026-11-30 evening (operator: "leave it running … ensure all captured and all edits before restart; no omission, no work dropped")
+**Level: EDITED, NOT BUILT, NOT TESTED.** The guarded build was refused: the running host holds about 4.6 GB, 1.3 GB is free. All of N gets built + tested at the next restart, in this order: stop host → host check + tests → pipeline builds + tests → restart.
+- **N1 (L16) text offsets: characters at the model boundary.**
+  - Helpers char_to_byte / byte_to_char / event_chars_to_bytes.
+  - Replies converted at parse:
+    - sentence text_span_*;
+    - section position;
+    - paragraph start / end;
+    - modality span_*;
+    - paragraph-sentence span_* (relative to span_text).
+  - Prompt offsets shown in characters: sentence "ends at", "ending at offset", section scan + pos, paragraph last_end / start / end / scan, modality scan / s / e (26 sites).
+  - **NOT converted (recorded):**
+    - the paragraph carry's "absolute offset" (document-level, informational);
+    - the OMEX parser spans (6603 / 6637 / 6716): the unit is not stated in that pipeline's prompt.
+  - Node TextPosition offsets stay BYTES (documented here); UI consumers must convert.
+  - Backup of the file before the edit: scratchpad text_main_before_L16.rs.
+- **N2 (old silent fallback):** an unparseable section reply was silently {"found": false}. It is now a failed call, said (same as the other detectors).
+- **N3 voice_loop:**
+  - the self-heard 50-render cap is removed (host check passed earlier);
+  - a render that succeeds without audio_base64 now writes `self_heard_note` (it was a silent empty).
+- **N4 actors.rs (the root cause of the hours-long re-expansion loop):**
+  - Security / Coordination / MCP-failure actors now react to `created` CoordinationEvents only. Before, every `updated` / `linked` event of an OLD failed tick (keyword rollup, scope backfill) re-raised it as a new finding.
+  - Test helper events → "created".
+  - New assertion: an updated old event is not of interest.
+  - Task and FileReference actors are unchanged (their updates are real changes).
+- **Observation O1:** host RSS ≈ 4.6 GB after 3 h 10 min. Measure the working set vs growth across the next run.

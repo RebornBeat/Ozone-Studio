@@ -628,6 +628,9 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
                     // KEPT. The former "keep the 50 most recent, delete the rest" cap is removed; the spoken row + SoundEvents point at this file.
                 }
             }
+        } else {
+            // 2026-11-30: a successful render without audio bytes left self_heard empty with NO note (a silent gap in the capture) — now said
+            self_heard_note = Some("render reported success but returned no audio_base64: nothing to self-hear or keep".to_string());
         }
     }
     let utt = match profile_id {

@@ -2604,6 +2604,24 @@ impl TextModalityPipeline {
         idx
     }
 
+    /// 2026-11-30 (L16): the call-site prompts speak CHARACTER offsets, the pipeline indexes BYTES. Offsets are converted only at the
+    /// model boundary: replies chars → bytes (`char_to_byte`, `event_chars_to_bytes`), prompts bytes → chars (`byte_to_char`).
+    /// Found live: three em dashes (3 bytes each) shifted a paragraph boundary by 6 bytes and a paragraph was lost.
+    fn char_to_byte(text: &str, chars: usize) -> usize {
+        text.char_indices().nth(chars).map(|(b, _)| b).unwrap_or(text.len())
+    }
+    fn byte_to_char(text: &str, bytes: usize) -> usize {
+        text[..Self::floor_to_char_boundary(text, bytes)].chars().count()
+    }
+    fn event_chars_to_bytes(text: &str, mut ev: serde_json::Value, keys: &[&str]) -> serde_json::Value {
+        for k in keys {
+            if let Some(c) = ev.get(*k).and_then(|v| v.as_u64()) {
+                ev[*k] = serde_json::json!(Self::char_to_byte(text, c as usize));
+            }
+        }
+        ev
+    }
+
     /// Ceiling a byte index to the nearest UTF-8 char boundary at or after it.
     fn ceil_to_char_boundary(text: &str, mut idx: usize) -> usize {
         if idx >= text.len() {
@@ -2798,7 +2816,7 @@ impl TextModalityPipeline {
         last_original: Option<&str>,
         last_span_end: Option<usize>,
     ) -> (ExtractionOutcome, Option<CandidateSentence>) {
-        let state_block = match (count_so_far, last_original, last_span_end) {
+        let state_block = match (count_so_far, last_original, last_span_end.map(|e| Self::byte_to_char(chunk_text, e))) { // L16: shown in characters
             (0, _, _) => "CURRENT STATE:\nNo sentences have been captured from this chunk yet.\n\nYOUR TASK:\nIdentify the FIRST sentence in the chunk below. A sentence may be a complete grammatical sentence or a fragment functioning as one.".to_string(),
             (n, Some(last), Some(end_off)) => format!(
                 "CURRENT STATE:\n{n} sentences have already been captured from this chunk, in order.\nThe most recently captured sentence (order {n}) is:\n\"{last}\"\nIt ends at character offset {end_off}.\n\nYOUR TASK:\nIdentify the sentence that IMMEDIATELY FOLLOWS the sentence above in the chunk. Do not repeat it. Do not skip ahead."
@@ -2869,13 +2887,13 @@ If {task_word} sentence exists: {{"found": false}}"#,
                 if original.is_empty() {
                     return (ExtractionOutcome::Exhausted, None);
                 }
-                let span_start = Self::floor_to_char_boundary(
+                let span_start = Self::char_to_byte(
                     chunk_text,
                     parsed.get("text_span_start").and_then(|s| s.as_u64()).unwrap_or(0) as usize,
                 );
-                let span_end = Self::ceil_to_char_boundary(
+                let span_end = Self::char_to_byte(
                     chunk_text,
-                    parsed.get("text_span_end").and_then(|s| s.as_u64()).unwrap_or(original.len() as u64) as usize,
+                    parsed.get("text_span_end").and_then(|s| s.as_u64()).unwrap_or(original.chars().count() as u64) as usize,
                 )
                 .min(chunk_text.len());
                 let corrected = parsed
@@ -3066,7 +3084,7 @@ Return ONLY valid JSON with a single one-word answer:
                         continue; // one more extraction attempt before confirming
                     }
                     // Extraction says exhausted twice — confirm with 5x NO.
-                    let last_block = match (&last_original, last_span_end) {
+                    let last_block = match (&last_original, last_span_end.map(|e| Self::byte_to_char(chunk_text, e))) { // L16: shown in characters
                         (Some(l), Some(e)) => format!(
                             "{} sentences have been captured from this chunk, in order. The last one (order {}) is: \"{}\", ending at offset {}.",
                             seen.len(),
@@ -3278,7 +3296,7 @@ or {{"found": false}}"#,
             open_desc = open_desc,
             ancestors_desc = ancestors_desc,
             pattern = carry.formatting_pattern.as_deref().unwrap_or("not yet detected"),
-            scan_offset = scan_offset,
+            scan_offset = Self::byte_to_char(chunk_text, scan_offset), // L16: shown in characters
             chunk_index = chunk_index,
             chunk_text = chunk_body,
         );
@@ -3321,10 +3339,16 @@ or {{"found": false}}"#,
                 return None;
             }
             let json_str = candidates.into_iter().next().unwrap_or_else(|| Self::extract_json_from_response(&raw, '{', '}'));
-            let parsed: serde_json::Value =
-                serde_json::from_str(&json_str).unwrap_or(serde_json::json!({"found": false}));
+            // 2026-11-30: an unparseable reply was silently {"found": false} (a failed call looked like "no section") — now a FAILED call, said
+            let parsed: serde_json::Value = match serde_json::from_str(&json_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("extract_next_section_event: {} response — treated as a FAILED call, nothing detected from it ({e})", if raw.trim().is_empty() { "blank" } else { "unparseable" });
+                    return None;
+                }
+            };
             return if parsed.get("found").and_then(|f| f.as_bool()).unwrap_or(false) {
-                parsed.get("event").cloned()
+                parsed.get("event").cloned().map(|ev| Self::event_chars_to_bytes(chunk_text, ev, &["position"]))
             } else {
                 None
             };
@@ -3360,9 +3384,9 @@ Return ONLY valid JSON with a single one-word answer:
 {{"answer": "YES"}} or {{"answer": "NO"}}"#,
             chunk = chunk_body,
             title = title,
-            pos = pos,
+            pos = Self::byte_to_char(chunk_text, pos), // L16: shown in characters
             level = level,
-            scan_offset = scan_offset,
+            scan_offset = Self::byte_to_char(chunk_text, scan_offset), // L16: shown in characters
         );
         let chunk_view = fit_chunk_to_window("validate_section_event.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
@@ -3544,7 +3568,7 @@ Return ONLY valid JSON with a single one-word answer:
                 "CURRENT STATE:\n- Open paragraph carried from previous chunk: NO\n- Paragraphs already captured in this chunk: {}\n- Most recent paragraph ended at offset: {}\n\nYOUR TASK:\nFind the NEXT paragraph starting after the given offset. Report its start, and its end if within this chunk — or that it remains open at the chunk's end.",
                 carry.paragraphs_found_total,
                 last_end
-                    .map(|e| e.to_string())
+                    .map(|e| Self::byte_to_char(chunk_text, e).to_string()) // L16: shown in characters
                     .unwrap_or_else(|| "none".to_string())
             )
         };
@@ -3598,7 +3622,7 @@ or {{"found": false}} if no paragraph remains after the given position."#,
                     }
                 };
                 if parsed.get("found").and_then(|f| f.as_bool()).unwrap_or(false) {
-                    Some(parsed)
+                    Some(Self::event_chars_to_bytes(chunk_text, parsed, &["start", "end"]))
                 } else {
                     None
                 }
@@ -3631,12 +3655,12 @@ QUESTION: Is this the next paragraph boundary event in the chunk after offset {s
 Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#,
             chunk = chunk_body,
             start_desc = start
-                .map(|s| format!("starting at offset {}", s))
+                .map(|s| format!("starting at offset {}", Self::byte_to_char(chunk_text, s)))
                 .unwrap_or_else(|| "continuing the previously open paragraph".to_string()),
             end_desc = end
-                .map(|e| format!(" ending at offset {}", e))
+                .map(|e| format!(" ending at offset {}", Self::byte_to_char(chunk_text, e)))
                 .unwrap_or_else(|| " (open at chunk end)".to_string()),
-            scan_offset = scan_offset,
+            scan_offset = Self::byte_to_char(chunk_text, scan_offset), // L16: shown in characters
         );
         let chunk_view = fit_chunk_to_window("validate_paragraph.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
@@ -3800,7 +3824,7 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
                 "CURRENT STATE:\n{} occurrence(s) captured in this chunk so far. Most recent: {}.",
                 order.saturating_sub(1),
                 match last_end {
-                    Some(e) => format!("ended at character offset {}", e),
+                    Some(e) => format!("ended at character offset {}", Self::byte_to_char(chunk_text, e)),
                     None => "none yet".to_string(),
                 }
             )
@@ -3832,7 +3856,7 @@ Return ONLY valid JSON:
 or {{"found": false}}"#,
             available = available.join(", "),
             state_block = state_block,
-            scan = last_end.map(|e| e.to_string()).unwrap_or_else(|| "0".to_string()),
+            scan = last_end.map(|e| Self::byte_to_char(chunk_text, e).to_string()).unwrap_or_else(|| "0".to_string()), // L16
             chunk_index = chunk_index,
             chunk_text = chunk_body,
             order = order,
@@ -3860,7 +3884,7 @@ or {{"found": false}}"#,
                     }
                 };
                 if parsed.get("found").and_then(|f| f.as_bool()).unwrap_or(false) {
-                    Some(parsed)
+                    Some(Self::event_chars_to_bytes(chunk_text, parsed, &["span_start", "span_end"]))
                 } else {
                     None
                 }
@@ -3894,9 +3918,9 @@ QUESTION: Is the span at {s}..{e} the FIRST modality occurrence after offset {sc
 Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#,
             chunk = chunk_body,
             m = m,
-            s = s,
-            e = e,
-            scan = scan_offset,
+            s = Self::byte_to_char(chunk_text, s), // L16: shown in characters
+            e = Self::byte_to_char(chunk_text, e),
+            scan = Self::byte_to_char(chunk_text, scan_offset),
         );
         let chunk_view = fit_chunk_to_window("validate_modality.chunk", chunk_text, 20, &build);
         let order_prompt = build(&chunk_view);
@@ -5705,15 +5729,16 @@ Return ONLY valid JSON:
                         if orig.is_empty() {
                             continue;
                         }
-                        let s = Self::floor_to_char_boundary(
+                        // L16: the prompt says "character offsets WITHIN the span" — converted to bytes of span_text here
+                        let s = Self::char_to_byte(
                             span_text,
                             sv.get("span_start").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                         );
-                        let e = Self::ceil_to_char_boundary(
+                        let e = Self::char_to_byte(
                             span_text,
                             sv.get("span_end")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(orig.len() as u64) as usize,
+                                .unwrap_or(orig.chars().count() as u64) as usize,
                         )
                         .min(span_text.len());
                         // Deterministic monotonic guard (free): drop regressions.

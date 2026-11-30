@@ -79,7 +79,10 @@ impl RippleActor for SecurityFindingActor {
     }
 
     fn interested_in(&self, evt: &GraphEvent) -> bool {
-        evt.container_type == "CoordinationEvent"
+        // 2026-11-30: a CoordinationEvent's fact (a tool call's success / failure, a coordination finding) is fixed when it is CREATED.
+        // Reacting to `updated` / `linked` re-raised OLD failures as new findings whenever an old event was touched (keyword rollup,
+        // scope backfill): findings 40123 / 40186 / 40196 kept being re-queued for hours after their tools succeeded.
+        evt.container_type == "CoordinationEvent" && evt.event == "created"
     }
 
     fn evaluate(&self, _evt: &GraphEvent, container: &serde_json::Value) -> Option<ActorFinding> {
@@ -129,7 +132,10 @@ impl RippleActor for CoordinationFindingActor {
     }
 
     fn interested_in(&self, evt: &GraphEvent) -> bool {
-        evt.container_type == "CoordinationEvent"
+        // 2026-11-30: a CoordinationEvent's fact (a tool call's success / failure, a coordination finding) is fixed when it is CREATED.
+        // Reacting to `updated` / `linked` re-raised OLD failures as new findings whenever an old event was touched (keyword rollup,
+        // scope backfill): findings 40123 / 40186 / 40196 kept being re-queued for hours after their tools succeeded.
+        evt.container_type == "CoordinationEvent" && evt.event == "created"
     }
 
     fn evaluate(&self, _evt: &GraphEvent, container: &serde_json::Value) -> Option<ActorFinding> {
@@ -342,7 +348,10 @@ impl RippleActor for McpFailureActor {
     }
 
     fn interested_in(&self, evt: &GraphEvent) -> bool {
-        evt.container_type == "CoordinationEvent"
+        // 2026-11-30: a CoordinationEvent's fact (a tool call's success / failure, a coordination finding) is fixed when it is CREATED.
+        // Reacting to `updated` / `linked` re-raised OLD failures as new findings whenever an old event was touched (keyword rollup,
+        // scope backfill): findings 40123 / 40186 / 40196 kept being re-queued for hours after their tools succeeded.
+        evt.container_type == "CoordinationEvent" && evt.event == "created"
     }
 
     fn evaluate(&self, _evt: &GraphEvent, container: &serde_json::Value) -> Option<ActorFinding> {
@@ -851,7 +860,7 @@ mod tests {
 
     fn test_event(container_type: &str, container_id: u64, scope_keywords: Vec<String>) -> GraphEvent {
         GraphEvent {
-            event: "updated",
+            event: "created",
             container_id,
             parent_id: 8,
             container_type: container_type.to_string(),
@@ -899,6 +908,10 @@ mod tests {
         let evt = test_event("CoordinationEvent", 1, vec!["scope:global".into()]);
         let actor = SecurityFindingActor;
         assert!(actor.interested_in(&evt));
+        // 2026-11-30: an UPDATE of an old tool-call event (keyword rollup, scope backfill) is not a new failure — no finding from it
+        let mut touched = evt.clone();
+        touched.event = "updated";
+        assert!(!actor.interested_in(&touched));
         let finding = actor
             .evaluate(&evt, &container)
             .expect("must match a real failed security tool call");
