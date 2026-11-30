@@ -438,3 +438,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - (c) host loops unchanged (DIRECT);
     - (d) no recursion.
   - N5-crates (call pipeline 9 without call_site yet): depth geospatial kinematics CAD haptic radar network thermal electromagnetic math biology sonar IMU 3D BCI control hyperspectral proteomics sound.
+- **N6 = M4 for the VOICE LOOP (EDITED, not compiled):** the voice choice's strength-N votes come from a DIFFERENT model than the chooser.
+  - `PromptOrchestrator::resolve_meta_voter`: the first `[models.meta_fallback]` model that is not the chooser. Today that is bitnet-i2_s after claude-code.
+  - `run_once(… meta, voter)`.
+  - No independent voter → the choice is NOT confirmed, said in the log + a "no-confirmed-voice" row; never a self-vote.
+  - **Still self-confirming (recorded follow-up):**
+    - the text pipeline's validation votes (text_yes_no_vote). These need `exclude_models` (the extracting model's `model_used`) carried through /model/call.
+    - other host strength-N votes whose model = the chooser's.

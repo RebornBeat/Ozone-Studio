@@ -4028,6 +4028,23 @@ impl PromptOrchestrator {
     /// speed: chain order IS the quality/speed order; BitNet stays the
     /// offline backstop. Falls back to first-free when the order list is
     /// empty/unknown.
+    /// 2026-11-30 (M4; register L14): the model that VOTES on a choice must not be the model that MADE it (a self-vote is no check: one agent
+    /// chose a voice and answered all five votes on it). First model in `[models.meta_fallback]` that is available, allowed, and not the chooser.
+    /// None = no independent voter → the choice stays unconfirmed with that reason (never a self-vote counted).
+    pub(crate) fn resolve_meta_voter<'a>(
+        available: &'a [crate::config::AvailableModel],
+        meta_fallback: &crate::config::ModelFallbackConfig,
+        chooser: Option<&crate::config::AvailableModel>,
+    ) -> Option<&'a crate::config::AvailableModel> {
+        let chooser_id = chooser.map(|c| c.identifier.as_str());
+        meta_fallback.order.iter().find_map(|ident| {
+            available
+                .iter()
+                .find(|m| &m.identifier == ident)
+                .filter(|m| Some(m.identifier.as_str()) != chooser_id && (!meta_fallback.free_only || m.is_free))
+        })
+    }
+
     pub(crate) fn resolve_meta_model<'a>(
         available: &'a [crate::config::AvailableModel],
         meta_fallback: &crate::config::ModelFallbackConfig,

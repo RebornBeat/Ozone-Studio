@@ -436,6 +436,11 @@ Return ONLY valid JSON: {{\"profile_id\": \"<id from the list>\", \"adjust\": {{
 /// strength-N yes/no confirmation of the choice, through the loop model (same primitive as every vote).
 async fn confirm_choice(executor: &Arc<dyn PipelineExecutor>, meta: Option<&AvailableModel>, record: &Value, choice: &Choice) -> bool {
     use crate::shared_contracts::k_validation as kv;
+    // M4: `meta` here is the VOTER (resolve_meta_voter), never the chooser. No independent voter = not confirmed, said — never a self-vote.
+    if meta.is_none() {
+        tracing::warn!(profile = %choice.profile, "voice loop: no model other than the chooser is available to vote — the choice is NOT confirmed (no self-vote)");
+        return false;
+    }
     let question = format!(
         "{now}\n\nA consciousness is about to speak this response of its own:\n{content}\n\nITS EMOTIONAL STATE: {emotion}\n\nIT CHOSE THIS VOICE: profile {profile} with parameters {params} (its reason: {reason}).\n\nQUESTION: Is this voice a fitting way to express that response in that state? Answer YES only if it genuinely fits; NO if it does not or you are unsure.",
         now = crate::orchestrator::run_spans::now_line(),
@@ -496,7 +501,7 @@ async fn record_utterance(store: &Arc<dyn StoreAccess>, record: &Value, profile_
 }
 
 /// One pass: handle the newest unhandled response (older pending ones are recorded as superseded). Returns true when something was spoken.
-pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn StoreAccess>, mode: &str, gap_secs: u64, meta: Option<&AvailableModel>) -> bool {
+pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn StoreAccess>, mode: &str, gap_secs: u64, meta: Option<&AvailableModel>, voter: Option<&AvailableModel>) -> bool {
     let path = crate::consciousness::assistant::response_record::record_path();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
@@ -551,7 +556,7 @@ pub async fn run_once(executor: &Arc<dyn PipelineExecutor>, store: &Arc<dyn Stor
     for attempt in 0..2 {
         match select_voice(executor, meta, &record, &cands, rejected.as_deref()).await {
             Ok(Some(c)) => {
-                if confirm_choice(executor, meta, &record, &c).await {
+                if confirm_choice(executor, voter, &record, &c).await { // M4: votes from a model other than the chooser
                     chosen = Some(c);
                     break;
                 }
@@ -671,7 +676,8 @@ pub async fn run_voice_loop(
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         let meta = crate::orchestrator::PromptOrchestrator::resolve_meta_model(&available_models, &meta_fallback);
-        let _ = run_once(&executor, &store, &mode, gap_secs, meta).await;
+        let voter = crate::orchestrator::PromptOrchestrator::resolve_meta_voter(&available_models, &meta_fallback, meta);
+        let _ = run_once(&executor, &store, &mode, gap_secs, meta, voter).await;
     }
 }
 
