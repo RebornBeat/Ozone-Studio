@@ -1357,7 +1357,7 @@ pub async fn execute(input: TaskManagerInput) -> Result<TaskManagerOutput, Strin
             if let Some(task) = store.tasks.get(&task_id) {
                 Ok(TaskManagerOutput {
                     success: true,
-                    task: Some(to_task_data(task_id, task)),
+                    task: Some(to_task_data(task_id, task, &store.tasks)),   // 2026-11-27 (build pass): the call site the 2026-11-26 child_count change missed
                     tasks: None,
                     logs: store.logs.get(&task_id).cloned(),
                     task_id: Some(task_id),

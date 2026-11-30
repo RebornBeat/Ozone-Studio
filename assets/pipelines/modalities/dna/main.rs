@@ -110,8 +110,10 @@ pub enum DNAAction {
         method: StructurePredictionMethod,
     },
 
-    /// Translate DNA to protein
-    Translate {
+    /// Translate DNA to protein in ONE reading frame (0..2 forward, -1..-3 reverse; standard code), with start / stop positions.
+    /// 2026-11-27 (build pass): renamed from `Translate` — a second `Translate` (NCBI tables 1 / 4 / 11, used by dna-mcp) was added 2026-11-25
+    /// and the two collided. Both are real; both are kept.
+    TranslateFrame {
         sequence: SequenceData,
         #[serde(default)]
         reading_frame: i32,
@@ -1018,13 +1020,13 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("PredictStructure", DNAResult::Structure(result))
         }
 
-        DNAAction::Translate {
+        DNAAction::TranslateFrame {
             sequence,
             reading_frame,
             codon_table,
         } => {
             let result = translate_sequence(&sequence, reading_frame, codon_table).await?;
-            ("Translate", DNAResult::Translation(result))
+            ("TranslateFrame", DNAResult::Translation(result))
         }
 
         DNAAction::FindVariants {

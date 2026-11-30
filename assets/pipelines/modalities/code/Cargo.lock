@@ -672,10 +672,12 @@ name = "ozone-pipeline-code"
 version = "0.4.0"
 dependencies = [
  "chrono",
+ "proc-macro2",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tokio",
 ]
 

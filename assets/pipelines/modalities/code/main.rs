@@ -1205,7 +1205,7 @@ pub enum AnalysisDepth {
     Surface,    // Just structure, fast
 }
 
-#[derive(Debug, Serialize, Deserialize, Default)]
+#[derive(Debug, Serialize, Deserialize)]   // 2026-11-27 (build pass): `Default` is the explicit impl below (a derive beside it conflicted)
 pub struct CodeModalityOutput {
     pub success: bool,
     pub error: Option<String>,
