@@ -41,3 +41,11 @@ Measured from the data on disk and the code, not from memory.
 - Voice Box decisions 2026-11-19: deepen the from-scratch engine; remove the robotic fallback + Piper LATER, after a Piper reference set is captured.
 - Living-baseline default voice (11-23): docs-only.
 - No letter-to-sound in training; never cap training data; Whisper optional; mic consent-gated (OFF).
+
+## Update 2026-11-30 23:10 UTC
+- **Renders on disk:** 13 now (today's renders added; none deleted).
+- **The 2026-11-24 00:27 UTC spoken row** (`at` 1795480022, self_heard ["Speech"]):
+  - its render is on NO path on this disk (`find / -xdev -name "17954*.wav"` returns only the two 11-23 files);
+  - the cap cannot explain it (fewer than 50 files existed).
+  - **UNEXPLAINED, evidence recorded, no cause assumed.** Possible: another data dir / host run, a cleanup by another agent, a restore. To check: the shared-context notes and ZCode handoffs around 11-24.
+- **Built in code tonight** (register N3 / N6, built in the restart window): the cap removed; the silent-empty note; voice votes from a model other than the chooser.
