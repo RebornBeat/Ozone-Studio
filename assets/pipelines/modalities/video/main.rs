@@ -952,6 +952,7 @@ const MAX_INLINE_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
 /// A video made available as a local file. Byte inputs are written to the temp dir
 /// and removed on drop.
+#[derive(Debug)]   // 2026-11-30: the test's unwrap_err needs it (the test target did not compile)
 struct LocalVideo {
     path: String,
     temp: bool,

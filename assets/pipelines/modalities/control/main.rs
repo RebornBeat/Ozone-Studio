@@ -3308,6 +3308,15 @@ fn poly_roots(coeffs: &[f64]) -> Option<Vec<ComplexNumber>> {
         }
         if !maxd.is_finite() { return None; }
         if maxd < 1e-13 * r.max(1.0) { converged = true; break; }
+        // 2026-11-30: BACKWARD-ERROR stop. A root of multiplicity m is attainable only to ~eps^(1/m) (a triple root: ~6e-6), so the step-size
+        // test above can never pass for repeated roots ((s+1)^3 "did not converge"). Every root whose residual |p(z)| is at rounding level
+        // (<= 8·eps·Σ|a_k||z|^k, the standard Horner error bound) is as exact as f64 allows.
+        if z.iter().all(|&zi| {
+            let p = eval(zi);
+            let az = (zi.0 * zi.0 + zi.1 * zi.1).sqrt();
+            let bound = mon.iter().fold(0.0f64, |acc, co| acc * az + co.abs());
+            (p.0 * p.0 + p.1 * p.1).sqrt() <= 8.0 * f64::EPSILON * bound
+        }) { converged = true; break; }
     }
     if !converged { return None; }
     for (re, im) in z {
@@ -3408,7 +3417,9 @@ fn fopdt_from_tf(num: &[f64], den: &[f64]) -> Result<(f64, f64, f64), String> {
     let sim = PipelineExecutor::simulate_lti(&ss, &SimulationInput::Step { amplitude: 1.0, step_time_sec: 0.0 }, tmax, dt, None);
     let y: Vec<f64> = sim.output_trajectory.iter().map(|v| v.first().copied().unwrap_or(0.0)).collect();
     if y.len() < 10 { return Err("step response too short".to_string()); }
-    let k = *y.last().unwrap();
+    // 2026-11-30: the DC gain is EXACT for a stable plant: G(0) = num(0)/den(0) (coefficients highest power first: the constant term is last).
+    // The final simulated sample was used before; at 10/slowest-pole it has not settled for repeated poles ((s+1)^3: 0.9972, not 1).
+    let k = match (num.last(), den.last()) { (Some(n0), Some(d0)) if d0.abs() > 1e-300 => n0 / d0, _ => *y.last().unwrap() };
     if k.abs() < 1e-9 { return Err("zero DC gain: cannot fit a first-order-plus-dead-time model".to_string()); }
     let mut best_i = 1usize;
     let mut best_s = f64::NEG_INFINITY;

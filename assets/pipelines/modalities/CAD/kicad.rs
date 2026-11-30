@@ -126,8 +126,19 @@ pub fn read_kicad_pcb(path: &str) -> Result<Value, String> {
         }
         if let Some((d, to, n)) = best { dec.push(json!({"capacitor": fi, "ic": to, "distance_mm": d, "net": n})); }
     }
+    // 2026-11-30: KiCad 10 (version 2026xxxx) writes NO top-level net table — every item names its net (`(net "GND")`). The net list is then
+    // the names the board's items reference (code absent, never invented); with a table, names referenced but not declared are added the same way.
+    let mut net_list: Vec<Value> = nets.iter().map(|(c, n)| json!({"code": c, "name": n})).collect();
+    {
+        let declared: std::collections::HashSet<&String> = nets.values().collect();
+        let mut referenced: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for p in &pads { if let Some(n) = p["net"].as_str() { referenced.insert(n.to_string()); } }
+        for k in per.keys().chain(vias.keys()) { referenced.insert(k.clone()); }
+        for z in &zones { if let Some(n) = z["net"].as_str() { referenced.insert(n.to_string()); } }
+        for n in referenced { if !n.is_empty() && n != "(no net)" && !declared.contains(&n) { net_list.push(json!({"code": null, "name": n, "source": "referenced by the board's items (no net table entry)"})); } }
+    }
     Ok(json!({
-        "layers": layers, "nets": nets.iter().map(|(c, n)| json!({"code": c, "name": n})).collect::<Vec<_>>(),
+        "layers": layers, "nets": net_list,
         "footprints": fps, "pads": pads,
         "track_groups": per.iter().map(|(k, (ns, na, len, w, l))| json!({"net": k, "segments": ns, "arcs": na, "length_mm": len, "widths_mm": w, "layers": l})).collect::<Vec<_>>(),
         "via_groups": vias.iter().map(|(k, n)| json!({"net": k, "count": n})).collect::<Vec<_>>(),

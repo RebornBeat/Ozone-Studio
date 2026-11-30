@@ -272,7 +272,9 @@ mod tests {
                 }
             }
         }
-        let out: Value = serde_json::from_str(&range_doppler_cfar(&json!({"iq": iq, "sample_rate_hz": 64.0e3, "chirp_slope_hz_per_s": 1.0e6, "wavelength_m": 0.03, "pri_s": 1.0e-3}))).unwrap();
+        let out: Value = serde_json::from_str(&range_doppler_cfar(&json!({"iq": iq, "sample_rate_hz": 64.0e3, "chirp_slope_hz_per_s": 1.0e9, "wavelength_m": 0.03, "pri_s": 1.0e-3}))).unwrap();
+        // 2026-11-30: the slope was 1.0e6 Hz/s, which gives R = c·10 kHz/(2·1e6) ≈ 1 498 962 m, not the 1498.96 m this test states. The CODE is
+        // right (R = c·f_b / 2S); the test input was off by 1000. 1.0e9 Hz/s (1 MHz/µs, a typical FMCW slope) is what the stated answer assumes.
         assert_eq!(out["success"], true);
         let nodes = out["graph"]["nodes"].as_array().unwrap();
         let top = nodes.iter().find(|n| n["kind"] == "RadarDetection").expect("a detection");

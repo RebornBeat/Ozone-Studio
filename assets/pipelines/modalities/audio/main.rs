@@ -3562,7 +3562,10 @@ mod tests {
         assert!((m.tempo_bpm - 117.19).abs() < 2.5, "got {}", m.tempo_bpm);
         assert!(m.tempo_autocorr_ratio > 0.2);
         assert!(m.beats.len() >= 20);
-        assert!(m.absent.contains_key("chords") && m.absent.contains_key("time_signature"));
+        // 2026-11-30: chords are MEASURED since 2026-11-27 (185af3e, chords_from_chroma; "N" = no template above r 0.6). A click train has no
+        // pitch, so the intent of this check stands: no chord is made up — every chord segment is "N"; meter is still not implemented (absent).
+        assert!(m.chords.iter().all(|c| c.chord == "N"), "chords on a click train: {:?}", m.chords.iter().map(|c| &c.chord).collect::<Vec<_>>());
+        assert!(m.absent.contains_key("time_signature"));
     }
 
     #[test]

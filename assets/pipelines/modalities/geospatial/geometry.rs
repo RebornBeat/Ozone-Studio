@@ -506,15 +506,41 @@ pub fn polyline_passes_through(line: &[GeoPoint], poly: &GeoPolygon, eps_m: f64)
             return true;
         }
     }
+    // 2026-11-30: a line can enter the interior THROUGH a polygon vertex (y = x across a square's corners): no proper crossing and no line
+    // vertex inside, so it was missed. Each line segment is split at every parameter where it meets the boundary (proper crossings, vertex
+    // touches, collinear overlaps) and each piece's midpoint is located: any piece inside ⇒ the line passes through.
     let rings = rings_of(poly);
     for i in 0..n_segs(line) {
+        let (a, b) = (&line[i], &line[i + 1]);
+        let (rx, ry) = (b.lon - a.lon, b.lat - a.lat);
+        let len2 = rx * rx + ry * ry;
+        if len2 == 0.0 { continue; }
+        let mut ts: Vec<f64> = vec![0.0, 1.0];
         for ring in &rings {
             for j in 0..n_edges(ring) {
                 let (c, d) = edge_at(ring, j);
-                if segments_properly_cross(&line[i], &line[i + 1], c, d) {
-                    return true;
+                let (sx, sy) = (d.lon - c.lon, d.lat - c.lat);
+                let den = rx * sy - ry * sx;
+                if den != 0.0 {
+                    let t = ((c.lon - a.lon) * sy - (c.lat - a.lat) * sx) / den;
+                    let u = ((c.lon - a.lon) * ry - (c.lat - a.lat) * rx) / den;
+                    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) { ts.push(t); }
+                }
+                // ring vertices lying on the segment (touches and collinear overlaps)
+                for v in [c, d] {
+                    if orient(a, b, v).abs() <= 1e-12 * len2.max(1.0) {
+                        let t = ((v.lon - a.lon) * rx + (v.lat - a.lat) * ry) / len2;
+                        if (0.0..=1.0).contains(&t) { ts.push(t); }
+                    }
                 }
             }
+        }
+        ts.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+        for w in ts.windows(2) {
+            if w[1] - w[0] <= 1e-12 { continue; }
+            let tm = 0.5 * (w[0] + w[1]);
+            let m = GeoPoint { lon: a.lon + tm * rx, lat: a.lat + tm * ry, alt_m: None, crs: a.crs.clone() };
+            if locate_point(&m, &poly.exterior, &poly.holes, eps_m) == PointLocation::Inside { return true; }
         }
     }
     false

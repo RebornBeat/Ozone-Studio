@@ -8747,15 +8747,17 @@ mod tests {
             },
         };
 
+        // 2026-11-30: the sentences come from the CALL SITE (text_sentence_list). This mock answers every prompt with canned text, so the call
+        // site yields no sentence list: the designed result is a FAILED analysis that says so, never a static regex count presented as the graph
+        // (7831064). The real analysis is tested against the live host, not a mock.
         let output = pipeline.execute(input).await;
-        assert!(output.success);
-        assert!(output.analysis.is_some());
-
-        let analysis = output.analysis.unwrap();
-        assert!(analysis.word_count > 0);
+        assert!(!output.success);
+        let err = output.error.unwrap_or_default();
+        assert!(err.contains("call site produced no sentences") && err.contains("text_sentence_list"), "{}", err);
     }
 
     #[tokio::test]
+    #[ignore = "needs the live host: CreateGraph persists to ZSEI (127.0.0.1:50051/zsei/query); run with the host up: cargo test -- --ignored"]
     async fn test_create_and_query_graph() {
         let executor = Arc::new(MockExecutor);
         let pipeline = TextModalityPipeline::new(executor);
@@ -8802,7 +8804,7 @@ mod tests {
         };
 
         let create_output = pipeline.execute(create_input).await;
-        assert!(create_output.success);
+        assert!(create_output.success, "{:?}", create_output.error);
         assert!(create_output.graph_id.is_some());
 
         let graph_id = create_output.graph_id.unwrap();

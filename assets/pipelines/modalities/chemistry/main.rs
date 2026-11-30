@@ -2352,8 +2352,13 @@ mod tests {
     async fn test_substructure_and_similarity_are_not_fabricated() {
         let s = execute(serde_json::json!({"action": {"type": "FindSubstructure", "molecule": {"SMILES": "CCO"}, "pattern": "[OX2H]"}})).await;
         assert!(s.is_err());
-        let c = execute(serde_json::json!({"action": {"type": "CompareMolecules", "molecule1": {"SMILES": "CCO"}, "molecule2": {"SMILES": "CCN"}, "method": "Tanimoto"}})).await;
-        assert!(c.is_err());
+        // 2026-11-30: similarity is MEASURED natively since 2026-11-26 (83335c4, similarity.rs fingerprints; CALL_SITE review row 35): the
+        // "not fabricated" check is now that the value is the real measure — identical molecules 1, different molecules strictly between 0 and 1
+        let same = execute(serde_json::json!({"action": {"type": "CompareMolecules", "molecule1": {"SMILES": "CCO"}, "molecule2": {"SMILES": "OCC"}, "method": "Tanimoto"}})).await.unwrap();
+        let c = execute(serde_json::json!({"action": {"type": "CompareMolecules", "molecule1": {"SMILES": "CCO"}, "molecule2": {"SMILES": "CCN"}, "method": "Tanimoto"}})).await.unwrap();
+        let val = |v: &serde_json::Value| -> f64 { let r = &v["result"]; r["similarity"].as_f64().or_else(|| r["tanimoto"].as_f64()).or_else(|| r["score"].as_f64()).unwrap_or(f64::NAN) };
+        assert!((val(&same) - 1.0).abs() < 1e-9, "same molecule: {}", same);
+        assert!(val(&c) > 0.0 && val(&c) < 1.0, "CCO vs CCN: {}", c);
     }
 
     #[tokio::test]
