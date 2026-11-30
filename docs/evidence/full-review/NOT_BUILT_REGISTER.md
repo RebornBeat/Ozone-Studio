@@ -367,3 +367,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 - **M5. `.npz` member route** (§A row 61): kept, as decided.
 - **M6. EEG BrainVision markers with an out-of-range channel index:** keep the marker with the raw index and a stated reason (never silently channel-less). To BUILD (small).
 - **M7. 108 stale agent requests** (11-17 → 11-25; callers ended): kept as records, not answered and not deleted. A late answer reaches no one; deleting would lose them.
+- **M1 LIVE (2026-11-30):**
+  - 19:47:28 UTC: "mcp-supervisor: spawned security-mcp on port 3240", started on call by the sensor tick through `call_global`.
+  - Sensor ticks after it: firewall_status (1796068049) success:true, error none; listening_ports (1796068948) success:true.
+  - The root cause of findings 40123 / 40186 / 40196 is FIXED. Their re-expansions can now close them with this evidence (the system's own loop does the closing).
+- **Agent requests served** (15:00 → 15:42 local): the jurisdiction review of the EEG download walk (Allow: public de-identified research files + BSD / ODC-BY test data); the firewall plan simulation (corrected: provider not started, now fixed → feasibility high); 2 AMT deepens; 1 voice + 1 vote (self-confirmation, L14); 2 methodology drafts skipped (keywords "capability, client, http" too vague); I-Loop reflection.
+- **L11 check (re-expansion placement):** in the I-Loop context at 19:33, no event carrying `call:trace` appeared (the same 1,021 older flat root children). Not yet shown either way; check on the next passes.
+- **EEG download walk** run-1796067352753784331 (trace 48379b68): stages 0–4 done; Stage 5 (Build AMT) started 20:09. Downloads not done yet.
