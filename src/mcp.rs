@@ -257,6 +257,12 @@ pub async fn call_global(call: McpCall) -> McpResult {
             usage: serde_json::json!({ "agent": call.agent, "tool": call.tool, "allowed": false }),
         };
     };
+    // 2026-11-30: start the tool's process on call (the same on-call start as the /mcp/call route; mcp_supervisor::ensure_started_on_call)
+    if let Some(tool) = registry.get(&call.tool).await {
+        if matches!(tool.transport, McpTransport::Http | McpTransport::Sse) {
+            crate::mcp_supervisor::ensure_started_on_call(&tool.endpoint).await;
+        }
+    }
     let (hook_tool, hook_agent, hook_ctx) = (call.tool.clone(), call.agent.clone(), call.context.clone());
     let result = registry.invoke(call, usage, None).await;
     if let Some(hook) = POST_CALL_HOOK.get() {

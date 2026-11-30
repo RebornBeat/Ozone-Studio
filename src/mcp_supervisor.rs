@@ -593,3 +593,53 @@ pub fn spawn_autostart_supervisor(
     });
     supervisor
 }
+
+
+// ── ON-CALL START (2026-11-30, operator design: "auto start on startup only [the per-tool flag] … autorun on call, which all have — no need
+// to define for each"). Moved here from the /mcp/call route (2026-10-21 on-demand start) so EVERY caller gets it: the route AND
+// mcp::call_global (the security sensor tick, loops), which had none (found live: security-mcp never started, findings 40123/40186/40196).
+// No longer gated on the boot flag `auto_start`; the real requirement gates (device / credential / p2p) are unchanged, and the
+// jurisdiction gate runs before every call. A start that fails is logged and the call then fails honestly ("tool unreachable").
+static ON_CALL: std::sync::OnceLock<(std::sync::Arc<McpProcessSupervisor>, String, bool)> = std::sync::OnceLock::new();
+
+pub fn install_on_call_start(sup: std::sync::Arc<McpProcessSupervisor>, data_dir: String, enable_p2p: bool) {
+    let _ = ON_CALL.set((sup, data_dir, enable_p2p));
+}
+
+/// Start the process behind a tool's endpoint if it is not running (requirements honoured), then wait briefly for it to answer.
+pub async fn ensure_started_on_call(endpoint: &str) {
+    let Some((sup, data_dir, enable_p2p)) = ON_CALL.get() else { return };
+    let Some(port) = extract_port(endpoint) else { return };
+    if sup.is_running(port).await {
+        return;
+    }
+    let Some(facts) = facts_for_port(port) else { return };
+    let mut requirement_met = true;
+    if let Some(req) = facts.device_requirement {
+        requirement_met &= device_available(req);
+    }
+    if let Some(req) = facts.credential_requirement {
+        requirement_met &= credential_available(req);
+    }
+    if facts.requires_p2p_enabled {
+        requirement_met &= *enable_p2p;
+    }
+    if !requirement_met {
+        tracing::info!("on-demand start of {} (port {port}) skipped — a real requirement isn't met", facts.dir);
+        return;
+    }
+    match sup.start_port(port, data_dir).await {
+        Ok(_) => {
+            // Brief best-effort readiness wait — Node start is fast but not instant. Not every tool implements GET /status; a timeout here
+            // just falls through to the real call, which fails honestly if the process genuinely isn't up yet.
+            let status_url = endpoint.replace("/call", "/status");
+            for _ in 0..25 {
+                if reqwest::Client::new().get(&status_url).timeout(std::time::Duration::from_millis(300)).send().await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        }
+        Err(e) => tracing::warn!("on-demand start of {} (port {port}) failed: {e}", facts.dir),
+    }
+}

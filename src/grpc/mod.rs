@@ -6037,6 +6037,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         zsei_data_dir.clone(),
         enable_p2p,
     );
+    // 2026-11-30: the on-call start for EVERY caller (the /mcp/call route and mcp::call_global — the sensor tick, loops)
+    crate::mcp_supervisor::install_on_call_start(mcp_supervisor.clone(), zsei_data_dir.clone(), enable_p2p);
 
     let state = Arc::new(AppState {
         runtime,
@@ -8113,64 +8115,16 @@ async fn mcp_call(
     // it in. Honors the exact same device/credential/p2p requirement
     // gates the periodic auto-start sweep already enforces — on-demand
     // start never bypasses a real unmet requirement.
+    // 2026-11-30 OPERATOR DESIGN: "there is auto start on startup only [per-tool flag] … and there is autorun on call, which all have —
+    // no need to define for each". The on-call start therefore no longer requires the BOOT flag `auto_start`: every registered HTTP/SSE
+    // tool with known process facts starts on its first call. Found live: all 15 security-mcp tools (and every tool on 3220 / 3250 /
+    // 3278 / 3280–3288) were `auto_start=false`, so every call failed "tool unreachable" and the security sensor raised findings
+    // 40123 / 40186 / 40196 from 2026-11-23 on. The real gates stay: device / credential / p2p requirements below, and the jurisdiction
+    // gate above. (terminal-mcp, the case the old rule protected, is not registered.)
     if let Some(tool) = state.mcp.get(&call.tool).await {
-        if tool.auto_start
-            && matches!(tool.transport, crate::mcp::McpTransport::Http | crate::mcp::McpTransport::Sse)
-        {
-            if let Some(port) = crate::mcp_supervisor::extract_port(&tool.endpoint) {
-                if !state.mcp_supervisor.is_running(port).await {
-                    if let Some(facts) = crate::mcp_supervisor::facts_for_port(port) {
-                        let mut requirement_met = true;
-                        if let Some(req) = facts.device_requirement {
-                            requirement_met &= crate::mcp_supervisor::device_available(req);
-                        }
-                        if let Some(req) = facts.credential_requirement {
-                            requirement_met &= crate::mcp_supervisor::credential_available(req);
-                        }
-                        if facts.requires_p2p_enabled {
-                            requirement_met &= runtime.config.network.enable_p2p;
-                        }
-                        if requirement_met {
-                            match state
-                                .mcp_supervisor
-                                .start_port(port, &runtime.config.general.data_dir)
-                                .await
-                            {
-                                Ok(_) => {
-                                    // Brief best-effort readiness wait — Node
-                                    // start is fast but not instant. Not every
-                                    // tool implements GET /status; a timeout
-                                    // here just falls through to the real
-                                    // call below, which will fail honestly if
-                                    // the process genuinely isn't up yet.
-                                    let status_url = tool.endpoint.replace("/call", "/status");
-                                    for _ in 0..25 {
-                                        if reqwest::Client::new()
-                                            .get(&status_url)
-                                            .timeout(std::time::Duration::from_millis(300))
-                                            .send()
-                                            .await
-                                            .is_ok()
-                                        {
-                                            break;
-                                        }
-                                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                                    }
-                                }
-                                Err(e) => tracing::warn!(
-                                    "on-demand start of {} (port {port}) failed: {e}",
-                                    facts.dir
-                                ),
-                            }
-                        } else {
-                            tracing::info!(
-                                "on-demand start of {} (port {port}) skipped — a real requirement isn't met",
-                                facts.dir
-                            );
-                        }
-                    }
-                }
-            }
+        if matches!(tool.transport, crate::mcp::McpTransport::Http | crate::mcp::McpTransport::Sse) {
+            // the ON-CALL start (one place, shared with mcp::call_global; mcp_supervisor::ensure_started_on_call)
+            crate::mcp_supervisor::ensure_started_on_call(&tool.endpoint).await;
         }
     }
 

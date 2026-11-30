@@ -354,3 +354,16 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - jurisdiction ar-358058ff (Allow);
   - voice ar-20993978;
   - I-Loop ar-d88cb960.
+
+## M. DECISIONS 2026-11-30 (operator: "you decide on all open")
+- **M1. On-call MCP start for EVERY tool** (operator design: boot autostart is the per-tool flag; on-call start is for all).
+  - The 2026-10-21 on-demand start was gated on the boot flag and lived only in the /mcp/call route. It is moved to `mcp_supervisor::ensure_started_on_call`, used by /mcp/call AND `mcp::call_global` (sensor tick, loops), with no boot-flag gate. The requirement gates and the jurisdiction gate are unchanged.
+  - COMPILED; host tests + release in progress; LIVE check = the next security sensor tick succeeds (or a call starts 3240).
+- **M2. Pipeline call sites follow the user-defined model chain** (§A row 69-D). DESIGNED with the no-recursion marker `OZONE_PROMPT_DIRECT`; to BUILD next.
+- **M3. Audio chords (L3):** the chord TEMPLATE r stays a measurement. A label decided only by r > 0.6 is a judgement on scale-free evidence (a click train gave "B").
+  - **Decision:** chords_from_chroma emits NOMINATIONS (best template + r + the segment's chroma), and the label is decided by a chord call site (strength-N yes/no) with the chroma evidence. Until that site exists, a nominated chord is shown as a nomination, never as the chord.
+  - The click-train test stays failing until then (it is the acceptance test).
+- **M4. Self-confirmation (L14):** a strength-N vote must not be answered by the same model that made the choice under review. **Decision:** the vote routes to the next model of the chain that is not the chooser; if none is available, it pauses (no self-vote counted). To BUILD with M2.
+- **M5. `.npz` member route** (§A row 61): kept, as decided.
+- **M6. EEG BrainVision markers with an out-of-range channel index:** keep the marker with the raw index and a stated reason (never silently channel-less). To BUILD (small).
+- **M7. 108 stale agent requests** (11-17 → 11-25; callers ended): kept as records, not answered and not deleted. A late answer reaches no one; deleting would lose them.
