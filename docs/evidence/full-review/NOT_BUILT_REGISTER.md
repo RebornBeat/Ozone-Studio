@@ -477,3 +477,26 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 - **Walk run-1796071470980160331 (EEG download, batch 1): PAUSED** by the system at 22:24 UTC: "task 899 paused at step 0: watchdog timeout after 5967 s — pipeline 100 invocation made no progress".
   - The text step's call sites each waited on the single agent; the 99-minute watchdog fired. Nothing was downloaded.
   - Resume after the restart (POST /task/resume_run), and at that point M2 / M4 change how its call sites are served.
+
+## P. VOICE BOX: every open item carried from the voice ledgers (2026-11-30 reconciliation; levels exactly as each ledger records them)
+- **P1 Y17 instrument calibration (VOICE_Y ledger §11): EDITED 2026-11-26, NOT RUN.**
+  - `calibrate_measure_grid.py`: ~2,900-case ground-truth grid through Measure.
+  - `fit_phone_acoustics.py` carries `instrument_calibration` (or "NOT CALIBRATED").
+  - Runs after the audio build (the audio binary is built tonight).
+  - **Operator decisions ON the table:** (b) estimator change for low F1 at high F0; (c) monotone correction vs uncertainty only. The 11-25 ruling so far: the residual = uncertainty, not corrected.
+- **P2 Y §9 NEXT run order: NOT RUN since 2026-11-25.**
+  - lexicon_resolve_corpus.py (~33 k words, 22+ review rounds) →
+  - align dev-other + train-clean-100 + dev-clean (streaming, hop 10 ms) →
+  - re-fit with the validated formants →
+  - sanity_check_measures.py on every corpus →
+  - run_fit_all.sh + SPSS Train →
+  - gates.
+- **P3 Y §6 sanity flags:** 7 CRITICAL, among them back-vowel F2 (judged a real connected-speech phenomenon; the instrument is validated). Decided: keep the 1952 reference as a warning band and ADD ORDERING checks (IY F2 > EH F2 > AH F2; UW F2 < IY F2 …). **Whether the ordering checks are built: TO VERIFY** (not found in this pass).
+- **P4 Y14 health_probe.py:** EDITED + RUN once (2026-11-25), read-only.
+- **P5 V9 piper_targets.py: NOT RUN.** Required BEFORE the robotic fallback + Piper are removed (decision 11-19: capture a Piper reference set first).
+- **P6 V11 live-training categories:** the extractor exists; per-category profiles PENDING.
+- **P7 X7:** EDITED. It needs X7b (class profiles registered) + a Measure run over the aligned shards (operator-controlled). Then the engine edit X11b/c (fit the new fields, not invent them).
+- **P8 Tonight (built in the restart window):** N3 (no render cap; silent-empty note), N6 (votes from a model other than the chooser).
+- **P9 Decision OPEN:** whether live self-heard renders join the Voice Box evaluation set (they are engine output, not ground truth).
+- **P10 Unexplained:** the 2026-11-24 render missing from disk (VOICE_LIVE_CAPTURE_STATE update).
+- **P11 Living-baseline default voice (11-23):** docs-only, by decision.

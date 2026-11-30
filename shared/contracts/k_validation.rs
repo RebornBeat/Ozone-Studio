@@ -158,6 +158,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    // 2026-11-30: these tests set / depend on PROCESS-WIDE env (OZONE_OPT_CONCURRENT_VOTES, OZONE_VALIDATION_STRENGTH). Run in parallel they
+    // raced (first_rejection_aborts saw 5 calls when another test had switched the concurrent route on). One lock serialises them.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     use super::*;
 
     #[test]
@@ -171,6 +178,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_primitive_both_routes_same_decision_and_first_vote_gates() {
+        let _env = env_lock();
         // the env switch is process-global: exercise both routes sequentially inside ONE test
         for optimized in ["0", "1"] {
             std::env::set_var("OZONE_OPT_CONCURRENT_VOTES", optimized);
@@ -216,6 +224,7 @@ mod tests {
 
     #[test]
     fn configured_strength_reads_env_and_never_returns_zero() {
+        let _env = env_lock();
         // OZONE_VALIDATION_STRENGTH is read by nothing else in this crate's tests
         std::env::remove_var("OZONE_VALIDATION_STRENGTH");
         assert_eq!(configured_strength(), DEFAULT_STRENGTH);
@@ -242,6 +251,7 @@ mod tests {
 
     #[tokio::test]
     async fn yes_strength_requires_consecutive() {
+        let _env = env_lock();
         let mut calls = 0u32;
         let policy = ValidationPolicy::default();
         assert!(confirm_consecutive_yes_with(
@@ -257,6 +267,7 @@ mod tests {
 
     #[tokio::test]
     async fn first_rejection_aborts() {
+        let _env = env_lock();
         let mut calls = 0u32;
         let policy = ValidationPolicy::default();
         assert!(!confirm_consecutive_yes_with(

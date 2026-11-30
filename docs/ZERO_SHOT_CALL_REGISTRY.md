@@ -981,3 +981,14 @@ All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Th
 **Static rules ported 11-27, now classified** (§A rows 57–68): pcb decoupling, phylo genus, GRN sign words, signal |r| ≥ 0.5, npz members, audio chords (a DEFECT found by test: a click train labelled "B"), thermal tile zones, audio section novelty, text cue / definition lexicon (legacy), geospatial NearTo, OSM area convention, expression complete-probe.
 
 **Pending agent requests:** 108 from host runs 11-17 → 11-25 whose callers have ended (records, not deleted); 5 from this run (voice choice, zero_shot_simulation, assistant check-up, AMT deepen, plan simulation). See the surgery register.
+
+## 40. 2026-11-30 (evening): labels, routing and votes for NESTED pipeline call sites (register N5, N8, N9; §A row 69-D) — EDITED, built in the restart window, NOT LIVE yet
+- **Labels:** nested pipeline calls now carry `call_site`:
+  - the 18 modality `llm_zero_shot` helpers send `<modality>:llm_zero_shot` (3d, bci, biology, cad, control, depth, electromagnetic, geospatial, haptic, hyperspectral, imu, kinematics, network, proteomics, radar, sonar, sound, thermal; until now captured as `llm_zero_shot` with `pipeline` = the modality, see the note at line ~902);
+  - math sends `math:resolve_implicit_step_references`;
+  - text sends its own site names (text_sentence_list, text_paragraph, text_section_event, text_embedded_modality, text_yes_no_vote …).
+- **Route:** `POST /model/call` (host) runs the call through the user-defined chain: a walk trace gets the walk chain; otherwise `[models.meta_fallback]`. It captures it with `capture_loop_model_call(<call_site>)`. A call with no label is captured as `unlabelled-nested-call` (visible, never dropped).
+- **Votes:** `text_yes_no_vote` carries `exclude_models` = the model that answered the extraction under validation. The voice choice's votes use `resolve_meta_voter` (not the chooser). An empty chain after exclusion = not answered, said.
+- **Reconciliation 2026-11-30:**
+  - 83 labels found in code; all are in this registry / the call-site review except the 19 prefixed labels above (now listed).
+  - Every site name in this registry exists in code (as a literal label or as the registered function).
