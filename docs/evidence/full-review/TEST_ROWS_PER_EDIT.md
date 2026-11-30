@@ -232,3 +232,18 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 - **#504:** zsei_write is removed. The durability is ported into the host store writer (`src/zsei/storage.rs::apply_local_op`); the test is T-S2(a/b).
 - **#503:** the text_analysis half is moot (crate removed); the context_aggregation half stands.
 - **#505:** now traversal_ml + any remaining `./` default.
+
+## Rows 2026-11-27 → 11-30 (surface | state | RESULT | EVIDENCE)
+| edit | surface | state | RESULT | EVIDENCE |
+|---|---|---|---|---|
+| G-EDIT single registered copy (276b15a) | 17 crates load / save | compiled | UNIT-TESTED (crate tests 11-30) | c34dee7 test pass |
+| /graph/file + graph_for_path (a27ec04) | host route, graph-mcp hostGraph | compiled, release built | NOT LIVE-CALLED yet (the tool path is guarded; the link path is live) | — |
+| text call site mandatory (7831064) | text Analyze | unit-tested | UNIT-TESTED (asserts the designed failure); LIVE: a failure observed, not yet a success with a served model | host_run_2026-11-30.log |
+| analysis_failure (11-30) | graph_on_link, graphs.rs text arm | host check | PENDING release + live re-link | — |
+| KiCad 10 net list (11-30) | kicad.rs | release built | REAL-DATA (LoRa 43 = file) + LIVE (container 53273) | c34dee7, ledger row 53272 |
+| control repeated roots + DC gain | control | unit-tested | UNIT-TESTED (25 / 25); fallback removed after: RE-TEST pending | — |
+| geospatial line through polygon vertices | geometry.rs | unit-tested | UNIT-TESTED (28 / 28) | — |
+| radar / video / chemistry test fixes | tests | unit-tested | OK (chemistry key-chain removal: RE-TEST pending) | — |
+| EEG confidence / quality removed + band powers on channels (c1ffb93) | eeg | unit-tested (3) | REAL-DATA only via the dropped npz path; native formats NOT RUN | — |
+| BiologyGraphs tests restored (eefd88f) | graph-mcp | run | 4 / 4 | — |
+| graph-tool extractors on native readers | pcb, phylogeny, signal | run | REAL-DATA (3 boards, otl_primates = study, KaraOne 1433 r) | divergence review §14 |

@@ -292,3 +292,25 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 2026-11-26 note:
 - **#505:** sync, context_viewer, methodology_fetch, zsei_query and zsei_write were removed (review `SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md` §2); the item remains for traversal_ml.
 - **#504** is ported to the host writer (not built).
+
+## L. 2026-11-27 → 11-30 (additive; levels: PARSE-ONLY / COMPILED / UNIT-TESTED / REAL-DATA / LIVE)
+**Reached since 11-26:**
+- Host + all 59 pipeline crates COMPILED in release (11-30).
+- Host unit tests 392 / 392 (11-27).
+- Pipeline unit tests run alone: 59 / 60 crates OK (11-30, see M); the per-crate counts are in docs/PIPELINE_TESTS_NEEDED_2026-11-30.md.
+- **LIVE (11-30, new host binary):** a KiCad 10 board linked through ozone_link → graph_on_link → graph-mcp pcb (native ReadKicadPcb) → ZSEI container 53273; status complete; its net names are in the container keywords.
+
+**Not built / not live, by item:**
+- **L1. Routing decision** for non-walk jobs' nested call sites (ZERO_SHOT_CALL_REGISTRY §39; §A row 69). OPEN (operator).
+- **L2.** `file_reader::analysis_failure` (graph_on_link + the walk's text arm). COMPILED (host check 11-30); release build in progress; NOT LIVE yet.
+- **L3. Audio chord defect** (a click train labelled "B"; §A row 62). OPEN decision. The test is left failing on purpose.
+- **L4. Text live-host test** (`test_create_and_query_graph`, ignored with reason). NOT RUN: run with the host up.
+- **L5. EEG native readers** (EDF / BDF / GDF / BrainVision / EEGLAB): band powers now on the channel nodes. NOT REAL-DATA: no such recording on this machine.
+- **L6. sigseries native array reader:** salvage in `docs/evidence/dropped_eeg_arrays_rs_2026-11-30.rs.txt`. NOT BUILT.
+- **L7. graph-mcp tests for the host-owned extractors** (text / dna / geo / code `.py` are superseded by the host graph): convert them to legacy comparisons. NOT DONE.
+- **L8. Fallback review (operator 11-30: "pause, retry, resume" — no fallbacks).**
+  - Four fallbacks I had added were removed (control DC gain, chemistry key chain, graph-mcp id-key chain, text readability null). UNCOMPILED until the re-tests.
+  - Older one surfaced: EEG BrainVision markers with an out-of-range channel index silently get no channel. NOT FIXED.
+  - **A whole-codebase fallback audit is NOT DONE** (the fake-success sweeps of 11-26 / 27 covered exports and stubs, not every `unwrap_or`).
+- **L9. 113 pending agent requests:** 108 from runs 11-17 → 11-25 (callers ended; records) + 5 from this run. NOT ANSWERED.
+- **L10. Superseded / reverted** (kept as records): divergence stage 2 code (`e5c65b9`, `b259c5e` on main) and the npz → eeg drop (docs/evidence).

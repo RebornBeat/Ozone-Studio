@@ -959,3 +959,25 @@ The `blueprint` call site's prompt (stages.rs, STEP TYPES paragraph) now tells t
 
 ## 38. 2026-11-24 — corpus and sound judgment sites (#26–#30), asked through `POST /judge/yes_no` (internal token) and the graph-mcp tool `judge_yes_no`
 **Call sites** `corpus_category_relevance`, `sound_class_assignment`, `corpus_discovery_assist`, `baseline_outlier_review`, `lexeme_pronunciation` (`grpc/mod.rs::judge_yes_no`, fixed instruction per site in `JUDGE_SITES`, executed by `PromptOrchestrator::judge_yes_no` = the same strength-N consecutive yes/no vote chain every confirmation uses). **Input**: the site's fixed instruction + the caller's CONTEXT (data, never instructions: for category relevance the path from the walk root and sample member titles) + one question; unsure means NO (asymmetric: the corpus tools harvest only on YES, outlier removal needs YES, a clip is kept otherwise). **Output**: `{answer: YES|NO, tokens, n}` — no confidence. **Callers**: tools/voicebox-presentation/judge_categories.py (categories found by walking the category GRAPH, never by keyword) → judgments file → harvest_class.py; later the trainer's outlier review and the Lexicon's heard-variant confirmation. **Fan-out check**: N votes per question (default 3, max 7), one question per candidate category/clip/variant, asked only for graph-found candidates (a few hundred per corpus at most). Registry rows kept in code form (`JUDGE_SITES`); the route refuses any other site name.
+
+## 39. 2026-11-30 — capture catch-up for 2026-11-25 → 30 (sites that were only in CALL_SITE_EXPANSION_REVIEW §A, the text site made mandatory, a routing gap)
+
+**Judge call sites (yes/no strength-N, YES-only writes) built 11-25 / 11-26 but never listed here:**
+
+| site | where | asks |
+|---|---|---|
+| `relationship_judgement` | tools/voicebox-presentation/judge_relationships.py (331c6d8) | is this nominated pair (SimilarTo by k nearest, co-occurrence …) really related, and how (typed YES edges into the evidence_review graph) |
+| `identity_equivalence` | review_identity_candidates.py (1796b02) | are these two named entities the same one (YES only merges; I8b) |
+| `diarization_review`, `channel_suspect`, `track_association`, `annotation_transfer`, `reaction_balance`, `isomer_review` | review_evidence_flags.py (7f88312, E1) | the six evidence-review flags: is this flagged item what the static fence says it is (§A row 33) |
+
+All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Their status: BUILT; run per campaign (G21: normal review). Not re-verified this session.
+
+**Text: the call site is now MANDATORY (7831064, 2026-11-30).** If `text_sentence_list` yields no sentences for non-empty text, Analyze FAILS with that reason. It is retried (pause / retry / resume), never replaced by a regex sentence count. Readability is measured over the call-site sentences (measure_sentences). The static splitter in structure.rs / readability::measure is LEGACY, comparison only.
+
+**Host (2026-11-30):** a pipeline Analyze that REPORTS failure (`success: false`) is now `failed_analyze` with its own error in graph_on_link and in the walk's text arm, instead of CreateGraph receiving a null analysis. An honest "not implemented" stub = a missing capability (awaiting_extractor), the walk B4 rule. `file_reader::analysis_failure`.
+
+**ROUTING GAP (open decision; CALL_SITE_EXPANSION_REVIEW §A row 69):** a non-walk job (graph_on_link) runs a modality pipeline whose call sites spawn pipeline 9 directly. With no walk, there is no OZONE_MODEL_OVERRIDE_JSON, so they use the base [models] config (OpenRouter) and never the meta_fallback chain (claude-code first). Observed live 2026-11-30 13:56 local: `text_sentence_list` → "API key not found in env var: OPENROUTER_API_KEY". Not patched with a fallback; the job pauses and retries.
+
+**Static rules ported 11-27, now classified** (§A rows 57–68): pcb decoupling, phylo genus, GRN sign words, signal |r| ≥ 0.5, npz members, audio chords (a DEFECT found by test: a click train labelled "B"), thermal tile zones, audio section novelty, text cue / definition lexicon (legacy), geospatial NearTo, OSM area convention, expression complete-probe.
+
+**Pending agent requests:** 108 from host runs 11-17 → 11-25 whose callers have ended (records, not deleted); 5 from this run (voice choice, zero_shot_simulation, assistant check-up, AMT deepen, plan simulation). See the surgery register.
