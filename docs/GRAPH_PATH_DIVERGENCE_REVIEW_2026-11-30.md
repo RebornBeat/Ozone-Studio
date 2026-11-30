@@ -245,3 +245,15 @@ This is a review only. **No code was changed for it.** Every fact below was read
   - Genus nodes grouped by the tip-label convention (`grouped_by` states it: a nomination) with the measured monophyly and a MostRecentCommonAncestor edge.
 - **Run:** the primate tree gives 1 tree, 584 clades, 748 tips, 120 genera; Contains 2081, MRCA 120. Multi-tip genera: **63 monophyletic / 10 not = the study's answer**.
 - **Recorded (not changed):** dna exon node ids are `node_id_counter + 1000`. They collide in any graph with more than ~1000 nodes (an id-collision bug; next edit).
+
+## 13. CORRECTION (2026-11-30, operator: "you are adding possibly unnecessary things … isn't that in our electrical modality … you forget cross reference … ensure you aren't diverging")
+- **What was wrong:** §8.2 step 2 and §10 ("formats only the tool handled → their host pipelines") were MY plan, not the design. The design is the ONE route table: host pipeline / graph tool / awaiting extractor (memory `linking-is-not-extraction`; `modality_ext::route`). PCB is stacked on ee-mcp through the affinity table (`assets/modality_affinity/default.json`) and MODALITY_ENGINES_STACKING. For KiCad, Newick and signal `.npz`, the graph-tool route WAS their one graph. The ruling against two graphs applied to HOST-OWNED formats only.
+- **Reverted** (`75a2f5a`): the CODE of stages 2a / 2b (CAD electronics vocabulary + KiCad host route; dna AnalyzePhylogeny + phylogeny graph + Newick host route; graph-mcp host-owned `pcb` / `phylogeny`).
+- **DROPPED before commit** (kept in `docs/evidence/dropped_npz_to_eeg_2026-11-30.patch` + `dropped_eeg_arrays_rs_2026-11-30.rs.txt`): the npz → eeg host route, its native npz reader and the EEG Window graph.
+- **Kept, because they are aligned:**
+  - stage 1 (`/graph/file`; the tool returns the host graph for host-owned formats; `structural_only` removed; readability over the call-site sentences; StructureDocument labelled LEGACY);
+  - the native readers that the GRAPH-TOOL extractors use (kicad.rs, newick.rs, signal_windows.rs …: "graph-tool extractors move onto native readers");
+  - real bug fixes: dna and math node-id collisions; the text failed-analysis fix; `.npz` routed by its MEMBERS (`2094288`: the signal layout → graph tool `signal`, any other layout → awaiting extractor with its member list).
+- **EEG** (`c1ffb93`): the planned confidence / quality cleanup (doctrine) replaced my NaN-deserializer workaround. The measured band powers are now ON the channel nodes.
+- **The claims I wrote in reverted code** ("nominated_by … judged by the semantic hook") are gone with it. **OPEN check:** no other code says a hook judges something that no hook judges.
+- **Prevention** (recorded as feedback memory): before adding any route, node type or pipeline path, read the route table, the affinity table, MODALITY_ENGINES_STACKING, CALL_SITE_EXPANSION_REVIEW and the ledgers, and check new edge types against `graph_fanout::classify`.

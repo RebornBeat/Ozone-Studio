@@ -104,3 +104,6 @@ The scan above read only each crate's `main.rs`. `assets/pipelines/modalities/ui
 | PatternInfo.confidence | src/types/container.rs:1143 | read the writers first |
 | ToneProfile.confidence | src/types/container.rs:1521 | CONSCIOUSNESS (last): rename to `assertiveness` |
 | task GateDecision.confidence | src/task/mod.rs:148 | read first: gates are yes / no |
+- **eeg (DONE 2026-11-30, `c1ffb93`):** removed RecordingQuality / QualityIssue (overall / good-data / artifact scores), ChannelInfo.quality_score, EEGEvent / SleepStage / graph-node / annotation confidence, both min_confidence filters, and the invented depth → quality table (0.70 – 0.95).
+  - They were NaN, constants or invented.
+  - NaN serialised as null made CreateGraph FAIL for every native EEG reader (EDF / BDF / GDF / BrainVision / EEGLAB). Fixed by removing the fields; a deserializer that kept them was NOT adopted.
