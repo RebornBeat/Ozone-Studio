@@ -77,6 +77,8 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         "mol" | "sdf" | "xyz" | "smi" | "smiles" | "inchi" => "chemistry",   // 2026-11-26 (operator): .pdb moved to proteomics
 
         // ── dna (sequence files the pipeline reads by path)
+        // 2026-11-30: Newick phylogenies join dna (native newick.rs; one graph per file)
+        "nwk" | "newick" | "tre" | "tree" |
         "fasta" | "fa" | "fna" | "ffn" | "faa" | "frn" | "fastq" | "fq" | "gbk" | "gb"
         | "genbank" => "dna",
 
@@ -117,7 +119,7 @@ pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
     let lower = ext.to_lowercase();
     Some(match lower.trim_start_matches('.') {
         // "kicad_pcb" → host CAD since 2026-11-30 (no longer a graph-tool route)
-        "nwk" | "newick" | "tre" | "tree" => "phylogeny",
+        // "nwk" | "newick" | "tre" | "tree" → host dna (AnalyzePhylogeny) since 2026-11-30 (no longer a graph-tool route)
         "npz" => "signal",
         "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route
         _ => return None,

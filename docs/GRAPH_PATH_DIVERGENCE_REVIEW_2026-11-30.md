@@ -235,3 +235,13 @@ This is a review only. **No code was changed for it.** Every fact below was read
   - Analyze counts on interf_u / LoRa_Node_Pro / ecc83-pp EQUAL the legacy reader's (25 / 379 / 173 nets, 110 track groups, 47 via groups, 1 zone; 3 / 80; 15 / 33 / 13 / 8 / 1).
   - CreateGraph on interf_u gives 1 board, 25 components, 379 pads, 173 nets, 110 + 47 groups, 1 zone; Contains 736, ConnectedToNet 531.
   - Persist needs the running host (expected; it reported, it did not hide).
+
+## 12. Stage 2b DONE: Newick → host dna (2026-11-30; built; run on the real OTL primate tree)
+- **Routing:** `.nwk` / `.newick` / `.tre` / `.tree` route to dna (`modality_ext`, `file_reader` → `AnalyzePhylogeny`; no longer a graph-tool route). graph-mcp `phylogeny` is host-owned.
+- **dna `AnalyzePhylogeny`:** the native newick.rs, returned as `DNAAnalysisResult.phylogeny`.
+- **dna `create_graph`:**
+  - the root is a Phylogeny node (no invented empty Sequence);
+  - Tree → Clade → Tip (Contains; lengths / raw lengths / annotations in properties);
+  - Genus nodes grouped by the tip-label convention (`grouped_by` states it: a nomination) with the measured monophyly and a MostRecentCommonAncestor edge.
+- **Run:** the primate tree gives 1 tree, 584 clades, 748 tips, 120 genera; Contains 2081, MRCA 120. Multi-tip genera: **63 monophyletic / 10 not = the study's answer**.
+- **Recorded (not changed):** dna exon node ids are `node_id_counter + 1000`. They collide in any graph with more than ~1000 nodes (an id-collision bug; next edit).

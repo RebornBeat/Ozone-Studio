@@ -185,6 +185,8 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
             "fasta" | "fa" | "fna" | "ffn" | "faa" | "frn" | "fastq" | "fq" | "gbk" | "gb" | "genbank" => {
                 wrapped(json!({"type": "AnalyzeSequence", "sequence": {"FilePath": path}, "compute_statistics": true}))
             }
+            // 2026-11-30: Newick → the dna pipeline's native phylogeny analysis (its CreateGraph builds the graph)
+            "nwk" | "newick" | "tre" | "tree" => wrapped(json!({"type": "AnalyzePhylogeny", "path": path})),
             _ => no_reader(path, pipeline_id, ext),
         },
         109 => scene_3d(path, ext),
