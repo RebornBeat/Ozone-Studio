@@ -450,3 +450,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - or "no triad template above Pearson r 0.6 (rule)".
 
   The chord call site (§A 62) is still to be designed; the click-train test stays failing until then (it is the acceptance test).
+- **N8 (EDITED, not compiled):** nested calls carry their call-site label.
+  - 18 crates' `llm_zero_shot` helpers: `"call_site": "<modality>:llm_zero_shot"`, for depth, geospatial, kinematics, CAD, haptic, radar, network, thermal, electromagnetic, biology, sonar, 3D, IMU, BCI, sound, hyperspectral, control, proteomics.
+  - math: `math:resolve_implicit_step_references`.
+  - code makes no model calls (its own comment, re-checked).
+  - This closes the label part of L13 for nested calls once M2 is live.

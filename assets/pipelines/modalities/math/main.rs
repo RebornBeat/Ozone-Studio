@@ -1964,6 +1964,7 @@ RESPOND ONLY WITH THE JSON ARRAY."#,
     );
 
     let input = serde_json::json!({
+        "call_site": "math:resolve_implicit_step_references", // M2: captured under its real site by the host chain
         "prompt": prompt,
         "max_tokens": 600,
         "temperature": 0.2,

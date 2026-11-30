@@ -947,7 +947,7 @@ impl PipelineExecutor {
 
     async fn llm_zero_shot(&self, prompt: &str, max_tokens: usize) -> Result<String, String> {
         let input = serde_json::json!({
-            "action": "Prompt", "prompt": prompt,
+            "action": "Prompt","call_site":"sound:llm_zero_shot", "prompt": prompt,
             "max_tokens": max_tokens, "temperature": 0.05,
             "system_prompt": "Bioacoustic sound analysis. Return only valid JSON."
         });

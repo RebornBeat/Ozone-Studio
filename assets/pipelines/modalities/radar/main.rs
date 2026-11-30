@@ -1018,7 +1018,7 @@ impl PipelineExecutor {
 
     async fn llm_zero_shot(&self, prompt: &str, max_tokens: usize) -> Result<String, String> {
         let input = serde_json::json!({
-            "action": "Prompt",
+            "action": "Prompt","call_site":"radar:llm_zero_shot",
             "prompt": prompt,
             "max_tokens": max_tokens,
             "temperature": 0.05,

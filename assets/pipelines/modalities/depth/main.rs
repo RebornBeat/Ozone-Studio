@@ -852,7 +852,7 @@ impl PipelineExecutor {
     }
 
     async fn llm_zero_shot(&self, prompt: &str, max_tokens: usize) -> Result<String, String> {
-        let input = serde_json::json!({ "action": "Prompt", "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.05, "system_prompt": "Depth/LiDAR analysis. Return only valid JSON." });
+        let input = serde_json::json!({ "action": "Prompt","call_site":"depth:llm_zero_shot", "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.05, "system_prompt": "Depth/LiDAR analysis. Return only valid JSON." });
         let result: Result<serde_json::Value, String> = (|| {
             let out = std::process::Command::new(&self.prompt_pipeline_path).arg("--input").arg(input.to_string()).output().map_err(|e| e.to_string())?;
             let r: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;

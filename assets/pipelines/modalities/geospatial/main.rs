@@ -1093,7 +1093,7 @@ impl PipelineExecutor {
     }
 
     async fn llm_zero_shot(&self, prompt: &str, max_tokens: usize) -> Result<String, String> {
-        let input = serde_json::json!({ "action": "Prompt", "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.05, "system_prompt": "Geospatial analysis. Return only valid JSON." });
+        let input = serde_json::json!({ "action": "Prompt","call_site":"geospatial:llm_zero_shot", "prompt": prompt, "max_tokens": max_tokens, "temperature": 0.05, "system_prompt": "Geospatial analysis. Return only valid JSON." });
         let result: Result<serde_json::Value, String> = std::process::Command::new(&self.prompt_pipeline_path)
             .arg("--input").arg(input.to_string())
             .output()
