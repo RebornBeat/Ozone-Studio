@@ -374,3 +374,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 - **Agent requests served** (15:00 → 15:42 local): the jurisdiction review of the EEG download walk (Allow: public de-identified research files + BSD / ODC-BY test data); the firewall plan simulation (corrected: provider not started, now fixed → feasibility high); 2 AMT deepens; 1 voice + 1 vote (self-confirmation, L14); 2 methodology drafts skipped (keywords "capability, client, http" too vague); I-Loop reflection.
 - **L11 check (re-expansion placement):** in the I-Loop context at 19:33, no event carrying `call:trace` appeared (the same 1,021 older flat root children). Not yet shown either way; check on the next passes.
 - **EEG download walk** run-1796067352753784331 (trace 48379b68): stages 0–4 done; Stage 5 (Build AMT) started 20:09. Downloads not done yet.
+- **L15. The OpenRouter key is absent from the host environment.** In this host run alone, 3,847 pipeline-9 calls failed "API key not found in env var: OPENROUTER_API_KEY" (the vault holds it; unlocking needs the operator's passphrase).
+  - A walk submitted WITHOUT a model uses the user-facing chain, whose primary is openrouter/free, and stalls on those failures: the first EEG download walk (run-1796067352753784331) sat in Stage 5 for 35+ min.
+  - **Re-submitted** with the per-walk model `claude-code` (run-1796071470980160331).
+  - **Rule for my walks until the key is back:** always pass `model: claude-code`.
+  - **AMT scoping observation:** the download walk's AMT pulled in firewall-triage branches through the "security-mcp" keyword (the AMT flagged them `branch_unattributed` / merged them; caught, not adopted silently).
