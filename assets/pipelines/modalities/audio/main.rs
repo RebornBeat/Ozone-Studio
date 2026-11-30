@@ -602,6 +602,11 @@ pub struct ChordEvent {
     pub end_time: f32,
     /// Confidence
     pub template_r: f32,   // 2026-11-27: MEASURED Pearson r with the best triad template (was named confidence)
+    /// 2026-11-30 (M3; §A row 62): how the label was reached. Every label here is a RULE NOMINATION (best triad template with Pearson r > 0.6,
+    /// scale-free: a pitchless click train was labelled "B"), NOT a judged chord. A chord call site decides; until it exists, consumers must
+    /// treat `chord` as a nomination.
+    #[serde(default)]
+    pub basis: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -2115,7 +2120,10 @@ fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<Chord
         let t1 = t0 + seg_s as f32;
         match out.last_mut() {
             Some(last) if last.chord == lab => { last.end_time = t1; }
-            _ => out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 } }),
+            _ => {
+                let basis = if lab == "N" { "no triad template above Pearson r 0.6 (rule)".to_string() } else { "NOMINATION: best triad template, Pearson r > 0.6 (rule, not judged)".to_string() };
+                out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 }, basis })
+            }
         }
         i += per;
     }

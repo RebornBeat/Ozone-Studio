@@ -445,3 +445,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Still self-confirming (recorded follow-up):**
     - the text pipeline's validation votes (text_yes_no_vote). These need `exclude_models` (the extracting model's `model_used`) carried through /model/call.
     - other host strength-N votes whose model = the chooser's.
+- **N7 = M3 audio chords (EDITED, not compiled):** `ChordEvent.basis` states how each label was reached:
+  - "NOMINATION: best triad template, Pearson r > 0.6 (rule, not judged)";
+  - or "no triad template above Pearson r 0.6 (rule)".
+
+  The chord call site (§A 62) is still to be designed; the click-train test stays failing until then (it is the acceptance test).
