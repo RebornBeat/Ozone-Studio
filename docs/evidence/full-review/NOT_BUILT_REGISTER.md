@@ -455,3 +455,9 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - math: `math:resolve_implicit_step_references`.
   - code makes no model calls (its own comment, re-checked).
   - This closes the label part of L13 for nested calls once M2 is live.
+- **N9 = M4 for the TEXT pipeline's validation votes (EDITED, not compiled):**
+  - **Text side:** `TextModalityPipeline.last_answering_model` remembers the `model_used` of the last extraction; each `text_yes_no_vote` call carries `exclude_models: [that model]`.
+  - **Host side:** `/model/call` removes the excluded models from the chain and skips an excluded primary. An empty chain → not answered, said (never a self-vote).
+  - **VERIFY LIVE at the restart:** that `model_used` equals the chain identifier.
+    - Expected for `claude-code` (mcp model: config `api_model`).
+    - For OpenRouter pool models, `model_used` is the concrete model name, so the exclusion may not match until mapped. Recorded, not assumed.

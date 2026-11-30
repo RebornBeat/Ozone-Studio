@@ -2253,6 +2253,9 @@ pub struct TextModalityPipeline {
     llm_tokens_used: AtomicU64,
     /// Cumulative executor call count (observability).
     llm_calls: AtomicU64,
+    /// 2026-11-30 (M4): the model that answered the last EXTRACTION call (its `model_used`). The validation votes on that extraction exclude
+    /// it, so a proposal is never confirmed by the same model that made it (a self-vote is no check).
+    last_answering_model: std::sync::Mutex<Option<String>>,
 }
 
 /// Which LLM extraction to run (retry dispatcher input).
@@ -2362,6 +2365,7 @@ impl TextModalityPipeline {
             graph_cache: tokio::sync::RwLock::new(HashMap::new()),
             llm_tokens_used: AtomicU64::new(0),
             llm_calls: AtomicU64::new(0),
+            last_answering_model: std::sync::Mutex::new(None),
         }
     }
 
@@ -2707,8 +2711,15 @@ impl TextModalityPipeline {
     ) -> Result<serde_json::Value, String> {
         // 2026-11-30 (M2): the call-site label travels with the call, so the host's /model/call captures it under its real site
         let mut input = input;
+        let is_vote = site == "text_yes_no_vote";
         if let Some(o) = input.as_object_mut() {
             o.entry("call_site".to_string()).or_insert_with(|| serde_json::json!(site));
+            // M4: a vote excludes the model that answered the extraction it validates
+            if is_vote {
+                if let Some(m) = self.last_answering_model.lock().ok().and_then(|g| g.clone()) {
+                    o.insert("exclude_models".to_string(), serde_json::json!([m]));
+                }
+            }
         }
         self.llm_calls.fetch_add(1, Ordering::Relaxed);
         // C6-minimal capture: EVERY attempt (Ok, empty-Ok, and Err alike)
@@ -2760,6 +2771,14 @@ impl TextModalityPipeline {
         let result = result?;
         if let Some(tokens) = result.get("tokens_used").and_then(|t| t.as_u64()) {
             self.llm_tokens_used.fetch_add(tokens, Ordering::Relaxed);
+        }
+        // M4: remember who answered an extraction (its votes will exclude that model)
+        if !is_vote {
+            if let Some(m) = result.get("model_used").and_then(|m| m.as_str()).filter(|m| !m.is_empty()) {
+                if let Ok(mut g) = self.last_answering_model.lock() {
+                    *g = Some(m.to_string());
+                }
+            }
         }
         Ok(result)
     }

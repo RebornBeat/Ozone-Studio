@@ -7344,6 +7344,9 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
         return jx_err("input (the pipeline-9 input) is required");
     };
     let trace = body.get("trace_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // M4: models this call must NOT use (a validation vote excludes the model that made the proposal it validates)
+    let exclude: Vec<String> = input.get("exclude_models").and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let (executor, available, order, free_only, walk, api_model) = {
         let guard = state.runtime.read().await;
         let rt = &*guard;
@@ -7352,12 +7355,18 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
         let m = &rt.config.models;
         let walk = !trace.is_empty() && crate::trace::is_walk(&trace);
         let (order, free_only) = if walk { (m.fallback.order.clone(), m.fallback.free_only) } else { (m.meta_fallback.order.clone(), m.meta_fallback.free_only) };
+        let order: Vec<String> = order.into_iter().filter(|id| !exclude.contains(id)).collect();
         let api_model = if m.model_type == "api" { m.api_model.clone() } else { None };
         (executor, m.available_models.clone(), order, free_only, walk, api_model)
     }; // the runtime lock is released before the (possibly long, agent-awaiting) model call
+    if order.is_empty() {
+        return Json(serde_json::json!({"success": false, "error": format!("nested call site {site}: no model left in the chain after excluding {exclude:?} — not answered (no self-vote)")}));
+    }
     let result = if walk {
         let primary = crate::orchestrator::primary_model_identity(&input, api_model.as_deref());
-        let mut r = executor.execute(9, input.clone()).await;
+        // M4: an excluded primary is skipped (the chain below starts after it)
+        let primary_excluded = primary.as_ref().map(|p| exclude.contains(p)).unwrap_or(false);
+        let mut r = if primary_excluded { Err(format!("primary {primary:?} excluded for this call")) } else { executor.execute(9, input.clone()).await };
         if crate::orchestrator::PromptOrchestrator::is_unusable_pipeline9_result(9, &r) {
             r = crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
                 &executor, 9, input.clone(), format!("nested call site {site}: primary unusable"), &available, &order, free_only, true, primary,
