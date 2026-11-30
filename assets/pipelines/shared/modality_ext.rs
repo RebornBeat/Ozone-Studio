@@ -89,7 +89,8 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
 
         // ── parametric cad / kinematics / control / thermal / depth / geospatial / proteomics: self-describing sources only
         // 2026-11-26 (operator): proprietary kernels (f3d sat x_t x_b sldprt sldasm) are NOT host-routed — they link and wait for an extractor (rejection_reason)
-        "step" | "stp" | "iges" | "igs" | "brep" | "brp" | "occ" | "fcstd" => "parametric_cad",
+        // 2026-11-30: .kicad_pcb joins CAD (the host's one graph per file; it was a graph-tool route)
+        "step" | "stp" | "iges" | "igs" | "brep" | "brp" | "occ" | "fcstd" | "kicad_pcb" => "parametric_cad",
         "urdf" | "mjcf" | "bvh" | "c3d" | "osim" => "kinematics",
         "slx" | "mdl" | "simulink" => "control_systems",
         "rjpeg" | "fff" => "thermal",
@@ -115,7 +116,7 @@ pub fn is_metadata_only_bucket(_key: &str) -> bool {
 pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
     let lower = ext.to_lowercase();
     Some(match lower.trim_start_matches('.') {
-        "kicad_pcb" => "pcb",
+        // "kicad_pcb" → host CAD since 2026-11-30 (no longer a graph-tool route)
         "nwk" | "newick" | "tre" | "tree" => "phylogeny",
         "npz" => "signal",
         "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route

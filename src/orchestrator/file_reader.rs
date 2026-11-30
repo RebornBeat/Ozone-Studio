@@ -231,6 +231,7 @@ fn scene_3d(path: &str, ext: &str) -> Result<Prepared, String> {
 fn cad(path: &str, ext: &str) -> Result<Prepared, String> {
     let variant = match ext {
         "step" | "stp" => "STEP",
+        "kicad_pcb" => "KiCad",   // 2026-11-30: native KiCad reader in CAD (kicad.rs)
         "iges" | "igs" => "IGES",
         "brep" | "brp" => "BREP",   // 2026-11-26: .brp = OCC text BRep (native reader)
         "occ" => "OCC",
@@ -378,7 +379,8 @@ mod tests {
             assert!(modality_ext::modality_for_extension(no_host).is_none(), ".{no_host} has no host pipeline");
             assert!(modality_ext::rejection_reason(no_host).contains("no extractor yet"));
         }
-        assert!(matches!(modality_ext::route("/x/a.kicad_pcb"), modality_ext::Route::GraphTool("pcb")));
+        // 2026-11-30: .kicad_pcb is a HOST route now (CAD reads it natively; one graph per file) — no longer the graph tool
+        assert!(matches!(modality_ext::route("/x/a.kicad_pcb"), modality_ext::Route::Host("parametric_cad")));
         assert!(matches!(modality_ext::route("/x/a.iq"), modality_ext::Route::NoExtractorYet(_)));
     }
 

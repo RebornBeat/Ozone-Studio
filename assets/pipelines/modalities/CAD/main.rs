@@ -91,6 +91,8 @@ pub enum CADModalityAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CADDataSource {
+    /// 2026-11-30: KiCad board (.kicad_pcb), read natively (kicad.rs) — the host routes .kicad_pcb here (one graph per file, operator ruling)
+    KiCad   { file_path: String },
     STEP    { file_path: String },                          // ISO 10303 AP203/AP214/AP242
     IGES    { file_path: String },                          // Initial Graphics Exchange Specification
     BREP    { file_path: String },                          // OpenCASCADE native B-rep
@@ -168,6 +170,9 @@ pub enum SketchPlane {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CADAnalysisResult {
+    /// 2026-11-30: an electronics board's layout (KiCad: footprints, pads, nets, track / via groups, zones, nominated decoupling) as read natively
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electronics: Option<serde_json::Value>,
     pub analysis_id: u64,
     pub source_format: String,
     pub source_path: Option<String>,
@@ -770,6 +775,8 @@ pub struct TessellationResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum CADNodeType {
+    // ── ELECTRONICS BOARD (2026-11-30, KiCad) ──
+    BoardNode, ElectronicComponentNode, PadNode, NetNode, TrackGroupNode, ViaGroupNode, CopperZoneNode,
     #[default] CADDocument,             // root: the file / document
     PartNode,                           // a single part
     AssemblyNode,                       // an assembly
@@ -797,6 +804,9 @@ pub enum CADNodeType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CADGraphNode {
+    /// 2026-11-30: measured facts that have no dedicated field (board items: positions, nets, lengths …) — kept on the node, never dropped
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub properties: HashMap<String, serde_json::Value>,
     pub node_id: u64,
     pub node_type: CADNodeType,
     pub content: String,
@@ -839,6 +849,9 @@ pub struct CADGraphNode {
 pub enum CADEdgeType {
     // ── STRUCTURAL ──
     #[default] Contains, PartOf, References,
+    // ── ELECTRONICS (2026-11-30) ── a pad / track group / via group / zone on a net; a NOMINATED decoupling (the stated name / value rule —
+    // the semantic hook judges it; it is not asserted as fact)
+    ConnectedToNet, NominatedDecoupling,
 
     // ── FEATURE HIERARCHY ──
     ParentFeature,              // feature depends on parent feature
@@ -1847,6 +1860,45 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         } }
     }
 
+    // ── ELECTRONICS BOARD (2026-11-30) — every footprint, pad, net, track / via group and zone of a KiCad board as nodes; pads, groups and zones
+    // ConnectedToNet their net; the decoupling RULE's candidates as NominatedDecoupling edges (labelled: the rule nominates, HOOK 2 judges) ──
+    if let Some(el) = &analysis.electronics {
+        let mk = |nt: CADNodeType, content: String, props: serde_json::Value| CADGraphNode { node_id: 0, node_type: nt, content,
+            properties: props.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, hotness_score: 0.0, ..Default::default() };
+        let mut push = |nodes: &mut Vec<CADGraphNode>, mut n: CADGraphNode| -> u64 { n.node_id = node_id; node_id += 1; nodes.push(n); node_id - 1 };
+        let board = push(&mut nodes, mk(CADNodeType::BoardNode, format!("Board: {}", analysis.source_path.as_deref().unwrap_or("")), serde_json::json!({"layers": el["layers"], "unparsed_numbers": el["unparsed_numbers"], "rules": el["rules"]})));
+        let mut e = |edges: &mut Vec<CADGraphEdge>, a: u64, b: u64, t: CADEdgeType, props: HashMap<String, serde_json::Value>| { edges.push(CADGraphEdge { edge_id, from_node: a, to_node: b, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: props, ..Default::default() }); edge_id += 1; };
+        e(&mut edges, root_id, board, CADEdgeType::Contains, HashMap::new());
+        let mut net_nid: HashMap<String, u64> = HashMap::new();
+        for n in el["nets"].as_array().cloned().unwrap_or_default() {
+            let name = n["name"].as_str().unwrap_or("").to_string(); if name.is_empty() { continue; }
+            let id = push(&mut nodes, mk(CADNodeType::NetNode, format!("Net: {name}"), n.clone())); e(&mut edges, board, id, CADEdgeType::Contains, HashMap::new()); net_nid.insert(name, id);
+        }
+        let comps: Vec<u64> = el["footprints"].as_array().cloned().unwrap_or_default().iter().map(|f| {
+            let id = push(&mut nodes, mk(CADNodeType::ElectronicComponentNode, format!("Component: {} {}", f["reference"].as_str().unwrap_or("?"), f["value"].as_str().unwrap_or("")), f.clone()));
+            e(&mut edges, board, id, CADEdgeType::Contains, HashMap::new()); id }).collect();
+        for pd in el["pads"].as_array().cloned().unwrap_or_default() {
+            let id = push(&mut nodes, mk(CADNodeType::PadNode, format!("Pad {}.{}", pd["reference"].as_str().unwrap_or("?"), pd["number"].as_str().unwrap_or("?")), pd.clone()));
+            if let Some(&c) = pd["footprint"].as_u64().and_then(|i| comps.get(i as usize)) { e(&mut edges, c, id, CADEdgeType::Contains, HashMap::new()); }
+            if let Some(&nn) = pd["net"].as_str().and_then(|n| net_nid.get(n)) { e(&mut edges, id, nn, CADEdgeType::ConnectedToNet, HashMap::new()); }
+        }
+        for (key, nt, label) in [("track_groups", CADNodeType::TrackGroupNode, "Tracks"), ("via_groups", CADNodeType::ViaGroupNode, "Vias"), ("zones", CADNodeType::CopperZoneNode, "Zone")] {
+            for g in el[key].as_array().cloned().unwrap_or_default() {
+                let id = push(&mut nodes, mk(nt.clone(), format!("{label} net {}", g["net"].as_str().unwrap_or("(no net)")), g.clone()));
+                e(&mut edges, board, id, CADEdgeType::Contains, HashMap::new());
+                if let Some(&nn) = g["net"].as_str().and_then(|n| net_nid.get(n)) { e(&mut edges, id, nn, CADEdgeType::ConnectedToNet, HashMap::new()); }
+            }
+        }
+        for d in el["decoupling_candidates"].as_array().cloned().unwrap_or_default() {
+            if let (Some(&a), Some(&b)) = (d["capacitor"].as_u64().and_then(|i| comps.get(i as usize)), d["ic"].as_u64().and_then(|i| comps.get(i as usize))) {
+                let mut p = HashMap::new(); p.insert("distance_mm".into(), d["distance_mm"].clone()); p.insert("net".into(), d["net"].clone());
+                p.insert("nominated_by".into(), serde_json::json!("name / value rule (100 nF-class C* → nearest U* pad on the same non-ground net) — a nomination, judged by the semantic hook"));
+                e(&mut edges, a, b, CADEdgeType::NominatedDecoupling, p);
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.as_deref().unwrap_or("")), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -1908,6 +1960,14 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3/T3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success. An analysis that did not run FAILS.
             // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
+            if let CADDataSource::KiCad { file_path } = &data {
+                // 2026-11-30: KiCad read natively; the result is an ordinary CADAnalysisResult, so CreateGraph builds the ONE graph (hooks, call sites)
+                return Ok(match kicad::read_kicad_pcb(file_path) {
+                    Ok(v) => CADModalityOutput { success: true, analysis: Some(CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "KiCad".into(), source_path: Some(file_path.clone()),
+                        electronics: Some(v), ..Default::default() }), ..Default::default() },
+                    Err(e) => CADModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(&executor, file_path)); }
             if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(&executor, file_path)); }
             if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(&executor, file_path)); }
@@ -1916,6 +1976,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
             let (source_format, source_path, is_assembly) = match &data {
+                CADDataSource::KiCad { file_path } => ("KiCad".into(), Some(file_path.clone()), false),   // unreachable (returned above); listed for exhaustiveness
                 CADDataSource::STEP { file_path } => ("STEP".into(), Some(file_path.clone()), false),
                 CADDataSource::IGES { file_path } => ("IGES".into(), Some(file_path.clone()), false),
                 CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } => ("BRep".into(), Some(file_path.clone()), false),

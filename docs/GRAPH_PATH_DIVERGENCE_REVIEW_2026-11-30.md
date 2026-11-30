@@ -222,3 +222,16 @@ This is a review only. **No code was changed for it.** Every fact below was read
 3. The decision rules (decoupling, sign words, thresholds) are NOMINATIONS the hooks / call sites judge.
 4. The tool's graph-building `.py` becomes legacy.
 5. **"A stated modality":** a link with an explicit modality (FileLink / `ozone_link` already carry a `modality` hint field — to check) wins over the extension table. Without it, the extension table decides, as today.
+
+## 11. Stage 2a DONE: KiCad → host CAD (2026-11-30; built; run on real boards)
+- **Routing:** `.kicad_pcb` routes to CAD (`modality_ext`, `file_reader`; it is no longer a graph-tool route; the host test updated to the new route).
+- **CAD Analyze:** reads it with `kicad.rs` into `CADAnalysisResult.electronics`.
+- **CAD CreateGraph (hooks, call sites, single registered copy) builds the board:**
+  - nodes: BoardNode, ElectronicComponentNode, PadNode, NetNode, TrackGroupNode, ViaGroupNode, CopperZoneNode (measured facts in the new node `properties`);
+  - edges: Contains, ConnectedToNet;
+  - decoupling candidates become `NominatedDecoupling` edges labelled `nominated_by` (the rule nominates; HOOK 2 judges).
+- **graph-mcp `pcb`** is now host-owned (`legacy: true` → `pcb_legacy`).
+- **Run on real files:**
+  - Analyze counts on interf_u / LoRa_Node_Pro / ecc83-pp EQUAL the legacy reader's (25 / 379 / 173 nets, 110 track groups, 47 via groups, 1 zone; 3 / 80; 15 / 33 / 13 / 8 / 1).
+  - CreateGraph on interf_u gives 1 board, 25 components, 379 pads, 173 nets, 110 + 47 groups, 1 zone; Contains 736, ConnectedToNet 531.
+  - Persist needs the running host (expected; it reported, it did not hide).
