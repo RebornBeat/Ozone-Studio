@@ -2640,6 +2640,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                         graph.version_notes.push(VersionNote { version: graph.version, note: "Resilience metrics computed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::EnrichedBySemantic });
                     }
                     NetworkOperation::ExportTopologyFile => { not_done.push("ExportTopologyFile: not done — the stored graph holds RESULTS, not the source data / model this needs; run the network export action (real writers) (the previous body only wrote a version note claiming the work)".to_string()); }
+                }   // 2026-11-27 (build pass): the closing brace of `match op` was lost in the 2026-11-26 not_done edit
             }
 
             graph.updated_at = now;

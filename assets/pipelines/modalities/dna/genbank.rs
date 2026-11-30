@@ -71,4 +71,11 @@ pub fn translate(seq: &str, code: u32) -> Result<(String, usize), String> {
     for c in s.chunks_exact(3) { out.push(match (idx(c[0]), idx(c[1]), idx(c[2])) { (Some(a), Some(b), Some(d)) => t[a * 16 + b * 4 + d] as char, _ => 'X' }); }
     Ok((out, s.len() % 3))
 }
-pub fn gc_percent(seq: &str) -> Option<f64> { let n = seq.chars().filter(|c| "ACGTUSW".contains(*c)).count();   // Biopython gc_fraction default (ambiguous="remove"): G+C+S over A+C+G+T(U)+S+W if n == 0 { return None; } let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C' | 'S')).count(); Some(100.0 * gc as f64 / n as f64) }
+// Biopython gc_fraction default (ambiguous="remove"): G+C+S over A+C+G+T(U)+S+W.
+// 2026-11-27 (build pass): this comment used to sit MID-LINE and swallowed the rest of the function (the same comment-swallow class as prot_nodes).
+pub fn gc_percent(seq: &str) -> Option<f64> {
+    let n = seq.chars().filter(|c| "ACGTUSW".contains(*c)).count();
+    if n == 0 { return None; }
+    let gc = seq.chars().filter(|c| matches!(c, 'G' | 'C' | 'S')).count();
+    Some(100.0 * gc as f64 / n as f64)
+}

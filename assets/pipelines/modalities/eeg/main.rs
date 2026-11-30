@@ -20,11 +20,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[path = "../../shared/matfile.rs"]
 mod gdf;   // 2026-11-27: native GDF 2.x reader
 mod brainvision;   // 2026-11-27: native BrainVision (.vhdr / .vmrk / .eeg) reader
 mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
 mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
+// 2026-11-27 (build pass): the #[path] attribute belongs to matfile — today's module inserts had separated it (it attached to gdf)
+#[path = "../../shared/matfile.rs"]
 mod matfile;   // 2026-11-25: native MATLAB Level-5 reader (replaces scipy.io.loadmat for EEGLAB .set)
 use std::collections::HashMap;
 use std::env;
@@ -1126,7 +1127,7 @@ async fn analyze_eeg(
         if p.to_lowercase().ends_with(".gdf") {
             let _ = (depth, detect_events_flag, extract_bands_flag, detect_artifacts_flag);
             let g = gdf::open(p)?; let dur = g.duration_s();
-            let mut spans = Vec::new(); let mut t = 0.0;
+            let mut spans = Vec::new(); let mut t = 0.0f64;
             while t < dur { let t1 = (t + 60.0).min(dur); spans.extend(gdf_span_measures(&g, "chunk", t, t1, &FrequencyBand::standard_bands(), None)?); t = t1; }
             let band_powers = aggregate_chunks(spans, dur);
             let channels: Vec<ChannelInfo> = g.signals.iter().map(|s| ChannelInfo { name: s.label.clone(), channel_type: ChannelType::EEG, location: None, reference: None, sample_rate: Some(s.fs as f32), unit: s.unit.clone(), quality_score: f32::NAN }).collect();

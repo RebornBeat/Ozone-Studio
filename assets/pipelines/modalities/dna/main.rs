@@ -339,7 +339,7 @@ pub struct Gene {
     pub biotype: GeneType,
     /// Cross-references
     pub xrefs: Vec<CrossReference>,
-    /// Confidence score
+    // Confidence score
     // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
 }
 
@@ -432,7 +432,7 @@ pub struct SequenceFeature {
     pub score: Option<f64>,
     /// Feature qualifiers
     pub qualifiers: HashMap<String, String>,
-    /// Confidence
+    // Confidence
     // H-conf2 (EDITED 2026-11-26, uncompiled): legacy confidence removed (no self-reported scores)
 }
 

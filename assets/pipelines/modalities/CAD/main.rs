@@ -1908,10 +1908,10 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3/T3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success. An analysis that did not run FAILS.
             // C1 (EDITED 2026-11-25, uncompiled/untested): STEP files are now READ NATIVELY (topology + exact types/normals/line lengths); other formats keep the honest refusal below.
-            if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(executor, file_path)); }
-            if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(executor, file_path)); }
-            if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(executor, file_path)); }
-            if let CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } = &data { return Ok(native_brep_analysis(executor, file_path)); }   // 2026-11-26
+            if let CADDataSource::STEP { file_path } = &data { return Ok(native_step_analysis(&executor, file_path)); }
+            if let CADDataSource::FCStd { file_path } = &data { return Ok(native_fcstd_analysis(&executor, file_path)); }
+            if let CADDataSource::IGES { file_path } = &data { return Ok(native_iges_analysis(&executor, file_path)); }
+            if let CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } = &data { return Ok(native_brep_analysis(&executor, file_path)); }   // 2026-11-26
             #[allow(unreachable_code, unused_variables)]
             { return Ok(CADModalityOutput { success: false, error: Some("CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP files".to_string()), ..Default::default() }); }
             let analysis_id = executor.generate_id();
