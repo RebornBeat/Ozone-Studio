@@ -470,3 +470,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Still legacy-read (recorded):** `.npy` / `.csv` and the 3-D "spectral-frames" layout (legacy default fps 25 = an invented value, to review).
   - **Test at the restart:** KaraOne npz → the same 62 channels / 120 windows / 1433 correlations as today's run.
 - **L7 (graph-mcp tests for the host-owned extractors text / dna / geo / code):** NOT edited. They run in the restart build window first, to see which fail before converting them to legacy comparisons; no test is deleted.
+- **O1 MEASURED — HOST MEMORY GROWTH (2026-11-30):**
+  - Resident size: 4.6 GB at 3 h 10 min up → 5.7 GB at 3 h 26 min (≈ +1.1 GB in 16 min); 474 MB free.
+  - **Host STOPPED gracefully** (SIGTERM, clean exit) at about 23:03 UTC to prevent an out-of-memory kill (the 2026-11-25 OOM killed the session). The operator had said to leave it running; the stop was forced by the imminent OOM and is reported.
+  - **Cause NOT yet known.** To investigate before / while the next run is watched: per-subsystem memory (graph cache, keyword rollups, agent request store (5.8 MB JSON served whole on every poll), loops).
+- **Walk run-1796071470980160331 (EEG download, batch 1): PAUSED** by the system at 22:24 UTC: "task 899 paused at step 0: watchdog timeout after 5967 s — pipeline 100 invocation made no progress".
+  - The text step's call sites each waited on the single agent; the 99-minute watchdog fired. Nothing was downloaded.
+  - Resume after the restart (POST /task/resume_run), and at that point M2 / M4 change how its call sites are served.
