@@ -257,3 +257,37 @@ This is a review only. **No code was changed for it.** Every fact below was read
 - **EEG** (`c1ffb93`): the planned confidence / quality cleanup (doctrine) replaced my NaN-deserializer workaround. The measured band powers are now ON the channel nodes.
 - **The claims I wrote in reverted code** ("nominated_by … judged by the semantic hook") are gone with it. **OPEN check:** no other code says a hook judges something that no hook judges.
 - **Prevention** (recorded as feedback memory): before adding any route, node type or pipeline path, read the route table, the affinity table, MODALITY_ENGINES_STACKING, CALL_SITE_EXPANSION_REVIEW and the ledgers, and check new edge types against `graph_fanout::classify`.
+
+## 14. FULL REVIEW of every commit since 2026-11-27 (operator 2026-11-30: "confirm if any work was missed, dropped, omitted or diverged")
+
+| commit(s) | what | verdict |
+|---|---|---|
+| `5c8da04` `276b15a` `40b4d02` | FULL_STATE capture; G-EDIT (one registered graph copy, 17 crates) | ALIGNED (graph-native: edits reach the one graph) |
+| `c801f95` `c98b20a` `39adb8d` | build pass: compile fixes; host tests 392 / 392; the Overlaps classifier bug | ALIGNED (minor compile fixes, approved). Every fix kept the existing behaviour (TranslateFrame keeps both translators) |
+| `3a7cc51` | FULL_STATE §12 | ALIGNED |
+| `becc393` `bf8bc6a` | divergence review + operator ruling | ALIGNED |
+| `d241413` | reverted the test-pass edits | **PARTLY WRONG.** Reverting the four HOST-OWNED extractor fixes (text / dna / geo / codegraph `.py`) is right: the tool returns the host graph for those. The **BiologyGraphs test updates** were ALIGNED and were reverted by mistake: phylogeny and GRN are graph-tool routes on native readers (the design); the `hub` top-5 label was removed by doctrine on 2026-11-26 (§A row 53); single-tip genera are kept (never drop). **FIX:** restore those test hunks; verify by running them. |
+| `a27ec04` `5ed41a8` `7831064` | stage 1: `/graph/file`; the tool returns the host graph; `structural_only` removed; readability over the call-site sentences; a failed text analysis fails | ALIGNED. Stale comment in graph-mcp `HOST_OWNED` (pointed at the reverted step 2): FIXED |
+| `e5c65b9` `b259c5e` | stage 2a / 2b (KiCad → CAD, Newick → dna) | DIVERGED, reverted (`75a2f5a`). Nothing aligned was lost: CAD still has `ReadKicadPcb` (count as before 2a); dna keeps `ReadNewick` and the id fix |
+| `508685e` `b840729` | dna / math id collisions | ALIGNED (bug fixes) |
+| uncommitted npz → eeg | host eeg reader for .npz | DIVERGED, dropped. **SALVAGE:** its native `.npz` / `.npy` reader (`docs/evidence/dropped_eeg_arrays_rs_2026-11-30.rs.txt`) is exactly the OPEN item in `sigseries.py` ("native readers for these are a recorded OPEN item"). It belongs to the SignalWindows path (graph tool), not a host route |
+| `2094288` | .npz routed by its members | ALIGNED with the route table (awaiting_extractor gap, not a failing extractor). Decided (§A row 61) |
+| `c1ffb93` | EEG confidence / quality removed; band powers on the channel nodes | ALIGNED (doctrine). Reviewed every removed line: all NaN, constants (0.95 / 0.92 / 0.98, 95 % / 5 %) or the invented depth table. Artifact `severity` exists only in the unreachable synthetic path (constant 0.8). **NOT VERIFIED:** band powers on a real native-reader file (no EDF / BDF / GDF / BrainVision / EEGLAB recording on this machine); my check used an analysis from the dropped npz code |
+| `ce5ba15` `a7cbd27` | ledgers | ALIGNED |
+
+**Missed / omitted (now recorded or fixed):**
+1. CALL_SITE_EXPANSION_REVIEW §A rows for the native-reader graph-tool rules: ADDED rows 57–61 (decoupling, genus convention, GRN sign words, |r| ≥ 0.5, the npz member route).
+2. The three graph-tool extractors on native readers (`pcb.py`, `phylo_graph.py`, `sigseries.py`) still say "EDITED, not run". **To run on the real files** (3 KiCad boards, otl_primates, KaraOne).
+3. ALL_REMAINING_WORK not updated since 2026-11-26.
+4. The shared-context file claims were skipped for edits 2026-11-27 → 30 (protocol: claim before editing). Resumed now.
+5. Pipeline per-crate `cargo test` never completed (the guard refused it); the voice race fix is not re-run.
+
+**§14 results (run 2026-11-30 after the host release rebuild, 08:28):**
+- **BiologyGraphs test hunks RESTORED.** With the `d241413` revert in place: 2 failures + 1 error out of 4 on the designed path. Restored: 4 / 4 OK. The revert of those hunks was my error; the four host-owned extractor fixes stay reverted.
+- **Graph-tool extractors on native readers, real files** (`graph_extract.py <route> <file>`, the way the server runs them):
+  - **pcb interf_u:** Board 1, Component 25, Pad 379, Net 173, TrackGroup 110, ViaGroup 47, Zone 1; Contains 562, ConnectedTo 531. Equals the earlier legacy-reader counts.
+  - **pcb ecc83-pp:** 15 components, 33 pads, 13 nets, 8 track groups, 1 zone.
+  - **pcb LoRa_Node_Pro:** 3 components, 80 pads, no nets / tracks. **OPEN:** check against the board (a footprint-only board, or a reader gap?).
+  - **phylogeny otl_primates:** Tree 1, Clade 584, Tip 748, Genus 120 (47 single-tip kept); 63 / 73 multi-tip genera monophyletic. Equals the study.
+  - **signal KaraOne start:** Recording 1, Channel 62, Band 5, Window 120; DetectedAt 600, Precedes 119, CorrelatesWith 1433. Equals the dropped host path's numbers (same SignalWindows measure). Array reading is still Python (`sigseries_legacy.load`): the native reader is the OPEN item, with the dropped `arrays.rs` as its salvage.
+- **Host release binary rebuilt** with stage 1 (`/graph/file`) and the route revert. Not yet restarted / exercised live.

@@ -381,10 +381,12 @@ class BiologyGraphs(unittest.TestCase):
         p = tempfile.mktemp(suffix=".nwk"); open(p, "w").write("((Homo_a,Homo_b)H,(Pan_a,(Pan_b,Gorilla_c)X)Y)R;")
         r = phylo_graph.extract(p); os.unlink(p); valid(r)
         types = Counter(n["node_type"] for n in r["nodes"])
-        self.assertEqual((types["Tip"], types["Genus"], types["Tree"]), (5, 2, 1))
-        gen = {n["name"]: n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"}
+        # 2026-11-30: single-tip genera are KEPT as Genus nodes (flagged singleton) since the native ReadNewick — the legacy dropped them
+        self.assertEqual((types["Tip"], types["Genus"], types["Tree"]), (5, 3, 1))
+        gen = {n["name"]: n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus" and not n["properties"]["singleton"]}
         self.assertEqual(gen, {"Homo": True, "Pan": False})          # Pan_a and Pan_b are separated by Gorilla_c under their MRCA
-        self.assertEqual(etypes(r)["RelatesTo"], 2)
+        self.assertEqual([n["name"] for n in r["nodes"] if n["node_type"] == "Genus" and n["properties"]["singleton"]], ["Gorilla"])
+        self.assertEqual(etypes(r)["RelatesTo"], 3)
 
     @unittest.skipUnless(os.path.exists(f"{BIO}/otl_primates.nwk"), "real OTL Primates tree not downloaded")
     def test_phylogeny_graph_real_tree_equals_the_study(self):
@@ -392,7 +394,7 @@ class BiologyGraphs(unittest.TestCase):
         r = phylo_graph.extract(f"{BIO}/otl_primates.nwk"); valid(r); st = phylo.study(f"{BIO}/otl_primates.nwk")
         types = Counter(n["node_type"] for n in r["nodes"])
         self.assertEqual(types["Tip"], st["tips"]); self.assertEqual(types["Clade"] + types["Tree"], st["internal_nodes"])
-        gm = [n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus"]
+        gm = [n["properties"]["monophyletic"] for n in r["nodes"] if n["node_type"] == "Genus" and not n["properties"]["singleton"]]   # the study counts multi-tip genera
         self.assertEqual((sum(gm), len(gm) - sum(gm)), (st["genus_monophyly"]["monophyletic"], st["genus_monophyly"]["not_monophyletic"]))
 
     @unittest.skipUnless(os.path.exists(f"{BIO}/geo_GSE1297_series_matrix.txt"), "real GEO series not downloaded")
@@ -412,7 +414,9 @@ class BiologyGraphs(unittest.TestCase):
         motifs = [n for n in r["nodes"] if n["node_type"] == "Motif"]
         self.assertEqual(len(motifs), 70)                                                # Milo et al. 2002 Table 1: FFL N_real = 70
         self.assertEqual(etypes(r)["Regulates"], 1079); self.assertEqual(etypes(r)["PartOf"], 70 * 3)
-        self.assertEqual(sum(1 for n in r["nodes"] if n["node_type"] == "Gene" and n["properties"]["hub"]), 5)
+        # 2026-11-30: the fixed top-5 `hub` LABEL was removed 2026-11-26 (a fixed count standing in for a judgement); the MEASURED out-degree is the fact
+        genes = [n for n in r["nodes"] if n["node_type"] == "Gene"]
+        self.assertTrue(all("hub" not in n["properties"] for n in genes) and all(isinstance(n["properties"]["out_degree"], int) for n in genes))
 
 if __name__ == "__main__":
     unittest.main()

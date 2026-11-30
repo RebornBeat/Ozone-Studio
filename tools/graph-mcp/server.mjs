@@ -207,9 +207,10 @@ function memGuard(abs) {
   let avail = null; try { const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/); if (m) avail = Number(m[1]) * 1024; } catch {}
   if (avail !== null && size > avail) throw new Error(`file is ${size} bytes and only ${avail} bytes of memory are available: this extractor still loads files whole — it needs STREAMING (CAPLESS_HANDLING_REVIEW), not a smaller file`);
 }
-// Formats whose files the HOST analyses (modality_ext routes them to a modality pipeline). The four graph-tool routes (.kicad_pcb, Newick, .npz,
-// .cif) and the tool's own data products (speech_corpus, eeg_trials, corpus_index, identity_hub, profile, run_record, radar study JSON, …) are not
-// here: the host has no analysis of them yet (§8.2 step 2 moves the formats into their pipelines).
+// Formats whose files the HOST analyses (modality_ext routes them to a modality pipeline). The graph-tool routes of the route table (.kicad_pcb,
+// Newick, signal-layout .npz, .cif) and the tool's own data products (speech_corpus, eeg_trials, corpus_index, identity_hub, profile, run_record,
+// radar study JSON, …) are not here: for them THIS tool's extractor is the one graph (on the native readers). 2026-11-30: moving them into host
+// pipelines was NOT the design and was reverted (docs/GRAPH_PATH_DIVERGENCE_REVIEW_2026-11-30.md §13).
 const HOST_OWNED = new Set(["text", "code", "lines", "hue", "audio", "video", "mesh", "dna", "protein", "chemistry", "kinematics", "geospatial", "math"]);
 function hostOwned(mod, ext) {
   if (HOST_OWNED.has(mod)) return true;
