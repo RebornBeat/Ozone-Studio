@@ -614,3 +614,25 @@ All nine are open for: G-EDIT check (do mutations write back?).
 2. Commit; update this capture, CHECKLIST, ALL_REMAINING.
 3. The audits (1)–(3) above.
 4. Then §5 of this capture (A–L) in its order. The convergence items for host-owned formats are DONE by stage 1. The graph-tool-route formats keep the graph tool on native readers.
+
+## 14. PIPELINE TEST PASS (2026-11-30, run alone under the guard; host release rebuilt 08:28)
+**Result:** 53 / 60 crates passed first time. The 7 failures and their outcomes:
+
+| crate | failure | cause | outcome |
+|---|---|---|---|
+| chemistry | `CompareMolecules` must error | similarity is MEASURED natively since 83335c4 (11-26, §A row 35); the test predates it | test now checks the real value (same molecule 1, CCO vs CCN strictly between 0 and 1). OK |
+| control | (s+1)³ "roots did not converge"; then k = 0.9972 | Durand–Kerner step test cannot pass for repeated roots (attainable ~ε^(1/3)); DC gain read from an unsettled simulation | backward-error stop (\|p(z)\| ≤ 8ε·Σ\|a_k\|\|z\|^k); exact DC gain num(0)/den(0). The test never passed before. OK |
+| geospatial | a line entering a polygon THROUGH its vertices was not "passing through" | only proper crossings / line vertices were checked (code from 10-31) | split each segment at every boundary meeting; locate the midpoint of each piece. OK |
+| radar | range 1498.96 m expected | the TEST input slope was 1e6 Hz/s (gives ≈1.5e6 m); the code R = c·f_b/2S is right | test slope 1e9 Hz/s (what its stated answer assumes). OK |
+| video | test target did not compile (`LocalVideo` lacks Debug) | — | `#[derive(Debug)]`. OK |
+| text | `test_analyze_text`; `test_create_and_query_graph` | (1) MockExecutor canned replies → the call site gives no sentences → the designed FAILED analysis (7831064); (2) CreateGraph needs the live ZSEI host | (1) asserts the designed failure + its message; (2) `#[ignore]` with the reason: run against the live host (no mocks). OK, 1 ignored |
+| audio | `tempo_from_a_click_train`: chords on a click train = ["N", "B", "N"] | the 11-27 chord PORT is faithful to music_study.py (Pearson r > 0.6). Pearson is scale-free, so a pitchless broadband chroma can match a triad | **OPEN DEFECT, test left failing on purpose** (it tells the truth). Fixing it needs a decision: a chroma measurement fix (bin-density bias) and / or a call site "is this a chord?" (§A row 62). Not invented here |
+
+**Also verified today:**
+- **KiCad 10 boards** (`version 2026xxxx`) have no net table: the reader now lists the nets the items reference (code absent). LoRa_Node_Pro: 0 → 43 nets (= the 43 distinct names in the file), ConnectedTo 0 → 80; interf_u and ecc83-pp unchanged.
+- **The graph-tool extractors on native readers** (pcb ×3, phylogeny, signal) run on real files; see the divergence review §14.
+
+**Still open from this pass:**
+- the audio chord defect;
+- the text live-host test (`cargo test -- --ignored` with the host up);
+- restarting the host on the new release binary (`/graph/file` live).

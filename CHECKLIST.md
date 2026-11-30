@@ -7962,3 +7962,15 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - pipeline tests run alone;
   - the audits: measured data left off graphs; unverified "hook judges" claims; new edge types vs graph_fanout;
   - the `.npz` member route awaits operator confirmation.
+- [x] 2026-11-30 — CC: pipeline test pass, run alone.
+  - **53 / 60 passed first time; 6 fixed after:**
+    - chemistry: test checks the real Tanimoto;
+    - control: repeated-root convergence + exact DC gain;
+    - geospatial: lines through polygon vertices;
+    - radar: the test's slope;
+    - video: Debug;
+    - text: asserts the designed failure; the live-host test ignored with its reason.
+  - **Audio chord defect is OPEN** (a click train labelled "B"; §A row 62). The test is left failing deliberately.
+  - **KiCad 10 net list fixed** (LoRa 0 → 43 nets).
+  - **BiologyGraphs tests restored** (4 / 4).
+  - **Host release rebuilt.**
