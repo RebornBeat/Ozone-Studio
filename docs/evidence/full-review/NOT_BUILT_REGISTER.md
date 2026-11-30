@@ -333,3 +333,13 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **OPEN:** the semantic call-site label (e.g. amt_detail_extraction) still does not reach pipeline 9; the host writes it only into its own capture rows. A wider change across the host's pipeline-9 spawn paths.
   - **To verify live:** after the restart, new tool-call events show `call:trace:` / `call:task:`, and re-expansion reaches them from their task / walk.
 - **L8 update:** the fallback removals were re-tested: control 25 / 25, chemistry 19 / 19, text 44 + 1 ignored. The host unit tests (with the analysis_failure assertions) are 392 / 392.
+- **L12 CORRECTED (2026-11-30, from the stored data): the "root-permission" cause I gave was WRONG.** I inferred it from a code comment instead of reading the data.
+  - **The stored sensor-tick errors** (zsei_data/shared_context) show availability failures:
+    - firewall_status: 56 "not registered", 35 "Connection refused" (127.0.0.1:3240), 42 ok;
+    - listening_ports: 43 / 32 / 39;
+    - process_top: 34 / 27 / 35.
+  - **Root cause:** all 15 security-mcp tools are registered `auto_start: false` (ears-mcp and graph-mcp tools are `true`), so the supervisor never starts it at boot or on demand (grpc/mod.rs on-demand start needs auto_start). Today's host run started graph-mcp and ears-mcp; nothing listens on 3240.
+  - **Consequence:** findings 40123 / 40186 / 40196, and every re-expansion and paused tool-draft run since 11-23, worked on a provider that was down.
+  - **Answers that carried the wrong cause** (final, cannot be re-reported): ar-54a6484f, ar-cfe84e01, ar-06456244; ar-77becc46 in part. They were corrected in ar-2095e1fa, ar-2dea01a7 and ar-4d66b67a.
+  - **OPERATOR ACTION:** opt the security-mcp tools into autostart (`POST /mcp/tools/<tool>/autostart`, internal token, which I do not script) or start security-mcp. Then the sensor ticks should succeed and the findings can be closed with evidence.
+- **L14. Self-confirmation:** `ar-18ea06dd` (a strength-N YES/NO vote: "is this voice fitting?") judged a voice choice that I (claude-code) made in `ar-e1e6200c`. The chooser and the validator were the same agent. Under the feedback-loop rule against self-confirmation, the voice validation vote should route to a different model than the chooser. **OPEN design item.**
