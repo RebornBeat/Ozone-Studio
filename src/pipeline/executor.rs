@@ -1084,6 +1084,12 @@ impl PipelineExecutor {
             });
             cmd.env("OZONE_ORIGIN", origin.to_string());
         }
+        // 2026-11-30 (M2): pipeline 9 spawned BY THE HOST runs its model call directly (the host already chose the model / walks the chain).
+        // A nested spawn (modality pipeline → pipeline 9) inherits the modality process env, which never carries this marker, so it routes
+        // through the host chain (`/model/call`) instead of the bare base config. No-recursion rule.
+        if pipeline_path.file_stem().and_then(|s| s.to_str()) == Some("prompt") {
+            cmd.env("OZONE_PROMPT_DIRECT", "1");
+        }
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let _cancel_on_drop = CancelOnDrop(cancel.clone());
         let output = tokio::task::spawn_blocking(move || {

@@ -420,3 +420,21 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - New assertion: an updated old event is not of interest.
   - Task and FileReference actors are unchanged (their updates are real changes).
 - **Observation O1:** host RSS ≈ 4.6 GB after 3 h 10 min. Measure the working set vs growth across the next run.
+- **N5 = M2 BUILT IN CODE (EDITED, not compiled): pipeline call sites go through the user-defined chain.**
+  - **Host:**
+    - `trace::mark_walk` / `is_walk` (walk traces registered in `init_state`);
+    - `POST /model/call` (internal token; in PROTECTED): a walk trace runs the walk chain (primary = base config, then `[models.fallback]`); any other trace runs `[models.meta_fallback]`. Captured under the real call site; failures returned as failures;
+    - the executor sets `OZONE_PROMPT_DIRECT=1` on pipeline-9 spawns.
+  - **Prompt binary:**
+    - routes to `/model/call` when there is no per-call override, no walk override and no DIRECT marker;
+    - serve mode sets DIRECT (host-facing, so no host → serve → host loop);
+    - new optional `PromptInput.call_site`;
+    - old silent fallback fixed: an unreadable serve payload ran an EMPTY prompt; it is now a failed call.
+  - **Text pipeline:** `llm_execute_at` adds `call_site` to every nested call.
+  - **Follow-up (recorded):** the other crates that call pipeline 9 are captured as "unlabelled-nested-call" until their helpers pass `call_site` (list in N5-crates).
+  - **Tests at the restart:**
+    - (a) a nested text call site with no walk model reaches claude-code via meta_fallback;
+    - (b) a walk with model claude-code still runs directly;
+    - (c) host loops unchanged (DIRECT);
+    - (d) no recursion.
+  - N5-crates (call pipeline 9 without call_site yet): depth geospatial kinematics CAD haptic radar network thermal electromagnetic math biology sonar IMU 3D BCI control hyperspectral proteomics sound.

@@ -196,6 +196,19 @@ pub fn set_trace_model_override(trace_id: &str, override_json: String) {
         m.insert(trace_id.to_string(), override_json);
     }
 }
+/// 2026-11-30 (M2): trace ids of WALKS (orchestrate / resume). A nested pipeline call site routed through the host (`/model/call`) uses the
+/// walk's user-facing chain when its trace is a walk, else the background `[models.meta_fallback]` chain (lib.rs: detached meta work).
+static WALK_TRACES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+pub fn mark_walk(trace_id: &str) {
+    if let Ok(mut s) = WALK_TRACES.lock() {
+        s.insert(trace_id.to_string());
+    }
+}
+pub fn is_walk(trace_id: &str) -> bool {
+    WALK_TRACES.lock().map(|s| s.contains(trace_id)).unwrap_or(false)
+}
+
 pub fn trace_model_override(trace_id: &str) -> Option<String> {
     TRACE_MODEL_OVERRIDES.lock().ok().and_then(|m| m.get(trace_id).cloned())
 }

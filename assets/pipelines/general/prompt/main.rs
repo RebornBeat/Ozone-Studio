@@ -165,6 +165,10 @@ pub struct PromptInput {
     /// ~1,000 tokens of hidden reasoning. `None` = provider default (unchanged behaviour).
     #[serde(default)]
     pub reasoning: Option<serde_json::Value>,
+    /// 2026-11-30 (M2): the calling pipeline's call-site label (e.g. text_sentence_list), carried to the host's `/model/call` so the call is
+    /// captured under its real site. Absent = the caller did not say.
+    #[serde(default)]
+    pub call_site: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -356,7 +360,43 @@ async fn jurisdiction_clearance(input: &PromptInput, effective: &ModelConfig) ->
     }
 }
 
+/// M2: send a nested call to the host's chain. No client timeout: an agent-backed model in the chain awaits its report by design.
+async fn route_via_host_chain(input: &PromptInput) -> Result<PromptOutput, String> {
+    let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let token = env::var("OZONE_INTERNAL_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err("nested model call: no OZONE_INTERNAL_TOKEN in this process, so it cannot be routed through the host's model chain — FAILED (paused, retried), never sent to an unchosen model".to_string());
+    }
+    let body = serde_json::json!({
+        "call_site": input.call_site.clone(),
+        "input": serde_json::to_value(input).map_err(|e| format!("nested model call: input not serialisable ({e})"))?,
+        "trace_id": env::var("OZONE_TRACE_ID").ok().filter(|v| !v.is_empty()),
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{host}/model/call"))
+        .header("x-oz-internal", token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("nested model call: the host's /model/call is unreachable ({e})"))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("nested model call: unreadable /model/call reply (HTTP {status}): {e}"))?;
+    if v.get("success").and_then(|b| b.as_bool()) != Some(true) {
+        return Err(v.get("error").and_then(|e| e.as_str()).map(str::to_string).unwrap_or_else(|| format!("nested model call failed (HTTP {status})")));
+    }
+    let out = v.get("output").cloned().ok_or_else(|| "nested model call: /model/call returned no output".to_string())?;
+    serde_json::from_value::<PromptOutput>(out).map_err(|e| format!("nested model call: output is not a pipeline-9 PromptOutput ({e})"))
+}
+
 pub async fn execute(input: PromptInput, config: &ModelConfig) -> Result<PromptOutput, String> {
+    // 2026-11-30 (M2; §A row 69-D): a NESTED call (a modality pipeline's call site → this binary) with no per-call and no per-walk model goes
+    // through the host's user-defined chain (`/model/call`) instead of the bare base config. Pipeline 9 spawned by the host itself carries
+    // OZONE_PROMPT_DIRECT=1 and runs directly (no recursion). A failure is returned as a failure (the caller pauses and retries).
+    let walk_override_set = std::env::var("OZONE_MODEL_OVERRIDE_JSON").map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let direct = std::env::var("OZONE_PROMPT_DIRECT").map(|v| v.trim() == "1").unwrap_or(false);
+    if input.model_override_config.is_none() && !walk_override_set && !direct {
+        return route_via_host_chain(&input).await;
+    }
     // A per-call override (real multi-model routing) takes precedence over
     // the process's env-derived base config for this call only — nothing
     // process-wide is mutated, so concurrent serve-mode requests each get
@@ -2132,21 +2172,15 @@ fn main() {
     // with the host. Model config comes from OZONE_MODEL_* env (same as
     // one-shot path; set at bootstrap from config::ModelConfig).
     if let Some(opts) = ozone_serve::serve_mode() {
+        // 2026-11-30 (M2): serve mode is the HOST's model-call service — its calls are host calls and run directly (never re-routed to
+        // /model/call, which would loop host → serve → host).
+        std::env::set_var("OZONE_PROMPT_DIRECT", "1");
         let handler = std::sync::Arc::new(move |action_payload: serde_json::Value| {
-            let input: PromptInput = serde_json::from_value(action_payload)
-                .unwrap_or(PromptInput {
-                    prompt: String::new(),
-                    system_prompt: None,
-                    context: None,
-                    model_override: None,
-                    temperature: None,
-                    max_tokens: None,
-                    stream: None,
-                    token_budget: None,
-                    aggregated_context: None,
-                    model_override_config: None,
-                    reasoning: None,
-                });
+            // 2026-11-30: an unreadable payload ran an EMPTY prompt (a silent default); now it is a failed call, said
+            let input: PromptInput = match serde_json::from_value(action_payload) {
+                Ok(i) => i,
+                Err(e) => return serde_json::json!({"success": false, "error": format!("prompt serve: unreadable input ({e}) — nothing was sent to a model")}),
+            };
             let config = load_model_config_from_env();
             let rt = tokio::runtime::Runtime::new().expect("serve runtime");
             match rt.block_on(execute(input, &config)) {

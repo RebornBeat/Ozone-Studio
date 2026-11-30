@@ -772,6 +772,8 @@ async fn session_gate(
         "/zsei/query",
         // 2026-11-30: a tool asking for a linked file's host graph (queues a graph-on-link job)
         "/graph/file",
+        // 2026-11-30 (M2): a nested pipeline call site runs a model call through the chain (the handler also requires the internal token)
+        "/model/call",
     ];
     // Mutating-only: the activity feed is READ openly (UI indicators poll it) but WRITING it injects events into the monitor.
     const PROTECTED_MUTATING: &[&str] = &["/monitor/activity"];
@@ -6217,6 +6219,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/lexicon/languages", get(lexicon_languages))
         .route("/lexicon/learn", post(lexicon_learn))
         .route("/judge/yes_no", post(judge_yes_no))
+        .route("/model/call", post(model_call))
         .route("/vault/status", get(vault_status))
         .route("/vault/init", post(vault_init))
         .route("/vault/unlock", post(vault_unlock))
@@ -7325,6 +7328,54 @@ const JUDGE_SITES: &[(&str, &str)] = &[
     ("relationship_judgement", "You judge whether the stated RELATIONSHIP TYPE holds from record A to record B, using the type's definition given in the question and only the evidence in the context (both records' content and properties, and the measurement that nominated the pair). A nomination (e.g. a high similarity score) is not itself proof. Answer YES only if the relationship clearly holds as defined; unsure means NO."),
     ("isomer_review", "You judge whether two molecular notations describe the SAME molecule, stereochemistry included, from both notations and their measured properties (formula, mass, rings). The native isomorphism search could not decide (its budget ran out). Answer YES only if they are clearly the same molecule."),
 ];
+
+/// 2026-11-30 (M2; CALL_SITE_EXPANSION_REVIEW §A row 69-D): a NESTED pipeline call site (modality pipeline → pipeline 9) asks the host to run
+/// its model call through the user-defined chain — the same precedent as `/judge/yes_no`. Before, such calls used the bare base [models]
+/// config (no chain): with no OpenRouter key in env they failed outright (3,847 failures in one run). Internal token only.
+/// Chain: a walk's trace → the walk's user-facing chain (primary = base config, then `[models.fallback]`); any other trace (graph_on_link,
+/// loops) → `[models.meta_fallback]` (lib.rs: detached meta work). Failures are returned as failures (the caller pauses and retries).
+/// Every call is captured under its real call-site name.
+async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) {
+        return jx_err("this route accepts only the host's internal token (a pipeline's nested call site)");
+    }
+    let site = body.get("call_site").and_then(|v| v.as_str()).filter(|v| !v.is_empty()).unwrap_or("unlabelled-nested-call").to_string();
+    let Some(input) = body.get("input").cloned() else {
+        return jx_err("input (the pipeline-9 input) is required");
+    };
+    let trace = body.get("trace_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (executor, available, order, free_only, walk, api_model) = {
+        let guard = state.runtime.read().await;
+        let rt = &*guard;
+        let base: Arc<dyn crate::orchestrator::PipelineExecutor> = Arc::new(crate::orchestrator::RegistryExecutorAdapter { registry: rt.pipeline_registry.clone() });
+        let executor: Arc<dyn crate::orchestrator::PipelineExecutor> = Arc::new(crate::orchestrator::instrumented::InstrumentedExecutor::new(base));
+        let m = &rt.config.models;
+        let walk = !trace.is_empty() && crate::trace::is_walk(&trace);
+        let (order, free_only) = if walk { (m.fallback.order.clone(), m.fallback.free_only) } else { (m.meta_fallback.order.clone(), m.meta_fallback.free_only) };
+        let api_model = if m.model_type == "api" { m.api_model.clone() } else { None };
+        (executor, m.available_models.clone(), order, free_only, walk, api_model)
+    }; // the runtime lock is released before the (possibly long, agent-awaiting) model call
+    let result = if walk {
+        let primary = crate::orchestrator::primary_model_identity(&input, api_model.as_deref());
+        let mut r = executor.execute(9, input.clone()).await;
+        if crate::orchestrator::PromptOrchestrator::is_unusable_pipeline9_result(9, &r) {
+            r = crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
+                &executor, 9, input.clone(), format!("nested call site {site}: primary unusable"), &available, &order, free_only, true, primary,
+            ).await;
+        }
+        r
+    } else {
+        crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
+            &executor, 9, input.clone(), String::new(), &available, &order, free_only, false, None,
+        ).await
+    };
+    let prompt = input.get("prompt").and_then(|p| p.as_str()).unwrap_or("");
+    crate::orchestrator::PromptOrchestrator::capture_loop_model_call(&site, prompt, &result);
+    match result {
+        Ok(v) => Json(serde_json::json!({"success": true, "output": v, "chain": if walk { "walk" } else { "meta_fallback" }})),
+        Err(e) => Json(serde_json::json!({"success": false, "error": e, "chain": if walk { "walk" } else { "meta_fallback" }})),
+    }
+}
 
 /// POST /judge/yes_no {site, question, context, n?} — INTERNAL TOKEN ONLY (a tool server asks on behalf of a corpus tool). Runs the strength-N yes/no vote chain on the site's fixed instruction + the given
 /// context + question and returns {answer:"YES"|"NO", tokens, n}. The site must be one of JUDGE_SITES; the model never sees anything but the instruction, context and question. No confidence is produced.

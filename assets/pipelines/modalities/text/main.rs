@@ -2705,6 +2705,11 @@ impl TextModalityPipeline {
         pipeline_id: u64,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
+        // 2026-11-30 (M2): the call-site label travels with the call, so the host's /model/call captures it under its real site
+        let mut input = input;
+        if let Some(o) = input.as_object_mut() {
+            o.entry("call_site".to_string()).or_insert_with(|| serde_json::json!(site));
+        }
         self.llm_calls.fetch_add(1, Ordering::Relaxed);
         // C6-minimal capture: EVERY attempt (Ok, empty-Ok, and Err alike)
         // leaves a durable row — the retry loops above this choke point
