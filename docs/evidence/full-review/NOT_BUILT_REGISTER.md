@@ -461,3 +461,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **VERIFY LIVE at the restart:** that `model_used` equals the chain identifier.
     - Expected for `claude-code` (mcp model: config `api_model`).
     - For OpenRouter pool models, `model_used` is the concrete model name, so the exclusion may not match until mapped. Recorded, not assumed.
+- **N10 = L6 native .npz for the graph-tool signal route (EDITED, not compiled):**
+  - `arrays.rs` restored into the eeg crate from the salvage (`docs/evidence/dropped_eeg_arrays_rs_2026-11-30.rs.txt`); `mod arrays;`; zip in Cargo.toml (zip already in the generator's DEP_TABLE).
+  - `SignalWindows` accepts a signal-layout `.npz` FilePath. `fs` must be in the file (never assumed).
+  - `SignalWindowsResult.samples` added.
+  - `sigseries.py` passes `.npz` by path and takes fs / samples / channels from the native result.
+  - The ROUTE is unchanged (graph tool `signal`, per the route table).
+  - **Still legacy-read (recorded):** `.npy` / `.csv` and the 3-D "spectral-frames" layout (legacy default fps 25 = an invented value, to review).
+  - **Test at the restart:** KaraOne npz → the same 62 channels / 120 windows / 1433 correlations as today's run.
+- **L7 (graph-mcp tests for the host-owned extractors text / dna / geo / code):** NOT edited. They run in the restart build window first, to see which fail before converting them to legacy comparisons; no test is deleted.

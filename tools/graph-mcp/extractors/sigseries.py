@@ -12,15 +12,21 @@ BANDS = {"delta": (1, 4), "theta": (4, 8), "alpha": (8, 13), "beta": (13, 30), "
 BIN = os.environ.get("OZONE_EEG_BIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "target", "pipelines", "release", "eeg"))
 
 def extract(path):
-    a, fs, names, kind = load(path)
-    nch, n = a.shape
-    raw = {"Raw": {"channels": [{"name": names[i], "data": [float(v) for v in a[i]], "unit": "as stored"} for i in range(nch)], "sample_rate": fs, "start_time": None}}
+    # 2026-11-30 (L6): a signal-layout .npz (data / fs / names) is READ NATIVELY by the eeg engine (arrays.rs), passed by path — the array is not
+    # loaded here. Other inputs (.npy / .csv, 3-D spectral frames) still use the legacy array reader (recorded open item).
+    if path.lower().endswith(".npz"):
+        eeg_data, kind = {"FilePath": os.path.abspath(path)}, "time"
+    else:
+        a, fs, names, kind = load(path)
+        eeg_data = {"Raw": {"channels": [{"name": names[i], "data": [float(v) for v in a[i]], "unit": "as stored"} for i in range(a.shape[0])], "sample_rate": fs, "start_time": None}}
+    raw = eeg_data
     bands = [{"name": b, "low_hz": lo, "high_hz": hi} for b, (lo, hi) in BANDS.items()] if kind == "time" else []
     p = subprocess.run([BIN], input=json.dumps({"action": {"type": "SignalWindows", "eeg_data": raw, "bands": bands, "window_s": 1.0, "min_abs_r": 0.5}}), capture_output=True, text=True, timeout=86400)
     if p.returncode != 0: raise RuntimeError(f"native EEG engine failed: {p.stderr[:500]}")
     o = json.loads(p.stdout); o = o.get("output", o)
     if not o.get("success"): raise RuntimeError(f"native EEG engine: {o.get('error')}")
     r = o["result"]; g = G()
+    fs, n, nch = r["sample_rate"], r.get("samples") or 0, len(r["channels"])   # from the native result (exact), for both input paths
     rec = g.node("Recording", os.path.basename(path), f"{nch} channels, {n / fs:.1f} s at {fs:g} Hz ({kind})", channels=nch, seconds=round(n / fs, 2), fs=fs, kind=kind,
                  trailing_samples_not_windowed=r.get("trailing_samples_not_windowed"))
     ch = []

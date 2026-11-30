@@ -29,6 +29,9 @@ pub struct ChannelCorrelation { pub a: usize, pub b: usize, pub r: f64 }
 pub struct SignalWindowsResult {
     pub sample_rate: f64, pub window_s: f64, pub channels: Vec<ChannelStats>, pub bands_analysed: Vec<WindowBand>,
     pub windows: Vec<SignalWindow>, pub correlations: Vec<ChannelCorrelation>, pub trailing_samples_not_windowed: usize, pub rules: String,
+    /// 2026-11-30 (L6): samples per channel, so a caller that passed a FILE (native .npz read) knows the recording length without reading it itself
+    #[serde(default)]
+    pub samples: usize,
 }
 
 fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
@@ -91,7 +94,7 @@ pub fn signal_windows(channels: &[(String, Vec<f64>)], fs: f64, window_s: f64, b
         } }
         correlations.sort_by(|x, y| y.r.abs().partial_cmp(&x.r.abs()).unwrap_or(std::cmp::Ordering::Equal));
     }
-    Ok(SignalWindowsResult { sample_rate: fs, window_s, channels: stats, bands_analysed: used, windows, correlations,
+    Ok(SignalWindowsResult { samples: channels.first().map(|c| c.1.len()).unwrap_or(0), sample_rate: fs, window_s, channels: stats, bands_analysed: used, windows, correlations,
         trailing_samples_not_windowed: n.saturating_sub(nw * wlen).min(n),
         rules: format!("band peak = channel with the largest Hann-windowed DFT band power per window; correlations = Pearson r of per-window power with |r| >= {min_abs_r} (nomination RULE)") })
 }

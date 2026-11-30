@@ -23,6 +23,7 @@ use serde_json::Value;
 mod gdf;   // 2026-11-27: native GDF 2.x reader
 mod brainvision;   // 2026-11-27: native BrainVision (.vhdr / .vmrk / .eeg) reader
 mod signal_windows;   // 2026-11-27: native multichannel window analysis (port of the graph tool's signal extractor)
+mod arrays;   // 2026-11-30 (L6): native .npz / .npy array reader for SignalWindows (salvaged from the dropped npz→eeg route; the graph tool keeps the route)
 mod edf;   // 2026-11-26: native EDF / EDF+ / BDF reader
 // 2026-11-27 (build pass): the #[path] attribute belongs to matfile — today's module inserts had separated it (it attached to gdf)
 #[path = "../../shared/matfile.rs"]
@@ -937,7 +938,14 @@ pub async fn execute(input: Value) -> Result<Value, String> {
         EEGAction::SignalWindows { eeg_data, bands, window_s, min_abs_r } => {
             let (chs, fs) = match &eeg_data {
                 EEGData::Raw { channels, sample_rate, .. } => (channels.iter().map(|c| (c.name.clone(), c.data.clone())).collect::<Vec<_>>(), *sample_rate as f64),
-                _ => return Err("SignalWindows needs raw channel data (EEGData::Raw) with a stated sample_rate; a file must be decoded by its reader first".to_string()),
+                // 2026-11-30 (L6): an .npz of the SIGNAL layout (`data` channels × samples, `fs`, optional `names`) is read NATIVELY (arrays.rs).
+                // The sampling rate comes from the file's `fs` — never assumed: no `fs` member is an error.
+                EEGData::FilePath(p) if p.to_lowercase().ends_with(".npz") => {
+                    let (names, chans, fs) = arrays::read_signal_npz(p)?;
+                    let fs = fs.ok_or_else(|| format!("{p}: no `fs` member — the sampling rate is not stated in the file, so it is not assumed"))?;
+                    (names.into_iter().zip(chans).collect::<Vec<_>>(), fs)
+                }
+                _ => return Err("SignalWindows needs raw channel data (EEGData::Raw) with a stated sample_rate, or a signal-layout .npz path; other files must be decoded by their reader first".to_string()),
             };
             let r = signal_windows::signal_windows(&chs, fs, window_s.unwrap_or(1.0), &bands, min_abs_r.unwrap_or(0.5))?;
             ("SignalWindows", EEGResult::SignalWindows(r))
