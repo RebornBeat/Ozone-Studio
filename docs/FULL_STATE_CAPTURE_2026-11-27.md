@@ -508,3 +508,72 @@ All nine are open for: G-EDIT check (do mutations write back?).
 - pipelines next, one at a time (`build_pipes.sh`, release, shared `target/pipelines`), in the order audio → voice → spss → eeg → the rest; then per-crate `cargo test`.
 
 **Memory note:** the 3500 MB default cap is too small to link the host's test binary. Use `CARGO_PROFILE_DEV_DEBUG=0` and 4500 MB, or raise the guard default (a DECISION; not changed in the script).
+
+---
+
+## 12. STATE AT RESUME (2026-11-30): the build pass was interrupted by a session restart (2026-11-28 07:32)
+
+**Built with the current code** (binary mtime 2026-11-27 22:12–22:29):
+- host release `target/release/ozone-studio`;
+- pipelines (9): audio, voice, spss, eeg, text, geospatial, thermal, biology.
+
+**Host tests:** 392 / 392 pass (§11).
+
+**Failed in the build, FIXED, committed `c98b20a`, NOT yet rebuilt:**
+- **eeg:** fixed and rebuilt OK earlier. My module inserts had moved the `#[path = "../../shared/matfile.rs"]` attribute off `mod matfile` (it attached to `mod gdf`); ambiguous float in the GDF chunk loop.
+- **CAD:** the native STEP / FCStd / IGES / BRep calls passed `executor` where `&PipelineExecutor` is taken (2026-11-25 / 26 edits).
+- **network:** the HeadlessProcess `match op` lost its closing brace (2026-11-26 not_done edit).
+- **dna:**
+  - `genbank.rs gc_percent`: a `//` comment placed MID-LINE swallowed the rest of the function (the prot_nodes comment-swallow class, again);
+  - two dangling `///` doc comments left by the 2026-11-26 confidence-field removal.
+
+**NOT YET BUILT (48):**
+- **modalities (18):** 3D, BCI, IMU, chemistry, code, control, depth, electromagnetic, haptic, hyperspectral, image, kinematics, math, proteomics, radar, sonar, sound, uidocument, video;
+- **general (14):** blueprint_create, context_aggregation, file_link, library_tab, methodology_create, package_link, prompt, settings_tab, task_manager, traversal_ml, url_link, web_search, workspace_tab;
+- **consciousness (17):** built only (not edited; consciousness stays last for EDITS).
+
+**NOT YET RUN:**
+- `cargo test` per pipeline crate (the new modules' tests: crs UTM known point, uidocument "not truncated", semantic_relations verification, …);
+- the graph-mcp / ears / voicebox Python and node checks.
+
+### 12.1 Bug classes the build pass exposed (to search for at every later edit)
+
+| class | instance | how to prevent |
+|---|---|---|
+| attribute displaced by an inserted line | eeg `#[path]` moved from matfile to gdf | insert new `mod` lines AFTER a `#[path]`-attributed module, never between the attribute and its item. All crates were scanned: no other instance |
+| mid-line comment swallows code | dna `gc_percent` (and prot_nodes earlier) | never append `// comment` to a one-line function body; scan `// …` followed by code tokens on the same line |
+| dangling doc comment after a field removal | dna Gene / SequenceFeature | when removing a field, remove or convert its `///` lines (scanned: only dna) |
+| new struct field not added to every literal | host KeyEntry (`device_type` / `primary`) | grep every `Struct {` literal when adding a field (done for Relation.verification: 13 sites) |
+| lost brace in a block rewrite | network HeadlessProcess | rewrite whole arms, not fragments; the compiler catches these |
+| value vs reference at a call site | CAD native readers | — |
+| wrong test expectation | graph_index histogram, durable_write wait loop | read a failing test's arithmetic before "fixing" code |
+| classifier shadowing (first match wins) | graph_fanout "Overlaps" in the Flow list | a relation name in two lists: decide one (OPEN: "OccursDuring") |
+
+### 12.2 Exact sequence from here (on rails)
+
+1. **Rebuild CAD, network and dna** (the fixes in `c98b20a`).
+2. **Build the 48 remaining crates** with `build_pipes.sh` (release, shared target, 4000 MB cap). Fix, commit, rebuild until all are OK. Consciousness crates are BUILT only; their compile errors get the minimal fix needed to build, recorded, with no behaviour edits.
+3. **`cargo test` per pipeline crate** (`CARGO_PROFILE_DEV_DEBUG=0`, cap 4500, one at a time). Disk is 17 GB free; watch `target/pipelines/debug`.
+4. **Python / node:** `py_compile` + `node --check` over the tools touched this week (graph-mcp extractors, ears-mcp, voicebox, security-mcp, shared). Then the craft-mcp tests that exist (test_expr etc.) if their data is present.
+5. **Commit; update this capture (§13: results); CHECKLIST; handoff.**
+6. **Then the remaining edits in §5 order:**
+   - A: G-EDIT host refresh; geometry for depth / hyperspectral / CAD / sonar / radar / IMU; exports.
+   - B: readers.
+   - C: study ports.
+   - D: CRS.
+   - E: the rest.
+   - G: confidence host + UI.
+   - H: review loop.
+   - I: decisions.
+   - J: UI.
+   - K: consciousness last.
+7. **RUNS** (live surgery, voice, EEG, re-extraction of pre-2026-11-27 graphs) and the **EU sync**: on the operator's go.
+
+### 12.3 Everything left (nothing dropped)
+
+- **Open edits:** §5 A–L (unchanged), plus §10's open items (host refresh after an edit, re-extraction of old graphs, real semantic hooks, code / math / image write-back confirmation).
+- **New decisions:**
+  - "OccursDuring" Flow vs Order;
+  - the guard default cap (3500 MB is too small for host test links);
+  - the earlier list in §7.
+- **Ledgers:** §9 index (ALL_REMAINING §0–§16, SUPERSEDED register, CAPLESS, HEADLESS round 2, CONFIDENCE inventory, convergence list, CHECKLIST, K / X / Y ledgers, LIVE_SURGERY_TEST_PLAN, MASTER_TEST_GUIDE, TEST_ROWS_PER_EDIT, NOT_BUILT_REGISTER, SALVAGE_LEDGER, the security capture, the workspace matrix).
