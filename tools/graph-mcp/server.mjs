@@ -2,7 +2,8 @@
 // READ-ONLY on the input; fixed argv (python extractor in the Ears venv); the graph is recorded with tools/shared/graph_record.mjs (graphs/<modality>_<id>.json + a ModalityGraph container
 // + edges to the subject's File container / sibling graphs). Extractors live in tools/graph-mcp/extractors/*.py (each header says what is built and what is not).
 //   graph_modalities {}                 → modalities this tool can graph and the file types each accepts
-//   graph_build {modality, path, record?}  → extract + record; returns node/edge counts, the container id, the summary. modality is inferred from the extension when omitted and unambiguous.
+//   graph_build {modality, path, record?, legacy?}  → for a format the HOST analyses: the host's ONE graph of the linked file (POST /graph/file; operator ruling
+//     2026-11-30); for the tool's own formats / data products: extract + record. `legacy: true` runs the tool's own extractor for a host format as a labelled comparison.
 // Env: OZONE_GRAPH_PORT (3289), OZONE_GRAPH_PYTHON (default ~/ozone-models/ears/ears-venv/bin/python).
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
@@ -153,22 +154,21 @@ async function handle(tool, input) {
   if (tool !== "graph_build") return { success: false, error: `unknown graph tool '${tool}' (${TOOLS.join(", ")})` };
   const abs = path.resolve(String(input.path ?? ""));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error("`path` must be an existing file");
-  // 2026-11-27: the fixed 512 MB refusal is REPLACED by a DATA-DERIVED guard. Several extractors still load a file whole (the CAPLESS OPEN rows),
-  // so on this machine a file larger than the AVAILABLE memory would crash the session (OOM — found live before). The guard reads MemAvailable
-  // from /proc/meminfo and refuses only a file that cannot fit, naming streaming as the fix; no invented size. Remove per extractor once it streams.
-  {
-    const size = fs.statSync(abs).size;
-    let avail = null; try { const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/); if (m) avail = Number(m[1]) * 1024; } catch {}
-    if (avail !== null && size > avail) throw new Error(`file is ${size} bytes and only ${avail} bytes of memory are available: this extractor still loads files whole — it needs STREAMING (CAPLESS_HANDLING_REVIEW), not a smaller file`);
-  }
   const ext = path.extname(abs).toLowerCase();
   let mod = input.modality;
   if (!mod) { const c = Object.entries(MODS).filter(([, v]) => v.ext.includes(ext) && v.auto !== false).map(([k]) => k); if (c.length !== 1) throw new Error(`modality is ambiguous for ${ext} (${c.join(", ")}) — pass \`modality\``); mod = c[0]; }
   if (!MODS[mod]) throw new Error(`unknown modality '${mod}' (${Object.keys(MODS).join(", ")})`);
   if (!MODS[mod].ext.includes(ext)) throw new Error(`${mod} accepts ${MODS[mod].ext.join(" ")}, not ${ext}`);
+  // 2026-11-30 OPERATOR RULING (docs/GRAPH_PATH_DIVERGENCE_REVIEW_2026-11-30.md §8): ONE graph per file — the modality pipeline's Analyze →
+  // CreateGraph run by the HOST (graph_on_link), layered by the walks' call sites. For a format the host owns, this tool does NOT build a second
+  // graph: it returns the host's graph of the (linked) file. The tool's own extractor for that format runs only with `legacy: true` — a labelled
+  // COMPARISON, returned inline and not recorded unless `record: true` is also given.
+  if (hostOwned(mod, ext) && input.legacy !== true) return await hostGraph(abs, input.wait_s);
+  const legacyRun = hostOwned(mod, ext) && input.legacy === true;
   if (mod === "speech_corpus" && input.shard !== false) {
     // NO CAP, NO REFUSAL (operator 2026-11-24 + doctrine "chunk, never refuse by size"): a corpus larger than the recorder's per-graph limit is recorded as SHARDS of whole speakers (each shard its own graph,
     // same Corpus name so the shards relate); every row is kept. A shard is closed when its estimated node count (recording + words + phones) would pass 30 000.
+    memGuard(abs);
     const rows = fs.readFileSync(abs, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
     const bySpk = new Map(); for (const r of rows) { const k = `${r.corpus ?? "unspecified"}|${r.speaker ?? "unknown"}`; (bySpk.get(k) ?? bySpk.set(k, []).get(k)).push(r); }
     const est = (rs) => rs.reduce((n, r) => n + 2 + String(r.text ?? "").split(/\s+/).filter(Boolean).length + (r.alignment?.length ?? 0), 0);
@@ -184,16 +184,49 @@ async function handle(tool, input) {
     const bad = results.filter((x) => !x.recorded_container_id);
     return { success: bad.length === 0, ...(bad.length ? { error: `${bad.length} of ${results.length} shards were not recorded: ${bad[0].record_note ?? bad[0].error}` } : {}), output: { modality: mod, shards: results.length, recordings: rows.length, speakers: bySpk.size, containers: results.map((x) => x.recorded_container_id), shard_results: results } };
   }
-  const r = await run([path.join(HERE, "graph_extract.py"), mod, abs], 600000);
+  memGuard(abs);   // guards the LOCAL extractor only (the host path streams)
+  // a legacy comparison runs the ORIGINAL Python extractor (`<modality>_legacy`) when it exists; the 2026-11-26/27 "converged" wrappers
+  // (text.py → StructureDocument, geo.py → structural_only, …) are superseded (GRAPH_PATH_DIVERGENCE_REVIEW §8; the register lists them)
+  const runMod = legacyRun && MODS[`${mod}_legacy`] ? `${mod}_legacy` : mod;
+  const r = await run([path.join(HERE, "graph_extract.py"), runMod, abs], 600000);
   const line = r.out.split("\n").reverse().find((l) => l.trim().startsWith("{"));
   if (!line) return { success: false, error: `extractor produced no result: ${r.err}` };
   const g = JSON.parse(line);
   const out = { modality: mod, nodes: g.nodes.length, edges: g.edges.length, summary: g.summary, node_types: Object.fromEntries(g.nodes.reduce((m, n) => m.set(n.node_type, (m.get(n.node_type) ?? 0) + 1), new Map())) };
-  if (input.record !== false) {
+  if (legacyRun) { out.legacy_comparison = true; out.note = "LEGACY comparison graph of the tool's own extractor — the file's graph is the host's (graph_build without legacy)"; }
+  if (legacyRun ? input.record === true : input.record !== false) {
     const rec = await recordGraph({ modality: MODS[mod].graph, kind: mod, subject: path.basename(abs), nodes: g.nodes, edges: g.edges, summary: g.summary, analysis: g.analysis, entry_points: g.analysis?.entry_points, ...(Number.isFinite(Number(input.parent_id)) && input.parent_id !== undefined ? { parent_id: Number(input.parent_id) } : {}) });   // H22: record under the given parent (project/workspace scope) instead of the shared root
     out.recorded_container_id = rec.id; out.graph_file = rec.file ?? null; out.linked = rec.linked ?? null; if (!rec.id) out.record_note = rec.reason;
   }
   return { success: true, output: out };
+}
+// 2026-11-27 / 30: the fixed 512 MB refusal was replaced by a DATA-DERIVED guard (MemAvailable); it applies to the tool's LOCAL readers, which still
+// load a file whole (the host path streams). A file that cannot fit in the memory available now is refused with streaming named as the fix.
+function memGuard(abs) {
+  const size = fs.statSync(abs).size;
+  let avail = null; try { const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/); if (m) avail = Number(m[1]) * 1024; } catch {}
+  if (avail !== null && size > avail) throw new Error(`file is ${size} bytes and only ${avail} bytes of memory are available: this extractor still loads files whole — it needs STREAMING (CAPLESS_HANDLING_REVIEW), not a smaller file`);
+}
+// Formats whose files the HOST analyses (modality_ext routes them to a modality pipeline). The four graph-tool routes (.kicad_pcb, Newick, .npz,
+// .cif) and the tool's own data products (speech_corpus, eeg_trials, corpus_index, identity_hub, profile, run_record, radar study JSON, …) are not
+// here: the host has no analysis of them yet (§8.2 step 2 moves the formats into their pipelines).
+const HOST_OWNED = new Set(["text", "code", "lines", "hue", "audio", "video", "mesh", "dna", "protein", "chemistry", "kinematics", "geospatial", "math"]);
+function hostOwned(mod, ext) {
+  if (HOST_OWNED.has(mod)) return true;
+  if (mod === "code_symbols") return ext === ".rs";
+  if (mod === "protein_structure") return ext !== ".cif";
+  return false;
+}
+async function hostGraph(abs, waitS) {
+  const host = process.env.OZONE_HOST ?? "http://127.0.0.1:50051";
+  const tok = internalTokenValue();
+  const r = await fetch(`${host}/graph/file`, { method: "POST", headers: { "content-type": "application/json", ...(tok ? { "x-oz-internal": tok } : {}) },
+    body: JSON.stringify({ path: abs, wait_s: Number.isFinite(Number(waitS)) ? Number(waitS) : 600 }) });
+  const j = await r.json().catch(() => ({ success: false, error: `host /graph/file returned ${r.status} with no JSON` }));
+  if (!j.success) return { success: false, error: j.error ?? `host /graph/file failed (${r.status})` };
+  const row = j.result?.row ?? {};
+  return { success: !j.result?.pending && !String(row.status ?? "").startsWith("failed"), output: { source: "host graph (graph_on_link: modality Analyze → CreateGraph)", ...j.result,
+    graph_container_id: row.graph_id ?? row.graph_container_id ?? null } };
 }
 const reply = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
 const server = createServer((req, res) => {

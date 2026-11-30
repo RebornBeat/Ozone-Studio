@@ -1403,8 +1403,8 @@ pub enum TextModalityAction {
     /// Deterministic whitespace normalization (readability.rs `normalize_whitespace`; ported from pipeline 20, paragraph breaks kept).
     NormalizeWhitespace { text: String },
 
-    /// 2026-11-27: native DOCUMENT STRUCTURE (structure.rs — port of the graph tool's text extractor): sections, paragraphs, sentences, discourse
-    /// cues, definitions, citations, entities + years, entity co-occurrence, readability. Deterministic, no model.
+    /// LEGACY — COMPARISON ONLY (2026-11-30 ruling): the static port of the graph tool's old text extractor (structure.rs). NOT the text
+    /// analysis (that is Analyze → CreateGraph through the call sites); builds no graph; kept for the recorded comparison, then retired.
     StructureDocument { text: String },
 
     /// Detect modalities present in a chunk — 1x1 in order, dual 5x
@@ -1820,6 +1820,9 @@ pub struct TextAnalysisResult {
     pub language: Option<String>,
     pub sentiment: Option<Sentiment>,
     pub readability_score: Option<f32>,
+    /// 2026-11-30: the full readability measurement over the CALL-SITE sentences (text_sentence_list) — formulas only, never a splitter
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readability_detail: Option<readability::Readability>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -5178,6 +5181,10 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             c.topics = topic_names.clone();
         }
 
+        let call_site_sentences: Vec<&str> = all_processed_chunks.iter().flat_map(|c| c.sentence_nodes.iter().map(|s| s.content.as_str())).collect();
+        let readability_detail = if call_site_sentences.is_empty() { None } else {
+            Some(readability::measure_sentences(&call_site_sentences, &call_site_sentences.join("\n\n"), "sentences: the text pipeline's call-site sentences (text_sentence_list), as listed"))
+        };
         let analysis = TextAnalysisResult {
             word_count,
             sentence_count,
@@ -5193,7 +5200,10 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             } else {
                 None
             },
-            readability_score: None,
+            // 2026-11-30 (operator ruling: the analysis graph is the call-site graph): readability is MEASURED over the sentences the call site
+            // produced (every SentenceNode of every chunk), with the published formulas; absent when the call site produced no sentences
+            readability_score: readability_detail.as_ref().and_then(|r| r.flesch_reading_ease).map(|v| v as f32),
+            readability_detail,
         };
 
         let (total_tokens, _) = self.llm_metrics_snapshot();
@@ -7001,6 +7011,9 @@ RESPOND ONLY WITH JSON."#,
                 if let Some(score) = analysis.readability_score {
                     props.insert("readability_score".to_string(), serde_json::json!(score));
                 }
+                if let Some(r) = &analysis.readability_detail {
+                    props.insert("readability".to_string(), serde_json::to_value(r).unwrap_or(serde_json::Value::Null));
+                }
                 props
             },
         ));
@@ -8776,6 +8789,7 @@ mod tests {
             language: Some("en".to_string()),
             sentiment: None,
             readability_score: Some(70.0),
+            readability_detail: None,
         };
 
         let create_input = TextModalityInput {

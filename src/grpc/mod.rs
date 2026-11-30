@@ -770,6 +770,8 @@ async fn session_gate(
         // internal token (spawned pipelines send it from OZONE_INTERNAL_TOKEN, tools via tools/shared/guard.mjs, the UI its device session).
         "/pipeline/execute",
         "/zsei/query",
+        // 2026-11-30: a tool asking for a linked file's host graph (queues a graph-on-link job)
+        "/graph/file",
     ];
     // Mutating-only: the activity feed is READ openly (UI indicators poll it) but WRITING it injects events into the monitor.
     const PROTECTED_MUTATING: &[&str] = &["/monitor/activity"];
@@ -1998,6 +2000,17 @@ async fn get_callgraph_events(
 #[derive(serde::Deserialize)]
 struct CallGraphFilesQuery {
     project_id: Option<u64>,
+}
+
+/// POST /graph/file {path, wait_s?} (2026-11-30) — the host graph of an already-LINKED file (graph_on_link: the modality pipeline's Analyze →
+/// CreateGraph, layered by the walks). The graph tool calls this instead of building a second graph. Unlinked path → an error naming the fix.
+async fn graph_file_route(Json(b): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let Some(path) = b.get("path").and_then(|p| p.as_str()) else { return Json(serde_json::json!({"success": false, "error": "`path` is required"})); };
+    let wait_s = b.get("wait_s").and_then(|w| w.as_u64()).unwrap_or(600);
+    match crate::orchestrator::graph_on_link::graph_for_path(path, wait_s).await {
+        Ok(v) => Json(serde_json::json!({"success": true, "result": v})),
+        Err(e) => Json(serde_json::json!({"success": false, "error": e})),
+    }
 }
 
 /// GET /callgraph/files[?project_id=N] — the graphs this host created BY ITSELF for linked files (`graph_on_link`: file link, file change, workspace
@@ -6195,6 +6208,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/segment", post(lexicon_segment))
         .route("/graph/query", post(graph_query_route))
+        // 2026-11-30 (operator ruling, divergence fix): the ONE graph of a linked file — the modality pipeline's Analyze → CreateGraph — for tools
+        .route("/graph/file", post(graph_file_route))
         .route("/graph/index", post(graph_index_route))
         .route("/graph/hit", post(graph_hit_route))
         .route("/lexicon/languages", get(lexicon_languages))

@@ -125,6 +125,33 @@ fn put_row_key(key: &str, mut row: Value) {
     save_ledger(&rows);
 }
 
+// ── graph requests from tools (2026-11-30, operator ruling: ONE graph per file — the modality pipeline's Analyze → CreateGraph, layered by
+//    the walks; the graph tool must not build a second one) ─────────────────────────────────────────────────────────────────────────────
+
+static REQUESTS: OnceLock<(Arc<dyn StoreAccess>, tokio::sync::mpsc::UnboundedSender<Job>)> = OnceLock::new();
+
+/// The host graph of a LINKED file. The file must already be linked (FileLink / `ozone_link`): linking stays an explicit act. Its graph-on-link
+/// job is queued (idempotent: same content = the existing graph) and its ledger row is returned once the job reached a terminal state, or after
+/// `wait_s` with `"pending": true` (never a guessed result). An unlinked path is an error naming the fix.
+pub async fn graph_for_path(path: &str, wait_s: u64) -> Result<Value, String> {
+    let (store, tx) = REQUESTS.get().ok_or("graph-on-link is not running (OZONE_GRAPH_ON_LINK is off, or the host is still starting)")?;
+    let real = std::fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?.to_string_lossy().to_string();
+    let refs = crate::file_beacon::discover_file_references(&**store).await;
+    let cid = refs.iter().find(|(_, p)| std::fs::canonicalize(p).map(|c| c.to_string_lossy() == real.as_str()).unwrap_or(false) || *p == real).map(|(c, _)| *c)
+        .ok_or_else(|| format!("{real} is not linked: link it first (FileLink / ozone_link) — the host then builds its graph; a tool never builds a second one"))?;
+    let job = job_for(&**store, cid, "graph-request").await.ok_or_else(|| format!("FileReference {cid} has no readable path"))?;
+    tx.send(job).map_err(|_| "the graph-on-link worker has stopped".to_string())?;
+    let terminal = ["complete", "awaiting_extractor", "malformed", "file_missing", "failed_read", "failed_analyze", "failed_create_graph", "failed_extract"];
+    let deadline = std::time::Instant::now() + Duration::from_secs(wait_s);
+    loop {
+        let row = load_ledger().get(&cid.to_string()).cloned().unwrap_or(Value::Null);
+        let st = row["status"].as_str().unwrap_or("");
+        if terminal.contains(&st) { return Ok(json!({"container_id": cid, "path": real, "row": row})); }
+        if std::time::Instant::now() >= deadline { return Ok(json!({"container_id": cid, "path": real, "row": row, "pending": true})); }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 // ── link ↔ walk: the shared claim ─────────────────────────────────────────────────────────────────────
 
 static PATH_LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
@@ -327,6 +354,8 @@ pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, t
         return;
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
+    // 2026-11-30 (divergence fix): the queue + store are reachable by `graph_for_path`, so a TOOL asking for a file's graph gets THIS graph
+    let _ = REQUESTS.set((store.clone(), tx.clone()));
 
     // 1. events: a file linked / a file changed
     {

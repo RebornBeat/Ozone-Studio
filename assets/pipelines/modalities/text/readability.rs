@@ -92,8 +92,15 @@ pub fn mattr(ws: &[String], win: usize) -> Option<f64> {
     Some(sum / n as f64)
 }
 
+/// LEGACY-labelled path (2026-11-30): sentences from the STATIC splitter above (the graph-tool extractor's rule). The host text analysis does not
+/// use this — it measures over its own call-site sentences with `measure_sentences` (GRAPH_PATH_DIVERGENCE_REVIEW §8).
 pub fn measure(text: &str) -> Readability {
-    let sents = sentences(text);
+    measure_sentences(&sentences(text), text, "sentences: split after . ! ? followed by whitespace and a capital / digit (graph-tool text extractor rule — LEGACY static path)")
+}
+
+/// 2026-11-30: the published readability FORMULAS over sentences GIVEN by the caller (the host text pipeline passes the sentences its call site
+/// `text_sentence_list` produced). A measurement only: it never decides where a sentence ends. `text` is used for the character / paragraph counts.
+pub fn measure_sentences(sents: &[&str], text: &str, sentence_basis: &str) -> Readability {
     let ws: Vec<&str> = sents.iter().flat_map(|s| words(s)).collect();
     let syl: Vec<usize> = ws.iter().map(|w| syllables(w)).collect();
     let (w, s) = (ws.len(), sents.len());
@@ -102,7 +109,7 @@ pub fn measure(text: &str) -> Readability {
     let paragraphs = text.split("\n\n").filter(|p| !p.trim().is_empty()).count();
     let mut r = Readability { characters: text.chars().count(), words: w, sentences: s, paragraphs, syllables: y, complex_words: complex, ..Default::default() };
     r.basis = vec![
-        "sentences: split after . ! ? followed by whitespace and a capital / digit (graph-tool text extractor rule)".into(),
+        sentence_basis.to_string(),
         "words: [A-Za-z][A-Za-z'-]*; syllables: English orthographic vowel groups minus a silent final e (not -le / -ee), at least 1 — a heuristic, not pronunciation".into(),
         "formulas (published): FRE 206.835 − 1.015·W/S − 84.6·Syl/W; FKGL 0.39·W/S + 11.8·Syl/W − 15.59; Fog 0.4·(W/S + 100·complex/W); ARI 4.71·letters/W + 0.5·W/S − 21.43; values RAW (not clamped)".into(),
     ];
