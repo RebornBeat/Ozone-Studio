@@ -523,3 +523,18 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - 63 thermal detail-zone merge
   - 64 audio section boundary
 - **Order:** start with the ones whose nominations feed the graph today (55, 57, 60, 62, 64, 63), then the routing sniffs (40, 41), then the rest.
+
+## R. Restart build window: STOPPED on the operator's instruction ("no build, no test", 2026-11-30 ~23:25 UTC); partial results, exact
+- **Host:**
+  - check OK (all host edits compile: N3 voice, N4 actors, N5 /model/call + walk traces + executor marker, N6 voter, N9 host side);
+  - unit tests 392 / 392;
+  - the host release was NOT built (stopped before it).
+- **Pipeline crates:**
+  - text: build OK; tests 43 / 1 FAIL / 1 ignored. The FAIL is `k_validation::first_rejection_aborts`, a PRE-EXISTING test race (parallel tests sharing process env OZONE_OPT_CONCURRENT_VOTES / OZONE_VALIDATION_STRENGTH), not tonight's edits. **Fix EDITED, NOT RE-TESTED:** one env lock serialises the four env-dependent tests in `shared/contracts/k_validation.rs` (committed in 8fdcb71 without being named in its message; named here);
+  - prompt: build + tests OK;
+  - audio: build OK; 30 / 1 FAIL = the click-train chord acceptance test, kept failing on purpose (M3 / §A 62);
+  - eeg: build + 3 tests OK (native .npz reader compiles);
+  - math: build + 9 tests OK;
+  - depth: build + 11 tests OK.
+- **NOT built / tested (the job was stopped):** geospatial, kinematics, CAD, haptic, radar, network, thermal, electromagnetic, biology, sonar, 3D, IMU, BCI, sound, hyperspectral, control, proteomics (their only change is the N8 `call_site` label in the `llm_zero_shot` json literal), and the host release.
+- **Live verification of N1–N10: NOT done** (host stopped).
