@@ -2883,7 +2883,8 @@ async fn create_graph(
     // If we have proof analysis, create step nodes
     if let Some(proof) = &analysis.proof_analysis {
         for step in &proof.steps {
-            let step_node_id = node_id_counter;
+            let step_node_id = node_id_counter;   // 2026-11-30: ids from ONE counter (assumptions were counter + 1000 — the SAME id for every assumption of a step; variables counter + 2000 + n)
+            node_id_counter += 1;
             nodes.push(MathGraphNode {
                 node_id: step_node_id,
                 node_type: MathGraphNodeType::ProofStep,
@@ -2970,7 +2971,7 @@ async fn create_graph(
 
             // Create assumption nodes
             for assumption in &step.assumptions {
-                let assumption_node_id = node_id_counter + 1000;
+                let assumption_node_id = node_id_counter; node_id_counter += 1;
                 nodes.push(MathGraphNode {
                     node_id: assumption_node_id,
                     node_type: MathGraphNodeType::Assumption,
@@ -2995,7 +2996,7 @@ async fn create_graph(
 
             // Create variable nodes for introduced variables
             for var in &step.introduced_variables {
-                let var_node_id = node_id_counter + 2000 + variables_count as u64;
+                let var_node_id = node_id_counter; node_id_counter += 1;
                 nodes.push(MathGraphNode {
                     node_id: var_node_id,
                     node_type: MathGraphNodeType::Variable,
@@ -3023,7 +3024,7 @@ async fn create_graph(
             }
 
             proof_steps_count += 1;
-            node_id_counter += 1;
+            // (the step's id was taken at the top of the loop)
         }
 
         // Add edges for discharged assumptions
