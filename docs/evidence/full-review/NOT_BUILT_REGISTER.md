@@ -552,3 +552,21 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - ~1,000 failed OpenRouter calls per run (no key).
   - **Not yet identified:** no heap profiler is installed (heaptrack / valgrind absent). **Next:** a heap profile, or a bisection with the AMT ripple wake isolated.
   - **Operation until then:** the host runs in guarded windows (graceful stop at 4.5 GB; the ledger resumes unfinished jobs).
+- **S1 vault label incident (2026-12-01):**
+  - **What happened:** the first live `vault set ApiKey …` (2026-11-25) stored the OpenRouter key AS ITS LABEL.
+    - `zsei_data/vault/audit.jsonl` (git-ignored, never committed) holds the key in plain text.
+    - `provider_env_for_pipelines` skipped the entry (not an env-var name).
+    - The vault was also locked (unlock is in memory, lost on restart).
+    - So every Prompt call failed ("API key not found": 983 in one run).
+  - **Fixed in code + tested** (vault:: 5/5, dev profile):
+    - `set` refuses a label equal to the secret, and an ApiKey label that is not an env-var name; a refused label is never audited;
+    - new `Vault::delete_id` + CLI `vault delete-id <id>` (audits `id:<id>` only);
+    - the usage text says the label is a NAME and the secret is typed at the prompt.
+  - **Operator:**
+    - revoke + replace the key;
+    - `vault set ApiKey OPENROUTER_API_KEY`;
+    - `vault delete-id` for the bad entry (release binary pending);
+    - unlock after each host start.
+  - **Open operator decisions:**
+    - blank the leaked audit line (the audit is append-only)?
+    - unattended unlock across restarts?

@@ -552,7 +552,7 @@ fn vault_cli(args: &[String]) -> Result<(), String> {
             println!("vault created at {}/vault (encrypted; the passphrase is not stored anywhere)", data_dir);
         }
         Some("set") => {
-            let (kind, label) = (rest.get(1).ok_or("usage: vault set <ApiKey|Credential|Token|Note> <label>")?, rest.get(2).ok_or("usage: vault set <kind> <label>")?);
+            let (kind, label) = (rest.get(1).ok_or("usage: vault set <ApiKey|Credential|Token|Note> <LABEL>   (LABEL is a name such as OPENROUTER_API_KEY; the secret is asked at the prompt, never on the command line)")?, rest.get(2).ok_or("usage: vault set <kind> <LABEL>   (a name, not the secret)")?);
             v.unlock(&read_secret_tty("Master passphrase: ")?, "operator-cli")?;
             let secret = read_secret_tty("Secret value: ")?;
             let id = v.set(kind, label, &secret, serde_json::json!({}), "operator-cli")?;
@@ -575,12 +575,18 @@ fn vault_cli(args: &[String]) -> Result<(), String> {
             v.delete(label, "operator-cli")?;
             println!("deleted {label}");
         }
+        Some("delete-id") => {
+            let id = rest.get(1).ok_or("usage: vault delete-id <id>   (the id `vault list` shows)")?;
+            v.unlock(&read_secret_tty("Master passphrase: ")?, "operator-cli")?;
+            v.delete_id(id, "operator-cli")?;
+            println!("deleted id {id}");
+        }
         Some("audit") => {
             for row in v.audit_tail(50) {
                 println!("{row}");
             }
         }
-        _ => println!("usage: ozone-studio vault <init | set <kind> <label> | list | reveal <label> | delete <label> | audit> [--data-dir DIR]"),
+        _ => println!("usage: ozone-studio vault <init | set <kind> <label> | list | reveal <label> | delete <label> | delete-id <id> | audit> [--data-dir DIR]"),
     }
     Ok(())
 }

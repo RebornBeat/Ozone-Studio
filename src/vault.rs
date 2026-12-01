@@ -271,6 +271,16 @@ impl Vault {
         if secret.is_empty() {
             return Err("an empty secret is not stored".to_string());
         }
+        // LABEL GUARD (2026-12-01; the first live `vault set` stored the OpenRouter key AS ITS LABEL, so the audit row carried the key in plain
+        // text and `provider_env_for_pipelines` skipped it): the label is a NAME, never the secret. A refused label is NOT written to the audit.
+        if label == secret.trim() {
+            self.audit("set", "(label withheld: it equals the secret)", who, "refused");
+            return Err("the label equals the secret: the label is a NAME (e.g. OPENROUTER_API_KEY); the secret is typed at the prompt".to_string());
+        }
+        if kind == "ApiKey" && !is_env_var_name(label) {
+            self.audit("set", "(label withheld: not an environment-variable name)", who, "refused");
+            return Err("an ApiKey label must be the environment-variable name the host reads (A-Z, 0-9, _; e.g. OPENROUTER_API_KEY)".to_string());
+        }
         let r = self.with_unlocked(|u| {
             let id;
             if let Some(it) = u.plain.items.iter_mut().find(|i| i.label == label) {
@@ -309,6 +319,21 @@ impl Vault {
             self.persist(u)
         });
         self.audit("delete", label, who, if r.is_ok() { "ok" } else { "failed" });
+        r
+    }
+
+    /// Delete by item id (shown by `list`): removes an item whose label must not be typed or logged again (e.g. a secret stored as its label).
+    /// The audit row names the id only.
+    pub fn delete_id(&self, id: &str, who: &str) -> Result<(), String> {
+        let r = self.with_unlocked(|u| {
+            let before = u.plain.items.len();
+            u.plain.items.retain(|i| i.id != id);
+            if u.plain.items.len() == before {
+                return Err("no such id".to_string());
+            }
+            self.persist(u)
+        });
+        self.audit("delete", &format!("id:{id}"), who, if r.is_ok() { "ok" } else { "failed" });
         r
     }
 
@@ -392,6 +417,11 @@ impl Vault {
 }
 
 /// Process-wide vault over the host's data dir.
+/// An environment-variable name as the host's `[models] api_key_env` uses it: an uppercase letter, then A-Z / 0-9 / `_`, at most 64 characters.
+pub fn is_env_var_name(s: &str) -> bool {
+    s.len() <= 64 && s.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
 pub fn global() -> &'static Vault {
     static V: std::sync::OnceLock<Vault> = std::sync::OnceLock::new();
     V.get_or_init(|| Vault::new(Path::new(&std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string()))))
@@ -427,7 +457,7 @@ mod tests {
         let d = tmp("rt");
         let v = Vault::new(&d);
         v.init("correct horse battery", "t").unwrap();
-        v.set("ApiKey", "openrouter", "sk-SECRET-VALUE-12345", serde_json::json!({}), "t").unwrap();
+        v.set("ApiKey", "OPENROUTER_API_KEY", "sk-SECRET-VALUE-12345", serde_json::json!({}), "t").unwrap();
         v.lock("t");
         assert!(v.list().is_err(), "locked");
         assert!(v.unlock("wrong passphrase here", "t").is_err());
@@ -438,8 +468,8 @@ mod tests {
             let bytes = std::fs::read(e.unwrap().path()).unwrap();
             assert!(!String::from_utf8_lossy(&bytes).contains("SECRET-VALUE"), "secret found in plaintext");
         }
-        assert!(v.reveal_with_passphrase("openrouter", "correct horse battery").unwrap().contains("SECRET-VALUE"));
-        assert!(v.reveal_with_passphrase("openrouter", "nope nope nope nope").is_err());
+        assert!(v.reveal_with_passphrase("OPENROUTER_API_KEY", "correct horse battery").unwrap().contains("SECRET-VALUE"));
+        assert!(v.reveal_with_passphrase("OPENROUTER_API_KEY", "nope nope nope nope").is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -454,7 +484,8 @@ mod tests {
         v.init("correct horse battery", "t").unwrap();
         v.set("ApiKey", "OZ_TEST_PROVIDER_KEY_A", "secret-a", serde_json::json!({}), "t").unwrap();
         v.set("ApiKey", "OZ_TEST_PROVIDER_KEY_B", "secret-b", serde_json::json!({}), "t").unwrap();
-        v.set("ApiKey", "not an env name", "secret-c", serde_json::json!({}), "t").unwrap();
+        assert!(v.set("ApiKey", "not an env name", "secret-c", serde_json::json!({}), "t").is_err(), "an ApiKey label must be an env-var name");
+        v.set("Token", "not an env name", "secret-c", serde_json::json!({}), "t").unwrap(); // other kinds keep free-form labels; never handed to pipelines
         v.set("Note", "OZ_TEST_NOTE", "secret-d", serde_json::json!({}), "t").unwrap();
         std::env::set_var("OZ_TEST_PROVIDER_KEY_B", "already-set");
         let got = v.provider_env_for_pipelines("t");
@@ -495,11 +526,29 @@ mod tests {
         let v = Vault::new(&d);
         assert!(v.init("short", "t").is_err());
         v.init("correct horse battery", "t").unwrap();
-        v.set("ApiKey", "k", "one", serde_json::json!({}), "t").unwrap();
-        v.set("ApiKey", "k", "two", serde_json::json!({}), "t").unwrap();
+        v.set("ApiKey", "K", "one", serde_json::json!({}), "t").unwrap();
+        v.set("ApiKey", "K", "two", serde_json::json!({}), "t").unwrap();
         let l = v.list().unwrap();
         assert_eq!(l.len(), 1);
         assert!(l[0].rotated_at.is_some());
         assert!(v.set("Nope", "k2", "x", serde_json::json!({}), "t").is_err());
+    }
+
+    #[test]
+    fn a_secret_typed_as_the_label_is_refused_and_never_audited_and_delete_id_names_only_the_id() {
+        // the 2026-11-25 incident: `vault set ApiKey <the key>` stored the key as its label and the audit row carried it in plain text
+        let d = tmp("label");
+        let v = Vault::new(&d);
+        v.init("correct horse battery", "t").unwrap();
+        assert!(v.set("ApiKey", "sk-or-v1-LEAKED0123456789", "sk-or-v1-LEAKED0123456789", serde_json::json!({}), "t").is_err());
+        assert!(v.set("Note", "sk-or-v1-LEAKED0123456789", "sk-or-v1-LEAKED0123456789", serde_json::json!({}), "t").is_err(), "label == secret, any kind");
+        assert!(v.set("ApiKey", "sk-or-v1-LEAKED0123456789", "real-secret", serde_json::json!({}), "t").is_err(), "a key-shaped ApiKey label");
+        let id = v.set("ApiKey", "OPENROUTER_API_KEY", "real-secret", serde_json::json!({}), "t").unwrap();
+        v.delete_id(&id, "t").unwrap();
+        assert!(v.list().unwrap().is_empty());
+        let a = std::fs::read_to_string(d.join("vault/audit.jsonl")).unwrap();
+        assert!(!a.contains("LEAKED"), "a refused label is never written to the audit");
+        assert!(!a.contains("real-secret"));
+        assert!(a.contains(&format!("id:{id}")));
     }
 }
