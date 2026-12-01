@@ -693,3 +693,26 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **GAPS:**
     - (a) OZONE_LLAMA_SERVER_URL is read inside pipeline 9 and NOT seen by `classify_destination`: a keep-warm URL on another machine would be classified `local` while data leaves the device.
     - (b) No per-call privacy display in the UI was found (the status bar's "Local Only" is P2P peer state; GateChip is gate reviews). The region classification feeds only the jurisdiction gate (personal-data outbound).
+- **S13 — TWO INDICATORS, NOT ONE (operator ruling 2026-12-01):** "local only doesn't have to do with p2p … connected has to do with P2P which we keep but then local only is the privacy indicator … split into two different indicators, one for p2p and another for privacy." Status: CAPTURED, NOT BUILT.
+  - **Today (the defect):**
+    - `ui/src/components/StatusBar.tsx` getConnectionDisplay() folds both into ONE chip: Offline / Paired N / N unpaired / "Local Only".
+    - "Local Only" there only means "no P2P peers" (since 9f381c1, 2026-02-01). It says nothing about where model calls go, so it shows "Local Only" while calls leave the device (OpenRouter text votes; claude-code judgements).
+  - **INDICATOR 1 — P2P CONNECTION (kept):** Offline / Paired N (trusted) / N unpaired / no peers.
+    - Source: what the chip reads today (isConnected, systemStats.p2pEnabled, peerCount, pairedCount).
+    - "Local Only" text is REMOVED from this chip (the no-peers state gets its own wording).
+  - **INDICATOR 2 — PRIVACY (new):** "Local only" only while every model call in the recent window stayed on this device; otherwise a privacy-broken state that names the off-device destinations.
+    - Hover / detail: per destination, which call sites, how many calls, last time.
+    - **Source (host):** each model call's destination from `classify_destination` (jurisdiction/policy.rs:718). The per-route meaning:
+      - local runtime (bitnet / llama-cli / gguf, no endpoint) = local;
+      - OpenRouter / remote API = off-device;
+      - a custom endpoint = per its provider row (declared local / private → local; otherwise off-device / unverified);
+      - MCP-as-model (claude-code) = off-device (the agent's own provider);
+      - the keep-warm server: local ONLY when OZONE_LLAMA_SERVER_URL is loopback; else off-device (fixes S12 gap a).
+    - The host keeps a rolling record of the destinations actually used and serves it on the status route; the UI never guesses.
+    - **Honest states:** "no model calls yet" ≠ local; unknown destination = not local (never assume local).
+  - **Build order (when the operator says build):**
+    1. host destination record + status field;
+    2. keep-warm URL classification;
+    3. StatusBar split into the two chips;
+    4. tests;
+    5. host rebuild + restart (this also activates the S11 fix-2 vote parser).

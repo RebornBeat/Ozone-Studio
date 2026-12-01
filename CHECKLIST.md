@@ -7992,3 +7992,4 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] S7: text votes lose call_site + exclude_models on the nested pipeline-9 path (N6/M4 not effective for text)
 - [ ] S8/S9: one-line transcripts: every line is a paragraph candidate; rejected candidates skipped with no review row (heading to 0 paragraphs)
 - [ ] vault item (b): host reading provider keys from the vault for chain calls (config.toml api_key LEFT as is, operator 2026-12-01)
+- [ ] S13: split the status bar into TWO indicators: (1) P2P connection (Offline / Paired / unpaired, kept); (2) PRIVACY "Local only" vs off-device destinations, from the host's classified model-call destinations (incl. keep-warm URL). Captured 2026-12-01, not built.
