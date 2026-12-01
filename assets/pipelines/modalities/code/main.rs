@@ -3526,6 +3526,17 @@ fn build_graph_nodes_edges(
                 properties: {
                     let mut props = HashMap::new();
                     props.insert("package".to_string(), serde_json::json!(package));
+                    // PACKAGE USAGE (spec §26 PackageUsageAnalysis, 2026-12-01): the items imported from the package and how often each is CALLED in this file
+                    // (exact callee-name matches in the extractor's call list — a count, measured; uses that are not calls — types, traits — are not counted
+                    // and the edge says so). Aliases are not resolved by the extractor.
+                    {
+                        let used: Vec<serde_json::Value> = import.items.iter().map(|it| {
+                            let n = analysis.function_calls.iter().filter(|c| c.callee == *it || c.callee.ends_with(&format!("::{it}")) || c.callee.ends_with(&format!(".{it}"))).count();
+                            serde_json::json!({ "name": it, "call_count": n })
+                        }).collect();
+                        props.insert("imported_items".to_string(), serde_json::json!(used));
+                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches in this file; non-call uses (types, traits) and aliases are not counted"));
+                    }
                     // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).
                     match manifest.as_ref().and_then(|(mp, m)| m.get(&package.replace('-', "_")).or_else(|| m.get(&package)).map(|k| (mp, *k))) {
