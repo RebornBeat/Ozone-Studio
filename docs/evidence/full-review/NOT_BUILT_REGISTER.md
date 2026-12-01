@@ -767,3 +767,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Build + restart order:** text pipeline, file_link, host release (guarded), then a host restart. That restart also activates S11 fix 2 (vote parser).
   - **Then:** re-link karate.gml (re-route); the 6 repaired files graph; serve.
   - **Next window:** T4 (3-way vote), T5 (site / exclusion on all paths), T6 (voice vote capture), T7 (one main AMT), T8 (indicators), T1b (resume from progress).
+- **T6 EDITED (2026-12-01):** `src/consciousness/voice_loop.rs` `confirm_choice`: each vote is captured via `capture_loop_model_call("voice_profile_confirm", prompt, result)`, the same capture as every loop call site (closes the S10 gap).
+- **T7 ROOT CAUSE + EDIT (2026-12-01):** S6 is a self-feeding loop, not a restart effect.
+  - **The loop:**
+    - every AMT built without a prior appends an `InitialBuild` candidate (amt.rs:518);
+    - the AMT loop registers each candidate as a `source: amt-loop` TASK (a lifecycle record) and runs it INLINE (`try_reexpand_one`);
+    - but the task executor (`OZONE_AUTO_EXECUTE_TASKS`, on) took the first queued prompt task of any source and walked it, so the same re-expansion ran again as a FULL WALK;
+    - the walk built a new AMT for the request text "AMT re-expansion [InitialBuild] container X — initial main AMT for this project" (54050 from 53962);
+    - that AMT appended a new candidate → a new task → a new walk …
+  - **Edit:** `src/lib.rs` task executor takes the first queued task that is NOT an `amt-loop` record (scans up to 200 queued); amt-loop records are run and completed by the AMT loop only.

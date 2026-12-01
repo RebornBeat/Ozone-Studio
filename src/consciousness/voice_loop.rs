@@ -461,7 +461,12 @@ async fn confirm_choice(executor: &Arc<dyn PipelineExecutor>, meta: Option<&Avai
             }
             let ex = executor.clone();
             async move {
-                match ex.execute(PROMPT_PIPELINE_ID, input).await {
+                // T6 (2026-12-01, register S10): every confirmation vote is captured like every other call site (prompt, model, raw reply or
+                // error) under `voice_profile_confirm`; before, a vote's answer was recorded nowhere, so a failed confirmation could not be read.
+                let prompt_text = input["prompt"].as_str().unwrap_or("").to_string();
+                let r = ex.execute(PROMPT_PIPELINE_ID, input).await;
+                crate::orchestrator::PromptOrchestrator::capture_loop_model_call("voice_profile_confirm", &prompt_text, &r);
+                match r {
                     Ok(r) => kv::parse_yes_no(r.get("response").and_then(|x| x.as_str()).unwrap_or("")),
                     Err(_) => None,
                 }

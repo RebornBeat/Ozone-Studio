@@ -1587,12 +1587,19 @@ impl OzoneRuntime {
                             );
                             continue;
                         }
+                        // T7 / S6 (2026-12-01): an `amt-loop` task is the LIFECYCLE RECORD of a re-expansion the AMT loop runs inline
+                        // (amt_loop.rs: enqueue → try_reexpand_one → complete/fail). Walking it here ran the same work a second time as a
+                        // full walk, which built a NEW AMT, which appended a new "InitialBuild" candidate, which registered a new task:
+                        // a self-feeding loop (AMT 54050 was built from AMT 53962's own label). The executor takes the first queued task
+                        // that is a real prompt and never walks an amt-loop record.
                         let queued = {
                             let rt = executor_runtime.read().await;
                             let tm = rt.task_manager.read().await;
-                            tm.list_tasks(Some("queued"), None, 1, 0).await
+                            tm.list_tasks(Some("queued"), None, 200, 0).await
                         };
-                        let Some(task) = queued.into_iter().next() else {
+                        let Some(task) = queued.into_iter().find(|t| {
+                            t.inputs.as_ref().and_then(|i| i.get("source")).and_then(|v| v.as_str()) != Some("amt-loop")
+                        }) else {
                             continue;
                         };
                         let Some(inputs) = task.inputs.as_ref() else {
