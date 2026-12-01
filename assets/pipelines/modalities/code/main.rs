@@ -1994,10 +1994,43 @@ impl CodeModalityPipeline {
                 }
                 let window_chars: Option<usize> = std::env::var("OZONE_READING_WINDOW").ok().or_else(|| std::env::var("OZONE_CONTEXT_LENGTH").ok()).and_then(|v| v.parse::<usize>().ok()).filter(|w| *w > 0).map(|w| w.saturating_sub(256) * 4);
                 let (mut judged, mut edges, mut deferred): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+                let mut piece_edges: Vec<Value> = Vec::new();
                 for (ida, idb) in pairs {
                     let (Some(a), Some(b)) = (src.get(&ida), src.get(&idb)) else { continue };
-                    if window_chars.map(|w| a.len() + b.len() + 400 > w).unwrap_or(false) {
-                        deferred.push(serde_json::json!({ "a": ida, "b": idb, "reason": "the two sources together exceed the reading window; chunked comparison is not built" }));
+                    if let Some(w) = window_chars.filter(|w| a.len() + b.len() + 400 > *w) {
+                        // CHUNKED COMPARISON (never refuse by size): each source is cut into LINE pieces that fit half the window together with the scaffold; every piece of A
+                        // is paired with its best-matching piece(s) of B (token 3-shingle Jaccard, ties kept — a nomination) and each such piece pair is JUDGED. The result is
+                        // PIECE-LEVEL (`piece_edges`, with line ranges): no whole-pair verdict is derived from pieces (no invented aggregation rule).
+                        let budget = (w.saturating_sub(400) / 2).max(200);
+                        let cut = |text: &str| -> Vec<(usize, usize, String)> {
+                            let mut out: Vec<(usize, usize, String)> = Vec::new();
+                            let (mut cur, mut start) = (String::new(), 1usize);
+                            for (i, line) in text.lines().enumerate() {
+                                if !cur.is_empty() && cur.len() + line.len() + 1 > budget { out.push((start, i, std::mem::take(&mut cur))); start = i + 1; }
+                                if !cur.is_empty() { cur.push('\n'); }
+                                cur.push_str(line);
+                            }
+                            if !cur.is_empty() { out.push((start, text.lines().count(), cur)); }
+                            out
+                        };
+                        let (pa, pb) = (cut(a), cut(b));
+                        let shingles = |t: &str| -> std::collections::BTreeSet<u64> { code_tokens(t).windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect() };
+                        let sb: Vec<std::collections::BTreeSet<u64>> = pb.iter().map(|x| shingles(&x.2)).collect();
+                        for (ia, (a0, a1, ta)) in pa.iter().enumerate() {
+                            let sa = shingles(ta);
+                            if sa.is_empty() { continue; }
+                            let sims: Vec<f64> = sb.iter().map(|x| similarity::jaccard(&sa, x)).collect();
+                            let best = sims.iter().cloned().fold(f64::MIN, f64::max);
+                            for (ib, (b0, b1, tb)) in pb.iter().enumerate() {
+                                if sb[ib].is_empty() || sims[ib] < best { continue; }
+                                let q = format!("PIECE OF CODE A ({ida}, lines {a0}-{a1}):\n{ta}\n\nPIECE OF CODE B ({idb}, lines {b0}-{b1}):\n{tb}\n\nQUESTION: {}", question.replace("these two pieces of code", "these two pieces").replace("CODE B", "the piece of B").replace("CODE A", "the piece of A"));
+                                let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                                let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated: best-matching piece by token 3-shingle Jaccard (oversize pair, chunked)", &q, yes);
+                                let row = serde_json::json!({ "a": ida, "a_lines": [a0, a1], "b": idb, "b_lines": [b0, b1], "relation": relation, "record": rec, "piece_level": true, "piece_indices": [ia, ib] });
+                                if yes { piece_edges.push(row.clone()); }
+                                judged.push(row);
+                            }
+                        }
                         continue;
                     }
                     let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
@@ -2007,7 +2040,7 @@ impl CodeModalityPipeline {
                     if yes { edges.push(row.clone()); }
                     judged.push(row);
                 }
-                CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "deferred_oversize": deferred, "basis": "edges = pairs whose strength-N verdict is yes; deferred_oversize = nominated but not judged (listed, never dropped)" })), ..Default::default() }
+                CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "piece_edges": piece_edges, "deferred_oversize": deferred, "basis": "edges = whole pairs whose strength-N verdict is yes; piece_edges = yes verdicts on line pieces of pairs too long for the reading window (piece-level only, no whole-pair verdict is derived); deferred_oversize stays empty unless a pair cannot be cut" })), ..Default::default() }
             }
             CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {
