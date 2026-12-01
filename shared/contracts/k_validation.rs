@@ -122,7 +122,20 @@ pub fn optimized_votes_enabled() -> bool {
 /// OPTIMIZED route (`optimized_votes_enabled()`): when exactly 4 votes remain (strength 5, the strict default) they run
 /// CONCURRENTLY — identical, independent asks, same all-must-agree decision. `ask` is the contextual, metered oracle (one call per
 /// invocation, question already closed over).
-pub async fn confirm_consecutive_with<F, Fut>(mut ask: F, policy: &ValidationPolicy, want: bool) -> bool
+pub async fn confirm_consecutive_with<F, Fut>(ask: F, policy: &ValidationPolicy, want: bool) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<bool>>,
+{
+    confirm_consecutive_with_backoff(ask, policy, want, 5_000).await
+}
+
+/// T4 (operator 2026-12-01: "failure pauses and resumes"; register S2): a vote that FAILED (the call errored, or its reply was not a vote)
+/// is NOT a "no". It is asked again after a pause that grows (base ms, doubling, held at 60 s), until it is a real YES or NO; each retry is
+/// logged with its count. Fail-closed is unchanged: nothing is confirmed without real matching answers; a gate that cannot get an answer
+/// WAITS ("Gates That Cannot Judge Await"). Before T4 a failure counted as a contrary vote, so a rate-limited provider rejected text it
+/// never read (live 2026-12-01: two transcript lines rejected on failed votes). `base_ms` is a parameter so tests do not sleep for seconds.
+pub async fn confirm_consecutive_with_backoff<F, Fut>(mut ask: F, policy: &ValidationPolicy, want: bool, base_ms: u64) -> bool
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Option<bool>>,
@@ -130,16 +143,41 @@ where
     if policy.strength == 0 {
         return true;
     }
-    if ask().await != Some(want) {
+    async fn answered<F, Fut>(ask: &mut F, first: Option<bool>, base_ms: u64) -> bool
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Option<bool>>,
+    {
+        let mut got = first;
+        let mut attempt: u32 = 0;
+        loop {
+            if let Some(v) = got {
+                return v;
+            }
+            attempt += 1;
+            let wait = base_ms.saturating_mul(1u64 << attempt.min(10).saturating_sub(1)).min(60_000);
+            eprintln!("k_validation: vote FAILED (no YES/NO answer): retry {attempt} after {wait} ms (a failed vote is never counted as a no)");
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            got = ask().await;
+        }
+    }
+    let first = ask().await;
+    if answered(&mut ask, first, base_ms).await != want {
         return false;
     }
     let rest = policy.strength - 1;
     if optimized_votes_enabled() && rest == 4 {
         let (a, b, c, d) = tokio::join!(ask(), ask(), ask(), ask());
-        return [a, b, c, d].iter().all(|x| *x == Some(want));
+        for v in [a, b, c, d] {
+            if answered(&mut ask, v, base_ms).await != want {
+                return false;
+            }
+        }
+        return true;
     }
     for _ in 0..rest {
-        if ask().await != Some(want) {
+        let v = ask().await;
+        if answered(&mut ask, v, base_ms).await != want {
             return false;
         }
     }
@@ -304,4 +342,23 @@ mod tests {
         );
         assert_eq!(parse_yes_no("garbage"), None);
     }
+
+    #[tokio::test]
+    async fn a_failed_vote_is_asked_again_never_counted_as_no() {
+        // T4: None (failed / unparseable) is retried; only a real answer decides
+        let policy = ValidationPolicy { strength: 3 };
+        let seq = std::sync::Arc::new(std::sync::Mutex::new(vec![None, Some(true), None, None, Some(true), Some(true)].into_iter()));
+        let s2 = seq.clone();
+        let ok = confirm_consecutive_with_backoff(move || { let s = s2.clone(); async move { s.lock().unwrap().next().flatten_opt() } }, &policy, true, 1).await;
+        assert!(ok, "failures were retried and three real YES confirmed");
+        // a failure followed by a real NO refuses (fail-closed unchanged)
+        let seq = std::sync::Arc::new(std::sync::Mutex::new(vec![None, Some(false)].into_iter()));
+        let s3 = seq.clone();
+        let refused = confirm_consecutive_with_backoff(move || { let s = s3.clone(); async move { s.lock().unwrap().next().flatten_opt() } }, &ValidationPolicy { strength: 5 }, true, 1).await;
+        assert!(!refused);
+    }
+
+    trait FlattenOpt { fn flatten_opt(self) -> Option<bool>; }
+    impl FlattenOpt for Option<Option<bool>> { fn flatten_opt(self) -> Option<bool> { self.flatten() } }
+
 }

@@ -850,3 +850,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - its votes FAILED (S21: OpenRouter 429 / daily free limit, a tool-only model HTTP 400);
     - with S2 a failed vote counts as "no".
     - T4 (Confirmed / Refused / Failed) is what stops a failure from rejecting text; the review row is what lets this one be re-judged.
+- **T4 EDITED (2026-12-01 ~14:50 UTC):** `shared/contracts/k_validation.rs` `confirm_consecutive_with` → `confirm_consecutive_with_backoff(…, 5000)`.
+  - **Behaviour:** a FAILED or unparseable vote (`None`) is asked again after a growing pause (5 s doubling, held at 60 s), logged per retry, until it is a real YES / NO. A failure is NEVER counted as "no". Both routes (sequential; concurrent 4: failed ones re-asked).
+  - **Fail-closed unchanged:** nothing confirms without real matching answers; a gate that cannot get an answer WAITS ("Gates That Cannot Judge Await").
+  - **Scope:** every strength-N caller inherits it (text ×2, voice_loop, jurisdiction policy, keyword_settle, orchestrator) with no caller edits.
+  - **Tests:** `a_failed_vote_is_asked_again_never_counted_as_no` (failure→YES confirms; failure→NO refuses).
+  - **Known limit (recorded, not hidden):** a model that ALWAYS replies unparseably at temperature 0 is re-asked indefinitely (visible as repeated retry logs). The chain's own failure ordering moves a failing model back; a per-site capture of the raw replies (T6 pattern) shows it.
+  - **Live:** after the pipelines + host are rebuilt; the running text job keeps the old binary until its next spawn.
