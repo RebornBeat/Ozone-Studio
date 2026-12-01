@@ -500,6 +500,27 @@ fn analyze_action_payload(modality: &str, file_path: &str) -> Option<serde_json:
 /// container can't be fetched (e.g. a genuinely nonexistent id), the
 /// reference container is still real and created, just not cross-linked,
 /// which is still strictly better than the previous fully-flat state.
+/// S5 repair (2026-12-01): a ref linked while its container could not be created (the coarse-modality bug) has `zsei_container_id: None`,
+/// and a re-link used to stop at "already linked", so it could never get one. Linking stays idempotent and now REPAIRS that gap: the same
+/// FileReference container the first link would have made (same parent, root, provenance, name, keywords). Returns true when it wired one.
+async fn wire_missing_container(file_ref: &mut FileRefInfo, graph_parent_id: u64) -> bool {
+    if file_ref.zsei_container_id.is_some() {
+        return false;
+    }
+    let keywords: Vec<String> = vec![file_ref.name.to_lowercase(), file_ref.modality.to_lowercase()];
+    file_ref.zsei_container_id = link_reference_to_graph(
+        graph_parent_id,
+        76, // FILE_GRAPH_ROOT_ID
+        "FileReference",
+        "file_link_pipeline",
+        format!("File: {}", file_ref.path),
+        keywords,
+        &file_ref.modality,
+    )
+    .await;
+    file_ref.zsei_container_id.is_some()
+}
+
 async fn link_reference_to_graph(
     graph_parent_id: u64,
     fallback_root: u64,
@@ -511,18 +532,28 @@ async fn link_reference_to_graph(
 ) -> Option<u64> {
     let now = chrono::Utc::now().timestamp() as u64;
     let parent_id = if graph_parent_id != 0 { graph_parent_id } else { fallback_root };
+    // S5 (2026-12-01): a container's `metadata.modality` is the host's COARSE container Modality (src/types/container.rs:870:
+    // Unknown/Text/Code/Image/Audio/Video/Graph/TimeSeries/Structured/External/UiDocument/Multimodal). This pipeline's fine names
+    // ("DNA", "Chemistry", "Geospatial", "3D", "CAD", "Kinematics", …) are not variants, so the host could not read the container,
+    // CreateContainer failed and the file kept NO container: graph-on-link never queued it (6 of 16 real files, 2026-11-30).
+    // Same convention as the modality pipelines (they write "Unknown" there and carry the fine name elsewhere): the exact coarse names
+    // pass through, every other modality is "Unknown", and the fine name stays in this container's keywords (the caller adds it).
+    let coarse_modality = match modality {
+        "Text" | "Code" | "Image" | "Audio" | "Video" | "Graph" | "TimeSeries" | "Structured" | "External" | "UiDocument" | "Multimodal" => modality,
+        _ => "Unknown",
+    };
     let container = serde_json::json!({
         "global_state": { "container_id": 0, "child_count": 0, "version": 1, "parent_id": 0, "child_ids": [] },
         "local_state": {
             "metadata": {
                 "container_type": container_type,
-                "modality": modality,
+                "modality": coarse_modality,
                 "created_at": now,
                 "updated_at": now,
                 "provenance": provenance,
                 "permissions": 0,
                 "owner_id": 0,
-                "name": name,
+                "name": &name,
                 "materialized_path": null
             },
             "context": {
@@ -544,12 +575,22 @@ async fn link_reference_to_graph(
         }
     });
 
-    let result = zsei_query(serde_json::json!({
+    // No silent failure (S5): a refused create is reported with its cause; the flat ref still links, without a container.
+    let result = match zsei_query(serde_json::json!({
         "CreateContainer": { "parent_id": parent_id, "container": container }
     }))
     .await
-    .ok()?;
-    let container_id = result.get("ContainerID").and_then(|v| v.as_u64())?;
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("file_link: CreateContainer for {name:?} (modality {modality}) failed: {e} — the file has no graph container");
+            return None;
+        }
+    };
+    let Some(container_id) = result.get("ContainerID").and_then(|v| v.as_u64()) else {
+        eprintln!("file_link: CreateContainer for {name:?} returned no ContainerID: {result}");
+        return None;
+    };
 
     if graph_parent_id != 0 {
         link_relation_both_ways(graph_parent_id, container_id).await;
@@ -1085,7 +1126,22 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
             let mut refs = load_file_refs(project_id);
 
             // Check if already linked
-            if refs.iter().any(|r| r.path == file_path) {
+            if let Some(i) = refs.iter().position(|r| r.path == file_path) {
+                // S5 repair: an existing link WITHOUT a graph container gets one now (idempotent link, never a second ref)
+                if refs[i].zsei_container_id.is_none() {
+                    let graph_parent_id = zsei_parent_id.filter(|&id| id != 0).unwrap_or(project_id);
+                    let wired = wire_missing_container(&mut refs[i], graph_parent_id).await;
+                    save_file_refs(project_id, &refs)?;
+                    return Ok(FileLinkOutput {
+                        success: wired,
+                        file_ref: Some(refs[i].clone()),
+                        file_refs: None,
+                        error: if wired { None } else { Some("File already linked; its graph container could not be created (see stderr)".to_string()) },
+                        directory_ref_id: None,
+                        skipped_entries: None,
+                        rejected: None,
+                    });
+                }
                 return Ok(FileLinkOutput {
                     success: false,
                     file_ref: None,
@@ -1180,7 +1236,9 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
 
             for file_path in file_paths {
                 // Skip if already linked
-                if refs.iter().any(|r| r.path == file_path) {
+                if let Some(i) = refs.iter().position(|r| r.path == file_path) {
+                    // S5 repair: an existing link without a graph container gets one (saved with `refs` below)
+                    wire_missing_container(&mut refs[i], graph_parent_id).await;
                     continue;
                 }
                 // 2026-11-26: LINKING IS NOT EXTRACTION — only a missing / non-regular path is refused here; every other file links (its extractor is routed later)
@@ -1465,7 +1523,9 @@ pub async fn execute(input: FileLinkInput) -> Result<FileLinkOutput, String> {
             let mut rejected: Vec<RejectedFile> = vec![];
 
             for file_path in child_file_paths {
-                if refs.iter().any(|r| r.path == file_path) {
+                if let Some(i) = refs.iter().position(|r| r.path == file_path) {
+                    // S5 repair: an existing link without a graph container gets one (saved with `refs` below)
+                    wire_missing_container(&mut refs[i], graph_parent_id).await;
                     continue;
                 }
                 // 2026-11-26: LINKING IS NOT EXTRACTION — only a missing / non-regular path is refused here; every other file links (its extractor is routed later)

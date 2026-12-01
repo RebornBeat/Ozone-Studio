@@ -716,3 +716,11 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     3. StatusBar split into the two chips;
     4. tests;
     5. host rebuild + restart (this also activates the S11 fix-2 vote parser).
+- **S5 FIXED + LIVE (2026-12-01 ~13:20 UTC):**
+  - **Cause:** `file_link` wrote its fine modality names (DNA, Chemistry, Geospatial, 3D, CAD, Kinematics) into a container's `metadata.modality`, which is the host's COARSE container `Modality` enum (container.rs:870). The host could not deserialize, CreateContainer failed, and `.ok()?` hid it, so there was no FileReference container and graph-on-link never queued the file.
+  - **Fix** (`assets/pipelines/general/file_link/main.rs`):
+    - (1) `coarse_modality`: the exact coarse names pass through, others "Unknown" (the modality pipelines' own convention); the fine name stays in keywords;
+    - (2) a CreateContainer failure / no ContainerID is reported on stderr (no silent None);
+    - (3) `wire_missing_container`: re-linking an already-linked file that has NO container now creates it on the same ref (single, multiple and folder links; idempotent, never a second ref).
+  - Built (file_link OK 09:20 local).
+  - **Live:** re-linked via ozone_link → containers fasta 54227, sdf 54228, geojson 54229, obj 54230, step 54231, urdf 54232.
