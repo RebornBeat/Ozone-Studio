@@ -88,3 +88,8 @@ Build only, per the standing order (consciousness last, no behaviour edits). Tes
     - network: ReadEdgeList on karate numbers;
     - keyword_validate: a pause-on-missing-key test (S17);
     - the card detector: a false-positive test on utterance IDs (S18).
+- **2026-12-01 15:25:**
+  - **k_validation:** `a_failed_vote_is_asked_again_never_counted_as_no` (T4) passes in text (45/0/1) and host (395/0).
+  - **Still needed:**
+    - a live T4 check after the restart (a failed vote shows "retry N" in the text stderr / host log and the line is NOT rejected);
+    - a test that a tool-only catalog model is kept out of a text chain (S21).

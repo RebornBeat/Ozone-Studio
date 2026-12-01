@@ -1009,3 +1009,9 @@ All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Th
   - **T5b:** pipeline 9's `PromptInput` now carries `exclude_models` to `/model/call`. Before, serde dropped it on every nested call, so votes reached the proposing model even after the host matcher (T5). Unit-tested (prompt 3 / 3).
   - **Site `keyword_validate` (S17):** calls pipeline 9 without an override; it failed 28,636 times today on the missing env key without pausing. OPEN: route via the meta chain; a missing key = a paused loop.
   - **Site `keyword_validate` (S18):** 493 held as card_number by the outbound personal-data check (likely utterance IDs; unverified).
+- **§41 add (2026-12-01 ~15:25 UTC):**
+  - **T5 + T5b LIVE-OK (14:29 UTC):** text_yes_no_vote carries exclude_models end to end; no vote reached the proposer after 14:23.
+  - **T2 LIVE-OK (14:45 UTC):** rejected candidates are written to the review store (rows so far: 33).
+  - **S21:** the votes then FAILED on OpenRouter (429 per-minute / free daily limit; the router served a tool-call-only model, HTTP 400). With S2 every failure rejected its line.
+  - **T4 (unit-tested; text 45/0/1, host 395/0; release building):** a failed vote is re-asked, never a "no", on every strength-N site.
+  - **S20:** BitNet on the concurrent 4-vote route takes 219–334 s per vote.

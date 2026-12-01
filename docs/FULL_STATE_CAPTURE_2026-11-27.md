@@ -702,3 +702,9 @@ All nine are open for: G-EDIT check (do mutations write back?).
   - Transcript running with no time kill.
   - Findings S16 (doctrines vs methodologies), S17 (keyword_validate 28,636 failures, no pause), S18 (493 card_number holds).
   - Call-graph deck published (10 slides).
+- **§16 add (2026-12-01 ~15:25 UTC):**
+  - **Live-OK:** T5 + T5b (votes skip the proposer, 14:29); T2 (rejected candidates kept, 14:45; 33 rows, all from FAILED votes).
+  - **S20:** BitNet concurrent votes 219–334 s each.
+  - **S21:** OpenRouter free pool rate-limited (per-minute + daily) and a tool-only model served.
+  - **T4:** built + tested (text 45/0/1, host 395/0); host release building; the restart makes it live.
+  - **Transcript:** detections served to line 34 (exact offsets); every line rejected on failed votes until T4.

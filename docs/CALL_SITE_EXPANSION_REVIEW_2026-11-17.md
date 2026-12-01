@@ -114,3 +114,6 @@ Rows continue the table numbering. Verdicts:
 | 81 | keyword_validate missing-key behaviour (S17, open) | failure handling | DESIGN: pause on a missing key (doctrine), never a static retry loop |
 | 82 | card_number detector on utterance IDs (S18, open) | deterministic detector | NOMINATE ONLY: the detector nominates; a false positive is a detector refinement (Luhn / format), the judgement stays with the review |
 | 83 | voice confirmation votes captured as site `voice_profile_confirm` (T6) | capture | NOT A RULE: records each vote (prompt, model, raw reply); LIVE-OK 14:15:34 UTC |
+| 84 | T4 failed vote re-asked with backoff, never counted as no (shared primitive) | failure handling | NOT A RULE: removes a static "failure = no"; fail-closed kept (no confirmation without real answers) |
+| 85 | S20 concurrent votes on a LOCAL voter (BitNet) | dispatch policy | OPERATOR DECISION (high_end profile): sequential for a local voter, or the keep-warm server |
+| 86 | S21 tool-call-only model served by openrouter/free | model eligibility | DESIGN: a catalog capability check (plain chat) before a model enters a text chain; not a judgement |

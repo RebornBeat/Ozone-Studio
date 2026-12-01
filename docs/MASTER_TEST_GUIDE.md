@@ -672,3 +672,7 @@ Detail and evidence: `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md`, `NOT_BUI
   - static: `node tools/call-graph/extract_system_call_graph.mjs --check` (regenerated 2026-12-01: + `voice_profile_confirm`);
   - live: `/callgraph/live`, `/callgraph/meta`, `/callgraph/runs`.
 - **Stalls (T1):** host log `call STALLED` / `pipeline invocation STALLED` warnings (no kill).
+- **§29 status update 2026-12-01 ~15:25 UTC:**
+  - **LIVE-OK:** T5 / T5b (votes skip the proposer), T2 (review rows), T6 (voice votes captured).
+  - **TESTED, not yet live:** T4 (failed vote re-asked).
+  - **Open:** S20 (BitNet concurrent route slow), S21 (OpenRouter rate limits; tool-only model in the chain).

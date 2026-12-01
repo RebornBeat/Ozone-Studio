@@ -97,3 +97,13 @@ Each still needs its graph CONTENT checked (A4), not just the status.
 | C10 | **S19 / T5b:** votes reached the proposer because pipeline 9 dropped exclude_models | FIXED + unit-tested; live confirmation pending |
 | D6 | **S16:** doctrines missing as methodologies: no self-reported confidence; never cap training data / no letter-to-sound; privacy routes | for the meta loop |
 | B3 | T1 / T2 / T3 / T5 / T6 / T7 | LIVE since 14:10 UTC (T6 confirmed; the others confirm as their cases occur) |
+
+## Added 2026-12-01 ~15:25 UTC
+| # | Item | State |
+|---|---|---|
+| B4 | T5 + T5b votes skip the proposer | LIVE-OK 14:29 |
+| B5 | T2 rejected candidates kept for review | LIVE-OK 14:45 (33 rows, all from failed votes: re-judge after T4) |
+| B6 | T4 a failed vote is re-asked, never a no | TESTED (text 45/0/1, host 395/0); release building, live at restart |
+| C11 | S20 BitNet concurrent votes 219–334 s each | OPERATOR DECISION (sequential for a local voter / keep-warm server) |
+| C12 | S21 OpenRouter free: 429 per-minute + daily; a tool-only model served (HTTP 400) | OPEN (a catalog capability check) |
+| C13 | the 33 rejected transcript lines: re-judge from the review store once T4 is live | OPEN |
