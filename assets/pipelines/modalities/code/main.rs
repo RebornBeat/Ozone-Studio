@@ -1175,6 +1175,11 @@ pub enum CodeModalityAction {
     /// place of the other), `Refactors` (is B a refactoring of A: same behaviour, restructured), `RelatesTo` (only where no typed relation fits — asked last). Returns one
     /// record per pair with the verdict; a pair is an edge only where the verdict is yes. Both sources are shown in full (chunked by the caller to the reading window).
     JudgeRelations { relation: String, pairs: Vec<(String, String, String, String)> },
+    /// 2026-12-01 the CALLER for the judged code edges: `SimilarityNeighbours` (exact Jaccard of token 3-shingles, all pairs, k nearest, ties kept) NOMINATES each item's
+    /// neighbours; every nominated pair (each unordered pair once) is JUDGED as in `JudgeRelations`; the output lists the CONFIRMED pairs (`edges`) beside every verdict.
+    /// A pair whose two sources do not fit the reading window together (`OZONE_READING_WINDOW`, else `OZONE_CONTEXT_LENGTH`; ~4 chars per token, answer reserve 256) is NOT
+    /// judged and NOT dropped: it is listed in `deferred_oversize` (chunked comparison of two long sources is open work, MASTER_OPEN_ITEMS §H6).
+    NominateAndJudge { relation: String, items: Vec<(String, String)>, k: usize },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -1966,6 +1971,43 @@ impl CodeModalityPipeline {
                     rows.push(serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec }));
                 }
                 CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "judgements": rows, "basis": "a pair is an edge only where record.verdict == yes" })), ..Default::default() }
+            }
+            CodeModalityAction::NominateAndJudge { relation, items, k } => {
+                let question = match relation.as_str() {
+                    "SimilarTo" => "do these two pieces of code implement substantially the same behaviour?",
+                    "AlternativeTo" => "could one of these be used in place of the other to do the same job?",
+                    "Refactors" => "is CODE B a refactoring of CODE A (the same behaviour, restructured)?",
+                    "RelatesTo" => "are these two pieces of code meaningfully related in a way no more specific relation (similar, alternative, refactoring) describes?",
+                    other => return CodeModalityOutput { success: false, error: Some(format!("NominateAndJudge: unknown relation `{other}` (SimilarTo / AlternativeTo / Refactors / RelatesTo)")), ..Default::default() },
+                };
+                let src: HashMap<String, String> = items.iter().cloned().collect();
+                let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, s)| { let t = code_tokens(s); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
+                let nominated = similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)");
+                let mut pairs: Vec<(String, String)> = Vec::new();
+                for row in nominated["items"].as_array().cloned().unwrap_or_default() {
+                    let a = row["id"].as_str().unwrap_or("").to_string();
+                    for nb in row["neighbours"].as_array().cloned().unwrap_or_default() {
+                        let b = nb["id"].as_str().unwrap_or("").to_string();
+                        let key = if a <= b { (a.clone(), b) } else { (b, a.clone()) };
+                        if !pairs.contains(&key) { pairs.push(key); }
+                    }
+                }
+                let window_chars: Option<usize> = std::env::var("OZONE_READING_WINDOW").ok().or_else(|| std::env::var("OZONE_CONTEXT_LENGTH").ok()).and_then(|v| v.parse::<usize>().ok()).filter(|w| *w > 0).map(|w| w.saturating_sub(256) * 4);
+                let (mut judged, mut edges, mut deferred): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+                for (ida, idb) in pairs {
+                    let (Some(a), Some(b)) = (src.get(&ida), src.get(&idb)) else { continue };
+                    if window_chars.map(|w| a.len() + b.len() + 400 > w).unwrap_or(false) {
+                        deferred.push(serde_json::json!({ "a": ida, "b": idb, "reason": "the two sources together exceed the reading window; chunked comparison is not built" }));
+                        continue;
+                    }
+                    let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
+                    let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated by token 3-shingle Jaccard neighbours", &q, yes);
+                    let row = serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec });
+                    if yes { edges.push(row.clone()); }
+                    judged.push(row);
+                }
+                CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "deferred_oversize": deferred, "basis": "edges = pairs whose strength-N verdict is yes; deferred_oversize = nominated but not judged (listed, never dropped)" })), ..Default::default() }
             }
             CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {

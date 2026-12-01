@@ -324,3 +324,4 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code TypeDependency: function → type References (parameter/return) | code/main.rs | EDITED | — | this commit |
 | text ModalityReference linked_graph_candidates written by link_to_modality | text/main.rs | EDITED | — | this commit |
 | code JudgeRelations action (SimilarTo / AlternativeTo / Refactors / RelatesTo judge) | code/main.rs | EDITED | — | this commit |
+| code NominateAndJudge (nominate by shingle Jaccard, judge each pair, oversize listed) | code/main.rs | EDITED | — | this commit |
