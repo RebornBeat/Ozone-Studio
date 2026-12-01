@@ -329,3 +329,4 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code pysyn.rs + ParsePython (native tokenizer Python parse; 1 unit test) | code/pysyn.rs, main.rs | EDITED | — | this commit |
 
 - **Python parity run (needs build):** run `ParsePython` and `tools/code-graph-mcp/code_worker.py` over every .py in the repo; compare function / class / import sets; record each difference and who is right.
+| code Analyze: python via pysyn behind OZONE_CODE_PYTHON_NATIVE=1 (exact docstring has_doc) | code/main.rs | EDITED | — | this commit |

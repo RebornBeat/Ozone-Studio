@@ -2127,9 +2127,34 @@ impl CodeModalityPipeline {
         let language = language.unwrap_or_else(|| self.detect_language(code, file_path.as_deref()));
         
         let line_count = code.lines().count();
-        let functions = self.extract_functions(code, &language);
-        let classes = self.extract_classes(code, &language);
-        let imports = self.extract_imports(code, &language);
+        // NATIVE PYTHON PATH (2026-12-01, behind `OZONE_CODE_PYTHON_NATIVE=1`; default OFF = the regex path, kept as the legacy / comparison path until the parity run
+        // against tools/code-graph-mcp passes — CODE_CALL_GRAPH_REDUNDANCY_LEDGER): functions / classes / imports come from `pysyn` (tokenizer + block scanner).
+        // Differences from the regex path, stated: plain `import a.b as c` has module `a.b` (the regex path put it in `items` with an empty module); a relative
+        // import's module keeps its dots (`..pkg`); `is_public` = the name has no leading underscore; ClassDef.methods stay empty (methods are in `functions`, as before).
+        let native_py = language == "python" && std::env::var("OZONE_CODE_PYTHON_NATIVE").map(|v| v == "1").unwrap_or(false);
+        let (functions, classes, imports) = if native_py {
+            let r = pysyn::parse_file(code);
+            let fns: Vec<FunctionDef> = r.functions.iter().map(|f| FunctionDef {
+                name: f.name.clone(), start_line: f.line, end_line: f.end_line,
+                parameters: f.params.iter().map(|p| Parameter { name: p.name.clone(), param_type: p.annotation.clone(), default_value: p.default.clone() }).collect(),
+                return_type: f.returns.clone(), is_async: f.is_async, is_public: !f.name.starts_with('_'), doc_comment: f.docstring.clone(),
+                calls: f.calls.clone(), complexity: f.complexity, call_order: None, is_entry_point: false,
+            }).collect();
+            let cls: Vec<ClassDef> = r.classes.iter().map(|c| ClassDef {
+                name: c.name.clone(), start_line: c.line, end_line: c.end_line, methods: Vec::new(), fields: Vec::new(),
+                extends: c.bases.first().cloned(), implements: Vec::new(), is_public: !c.name.starts_with('_'), doc_comment: c.docstring.clone(),
+            }).collect();
+            let imps: Vec<ImportDef> = r.imports.iter().flat_map(|i| {
+                let module = format!("{}{}", ".".repeat(i.level), i.module);
+                let external = i.level == 0;
+                let line = i.line;
+                if i.names.iter().all(|(n, _)| n.is_empty()) { vec![ImportDef { module, items: Vec::new(), is_external: external, line }] }
+                else { vec![ImportDef { module, items: i.names.iter().map(|(n, _)| n.clone()).collect(), is_external: external, line }] }
+            }).collect();
+            (fns, cls, imps)
+        } else {
+            (self.extract_functions(code, &language), self.extract_classes(code, &language), self.extract_imports(code, &language))
+        };
         let exports = self.extract_exports(code, &language);
         let variables = self.extract_variables(code, &language);
         let type_definitions = self.extract_types(code, &language);
@@ -3809,7 +3834,8 @@ fn build_graph_nodes_edges(
             for f in &analysis.functions {
                 let above = doc_lines.iter().any(|&d| d < f.start_line && f.start_line - d <= 4 && !analysis.functions.iter().any(|g| g.end_line >= d && g.end_line < f.start_line));
                 let below = is_py && doc_lines.iter().any(|&d| d == f.start_line + 1);
-                doc_by_start.insert(f.start_line, above || below);
+                // the native Python path carries the exact docstring (`doc_comment`); the line-window measure is only the fallback
+                doc_by_start.insert(f.start_line, above || below || f.doc_comment.is_some());
             }
             for n in nodes.iter_mut() {
                 if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) {
