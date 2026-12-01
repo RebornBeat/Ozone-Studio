@@ -798,3 +798,15 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - the privacy indicator / which routes leave the device (S13);
     - never kill for time as its own rule (now covered by the checkpoint methodology's principles).
   - **Path:** these reach the graph through the meta loop's normal creation / refinement (not hand-written files): each is recorded as a methodology gap for the loop.
+- **S17 (2026-12-01, found while building the call-graph deck):** `keyword_validate` made 29,129 captured calls today; 28,636 failed with "API key not found in env var: OPENROUTER_API_KEY".
+  - **Rate:** up to ~4,700 per hour (13 UTC).
+  - **Cause:** the keyword settlement loop calls pipeline 9 WITHOUT a model_override_config, so the call reads the key from the environment. The vault is locked in this host, so there is no key there.
+  - **Doctrine conflict:** the loop retries instead of PAUSING on a missing key (quota-economics / "failure pauses" doctrine: a background actor must stop on a missing key, not burn calls).
+  - **Fix paths (both on design):**
+    - (a) the loop follows meta_fallback through /model/call (BitNet local first after the agent), like the other loops;
+    - (b) a missing key = a paused loop with a visible reason.
+  - The vault unlock (S4 chip) would also supply the key.
+- **S18 (2026-12-01):** 493 `keyword_validate` calls held by the jurisdiction gate: "AWAITING_OPERATOR: personal data (card_number) bound for region 'third_country_unverified'". The content is speech-corpus manifest graphs (11-24 rows).
+  - The matched string is NOT in the capture (preview cut), so it is unverified.
+  - Likely a false positive on LibriSpeech-style utterance IDs (dashed digit runs, e.g. 777-126732-0000).
+  - **Next:** read one held call's full input in the held-calls store; if it is an utterance ID, the deterministic card detector needs the Luhn / format check it may lack (a detector refinement, not a skip).
