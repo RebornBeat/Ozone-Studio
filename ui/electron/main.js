@@ -453,8 +453,11 @@ async function backendRequest(method, path, body = null) {
 
 function rawRequest(method, path, body = null, timeoutMs, extraHeaders) {
   const start = Date.now();
+  // VAULT (2026-12-01): a /vault/ body can carry the master passphrase or a secret — it is NEVER logged, not even a prefix.
   log.info(
-    `[HTTP] ${method} ${path} body=${JSON.stringify(body).slice(0, 200)}...`,
+    path.startsWith("/vault/")
+      ? `[HTTP] ${method} ${path} body=<withheld: vault>`
+      : `[HTTP] ${method} ${path} body=${JSON.stringify(body).slice(0, 200)}...`,
   );
   const effectiveTimeout =
     timeoutMs ?? (SLOW_ENDPOINTS.some((p) => path.startsWith(p)) ? SLOW_ENDPOINT_TIMEOUT_MS : 10000);

@@ -1171,3 +1171,28 @@ export interface OpenAgentRequest {
 export function fetchOpenAgentRequests() {
   return hostGet<{ success: boolean; requests: OpenAgentRequest[] }>("/agent/open");
 }
+
+// ── Ozone Vault (design item (d), 2026-12-01) ─────────────────────────────────────────────────────────────────────────────────────
+// Operator SESSION only (the host refuses its internal token on /vault/). The passphrase goes in the request body once and is never
+// stored or logged by the UI (the Electron bridge withholds /vault/ bodies from its log). Unlock is in-memory on the host and expires
+// when idle or on restart, by design (operator 2026-12-01: no unlock across restarts).
+export interface VaultStatus {
+  success: boolean;
+  exists?: boolean;
+  unlocked?: boolean;
+  max_lease_secs?: number;
+  kinds?: string[];
+  error?: string;
+}
+
+export function fetchVaultStatus(): Promise<VaultStatus> {
+  return hostGet<VaultStatus>("/vault/status");
+}
+
+export function vaultUnlock(passphrase: string): Promise<{ success: boolean; error?: string }> {
+  return hostPost("/vault/unlock", { passphrase });
+}
+
+export function vaultLock(): Promise<{ success: boolean; error?: string }> {
+  return hostPost("/vault/lock", {});
+}

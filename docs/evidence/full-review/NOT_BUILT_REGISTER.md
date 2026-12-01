@@ -587,3 +587,11 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - a 3-way outcome: Confirmed / Refused / Failed(cause);
     - callers pause + retry on Failed (the existing pause/retry/resume path), and record each vote's outcome.
   - **Operator review needed before building:** it touches every vote site.
+- **O1 add (2026-12-01 W2, vault fixed, housekeeping deferred):** 4.1 GB @6 min → 4.7 GB @8 min, stopped by the guard. Only 2 AMT ripple wakes in this run, so the AMT wake storm is RULED OUT as the main cause. 225 'API key not found' (vault locked: no UI unlock path; S4). The agent queue surfaced a large backlog of stale pending requests dated 2026-11-17/18 (not served; to triage).
+- **S4 (2026-12-01):** no UI path unlocks the running host's vault (vault design item (d), the UI panel, was not built); a CLI unlock only opens its own process. Operator chose: build the UI unlock panel now (ahead of 'UI last'). config.toml's two plaintext OpenRouter keys: LEAVE for now (vault item (b))
+- **S4 BUILT (2026-12-01):** `ui/src/components/VaultChip.tsx` in the status bar.
+  - What it does: shows locked / unlocked / operator-only / none; a passphrase field → POST /vault/unlock (operator session via the Electron bridge); a Lock button; the passphrase is cleared after each submit.
+  - Client calls: `fetchVaultStatus` / `vaultUnlock` / `vaultLock` in ozoneClient.ts.
+  - Log fix: `ui/electron/main.js` rawRequest NEVER logs a /vault/ body (before this, the bridge logged the first 200 chars of every body, which would have written the passphrase to the Electron log).
+  - Verified: tsc 0 errors, `node --check` on main.js, vite build OK.
+  - NOT yet verified live: the operator's unlock from the app with the host up.
