@@ -669,3 +669,27 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - `strip_bitnet_turn_markers` trims trailing `<|im_sep|>` / `[end of text]`.
     - llama-cli probe: 11 tokens / 10 s. Rebuilt prompt binary (08:55 local) on the same real vote: rc 0, 11 s, 11 tokens, response exactly `{"answer": "YES"}` (out4.json).
     - New spawns use it with no host restart.
+- **S11c (2026-12-01, operator: "llama-cli is optional … keep-warm was optional as well … BitNet worked prior without this; review all"):**
+  - **Paths:** BitNet runs ONLY through pipeline 9, by either route, both optional; no in-process engine exists in the code:
+    - the keep-warm `llama-server` (OZONE_LLAMA_SERVER_URL, chat messages; the server applies the template);
+    - or a `llama-cli` spawn.
+  - **Fix extended to the server route:** `"stop": ["<|im_sep|>"]` + the same marker trim.
+  - **Verified on BOTH routes with the real voice vote:**
+    - CLI: 11 tokens / 11 s, `{"answer": "YES"}`;
+    - server (temporary 127.0.0.1:18089, stopped after): 7 tokens / 9 s, finish stop, `{"answer": "YES"}`.
+  - **"Worked prior":** BitNet's GENERATION sites always worked through the host's JSON extraction (fenced or noisy JSON recovered); history rows from 11-15 on.
+    - BitNet was never a VOTER until N6/M4 (2026-11-30) made it the voice confirmer.
+    - The strict vote reader + its run-on reply is the new combination that failed.
+  - **Since the stop went live:** BitNet calls ~12 s each; generation sites still return JSON; no empty responses.
+  - **Live result:** voice confirmed + spoken 13:04:43 UTC (ozone-default, played locally, self-heard Speech).
+  - **Residual risk:** an 11-17 BitNet reply BEGAN with `<|im_sep|>` (old format). With the stop, such a reply would be empty, which is a visible failure (retried), not silent. None observed since the fix.
+- **S12 privacy review (2026-12-01, operator question):**
+  - **`classify_destination` (jurisdiction/policy.rs:718):** bitnet / llama / gguf with no endpoint = `local`; mcp = the MCP-hop region; an endpoint → its provider row, else `default_region_unlisted_endpoint` (third_country_unverified).
+  - **Who leaves the device:**
+    - llama-cli: local, cannot leave the device.
+    - OpenRouter + any remote API: leaves the device.
+    - A custom endpoint: per its provider row / declaration.
+    - claude-code (MCP-as-model): leaves the device to the agent's own provider.
+  - **GAPS:**
+    - (a) OZONE_LLAMA_SERVER_URL is read inside pipeline 9 and NOT seen by `classify_destination`: a keep-warm URL on another machine would be classified `local` while data leaves the device.
+    - (b) No per-call privacy display in the UI was found (the status bar's "Local Only" is P2P peer state; GateChip is gate reviews). The region classification feeds only the jurisdiction gate (personal-data outbound).

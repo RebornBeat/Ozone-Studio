@@ -1933,6 +1933,9 @@ async fn execute_bitnet_server(
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": ((effective_ctx / 2).max(256)) as u64, // window-derived (audit #30)
         "temperature": input.temperature.unwrap_or(0.7),
+        // S11c (2026-12-01): BitNet works with OR without llama-cli; this keep-warm server path stops at the same end-of-turn marker the
+        // CLI path does (`<|im_sep|>`, written as text instead of EOS on some prompts; see execute_bitnet).
+        "stop": ["<|im_sep|>"],
     });
     let resp = reqwest::Client::new()
         .post(format!("{server_url}/v1/chat/completions"))
@@ -1942,7 +1945,7 @@ async fn execute_bitnet_server(
         .await
         .ok()?;
     let v: serde_json::Value = resp.json().await.ok()?;
-    let content = v["choices"][0]["message"]["content"].as_str()?.to_string();
+    let content = strip_bitnet_turn_markers(v["choices"][0]["message"]["content"].as_str()?);
     let tokens_used = v["usage"]["completion_tokens"].as_u64().map(|t| t as u32);
     let prompt_tokens = v["usage"]["prompt_tokens"].as_u64().map(|t| t as u32);
 
