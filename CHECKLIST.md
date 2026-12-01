@@ -8014,3 +8014,14 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] T4: unit-tested (text 45/0/1); host build + restart pending
 - [x] W5 host 15:28 UTC: T4 live (verifying)
 - [ ] S22 text windows/paths review: 4a gap coverage, 4b SLM→Path2 not wired, 4c line-record paragraphs, T4-in-window decision (docs/TEXT_WINDOWS_PATHS_AND_VOTES_REVIEW_2026-12-01.md)
+
+## 2026-12-01 status of the open lines above (additive; lines are not rewritten)
+- [x] S2 → T4 built + tested, LIVE since W5 · [x] S5 fixed LIVE · [x] S6 → T7 LIVE · [x] S7 → T5 / T5b LIVE · [x] S9 → T2 LIVE (S8 cost / Path 3 E3 open)
+- [x] T1 LIVE (W4) · T2 LIVE · T3 built · T4 LIVE (W5) · T5 LIVE · T6 LIVE · T7 LIVE
+- [ ] Everything still open is listed ONCE in docs/FULL_STATE_AND_ALL_LEFT_2026-12-01.md:
+  - E1–E15 to build (edit phase);
+  - §3 grafts vs forks (E12);
+  - §4 to verify;
+  - §5 decide;
+  - §6 test;
+  - §7 data.
