@@ -30,6 +30,7 @@ import { GateChip, CaptureChip, LoopChips } from './WorkspaceStatusStrip';
 import { HeldCallsChip } from './HeldCallsPanel';
 import { PendingKeysChip } from './PendingKeysChip';
 import { VaultChip } from './VaultChip';
+import { PrivacyChip } from './PrivacyChip';
 import { hostGet } from '../ozoneClient';
 import { useOzoneStore } from '../services/store';
 import { SystemStats } from '../App';
@@ -118,9 +119,11 @@ export function StatusBar() {
         icon: '◐',
       };
     }
+    // E8 / S13 (operator 2026-12-01): this chip is P2P CONNECTION only. "Local only" is the PRIVACY indicator (PrivacyChip, in the status bar beside the vault chip):
+    // the old "Local Only" here only ever meant "no P2P peers" and said nothing about where model calls went.
     return {
       color: '#fbbf24', // yellow
-      text: 'Local Only',
+      text: 'No peers',
       icon: '◐',
     };
   };
@@ -157,6 +160,7 @@ export function StatusBar() {
       <div className="status-item"><HeldCallsChip /></div>
       <div className="status-item"><PendingKeysChip /></div>
       <div className="status-item"><VaultChip /></div>
+      <div className="status-item"><PrivacyChip /></div>
       <div className="status-item"><CaptureChip /></div>
       <div className="status-item"><LoopChips /></div>
 

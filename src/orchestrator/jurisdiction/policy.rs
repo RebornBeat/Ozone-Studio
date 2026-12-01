@@ -751,7 +751,18 @@ pub fn classify_destination(policy: &JurisdictionPolicy, input: &serde_json::Val
                 mtype.as_str(),
                 "local" | "bitnet" | "llama" | "llama_cpp" | "gguf"
             ) {
-                "local".to_string()
+                // S12 gap (a) / E8: a local runtime served through a keep-warm server on ANOTHER machine leaves the device; only a
+                // loopback OZONE_LLAMA_SERVER_URL (or none) is local. The URL is classified like any endpoint.
+                match std::env::var("OZONE_LLAMA_SERVER_URL").ok().filter(|u| !u.trim().is_empty()) {
+                    Some(u) if !crate::privacy::url_is_loopback(&u) => provider_region(policy, &u.to_lowercase()).unwrap_or_else(|| {
+                        if policy.default_region_unlisted_endpoint.is_empty() {
+                            "third_country_unverified".to_string()
+                        } else {
+                            policy.default_region_unlisted_endpoint.clone()
+                        }
+                    }),
+                    _ => "local".to_string(),
+                }
             } else if mtype.is_empty() {
                 // Nothing says where the call goes — never assume local.
                 if policy.default_region_unlisted_endpoint.is_empty() {
@@ -1003,6 +1014,7 @@ pub async fn check_outbound_to_agent(
                 policy.default_region_unlisted_endpoint.clone()
             }
         });
+    crate::privacy::record_model_destination(&region, agent_endpoint, "agent"); // E8 / S13: MCP-as-model destination
     check_outbound_inner(0, Some(region), Some(lower.clone()), input, executor).await
 }
 
@@ -1158,6 +1170,18 @@ async fn check_outbound_inner(
     executor: Option<&dyn crate::orchestrator::PipelineExecutor>,
 ) -> OutboundVerdict {
     let policy = load_policy();
+    // E8 / S13: the PRIVACY indicator records where EVERY model call goes, before any exemption / policy-off early return (privacy is
+    // reported whatever the jurisdiction decision is). Same classifier as the gate; no content is recorded.
+    if region_override.is_none() && matches!(pipeline_egress(pipeline_id, input), Egress::Model) {
+        let label = input
+            .get("model_override_config")
+            .and_then(|o| o.get("model_identifier"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| model_endpoint(input))
+            .unwrap_or_else(|| "base model (config)".to_string());
+        crate::privacy::record_model_destination(&classify_destination(&policy, input), &label, "model");
+    }
     if !policy.enabled {
         return OutboundVerdict {
             allow: true,

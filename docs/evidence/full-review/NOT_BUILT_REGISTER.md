@@ -915,3 +915,16 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - Pool candidates already pass `is_non_chat_model` (id markers).
   - What handles it: the attempt is recorded as failed, the chain moves on, and T4 re-asks the vote.
   - **To do when evidence exists:** a served model id identified as tool-only (from response metadata) is added to the non-chat markers. Inventing an exclusion would be an unsourced static rule.
+- **E8 EDITED (2026-12-01, T8 / S13 / S12a): the two indicators.**
+  - **Host:**
+    - new `src/privacy.rs` (a rolling record of model-call destinations: region + model label + kind + time, no content; summary states no_calls_yet / no_recent_calls / local_only / off_device; display window OZONE_PRIVACY_WINDOW_SECS default 900; since-boot totals; `url_is_loopback`; 2 tests);
+    - `lib.rs` `pub mod privacy`;
+    - `jurisdiction/policy.rs`:
+      - records every pipeline-9 call's `classify_destination` region BEFORE any exemption / policy-off return;
+      - records MCP-as-model destinations in `check_outbound_to_agent`;
+      - a non-loopback OZONE_LLAMA_SERVER_URL is classified like any endpoint (S12 gap a; it was always "local");
+    - `grpc/mod.rs`: GET /privacy/status + "/privacy/" in PROTECTED.
+  - **UI:**
+    - `ozoneClient.ts` `fetchPrivacyStatus`;
+    - new `components/PrivacyChip.tsx` (Local only / Off-device: names with per-destination hover / no model calls);
+    - `StatusBar.tsx`: the P2P chip's no-peers state now says "No peers" (it said "Local Only"), plus the PrivacyChip.

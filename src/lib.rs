@@ -73,6 +73,7 @@ pub mod agent_requests;
 pub mod ears; // the Ears: sound identification results as SoundEvent / SoundClass graph entities, hit-tracked — the natural-learning store (2026-11-17)
 pub mod language_id; // MECHANICAL language identification (script + Lexicon hit rate): first stage of language_identify / prompt_language_handling (2026-11-24)
 pub mod lexicon; // the native, graphed Lexicon of the text modality: shards per language, Lexeme containers on hit, hits, new captures (2026-11-17)
+pub mod privacy; // E8 / S13 (2026-12-01): where model calls actually went — the PRIVACY indicator source
 pub mod vault; // the Ozone Vault: encrypted operator secrets, leases, audit (2026-11-17)
 
 /// Walk feed + participants: what the agents taking part in a walk read about it.

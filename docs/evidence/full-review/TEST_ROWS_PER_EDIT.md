@@ -282,3 +282,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E5 keyword calls on the meta chain + pause on missing key | src/orchestrator/keyword_settle.rs | EDITED | — | this commit |
 | E7 card detector: card layout + network prefix | src/orchestrator/jurisdiction/policy.rs | EDITED + test written | — | this commit |
 | E6 tool-only model in the router | (no edit: router-side, unnamed) | DESIGN RESULT | T4 covers the failed attempt | this commit |
+| E8 privacy + P2P indicators | src/privacy.rs, lib.rs, jurisdiction/policy.rs, grpc/mod.rs, ui PrivacyChip + StatusBar + ozoneClient | EDITED (tests written in privacy.rs) | — | this commit |

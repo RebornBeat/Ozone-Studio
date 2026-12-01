@@ -1196,3 +1196,18 @@ export function vaultUnlock(passphrase: string): Promise<{ success: boolean; err
 export function vaultLock(): Promise<{ success: boolean; error?: string }> {
   return hostPost("/vault/lock", {});
 }
+
+// ── Privacy indicator (E8 / T8 / S13, 2026-12-01) ──────────────────────────────────────────────────────────────────────────────────────
+// Where model calls actually went, from the host's own destination classifier (no content). "local only" only while every recent call
+// stayed on this device; otherwise the off-device destinations.
+export interface PrivacyDestination { region?: string; label: string; kind: string; count: number; last_ms: number }
+export interface PrivacySummary {
+  state: "no_calls_yet" | "no_recent_calls" | "local_only" | "off_device";
+  local_only: boolean | null;
+  window_secs: number;
+  off_device: PrivacyDestination[];
+  local: PrivacyDestination[];
+}
+export function fetchPrivacyStatus(): Promise<{ success: boolean; privacy?: PrivacySummary; error?: string }> {
+  return hostGet("/privacy/status");
+}
