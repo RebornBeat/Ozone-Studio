@@ -676,3 +676,38 @@ Detail and evidence: `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md`, `NOT_BUI
   - **LIVE-OK:** T5 / T5b (votes skip the proposer), T2 (review rows), T6 (voice votes captured).
   - **TESTED, not yet live:** T4 (failed vote re-asked).
   - **Open:** S20 (BitNet concurrent route slow), S21 (OpenRouter rate limits; tool-only model in the chain).
+
+## §30 Tests for the 2026-12-01 edit phase (CC; additive)
+1. **Unit** (after build):
+   - privacy (2);
+   - window_batch (3, incl. all_pairs_plan);
+   - hyperspectral absorption_tests;
+   - k_validation (vote retry row written);
+   - E7 card test.
+2. **Privacy chip:**
+   - "No peers" vs PRIVACY are separate;
+   - a BitNet-only window shows Local only;
+   - an OpenRouter call flips it to Off-device with the label;
+   - a non-loopback OZONE_LLAMA_SERVER_URL is not local.
+3. **Grafts:** run two walks on one project; GET /amt/grafts shows the second fork's grafted branches; ForkLineageView shows them on main and on the fork.
+4. **Review store:** rejected candidates + unparsed replies + stalls / vote retries listed; a forced vote failure writes `vote_retries.jsonl`.
+5. **Windows:**
+   - a modality file with > 30 items (every item reaches a prompt; count the calls);
+   - a large AMT (gate spans, `gate_amt_spans` event);
+   - a long step chain (previous outputs newest-first);
+   - IMU keyed answers (a short reply leaves only its own windows Unknown).
+6. **E10 sites, one judged file each, verdict records present:**
+   - .pdb ligand-only → chemistry; ambiguous .pdb → judged;
+   - .cif;
+   - xyz with a borderline bond;
+   - EDF with annotations;
+   - ENVI cube (RX review);
+   - STEP with an open shell;
+   - .kicad_pcb via CAD with judge;
+   - a GRN with free-text labels;
+   - music audio with judge;
+   - a thermal grid;
+   - a haptic reference library;
+   - IMU near-tie;
+   - BCI claims;
+   - an unknown extension → capability gap row.

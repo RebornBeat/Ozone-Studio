@@ -89,3 +89,110 @@
 - Voice Box P1–P11 run order
 - EEG download walk + batches 2+ via web_search → link → download_check
 - Results display + the narrated presentation (after the content checks)
+
+---
+
+# §8. FULL STATE UPDATE — end of the 2026-12-01 edit phase (CC, additive; ~commits 50801a1 → 14ea303)
+
+**Rule in force:** EDIT ONLY (no build, no test). Every item below is **EDITED (not compiled)** unless it says LIVE / TESTED.
+
+## 8.1 Done this phase (EDITED)
+| # | What | Commits |
+|---|---|---|
+| E1 | Path 1 gap coverage | 2d9e53a |
+| E2 | per-chunk checkpoints, resume | 2d9e53a |
+| E5 | keyword_validate via the meta chain + pause on a missing key | a0052d2 |
+| E7 | card detector: layout + network prefix (+ test) | bb732fe |
+| E8 | PRIVACY indicator (src/privacy.rs, /privacy/status, PrivacyChip) separate from the P2P chip ("No peers"); keep-warm URL classified | 50801a1 |
+| E11 | vault keys for chain calls: satisfied by existing code (no edit) | 2418137 |
+| E12 | AMT graft provenance (metadata + amt/grafts.jsonl + GET /amt/grafts) + grafts in ForkLineageView | 1cff9cb |
+| E13 | UI plan E2/E4/E5: found already built (stale boxes) | 15e14fc |
+| E14 | Review store tab (rejected candidates + unparsed replies) + stall and vote-retry capture rows + GET /capture/stalls-and-retries | 15e14fc, 5d880c9 |
+| E9 | windows / chunks per site (text windowing kept text-only), see `WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md` §1–§10 | 970d351 → 299c9fe |
+| E10 | all 18 §Q call sites built (`shared/judge.rs`, `shared/model_call.rs`), host payloads set `judge` | 5fe2643 → 14ea303 |
+
+**E9 contents:**
+- OZONE_READING_WINDOW (smallest chain window);
+- window_batch.rs;
+- 15 `.take(N)` cuts → batches;
+- relation sites → windows_for;
+- geo / CAD all-pairs plan (non-recursive);
+- IMU / BCI time-series carry + keyed answers;
+- sound group join + representatives pass;
+- biology enrichment yes/no + query chunking;
+- 23 per-field cuts classified (13 removed);
+- **host spans:**
+  - consciousness gate (asymmetric merge);
+  - compliance;
+  - simulation (merge, lowest feasibility);
+  - rule gate (intersection across spans);
+  - blueprint (per branch span);
+  - previous step outputs newest-first;
+  - oversize AMT chunks re-chunked;
+  - request never cut.
+
+**E10 contents:** the 18 sites 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64.
+
+## 8.2 Findings made during the phase (all captured in the register / review docs)
+- **FABRICATED values removed:**
+  - biology `enrichment_fdr = 1 − model score`;
+  - BCI cognitive defaults 0.5 / 0.5 / 0.2;
+  - geocode `importance` (0.5 default, 1.0 hard-coded);
+  - hyperspectral absorption depth / width / symmetry defaults (absorption is now MEASURED natively, `measure_absorption_features`, + test);
+  - simulation feasibility default "medium" → "unstated".
+- **INVENTED failure labels removed** (now Option + an honest "unclassified" text, no keyword):
+  - 3D "Generic";
+  - CAD "General_Purpose";
+  - control "Control system";
+  - depth "Unknown";
+  - kinematics "Custom";
+  - hyperspectral "Unknown".
+- **Positional-answer misalignment:** IMU classify_motion assigned classes by position (a short reply shifted every later window). Now keyed by window index.
+- **Trim on the wrong end:** previous step outputs were trimmed from the NEWEST end.
+- **Silent cuts:** 15 `.take(N)` item cuts in model prompts; text cut at 2000 chars in geospatial place extraction; 20-sample spectrum in hyperspectral.
+- **Unwired code:**
+  - geospatial `extract_place_references_from_text_llm` has no caller (G-UNWIRED-PLACEREF);
+  - BCI `estimate_cognitive_states_llm` has no caller (marked LEGACY).
+- **Missing tool:** a geocoder (LLM geocoding = recalled coordinates, not measurement): G-GEOCODER, to the tool-creation closure.
+- **Data gaps:**
+  - pathway gene membership not on biology nodes (no real enrichment statistic yet);
+  - labelled cognitive-state data (§A 46 verdicts are UNVALIDATED).
+- **Doctrine tension noted, not changed:** the compliance check gives up after 2 retries (outcome "unjudged", surfaced loudly; the step is not blocked). Candidate: T4-style backoff instead (operator).
+- **Legacy:** `text/structure.rs` + `graph-mcp text_legacy.py` co-occurrence = comparison only (§A 55 labelled there).
+
+## 8.3 Still LEFT to build (designs exist)
+1. **E3:** text Path 3 (combined default; TEXT_PATH3_COMBINED_DESIGN). Paths 1 / 2 stay selectable for testing.
+2. **E4:** model-class routing wired (executor model / path for linked files).
+3. **E15:** methodology gaps (no self-reported confidence; never cap training data / no letter-to-sound; privacy routes), through the meta loop.
+4. **E9 leftovers:**
+   - text `analyze_sentiment` reads the first 2000 chars (text-specific; Path 3 work);
+   - tool_results stays a recorded trim (design option: tool output → graph + span-out);
+   - methodology / pool context blocks stay recorded trims.
+5. **E10 leftovers:**
+   - callers that should set `judge`: audio AnalyzeMusic, thermal ComputeTileZones, biology ReadRegulatoryNetwork, haptic ClassifyTexture, IMU CreateGraph, BCI claims, eeg SignalWindows, CAD ReadKicadPcb (not on the link route today);
+   - wire geospatial place references;
+   - the geocoder tool;
+   - the two data gaps.
+6. **§4 verify list** (earlier parse-only items: jurisdiction phase 3 L204–L210, CHECKLIST 191–198, UI audit leftovers).
+
+## 8.4 To DECIDE (operator)
+- S20 concurrent votes on a local voter;
+- Path 3 design confirmation;
+- IMU csv column map (T11);
+- L210 bridges A / B / C;
+- compliance retry → T4 backoff?;
+- judge volume: every host-route file now runs strength-N votes for borderline / ambiguous / nominated items (quota economics);
+- whether the graph-tool routes should also get model access for judging.
+
+## 8.5 To BUILD + TEST (when the operator says build)
+- **Host:** check + tests (new tests in privacy.rs, k_validation, E7).
+- **Crates touched** (each needs a build + its tests):
+  - text, prompt;
+  - CAD, eeg, audio, thermal, biology, chemistry, hyperspectral, haptic, IMU, BCI, geospatial, sound, control, 3D, network, kinematics, proteomics, electromagnetic, depth;
+  - file_link.
+- **New tests written:**
+  - window_batch (3);
+  - absorption gaussian;
+  - all_pairs_plan;
+  - privacy (2).
+- **Live:** T4 first retry, the privacy chip, the Review store tab, grafts after a merge-back, the gate in spans on a large AMT, one judged file per E10 site (MASTER_TEST_GUIDE §30).

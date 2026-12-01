@@ -107,3 +107,7 @@ Each still needs its graph CONTENT checked (A4), not just the status.
 | C11 | S20 BitNet concurrent votes 219–334 s each | OPERATOR DECISION (sequential for a local voter / keep-warm server) |
 | C12 | S21 OpenRouter free: 429 per-minute + daily; a tool-only model served (HTTP 400) | OPEN (a catalog capability check) |
 | C13 | the 33 rejected transcript lines: re-judge from the review store once T4 is live | OPEN |
+
+## Update (end of the edit phase, 2026-12-01)
+- E1, E2, E5, E7, E8, E9, E10, E11, E12, E13 and E14 are EDITED (see FULL_STATE_AND_ALL_LEFT_2026-12-01 §8).
+- **Left:** E3 Path 3, E4 routing, E15 methodology gaps, the E9 / E10 leftovers (§8.3), the verify list, operator decisions (§8.4), then build + tests (§8.5).

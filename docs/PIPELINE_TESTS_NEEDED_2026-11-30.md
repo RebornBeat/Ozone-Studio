@@ -96,3 +96,4 @@ Build only, per the standing order (consciousness last, no behaviour edits). Tes
 - **IDs (2026-12-01):**
   - **T5b:** covered by prompt `exclude_models_survives_the_trip_to_the_host`.
   - **S20:** still needs a timing check (one vote alone vs four concurrent on BitNet) after the operator's route decision.
+- **2026-12-01 (end of edit phase):** every crate touched by E9 / E10 (list in FULL_STATE_AND_ALL_LEFT §8.5) needs build + tests. New tests: window_batch ×3, absorption gaussian, privacy ×2. Live checks: MASTER_TEST_GUIDE §30.
