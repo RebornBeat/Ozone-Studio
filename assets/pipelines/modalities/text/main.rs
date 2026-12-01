@@ -6789,6 +6789,35 @@ Return ONLY valid JSON:
                         }
 
                         sent.grammar_nodes = grammar_nodes;
+                        // GRAMMAR EDGE JUDGEMENT (2026-12-01; the doctrine: a model proposal is a nomination, a strength-N yes/no decides): each
+                        // proposed relationship (subject → object under the extracted edge type, with the verb) is voted on with the sentence
+                        // before it can become an edge; a rejected one is kept in the review store (never dropped, never silently kept).
+                        // `OZONE_TEXT_GRAMMAR_EDGE_VOTES=0` switches the votes off (they cost one vote set per sentence).
+                        let relationships = if std::env::var("OZONE_TEXT_GRAMMAR_EDGE_VOTES").map(|v| v != "0").unwrap_or(true) {
+                            let mut kept: Vec<ChunkGrammarRelationship> = Vec::new();
+                            for rel in relationships {
+                                let q = format!(
+                                    r#"You are validating one grammatical relationship extracted from a sentence.
+
+SENTENCE: "{sentence}"
+PROPOSED: subject "{from}" —{edge}→ "{to}" (main verb: "{verb}", negated: {neg})
+
+QUESTION: does the sentence really state this relationship between "{from}" and "{to}"?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#,
+                                    sentence = sent.content, from = rel.from_text, to = rel.to_text, edge = rel.edge_type, verb = rel.verb, neg = rel.negated
+                                );
+                                if self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                                    kept.push(rel);
+                                } else {
+                                    catch_rejected_candidate("grammar_edge", "grammar_edge_vote", sent.chunk_id, &serde_json::json!({ "from": rel.from_text, "to": rel.to_text, "edge_type": rel.edge_type, "verb": rel.verb }), &sent.content);
+                                }
+                            }
+                            kept
+                        } else {
+                            relationships
+                        };
                         sent.grammar_relationships = relationships;
                         // Endpoint labels are the subject/object nodes the same parse produced
                         // for this sentence. Same LLM response as the relations, so this is a
@@ -6814,8 +6843,33 @@ Return ONLY valid JSON:
             let mut rel_results: Vec<CrossSentenceRelationship> = Vec::new();
             let mut chain_results: Vec<CoreferenceChain> = Vec::new();
 
+            // FAR PAIRS (2026-12-01; the guide: "cross-sentence relationships can form across ANY sentence in the corpus"): the window reach covers the
+            // neighbourhood; a cause and its effect, or a summary and its subject, can lie further apart. The graph NOMINATES them: sentences that share
+            // an ENTITY (the grammar subject / object texts the extraction already produced, case-insensitive, ≥ 3 chars) with the source but lie beyond
+            // its window reach are appended to its candidate list (up to the same token budget again). They are then validated exactly like near pairs
+            // (offered type, shown target, verbatim evidence, strength-N vote) — a shared name only nominates.
+            let mut entity_ids: HashMap<String, Vec<u64>> = HashMap::new();
+            let mut entities_of: HashMap<u64, Vec<String>> = HashMap::new();
+            for ch in chunks.iter() {
+                for sn in &ch.sentence_nodes {
+                    for rel in &sn.grammar_relationships {
+                        for t in [&rel.from_text, &rel.to_text] {
+                            let k = t.trim().to_lowercase();
+                            if k.chars().count() >= 3 {
+                                let ids = entity_ids.entry(k.clone()).or_default();
+                                if !ids.contains(&sn.node_id) { ids.push(sn.node_id); }
+                                let ents = entities_of.entry(sn.node_id).or_default();
+                                if !ents.contains(&k) { ents.push(k); }
+                            }
+                        }
+                    }
+                }
+            }
+            let position_of: HashMap<u64, usize> = all_sentences.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
+
             for (i, (from_id, from_text)) in all_sentences.iter().enumerate() {
-                let to_slice: Vec<(u64, String)> = {
+                let mut reach_end = i;
+                let mut to_slice: Vec<(u64, String)> = {
                     let mut v: Vec<(u64, String)> = Vec::new();
                     let mut used = 0usize;
                     for (id, t) in all_sentences.iter().skip(i + 1) {
@@ -6831,6 +6885,29 @@ Return ONLY valid JSON:
                     }
                     v
                 };
+                reach_end += to_slice.len();
+                // far candidates: share an entity with the source, lie beyond the reach, nearest first, within a second budget
+                {
+                    let mut far: Vec<usize> = Vec::new();
+                    for k in entities_of.get(from_id).into_iter().flatten() {
+                        for other in entity_ids.get(k).into_iter().flatten() {
+                            if let Some(&j) = position_of.get(other) {
+                                if j > reach_end && !far.contains(&j) { far.push(j); }
+                            }
+                        }
+                    }
+                    far.sort_unstable();
+                    let mut used = 0usize;
+                    for j in far {
+                        let (id, t) = &all_sentences[j];
+                        if let Some(budget) = reach_tokens {
+                            let c = context_assemble::estimate_tokens(t) + 8;
+                            if used + c > budget { break; }
+                            used += c;
+                        } else if used >= window { break; } else { used += 1; }
+                        to_slice.push((*id, t.clone()));
+                    }
+                }
                 if to_slice.is_empty() {
                     continue;
                 }

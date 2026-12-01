@@ -11,8 +11,8 @@ Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2
 
 ## B. Text
 7. Phase 4 **confirm / merge of paragraph nodes from graph evidence** for Path 3.
-8. Strength-N **judgement of the grammar edges themselves** (verbatim-validated only today).
-9. **Far cross-sentence pairs** beyond the window-derived reach: nominate by shared entity / coreference / keyword, judge.
+8. ~~Strength-N judgement of the grammar edges~~ BUILT (2026-12-01; `OZONE_TEXT_GRAMMAR_EDGE_VOTES`, default on).
+9. ~~Far cross-sentence pairs~~ BUILT (2026-12-01: shared-entity nomination beyond the reach, same validation).
 10. Entities / topics / keywords **by traversal** of the grammar graph (the guide) vs the current separate extraction — decision + build.
 11. `ContainedBy` inverse; cross-chunk coreference merge.
 12. **Path 1 / 2 / 3 comparison runs** on the same files, then confirm Path 3 as the default.

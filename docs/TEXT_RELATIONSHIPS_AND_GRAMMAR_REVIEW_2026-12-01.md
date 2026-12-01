@@ -40,3 +40,9 @@
 - **Invented default removed:** a missing per-sentence `edge_type` became "Performs" (an invented relationship on every such sentence); now no relationship edge (grammar nodes kept).
 - **UI:** `graphRenderers/textNodes.ts` + `textEdges.ts` render Paragraph, GrammarVerb, GrammarModifier, ModalityReference; Coreferences, Follows, Precedes, SubjectOf, ObjectOf, ModifiedBy, ReferencesModality (they were drawn as "not real" or not at all; the file header comment still describes the old state: corrected in place by this note).
 - **Still open:** strength-N judgement of grammar edges themselves; far cross-sentence pairs; traversal-derived entities / topics; Phase 4 paragraph confirm; tests (§1 list + a sentence with a modifier: ModifiedBy present; a sentence without edge_type: no relationship edge).
+
+## 7. Third pass (EDITED, not compiled)
+- **Grammar-edge judgement built:** every proposed per-sentence relationship gets a strength-N yes/no ("does the sentence state this relationship between A and B?") before it can become an edge; a rejected one is kept in the review store; switch: `OZONE_TEXT_GRAMMAR_EDGE_VOTES=0` (default on; one vote set per relationship, i.e. per sentence).
+- **Far cross-sentence pairs built:** sentences sharing an entity (the grammar subject / object texts) with the source but lying beyond its window reach are appended to its candidate list (a second token budget) and validated exactly like near pairs.
+- **Cross-modal container links fixed** (register entry "CROSS-MODAL LINK BUG"): not text-specific but found while reviewing the text modality-reference links.
+- **Still open:** entities / topics by traversal; Phase 4 paragraph confirmation; ContainedBy inverse; cross-chunk coreference merge; tests (a sentence whose proposed relation is false → no edge + a review row; two sentences 30 apart sharing a subject → a cross-sentence relation can form).

@@ -308,3 +308,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | host CreateGraph payloads judge:true; 3D derived size bound | src/orchestrator/file_reader.rs, 3D/glue.rs | EDITED | — | this commit |
 | relationship ledger ratchet (--check-buckets + Rust test) + baseline refresh | tools/relationship_audit/*, tests/relationship_emission_ratchet.rs | EDITED (script RUN: 0 silent / 0 duplicate / 0 unreasoned) | — | this commit |
 | cross-modal link payloads per pipeline (link_action_for) + typed container relations in the text handler | src/orchestrator/graphs.rs, text/main.rs | EDITED | — | this commit |
+| grammar-edge strength-N vote; far cross-sentence pairs by shared entity | text/main.rs | EDITED | — | this commit |
