@@ -104,6 +104,9 @@ pub enum EEGAction {
         extract_bands: bool,
         #[serde(default)]
         detect_artifacts: bool,
+        /// E10 §A 51 (2026-12-01): judge each distinct annotation text's EventType (default false: annotations stay Custom(text))
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Detect specific neurological events
@@ -910,10 +913,12 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             detect_events,
             extract_bands,
             detect_artifacts,
+            judge: run_judge,
         } => {
-            let analysis =
+            let mut analysis =
                 analyze_eeg(&eeg_data, depth, detect_events, extract_bands, detect_artifacts)
                     .await?;
+            if run_judge { judge_annotation_event_types(&mut analysis).await; }
             ("Analyze", EEGResult::Analysis(analysis))
         }
 
@@ -1102,6 +1107,45 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 /// the recording they were handed (the unit test "analysed" a file that does not exist and passed). Fabricated analysis is worse than none, so
 /// they now FAIL with this message until a real implementation exists (real EEG signal work lives in tools/cerebrix-mcp / tools/connectome-mcp).
 const EEG_ANALYSIS_NOT_IMPLEMENTED: &str = "EEG analysis is not implemented in this pipeline: no analysis was performed on the recording (the previous output was synthetic placeholder data and has been removed); use the cerebrix / connectome MCP providers for real EEG signal analysis";
+
+/// E10 §A 51 (2026-12-01): a file annotation is a FACT kept as `Custom(text)`; "what event type is this annotation?" is a judgement. Per
+/// DISTINCT text: one PROPOSAL call names a type from the EventType list (or "none"), then a strength-N yes/no CONFIRMS it ("does the
+/// annotation 'X' denote Y?"). Confirmed → the events with that text get the type; otherwise they stay Custom(text) (never guessed). Every
+/// proposal + verdict is recorded in the analysis metadata (`event_type_judgements`).
+async fn judge_annotation_event_types(analysis: &mut EEGAnalysisResult) {
+    const TYPES: &[&str] = &["Spike", "SharpWave", "SpikeWave", "PolySpike", "Seizure", "SleepSpindle", "KComplex", "SlowWave", "REM", "EyeBlink",
+        "EyeMovement", "Muscle", "Movement", "Electrode", "AlphaBlock", "MuRhythm", "Lambda", "POSTS", "Stimulation", "Response"];
+    let mut texts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for e in &analysis.events { if let EventType::Custom(t) = &e.event_type { if !t.trim().is_empty() { texts.insert(t.clone()); } } }
+    let mut mapped: std::collections::HashMap<String, EventType> = std::collections::HashMap::new();
+    let mut records: Vec<serde_json::Value> = Vec::new();
+    for t in texts {
+        let proposal_prompt = format!(
+            "An EEG recording file carries the annotation text \"{t}\". Which ONE of these event types does it denote: {}? Answer with exactly one \
+             type name from the list, or the word none if no type fits.", TYPES.join(", "));
+        let proposed = match model_call::ask("eeg", "annotation_event_type_proposal", proposal_prompt, 20).await {
+            Ok(r) => r.trim().trim_matches(|c: char| c == '"' || c == '.' || c.is_whitespace()).to_string(),
+            Err(e) => { records.push(serde_json::json!({"annotation": t, "proposal_error": e})); continue; }
+        };
+        let Some(name) = TYPES.iter().find(|n| n.eq_ignore_ascii_case(&proposed)).map(|n| n.to_string()) else {
+            records.push(serde_json::json!({"annotation": t, "proposed": proposed, "result": "no type proposed (kept Custom)"}));
+            continue;
+        };
+        let q = format!("An EEG recording file carries the annotation text \"{t}\". Does this annotation denote the EEG event type {name}?");
+        let yes = judge::confirm(|p: String| model_call::ask("eeg", "annotation_event_type", p, 20), &q, true).await;
+        let mut rec = judge::verdict_record("eeg:annotation_event_type", "proposal call (one model call names a candidate type)", &q, yes);
+        rec["annotation"] = serde_json::json!(t);
+        rec["proposed"] = serde_json::json!(name);
+        records.push(rec);
+        if yes {
+            if let Ok(et) = serde_json::from_value::<EventType>(serde_json::json!(name)) { mapped.insert(t.clone(), et); }
+        }
+    }
+    for e in analysis.events.iter_mut() {
+        if let EventType::Custom(t) = &e.event_type { if let Some(et) = mapped.get(t) { e.event_type = et.clone(); } }
+    }
+    analysis.metadata.insert("event_type_judgements".to_string(), serde_json::json!(records));
+}
 
 async fn analyze_eeg(
     _eeg_data: &EEGData,
