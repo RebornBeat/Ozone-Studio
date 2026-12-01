@@ -824,3 +824,13 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - Also seen: the OpenRouter free candidates fail with "other error" within ~50 ms in this window (cause not read yet).
 - **S19 ROOT CAUSE + FIX (T5b, 2026-12-01 ~14:20 UTC):** pipeline 9's `PromptInput` had no `exclude_models` field, so serde DROPPED it from every nested call, and `/model/call` (fixed in T5) never received an exclusion. Field added (serde default, skipped when absent); prompt crate rebuilt; live with no host restart. Verify: the next text vote is answered by a model other than claude-code.
 - **S19 live note (14:20 UTC):** the coherence vote that still reached claude-code was carried by prompt process 163901, started 10:16:20 local, one minute BEFORE the T5b rebuild (10:17). Its old binary had already dropped exclude_models when forwarding to /model/call (the host-spawned chain process 165386, parent = the host, has no exclude_models in its input). Votes started after 10:17 are the real test.
+- **T5 + T5b LIVE-OK (2026-12-01 14:29 UTC):**
+  - The four text votes started 10:23 local carry `exclude_models: ["mcp:agent:claude-code"]`, and the host's chain processes for them carry it too.
+  - None reached claude-code (no agent request since 14:23).
+  - They ran on BitNet first ("fallback candidate answered … model=bitnet-i2_s"), then openrouter/free.
+- **S20 (2026-12-01, new):** BitNet votes take 219–334 s each here (`latency_ms` 219550 / 225287 / 333888). The 4-vote concurrent route (OZONE_OPT_CONCURRENT_VOTES, high_end) runs 4 BitNet CPU processes at once against one local model. The same vote alone is ~10–30 s (S11b probes).
+  - **To review:** for a LOCAL voter the concurrent vote route costs more than it saves (CPU-bound).
+  - **Candidates:**
+    - (a) sequential votes when the voter is local;
+    - (b) the keep-warm llama-server (one loaded model, parallel slots).
+  - An operator decision under the high_end profile.

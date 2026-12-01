@@ -266,7 +266,7 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | T5 /model/call exclusion matches reported model labels | src/grpc/mod.rs `excluded_chain_id` | EDITED + test written (host build running) | — | 0c9fa02 |
 | T6 voice confirmation votes captured | src/consciousness/voice_loop.rs | EDITED (host build running) | — | caf3be5 |
 | T7 task executor never walks amt-loop records | src/lib.rs | EDITED (host build running) | — | caf3be5 |
-| T5b PromptInput carries exclude_models (S19 root cause: serde dropped it) | prompt/main.rs | unit-tested + built (live, no restart) | prompt tests 3 / 3 (exclude_models round-trip; BitNet template; marker trim); live check pending: next post-10:17 vote not answered by the proposer | 3ce62c3 + tests |
+| T5b PromptInput carries exclude_models (S19 root cause: serde dropped it) | prompt/main.rs | LIVE-OK | prompt tests 3 / 3; live 14:29 UTC: votes carry the exclusion, none reached the proposer (BitNet / openrouter answered) | 3ce62c3 + tests |
 | S11 / S11b unit tests | prompt/main.rs `tests_2026_12_01` | unit-tested | 3 / 3 (closes the PIPELINE_TESTS_NEEDED prompt gap) | this commit |
 | T6 voice votes captured | voice_loop.rs | LIVE-OK | `voice_profile_confirm` rows from 14:15:34 UTC (BitNet, clean YES) | 0435dc8 |
 | host build W4 (T1 / T5 / T6 / T7 + S11 fix 2) | host | unit-tested + LIVE | host lib 394 / 0; restarted 14:10 UTC | 0435dc8 |
