@@ -6,6 +6,7 @@ import DecisionReviewPanel from "../views/capture/DecisionReviewPanel";
 import ModelSwitchTimeline from "../views/capture/ModelSwitchTimeline";
 import RawThoughtPanel from "../views/capture/RawThoughtPanel";
 import ReliabilityDashboard from "../views/capture/ReliabilityDashboard";
+import ReviewStoreView from "../views/capture/ReviewStoreView";
 import ToolCallPanel from "../views/capture/ToolCallPanel";
 
 export const CapturePanel: React.FC = () => (
@@ -21,6 +22,7 @@ export const CapturePanel: React.FC = () => (
     { id: "timeline", label: "Model switches", render: (projectId) => (<><ModelSwitchTimeline projectId={projectId} /></>) },
     { id: "confetti", label: "Confetti bursts", render: (projectId) => (<><ConfettiViewer projectId={projectId} /></>) },
     { id: "reliability", label: "Reliability", render: (projectId) => (<><ReliabilityDashboard projectId={projectId} /></>) },
+    { id: "review-store", label: "Review store", render: () => (<><ReviewStoreView /></>) },
     ]}
   />
 );

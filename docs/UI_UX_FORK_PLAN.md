@@ -341,3 +341,5 @@ land and are verified.
 fork that lands updates this doc's checkbox in place and notes any real
 finding that changes a later batch's assumptions — do not let this doc go
 stale the way earlier plans in this codebase did.
+
+- **2026-12-01 (additive):** E2, E4, E5 are BUILT as Capture tabs (DecisionReviewPanel, ConfettiViewer, ModelSwitchTimeline); these unchecked rows are stale. Open: D2 (optional stretch). New tab: Review store (E14).

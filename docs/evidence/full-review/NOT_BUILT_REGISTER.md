@@ -942,3 +942,9 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - The executor injects vault ApiKey items (label = env-var name) into every pipeline child's env while the vault is unlocked (`provider_env_for_pipelines`).
   - So any chain call whose model entry has no raw `api_key` already reads the vault key. Chain calls use config.toml's keys only because they are present (operator: leave config.toml for now).
   - Switching to vault-only = removing those config values (operator action; no code).
+- **E14 EDITED (2026-12-01, part):** the REVIEW STORE in the UI.
+  - **Host:** GET /capture/rejected-candidates (text T2 rows, newest first, `kind` filter, paged like the other capture routes).
+  - **UI:** `views/capture/ReviewStoreView.tsx` (rejected candidates with kind filters + unparsed model replies) as the Capture panel's "Review store" tab.
+  - **Already reachable / built:** voice confirmation votes = /capture/zero-shot-calls?call_site=voice_profile_confirm (Model calls tab); work-order checklists = the task / work-order views.
+  - **Still open for E14:** T4 retry and T1 stall events are LOG lines only (no capture row): a capture row per retry / stall is the next edit.
+- **E13 FINDING:** UI_UX_FORK_PLAN's open rows E2 (Decision Review panel), E4 (failure / confetti highlighting) and E5 (model-switch timeline) are BUILT: `views/capture/DecisionReviewPanel.tsx`, `ConfettiViewer.tsx`, `ModelSwitchTimeline.tsx` are tabs in CapturePanel. The plan's checkboxes are stale. Only D2 (3D Fabric, optional stretch) remains.

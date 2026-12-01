@@ -1,0 +1,76 @@
+/**
+ * E14 (2026-12-01) — the REVIEW STORE: what the pipelines caught for review instead of dropping.
+ *  - Rejected candidates (GET /capture/rejected-candidates; text T2 / S9): a section / paragraph / sentence / embedded-modality candidate
+ *    a validation rejected — what it proposed, the text it covered, the stage that rejected it, when. Live 2026-12-01: transcript lines
+ *    rejected because their VOTES FAILED (rate limits) before T4, kept here to be judged again.
+ *  - Unparsed replies (GET /capture/unparsed-replies; shared/llm_review.rs): model replies a modality pipeline could not read.
+ * Read-only; nothing here is re-judged from the UI.
+ */
+import React, { useEffect, useState } from "react";
+import { hostGet } from "../../ozoneClient";
+
+type Row = Record<string, any>;
+const box: React.CSSProperties = { border: "1px solid #2a3a4d", borderRadius: 8, padding: "6px 10px", marginBottom: 6, fontSize: 12 };
+const muted: React.CSSProperties = { color: "#8fa7bf" };
+
+function useRows(path: string): { rows: Row[] | null; total: number; err: string | null } {
+  const [state, setState] = useState<{ rows: Row[] | null; total: number; err: string | null }>({ rows: null, total: 0, err: null });
+  useEffect(() => {
+    let cancelled = false;
+    hostGet<{ rows?: Row[]; total?: number }>(path)
+      .then((r) => !cancelled && setState({ rows: r.rows ?? [], total: r.total ?? 0, err: null }))
+      .catch((e) => !cancelled && setState({ rows: null, total: 0, err: e instanceof Error ? e.message : String(e) }));
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+  return state;
+}
+
+export const ReviewStoreView: React.FC = () => {
+  const [kind, setKind] = useState<string>("");
+  const rejected = useRows(`/capture/rejected-candidates?limit=200${kind ? `&kind=${kind}` : ""}`);
+  const unparsed = useRows(`/capture/unparsed-replies?limit=100`);
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 16 }}>
+      <section style={{ minWidth: 0 }}>
+        <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Rejected candidates ({rejected.total})</h3>
+        <div style={{ marginBottom: 8, fontSize: 12 }}>
+          {["", "paragraph", "section", "sentence", "embedded_modality"].map((k) => (
+            <button key={k || "all"} onClick={() => setKind(k)} style={{ marginRight: 6, fontSize: 11, opacity: kind === k ? 1 : 0.6 }}>
+              {k || "all"}
+            </button>
+          ))}
+        </div>
+        {rejected.err && <div style={{ color: "#f0b27a" }}>{rejected.err}</div>}
+        {rejected.rows === null && !rejected.err && <div style={muted}>loading…</div>}
+        {rejected.rows?.length === 0 && <div style={muted}>Nothing rejected has been recorded.</div>}
+        {rejected.rows?.map((r, i) => (
+          <div key={i} style={box}>
+            <div style={muted}>
+              {String(r.ts ?? "").replace("T", " ").slice(0, 19)} · {r.kind} · rejected by {r.rejected_by} · chunk {r.chunk_index}
+            </div>
+            <div style={{ overflowWrap: "anywhere", marginTop: 2 }}>{String(r.covered_text ?? "")}</div>
+            {r.source_path && <div style={{ ...muted, fontSize: 11 }}>{r.source_path}</div>}
+          </div>
+        ))}
+      </section>
+      <section style={{ minWidth: 0 }}>
+        <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Unparsed model replies ({unparsed.total})</h3>
+        {unparsed.err && <div style={{ color: "#f0b27a" }}>{unparsed.err}</div>}
+        {unparsed.rows === null && !unparsed.err && <div style={muted}>loading…</div>}
+        {unparsed.rows?.length === 0 && <div style={muted}>No unparsed reply recorded.</div>}
+        {unparsed.rows?.map((r, i) => (
+          <div key={i} style={box}>
+            <div style={muted}>
+              {String(r.ts ?? r.at ?? "")} · {r.crate ?? r.pipeline ?? ""} · {r.site ?? r.call_site ?? ""}
+            </div>
+            <div style={{ overflowWrap: "anywhere", marginTop: 2, fontFamily: "monospace", fontSize: 11 }}>{String(r.raw ?? r.reply ?? r.response ?? "").slice(0, 600)}</div>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+};
+
+export default ReviewStoreView;

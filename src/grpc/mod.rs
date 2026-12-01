@@ -4348,6 +4348,35 @@ async fn get_unparsed_replies(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct RejectedCandidatesQuery {
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+    pub kind: Option<String>,
+}
+
+/// GET /capture/rejected-candidates — E14 (2026-12-01): the text pipeline's review store (`model_calls/rejected_candidates.jsonl`, T2): every
+/// section / paragraph / sentence / embedded-modality candidate a validation rejected, with what it proposed, the text it covered, the stage
+/// that rejected it and when. Newest first; `kind` filters (paragraph, section, sentence, embedded_modality).
+async fn get_rejected_candidates(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<RejectedCandidatesQuery>,
+) -> Json<serde_json::Value> {
+    let data_dir = {
+        let runtime = state.runtime.read().await;
+        runtime.config.general.data_dir.clone()
+    };
+    let path = format!("{}/model_calls/rejected_candidates.jsonl", data_dir);
+    let mut rows: Vec<serde_json::Value> = read_jsonl(&path);
+    rows.reverse();
+    let filtered: Vec<&serde_json::Value> = rows.iter().filter(|r| q.kind.as_deref().map_or(true, |k| r.get("kind").and_then(|v| v.as_str()) == Some(k))).collect();
+    let total = filtered.len();
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(CAPTURE_DEFAULT_LIMIT).min(CAPTURE_MAX_LIMIT);
+    let page: Vec<&serde_json::Value> = filtered.into_iter().skip(offset).take(limit).collect();
+    Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ZeroShotQuery {
     pub offset: Option<usize>,
     pub limit: Option<usize>,
@@ -6186,6 +6215,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         )
         // 2026-11-27: model replies the modality pipelines could not read (shared/llm_review.rs) — the review loop's input, never dropped
         .route("/capture/unparsed-replies", get(get_unparsed_replies))
+        // E14 (2026-12-01): rejected text candidates kept for review (T2 / S9) — the review store, never dropped
+        .route("/capture/rejected-candidates", get(get_rejected_candidates))
         .route("/capture/tool-calls", get(get_tool_calls))
         .route("/config/get", post(get_config))
         .route("/config/set", post(set_config))
