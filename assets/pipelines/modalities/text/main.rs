@@ -5397,6 +5397,49 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         &self,
         mut chunks: Vec<ProcessedChunk>,
     ) -> Vec<ProcessedChunk> {
+        // PHASE 4 CONFIRMATION of paragraphs that ALREADY exist (Path 1 / Path 3; 2026-12-01, MASTER_OPEN_ITEMS 7). Path 3's boundaries came from layout +
+        // a proposal + votes made BEFORE the grammar graph existed. Now the graph can contest them: two adjacent paragraphs in a chunk that are tied by
+        // GRAPH EVIDENCE (a cross-sentence relationship, or one coreference chain with a mention in each) are NOMINATED for merging; a strength-N yes/no
+        // "do these two form one paragraph?" decides. Confirmed → merged (sentences retied, count summed); rejected → the boundary stands and the
+        // pair is kept in the review store. No evidence → nothing happens (the boundary was already judged). Within a chunk only; cross-chunk
+        // boundaries are the paragraph carry's job.
+        for ci in 0..chunks.len() {
+            let mut k = 0;
+            while k + 1 < chunks[ci].paragraph_nodes.len() {
+                let (a_id, b_id) = (chunks[ci].paragraph_nodes[k].node_id, chunks[ci].paragraph_nodes[k + 1].node_id);
+                let members = |pid: u64, c: &ProcessedChunk| -> Vec<u64> { c.sentence_nodes.iter().filter(|s| s.paragraph_id == Some(pid)).map(|s| s.node_id).collect() };
+                let (ma, mb) = (members(a_id, &chunks[ci]), members(b_id, &chunks[ci]));
+                if ma.is_empty() || mb.is_empty() { k += 1; continue; }
+                let linked = chunks[ci].cross_sentence_relationships.iter().any(|r| (ma.contains(&r.from_sentence_id) && mb.contains(&r.to_sentence_id)) || (mb.contains(&r.from_sentence_id) && ma.contains(&r.to_sentence_id)))
+                    || chunks[ci].coreference_chains.iter().any(|ch| ch.mentions.iter().any(|m| ma.contains(&m.sentence_id)) && ch.mentions.iter().any(|m| mb.contains(&m.sentence_id)));
+                if !linked { k += 1; continue; }
+                let text_of = |ids: &[u64], c: &ProcessedChunk| -> String { c.sentence_nodes.iter().filter(|s| ids.contains(&s.node_id)).map(|s| s.content.as_str()).collect::<Vec<_>>().join(" ") };
+                let (ta, tb) = (text_of(&ma, &chunks[ci]), text_of(&mb, &chunks[ci]));
+                let q = format!(
+                    r#"Two adjacent paragraphs of one text are tied by graph evidence (a relationship or a shared entity across the boundary).
+
+PARAGRAPH A: "{ta}"
+PARAGRAPH B: "{tb}"
+
+QUESTION: do these two form ONE paragraph (the boundary between them is wrong)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#
+                );
+                if self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                    let b = chunks[ci].paragraph_nodes.remove(k + 1);
+                    for sn in chunks[ci].sentence_nodes.iter_mut() { if sn.paragraph_id == Some(b_id) { sn.paragraph_id = Some(a_id); } }
+                    let a = &mut chunks[ci].paragraph_nodes[k];
+                    a.sentence_count += b.sentence_count;
+                    a.position.end_offset = if b.position.end_offset == usize::MAX { usize::MAX } else { a.position.end_offset.max(b.position.end_offset) };
+                    // stay on k: the merged paragraph may tie to the next one too
+                } else {
+                    catch_rejected_candidate("paragraph_merge", "phase4_paragraph_confirmation", chunks[ci].index, &serde_json::json!({ "merge_of": [a_id, b_id] }), &format!("{ta} || {tb}"));
+                    k += 1;
+                }
+            }
+        }
+
         // Global sentence index: (global order, chunk idx, sentence idx).
         let mut global: Vec<(usize, usize, usize)> = Vec::new();
         for (ci, chunk) in chunks.iter().enumerate() {

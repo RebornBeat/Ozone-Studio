@@ -48,3 +48,5 @@
 - **Still open:** entities / topics by traversal; Phase 4 paragraph confirmation; ContainedBy inverse; cross-chunk coreference merge; tests (a sentence whose proposed relation is false → no edge + a review row; two sentences 30 apart sharing a subject → a cross-sentence relation can form).
 
 - **Cross-chunk coreference merge (2026-12-01, EDITED):** chains with the same canonical form are nominated, a strength-N yes/no on both anchor sentences decides; confirmed → one chain; rejected → review store row kind `coreference_merge`. Test: the same name in two chunks referring to one entity merges; two different people sharing a name stay apart.
+
+- **Phase 4 paragraph confirmation (2026-12-01, EDITED):** adjacent paragraphs in a chunk tied by a cross-sentence relationship or a shared coreference chain are nominated; a strength-N vote decides merge; rejected → review store kind `paragraph_merge`. Test: two paragraphs with a Causes relation across the boundary and a vote YES → one ParagraphNode with summed sentence_count and all sentences retied.

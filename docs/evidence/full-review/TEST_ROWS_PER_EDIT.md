@@ -312,3 +312,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | judgment rollup route + UI | src/grpc/mod.rs, ui ReviewStoreView.tsx | EDITED | — | this commit |
 | ContainedBy inverse for every Contains edge (text) | text/main.rs | EDITED | — | this commit |
 | cross-chunk coreference merge (nominate by canonical form, strength-N vote) | text/main.rs | EDITED | — | this commit |
+| Phase 4 paragraph confirmation (merge graph-tied adjacent paragraphs by vote) | text/main.rs | EDITED | — | this commit |

@@ -77,4 +77,4 @@
 | Default for all models (E3/E4) | `ProcessingPath::Path3` default; host Auto → Path 3 (model-class split removed); Paths 1 / 2 stay selectable |
 
 **Call cost per chunk (typical):** 1 clean + 1 listing per layout span + 1 boundary proposal + votes only at disagreements + 1 vote-set per CHANGED sentence. Path 1: ≥ 7 per paragraph. Path 2: ≥ 11 per sentence.
-**Still open:** Phase 4's graph-evidence confirm / merge of paragraphs for Path 3 (it runs as for Path 2 where a chunk has no paragraph nodes; confirming nodes that exist is the next refinement); comparison runs Path 1 / 2 / 3 on the same files (design §4).
+**Phase 4 confirm built 2026-12-01 (see MASTER_OPEN_ITEMS 7). Earlier note:** graph-evidence confirm / merge of paragraphs for Path 3 (it runs as for Path 2 where a chunk has no paragraph nodes; confirming nodes that exist is the next refinement); comparison runs Path 1 / 2 / 3 on the same files (design §4).

@@ -10,7 +10,7 @@ Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2
 6. Per-modality **UI renderers** for newly emitted types (text done).
 
 ## B. Text
-7. Phase 4 **confirm / merge of paragraph nodes from graph evidence** for Path 3.
+7. ~~Phase 4 confirm / merge of paragraphs~~ BUILT 2026-12-01 (graph-tied adjacent paragraphs nominated, strength-N vote, merge or review row `paragraph_merge`; within a chunk).
 8. ~~Strength-N judgement of the grammar edges~~ BUILT (2026-12-01; `OZONE_TEXT_GRAMMAR_EDGE_VOTES`, default on).
 9. ~~Far cross-sentence pairs~~ BUILT (2026-12-01: shared-entity nomination beyond the reach, same validation).
 10. Entities / topics / keywords **by traversal** of the grammar graph (the guide) vs the current separate extraction — decision + build.
