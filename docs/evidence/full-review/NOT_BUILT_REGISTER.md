@@ -776,3 +776,9 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - the walk built a new AMT for the request text "AMT re-expansion [InitialBuild] container X — initial main AMT for this project" (54050 from 53962);
     - that AMT appended a new candidate → a new task → a new walk …
   - **Edit:** `src/lib.rs` task executor takes the first queued task that is NOT an `amt-loop` record (scans up to 200 queued); amt-loop records are run and completed by the AMT loop only.
+- **T5 ROOT CAUSE CORRECTED + EDITED (2026-12-01):** S7 was NOT a direct pipeline-9 path. The live text process had neither OZONE_MODEL_OVERRIDE_JSON nor OZONE_PROMPT_DIRECT, so its votes DID go through `/model/call`.
+  - **The cause:** `/model/call` filtered the chain with `!exclude.contains(id)`, comparing chain ids ("claude-code", "bitnet-i2_s") against the `model_used` labels a call reports ("mcp:agent:claude-code", "bitnet:/…/ggml-model-i2_s.gguf"). They never matched, so the proposing agent was never excluded.
+  - **Edit:** `src/grpc/mod.rs` `excluded_chain_id` (matches id, identifier, `<kind>:<id|identifier>`, the local model path / `bitnet:<path>`) is used for both the chain filter and the primary check.
+  - **Unit test:** `excluded_chain_id_tests` uses the real labels.
+  - My earlier S7 statement ("a direct path") is superseded by this evidence.
+  - The agent request's `origin.call_site` showing "prompt" is the agent-provider row's own origin label (from the executed pipeline-9 call), not the site; the site is captured by `/model/call` (`capture_loop_model_call(site…)`).

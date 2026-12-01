@@ -7329,6 +7329,51 @@ const JUDGE_SITES: &[(&str, &str)] = &[
     ("isomer_review", "You judge whether two molecular notations describe the SAME molecule, stereochemistry included, from both notations and their measured properties (formula, mass, rings). The native isomorphism search could not decide (its budget ran out). Answer YES only if they are clearly the same molecule."),
 ];
 
+/// T5 / S7: is chain entry `id` (a chain id, an available model's `name`, or its `identifier`) one of the models in `exclude`, where `exclude`
+/// holds the `model_used` labels calls report? A model is reported as its id, its identifier, `<kind>:<id>` / `<kind>:<identifier>` (e.g.
+/// "mcp:agent:claude-code"), or its local model path ("bitnet:<path>" or the bare path).
+pub(crate) fn excluded_chain_id(id: &str, exclude: &[String], available: &[crate::config::AvailableModel]) -> bool {
+    let model = available.iter().find(|m| m.name == id || m.identifier == id);
+    exclude.iter().any(|used| {
+        let used = used.as_str();
+        if used == id || used.ends_with(&format!(":{id}")) {
+            return true;
+        }
+        let Some(m) = model else { return false };
+        if used == m.identifier || used.ends_with(&format!(":{}", m.identifier)) {
+            return true;
+        }
+        match m.local_model_path.as_deref() {
+            Some(p) if !p.is_empty() => used == p || used.ends_with(&format!(":{p}")),
+            _ => false,
+        }
+    })
+}
+
+#[cfg(test)]
+mod excluded_chain_id_tests {
+    use super::excluded_chain_id;
+
+    #[test]
+    fn a_model_is_excluded_under_every_label_it_reports() {
+        // the real labels seen live 2026-12-01: the agent reports "mcp:agent:claude-code"; BitNet reports "bitnet:<model path>"
+        let available: Vec<crate::config::AvailableModel> = serde_json::from_value(serde_json::json!([
+            {"name": "BitNet (Local)", "model_type": "bitnet", "identifier": "bitnet-i2_s", "context_length": 4096,
+             "local_model_path": "/m/ggml-model-i2_s.gguf"},
+            {"name": "claude-code", "model_type": "mcp", "identifier": "claude-code", "context_length": 200000}
+        ])).unwrap();
+        let ex = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(excluded_chain_id("claude-code", &ex(&["mcp:agent:claude-code"]), &available));
+        assert!(excluded_chain_id("bitnet-i2_s", &ex(&["bitnet:/m/ggml-model-i2_s.gguf"]), &available));
+        assert!(excluded_chain_id("bitnet-i2_s", &ex(&["bitnet-i2_s"]), &available));
+        // other models are untouched
+        assert!(!excluded_chain_id("bitnet-i2_s", &ex(&["mcp:agent:claude-code"]), &available));
+        assert!(!excluded_chain_id("claude-code", &ex(&["bitnet:/m/ggml-model-i2_s.gguf"]), &available));
+        assert!(!excluded_chain_id("openrouter/free", &ex(&["mcp:agent:claude-code", "bitnet:/m/ggml-model-i2_s.gguf"]), &available));
+        assert!(!excluded_chain_id("claude-code", &[], &available));
+    }
+}
+
 /// 2026-11-30 (M2; CALL_SITE_EXPANSION_REVIEW §A row 69-D): a NESTED pipeline call site (modality pipeline → pipeline 9) asks the host to run
 /// its model call through the user-defined chain — the same precedent as `/judge/yes_no`. Before, such calls used the bare base [models]
 /// config (no chain): with no OpenRouter key in env they failed outright (3,847 failures in one run). Internal token only.
@@ -7355,7 +7400,11 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
         let m = &rt.config.models;
         let walk = !trace.is_empty() && crate::trace::is_walk(&trace);
         let (order, free_only) = if walk { (m.fallback.order.clone(), m.fallback.free_only) } else { (m.meta_fallback.order.clone(), m.meta_fallback.free_only) };
-        let order: Vec<String> = order.into_iter().filter(|id| !exclude.contains(id)).collect();
+        // T5 / S7 (2026-12-01): `exclude_models` carries what the answering call REPORTED as `model_used` ("mcp:agent:claude-code",
+        // "bitnet:/…/ggml-model-i2_s.gguf", an API slug), while the chain lists ids ("claude-code", "bitnet-i2_s"). Comparing them as equal
+        // strings never matched, so a vote went straight back to the model that made the proposal (live: text votes answered by the
+        // proposing agent). `excluded_chain_id` matches every label a chain entry is reported under.
+        let order: Vec<String> = order.into_iter().filter(|id| !excluded_chain_id(id, &exclude, &m.available_models)).collect();
         let api_model = if m.model_type == "api" { m.api_model.clone() } else { None };
         (executor, m.available_models.clone(), order, free_only, walk, api_model)
     }; // the runtime lock is released before the (possibly long, agent-awaiting) model call
@@ -7365,7 +7414,7 @@ async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::Hea
     let result = if walk {
         let primary = crate::orchestrator::primary_model_identity(&input, api_model.as_deref());
         // M4: an excluded primary is skipped (the chain below starts after it)
-        let primary_excluded = primary.as_ref().map(|p| exclude.contains(p)).unwrap_or(false);
+        let primary_excluded = primary.as_ref().map(|p| excluded_chain_id(p, &exclude, &available)).unwrap_or(false);
         let mut r = if primary_excluded { Err(format!("primary {primary:?} excluded for this call")) } else { executor.execute(9, input.clone()).await };
         if crate::orchestrator::PromptOrchestrator::is_unusable_pipeline9_result(9, &r) {
             r = crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
