@@ -276,3 +276,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | S16 doctrines vs methodologies | (review) | — | 7 present; checkpoint methodology created live 13:54 UTC; 3 missing | 5b7f95e |
 | T4 failed vote re-asked with backoff, never counted as no | shared/contracts/k_validation.rs | unit-tested (text crate) | text 45 / 0 / 1 incl. a_failed_vote_is_asked_again_never_counted_as_no; host build running | d8b2e61 |
 | T4 host tests | host lib | unit-tested | 395 / 0 (incl. T4 test via shared_contracts); host release building | d8b2e61 |
+| S20 BitNet concurrent votes 219–334 s each (finding) | k_validation concurrent route + local voter | — | measured live 14:29 UTC (latency_ms 219550 / 225287 / 333888); operator decision | 22421f4 |

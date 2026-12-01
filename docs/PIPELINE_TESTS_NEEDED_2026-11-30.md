@@ -93,3 +93,6 @@ Build only, per the standing order (consciousness last, no behaviour edits). Tes
   - **Still needed:**
     - a live T4 check after the restart (a failed vote shows "retry N" in the text stderr / host log and the line is NOT rejected);
     - a test that a tool-only catalog model is kept out of a text chain (S21).
+- **IDs (2026-12-01):**
+  - **T5b:** covered by prompt `exclude_models_survives_the_trip_to_the_host`.
+  - **S20:** still needs a timing check (one vote alone vs four concurrent on BitNet) after the operator's route decision.
