@@ -32,6 +32,11 @@ mod link_handler;
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -106,7 +111,8 @@ pub enum BiologyModalityAction {
     QueryGraph { graph_id: u64, query: BiologyGraphQuery },
     /// 2026-11-27 (EDITED, uncompiled/untested): read a directed regulatory edge list natively (grn.rs: autoregulation kept, sign words /
     /// values kept, unknown signs null, every record kept, feed-forward loops). Read-only: no graph is stored by this action.
-    ReadRegulatoryNetwork { path: String },
+    /// E10 §A 53 / 59 (2026-12-01): `judge` runs the GRN JUDGEMENT SITES (free-text sign labels; regulatory hubs). Default false: rule output.
+    ReadRegulatoryNetwork { path: String, #[serde(default)] judge: bool },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: BiologySemanticHook },
     ExportProduct { graph_id: u64, format: BiologyExportFormat },
@@ -2445,8 +2451,9 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
             Ok(BiologyModalityOutput { success: true, query_result: Some(result), ..Default::default() })
         }
 
-        BiologyModalityAction::ReadRegulatoryNetwork { path } => {
-            let r = grn::read_grn(&path)?;
+        BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
+            let mut r = grn::read_grn(&path)?;
+            if run_judge { judge_grn(&executor, &mut r).await; }
             Ok(BiologyModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 
@@ -2643,5 +2650,83 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+/// E10 §A 59 + 53 (2026-12-01): the GRN JUDGEMENT SITES.
+///   59 — an edge whose records carry a free-text label (not a number, not a listed sign word) has sign UNKNOWN; each DISTINCT label is judged
+///        "does it mean activation?" then, if not, "does it mean repression?" (strength-N yes/no each). A label judged neither stays unknown
+///        (never guessed). Judged signs fill the edges (`sign_judgement` records how) and FFL coherence is recomputed where all three signs are
+///        now known.
+///   53 — "is this gene a regulatory hub?": the degree rule only NOMINATES (out-degree at or above the distribution's upper quartile and >= 2);
+///        each nominee is judged with the whole degree distribution in the question. Every gene keeps its measured degrees; nominees carry
+///        `hub_judgement`.
+async fn judge_grn(executor: &PipelineExecutor, r: &mut serde_json::Value) {
+    let ask = move |p: String| async move { executor.llm_zero_shot(&p, 20).await };
+    // ── 59: free-text labels → judged signs (per distinct label)
+    let mut labels: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for e in r["edges"].as_array().cloned().unwrap_or_default() {
+        if !e["sign"].is_null() || e["sign_conflict"].as_bool() == Some(true) { continue; }
+        for rec in e["records"].as_array().cloned().unwrap_or_default() {
+            if let Some(l) = rec["label"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) { labels.insert(l); }
+        }
+    }
+    let mut meaning: std::collections::HashMap<String, (Option<i64>, serde_json::Value)> = std::collections::HashMap::new();
+    for l in labels {
+        let qa = format!("In a gene regulatory network file, edges (regulator → target) are labelled with the word or phrase \"{l}\". Does this label mean ACTIVATION (positive regulation: the regulator increases the target's expression)?");
+        if judge::confirm(ask, &qa, true).await {
+            meaning.insert(l.clone(), (Some(1), judge::verdict_record("biology:grn_sign", "free-text edge label (no listed sign word)", &qa, true)));
+            continue;
+        }
+        let qr = format!("In a gene regulatory network file, edges (regulator → target) are labelled with the word or phrase \"{l}\". Does this label mean REPRESSION (negative regulation: the regulator decreases the target's expression)?");
+        let rep = judge::confirm(ask, &qr, true).await;
+        meaning.insert(l.clone(), (if rep { Some(-1) } else { None }, judge::verdict_record("biology:grn_sign", "free-text edge label (no listed sign word)", &qr, rep)));
+    }
+    if let Some(edges) = r.get_mut("edges").and_then(|e| e.as_array_mut()) {
+        for e in edges.iter_mut() {
+            if !e["sign"].is_null() || e["sign_conflict"].as_bool() == Some(true) { continue; }
+            let judged: std::collections::BTreeSet<i64> = e["records"].as_array().cloned().unwrap_or_default().iter()
+                .filter_map(|rec| rec["label"].as_str().map(|x| x.trim().to_string()))
+                .filter_map(|l| meaning.get(&l).and_then(|m| m.0)).collect();
+            let recs: Vec<serde_json::Value> = e["records"].as_array().cloned().unwrap_or_default().iter()
+                .filter_map(|rec| rec["label"].as_str().and_then(|l| meaning.get(l.trim())).map(|m| m.1.clone())).collect();
+            if !recs.is_empty() { e["sign_judgement"] = serde_json::json!(recs); }
+            match judged.len() {
+                1 => { e["sign"] = serde_json::json!(judged.iter().next().copied()); e["sign_basis"] = serde_json::json!("judged from a free-text label"); }
+                n if n > 1 => { e["sign_conflict"] = serde_json::json!(true); }
+                _ => {}
+            }
+        }
+    }
+    // recompute FFL coherence with the judged signs (only where all three are known)
+    let sign_of: std::collections::HashMap<(String, String), i64> = r["edges"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|e| Some(((e["source"].as_str()?.to_string(), e["target"].as_str()?.to_string()), e["sign"].as_i64()?))).collect();
+    if let Some(ffls) = r.get_mut("feed_forward_loops").and_then(|f| f.as_array_mut()) {
+        for f in ffls.iter_mut() {
+            let (x, y, z) = (f["x"].as_str().unwrap_or("").to_string(), f["y"].as_str().unwrap_or("").to_string(), f["z"].as_str().unwrap_or("").to_string());
+            let get = |a: &str, b: &str| sign_of.get(&(a.to_string(), b.to_string())).copied();
+            if let (Some(a), Some(b), Some(c)) = (get(&x, &y), get(&y, &z), get(&x, &z)) { f["coherent"] = serde_json::json!(c == a * b); }
+        }
+    }
+    // ── 53: hub nominees (upper quartile of out-degree, >= 2) judged with the distribution
+    let mut outs: Vec<u64> = r["genes"].as_array().cloned().unwrap_or_default().iter().filter_map(|g| g["out_degree"].as_u64()).collect();
+    if outs.is_empty() { return; }
+    outs.sort_unstable();
+    let q = |p: f64| outs[((outs.len() - 1) as f64 * p).round() as usize];
+    let (median, p75, max) = (q(0.5), q(0.75), *outs.last().unwrap_or(&0));
+    let n_genes = outs.len();
+    let edges_n = r["edges"].as_array().map(|e| e.len()).unwrap_or(0);
+    if let Some(genes) = r.get_mut("genes").and_then(|g| g.as_array_mut()) {
+        for g in genes.iter_mut() {
+            let od = g["out_degree"].as_u64().unwrap_or(0);
+            if od < p75.max(2) { continue; }
+            let qh = format!(
+                "Gene regulatory network of {n_genes} genes and {edges_n} regulatory edges. Out-degree (number of genes each regulates): median {median}, \
+                 upper quartile {p75}, maximum {max}. Gene \"{}\" regulates {od} genes and is regulated by {}. Is \"{}\" a REGULATORY HUB of this \
+                 network (a regulator controlling an unusually large share of it)?",
+                g["name"].as_str().unwrap_or("?"), g["in_degree"], g["name"].as_str().unwrap_or("?"));
+            let yes = judge::confirm(ask, &qh, true).await;
+            g["hub_judgement"] = judge::verdict_record("biology:grn_hub", "out-degree >= upper quartile and >= 2 (nomination)", &qh, yes);
+        }
     }
 }
