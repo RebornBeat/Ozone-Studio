@@ -43,6 +43,11 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -2044,6 +2049,38 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// E10 §A 63 (2026-12-01): the 0.5 %-of-tiles detail rule only NOMINATES "zone A is a detail (PartOf) of zone B". Each nomination is judged
+/// strength-N yes/no with the measured evidence (both zones' value class, mean, tiles, area share, shared boundary). A NO keeps the zone on
+/// its own (the PartOf row stays, marked `rejected`, for review — never dropped); each row carries its verdict record.
+async fn judge_tile_zone_details(out: String) -> String {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&out) else { return out };
+    let zones = v["zones"].clone();
+    let adjacency = v["adjacency"].clone();
+    let executor = PipelineExecutor::new();
+    let ex = &executor;
+    if let Some(rows) = v.get_mut("part_of").and_then(|p| p.as_array_mut()) {
+        for row in rows.iter_mut() {
+            let (Some(i), Some(j)) = (row["zone"].as_u64(), row["of"].as_u64()) else { continue };
+            let (zi, zj) = (&zones[i as usize], &zones[j as usize]);
+            let shared = adjacency.as_array().and_then(|a| a.iter().find(|e| {
+                let (a, b) = (e["a"].as_u64(), e["b"].as_u64());
+                (a == Some(i) && b == Some(j)) || (a == Some(j) && b == Some(i))
+            })).and_then(|e| e["shared_tile_edges"].as_u64()).unwrap_or(0);
+            let q = format!(
+                "Measured field (e.g. a thermal image) split into tile zones by value class relative to this field. Zone A: {} values, mean {:.4}, \
+                 {} tiles ({:.2}% of the field). Zone B: {} values, mean {:.4}, {} tiles ({:.2}% of the field). They share {} tile edges. Is zone A \
+                 a DETAIL that belongs to zone B (a small part of the same region, not a separate feature of its own)?",
+                zi["value_class"].as_str().unwrap_or("?"), zi["mean_value"].as_f64().unwrap_or(f64::NAN), zi["tiles"], zi["area_share"].as_f64().unwrap_or(0.0) * 100.0,
+                zj["value_class"].as_str().unwrap_or("?"), zj["mean_value"].as_f64().unwrap_or(f64::NAN), zj["tiles"], zj["area_share"].as_f64().unwrap_or(0.0) * 100.0,
+                shared);
+            let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+            row["judgement"] = judge::verdict_record("thermal:detail_zone", "zone under 0.5 % of tiles → the neighbour with the most shared boundary (legacy rule)", &q, yes);
+            if !yes { row["rejected"] = serde_json::json!(true); }
+        }
+    }
+    v.to_string()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -2072,7 +2109,20 @@ fn main() {
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
     // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ComputeGridRegions) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
-    if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
+    if let Some(out) = real::try_handle(&input_json) {
+        // E10 §A 63: `"judge": true` runs the detail-zone JUDGEMENT SITE over ComputeTileZones' PartOf nominations
+        let want_judge = serde_json::from_str::<serde_json::Value>(&input_json).ok()
+            .map(|v| v.get("type").and_then(|t| t.as_str()) == Some("ComputeTileZones") && v.get("judge").and_then(|j| j.as_bool()).unwrap_or(false))
+            .unwrap_or(false);
+        let out = if want_judge {
+            match tokio::runtime::Runtime::new() {
+                Ok(rt) => rt.block_on(judge_tile_zone_details(out)),
+                Err(e) => { eprintln!("thermal: no async runtime for the judgement site ({e}); the PartOf rows stay unjudged nominations"); out }
+            }
+        } else { out };
+        println!("{}", out);
+        return;
+    }
     // RAW-DATA DESIGN LADDER (2026-10-16): see radar/main.rs for the full
     // rationale — refuse a text-only thermal mention (no real data source)
     // cleanly, before the generic parse produces a raw serde error.

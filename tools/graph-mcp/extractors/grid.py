@@ -34,6 +34,11 @@ def extract(path):
         g.edge(root, n, "Contains"); zn.append(n)
     for e in o["adjacency"]:
         g.edge(zn[e["a"]], zn[e["b"]], "AdjacentTo", shared_tile_edges=e["shared_tile_edges"]); g.edge(zn[e["a"]], zn[e["b"]], e["direction"])
-    for e in o["part_of"]: g.edge(zn[e["zone"]], zn[e["of"]], "PartOf")
+    # §A 63 (2026-12-01): PartOf comes from the detail-size RULE (a nomination). Judged NO → no edge (the row stays in the engine output for
+    # review); judged YES → PartOf with its verdict; unjudged (no model on this route) → PartOf that says it is a nomination.
+    for e in o["part_of"]:
+        if e.get("rejected"): continue
+        j = e.get("judgement")
+        g.edge(zn[e["zone"]], zn[e["of"]], "PartOf", **({"judgement": j} if j else {"nominated": True, "basis": "zone under 0.5 % of tiles -> most-shared neighbour (rule)"}))
     return g.out([f"Field {os.path.basename(path)}: {len(zn)} value zones from a {o['tile_cols']}x{o['tile_rows']} tile traversal (native engine; every zone kept)."],
                  tile_classes=o["tile_classes"], tile_cols=o["tile_cols"], tile_rows=o["tile_rows"], tercile_cuts=o["tercile_cuts"], rules=o["rules"], engine="native thermal ComputeTileZones", entry_points=[root])
