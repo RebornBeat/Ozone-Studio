@@ -260,3 +260,5 @@ Details + per-item table: TEXT_PATH3_COMBINED_DESIGN §5.
 - E9 / E10 leftovers (§8.3);
 - the §4 verify list;
 - build + tests (§8.5), now also: Path 3 (one-utterance-per-line file, prose file, no-blank-line file, multi-chunk open paragraph; compare calls / bytes covered vs Paths 1 / 2); a multi-intent request (branch coverage appends an Address step); a step whose tool nominee is judged NO.
+
+**§11.2 last row CLOSED (EDITED):** `propose_tools_for_step` — when no tool survives word overlap + judgement, one zero-shot call (`tool_search_proposal`, captured) proposes tools by meaning from the registered HTTP tools; each proposal passes the same strength-N judgement before it is called. Left now: Path 3 comparison runs + Phase 4 confirm / merge; E9 / E10 leftovers (§8.3); the §4 verify list; build + tests.

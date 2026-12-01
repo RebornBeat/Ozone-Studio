@@ -110,6 +110,41 @@ async fn judge_tool_serves_step(step_description: &str, tool: &str, capabilities
     Some(yes)
 }
 
+/// TOOL SEARCH PROPOSAL (2026-12-01): word overlap can only nominate tools that SHARE A WORD with the step — a tool that fits by meaning
+/// but not by wording is never nominated. When no nominee survives, one zero-shot call lists the registered HTTP tools (name + declared
+/// capabilities) and the step, and the model proposes the tools that might serve it; every proposal still goes through the same strength-N
+/// yes/no judgement above before it is called. The proposal only nominates. No judge installed → no proposal (as before).
+async fn propose_tools_for_step(step_description: &str, applicable_tools: &[Value]) -> Vec<(String, String, String)> {
+    let Some(executor) = TOOL_JUDGE.read().ok().and_then(|g| g.clone()) else { return Vec::new() };
+    let mut cands: Vec<(String, String, String)> = Vec::new();
+    for t in applicable_tools {
+        let name = t.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let endpoint = t.get("endpoint").and_then(|v| v.as_str()).unwrap_or("");
+        if name.is_empty() || t.get("source").and_then(|v| v.as_str()) == Some("methodology-binding") { continue; }
+        if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") { continue; }
+        let caps = t.get("capabilities").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+        cands.push((name, caps, endpoint.to_string()));
+    }
+    if cands.is_empty() { return Vec::new(); }
+    let list = cands.iter().map(|(n, c, _)| format!("- {n}: {}", if c.is_empty() { "(no capabilities declared)" } else { c })).collect::<Vec<_>>().join("\n");
+    let prompt = format!(
+        "STEP TO PERFORM:\n{step_description}\n\nREGISTERED TOOLS:\n{list}\n\nWhich of these tools might help perform this step? Answer ONLY valid JSON: {{\"tools\": [\"tool_name\", ...]}} — the exact names, or an empty list when none fits."
+    );
+    let input = serde_json::json!({"prompt": prompt, "max_tokens": 300, "temperature": 0.0,
+        "system_prompt": "You nominate registered tools that might serve a step. Return only valid JSON."});
+    let res = executor.execute(9, input).await;
+    crate::orchestrator::PromptOrchestrator::capture_loop_model_call("tool_search_proposal", &prompt, &res);
+    let names: Vec<String> = match &res {
+        Ok(r) => r.get("response").and_then(|x| x.as_str()).and_then(|t| {
+            let start = t.find('{')?;
+            let end = t.rfind('}')?;
+            serde_json::from_str::<Value>(&t[start..=end]).ok()
+        }).and_then(|v| v.get("tools").and_then(|a| a.as_array()).cloned()).unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        Err(_) => Vec::new(),
+    };
+    cands.into_iter().filter(|(n, _, _)| names.iter().any(|p| p == n)).collect()
+}
+
 /// Pick the tools worth calling for this step: `matched` entries first
 /// (stage 3 keyword-matched them to the request), then a cheap word-overlap
 /// check between the step's own description and the tool's name +
@@ -204,6 +239,14 @@ pub async fn tool_context_for_step_gated(
             continue;
         }
         tools.push((name, caps, endpoint));
+    }
+    if tools.is_empty() {
+        // nothing survived word overlap + judgement: ask for PROPOSALS by meaning, then judge each the same way
+        for (name, caps, endpoint) in propose_tools_for_step(step_description, applicable_tools).await {
+            if judge_tool_serves_step(step_description, &name, &caps).await == Some(true) {
+                tools.push((name, caps, endpoint));
+            }
+        }
     }
     if tools.is_empty() {
         return None;
