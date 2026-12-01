@@ -735,3 +735,24 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - Each retry starts from zero, so it can never finish.
   - Conflicts with "no response cap / failure pauses + resumes".
   - Next: find the ceiling's source (executor watchdog) and whether progress can resume (checkpointed chunks) instead of restarting.
+
+## T. DECISIONS 2026-12-01 (operator: "never kill — pause and resume … keep yes for review … you decide on all other open decisions … ensure all edits captured, no omission")
+- **T1 (S15) NO EXECUTION LIMIT, NEVER KILL (operator ruling):** "there is no limit … we never kill, it pauses and resumes, never killed; we always find clean pause and resume instead of killing and restarting from zero."
+  - The executor's `ABS_CEILING` (1800 s, src/pipeline/executor.rs:107) violates this: it KILLS the child, and graph-on-link's retry restarts the analysis from zero.
+  - **TO BUILD:**
+    - remove the kill ceiling;
+    - a long pipeline is never killed for time;
+    - a stop that must happen (operator stop, shutdown, cancel) is a clean PAUSE at a call-site boundary with progress kept, and the resume continues from there;
+    - for the text pipeline, completed chunks / sections / paragraphs and their votes persist, so a resume skips them.
+- **T2 (S9) REJECTED CANDIDATES ARE KEPT FOR REVIEW (operator: "keep yes for review"):** a rejected paragraph (or section / sentence) candidate is recorded with its offsets, text and every vote. It is never silently skipped. The `last_end = start+1` advance stays (no loop), but the candidate becomes a review row.
+- **T3 (S14) .gml and the other network formats route to the network pipeline's NATIVE reader (decided by CC under "you decide"):** network/edgelist.rs reads GML / JSON / edge lists since 11-27.
+  - Every table updated together: `modality_for_extension`, `route`, file_link `detect_modality` / pipeline id, docs.
+  - Only the formats edgelist.rs actually reads move: gml now. graphml / gexf / dot / net / pajek / cyjs stay text until a reader exists (checked per format, not assumed).
+- **T4 (S2) 3-way vote outcome (decided: build):** Confirmed / Refused / Failed(cause). A Failed vote pauses + retries (never counted as "no"). Every vote's outcome is captured. The asymmetric gates stay fail-closed (no action without real yeses).
+- **T5 (S7) votes keep their call site + exclusion on every path (decided: build):** pipeline 9's direct paths carry `call_site` and honour `exclude_models` the same as `/model/call`.
+- **T6 (S10) voice votes captured (decided: build):** each confirmation vote is recorded (prompt, model, raw reply, parsed outcome).
+- **T7 (S6) one main AMT per project (decided: build):** a restart reuses the project's existing main AMT, never mints "initial main AMT" again. The AMT loop never deepens an AMT whose request is its own / another AMT's build label.
+- **T8 (S13) two indicators (decided: build after the presentation-blocking items T1–T3):** P2P connection + PRIVACY.
+- **T9 (P9) live self-heard renders join the Voice Box EVALUATION set (decided):** as evaluation material labelled "engine output", never as ground truth for fitting.
+- **T10 live training (decided: stays OFF):** not switched on until T1 / T4 are built and the Voice Box §9 run order (P2) has run; readiness is re-reviewed then.
+- **T11 .csv IMU (decided):** stays text unless a column map / units / rate is declared with the file (the route table's own reason). The real uci_standing.csv gets a declared map in the data manifest, then the IMU route.
