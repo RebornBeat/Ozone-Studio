@@ -834,3 +834,14 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - (a) sequential votes when the voter is local;
     - (b) the keep-warm llama-server (one loaded model, parallel slots).
   - An operator decision under the high_end profile.
+- **S21 (2026-12-01 14:33–14:35 UTC):** text votes FAILED on the OpenRouter side.
+  - **What failed:**
+    - the 3 free pool models (particle-1, nemotron-3-ultra, nemotron-3.5-lightning) returned HTTP 429 "the per-minute limit", after ~84 s each;
+    - the `openrouter/free` router served a TOOL-CALL-ONLY model: "HTTP 400: The toolcall model requires a non-empty 'tools' array; it can only respond with a tool choice" (after 243 s).
+  - **Consequences:**
+    - the router can pick a model that cannot answer plain chat;
+    - nothing in the chain filters tool-only models.
+  - **With S2 (T4 not built)** each failed vote counts as "no". T2 should then write the rejected paragraph to `zsei_data/model_calls/rejected_candidates.jsonl` (the text process cwd is the repo, no OZONE_ZSEI_DATA_DIR override); no row yet at 14:36: the round's retries are still running.
+  - **To review:**
+    - a tool-only model must be excluded from plain-text chains (a catalog capability check);
+    - T4 (a failed vote ≠ no) becomes urgent because OpenRouter is rate-limited now.
