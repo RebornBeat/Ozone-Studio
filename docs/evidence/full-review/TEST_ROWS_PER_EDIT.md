@@ -322,3 +322,4 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code DependsOn imported_items + call_count | code/main.rs | EDITED | — | this commit |
 | code test_coverage (structural) + tested_by | code/main.rs | EDITED | — | this commit |
 | code TypeDependency: function → type References (parameter/return) | code/main.rs | EDITED | — | this commit |
+| text ModalityReference linked_graph_candidates written by link_to_modality | text/main.rs | EDITED | — | this commit |

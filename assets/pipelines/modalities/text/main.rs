@@ -8679,6 +8679,39 @@ RESPOND ONLY WITH JSON."#,
             };
         }
 
+        // SPAN-LEVEL POINTER (FULL_STATE §19.1, 2026-12-01): the typed relation lives on the container pair (one writer, zero drift); inside the text
+        // graph the only addition is a PROPERTY on the same graph's `ModalityReference` nodes of the target's modality: `linked_graph_candidates`
+        // (the target graph id; with the relationship name). It names the graph the span MAY be about — the link is graph-to-graph, so it is not
+        // claimed per span. Written only when this graph is the text side (not the back-reference) and the graph file exists; failure is reported.
+        if !matches!(relationship, CrossModalityRelation::ReferencedBy) {
+            let tm = _target_modality.to_lowercase();
+            if let Some(mut g) = self.load_graph_from_disk(source_graph_id).await {
+                let mut changed = false;
+                for n in g.nodes.iter_mut().filter(|n| matches!(n.node_type, TextNodeType::ModalityReference)) {
+                    let same = n.properties.get("modality").and_then(|v| v.as_str()).map(|m| m.to_lowercase() == tm).unwrap_or(false);
+                    if !same { continue; }
+                    let entry = n.properties.entry("linked_graph_candidates".to_string()).or_insert_with(|| serde_json::json!([]));
+                    if let Some(arr) = entry.as_array_mut() {
+                        if !arr.iter().any(|x| x.get("graph_id").and_then(|v| v.as_u64()) == Some(target_graph_id)) {
+                            arr.push(serde_json::json!({ "graph_id": target_graph_id, "relationship": format!("{:?}", relationship) }));
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                    let path = std::path::PathBuf::from(format!("{}/graphs/text_{}.json", data_dir, source_graph_id));
+                    let tmp = path.with_extension("json.tmp");
+                    let saved = serde_json::to_string_pretty(&g).map_err(|e| e.to_string())
+                        .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
+                        .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+                    if let Err(e) = saved {
+                        return TextModalityOutput { success: false, error: Some(format!("link_to_modality: span pointers NOT saved ({}): {e}", path.display())), ..Default::default() };
+                    }
+                }
+            }
+        }
+
         let link_id = Self::generate_id();
         let now = chrono::Utc::now().to_rfc3339();
 
