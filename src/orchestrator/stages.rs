@@ -3650,6 +3650,7 @@ Return JSON:
         // `$step[N].key` arguments take a field of an earlier provider step's result (browser_download → document_extract)
         let args_eff = super::tool_routing::resolve_step_refs(&args_eff, &state.step_outputs)
             .map_err(|e| format!("provider step {} ({}) could not run: {}", step.step_index, provider, e))?;
+        super::tool_routing::install_tool_judge(self.executor.clone()); // tool selection: word overlap nominates, a strength-N vote judges
         let mut attempt = super::tool_routing::call_provider_for_step(
             &step.description,
             &provider,
@@ -4285,6 +4286,7 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             // OZONE_TOOL_ROUTING=1, simulation-selected tools may contribute
             // budget-capped, untrusted-labeled REAL output to the step's
             // prompt. Gate off (default) = byte-for-byte today's prompt.
+            super::tool_routing::install_tool_judge(self.executor.clone());
             let step_prompt = match crate::orchestrator::tool_routing::tool_context_for_step_with_task(
                 &step.description,
                 &state.applicable_tools,

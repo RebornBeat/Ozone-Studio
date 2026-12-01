@@ -72,6 +72,44 @@ pub fn tool_routing_enabled() -> bool {
     crate::config::switch_on(ENV_TOOL_ROUTING)
 }
 
+/// TOOL SELECTION JUDGE (2026-12-01, operator review: "tool selection … ensure all proper"): word overlap with the step text is a STATIC rule —
+/// it only NOMINATES. Whether a nominated tool really serves the step is a judgement: a strength-N yes/no (the one vote primitive) with the
+/// step text and the tool's name + capabilities in the question. The orchestrator installs its executor before it routes tools; with none
+/// installed (a unit test, the first seconds of boot) the nominations stand as before (`None`).
+static TOOL_JUDGE: RwLock<Option<Arc<dyn crate::orchestrator::PipelineExecutor>>> = RwLock::new(None);
+
+pub fn install_tool_judge(executor: Arc<dyn crate::orchestrator::PipelineExecutor>) {
+    if let Ok(mut g) = TOOL_JUDGE.write() {
+        *g = Some(executor);
+    }
+}
+
+async fn judge_tool_serves_step(step_description: &str, tool: &str, capabilities: &str) -> Option<bool> {
+    use crate::shared_contracts::k_validation;
+    let executor = TOOL_JUDGE.read().ok()?.clone()?;
+    let question = format!(
+        "STEP TO PERFORM:\n{step_description}\n\nCANDIDATE TOOL: {tool}\nWHAT IT DOES (its declared capabilities): {}\n\nQUESTION: would calling this tool help perform this step — is the tool's capability what the step needs?",
+        if capabilities.trim().is_empty() { "(none declared)" } else { capabilities }
+    );
+    let policy = k_validation::ValidationPolicy { strength: k_validation::configured_strength() };
+    let yes = k_validation::confirm_consecutive_yes_with(
+        move || {
+            let input = k_validation::yes_no_input(&question);
+            let ex = executor.clone();
+            async move {
+                match ex.execute(9, input).await {
+                    Ok(r) => r.get("response").and_then(|x| x.as_str()).and_then(k_validation::parse_yes_no),
+                    Err(_) => None,
+                }
+            }
+        },
+        &policy,
+    )
+    .await;
+    crate::keyword_program::record_judgment("tool_selection", None, tool, step_description, "does this tool serve this step?", yes, policy.strength);
+    Some(yes)
+}
+
 /// Pick the tools worth calling for this step: `matched` entries first
 /// (stage 3 keyword-matched them to the request), then a cheap word-overlap
 /// check between the step's own description and the tool's name +
@@ -157,7 +195,16 @@ pub async fn tool_context_for_step_gated(
     if !tool_routing_enabled() {
         return None;
     }
-    let tools = select_tools(step_description, applicable_tools);
+    let nominated = select_tools(step_description, applicable_tools);
+    // word overlap NOMINATED; each nominee is judged (a tool is dropped only when the judgement says no; no judge installed → kept)
+    let mut tools: Vec<(String, String, String)> = Vec::new();
+    for (name, caps, endpoint) in nominated {
+        if judge_tool_serves_step(step_description, &name, &caps).await == Some(false) {
+            tracing::info!(tool = %name, "tool routing: nominated by word overlap, judged NOT to serve the step — not called");
+            continue;
+        }
+        tools.push((name, caps, endpoint));
+    }
     if tools.is_empty() {
         return None;
     }
@@ -380,7 +427,23 @@ pub async fn call_provider_for_step(
         return Err(format!("provider step blocked by the per-step gate: {reason}"));
     }
     let tool_rows: Vec<(String, String)> = mine.iter().map(|t| (t.name.clone(), t.capabilities.join(" "))).collect();
-    let chosen = choose_provider_tools(step_description, pinned_tool, &tool_rows)?;
+    let nominated_tools = choose_provider_tools(step_description, pinned_tool, &tool_rows)?;
+    // word overlap NOMINATED (a pinned tool or a single-tool provider is not a nomination: no judgement); several nominees are each judged
+    let chosen: Vec<String> = if pinned_tool.is_some() || tool_rows.len() == 1 {
+        nominated_tools
+    } else {
+        let mut kept = Vec::new();
+        for t in &nominated_tools {
+            let caps = tool_rows.iter().find(|r| &r.0 == t).map(|r| r.1.as_str()).unwrap_or("");
+            if judge_tool_serves_step(step_description, t, caps).await != Some(false) {
+                kept.push(t.clone());
+            }
+        }
+        if kept.is_empty() {
+            return Err(format!("the provider's nominated tool(s) ({}) were each judged NOT to serve this step — pin a tool on the step or make the rule's text name the capability", nominated_tools.join(", ")));
+        }
+        kept
+    };
     let input = match args {
         Value::Object(o) if !o.is_empty() => args.clone(),
         _ => serde_json::json!({ "query": step_description }),
