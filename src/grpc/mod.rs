@@ -738,6 +738,8 @@ async fn session_gate(
         // runs erasure — operator actions that must not be open on a strict host. EXCEPT the read-only outbound CHECK below, which the
         // prompt pipeline (a spawned child with no session) calls before every provider request.
         "/jurisdiction/",
+        // E12: AMT graft provenance (read).
+        "/amt/",
         // E8 / S13: the PRIVACY indicator's read (model-call destinations; no content).
         "/privacy/",
         // The Ozone Vault (src/vault.rs): operator secrets. Session-gated here; each handler additionally demands an OPERATOR SESSION (not the
@@ -6222,6 +6224,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/lexicon/learn", post(lexicon_learn))
         .route("/judge/yes_no", post(judge_yes_no))
         .route("/model/call", post(model_call))
+        .route("/amt/grafts", get(amt_grafts)) // E12: merge-back graft provenance (which fork branches were grafted into main, when)
         .route("/privacy/status", get(privacy_status)) // E8 / S13: the PRIVACY indicator (where model calls went)
         .route("/vault/status", get(vault_status))
         .route("/vault/init", post(vault_init))
@@ -7518,6 +7521,28 @@ macro_rules! vault_operator_only {
 
 /// GET /privacy/status — E8 / S13: the status bar's PRIVACY chip. "local only" only while every recent model call stayed on this device;
 /// otherwise the off-device destinations (region, model label, kind, count, last time). No content. Protected like the other operator reads.
+/// GET /amt/grafts?project_id=N — E12 (2026-12-01): every merge-back graft recorded for the project (`<data>/amt/grafts.jsonl`, written by
+/// `merge_back_to_main`): the fork AMT id + container, each grafted branch's id + content, the time. Without project_id: every row.
+/// A row that does not parse is counted, never hidden.
+async fn amt_grafts(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> Json<serde_json::Value> {
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let want: Option<u64> = q.get("project_id").and_then(|v| v.parse().ok());
+    let text = std::fs::read_to_string(format!("{data_dir}/amt/grafts.jsonl")).unwrap_or_default();
+    let mut rows = Vec::new();
+    let mut unreadable = 0usize;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(v) => {
+                if want.map(|p| v.get("project_id").and_then(|x| x.as_u64()) == Some(p)).unwrap_or(true) {
+                    rows.push(v);
+                }
+            }
+            Err(_) => unreadable += 1,
+        }
+    }
+    Json(serde_json::json!({ "success": true, "grafts": rows, "unreadable_rows": unreadable }))
+}
+
 async fn privacy_status() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "success": true, "privacy": crate::privacy::summary() }))
 }

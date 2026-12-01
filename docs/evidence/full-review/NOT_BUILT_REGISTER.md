@@ -928,3 +928,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - `ozoneClient.ts` `fetchPrivacyStatus`;
     - new `components/PrivacyChip.tsx` (Local only / Off-device: names with per-destination hover / no model calls);
     - `StatusBar.tsx`: the P2P chip's no-peers state now says "No peers" (it said "Local Only"), plus the PrivacyChip.
+- **E12 EDITED (2026-12-01, grafts vs forks in UI):**
+  - **Host:** `amt.rs` `merge_back_to_main(project, amt, fork_container)`:
+    - each grafted branch carries metadata `grafted_from_amt`, `grafted_from_container`, `grafted_at`;
+    - one row per merge-back is appended to `<data>/amt/grafts.jsonl` (project, main file + id, fork AMT id + container, grafted branch ids + content);
+    - GET /amt/grafts?project_id (unreadable rows counted), with "/amt/" protected.
+  - **UI:**
+    - `data/amtLineage.ts` `loadAmtGrafts` + `AmtGraft`;
+    - `views/hierarchy/ForkLineageView.tsx` `GraftSection` in the detail panel: a fork shows what it grafted into main; main shows every graft received; "a fork existing ≠ it grafted" is shown explicitly.
+  - Stale "v2, next" labels corrected additively in AMT_EXPANSION.md + STATE_CAPTURE.md.

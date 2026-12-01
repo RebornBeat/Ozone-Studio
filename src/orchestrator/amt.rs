@@ -532,7 +532,7 @@ impl PromptOrchestrator {
         // from this fork that don't exist in main are appended as new
         // branches so the main tree grows across prompts.
         if let Some(project_id) = state.request.project_id {
-            self.merge_back_to_main(project_id, &amt).await;
+            self.merge_back_to_main(project_id, &amt, new_id).await;
         }
 
         Ok(new_id)
@@ -543,7 +543,7 @@ impl PromptOrchestrator {
     /// (content-match dedup). Durable: a failed read of the main AMT is retried until it succeeds and the
     /// write goes through `durable_write::replace` (retried until written). A main AMT file that parses
     /// as nothing is a data defect no retry can fix: it is an ERROR (not a debug line) and left for the operator.
-    async fn merge_back_to_main(&self, project_id: u64, amt: &AMTNode) {
+    async fn merge_back_to_main(&self, project_id: u64, amt: &AMTNode, fork_container: u64) {
         // EDIT #415 (part): serialize merge-backs (read-modify-write of the main AMT file). Two concurrent walks on one project each read
         // the same tree and the later write dropped the earlier graft. One process-wide async lock held across read → graft → write.
         static MERGE_BACK_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
@@ -610,10 +610,21 @@ impl PromptOrchestrator {
         }
         collect_contents(&main_tree, &mut existing);
 
+        // E12 (2026-12-01, operator: "grafting vs forks … captured correctly in frontend ui/ux"): a graft used to leave only a COUNT in the
+        // log, so nothing (and no UI) could say which branches came from which fork, or when. Each grafted branch now carries its provenance
+        // in the main tree (`grafted_from_amt`, `grafted_from_container`, `grafted_at`), and every merge-back appends one row to
+        // `<data>/amt/grafts.jsonl` (project, main file, fork AMT id + container, each grafted branch's id + content); served by GET /amt/grafts.
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let mut grafted = 0usize;
+        let mut grafted_rows: Vec<serde_json::Value> = Vec::new();
         for child in &amt.children {
             if child.verified && !existing.contains(&child.content) {
-                main_tree.children.push(child.clone());
+                let mut g = child.clone();
+                g.metadata.insert("grafted_from_amt".to_string(), amt.id.to_string());
+                g.metadata.insert("grafted_from_container".to_string(), fork_container.to_string());
+                g.metadata.insert("grafted_at".to_string(), at.to_string());
+                grafted_rows.push(serde_json::json!({"branch_id": child.id, "content": child.content}));
+                main_tree.children.push(g);
                 existing.insert(child.content.clone());
                 grafted += 1;
             }
@@ -630,7 +641,12 @@ impl PromptOrchestrator {
                 }
             };
             crate::durable_write::replace(&main_path, updated.into_bytes());
-            tracing::info!(project_id, grafted, "Merge-back: grafted verified branches into main AMT");
+            tracing::info!(project_id, grafted, fork_container, "Merge-back: grafted verified branches into main AMT");
+            let row = serde_json::json!({
+                "at": at, "project_id": project_id, "main_amt_file": main_path, "main_amt_id": main_tree.id,
+                "from_fork_amt_id": amt.id, "from_fork_container": fork_container, "grafted": grafted_rows,
+            });
+            crate::durable_write::append_json(format!("{amt_dir}/grafts.jsonl"), &row);
         }
     }
 

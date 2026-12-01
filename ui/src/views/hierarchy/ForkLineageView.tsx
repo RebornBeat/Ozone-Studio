@@ -18,6 +18,8 @@ import {
   canonicalMain,
   childrenByParent,
   loadAmtGenerations,
+  loadAmtGrafts,
+  AmtGraft,
   walkLineage,
 } from "../../data/amtLineage";
 import { getGraphEventClient } from "../../graphEventClient";
@@ -181,6 +183,47 @@ const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, ch
   </div>
 );
 
+
+/** E12 (2026-12-01): what a fork GRAFTED back into main (for a fork) / every graft main received (for the main generation).
+ * Source: GET /amt/grafts (rows the host writes on each merge-back). Shown separately from fork lineage: a fork existing ≠ it grafted. */
+const GraftSection: React.FC<{ g: AmtGeneration }> = ({ g }) => {
+  const [rows, setRows] = useState<AmtGraft[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadAmtGrafts(g.projectId)
+      .then((r) => !cancelled && setRows(r.grafts))
+      .catch((e) => !cancelled && setErr(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [g.projectId]);
+  const mine = (rows ?? []).filter((r) => (g.isMain ? true : r.from_fork_container === g.containerId));
+  return (
+    <>
+      <div style={{ marginTop: 10, color: C.muted, fontWeight: 700, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4 }}>
+        {g.isMain ? "Grafts received (merge-back)" : "Grafted into main (merge-back)"}
+      </div>
+      {err && <div style={{ color: C.bad }}>{err}</div>}
+      {rows === null && !err && <div style={{ color: C.muted }}>loading…</div>}
+      {rows !== null && mine.length === 0 && (
+        <div style={{ color: C.muted }}>{g.isMain ? "No graft recorded for this project yet." : "This fork has grafted nothing into main (none of its verified branches were new)."}</div>
+      )}
+      {mine.map((r, i) => (
+        <div key={i} style={{ border: `1px solid ${C.border}`, borderRadius: 6, padding: "4px 8px", marginTop: 4 }}>
+          <div style={{ color: C.body }}>
+            {new Date(r.at * 1000).toLocaleString()} · {r.grafted.length} branch{r.grafted.length === 1 ? "" : "es"}
+            {g.isMain ? ` from fork #${r.from_fork_container}` : ` into main AMT ${r.main_amt_id}`}
+          </div>
+          {r.grafted.map((b) => (
+            <div key={b.branch_id} style={{ color: C.muted, fontSize: 11, overflowWrap: "anywhere" }}>• {b.content}</div>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+};
+
 const DetailPanel: React.FC<{ g: AmtGeneration | null; all: AmtGeneration[] }> = ({ g, all }) => {
   if (!g) return <div style={{ color: C.muted, fontSize: 12 }}>Select a generation to inspect its lineage records.</div>;
   const chain = walkLineage(all, g.containerId);
@@ -227,6 +270,7 @@ const DetailPanel: React.FC<{ g: AmtGeneration | null; all: AmtGeneration[] }> =
           <span style={{ color: C.keyword }}> (chain ends before reaching a main generation)</span>
         )}
       </div>
+      <GraftSection g={g} />
       <div style={{ marginTop: 10, color: C.muted, fontWeight: 700, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4 }}>
         Keywords
       </div>

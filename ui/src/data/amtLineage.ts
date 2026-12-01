@@ -17,7 +17,7 @@
  *  - The host answers `/zsei/query` with an envelope `{success, result, error}` on both the Electron bridge and the
  *    HTTP fallback (main.js resolves the parsed body unchanged), so results are unwrapped defensively below.
  */
-import { zseiQuery } from "../ozoneClient";
+import { hostGet, zseiQuery } from "../ozoneClient";
 
 export interface AmtGeneration {
   containerId: number;
@@ -208,3 +208,23 @@ export function walkLineage(generations: AmtGeneration[], containerId: number): 
   }
   return chain;
 }
+
+// ── E12 (2026-12-01): merge-back GRAFTS (forks were shown; what they grafted back into main was not) ─────────────────────────────────
+/** One merge-back: which fork's verified branches were grafted into the project's main AMT, and when (GET /amt/grafts). */
+export interface AmtGraft {
+  at: number;
+  project_id: number;
+  main_amt_file: string;
+  main_amt_id: number;
+  from_fork_amt_id: number;
+  from_fork_container: number;
+  grafted: { branch_id: number; content: string }[];
+}
+
+/** Every recorded graft for the project (rows written by the host's merge-back). Throws on a real failure. */
+export async function loadAmtGrafts(projectId: number): Promise<{ grafts: AmtGraft[]; unreadable: number }> {
+  const r = await hostGet<{ success: boolean; grafts?: AmtGraft[]; unreadable_rows?: number; error?: string }>(`/amt/grafts?project_id=${projectId}`);
+  if (!r.success) throw new Error(r.error ?? "graft read failed");
+  return { grafts: r.grafts ?? [], unreadable: r.unreadable_rows ?? 0 };
+}
+
