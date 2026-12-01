@@ -538,6 +538,19 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
             crate::types::modality::modality_ext::Route::NoExtractorYet(reason) => {
                 if !(same_content && prev["status"].as_str() == Some("awaiting_extractor")) {
                     put_row(job.container_id, ledger_row(job, &hash, "", 0, "awaiting_extractor", json!({"reason": reason})));
+                    // E10 §A 42 (2026-12-01): the missing extractor is a CAPABILITY GAP in the established closure family — recorded once per
+                    // format (record_capability_gaps: the CapabilityGap meta ripple, a methodology gap drafted around it, the Marketplace
+                    // "wanted" row). "Is creating it needed now?" is the closure's strength-N necessity vote (`close_capability_gaps`) where a
+                    // walk needs the format; a link alone never auto-creates a tool.
+                    let ext = std::path::Path::new(&job.path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if !ext.is_empty() {
+                        super::tool_binding::record_capability_gaps(&[super::tool_binding::GapInput {
+                            kind: "extractor".to_string(),
+                            name: format!("extractor for .{ext} files"),
+                            source: "graph_on_link".to_string(),
+                            detail: format!("{} linked; no extractor reads it: {}", job.path, reason),
+                        }]);
+                    }
                 }
                 return Ok(());
             }

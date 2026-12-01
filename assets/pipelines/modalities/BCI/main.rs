@@ -39,6 +39,11 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -110,6 +115,10 @@ pub enum BCIModalityAction {
     EstimateCognitiveState {
         features: CognitiveFeatures,
         state_model: CognitiveStateModel,
+        /// E10 §A 46 (2026-12-01): cognitive-state CLAIMS to judge (e.g. "high mental workload", "fatigue", "flow"). Each is judged
+        /// strength-N yes/no against the PUBLISHED indices; verdicts are UNVALIDATED until labelled data exists (a recorded DATA gap).
+        #[serde(default)]
+        claims: Vec<String>,
     },
     /// Calibrate decoder from labeled training data
     CalibrateDecoder {
@@ -695,6 +704,9 @@ pub struct CognitiveStateEstimate {
     pub flow_state: Option<bool>,
     pub model_used: String,
     pub raw_features: CognitiveFeatures,
+    /// E10 §A 46: judged claims (claim, verdict record, validation status). Empty = no claim asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claim_judgements: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1170,6 +1182,10 @@ Return ONLY valid JSON array:
     /// E9 (2026-12-01): every feature window is estimated (was the first 20). Batches sized to the READING window (shared/window_batch.rs),
     /// in order and NON-recursive; answers keyed by the GLOBAL index (each item carries its own position, so no shift can go wrong). EEG
     /// feature windows are a time series: each batch after the first carries the PRECEDING window's features as read-only context.
+    /// LEGACY (2026-12-01, §A 46): NO CALLER. Asks a model for 0–1 workload / attention / fatigue numbers — self-reported scores, against the
+    /// no-self-reported-confidence doctrine. Superseded by the published indices + the claim JUDGEMENT SITE (EstimateCognitiveState
+    /// `claims`); kept (legacy-until-transferred) for the comparison run only — do not wire.
+    #[allow(dead_code)]
     async fn estimate_cognitive_states_llm(&self, features_list: &[CognitiveFeatures]) -> Vec<(usize, f32, f32, f32)> {
         if features_list.is_empty() { return vec![]; }
         let item = |i: usize, f: &CognitiveFeatures| serde_json::json!({
@@ -2346,8 +2362,25 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
             Ok(BCIModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
-        BCIModalityAction::EstimateCognitiveState { features, state_model } => {
+        BCIModalityAction::EstimateCognitiveState { features, state_model, claims } => {
             let engagement = PipelineExecutor::compute_engagement_index(&features);
+            // E10 §A 46: each requested CLAIM judged yes/no on the published indices (no invented composites, no self-reported score)
+            let mut claim_judgements: Vec<serde_json::Value> = Vec::new();
+            let ex = &executor;
+            for claim in claims.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
+                let q = format!(
+                    "EEG feature window, PUBLISHED indices only: θ/α power ratio {:.4} (a workload correlate), engagement index β/(α+θ) {} (Pope et al. \
+                     1995), frontal alpha asymmetry {:.4} (right > left → negative), sample entropy {:.4}, frontal θ {:.4}, parietal α {:.4}, prefrontal β \
+                     {:.4}. Do these measurements SUPPORT the claim \"{}\" for this window?",
+                    features.theta_alpha_ratio, if engagement.is_finite() { format!("{engagement:.4}") } else { "undefined (α+θ = 0)".to_string() },
+                    features.frontal_asymmetry_alpha, features.sample_entropy, features.frontal_theta_power, features.parietal_alpha_power,
+                    features.prefrontal_beta_power, claim);
+                let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                let mut rec = judge::verdict_record("bci:cognitive_state_claim", "published EEG indices (no composite, no threshold)", &q, yes);
+                rec["claim"] = serde_json::json!(claim);
+                rec["validation"] = serde_json::json!("UNVALIDATED: no labelled cognitive-state data has been graphed to check this judgement (DATA gap, register §Q 46)");
+                claim_judgements.push(rec);
+            }
 
             // 2026-11-26: published indices only (see CognitiveStateEstimate); composites with invented weights/thresholds are absent
             let workload = features.theta_alpha_ratio;
@@ -2368,6 +2401,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                     flow_state: None,
                     model_used: format!("{:?} — published indices only (engagement β/(α+θ), θ/α ratio, frontal alpha asymmetry; raw values)", state_model),
                     raw_features: features,
+                    claim_judgements,
                 }),
                 ..Default::default()
             })
