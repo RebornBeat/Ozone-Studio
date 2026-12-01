@@ -782,3 +782,19 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Unit test:** `excluded_chain_id_tests` uses the real labels.
   - My earlier S7 statement ("a direct path") is superseded by this evidence.
   - The agent request's `origin.call_site` showing "prompt" is the agent-provider row's own origin label (from the executed pipeline-9 call), not the site; the site is captured by `/model/call` (`capture_loop_model_call(site…)`).
+- **S16 DOCTRINES AS METHODOLOGIES (operator 2026-12-01: "how do doctrines look like methodologies"):** checked against the 45 methodologies + the created ones (text match, then the names read).
+  - **PRESENT as methodologies:**
+    - "Gates That Cannot Judge Await";
+    - "Zero-Shot Calls Are Never Dropped";
+    - "There Is No Skip: Fix It or Pause and Retry";
+    - "Gates That Remove Data Must See Evidence";
+    - "Chunk to the Reading Model's Window";
+    - "Related Knowledge Is Linked by Explicit Reference and Reached Through the Graph" (span-out);
+    - "Meta Self-Surgery …";
+    - NEW today, "Checkpointed Pause and Resume for Long-Running Work" (drafted by the meta loop from the missing-capability signal "capability checkpoint manager", 13:54 UTC; the never-kill doctrine T1 / T1b).
+  - **NOT FOUND as a methodology:**
+    - no self-reported confidence;
+    - never cap training data / no letter-to-sound in training;
+    - the privacy indicator / which routes leave the device (S13);
+    - never kill for time as its own rule (now covered by the checkpoint methodology's principles).
+  - **Path:** these reach the graph through the meta loop's normal creation / refinement (not hand-written files): each is recorded as a methodology gap for the loop.
