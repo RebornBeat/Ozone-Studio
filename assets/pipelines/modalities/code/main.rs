@@ -1170,6 +1170,11 @@ pub enum CodeModalityAction {
     /// keywords, numbers, and single punctuation; line comments (`//`, `#` to end of line) and block comments are dropped, and every string literal becomes one STR token, so
     /// renamed text in strings does not count. Language-agnostic; all pairs. Candidates only.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize },
+    /// 2026-12-01 JUDGED CODE EDGES (MASTER_OPEN_ITEMS §H6): for each NOMINATED pair `(id_a, source_a, id_b, source_b)` (from `SimilarityNeighbours`, a diff, or the caller's
+    /// names) a strength-N yes/no decides whether `relation` holds: `SimilarTo` (do the two implement substantially the same behaviour), `AlternativeTo` (could one be used in
+    /// place of the other), `Refactors` (is B a refactoring of A: same behaviour, restructured), `RelatesTo` (only where no typed relation fits — asked last). Returns one
+    /// record per pair with the verdict; a pair is an edge only where the verdict is yes. Both sources are shown in full (chunked by the caller to the reading window).
+    JudgeRelations { relation: String, pairs: Vec<(String, String, String, String)> },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -1287,6 +1292,9 @@ pub struct CodeModalityOutput {
     /// 2026-11-26: SimilarityNeighbours result
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub similarity: Option<Value>,
+    /// 2026-12-01: JudgeRelations result (one verdict record per nominated pair)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_judgements: Option<Value>,
     /// 2026-11-26: ParseBuildLog result
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_diagnostics: Option<Vec<build_log::Diagnostic>>,
@@ -1359,6 +1367,7 @@ impl Default for CodeModalityOutput {
             // were missing (rust_parse 2026-11-25, similarity 2026-11-26): a compile error, found in review 2026-11-26
             rust_parse: None,
             similarity: None,
+            relation_judgements: None,
             build_diagnostics: None,
         }
     }
@@ -1940,6 +1949,23 @@ impl CodeModalityPipeline {
             CodeModalityAction::SimilarityNeighbours { items, k } => {
                 let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, src)| { let t = code_tokens(src); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
                 CodeModalityOutput { success: true, similarity: Some(similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)")), ..Default::default() }
+            }
+            CodeModalityAction::JudgeRelations { relation, pairs } => {
+                let question = match relation.as_str() {
+                    "SimilarTo" => "do these two pieces of code implement substantially the same behaviour?",
+                    "AlternativeTo" => "could one of these be used in place of the other to do the same job?",
+                    "Refactors" => "is CODE B a refactoring of CODE A (the same behaviour, restructured)?",
+                    "RelatesTo" => "are these two pieces of code meaningfully related in a way no more specific relation (similar, alternative, refactoring) describes?",
+                    other => return CodeModalityOutput { success: false, error: Some(format!("JudgeRelations: unknown relation `{other}` (SimilarTo / AlternativeTo / Refactors / RelatesTo)")), ..Default::default() },
+                };
+                let mut rows: Vec<Value> = Vec::new();
+                for (ida, a, idb, b) in pairs {
+                    let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
+                    let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated by the caller (token-shingle Jaccard / diff / names)", &q, yes);
+                    rows.push(serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec }));
+                }
+                CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "judgements": rows, "basis": "a pair is an edge only where record.verdict == yes" })), ..Default::default() }
             }
             CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {

@@ -1051,3 +1051,6 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 
 ### §45 (2026-12-01) — code pipeline: first model call sites
 `code:architectural_layer` (file; nominated by a path segment; one yes/no per nominated layer, strength-N, evidence = exported functions + imports) and `code:design_pattern` (class; nominated by a pattern word in the class name; evidence = methods, fields, extends / implements). Both only when `CreateGraph.judge`; results on node properties (`architectural_layers`, `design_patterns` + the judgement records); no nomination = nothing asked or set. Cost: one vote set per nominated layer per file / per nominated pattern per class.
+
+#### 2026-12-01 addendum — code JudgeRelations
+`code:similarto` / `code:alternativeto` / `code:refactors` / `code:relatesto`: per nominated pair, evidence = both sources in full, strength-N yes/no; the caller owns nomination and edge writing.
