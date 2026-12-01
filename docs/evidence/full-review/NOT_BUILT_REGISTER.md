@@ -658,3 +658,5 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **FIX 2 EDITED (host test + restart pending):** `shared/contracts/k_validation.rs` `parse_yes_no` reads EVERY JSON object with an `answer`.
     - All agree → that vote; YES and NO both present → None (never pick-first).
     - Tests added from the real BitNet replies.
+- **S11 FIX 2 TESTED (2026-12-01):** host lib k_validation 7/7 OK (dev profile, guarded), including the new real-BitNet-reply assertions. It takes effect in the host + pipelines at the next rebuild + restart (the shared module is compiled into each).
+- **S5 add (2026-12-01 12:27 UTC):** karate.gml (a network GML file) was linked as modality Text and is getting the TEXT pipeline's section / paragraph analysis, not a network graph. The route table maps .gml to text; to check against the network route (graph tool).
