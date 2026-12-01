@@ -906,3 +906,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **(2) PAUSE:** a "API key not found" / no-model failure pauses the pass. The remaining terms stay unresolved; `settle_once` stops with a note "PAUSED this pass: <reason> (resumes next pass)"; the next pass starts unpaused (resume).
   - **CONSEQUENCE TO WATCH (recorded, not hidden):** meta_fallback order starts with claude-code (operator 11-17: loops answered by the agent for testing), so keyword validation will reach the agent once live. Volume will be far below the 29k failures (successful passes settle containers), but it is new agent load. The meta order is the operator's lever (BitNet first for this loop if preferred).
   - The keeper vote (line ~228) uses the shared primitive: with T4 a missing key there waits with backoff (≤ 60 s), not a burn.
+- **E7 EDITED (2026-12-01, S18 VERIFIED):** the card_number detector is regex + Luhn (`policy.rs`).
+  - **Verified on the real transcript:** LibriSpeech utterance IDs (13 digits, 3-6-4) pass Luhn by chance, 8 of 82 in 777-126732.trans.txt. The held-call store keeps only content hashes (privacy), so the holds themselves are not readable, but the detector mechanism is confirmed.
+  - **Edit:** `card_layout_ok`: a card layout (no separators, or 4-4-4-4[+1–3], Amex 4-6-5, Diners 4-6-4) AND a payment-network prefix (Visa / MC / Amex / Discover / JCB / Diners / UnionPay).
+  - **Test:** `an_utterance_id_is_not_a_card_number_but_real_card_layouts_are`.
+  - Still a nominating detector: a match HOLDS the content for the operator, never drops it.
+- **E6 DESIGN RESULT (S21):** NO reliable edit. The tool-call-only model was chosen INSIDE OpenRouter's `openrouter/free` router (server side), and the HTTP 400 does not name the served model.
+  - Pool candidates already pass `is_non_chat_model` (id markers).
+  - What handles it: the attempt is recorded as failed, the chain moves on, and T4 re-asks the vote.
+  - **To do when evidence exists:** a served model id identified as tool-only (from response metadata) is added to the non-chat markers. Inventing an exclusion would be an unsourced static rule.

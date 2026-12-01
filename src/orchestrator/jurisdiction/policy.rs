@@ -792,6 +792,32 @@ fn collect_strings(v: &serde_json::Value, out: &mut String) {
     }
 }
 
+/// E7 / S18 (2026-12-01): Luhn alone passes about 1 in 10 digit runs, so LibriSpeech utterance IDs ("777-126732-0009", 13 digits) were held
+/// as card numbers: 8 of 82 IDs in one transcript; 493 keyword calls held in a day. A card number also has a CARD LAYOUT: no separators,
+/// or separator groups of a card format (4-4-4-4 with an optional trailing group of 1–3, Amex 4-6-5, Diners 4-6-4), and a payment-network
+/// prefix (Visa 4, Mastercard 51–55 / 2221–2720, Amex 34 / 37, Discover 6011 / 644–649 / 65, JCB 3528–3589, Diners 300–305 / 36 / 38,
+/// UnionPay 62). Still a detector that only nominates: a match holds the content for the operator, it never drops it.
+fn card_layout_ok(m: &str) -> bool {
+    let groups: Vec<&str> = m.split(|c: char| c == ' ' || c == '-').filter(|g| !g.is_empty()).collect();
+    let lens: Vec<usize> = groups.iter().map(|g| g.len()).collect();
+    let layout = groups.len() == 1
+        || matches!(lens.as_slice(), [4, 6, 5] | [4, 6, 4])
+        || (lens.len() >= 4 && lens[..4].iter().all(|&l| l == 4) && (lens.len() == 4 || (lens.len() == 5 && (1..=3).contains(&lens[4]))));
+    if !layout {
+        return false;
+    }
+    let d: String = m.chars().filter(|c| c.is_ascii_digit()).collect();
+    let p = |n: usize| d.get(..n).and_then(|x| x.parse::<u32>().ok()).unwrap_or(0);
+    d.starts_with('4')
+        || (51..=55).contains(&p(2))
+        || (2221..=2720).contains(&p(4))
+        || matches!(p(2), 34 | 37 | 36 | 38 | 65 | 62)
+        || p(4) == 6011
+        || (644..=649).contains(&p(3))
+        || (3528..=3589).contains(&p(4))
+        || (300..=305).contains(&p(3))
+}
+
 fn luhn_ok(digits: &str) -> bool {
     let ds: Vec<u32> = digits.chars().filter_map(|c| c.to_digit(10)).collect();
     if ds.len() < 13 || ds.len() > 19 {
@@ -846,7 +872,7 @@ pub fn detect_personal_data_shapes(text: &str, kinds: &[String]) -> Vec<String> 
     if on("card_number") {
         let re =
             CARD.get_or_init(|| regex::Regex::new(r"\b(?:\d[ \-]?){13,19}\b").expect("card regex"));
-        if re.find_iter(text).any(|m| luhn_ok(m.as_str())) {
+        if re.find_iter(text).any(|m| luhn_ok(m.as_str()) && card_layout_ok(m.as_str())) {
             found.push("card_number".to_string());
         }
     }
@@ -1957,6 +1983,18 @@ mod tests {
         assert!(row_matches("cli:codex", "cli:codex"));
         // free-form labels keep containment
         assert!(row_matches("https://nominatim.openstreetmap.org + https://overpass-api.de", "overpass-api.de"));
+    }
+
+    #[test]
+    fn an_utterance_id_is_not_a_card_number_but_real_card_layouts_are() {
+        // S18 (live 2026-12-01): LibriSpeech IDs pass Luhn by chance; their 3-6-4 layout and prefix are not a card's
+        assert!(luhn_ok("777-126732-0009"), "the id passes Luhn (that was the false positive)");
+        assert!(!card_layout_ok("777-126732-0009"));
+        assert!(card_layout_ok("4111 1111 1111 1111"));
+        assert!(card_layout_ok("4111111111111111"));
+        assert!(card_layout_ok("3782 822463 10005"), "Amex 4-6-5");
+        assert!(card_layout_ok("5555-5555-5555-4444"));
+        assert!(!card_layout_ok("1234 5678 9012 3456"), "no network prefix");
     }
 
     #[test]

@@ -280,3 +280,5 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E1 Path 1 gap coverage | text/main.rs process_chunk_path1 | EDITED | — | this commit |
 | E2 T1b per-chunk checkpoint resume | text/main.rs analyze_text + TextChunkCheckpoint | EDITED | — | this commit |
 | E5 keyword calls on the meta chain + pause on missing key | src/orchestrator/keyword_settle.rs | EDITED | — | this commit |
+| E7 card detector: card layout + network prefix | src/orchestrator/jurisdiction/policy.rs | EDITED + test written | — | this commit |
+| E6 tool-only model in the router | (no edit: router-side, unnamed) | DESIGN RESULT | T4 covers the failed attempt | this commit |
