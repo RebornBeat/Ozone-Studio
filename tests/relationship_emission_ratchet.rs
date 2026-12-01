@@ -14,3 +14,16 @@ fn declared_relationships_do_not_regress() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "relationship emission REGRESSED:\n{}\n{}", text, String::from_utf8_lossy(&out.stderr));
 }
+
+/// 2026-12-01: every declared-but-not-emitted relationship type is in exactly one bucket of `reserved_edge_types.json` (reserved WITH a reason |
+/// derived by rule | to_emit_next) — none silent, none duplicated, no empty reason (`--check-buckets`).
+#[test]
+fn every_unemitted_relationship_type_is_in_exactly_one_bucket() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let out = Command::new("python3")
+        .args(["tools/relationship_audit/audit_relationship_emission.py", "--check-buckets"])
+        .current_dir(root)
+        .output()
+        .expect("python3 is required for the relationship ledger check (not found — install it; this test never passes silently)");
+    assert!(out.status.success(), "relationship ledger is inconsistent:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

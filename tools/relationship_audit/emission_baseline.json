@@ -79,13 +79,11 @@
   "ImplementedBy"
  ],
  "code": [
-  "DependsOn",
   "References",
   "RelatesTo",
   "SimilarTo",
   "AlternativeTo",
-  "Refactors",
-  "Tests"
+  "Refactors"
  ],
  "control": [
   "Stabilizes",
@@ -102,6 +100,7 @@
   "FillsVolume",
   "AbovePlane",
   "BelowPlane",
+  "RegisteredTo",
   "ReconstructedFrom",
   "ScanCoverage",
   "NormalField"
@@ -139,8 +138,7 @@
   "GeocodedFrom",
   "NeighborOf",
   "DerivedFromTerrain",
-  "OnRoute",
-  "NearTo"
+  "OnRoute"
  ],
  "haptic": [
   "CausesVibration",

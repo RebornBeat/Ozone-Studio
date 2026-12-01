@@ -40,6 +40,22 @@ def main(a):
     if "--write-baseline" in a: json.dump({m: v["never_emitted"] for m, v in rep["emission"].items()}, open(os.path.expanduser(a[a.index("--write-baseline") + 1]), "w"), indent=1)
     print(f"{'modality':16s} declared emitted never"); [print(f"{m:16s} {v['declared']:8d} {len(v['emitted']):7d} {len(v['never_emitted']):5d}") for m, v in rep["emission"].items()]
     print("recorded graphs with ZERO edges:", {m: v["zero_edge"] for m, v in rep["recorded"].items() if v["zero_edge"]}); print("fixture data without a recorded graph:", rep["fixture_without_recorded_graph"])
+    if "--check-buckets" in a:
+        # 2026-12-01: EVERY declared-but-not-emitted type is in EXACTLY ONE bucket of reserved_edge_types.json: `reserved` (WITH a reason), `derived_by_rule`
+        # (src/graph_derive.rs rules), or `to_emit_next` (the data it needs). Fails on: a silent type (no bucket), a type in two buckets, an entry with an
+        # empty reason. Types listed but now EMITTED are reported as progress (remove them), not failures.
+        led = json.load(open(os.path.join(ROOT, "assets/pipelines/modalities/reserved_edge_types.json")))
+        R = led.get("reserved", {}); N = led.get("to_emit_next", {}); D = led.get("derived_by_rule", {}); silent = []; dup = []; noreason = []; stale = []
+        for m, v in rep["emission"].items():
+            never = set(v["never_emitted"]); emitted = set(v["emitted"])
+            for t in sorted(never):
+                bs = [b for b, s2 in (("reserved", set(R.get(m, {}))), ("to_emit_next", set(N.get(m, []))), ("derived_by_rule", set(D.get(m, [])))) if t in s2]
+                if not bs: silent.append((m, t))
+                if len(bs) > 1: dup.append((m, t, bs))
+            noreason += [(m, t) for t, r in R.get(m, {}).items() if not str(r).strip()]
+            stale += [(m, t) for t in sorted(emitted) if t in R.get(m, {}) or t in N.get(m, []) or t in D.get(m, [])]
+        print("SILENT (declared, not emitted, in no bucket):", silent); print("IN TWO BUCKETS:", dup); print("RESERVED WITHOUT A REASON:", noreason); print("listed but now emitted (progress; remove):", stale)
+        if silent or dup or noreason: sys.exit(1)
     if "--baseline" in a:
         base = json.load(open(os.path.expanduser(a[a.index("--baseline") + 1]))); worse = []; better = []
         for m, v in rep["emission"].items():

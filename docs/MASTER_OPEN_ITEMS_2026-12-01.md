@@ -36,3 +36,5 @@ S20 local-CLI lock · compliance T4 backoff · Path 3 default (corrected) · jud
 
 ## G. Build + test (when told)
 Host `check` + tests; every crate in the manifest; shared `judge.rs` / `model_call.rs` / `window_batch.rs`; `graph_derive` (2 tests written); UI typecheck. Tests written: window_batch ×3 (+ all_pairs), absorption gaussian, privacy ×2, graph_derive ×2. Needed: MASTER_TEST_GUIDE §30, TEXT_RELATIONSHIPS review §1 / §6, WINDOWS…CAPS §4.5. Live: T4 retry, privacy chip, review store, grafts, gate spans, one judged file per E10 site, a Path 3 text run, `POST /graph/derive`.
+
+**Ratchet (2026-12-01):** `tools/relationship_audit/audit_relationship_emission.py --check-buckets` + `tests/relationship_emission_ratchet.rs::every_unemitted_relationship_type_is_in_exactly_one_bucket` (item A2 is EDITED); the regression baseline `emission_baseline.json` was refreshed to today's emission. Both need a build to run as Rust tests; the script runs today (0 silent, 0 duplicate, 0 without a reason).

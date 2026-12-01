@@ -306,3 +306,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | Full capture pass (manifest, 177-gap decisions, per-modality windows + call sites + thresholds, master open index) | docs only | CAPTURED | — | this commit |
 | Gap completion: graph_derive engine + rules + route (2 tests), reserved/to_emit_next entries, code DependsOn/Tests/metrics, sentiment whole text, paragraph order edges | src/graph_derive.rs, lib.rs, grpc/mod.rs, assets/graph_derivation_rules.json, reserved_edge_types.json, code/text/image/chemistry | EDITED | — | this commit |
 | host CreateGraph payloads judge:true; 3D derived size bound | src/orchestrator/file_reader.rs, 3D/glue.rs | EDITED | — | this commit |
+| relationship ledger ratchet (--check-buckets + Rust test) + baseline refresh | tools/relationship_audit/*, tests/relationship_emission_ratchet.rs | EDITED (script RUN: 0 silent / 0 duplicate / 0 unreasoned) | — | this commit |
