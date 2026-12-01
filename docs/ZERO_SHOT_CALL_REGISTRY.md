@@ -992,3 +992,16 @@ All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Th
 - **Reconciliation 2026-11-30:**
   - 83 labels found in code; all are in this registry / the call-site review except the 19 prefixed labels above (now listed).
   - Every site name in this registry exists in code (as a literal label or as the registered function).
+
+## 41. 2026-12-01 — vote sites made to work, a new captured site, and BitNet as a voter (register S10, S11, T5, T6)
+- **NEW captured site `voice_profile_confirm`** (src/consciousness/voice_loop.rs `confirm_choice`, T6):
+  - each strength-N yes/no vote on a chosen voice is captured with `capture_loop_model_call` (prompt, model, raw reply or error);
+  - before, the votes were recorded nowhere (S10);
+  - the outcome is still recorded by `record_judgment("voice_profile_select", …)`.
+- **`text_yes_no_vote` exclusion FIXED (T5):** `/model/call` now drops the excluded model by any label it reports (`excluded_chain_id`: id, identifier, `<kind>:<id>`, `bitnet:<path>`).
+  - Before, the exclusion never matched, so the proposing agent answered its own votes (S7).
+- **BitNet as a voter (S11 / S11b / S11c):** pipeline 9 now writes BitNet's prompt in the model's own chat template and stops at its end-of-turn marker on both routes (llama-cli, keep-warm server).
+  - A vote = ~10 s / ~10 tokens / a clean `{"answer": …}`.
+  - This is what makes `resolve_meta_voter`'s choice (BitNet, the next meta_fallback entry after the chooser) usable.
+- **Vote parsing (S11 fix 2, shared):** `parse_yes_no` reads every `{"answer": …}` object; all must agree; YES + NO = no vote.
+- **Still open:** T4, the 3-way vote outcome (Confirmed / Refused / Failed(cause)) for every strength-N site (S2).

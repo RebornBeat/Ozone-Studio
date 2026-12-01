@@ -66,3 +66,17 @@ Build only, per the standing order (consciousness last, no behaviour edits). Tes
 - BiologyGraphs 4 / 4.
 - Extractors on native readers (pcb, phylogeny, signal) on real files: OK.
 - The tests for the host-owned extractors (text / dna / geo / code) must become LEGACY comparisons (they are superseded by the host graph).
+
+## Update 2026-12-01
+- **text:** 44 / 0 / 1 after T2 (rejected-candidate capture). A test that a rejected paragraph / section / sentence writes a `caught_for_review` row is STILL NEEDED.
+- **prompt:**
+  - BitNet template + stop verified by real probes (CLI and keep-warm server);
+  - unit tests for `build_bitnet_chat_prompt` and `strip_bitnet_turn_markers` are STILL NEEDED.
+- **file_link:**
+  - the S5 repair was verified live on 6 real files;
+  - unit tests for `coarse_modality` and `wire_missing_container` are STILL NEEDED.
+- **network:** `ReadEdgeList` verified on real karate.gml (34 / 78 / degree 17); a unit test with that file's numbers is STILL NEEDED.
+- **Host:**
+  - k_validation 7 / 7 (parser, real BitNet replies);
+  - `excluded_chain_id_tests` written (host test run in progress);
+  - T1 / T6 / T7 need a live check after the restart: no kill for time; voice_profile_confirm rows; no amt-loop task walked.

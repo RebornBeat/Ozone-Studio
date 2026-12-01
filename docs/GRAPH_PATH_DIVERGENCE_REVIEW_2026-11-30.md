@@ -291,3 +291,13 @@ This is a review only. **No code was changed for it.** Every fact below was read
   - **phylogeny otl_primates:** Tree 1, Clade 584, Tip 748, Genus 120 (47 single-tip kept); 63 / 73 multi-tip genera monophyletic. Equals the study.
   - **signal KaraOne start:** Recording 1, Channel 62, Band 5, Window 120; DetectedAt 600, Precedes 119, CorrelatesWith 1433. Equals the dropped host path's numbers (same SignalWindows measure). Array reading is still Python (`sigseries_legacy.load`): the native reader is the OPEN item, with the dropped `arrays.rs` as its salvage.
 - **Host release binary rebuilt** with stage 1 (`/graph/file`) and the route revert. Not yet restarted / exercised live.
+
+## 15. 2026-12-01: two graph-path changes (both on the designed route table, no new path)
+- **S5, link → container:**
+  - **Cause:** file_link wrote its fine modality names into the coarse container enum, so CreateContainer was refused silently and graph-on-link never queued DNA / chemistry / geo / 3D / CAD / robot files.
+  - **Fix:** the coarse value as the modality pipelines already write it ("Unknown" for those); the fine name stays in keywords; a refused create is loud; re-linking repairs a missing container.
+  - **Live:** containers 54227–54232.
+- **T3, route table:**
+  - `.gml` left the text list for graph tool `network` (graph-mcp net.py → native `ReadEdgeList`), the same pattern as kicad_pcb → pcb and nwk → phylogeny.
+  - Not routed to the network_topology host pipeline (IT topology: another meaning).
+  - Real check: karate.gml 34 / 78 / max degree 17.

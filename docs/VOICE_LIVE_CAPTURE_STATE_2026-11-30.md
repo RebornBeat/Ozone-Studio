@@ -67,3 +67,12 @@ Measured from `zsei_data/voice/spoken.jsonl`, `zsei_data/voice/self_heard/` and 
   - Next: read `voice_loop::run_once` + the strength-N vote result handling, and record vote outcomes per attempt.
 - **Still open (unchanged):** P1–P11 (register), live renders not feeding the voicebox training corpus (gap 4), voicebox training runs not live (gap 5), the unexplained 2026-11-24 row.
 - **Mic:** still OFF; nothing records.
+
+## Update 2026-12-01 13:45 UTC
+- **Root cause of the silence (S10 → S11):** the voter BitNet answered YES, but pipeline 9 prompted it outside its chat format. So it never ended its turn: ~2k tokens / 4–6 min per vote, the YES buried in prose, parsed as "no answer".
+- **Fixed on both optional routes** (template + end-of-turn stop + marker trim); a vote is ~10 s.
+- **Spoken since:** 12:25:25 (ozone-calm), 13:04:43 (ozone-default), ~13:17 (self-heard render 1796131025.wav); all played locally, self-heard Speech.
+- **T6:** confirmation votes are captured (`voice_profile_confirm`) from the next host build.
+- **T9 (decided):** live self-heard renders join the Voice Box EVALUATION set as "engine output", never as fitting ground truth.
+- **T10 (decided):** live training stays OFF until T1 / T4 are built and the P2 run order has run.
+- **Mic:** still OFF.

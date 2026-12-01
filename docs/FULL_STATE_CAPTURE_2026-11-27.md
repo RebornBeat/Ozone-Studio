@@ -665,3 +665,32 @@ All nine are open for: G-EDIT check (do mutations write back?).
   - resume the download walk with M2 live;
   - build the Q sites;
   - run the voice P2 order.
+
+## 16. STATE 2026-12-01 (live surgery W1–W3; full detail: NOT_BUILT_REGISTER S1–S15 + T1–T11; consolidated list: evidence/full-review/REMAINING_2026-12-01.md)
+- **Host:**
+  - stable with MALLOC_ARENA_MAX=2 (O1: arena fragmentation was the 4.7 GB growth; now ~0.74 → ~1.0 GB over 3 h+);
+  - guarded (graceful stop at 4.5 GB).
+- **Vault:**
+  - the label incident was fixed (S1);
+  - OPENROUTER_API_KEY set by the operator;
+  - status-bar unlock built (S4);
+  - no unlock across restarts, no audit blanking (operator);
+  - config.toml api_key LEFT (it IS what chain calls use; S4 correction).
+- **Voice:**
+  - BitNet confirms voices again (S11 / S11b / S11c, both optional routes);
+  - spoken 12:25, 13:04, ~13:17 UTC;
+  - confirmation votes captured from the next build (T6).
+- **Real-file graphs** (16 files):
+  - 7 complete: speech 53987, audio 53988, EEG 53989, phylogeny 53893, image 54163, PCB 54165, video 54171;
+  - 6 repaired + queued: DNA 54227, chemistry 54228, geo 54229, 3D 54230, CAD 54231, robot 54232;
+  - text transcript failed on the old 1800 s kill (T1 removes it; T1b resume-from-progress open);
+  - karate.gml re-routed to graph tool network (T3);
+  - IMU csv stays text (T11).
+- **Decided today (T):** never kill (pause / resume); rejected candidates kept for review; .gml → network; 3-way votes; vote exclusion; voice-vote capture; one AMT walk per candidate; two indicators; self-heard = evaluation; live training OFF; IMU csv map.
+- **Root causes found today:**
+  - S5 (fine modality names vs the coarse container enum);
+  - S6 (task executor walked amt-loop records → self-feeding AMTs);
+  - S7 (exclusion compared chain ids to reported labels);
+  - S10 / S11 (BitNet prompted outside its chat format);
+  - S15 (executor soft ceiling killed a waiting text job).
+- **Open next window:** T4, T1b, T8; Q sites; Voice Box P1–P11; data batches 2+; results display + presentation.

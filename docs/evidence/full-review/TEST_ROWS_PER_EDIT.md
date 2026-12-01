@@ -247,3 +247,22 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | EEG confidence / quality removed + band powers on channels (c1ffb93) | eeg | unit-tested (3) | REAL-DATA only via the dropped npz path; native formats NOT RUN | — |
 | BiologyGraphs tests restored (eefd88f) | graph-mcp | run | 4 / 4 | — |
 | graph-tool extractors on native readers | pcb, phylogeny, signal | run | REAL-DATA (3 boards, otl_primates = study, KaraOne 1433 r) | divergence review §14 |
+
+## Rows 2026-12-01 (surface | state | RESULT | EVIDENCE) — every edit of the day; levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA
+| Edit | Surface | State | RESULT | EVIDENCE |
+|---|---|---|---|---|
+| S1 vault label guard (label == secret refused; ApiKey label must be an env-var name; refused label never audited) | src/vault.rs | unit-tested | vault:: 5 / 5 (new: a_secret_typed_as_the_label_is_refused…) | 5edf43b |
+| S1 `vault delete-id` | src/vault.rs, src/cli.rs | LIVE (operator ran it) | audit: `delete id:22ebdff41a2ab301 ok` | 5edf43b |
+| S4 VaultChip (status-bar unlock) + Electron never logs a /vault/ body | ui/src/components/VaultChip.tsx, StatusBar.tsx, ozoneClient.ts, ui/electron/main.js | built | tsc 0 errors, node --check, vite OK; NOT tried live (operator: no test needed) | 1f1dea0 |
+| O1 MALLOC_ARENA_MAX=2 launch default | ui/electron/main.js, deploy/ozone-studio.service | LIVE (manual launch) | W3: ~0.74 → ~1.0 GB over 3 h+ (was 4.7 GB @ 8 min) | e7d0967, host_rss tsv |
+| S11 BitNet CLI prompt in the model's own chat template | prompt/main.rs `build_bitnet_chat_prompt` | LIVE | probe: 13 tokens / 21–30 s, `{"answer":"YES"}` (was ~2k tokens / 4.5 min) | 5809403, bitnet_probe/out2.json |
+| S11 fix 2 vote parser reads every answer object | shared/contracts/k_validation.rs | unit-tested | k_validation 7 / 7 (real BitNet replies); live after the host restart | 6a9d378 |
+| S11b BitNet CLI stops at `<\|im_sep\|>` + end-marker trim | prompt/main.rs | LIVE | real vote: 11 tokens / 11 s, exact `{"answer": "YES"}`; voice spoken 13:04 UTC | 8a7c12d, out4.json |
+| S11c keep-warm server route: same stop + trim | prompt/main.rs `execute_bitnet_server` | run (temporary 127.0.0.1 server) | 7 tokens / 9 s, finish stop, YES | da00273, out_srv.json |
+| S5 file_link coarse container modality + loud CreateContainer failure + re-link repairs a missing container | file_link/main.rs | LIVE | 6 real files got containers 54227–54232 | e588e42 |
+| T1 no time-based kill (executor ceiling, progress_bounded, adapter backstop, I-Loop wait) | executor.rs, orchestrator/mod.rs, adapters.rs | EDITED (host build running) | — | 7e0f863 |
+| T2 rejected text candidates kept for review | text/main.rs `catch_rejected_candidate` (5 sites) | built + unit-tested crate | text 44 / 0 / 1; no rejection exercised yet | 7e0f863 |
+| T3 `.gml` → graph tool `network` | shared/modality_ext.rs | built (file_link, text); host build running | native ReadEdgeList on karate.gml: 34 nodes / 78 edges / max degree 17 (REAL-DATA, read only) | 7e0f863 |
+| T5 /model/call exclusion matches reported model labels | src/grpc/mod.rs `excluded_chain_id` | EDITED + test written (host build running) | — | 0c9fa02 |
+| T6 voice confirmation votes captured | src/consciousness/voice_loop.rs | EDITED (host build running) | — | caf3be5 |
+| T7 task executor never walks amt-loop records | src/lib.rs | EDITED (host build running) | — | caf3be5 |
