@@ -37,7 +37,10 @@ def extract(path):
                     g.edge(s_, ents[e], "Mentions")
                 sn.append(s_)
     for pr in d.get("entity_cooccurrence") or []:
-        if pr["a"] in ents and pr["b"] in ents: g.edge(ents[pr["a"]], ents[pr["b"]], "RelatesTo", sentences=pr["sentences"])
+        # §A 55 (2026-12-01): the >= 2 shared sentences count only NOMINATES an entity relation (a relation is a judgement). On this graph-tool
+        # (comparison) path the edge says so; the JUDGED entity relations come from the text pipeline's own call sites (text_entities /
+        # text_sentence_relationships, strength-N yes/no) on the host route.
+        if pr["a"] in ents and pr["b"] in ents: g.edge(ents[pr["a"]], ents[pr["b"]], "RelatesTo", sentences=pr["sentences"], nominated=True, basis="co-occurrence in >= 2 sentences (a nomination, not a judged relation)")
     c = d.get("counts") or {}
     return g.out([f"Text {os.path.basename(path)}: {c.get('sections')} sections, {c.get('sentences')} sentences, {len(ents)} entities, {c.get('definitions')} definitions, {len(cites)} citations, {c.get('discourse_relations')} discourse relations (native engine)."],
                  readability=rd, rules=d.get("rules"), engine="native text StructureDocument", entry_points=[doc])

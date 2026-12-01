@@ -25,6 +25,11 @@
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive (judgement sites)
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -64,7 +69,9 @@ pub enum CADModalityAction {
     QueryGraph        { graph_id: u64, query: CADGraphQuery },
     /// 2026-11-27 (EDITED, uncompiled/untested): read a KiCad .kicad_pcb natively (kicad.rs: KiCad 5 `module` + 6–9 `footprint`, arcs with true
     /// arc length, unparseable numbers absent + counted, decoupling candidates by the stated rule). Read-only: no graph is stored.
-    ReadKicadPcb { path: String },
+    /// E10 §A 57 (2026-12-01): `judge` = run the decoupling JUDGEMENT SITE (strength-N yes/no per nominated capacitor → IC pair, evidence in
+    /// the question). Default false: the graph-tool route (no model access) gets the NOMINATIONS, labelled as such.
+    ReadKicadPcb { path: String, #[serde(default)] judge: bool },
     GetGraph          { graph_id: u64 },
     // ── GEOMETRY OPERATIONS ──
     EvaluateFeature   { graph_id: u64, feature_node_id: u64 },
@@ -2235,8 +2242,38 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             Ok(CADModalityOutput { success: true, query_result: Some(result), ..Default::default() })
         }
 
-        CADModalityAction::ReadKicadPcb { path } => {
-            let r = kicad::read_kicad_pcb(&path)?;
+        CADModalityAction::ReadKicadPcb { path, judge: run_judge } => {
+            let mut r = kicad::read_kicad_pcb(&path)?;
+            // §A 57: the nearest-pad rule (100 nF-class C* → nearest U* pad on the same non-ground net) only NOMINATES; "does this capacitor
+            // decouple this IC?" is a judgement. Each candidate carries `judgement` (the verdict record) when judged, else `nominated: true`.
+            let fps = r["footprints"].clone();
+            let pads = r["pads"].clone();
+            let ex = &executor;
+            if let Some(cands) = r.get_mut("decoupling_candidates").and_then(|c| c.as_array_mut()) {
+                for c in cands.iter_mut() {
+                    if !run_judge {
+                        c["nominated"] = serde_json::json!(true);
+                        continue;
+                    }
+                    let cap = c["capacitor"].as_u64().and_then(|i| fps.get(i as usize)).cloned().unwrap_or_default();
+                    let net = c["net"].as_str().unwrap_or("").to_string();
+                    // `ic` is the IC's FOOTPRINT INDEX (kicad.rs), like `capacitor`
+                    let ic_fi = c["ic"].as_u64();
+                    let ic = ic_fi.and_then(|i| fps.get(i as usize)).and_then(|f| f["reference"].as_str()).unwrap_or("?").to_string();
+                    let ic_pads_on_net: Vec<String> = pads.as_array().map(|ps| ps.iter()
+                        .filter(|p| p["footprint"].as_u64() == ic_fi && p["net"].as_str() == Some(net.as_str()))
+                        .filter_map(|p| p["number"].as_str().map(String::from)).collect()).unwrap_or_default();
+                    let question = format!(
+                        "PCB decoupling check. Capacitor {} (value {}) has a pad on net \"{}\"; the nearest IC pad on that same net belongs to {} \
+                         (pads on this net: {}), {:.2} mm away. Is this capacitor a decoupling / bypass capacitor for {} (placed to supply \
+                         that IC's power pin on this net)?",
+                        cap["reference"].as_str().unwrap_or("?"), cap["value"].as_str().unwrap_or("?"), net, ic,
+                        if ic_pads_on_net.is_empty() { "not listed".to_string() } else { ic_pads_on_net.join(", ") },
+                        c["distance_mm"].as_f64().unwrap_or(f64::NAN), ic);
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &question, true).await;
+                    c["judgement"] = judge::verdict_record("cad:pcb_decoupling", "nearest same-net U* pad to a 100 nF-class C* (legacy rule)", &question, yes);
+                }
+            }
             Ok(CADModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 

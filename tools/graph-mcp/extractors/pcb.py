@@ -33,8 +33,13 @@ def extract(path):
     for z in r["zones"]:
         zn = g.node("Zone", f"zone {z['net'] or '(no net)'}", "copper zone", layer=z["layer"], layers=z["layers"]); g.edge(board, zn, "Contains")
         if z["net"] in nets: g.edge(zn, nets[z["net"]], "ConnectedTo")
+    # §A 57 (2026-12-01): a candidate is a NOMINATION (name / value / nearest-pad rule). A judged NO makes no edge; a judged YES is a judged
+    # edge; an unjudged candidate (this route runs without model access) is an edge that SAYS it is a nomination.
     for d in r["decoupling_candidates"]:
-        g.edge(comps[d["capacitor"]], comps[d["ic"]], "Supports", kind="decoupling", distance_mm=round(d["distance_mm"], 2), net=d["net"], rule="name / value pattern (stated)")
+        j = d.get("judgement") or {}
+        if j.get("verdict") == "no": continue
+        extra = {"judgement": j} if j else {"nominated": True}
+        g.edge(comps[d["capacitor"]], comps[d["ic"]], "Supports", kind="decoupling", distance_mm=round(d["distance_mm"], 2), net=d["net"], rule="name / value pattern + nearest same-net pad (a nomination unless judged)", **extra)
     copper = [l for l in r["layers"] if l.endswith(".Cu")]
     return g.out([f"PCB {os.path.basename(path)}: {len(comps)} components, {len(r['pads'])} pads, {len(nets)} nets, {sum(t['segments'] for t in r['track_groups'])} segments + {sum(t['arcs'] for t in r['track_groups'])} arcs, {sum(v['count'] for v in r['via_groups'])} vias, {len(r['decoupling_candidates'])} decoupling candidates (native engine)."],
                  copper_layers=copper, rules=r.get("rules"), engine="native CAD ReadKicadPcb", entry_points=[board])
