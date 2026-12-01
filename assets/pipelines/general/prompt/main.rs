@@ -2322,3 +2322,42 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_2026_12_01 {
+    use super::*;
+
+    #[test]
+    fn exclude_models_survives_the_trip_to_the_host() {
+        // T5b / S19: the field was missing, so serde dropped it and /model/call never saw an exclusion
+        let input: PromptInput = serde_json::from_value(serde_json::json!({
+            "prompt": "Is this the next paragraph?", "call_site": "text_yes_no_vote", "exclude_models": ["mcp:agent:claude-code"]
+        })).unwrap();
+        let out = serde_json::to_value(&input).unwrap();
+        assert_eq!(out["exclude_models"], serde_json::json!(["mcp:agent:claude-code"]));
+        assert_eq!(out["call_site"], "text_yes_no_vote");
+        // absent stays absent (not null)
+        let plain: PromptInput = serde_json::from_value(serde_json::json!({"prompt": "x"})).unwrap();
+        assert!(serde_json::to_value(&plain).unwrap().get("exclude_models").is_none());
+    }
+
+    #[test]
+    fn bitnet_prompt_uses_the_models_own_chat_template() {
+        // S11: the GGUF's template is `Human: {content}\n\nBITNETAssistant: `
+        let input: PromptInput = serde_json::from_value(serde_json::json!({"prompt": "Q?", "system_prompt": "Answer YES or NO."})).unwrap();
+        let p = build_bitnet_chat_prompt(&input);
+        assert!(p.starts_with("Human: "), "{p}");
+        assert!(p.ends_with("\n\nBITNETAssistant: "), "{p}");
+        assert!(p.contains("Answer YES or NO.") && p.contains("Q?"));
+        assert!(!p.contains("System: ") && !p.contains("User: "), "the generic labels are gone: {p}");
+    }
+
+    #[test]
+    fn only_trailing_turn_markers_are_trimmed() {
+        // S11b: real outputs seen 2026-12-01
+        assert_eq!(strip_bitnet_turn_markers("{\"answer\": \"YES\"}<|im_sep|>"), "{\"answer\": \"YES\"}");
+        assert_eq!(strip_bitnet_turn_markers("```json\n{\n    \"answer\": \"YES\"\n}\n``` [end of text]\n"), "```json\n{\n    \"answer\": \"YES\"\n}\n```");
+        // a marker inside the text is the model's text and stays
+        assert_eq!(strip_bitnet_turn_markers("a <|im_sep|> b"), "a <|im_sep|> b");
+    }
+}

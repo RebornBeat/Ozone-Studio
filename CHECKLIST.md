@@ -8004,3 +8004,8 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] T7: task executor never walks amt-loop records (S6 self-feeding AMT loop): EDITED, host build running
 - [ ] T8: P2P + PRIVACY indicators: OPEN (after the presentation blockers)
 - [ ] T9 / T10 / T11: decided (self-heard = evaluation set; live training stays OFF; IMU csv needs a declared column map)
+- [x] W4 host (14:10 UTC): T1 / T2 / T3 / T5 / T6 / T7 + S11 vote parser live; host lib 394 / 0; T6 voice votes captured LIVE-OK
+- [x] S19 / T5b: pipeline 9 carries exclude_models (serde dropped it); prompt tests 3 / 3; live confirmation pending
+- [x] call-graph asset regenerated + call-graph deck (10 slides) published
+- [x] test guides: MASTER_TEST_GUIDE §29, LIVE_SURGERY §12
+- [ ] S16 doctrines missing as methodologies (meta loop) · S17 keyword_validate no-pause on a missing key · S18 card_number holds (verify)

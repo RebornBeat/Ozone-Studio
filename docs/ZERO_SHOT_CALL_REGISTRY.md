@@ -1005,3 +1005,7 @@ All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Th
   - This is what makes `resolve_meta_voter`'s choice (BitNet, the next meta_fallback entry after the chooser) usable.
 - **Vote parsing (S11 fix 2, shared):** `parse_yes_no` reads every `{"answer": …}` object; all must agree; YES + NO = no vote.
 - **Still open:** T4, the 3-way vote outcome (Confirmed / Refused / Failed(cause)) for every strength-N site (S2).
+- **§41 add (2026-12-01 14:20 UTC):**
+  - **T5b:** pipeline 9's `PromptInput` now carries `exclude_models` to `/model/call`. Before, serde dropped it on every nested call, so votes reached the proposing model even after the host matcher (T5). Unit-tested (prompt 3 / 3).
+  - **Site `keyword_validate` (S17):** calls pipeline 9 without an override; it failed 28,636 times today on the missing env key without pausing. OPEN: route via the meta chain; a missing key = a paused loop.
+  - **Site `keyword_validate` (S18):** 493 held as card_number by the outbound personal-data check (likely utterance IDs; unverified).

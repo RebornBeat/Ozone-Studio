@@ -110,3 +110,6 @@ Rows continue the table numbering. Verdicts:
 | 77 | task executor skips amt-loop records (T7) | dispatch rule | KEEP STATIC (a record of inline work is not a prompt) |
 | 78 | no time-based kill (T1) | removal of a static limit | REMOVED a static limit (operator ruling); stalls are reported, never judged by a timer |
 | 79 | privacy indicator destination classes (S13, captured) | classification | KEEP STATIC (classify_destination + declared provider rows; the operator declares custom endpoints) |
+| 80 | PromptInput `exclude_models` carried (T5b) | data plumbing | NOT A RULE: carries the vote's exclusion to the chain |
+| 81 | keyword_validate missing-key behaviour (S17, open) | failure handling | DESIGN: pause on a missing key (doctrine), never a static retry loop |
+| 82 | card_number detector on utterance IDs (S18, open) | deterministic detector | NOMINATE ONLY: the detector nominates; a false positive is a detector refinement (Luhn / format), the judgement stays with the review |

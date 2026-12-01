@@ -694,3 +694,11 @@ All nine are open for: G-EDIT check (do mutations write back?).
   - S10 / S11 (BitNet prompted outside its chat format);
   - S15 (executor soft ceiling killed a waiting text job).
 - **Open next window:** T4, T1b, T8; Q sites; Voice Box P1–P11; data batches 2+; results display + presentation.
+- **§16 add (2026-12-01 14:25 UTC, W4):**
+  - Host restarted 14:10 with T1 / T2 / T3 / T5 / T6 / T7 + the S11 vote parser.
+  - T6 LIVE-OK.
+  - S19 found and fixed (T5b: exclude_models dropped by pipeline 9; prompt tests 3 / 3).
+  - Voice speaking (14:18:45).
+  - Transcript running with no time kill.
+  - Findings S16 (doctrines vs methodologies), S17 (keyword_validate 28,636 failures, no pause), S18 (493 card_number holds).
+  - Call-graph deck published (10 slides).

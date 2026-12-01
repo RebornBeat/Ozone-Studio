@@ -88,3 +88,12 @@ Each still needs its graph CONTENT checked (A4), not just the status.
 3. **S13:** build now or after the presentation.
 4. **P9.**
 5. **Live training:** readiness to switch it on.
+
+## Added 2026-12-01 14:25 UTC (after W4)
+| # | Item | State |
+|---|---|---|
+| C8 | **S17:** keyword_validate failed 28,636 times today on the missing env key, never pausing | OPEN (route via the meta chain; pause on a missing key) |
+| C9 | **S18:** 493 keyword calls held as card_number (likely utterance IDs) | OPEN (verify; detector refinement) |
+| C10 | **S19 / T5b:** votes reached the proposer because pipeline 9 dropped exclude_models | FIXED + unit-tested; live confirmation pending |
+| D6 | **S16:** doctrines missing as methodologies: no self-reported confidence; never cap training data / no letter-to-sound; privacy routes | for the meta loop |
+| B3 | T1 / T2 / T3 / T5 / T6 / T7 | LIVE since 14:10 UTC (T6 confirmed; the others confirm as their cases occur) |

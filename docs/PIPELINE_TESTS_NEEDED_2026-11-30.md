@@ -80,3 +80,11 @@ Build only, per the standing order (consciousness last, no behaviour edits). Tes
   - k_validation 7 / 7 (parser, real BitNet replies);
   - `excluded_chain_id_tests` written (host test run in progress);
   - T1 / T6 / T7 need a live check after the restart: no kill for time; voice_profile_confirm rows; no amt-loop task walked.
+- **2026-12-01 14:25:**
+  - **prompt:** `tests_2026_12_01` 3 / 3 (exclude_models round-trip, BitNet template, marker trim). The prompt "STILL NEEDED" items above are closed.
+  - **Still needed:**
+    - text: a rejected-candidate review-row test;
+    - file_link: coarse_modality + wire_missing_container;
+    - network: ReadEdgeList on karate numbers;
+    - keyword_validate: a pause-on-missing-key test (S17);
+    - the card detector: a false-positive test on utterance IDs (S18).
