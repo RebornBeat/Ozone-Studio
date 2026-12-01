@@ -8041,3 +8041,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 
 - [x] 2026-12-01 no-caps / hits / measurement pass (EDITED): see WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md
 - [ ] OPEN: 3D size refusal, image EXIF cuts, cross-modal typed relations, 177 relationship gaps, spec §8 code designs; build + tests
+
+- [x] 2026-12-01 full capture pass: EDIT_MANIFEST, GAPS_DECISIONS (177), WINDOWS_PER_MODALITY…METHOD, MASTER_OPEN_ITEMS

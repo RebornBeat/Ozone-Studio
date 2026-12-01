@@ -123,3 +123,6 @@ Rows 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64.
 - Each is a yes/no strength-N site via `assets/pipelines/shared/judge.rs` (the one vote primitive, T4 backoff), with the measured evidence in the question and a verdict record on the output.
 - 55 is labelled on the graph-tool path (its judged form is the text pipeline's own relation sites); 42 joins the existing capability closure.
 - Details: NOT_BUILT_REGISTER E10.
+
+## §A rows 87–117 (2026-12-01, EDITED) — see WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md §6
+87 host span judgements · 88 tool selection + proposal · 89 blueprint branch coverage · 90 graph-first methodology gather · 91 step-time capability identification · 92 text paragraph boundary (Path 3) · 93 sentence correction on meaning · 94 cross-sentence relation validation · 95 coreference mention check · 96 hyperspectral absorption measured · 97 enrichment yes/no · 98 network resilience measured · 99 invented failure labels removed · 100–117 the 18 §Q sites.

@@ -303,3 +303,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | Graph-first methodology gather; step-time capability identification; text grammar structure + UI renderers | src/orchestrator/{mod,stages}.rs; text/main.rs; ui graphRenderers | EDITED | — | commits f42af34, 641620e, de297e6, bf47aea |
 | Per-modality relationship gap capture (177 types; spec §8/§26; J-ledger re-verified) | docs only | CAPTURED | — | this commit |
 | No-caps pass: span-out floor, pipeline hits, geometry/video/IMU/chem uncapped, network resilience measured | span_out.rs, k_validation.rs, judge.rs, text, geospatial/geometry.rs, video, IMU, chemistry/molparse.rs, network | EDITED | — | this commit |
+| Full capture pass (manifest, 177-gap decisions, per-modality windows + call sites + thresholds, master open index) | docs only | CAPTURED | — | this commit |

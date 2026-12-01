@@ -282,3 +282,8 @@ Captured in full in `MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md`: the 177 unre
 
 # §14. No-caps / span-out / fan-out / search / hits capture (2026-12-01)
 Full record: `WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md` (mechanics, edits, the cap inventory with verdicts, what is left). Edited: span-out floor, pipeline-side judgement hits, geometry / keyframe / harmonic / chemistry caps, network resilience as real measurements.
+
+---
+
+# §15. Full capture pass (2026-12-01)
+Integrity: `EDIT_MANIFEST_2026-12-01.md` — 85 commits, 89 files, none missing, none empty, tree clean. Gaps: `MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md` (177, per-type proposals). Windows / call sites / thresholds / matrix / expansion rows: `WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md`. One index of everything open: `MASTER_OPEN_ITEMS_2026-12-01.md`.
