@@ -277,3 +277,8 @@ Details + per-item table: TEXT_PATH3_COMBINED_DESIGN §5.
 
 # §13. Per-modality relationship capture (2026-12-01)
 Captured in full in `MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md`: the 177 unreserved declared-but-never-emitted relationship types per modality (class + reach), the J1–J16 status re-verified, the spec §8 / §26 code-analysis designs that were never built, and the document inventory. Nothing built from it yet (capture only, as instructed).
+
+---
+
+# §14. No-caps / span-out / fan-out / search / hits capture (2026-12-01)
+Full record: `WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md` (mechanics, edits, the cap inventory with verdicts, what is left). Edited: span-out floor, pipeline-side judgement hits, geometry / keyframe / harmonic / chemistry caps, network resilience as real measurements.

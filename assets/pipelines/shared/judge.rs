@@ -33,6 +33,8 @@ where
 /// The record every judgement site writes beside its result: what the static rule nominated, the question, the verdict. Sites store it on
 /// the edge / node they create (as metadata) so a nomination is never presented as a judgement.
 pub fn verdict_record(site: &str, nominated_by: &str, question: &str, confirmed: bool) -> serde_json::Value {
+    // every verdict is a labelled HIT for training (judgment_samples.jsonl), kept or rejected
+    k_validation::record_judgment_sample(site, nominated_by, "", question, confirmed, k_validation::configured_strength());
     serde_json::json!({
         "judgement_site": site,
         "nominated_by": nominated_by,

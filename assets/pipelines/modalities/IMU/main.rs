@@ -1279,7 +1279,7 @@ impl PipelineExecutor {
             }
         }
         harmonics.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-        harmonics.truncate(5);
+        // 2026-12-01 (no caps): was `harmonics.truncate(5)` — every spectral peak above 10 % of the dominant is kept
 
         // -3dB bandwidth
         let threshold = peak_psd_g2 * 0.5;

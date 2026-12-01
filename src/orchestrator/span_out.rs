@@ -89,7 +89,13 @@ pub struct SpanOutResult {
     pub out_of_scope: usize,
 }
 
-const SCORE_FLOOR: f32 = 0.02;
+/// The score below which a neighbour is no longer queued. WAS a fixed 0.02 (a hop / weight cutoff: a node reached through a few weak edges was
+/// discarded even with token budget left — an arbitrary reach limit, against "until the model window is full"). NOW 0.0 by default: the
+/// traversal is bounded by the TOKEN BUDGET, the derived fetch cap (a reported runaway guard) and an empty frontier. `OZONE_SPAN_OUT_SCORE_FLOOR`
+/// is an explicit operator override.
+fn score_floor() -> f32 {
+    std::env::var("OZONE_SPAN_OUT_SCORE_FLOOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0)
+}
 /// Fetch allowance, DERIVED from the READING model's budget (operator 2026-11-11: model-agnostic, no fixed limits): a fetched container is
 /// worth at least ~50 tokens of context, so a budget of B tokens can use B/50 fetches (at least 1). No fixed floor or ceiling.
 /// `OZONE_SPAN_OUT_MAX_FETCH` is an explicit operator override and still wins.
@@ -498,7 +504,7 @@ pub async fn span_out_scoped(
                 continue;
             }
             let score = node.score * w;
-            if score < SCORE_FLOOR {
+            if score <= 0.0 || score < score_floor() {
                 continue;
             }
             seen.insert(target);

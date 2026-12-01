@@ -2837,7 +2837,10 @@ impl TextModalityPipeline {
         // `this`/`question` are Copy references, moved into the closure and into each async block (so every vote's future owns its refs)
         let this = self;
         let question = &prompt;
-        k_validation::confirm_consecutive_with(move || async move { this.ask_yes_no(question.clone()).await.0 }, &policy, want).await
+        let outcome = k_validation::confirm_consecutive_with(move || async move { this.ask_yes_no(question.clone()).await.0 }, &policy, want).await;
+        // HIT capture (2026-12-01): every text vote's verdict (the whole question, as asked) is a labelled training sample
+        k_validation::record_judgment_sample("text_vote", if want { "expects YES" } else { "expects NO" }, "", &prompt, if outcome { want } else { !want }, n); // outcome = all votes equalled `want`: the recorded label is the actual YES / NO
+        outcome
     }
 
     // ========================================================================

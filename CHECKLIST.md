@@ -8038,3 +8038,6 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 ### 2026-12-01 additive — per-modality relationship capture
 - [x] captured: MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md (177 gaps, spec-level designs, J-ledger status)
 - [ ] decide / build / reserve the 61 no-code-path types; spec §8 code designs; J16 UI; then build + tests
+
+- [x] 2026-12-01 no-caps / hits / measurement pass (EDITED): see WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md
+- [ ] OPEN: 3D size refusal, image EXIF cuts, cross-modal typed relations, 177 relationship gaps, spec §8 code designs; build + tests

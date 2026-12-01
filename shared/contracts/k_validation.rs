@@ -138,6 +138,27 @@ where
 /// E14 (2026-12-01): every T4 re-ask is also a capture row (`<data>/model_calls/vote_retries.jsonl`: ts, attempt, wait, the caller's
 /// origin) — it was an eprintln only. Plain append (this contract is shared by the host and pipeline crates; no host modules here). A
 /// failed append is reported on stderr, never fatal to the vote.
+/// HIT capture for every judgement made OUTSIDE the host (2026-12-01, "all hits for training"): the pipeline crates (text votes, the E10
+/// judgement sites) append the same row the host's `keyword_program::record_judgment` writes to `<data>/judgment_samples.jsonl` — `ts_ms`,
+/// `kind`, `subject`, `request`, `question`, `yes`, `strength` — so every yes/no verdict, kept or rejected, is a labelled training sample.
+/// Plain append (shared by the host and the pipeline crates); never rotated or limited; a failed append is reported, never fatal.
+pub fn record_judgment_sample(kind: &str, subject: &str, request: &str, question: &str, yes: bool, strength: u32) {
+    use std::io::Write;
+    if std::env::var("OZONE_KEYWORD_HITS").map(|v| v == "0").unwrap_or(false) {
+        return;
+    }
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let ts_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let row = serde_json::json!({ "ts_ms": ts_ms, "trace": "", "kind": kind, "subject_id": serde_json::Value::Null, "subject": subject, "request": request, "question": question, "yes": yes, "strength": strength });
+    let res = std::fs::create_dir_all(&data_dir).and_then(|_| {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(format!("{data_dir}/judgment_samples.jsonl"))?;
+        writeln!(f, "{row}")
+    });
+    if let Err(e) = res {
+        eprintln!("k_validation: could not record the judgment sample: {e}");
+    }
+}
+
 fn record_vote_retry(attempt: u32, wait_ms: u64) {
     use std::io::Write;
     let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

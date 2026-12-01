@@ -25,8 +25,9 @@ const WGS84_A: f64 = 6_378_137.0;
 const MERC_MAX_LAT: f64 = 85.051_128_779_806_59;
 const M_PER_DEG_LAT: f64 = 111_320.0;
 const MAX_CELLS_PER_ITEM: i64 = 1024;
-const MAX_EMIT_POINTS: usize = 2000;
-const MAX_HOLES_EMITTED: usize = 64;
+// 2026-12-01 (no caps): MAX_EMIT_POINTS (2000 points per ring) and MAX_HOLES_EMITTED (64 holes) are REMOVED — a ring longer than 2000 points or a
+// polygon with more than 64 holes was emitted TRUNCATED (geometry silently lost). Every point and every hole is emitted. (MAX_CELLS_PER_ITEM
+// stays: it is an INDEX strategy — an item spanning more cells is kept in an `oversize` list that every query checks — not a data cut.)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PARAMETERS
@@ -839,7 +840,7 @@ pub fn frame_label(crs: &str) -> String {
 }
 
 fn pts_json(p: &[GeoPoint]) -> Vec<Value> {
-    p.iter().take(MAX_EMIT_POINTS).map(|q| json!([q.lon, q.lat])).collect()
+    p.iter().map(|q| json!([q.lon, q.lat])).collect()
 }
 
 fn bbox_box_json(frame: &str, bb: &GeoBoundingBox) -> Value {
@@ -861,7 +862,7 @@ pub fn geom_point(frame: &str, p: &GeoPoint) -> Value {
 /// (exact polygon geometry, enclosing box). Hole count/points are bounded.
 pub fn geom_polygon(frame: &str, poly: &GeoPolygon) -> Option<(Value, Value)> {
     let bb = bbox_of(&poly.exterior)?;
-    let holes: Vec<Value> = poly.holes.iter().take(MAX_HOLES_EMITTED).map(|h| json!(pts_json(h))).collect();
+    let holes: Vec<Value> = poly.holes.iter().map(|h| json!(pts_json(h))).collect();
     let g = json!({
         "frame": frame, "kind": "polygon", "axis": "y-up",
         "points": pts_json(&poly.exterior),

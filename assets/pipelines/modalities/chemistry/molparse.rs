@@ -1101,10 +1101,8 @@ pub fn geometry(mol: &ParsedMol) -> Option<Geom> {
     'outer: for c in 0..n {
         for x in 0..nbr[c].len() {
             for y in (x + 1)..nbr[c].len() {
-                if g.angles.len() >= MAX_ANGLES {
-                    g.angles_truncated = true;
-                    break 'outer;
-                }
+                // 2026-12-01 (no caps): the MAX_ANGLES (600) break is removed — every bond angle is measured (the count is bounded by the
+                // structure: sum of neighbour pairs per atom); `angles_truncated` stays false
                 let (a, b) = (nbr[c][x], nbr[c][y]);
                 if let Some(d) = angle_deg(&mol.atoms[a].pos.unwrap(), &mol.atoms[c].pos.unwrap(), &mol.atoms[b].pos.unwrap()) {
                     g.angles.push((a, c, b, d));
@@ -1112,29 +1110,37 @@ pub fn geometry(mol: &ParsedMol) -> Option<Geom> {
             }
         }
     }
-    if n <= 5000 {
+    {
+        // NEAR CONTACTS for EVERY size (2026-12-01; was skipped above 5000 atoms: "more than 5000 atoms: near-contact search skipped"). An exact
+        // uniform cell grid (cell = NEAR_CUTOFF) compares each atom only with the 27 surrounding cells — same result as the all-pairs scan.
         let bonded: BTreeSet<(usize, usize)> = mol.bonds.iter().map(|b| (b.a.min(b.b), b.a.max(b.b))).collect();
+        let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+        let key = |p: &[f64; 3]| ((p[0] / NEAR_CUTOFF).floor() as i64, (p[1] / NEAR_CUTOFF).floor() as i64, (p[2] / NEAR_CUTOFF).floor() as i64);
+        for i in 0..n { grid.entry(key(&mol.atoms[i].pos.unwrap())).or_default().push(i); }
         let mut near: Vec<(usize, usize, f64)> = Vec::new();
         for i in 0..n {
             let pi = mol.atoms[i].pos.unwrap();
-            for j in (i + 1)..n {
-                let d = dist(&pi, &mol.atoms[j].pos.unwrap());
-                if d >= NEAR_CUTOFF || bonded.contains(&(i, j)) {
-                    continue;
+            let (cx, cy, cz) = key(&pi);
+            for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+                let Some(cell) = grid.get(&(cx + dx, cy + dy, cz + dz)) else { continue };
+                for &j in cell {
+                    if j <= i { continue; }
+                    let d = dist(&pi, &mol.atoms[j].pos.unwrap());
+                    if d >= NEAR_CUTOFF || bonded.contains(&(i, j)) {
+                        continue;
+                    }
+                    // skip 1-3 neighbours (share a bonded atom)
+                    if nbr[i].iter().any(|x| nbr[j].contains(x)) {
+                        continue;
+                    }
+                    near.push((i, j, d));
                 }
-                // skip 1-3 neighbours (share a bonded atom)
-                if nbr[i].iter().any(|x| nbr[j].contains(x)) {
-                    continue;
-                }
-                near.push((i, j, d));
-            }
+            } } }
         }
         near.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
         g.near_total = near.len();
-        near.truncate(MAX_NEAR);
+        // 2026-12-01 (no caps): the top-200 truncation is removed — every near contact is kept, nearest first
         g.near_contacts = near;
-    } else {
-        g.notes.push("more than 5000 atoms: near-contact search skipped".to_string());
     }
     Some(g)
 }

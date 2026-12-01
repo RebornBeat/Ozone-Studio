@@ -1230,49 +1230,119 @@ Return ONLY valid JSON array:
         None
     }
 
-    // Compute basic resilience metrics
+    /// RESILIENCE METRICS — MEASURED on the undirected graph (2026-12-01). WAS heuristic labels: diameter = √n, average path length = log_d(n),
+    /// "clustering coefficient" = edges / possible edges (that is DENSITY), connectivity = minimum degree, "single points of failure" = degree-1
+    /// leaves (not cut vertices), "betweenness" = degree / n and only the top 5. NOW:
+    ///   - distances: BFS from every node; `diameter` = longest finite shortest path, `avg_path_length` = mean over connected ordered pairs
+    ///     (a disconnected graph is measured over its connected pairs, never padded);
+    ///   - `betweenness_centrality_top` = Brandes betweenness for EVERY node (unnormalised pair counts), sorted descending — no top-5 cut;
+    ///   - `clustering_coefficient` = mean local clustering coefficient (triangles / possible neighbour pairs, nodes of degree < 2 count 0);
+    ///   - `single_points_of_failure` = articulation points (Tarjan low-link);
+    ///   - connectivity: 0 when disconnected; 1 when a cut vertex / bridge exists; otherwise the LOWER BOUND 2 (biconnected / 2-edge-connected;
+    ///     the exact k needs max-flow and is not computed — stated here, never the minimum degree).
+    /// Parallel edges and self-loops are ignored for these structural measures.
     fn compute_resilience_metrics(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge]) -> ResilienceMetrics {
         let n = nodes.len();
         if n == 0 { return ResilienceMetrics::default(); }
-
-        // Build adjacency for path length computation
-        let mut adj: HashMap<u64, Vec<u64>> = HashMap::new();
+        let idx: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, nd)| (nd.node_id, i)).collect();
+        let mut nbr: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); n];
         for e in edges {
-            adj.entry(e.from_node).or_default().push(e.to_node);
-            adj.entry(e.to_node).or_default().push(e.from_node);
+            if let (Some(&a), Some(&b)) = (idx.get(&e.from_node), idx.get(&e.to_node)) {
+                if a != b { nbr[a].insert(b); nbr[b].insert(a); }
+            }
         }
+        let adj: Vec<Vec<usize>> = nbr.iter().map(|s| s.iter().copied().collect()).collect();
 
-        // Compute degree for betweenness (simplified: use degree centrality)
-        let mut degree: HashMap<u64, usize> = HashMap::new();
-        for e in edges {
-            *degree.entry(e.from_node).or_insert(0) += 1;
-            *degree.entry(e.to_node).or_insert(0) += 1;
+        // distances (BFS from every node) + Brandes betweenness in the same sweep
+        let mut diameter = 0u32;
+        let (mut path_sum, mut path_cnt) = (0f64, 0u64);
+        let mut between = vec![0f64; n];
+        let mut components = 0usize;
+        let mut seen_comp = vec![false; n];
+        for s0 in 0..n {
+            let mut dist = vec![-1i64; n];
+            let mut sigma = vec![0f64; n];
+            let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+            let mut order: Vec<usize> = Vec::new();
+            let mut q = std::collections::VecDeque::new();
+            dist[s0] = 0; sigma[s0] = 1.0; q.push_back(s0);
+            while let Some(v) = q.pop_front() {
+                order.push(v);
+                for &w in &adj[v] {
+                    if dist[w] < 0 { dist[w] = dist[v] + 1; q.push_back(w); }
+                    if dist[w] == dist[v] + 1 { sigma[w] += sigma[v]; preds[w].push(v); }
+                }
+            }
+            if !seen_comp[s0] { components += 1; for &v in &order { seen_comp[v] = true; } }
+            for &v in &order { if v != s0 { diameter = diameter.max(dist[v] as u32); path_sum += dist[v] as f64; path_cnt += 1; } }
+            let mut delta = vec![0f64; n];
+            for &w in order.iter().rev() {
+                for &v in &preds[w] { delta[v] += sigma[v] / sigma[w] * (1.0 + delta[w]); }
+                if w != s0 { between[w] += delta[w]; }
+            }
         }
+        // undirected graph: every pair was counted from both ends
+        let mut betweenness: Vec<(u64, f64)> = (0..n).map(|i| (nodes[i].node_id, between[i] / 2.0)).collect();
+        betweenness.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let avg_path_length = if path_cnt > 0 { path_sum / path_cnt as f64 } else { 0.0 };
 
-        let mut top_betweenness: Vec<(u64, f64)> = degree.iter()
-            .map(|(&nid, &d)| (nid, d as f64 / n.max(1) as f64))
-            .collect();
-        top_betweenness.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        top_betweenness.truncate(5);
+        // mean local clustering coefficient
+        let mut cc_sum = 0f64;
+        for v in 0..n {
+            let d = adj[v].len();
+            if d < 2 { continue; }
+            let mut links = 0usize;
+            for (a, &x) in adj[v].iter().enumerate() { for &y in &adj[v][a + 1..] { if nbr[x].contains(&y) { links += 1; } } }
+            cc_sum += links as f64 / (d * (d - 1) / 2) as f64;
+        }
+        let clustering = cc_sum / n as f64;
 
-        // Identify nodes with degree 1 + bridge heuristic (articulation point proxy)
-        let single_points: Vec<u64> = degree.iter()
-            .filter(|(_, &d)| d == 1)
-            .map(|(&id, _)| id)
-            .collect();
-
-        let total_edges = edges.len();
-        let avg_degree = if n > 0 { (2 * total_edges) as f64 / n as f64 } else { 0.0 };
-        let max_possible_edges = (n * (n - 1)) / 2;
-        let clustering = if max_possible_edges > 0 { total_edges as f64 / max_possible_edges as f64 } else { 0.0 };
+        // articulation points + bridges (iterative Tarjan low-link)
+        let mut disc = vec![0usize; n];
+        let mut low = vec![0usize; n];
+        let mut visited = vec![false; n];
+        let mut is_art = vec![false; n];
+        let mut bridges = 0usize;
+        let mut timer = 0usize;
+        for r in 0..n {
+            if visited[r] { continue; }
+            let mut stack: Vec<(usize, usize, usize)> = vec![(r, usize::MAX, 0)]; // (node, parent, next neighbour index)
+            visited[r] = true; timer += 1; disc[r] = timer; low[r] = timer;
+            let mut root_children = 0usize;
+            while let Some(&mut (v, parent, ref mut ni)) = stack.last_mut() {
+                if *ni < adj[v].len() {
+                    let w = adj[v][*ni];
+                    *ni += 1;
+                    if w == parent { continue; }
+                    if visited[w] { low[v] = low[v].min(disc[w]); }
+                    else {
+                        visited[w] = true; timer += 1; disc[w] = timer; low[w] = timer;
+                        if v == r { root_children += 1; }
+                        stack.push((w, v, 0));
+                    }
+                } else {
+                    stack.pop();
+                    if let Some(&(p, _, _)) = stack.last() {
+                        low[p] = low[p].min(low[v]);
+                        if low[v] > disc[p] { bridges += 1; }
+                        if p != r && low[v] >= disc[p] { is_art[p] = true; }
+                    }
+                }
+            }
+            if root_children > 1 { is_art[r] = true; }
+        }
+        let single_points: Vec<u64> = (0..n).filter(|&i| is_art[i]).map(|i| nodes[i].node_id).collect();
+        let any_art = !single_points.is_empty();
+        let node_conn: u32 = if components > 1 { 0 } else if any_art || n < 3 { 1 } else { 2 };
+        let edge_conn: u32 = if components > 1 { 0 } else if bridges > 0 || n < 2 { 1 } else { 2 };
 
         ResilienceMetrics {
-            node_connectivity: degree.values().copied().min().unwrap_or(0) as u32,
-            edge_connectivity: degree.values().copied().min().unwrap_or(0) as u32,
-            diameter: (n as f64).sqrt() as u32,   // heuristic
-            avg_path_length: if avg_degree > 1.0 { (n as f64).log(avg_degree) } else { n as f64 },
+            node_connectivity: node_conn,
+            edge_connectivity: edge_conn,
+            diameter,
+            avg_path_length,
             clustering_coefficient: clustering,
-            betweenness_centrality_top: top_betweenness,
+            betweenness_centrality_top: betweenness,
             single_points_of_failure: single_points,
             redundant_path_count: HashMap::new(),
         }

@@ -947,7 +947,9 @@ pub async fn execute(input: Value) -> Result<Value, String> {
 
 const FFPROBE_MISSING: &str = "ffprobe not installed (video metadata is absent)";
 const FFMPEG_MISSING: &str = "ffmpeg not installed (this operation is absent)";
-const MAX_KEYFRAMES: usize = 400;
+// 2026-12-01 (no caps): MAX_KEYFRAMES (400) REMOVED — `parse_keyframes` truncated the I-frame list to 400, so a long video lost every keyframe past
+// the 400th. All keyframes are kept. (MAX_INLINE_FRAME_BYTES stays: it only decides inline vs by-path delivery of ONE frame's bytes — the frame
+// is always readable from `path`, as the note says.)
 const MAX_INLINE_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
 /// A video made available as a local file. Byte inputs are written to the temp dir
@@ -1211,7 +1213,6 @@ fn parse_keyframes(j: &Value) -> Vec<f64> {
         .unwrap_or_default();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    v.truncate(MAX_KEYFRAMES);
     v
 }
 
