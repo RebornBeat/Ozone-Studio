@@ -4347,6 +4347,28 @@ async fn get_unparsed_replies(
     Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
 }
 
+/// GET /capture/stalls-and-retries — E14 (2026-12-01): `model_calls/stalls.jsonl` (T1: a call / pipeline invocation with no progress for
+/// 300 s, kept, never killed) and `model_calls/vote_retries.jsonl` (T4: a vote with no YES/NO answer re-asked with backoff, never counted
+/// as a no). Newest first, each list paged by `limit` (default capture limit).
+async fn get_stalls_and_retries(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<RejectedCandidatesQuery>,
+) -> Json<serde_json::Value> {
+    let data_dir = {
+        let runtime = state.runtime.read().await;
+        runtime.config.general.data_dir.clone()
+    };
+    let limit = q.limit.unwrap_or(CAPTURE_DEFAULT_LIMIT).min(CAPTURE_MAX_LIMIT);
+    let mut stalls: Vec<serde_json::Value> = read_jsonl(&format!("{}/model_calls/stalls.jsonl", data_dir));
+    let mut retries: Vec<serde_json::Value> = read_jsonl(&format!("{}/model_calls/vote_retries.jsonl", data_dir));
+    let (stalls_total, retries_total) = (stalls.len(), retries.len());
+    stalls.reverse();
+    retries.reverse();
+    stalls.truncate(limit);
+    retries.truncate(limit);
+    Json(serde_json::json!({ "stalls": stalls, "stalls_total": stalls_total, "retries": retries, "retries_total": retries_total, "limit": limit }))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RejectedCandidatesQuery {
     pub offset: Option<usize>,
@@ -6217,6 +6239,8 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/capture/unparsed-replies", get(get_unparsed_replies))
         // E14 (2026-12-01): rejected text candidates kept for review (T2 / S9) — the review store, never dropped
         .route("/capture/rejected-candidates", get(get_rejected_candidates))
+        // E14 (2026-12-01): T1 stall rows + T4 vote re-ask rows (were log lines only)
+        .route("/capture/stalls-and-retries", get(get_stalls_and_retries))
         .route("/capture/tool-calls", get(get_tool_calls))
         .route("/config/get", post(get_config))
         .route("/config/set", post(set_config))

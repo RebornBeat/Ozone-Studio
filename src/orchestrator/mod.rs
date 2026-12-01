@@ -6158,6 +6158,16 @@ mod tests {
 /// (the stall abandon and the 4 h hard ceiling are GONE). Past `stall_secs`, a call with no progress signal for 300 s is reported as STALLED
 /// (a WARN every 5 min, with its age) and is kept; stopping it is a PAUSE by its caller / the operator, never a timer. `Err` is no longer
 /// produced; the signature stays so callers compile unchanged.
+/// E14 (2026-12-01): every T1 stall WARN is also a capture row (`<data>/model_calls/stalls.jsonl`: ts, kind, pipeline id, seconds
+/// elapsed), served by GET /capture/stalls-and-retries and shown in the UI review store — a stall was a log line only.
+pub(crate) fn record_stall_row(kind: &str, pipeline_id: Option<u64>, secs: u64) {
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    crate::durable_write::append_json(
+        format!("{data_dir}/model_calls/stalls.jsonl"),
+        &serde_json::json!({ "ts": chrono::Utc::now().to_rfc3339(), "kind": kind, "pipeline_id": pipeline_id, "secs_elapsed": secs, "action": "kept (never killed, T1)" }),
+    );
+}
+
 async fn progress_bounded<F: std::future::Future>(stall_secs: u64, fut: F) -> Result<F::Output, ()> {
     tokio::pin!(fut);
     let started = std::time::Instant::now();
@@ -6172,6 +6182,7 @@ async fn progress_bounded<F: std::future::Future>(stall_secs: u64, fut: F) -> Re
                     if !working && elapsed.saturating_sub(last_warn) >= 300 {
                         last_warn = elapsed;
                         tracing::warn!(secs = elapsed, "call STALLED: no progress signal for 300 s — kept, never killed (T1); pause it to stop it");
+                        record_stall_row("model_call", None, elapsed); // E14: a capture row, not only a log line
                     }
                 }
             }

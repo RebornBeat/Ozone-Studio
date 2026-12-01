@@ -135,6 +135,25 @@ where
 /// logged with its count. Fail-closed is unchanged: nothing is confirmed without real matching answers; a gate that cannot get an answer
 /// WAITS ("Gates That Cannot Judge Await"). Before T4 a failure counted as a contrary vote, so a rate-limited provider rejected text it
 /// never read (live 2026-12-01: two transcript lines rejected on failed votes). `base_ms` is a parameter so tests do not sleep for seconds.
+/// E14 (2026-12-01): every T4 re-ask is also a capture row (`<data>/model_calls/vote_retries.jsonl`: ts, attempt, wait, the caller's
+/// origin) — it was an eprintln only. Plain append (this contract is shared by the host and pipeline crates; no host modules here). A
+/// failed append is reported on stderr, never fatal to the vote.
+fn record_vote_retry(attempt: u32, wait_ms: u64) {
+    use std::io::Write;
+    let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let dir = format!("{data_dir}/model_calls");
+    let origin = std::env::var("OZONE_ORIGIN").ok().and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok());
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let row = serde_json::json!({ "ts_unix": secs, "attempt": attempt, "wait_ms": wait_ms, "origin": origin, "pid": std::process::id() });
+    let res = std::fs::create_dir_all(&dir).and_then(|_| {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/vote_retries.jsonl"))?;
+        writeln!(f, "{row}")
+    });
+    if let Err(e) = res {
+        eprintln!("k_validation: could not record the vote retry row: {e}");
+    }
+}
+
 pub async fn confirm_consecutive_with_backoff<F, Fut>(mut ask: F, policy: &ValidationPolicy, want: bool, base_ms: u64) -> bool
 where
     F: FnMut() -> Fut,
@@ -157,6 +176,7 @@ where
             attempt += 1;
             let wait = base_ms.saturating_mul(1u64 << attempt.min(10).saturating_sub(1)).min(60_000);
             eprintln!("k_validation: vote FAILED (no YES/NO answer): retry {attempt} after {wait} ms (a failed vote is never counted as a no)");
+            record_vote_retry(attempt, wait);
             tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
             got = ask().await;
         }

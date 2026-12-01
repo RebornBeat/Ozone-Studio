@@ -27,6 +27,47 @@ function useRows(path: string): { rows: Row[] | null; total: number; err: string
   return state;
 }
 
+/** E14 (2026-12-01): T1 stalls (kept, never killed) and T4 vote re-asks (never counted as no) — were log lines only. */
+const StallsAndRetries: React.FC = () => {
+  const [d, setD] = useState<{ stalls: Row[]; stalls_total: number; retries: Row[]; retries_total: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    hostGet<{ stalls: Row[]; stalls_total: number; retries: Row[]; retries_total: number }>("/capture/stalls-and-retries?limit=100")
+      .then((r) => !cancelled && setD(r))
+      .catch((e) => !cancelled && setErr(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (err) return <div style={{ color: "#f0b27a" }}>{err}</div>;
+  if (!d) return <div style={muted}>loading…</div>;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 16, marginTop: 16 }}>
+      <section style={{ minWidth: 0 }}>
+        <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Stalls — kept, never killed ({d.stalls_total})</h3>
+        {d.stalls.length === 0 && <div style={muted}>No stall recorded.</div>}
+        {d.stalls.map((r, i) => (
+          <div key={i} style={box}>
+            {String(r.ts ?? "").replace("T", " ").slice(0, 19)} · {r.kind}
+            {r.pipeline_id != null ? ` · pipeline ${r.pipeline_id}` : ""} · {Math.round(Number(r.secs_elapsed ?? 0) / 60)} min without progress
+          </div>
+        ))}
+      </section>
+      <section style={{ minWidth: 0 }}>
+        <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Vote re-asks — never counted as no ({d.retries_total})</h3>
+        {d.retries.length === 0 && <div style={muted}>No vote retry recorded.</div>}
+        {d.retries.map((r, i) => (
+          <div key={i} style={box}>
+            {new Date(Number(r.ts_unix ?? 0) * 1000).toLocaleString()} · retry {r.attempt} after {Math.round(Number(r.wait_ms ?? 0) / 1000)} s
+            {r.origin?.call_site ? ` · ${r.origin.call_site}` : ""}
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+};
+
 export const ReviewStoreView: React.FC = () => {
   const [kind, setKind] = useState<string>("");
   const rejected = useRows(`/capture/rejected-candidates?limit=200${kind ? `&kind=${kind}` : ""}`);
@@ -69,6 +110,9 @@ export const ReviewStoreView: React.FC = () => {
           </div>
         ))}
       </section>
+      <div style={{ gridColumn: "1 / -1" }}>
+        <StallsAndRetries />
+      </div>
     </div>
   );
 };

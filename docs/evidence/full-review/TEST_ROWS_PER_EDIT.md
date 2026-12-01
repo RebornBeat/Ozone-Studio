@@ -291,3 +291,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E9 5.2 gate in spans | src/orchestrator/stages.rs | EDITED | — | this commit |
 | E9 §8 batch 1 (compliance/simulation/rule-gate spans, request whole) | src/orchestrator/{stages,amt}.rs | EDITED | — | this commit |
 | E9 §8 batch 2 (previous outputs, blueprint spans, rechunk) | src/orchestrator/{stages,amt}.rs | EDITED | — | this commit |
+| E14 stalls + vote retries capture | orchestrator/{mod,adapters}.rs, shared/contracts/k_validation.rs, grpc/mod.rs, ui ReviewStoreView.tsx | EDITED | — | this commit |

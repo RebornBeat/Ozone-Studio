@@ -190,6 +190,7 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
                             if !working && elapsed.saturating_sub(last_warn) >= 300 {
                                 last_warn = elapsed;
                                 tracing::warn!(pipeline_id, secs = elapsed, "pipeline invocation STALLED: no model-call progress for 300 s — kept, never killed (T1)");
+                                crate::orchestrator::record_stall_row("pipeline_invocation", Some(pipeline_id as u64), elapsed); // E14 capture row
                             }
                         }
                     }
