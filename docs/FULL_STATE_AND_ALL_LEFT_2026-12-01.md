@@ -228,3 +228,35 @@
 - E9 / E10 leftovers (§8.3): judge callers on non-link actions, place-reference wiring, geocoder tool, text sentiment cut, tool_results trim;
 - the §4 verify list;
 - **build + tests** (§8.5, plus: text Path 3 — one-utterance-per-line file vs a prose file, a no-blank-line file, a multi-chunk file with an open paragraph at a chunk edge).
+
+---
+
+# §11. OPERATOR REVIEW — Path 3 + methodology / tool / blueprint review (2026-12-01, EDITED, not compiled)
+
+## 11.1 Path 3 — what was wrong and what it is now
+The operator asked "is that really the Path 3 we had … why a dumb identifier?". **The first build (c1dd7b1) was wrong:** blank lines were accepted as paragraphs with no judgement (a static rule standing in for a judgement), and only Path 1's listing call was reused — unchecked corrections, a silent EMPTY list when the call failed. The weaknesses of both paths, not the strengths.
+**Now (`process_chunk_path3`, commit 4dfeb2d), from the design §3:**
+- sentences first, every byte covered: verbatim guard, gap re-listing (2 rounds), uncovered text kept as its own unit + a review-store row, empty listing re-asked 3× (Path 2 + the E1 coverage);
+- corrections validated on the meaning axis, the ORIGINAL kept when it fails (Path 2's strength; Path 1 kept the unchecked correction);
+- paragraph boundaries: the layout NOMINATES, a zero-shot call site `text_paragraph_boundaries` PROPOSES independently, agreement stands, disagreement is settled by a strength-N vote (never a static decision);
+- the carry contract of Path 1; the whole-chunk clean as a reading aid only.
+Details + per-item table: TEXT_PATH3_COMBINED_DESIGN §5.
+
+## 11.2 Review of the other creation / selection systems
+| System | Finding | Action |
+|---|---|---|
+| **Methodology selection** (stage 3: `gather_methodologies`) | Already per design: keyword search + graph reach NOMINATE; a strength-N asymmetric relevance vote judges; floor judged too. The floor `request_terms::floor_selection` is a word-overlap static but its output is judged. | none |
+| **Tool selection** (`tool_routing::select_tools`, `choose_provider_tools`) | Word overlap with the step text DECIDED which tools to call (≥ half the best score; ties kept; none = fail). A static standing in for a judgement. | **EDITED:** overlap only nominates; each nominee judged strength-N yes/no "does this tool serve this step?" (`judge_tool_serves_step`, installed from the orchestrator executor); recorded as `tool_selection` judgments; provider tools all-NO = honest step failure |
+| **Blueprint creation** (stage 6) | The "deterministic branch-reconciliation pass" that comments in stages.rs and walk_expansion.rs refer to NO LONGER EXISTS (removed in an earlier commit): a multi-intent AMT could get a plan that answers one intent. | **EDITED:** `ensure_branch_coverage`: per top-level branch, strength-N "does at least one step carry this branch?"; uncovered (N consecutive NOs) → appended `Address: <branch>` step (same shape as expand_walk); runs before the rule gate |
+| Blueprint pipeline coercion / model_override whitelist | Static, security-driven (consciousness pipelines stripped, executable fields stripped, non-9 coerced to 9): correct as statics. | none |
+| **Tool creation** (`tool_creation.rs`, `close_capability_gaps`) | Necessity vote (strength-N) → spec draft parsed for real → name-collision check → privacy check before publish. Per design. | none |
+| **Methodology creation** (meta loop) | Drafted by the meta loop from recorded gaps; refinement / review votes via the shared vote primitive; E15 now seeds the doctrine gaps. | none |
+| **MCP** (`mcp.rs`, provider graph, registry) | Registry-backed; providers by methodology binding, search = fallback; HTTP / agent transports gated by the per-step gate + jurisdiction. `provider_graph.rs:122` shows the first 8 capabilities of a provider in a prompt line (a per-line cut). | recorded: per-line cut kept (a display summary of a provider; its full capability list is in the registry); revisit with the E9 per-field review |
+| Tool SEARCH fallback with zero word overlap | A semantically right tool with no shared word is never nominated (static nomination misses it). | **OPEN:** a zero-shot "which registered tool fits this step?" proposal call site for the fallback (nominates; the same judgement then confirms) |
+
+## 11.3 Left (all edits, nothing built)
+- the Path 3 comparison runs + Phase 4 confirm / merge of paragraphs for Path 3;
+- tool-search proposal call site (11.2 last row);
+- E9 / E10 leftovers (§8.3);
+- the §4 verify list;
+- build + tests (§8.5), now also: Path 3 (one-utterance-per-line file, prose file, no-blank-line file, multi-chunk open paragraph; compare calls / bytes covered vs Paths 1 / 2); a multi-intent request (branch coverage appends an Address step); a step whose tool nominee is judged NO.

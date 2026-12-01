@@ -1049,6 +1049,85 @@ impl PromptOrchestrator {
         (alive.into_iter().collect(), doubtful, tokens)
     }
 
+    /// BRANCH COVERAGE (2026-12-01, operator review of blueprint creation): "a genuinely multi-intent AMT repeatedly produced a 1-step
+    /// blueprint that silently answered only one intent" — the comments in this file and in walk_expansion.rs still point at a
+    /// "branch-reconciliation pass" that no longer exists. This is it, as a JUDGEMENT site (no static count or text match decides coverage):
+    /// for each top-level AMT branch, "does at least one step of this plan carry out this branch?" — a branch is UNCOVERED only when
+    /// `configured_strength()` consecutive votes say NO (asymmetric: adding a step needs unanimity; any YES keeps the plan as drafted).
+    /// Each uncovered branch gets an appended `Address: <branch>` step (pipeline 9 — the same shape `expand_walk` synthesizes), depending on
+    /// nothing, so no existing step index or position moves. A single-branch AMT needs no judgement (the plan answers the one intent).
+    pub(crate) async fn ensure_branch_coverage(&self, state: &mut OrchestrationState) -> usize {
+        use crate::shared_contracts::k_validation;
+        let branches: Vec<String> = match &state.amt {
+            Some(a) => a.children.iter().map(|c| c.content.clone()).filter(|c| !c.trim().is_empty()).collect(),
+            None => return 0,
+        };
+        if branches.len() < 2 || state.blueprint_steps.is_empty() {
+            return 0;
+        }
+        let plan: String = state.blueprint_steps.iter().map(|s| format!("Step {}: {}", s.step_index, s.description)).collect::<Vec<_>>().join("\n");
+        let strength = k_validation::configured_strength();
+        let policy = k_validation::ValidationPolicy { strength };
+        let executor = self.executor.clone();
+        let asks = branches.iter().map(|b| {
+            let q = format!(
+                "PLAN (the steps drafted for a request):\n{plan}\n\nBRANCH OF THE REQUEST (an intent the plan must answer):\n{b}\n\nQUESTION: does at least ONE step of this plan carry out this branch?"
+            );
+            let ex = executor.clone();
+            async move {
+                k_validation::confirm_consecutive_no_with(
+                    move || {
+                        let input = k_validation::yes_no_input(&q);
+                        let ex = ex.clone();
+                        async move {
+                            match ex.execute(9, input).await {
+                                Ok(r) => r.get("response").and_then(|x| x.as_str()).and_then(k_validation::parse_yes_no),
+                                Err(_) => None,
+                            }
+                        }
+                    },
+                    &policy,
+                )
+                .await
+            }
+        });
+        let uncovered_flags: Vec<bool> = futures::future::join_all(asks).await;
+        let mut next_index = state.blueprint_steps.iter().map(|s| s.step_index).max().unwrap_or(0) + 1;
+        let mut added = 0usize;
+        for (b, uncovered) in branches.iter().zip(uncovered_flags) {
+            crate::keyword_program::record_judgment("blueprint_branch_coverage", None, b, &state.cleaned_prompt, "does at least one step carry out this branch?", !uncovered, strength);
+            if !uncovered {
+                continue;
+            }
+            tracing::warn!(branch = %b, "blueprint: no step carries this AMT branch (judged, strength {strength}) — appending an Address step");
+            state.blueprint_steps.push(BlueprintStep {
+                step_index: next_index,
+                action: "execute_prompt".to_string(),
+                description: super::walk_expansion::address_description(b),
+                pipeline_id: 9,
+                context_requirements: Vec::new(),
+                loop_config: None,
+                sub_steps: Vec::new(),
+                depends_on: Vec::new(),
+                wait_for_graph_update: false,
+                max_retries: 1,
+                timeout_ms: None,
+                model_override: None,
+                source_chunk_indices: Vec::new(),
+                methodology_ids: Vec::new(),
+                rule_refs: Vec::new(),
+                step_type: "pipeline".to_string(),
+                provider: None,
+                tool: None,
+                args: serde_json::Value::Null,
+                optional: false,
+            });
+            next_index += 1;
+            added += 1;
+        }
+        added
+    }
+
     /// THE BLUEPRINT GATE (deterministic, no model): after the steps are final, every cited `rule_ref` must exist and must not be a rule the
     /// gate judged inapplicable. Invalid and inapplicable citations are removed from the step (counted and logged); the rules the steps DO
     /// cite are recorded as applied (rule-level evidence for later learning).
@@ -2407,6 +2486,10 @@ steps this AMT's branch count above actually requires, not necessarily two):
         // create_container always failed and the failure was swallowed.
         // PROVIDER STEPS (tool_binding.rs): validate model provider steps, insert the methodologies' declared per-rule providers as
         // provider steps before their carriers (authoritative), and CAPTURE every missing capability durably — not just log it.
+        let covered_added = self.ensure_branch_coverage(state).await; // a judged branch with no step gets an Address step (before the rule gate sees the plan)
+        if covered_added > 0 {
+            tracing::info!(stage = 3, added = covered_added, "blueprint: branch coverage appended Address steps");
+        }
         self.judge_rule_applicability(state).await;
         Self::audit_rule_refs(state);
         let all_missing = Self::reconcile_tool_bindings(state, &name, &missing_capabilities).await;

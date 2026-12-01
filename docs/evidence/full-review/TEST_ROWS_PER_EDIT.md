@@ -297,3 +297,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E3/E4 text Path 3 default + host routing | text/main.rs (Path3, paragraphs_by_layout, process_chunk_path1 flag), src/orchestrator/mod.rs | EDITED | — | this commit |
 | E15 doctrine methodology gaps seed | src/orchestrator/amt.rs, src/lib.rs | EDITED | — | this commit |
 | E3 corrected: process_chunk_path3 (verified listing, correction vote, boundary call site + vote), assemble_chunk_result split | text/main.rs | EDITED | — | this commit |
+| Tool selection judge (tool_routing.rs) + ensure_branch_coverage (stages.rs) | src/orchestrator/{tool_routing,stages}.rs | EDITED | — | this commit |
