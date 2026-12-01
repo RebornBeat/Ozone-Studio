@@ -33,6 +33,16 @@ use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/capture.rs"]
+#[allow(dead_code)]
+mod capture; // E10: model-call capture for the judgement sites
+#[path = "../../shared/model_call.rs"]
+mod model_call; // E10: pipeline-9 call for the judgement sites
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 
 // ============================================================================
 // PIPELINE METADATA
@@ -79,6 +89,9 @@ pub enum EEGAction {
         window_s: Option<f64>,
         #[serde(default)]
         min_abs_r: Option<f64>,
+        /// E10 §A 60: run the channel-relation JUDGEMENT SITE on every nominated pair (default false: nominations, labelled).
+        #[serde(default)]
+        judge: bool,
     },
     /// Full EEG analysis
     Analyze {
@@ -935,7 +948,7 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("ReadMat", EEGResult::MatContents(serde_json::Value::Object(vars.iter().map(|(k, v)| (k.clone(), js(v))).collect())))
         }
 
-        EEGAction::SignalWindows { eeg_data, bands, window_s, min_abs_r } => {
+        EEGAction::SignalWindows { eeg_data, bands, window_s, min_abs_r, judge: run_judge } => {
             let (chs, fs) = match &eeg_data {
                 EEGData::Raw { channels, sample_rate, .. } => (channels.iter().map(|c| (c.name.clone(), c.data.clone())).collect::<Vec<_>>(), *sample_rate as f64),
                 // 2026-11-30 (L6): an .npz of the SIGNAL layout (`data` channels × samples, `fs`, optional `names`) is read NATIVELY (arrays.rs).
@@ -947,7 +960,29 @@ pub async fn execute(input: Value) -> Result<Value, String> {
                 }
                 _ => return Err("SignalWindows needs raw channel data (EEGData::Raw) with a stated sample_rate, or a signal-layout .npz path; other files must be decoded by their reader first".to_string()),
             };
-            let r = signal_windows::signal_windows(&chs, fs, window_s.unwrap_or(1.0), &bands, min_abs_r.unwrap_or(0.5))?;
+            let mut r = signal_windows::signal_windows(&chs, fs, window_s.unwrap_or(1.0), &bands, min_abs_r.unwrap_or(0.5))?;
+            if run_judge {
+                // §A 60: "are these channels functionally related?" — the r (a measurement) and each channel's own evidence in the question.
+                let nwin = r.windows.len();
+                let peak_share = |ch: usize| -> String {
+                    let mut by: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+                    for w in &r.windows { for p in &w.band_peaks { if p.channel == ch { *by.entry(p.band.clone()).or_insert(0) += 1; } } }
+                    if by.is_empty() { "never the band peak".to_string() } else { by.iter().map(|(b, n)| format!("{b} peak in {n}/{nwin} windows")).collect::<Vec<_>>().join(", ") }
+                };
+                let questions: Vec<String> = r.correlations.iter().map(|c| {
+                    let (ca, cb) = (&r.channels[c.a], &r.channels[c.b]);
+                    format!(
+                        "Two recorded signal channels: \"{}\" ({}; flat: {}, saturated share {:.3}) and \"{}\" ({}; flat: {}, saturated share {:.3}). \
+                         Their per-window power over {} windows of {} s has Pearson r = {:.3}. Are these two channels FUNCTIONALLY related (measuring \
+                         related activity), rather than correlated only by a shared artefact, reference, or common noise?",
+                        ca.name, peak_share(c.a), ca.flat, ca.saturated_share, cb.name, peak_share(c.b), cb.flat, cb.saturated_share,
+                        nwin, r.window_s, c.r)
+                }).collect();
+                for (c, q) in r.correlations.iter_mut().zip(questions) {
+                    let yes = judge::confirm(|p: String| model_call::ask("eeg", "channel_relation", p, 20), &q, true).await;
+                    c.judgement = Some(judge::verdict_record("eeg:channel_relation", "|r| of per-window power >= threshold (legacy rule 0.5)", &q, yes));
+                }
+            }
             ("SignalWindows", EEGResult::SignalWindows(r))
         }
 

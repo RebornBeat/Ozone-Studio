@@ -23,7 +23,13 @@ pub struct BandPeak { pub band: String, pub channel: usize, pub power: f64 }
 pub struct SignalWindow { pub index: usize, pub start_s: f64, pub end_s: f64, pub channel_power: Vec<f64>, pub mean_power: f64, pub band_peaks: Vec<BandPeak> }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ChannelCorrelation { pub a: usize, pub b: usize, pub r: f64 }
+pub struct ChannelCorrelation {
+    pub a: usize, pub b: usize, pub r: f64,
+    /// E10 §A 60 (2026-12-01): |r| >= the threshold only NOMINATES "these channels are functionally related"; the judgement site's verdict
+    /// record is attached when the caller asked for judgement (absent = an unjudged nomination).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgement: Option<serde_json::Value>,
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SignalWindowsResult {
@@ -90,7 +96,7 @@ pub fn signal_windows(channels: &[(String, Vec<f64>)], fs: f64, window_s: f64, b
     let mut correlations = Vec::new();
     if nw >= 3 {
         for i in 0..channels.len() { for j in (i + 1)..channels.len() {
-            if let Some(r) = pearson(&power[i], &power[j]) { if r.abs() >= min_abs_r { correlations.push(ChannelCorrelation { a: i, b: j, r }); } }
+            if let Some(r) = pearson(&power[i], &power[j]) { if r.abs() >= min_abs_r { correlations.push(ChannelCorrelation { a: i, b: j, r, judgement: None }); } }
         } }
         correlations.sort_by(|x, y| y.r.abs().partial_cmp(&x.r.abs()).unwrap_or(std::cmp::Ordering::Equal));
     }

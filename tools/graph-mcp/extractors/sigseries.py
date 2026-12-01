@@ -43,6 +43,11 @@ def extract(path):
         if prev: g.edge(prev, node, "Precedes")
         prev = node
         for pk in w.get("band_peaks") or []: g.edge(node, ch[pk["channel"]], "DetectedAt", band=pk["band"], power=pk["power"], window=w["index"])
-    for c in r.get("correlations") or []: g.edge(ch[c["a"]], ch[c["b"]], "CorrelatesWith", r=round(c["r"], 4), measure="Pearson r of per-window power")
+    # §A 60 (2026-12-01): CorrelatesWith{r} is the MEASUREMENT (kept); "functionally related" is a judgement — a judged YES adds a
+    # FunctionallyRelated edge with its verdict record; an unjudged pair says the threshold only nominated it.
+    for c in r.get("correlations") or []:
+        j = c.get("judgement")
+        g.edge(ch[c["a"]], ch[c["b"]], "CorrelatesWith", r=round(c["r"], 4), measure="Pearson r of per-window power", **({} if j else {"nominated_functional_relation": True}))
+        if j and j.get("verdict") == "yes": g.edge(ch[c["a"]], ch[c["b"]], "FunctionallyRelated", judgement=j)
     return g.out([f"Signal {os.path.basename(path)}: {nch} channels, {len(r['windows'])} windows of {r['window_s']:g} s, {len(r.get('correlations') or [])} channel correlations (|r| >= 0.5; native engine)."],
                  bands="legacy EEG definitions (passed to the engine)" if bands else "none (spectral frames)", correlations_total=len(r.get("correlations") or []), rules=r.get("rules"), engine="native EEG SignalWindows", entry_points=[rec])
