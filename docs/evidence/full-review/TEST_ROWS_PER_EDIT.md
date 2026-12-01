@@ -300,3 +300,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | Tool selection judge (tool_routing.rs) + ensure_branch_coverage (stages.rs) | src/orchestrator/{tool_routing,stages}.rs | EDITED | — | this commit |
 | tool_search_proposal call site | src/orchestrator/tool_routing.rs | EDITED | — | this commit |
 | Text graph: paragraphs + hierarchy, Follows/Precedes, Coreferences, ModalityReference, validated cross-sentence relations | text/main.rs create_graph + extract_grammar_from_graphs | EDITED | — | this commit |
+| Graph-first methodology gather; step-time capability identification; text grammar structure + UI renderers | src/orchestrator/{mod,stages}.rs; text/main.rs; ui graphRenderers | EDITED | — | commits f42af34, 641620e, de297e6, bf47aea |
