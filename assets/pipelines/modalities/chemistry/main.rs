@@ -28,7 +28,17 @@ mod ozone_serve;
 // UNCOMPILED pending the EU build gate. Replaces the former fabricated analysis.
 mod molparse;
 #[path = "../../shared/similarity.rs"]
-mod similarity;   // 2026-11-26: shared SimilarTo nominator (set Jaccard neighbours)
+mod similarity;
+#[path = "../../shared/capture.rs"]
+#[allow(dead_code)]
+mod capture; // E10: model-call capture for the judgement sites
+#[path = "../../shared/model_call.rs"]
+mod model_call; // E10: pipeline-9 call for the judgement sites
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites   // 2026-11-26: shared SimilarTo nominator (set Jaccard neighbours)
 
 // ============================================================================
 // PIPELINE METADATA
@@ -66,6 +76,9 @@ pub enum ChemistryAction {
         find_functional_groups: bool,
         #[serde(default)]
         generate_3d: bool,
+        /// E10 §A 45 (2026-12-01): run the borderline-bond JUDGEMENT SITE (default false: the distance rule's bonds, borderline ones noted)
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Analyze chemical reaction
@@ -1074,12 +1087,14 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             compute_properties,
             find_functional_groups,
             generate_3d,
+            judge,
         } => {
             let analysis = analyze_molecule(
                 &molecule,
                 compute_properties,
                 find_functional_groups,
                 generate_3d,
+                judge,
             )
             .await?;
             ("AnalyzeMolecule", ChemistryResult::Molecule(analysis))
@@ -1497,11 +1512,48 @@ async fn analyze_molecule(
     compute_properties: bool,
     find_functional_groups: bool,
     generate_3d: bool,
+    judge: bool,
 ) -> Result<MoleculeAnalysis, String> {
     let id = format!("mol_{}", generate_graph_id());
     match load_molecule(molecule)? {
-        Loaded::Mol(m, smiles) => Ok(analysis_from_parsed(&m, id, compute_properties, find_functional_groups, generate_3d, smiles)),
+        Loaded::Mol(mut m, smiles) => {
+            judge_borderline_bonds(&mut m, judge).await;
+            Ok(analysis_from_parsed(&m, id, compute_properties, find_functional_groups, generate_3d, smiles))
+        }
         Loaded::Formula(counts, src) => Ok(analysis_from_formula(counts, src, id, generate_3d)),
+    }
+}
+
+/// E10 §A 45 (2026-12-01): the distance rule (0.4 Å < d < r_i + r_j + 0.45 Å) stays the stated heuristic; a pair within ±0.15 Å of the
+/// cutoff is BORDERLINE and, when judging is asked, is judged "is there a covalent bond?" (strength-N yes/no; the elements, distance, radii
+/// sum and cutoff in the question). YES adds / keeps the bond, NO removes / leaves it out. Every borderline pair is reported in the notes
+/// (judged or not), so a rule decision near its edge is never presented as certain.
+async fn judge_borderline_bonds(m: &mut molparse::ParsedMol, judge_on: bool) {
+    let pairs = std::mem::take(&mut m.borderline_bonds);
+    for (a, b, d, cutoff) in pairs {
+        let (ea, eb) = (m.atoms[a].element.clone(), m.atoms[b].element.clone());
+        let present = m.bonds.iter().position(|x| (x.a.min(x.b), x.a.max(x.b)) == (a.min(b), a.max(b)));
+        if !judge_on {
+            m.notes.push(format!("borderline distance {ea}{a}–{eb}{b} = {d:.3} Å (rule cutoff {cutoff:.3} Å): {} by the rule, not judged", if present.is_some() { "bonded" } else { "not bonded" }));
+            continue;
+        }
+        let q = format!(
+            "In a molecular geometry, atom {a} ({ea}) and atom {b} ({eb}) are {d:.3} Å apart. The distance rule bonds atoms closer than the sum of \
+             their covalent radii + 0.45 Å = {cutoff:.3} Å here, so this pair sits at the edge of the rule. Is there a COVALENT BOND between them?");
+        let yes = judge::confirm(|p: String| model_call::ask("chemistry", "borderline_bond", p, 20), &q, true).await;
+        match (yes, present) {
+            (true, None) => {
+                if m.bond_dir.len() == m.bonds.len() && !m.bond_dir.is_empty() { m.bond_dir.push(None); } // keep the per-bond table aligned
+                m.bonds.push(molparse::PBond { a: a.min(b), b: a.max(b), order: 0.0, aromatic: false });
+            }
+            (false, Some(i)) => {
+                if i < m.bond_dir.len() { m.bond_dir.remove(i); } // keep the per-bond table aligned
+                m.bonds.remove(i);
+            }
+            _ => {}
+        }
+        m.notes.push(format!("borderline distance {ea}{a}–{eb}{b} = {d:.3} Å (rule cutoff {cutoff:.3} Å): judged {} (strength {})",
+            if yes { "BONDED" } else { "NOT bonded" }, k_validation::configured_strength()));
     }
 }
 

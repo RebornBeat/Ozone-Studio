@@ -168,6 +168,9 @@ pub struct ParsedMol {
     pub nbr_order: Vec<Vec<i64>>,
     /// I2b (EDITED 2026-11-26, uncompiled/untested): per bond (same index as `bonds`), the SMILES directional mark as written from `a` to `b`: Some(1) = '/', Some(-1) = '\\', None = no mark
     pub bond_dir: Vec<Option<i8>>,
+    /// E10 §A 45 (2026-12-01): distance-inferred pairs within ±0.15 Å of the rule's cutoff (r_i + r_j + 0.45 Å): (a, b, distance, cutoff).
+    /// The rule decided them (bond below the cutoff); they are the BORDERLINE cases the judgement site asks about ("is this a bond?").
+    pub borderline_bonds: Vec<(usize, usize, f64, f64)>,
     /// I2b: a directional mark sat on a ring-closure bond — that case is not interpreted; stereo identity involving this molecule is UNDECIDED (never guessed)
     pub dir_on_ring_closure: bool,
 }
@@ -432,6 +435,7 @@ pub fn infer_bonds(mol: &mut ParsedMol) {
     let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
     for (k, (_, p, _)) in placed.iter().enumerate() { grid.entry(key(p)).or_default().push(k); }
     let mut new_bonds: Vec<(usize, usize)> = Vec::new();
+    let mut borderline: Vec<(usize, usize, f64, f64)> = Vec::new();
     for (k, (i, pi, ri)) in placed.iter().enumerate() {
         let (cx, cy, cz) = key(pi);
         for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
@@ -442,12 +446,16 @@ pub fn infer_bonds(mol: &mut ParsedMol) {
                     let d = dist(pi, &pj);
                     let pair = ((*i).min(j), (*i).max(j));
                     if d > 0.4 && d < ri + rj + 0.45 && !existing.contains(&pair) { new_bonds.push(pair); }
+                    // §A 45: near the cutoff the rule's decision is a nomination either way — recorded for the judgement site
+                    if d > 0.4 && (d - (ri + rj + 0.45)).abs() < 0.15 && !existing.contains(&pair) { borderline.push((pair.0, pair.1, d, ri + rj + 0.45)); }
                 }
             }
         } } }
     }
     new_bonds.sort_unstable();
     for (a, b) in new_bonds { mol.bonds.push(PBond { a, b, order: 0.0, aromatic: false }); }
+    borderline.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    mol.borderline_bonds = borderline;
     if !mol.bonds.is_empty() && mol.bonds.iter().all(|b| b.order == 0.0) {
         mol.note("bonds were inferred from interatomic distances; bond orders are not perceived");
     }
