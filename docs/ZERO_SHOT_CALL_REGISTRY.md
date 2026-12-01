@@ -1036,3 +1036,15 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 ## §43 Path 3 call sites (2026-12-01, EDITED)
 - `text_paragraph_boundaries` (pipeline 9, temp 0): the numbered-sentence chunk → `{"paragraph_starts":[…]}`, independent of the layout nomination; re-asked 3×.
 - Votes (existing `text_yes_no_vote` family): paragraph boundary at a disagreement; sentence correction on the meaning axis.
+
+## §44 Host-side call sites added 2026-12-01 (EDITED)
+| site | what the call decides | merge / vote |
+|---|---|---|
+| `step_capability_gaps` (pipeline 9, temp 0, captured) | capabilities a step needs that no registered tool / provider / gathered methodology provides | each named gap → `close_capability_gaps` (necessity vote → methodology on the spot → tool created on the identified need); unreadable after 3 asks pauses the step |
+| `tool_search_proposal` (captured) | registered HTTP tools that might serve a step when word overlap + judgement left nothing | each proposal then passes `tool_selection` |
+| `tool_selection` (judgment sample; strength-N) | "does this tool serve this step?" for every nominee (word overlap / proposal) | dropped only on a judged NO; provider tools: all-NO = honest step failure |
+| `blueprint_branch_coverage` (judgment sample; strength-N, per AMT branch) | "does at least one step carry this branch?" | uncovered = N consecutive NOs → appended `Address:` step |
+| consciousness gate / compliance / simulation / rule gate / blueprint **per span** (existing sites, now one call per span) | the same questions over an AMT / output / branch list too large for one window | gate: any Decline → Decline, else any non-Proceed, else Proceed · compliance: any non-compliant → non-compliant · simulation: lowest feasibility, predictions unioned · rule gate: intersection · blueprint: steps concatenated |
+| text cross-sentence relation vote (`text_vote`) | "does relationship X hold from sentence A to B?" after the type / target / verbatim-evidence guards | strength-N yes |
+| text sentiment (`text_sentiment`, per span) | sentiment of each window-sized span | length-weighted mean; an unmeasured span = no result |
+All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
