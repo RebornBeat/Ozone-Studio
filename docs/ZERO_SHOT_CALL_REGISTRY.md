@@ -1032,3 +1032,7 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
   - `chemistry:borderline_bond`;
   - `file_link:structure_routing`.
 - All are yes/no strength-N except the single eeg proposal call, which is confirmed by a yes/no.
+
+## §43 Path 3 call sites (2026-12-01, EDITED)
+- `text_paragraph_boundaries` (pipeline 9, temp 0): the numbered-sentence chunk → `{"paragraph_starts":[…]}`, independent of the layout nomination; re-asked 3×.
+- Votes (existing `text_yes_no_vote` family): paragraph boundary at a disagreement; sentence correction on the meaning axis.

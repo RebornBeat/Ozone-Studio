@@ -3728,57 +3728,6 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
 
     /// Path 1 paragraph loop: 1x1 in order, carry-aware. Updates the carry
     /// and returns ParagraphNodes for this chunk (absolute positions).
-    /// PATH 3 paragraph nomination (E3, 2026-12-01): STATIC layout evidence only NOMINATES, as the design requires — a paragraph boundary is a
-    /// run of blank lines. No model call, no vote: a document that states its paragraphs by layout needs no 7 calls per paragraph (the live
-    /// transcript cost ~7 per one-line utterance). A chunk with NO blank line is ONE span with no paragraph node (the caller lists the whole
-    /// chunk; Phase 4 builds any paragraph structure from the sentence graph's evidence — shared coreference, relationships, subjects).
-    /// Cross-chunk: a chunk that ends without a trailing blank line leaves its last paragraph OPEN (carry: absolute start + tail), and the next
-    /// chunk's first span continues it (same carry contract as Path 1). Every non-empty span is covered; blank gaps are skipped.
-    fn paragraphs_by_layout(chunk_text: &str, chunk_start_char: usize, carry: &mut ParagraphCarryState, section_id: Option<u64>) -> Vec<ParagraphNode> {
-        let mut spans: Vec<(usize, usize)> = Vec::new();
-        let mut cur_start: Option<usize> = None;
-        let mut cur_end = 0usize;
-        let mut pos = 0usize;
-        for line in chunk_text.split_inclusive('\n') {
-            let (ls, le) = (pos, pos + line.len());
-            pos = le;
-            if line.trim().is_empty() {
-                if let Some(s) = cur_start.take() { spans.push((s, cur_end)); }
-            } else {
-                if cur_start.is_none() { cur_start = Some(ls); }
-                cur_end = le;
-            }
-        }
-        let ends_open = cur_start.is_some() && !chunk_text.ends_with("\n\n") && !chunk_text.ends_with("\r\n\r\n");
-        if let Some(s) = cur_start.take() { spans.push((s, cur_end)); }
-        if spans.len() <= 1 && !carry.open {
-            return Vec::new();
-        }
-        let mut nodes = Vec::new();
-        let last = spans.len().saturating_sub(1);
-        for (i, (s, e)) in spans.iter().enumerate() {
-            let continues = i == 0 && carry.open;
-            let abs_start = if continues { carry.absolute_start.unwrap_or(chunk_start_char + s) } else { chunk_start_char + s };
-            let open_here = i == last && ends_open;
-            nodes.push(ParagraphNode {
-                node_id: Self::generate_id(),
-                node_type: GrammarNodeType::Paragraph,
-                sentence_count: 0,
-                parent_section: section_id,
-                position: TextPosition { start_offset: abs_start, end_offset: if open_here { usize::MAX } else { chunk_start_char + e }, line: None, column: None },
-            });
-            if i == 0 { carry.open = false; carry.absolute_start = None; carry.tail = None; }
-            carry.paragraphs_found_total += 1;
-            if open_here {
-                carry.open = true;
-                carry.absolute_start = Some(abs_start);
-                let ts = Self::floor_to_char_boundary(chunk_text, *e);
-                carry.tail = Some(chunk_text[..ts].chars().rev().take(60).collect::<String>().chars().rev().collect());
-            }
-        }
-        nodes
-    }
-
     async fn detect_paragraphs_ordered(
         &self,
         chunk_text: &str,
@@ -4976,6 +4925,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         let use_omex = executor_model == ExecutorModelKind::Omex
             || processing_path == ProcessingPath::OmexNative;
         let use_path2 = !use_omex && processing_path == ProcessingPath::Path2;
+        let use_path3 = !use_omex && processing_path == ProcessingPath::Path3;
 
         // E2 / T1b (2026-12-01, operator: "pause and resume … never killed and restarting from zero"): a per-chunk CHECKPOINT under the
         // same key as the whole-analysis reuse store. Each finished chunk is saved with the cross-chunk carries it leaves behind; a later
@@ -5036,6 +4986,15 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                                 &mut modality_carry,
                             )
                             .await
+                        } else if use_path3 {
+                            self.process_chunk_path3(
+                                chunk,
+                                available_modalities,
+                                sid,
+                                &mut paragraph_carry,
+                                &mut modality_carry,
+                            )
+                            .await
                         } else {
                             self.process_chunk_path1(
                                 chunk,
@@ -5043,7 +5002,6 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                                 sid,
                                 &mut paragraph_carry,
                                 &mut modality_carry,
-                                processing_path == ProcessingPath::Path3,
                             )
                             .await
                         }
@@ -5065,6 +5023,15 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                         &mut modality_carry,
                     )
                     .await
+                } else if use_path3 {
+                    self.process_chunk_path3(
+                        chunk,
+                        available_modalities,
+                        sid,
+                        &mut paragraph_carry,
+                        &mut modality_carry,
+                    )
+                    .await
                 } else {
                     self.process_chunk_path1(
                         chunk,
@@ -5072,7 +5039,6 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                         sid,
                         &mut paragraph_carry,
                         &mut modality_carry,
-                        processing_path == ProcessingPath::Path3,
                     )
                     .await
                 }
@@ -5680,15 +5646,11 @@ Return ONLY valid JSON with a single one-word answer:
         section_id: Option<u64>,
         paragraph_carry: &mut ParagraphCarryState,
         modality_carry: &mut ModalityCarryState,
-        evidence_paragraphs: bool,
     ) -> (ProcessedChunk, ChunkGraph, Vec<ChunkModalityDetection>) {
         let chunk_start = chunk.start_char as usize;
 
-        // ── 1. Paragraphs ── (Path 3: nominated by the document's own layout, no votes; Path 1: found + voted 1x1)
-        let paragraphs = if evidence_paragraphs {
-            Self::paragraphs_by_layout(&chunk.text, chunk_start, paragraph_carry, section_id)
-        } else {
-            self
+        // ── 1. Paragraphs ──
+        let paragraphs = self
             .detect_paragraphs_ordered(
                 &chunk.text,
                 chunk.index,
@@ -5696,8 +5658,7 @@ Return ONLY valid JSON with a single one-word answer:
                 paragraph_carry,
                 section_id,
             )
-            .await
-        };
+            .await;
 
         // ── 2. Whole-chunk clean ──
         let clean_output = self.clean_chunk(chunk.clone()).await;
@@ -5787,6 +5748,20 @@ Return ONLY valid JSON with a single one-word answer:
             }
         }
 
+        self.assemble_chunk_result(chunk, available_modalities, modality_carry, cleaned_text, sentence_nodes, paragraphs).await
+    }
+
+    /// Modalities + assembly shared by Path 1 and Path 3 (E3, 2026-12-01: the tail of the old process_chunk_path1, moved unchanged).
+    async fn assemble_chunk_result(
+        &self,
+        chunk: &RawChunk,
+        available_modalities: &[String],
+        modality_carry: &mut ModalityCarryState,
+        cleaned_text: String,
+        sentence_nodes: Vec<SentenceNode>,
+        paragraphs: Vec<ParagraphNode>,
+    ) -> (ProcessedChunk, ChunkGraph, Vec<ChunkModalityDetection>) {
+        let chunk_start = chunk.start_char as usize;
         // ── 4. Modalities (1x1 in order, dual 5x) ──
         let mut modalities = self
             .detect_modalities_ordered(&chunk.text, chunk.index, available_modalities, modality_carry)
@@ -5927,6 +5902,284 @@ Return ONLY valid JSON:
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    // ========================================================================
+    // PATH 3 — the combined default (E3, 2026-12-01; docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md §3)
+    // ========================================================================
+    //
+    // WHAT EACH PATH CONTRIBUTES (and what it does NOT):
+    //  from Path 2 — SENTENCES FIRST with every byte covered; the sentence is the unit; a correction is validated on the MEANING axis and the
+    //                ORIGINAL is always kept when it fails; nothing depends on a paragraph being accepted.
+    //  from Path 1 — ONE listing call per span (cheap for capable models) and the model sees the document's layout; paragraph carry across chunks.
+    //  NOT taken — Path 1's 7+ calls per paragraph (detect + 5 order votes + coherence vote), Path 1's unchecked corrections, Path 1's silent
+    //                empty list on a failed call, Path 2's 11+ calls per sentence.
+    //  PARAGRAPH BOUNDARIES: (a) the layout NOMINATES (blank line / indentation: static, nominates only); (b) a zero-shot CALL SITE
+    //                (`text_paragraph_boundaries`) PROPOSES independently from meaning + the text as written; (c) where (a) and (b) AGREE the
+    //                boundary stands; where they DISAGREE a strength-N yes/no vote decides ("does a new paragraph begin here?"). Phase 4's graph
+    //                evidence (coreference / relationships) confirms or merges later, as for Path 2.
+
+    /// Listing spans = runs of non-blank lines (static: they only bound a listing call; they claim no paragraph meaning).
+    fn layout_spans(text: &str) -> Vec<(usize, usize)> {
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let (mut start, mut end, mut pos) = (None::<usize>, 0usize, 0usize);
+        for line in text.split_inclusive('\n') {
+            let (ls, le) = (pos, pos + line.len());
+            pos = le;
+            if line.trim().is_empty() {
+                if let Some(s) = start.take() { spans.push((s, end)); }
+            } else {
+                if start.is_none() { start = Some(ls); }
+                end = le;
+            }
+        }
+        if let Some(s) = start.take() { spans.push((s, end)); }
+        spans
+    }
+
+    /// Deterministic verbatim guard (free): a listed sentence must be the text at its stated span, or be found verbatim at / after the
+    /// previous end; otherwise it is dropped to the review store (never kept as a made-up sentence). Returns (original, corrected, start, end)
+    /// with the original trimmed and the offsets exactly around it.
+    fn verify_listed(span_text: &str, raw: Vec<(String, String, usize, usize)>, chunk_index: u32) -> Vec<(String, String, usize, usize)> {
+        let mut out = Vec::new();
+        let mut prev_end = 0usize;
+        for (orig, corrected, s, e) in raw {
+            let o = orig.trim();
+            if o.is_empty() { continue; }
+            let at_stated = span_text.get(s..e).map(|t| t.trim() == o).unwrap_or(false);
+            let (fs, fe) = if at_stated {
+                let t = &span_text[s..e];
+                let lead = t.len() - t.trim_start().len();
+                (s + lead, s + lead + o.len())
+            } else if let Some(i) = span_text.get(prev_end..).and_then(|rest| rest.find(o)) {
+                (prev_end + i, prev_end + i + o.len())
+            } else {
+                catch_rejected_candidate("sentence", "path3_verbatim_guard", chunk_index, &serde_json::json!({ "original": orig, "start": s, "end": e }), o);
+                continue;
+            };
+            if fs < prev_end { continue; }
+            prev_end = fe;
+            out.push((o.to_string(), corrected, fs, fe));
+        }
+        out
+    }
+
+    /// Non-blank text not under any listed sentence (byte ranges within `span_text`).
+    fn uncovered_gaps(span_text: &str, sentences: &[(String, String, usize, usize)]) -> Vec<(usize, usize)> {
+        let mut cov: Vec<(usize, usize)> = sentences.iter().map(|x| (x.2, x.3)).collect();
+        cov.sort_unstable();
+        let mut gaps = Vec::new();
+        let mut at = 0usize;
+        for (s, e) in cov {
+            if s > at && span_text.get(at..s).map(|g| !g.trim().is_empty()).unwrap_or(false) { gaps.push((at, s)); }
+            at = at.max(e);
+        }
+        if at < span_text.len() && span_text.get(at..).map(|g| !g.trim().is_empty()).unwrap_or(false) { gaps.push((at, span_text.len())); }
+        gaps
+    }
+
+    /// One span → verified sentences with EVERY byte covered: list (re-asked up to 3 times when a non-empty span yields nothing), verbatim
+    /// guard, then the uncovered gaps are listed again (2 rounds), and anything still uncovered becomes its own unit — recorded in the
+    /// review store, never lost and never silently dropped (Path 1 returned an EMPTY list on a failed call).
+    async fn list_span_verified(&self, span_text: &str, chunk_index: u32) -> Vec<(String, String, usize, usize)> {
+        let mut out: Vec<(String, String, usize, usize)> = Vec::new();
+        for attempt in 1..=3 {
+            let raw = self.list_sentences_for_paragraph(span_text, chunk_index).await;
+            out = Self::verify_listed(span_text, raw, chunk_index);
+            if !out.is_empty() { break; }
+            eprintln!("text path3: sentence listing gave nothing for a non-empty span (attempt {attempt}/3) — asking again");
+        }
+        for _round in 0..2 {
+            let gaps = Self::uncovered_gaps(span_text, &out);
+            if gaps.is_empty() { break; }
+            for (gs, ge) in gaps {
+                let gt = &span_text[gs..ge];
+                let raw = self.list_sentences_for_paragraph(gt, chunk_index).await;
+                for (o, c, rs, re) in Self::verify_listed(gt, raw, chunk_index) { out.push((o, c, gs + rs, gs + re)); }
+            }
+            out.sort_by_key(|x| x.2);
+        }
+        for (gs, ge) in Self::uncovered_gaps(span_text, &out) {
+            let raw_gap = &span_text[gs..ge];
+            let t = raw_gap.trim();
+            let lead = raw_gap.len() - raw_gap.trim_start().len();
+            catch_rejected_candidate("sentence", "path3_uncovered_span", chunk_index, &serde_json::json!({ "start": gs, "end": ge }), raw_gap);
+            out.push((t.to_string(), t.to_string(), gs + lead, gs + lead + t.len()));
+        }
+        out.sort_by_key(|x| x.2);
+        out
+    }
+
+    /// Static layout NOMINATION: does the text between two sentences show a paragraph break (a blank line, or an indented new line)?
+    fn layout_break_between(text: &str, a_end: usize, b_start: usize) -> bool {
+        let Some(gap) = text.get(a_end..b_start) else { return false };
+        if gap.matches('\n').count() >= 2 { return true; }
+        match gap.rfind('\n') {
+            Some(i) => gap[i + 1..].starts_with('\t') || gap[i + 1..].chars().take_while(|c| *c == ' ').count() >= 2,
+            None => false,
+        }
+    }
+
+    /// THE CALL SITE `text_paragraph_boundaries` (zero-shot, independent of the layout nomination): the chunk text with each sentence marked
+    /// [n]; the model returns the numbers where a NEW paragraph begins. Re-asked up to 3 times; None when it cannot be read (the caller
+    /// then votes every nominated boundary instead — a proposal that never arrived is not a vote).
+    async fn propose_paragraph_starts(&self, chunk_text: &str, units: &[(String, String, usize, usize)], chunk_index: u32, continues_open: bool) -> Option<Vec<bool>> {
+        let mut marked = String::new();
+        let mut at = 0usize;
+        for (i, u) in units.iter().enumerate() {
+            if u.2 >= at { marked.push_str(&chunk_text[at..u.2]); }
+            marked.push_str(&format!("[{}] ", i + 1));
+            at = at.max(u.2);
+        }
+        marked.push_str(&chunk_text[at.min(chunk_text.len())..]);
+        let build = |body: &str| format!(
+            r#"You are finding PARAGRAPH BOUNDARIES in a text chunk whose sentences are already marked [1], [2], ….
+Judge by MEANING (a new paragraph starts where the topic, speaker, scene or purpose shifts) and by how the text is laid out.
+{open_note}
+CHUNK {chunk_index} (sentences marked):
+{body}
+
+Return ONLY valid JSON: {{"paragraph_starts": [1, 7, 12]}} — the sentence numbers at which a NEW paragraph BEGINS (sentence 1 included only if it begins a paragraph rather than continuing one from before this chunk)."#,
+            open_note = if continues_open { "NOTE: a paragraph from the previous chunk is still OPEN; sentence 1 continues it unless it clearly starts a new paragraph." } else { "" },
+        );
+        let view = fit_chunk_to_window("text_paragraph_boundaries.chunk", &marked, 400, &build);
+        let prompt = build(&view);
+        for attempt in 1..=3 {
+            let input = serde_json::json!({
+                "prompt": prompt, "max_tokens": 400, "temperature": 0.0,
+                "system_prompt": "Paragraph boundary detection. Return only valid JSON. No explanation."
+            });
+            if let Ok(result) = self.llm_execute_at("text_paragraph_boundaries", 9, input).await {
+                let raw = result.get("response").and_then(|r| r.as_str()).unwrap_or("");
+                let json_str = Self::extract_json_from_response(raw, '{', '}');
+                if let Some(arr) = serde_json::from_str::<serde_json::Value>(&json_str).ok().and_then(|v| v.get("paragraph_starts").and_then(|a| a.as_array()).cloned()) {
+                    let mut starts = vec![false; units.len()];
+                    for n in arr.iter().filter_map(|x| x.as_u64()) {
+                        if n >= 1 && (n as usize) <= units.len() { starts[n as usize - 1] = true; }
+                    }
+                    return Some(starts);
+                }
+            }
+            eprintln!("text path3: paragraph-boundary proposal unreadable (attempt {attempt}/3)");
+        }
+        None
+    }
+
+    async fn process_chunk_path3(
+        &self,
+        chunk: &RawChunk,
+        available_modalities: &[String],
+        section_id: Option<u64>,
+        paragraph_carry: &mut ParagraphCarryState,
+        modality_carry: &mut ModalityCarryState,
+    ) -> (ProcessedChunk, ChunkGraph, Vec<ChunkModalityDetection>) {
+        let chunk_start = chunk.start_char as usize;
+
+        // reading aid only (design §3.5): never replaces positions
+        let clean_output = self.clean_chunk(chunk.clone()).await;
+        let cleaned_text = clean_output.cleaned_text.unwrap_or_else(|| chunk.text.clone());
+
+        // ── 1. SENTENCES FIRST, every byte covered ──
+        let mut units: Vec<(String, String, usize, usize)> = Vec::new();
+        for (s, e) in Self::layout_spans(&chunk.text) {
+            for (o, c, rs, re) in self.list_span_verified(&chunk.text[s..e], chunk.index).await { units.push((o, c, s + rs, s + re)); }
+        }
+        units.sort_by_key(|x| x.2);
+
+        // ── 2. Corrections validated on the MEANING axis; the ORIGINAL is kept when validation fails (Path 2's strength) ──
+        for u in units.iter_mut() {
+            if u.1.trim() != u.0 && !self.sentence_correction_validation(&u.0, &u.1).await {
+                catch_rejected_candidate("sentence_correction", "sentence_correction_validation", chunk.index, &serde_json::json!({ "original": u.0, "corrected": u.1 }), &u.0);
+                u.1 = u.0.clone();
+            }
+        }
+
+        // ── 3. PARAGRAPH BOUNDARIES: layout nominates, a call site proposes, a vote settles disagreement ──
+        let n = units.len();
+        let nominated: Vec<bool> = (0..n).map(|i| if i == 0 { !paragraph_carry.open } else { Self::layout_break_between(&chunk.text, units[i - 1].3, units[i].2) }).collect();
+        let proposed = if n == 0 { Some(Vec::new()) } else { self.propose_paragraph_starts(&chunk.text, &units, chunk.index, paragraph_carry.open).await };
+        let mut is_start = vec![false; n];
+        for i in 0..n {
+            let agree = proposed.as_ref().map(|p| p[i] == nominated[i]).unwrap_or(false);
+            is_start[i] = if agree {
+                nominated[i]
+            } else {
+                // disagreement (or no proposal): strength-N yes/no — a boundary exists only when every vote says a new paragraph begins here
+                let prev = if i == 0 { "(the paragraph still open from the previous chunk)".to_string() } else { units[i - 1].0.clone() };
+                let q = format!(
+                    r#"You are validating a paragraph boundary.
+
+PREVIOUS TEXT:
+"{prev}"
+
+THIS SENTENCE:
+"{cur}"
+
+QUESTION: does a NEW PARAGRAPH begin at THIS sentence (as opposed to this sentence continuing the same paragraph as the previous text)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#,
+                    cur = units[i].0
+                );
+                self.confirm_times_yes(q, k_validation::configured_strength()).await
+            };
+        }
+
+        // ── 4. Paragraph nodes from the accepted boundaries (+ the carry contract of Path 1) ──
+        let mut paragraphs: Vec<ParagraphNode> = Vec::new();
+        let mut group_of: Vec<Option<u64>> = vec![None; n];
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && !is_start[j] { j += 1; }
+            let continues = i == 0 && paragraph_carry.open && !is_start[0];
+            let abs_start = if continues { paragraph_carry.absolute_start.unwrap_or(chunk_start + units[i].2) } else { chunk_start + units[i].2 };
+            let is_last = j >= n;
+            let open_here = is_last && !chunk.is_complete_paragraph;
+            let id = Self::generate_id();
+            paragraphs.push(ParagraphNode {
+                node_id: id,
+                node_type: GrammarNodeType::Paragraph,
+                sentence_count: (j - i) as u32,
+                parent_section: section_id,
+                position: TextPosition { start_offset: abs_start, end_offset: if open_here { usize::MAX } else { chunk_start + units[j - 1].3 }, line: None, column: None },
+            });
+            for k in i..j { group_of[k] = Some(id); }
+            paragraph_carry.paragraphs_found_total += 1;
+            if is_last {
+                paragraph_carry.open = open_here;
+                paragraph_carry.absolute_start = if open_here { Some(abs_start) } else { None };
+                paragraph_carry.tail = if open_here {
+                    let ts = Self::floor_to_char_boundary(&chunk.text, units[j - 1].3);
+                    Some(chunk.text[..ts].chars().rev().take(60).collect::<String>().chars().rev().collect())
+                } else { None };
+            }
+            i = j;
+        }
+
+        let sentence_nodes: Vec<SentenceNode> = units
+            .iter()
+            .enumerate()
+            .map(|(k, (orig, content, s, e))| SentenceNode {
+                node_id: Self::generate_id(),
+                node_type: GrammarNodeType::Sentence,
+                content: content.clone(),
+                original_content: orig.clone(),
+                position: TextPosition { start_offset: *s, end_offset: *e, line: None, column: None },
+                chunk_id: chunk.index,
+                chunk_offset: *s,
+                paragraph_id: group_of[k],
+                section_id,
+                properties: GrammarProperties::default(),
+                grammar_nodes: Vec::new(),
+                grammar_relationships: Vec::new(),
+                zero_shot_relations: Vec::new(),
+                zero_shot_rejected: Vec::new(),
+                knowledge_refs: Vec::new(),
+            })
+            .collect();
+
+        self.assemble_chunk_result(chunk, available_modalities, modality_carry, cleaned_text, sentence_nodes, paragraphs).await
     }
 
     /// Path 2: Constructor — bottom-up within the chunk.

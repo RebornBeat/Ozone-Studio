@@ -59,10 +59,20 @@
 - **Compare; adjust §3 where the evidence says so; then build Path 3 as the default for all models.**
 - Paths 1 / 2 stay selectable for testing and comparison (legacy-until-transferred doctrine).
 
-## 5. BUILT (EDITED, not compiled; 2026-12-01, E3 + E4)
-- **Pipeline:** `ProcessingPath::Path3` is the DEFAULT. `process_chunk_path1(…, evidence_paragraphs)`; Path 3 passes true.
-- **Sentences first / every byte covered:** a chunk with no layout boundary is one listing span (the existing empty-paragraphs branch). E1's gap coverage covers any text outside nominated spans.
-- **Boundaries = layout evidence nominates:** `paragraphs_by_layout` (blank-line runs; no model call, no vote); cross-chunk open-paragraph carry with the same contract as Path 1. Weak / absent layout → no paragraph nodes; Phase 4 builds structure from the sentence graph (graph evidence).
-- **Format-aware units / votes:** no per-paragraph order or coherence votes (the ~7 calls per paragraph and the S9 / S22 4c disagreement on one-utterance lines are gone). T4 / T2 / T5 and the checkpoint (E2) apply unchanged.
-- **E4 model-class routing closed by design:** host `resolve_processing_path` no longer splits SLM → Path 2 / LLM → Path 1; Auto → Path 3 (OmexNative still by model id / executor). graph-on-link text jobs send no path, so they get Path 3. Paths 1 / 2 remain explicit options for the comparison runs.
-- **Not in this build (open):** the surface-vs-graph DISAGREEMENT vote (design §3 (c)) — Phase 4 currently uses graph evidence as it did for Path 2; a vote at disagreement is the next refinement after the Path 1 / 2 / 3 comparison runs.
+## 5. BUILT (EDITED, not compiled; 2026-12-01, E3 + E4) — CORRECTED after the operator's review
+**The first build was wrong** (commit c1dd7b1): it accepted blank-line spans as paragraphs with no judgement (a static rule standing in for a judgement) and took only Path 1's unchecked listing call: the weaknesses of both paths, not their strengths. Replaced by `process_chunk_path3`:
+
+| Design item | What the code does now |
+|---|---|
+| Sentences first, every byte covered (Path 2) | one listing call per layout span (Path 1's efficiency); `verify_listed` verbatim guard (a sentence not found verbatim goes to the review store, never kept); `uncovered_gaps` re-listed (2 rounds); anything still uncovered becomes its own unit AND a review-store row; a span that lists nothing is re-asked 3× (Path 1 silently returned an empty list) |
+| Correction validated on meaning; original always kept (Path 2) | `sentence_correction_validation` strength-N per changed sentence; failed → the ORIGINAL is the content (Path 1 kept the unchecked correction); rejected corrections go to the review store |
+| Boundaries: layout NOMINATES | `layout_break_between` (blank line / indented new line): static, nominates only |
+| Boundaries: a call site PROPOSES | zero-shot `text_paragraph_boundaries` (sentences marked [n] in the text as written; independent of the nomination; re-asked 3×) |
+| Boundaries: vote only on weak / disagreeing evidence | agreement → boundary stands (no vote); disagreement or no proposal → strength-N yes/no "does a new paragraph begin here?" (`confirm_times_yes`, T4 retry) |
+| Carry across chunks | same contract as Path 1 (open paragraph: absolute start + tail; `chunk.is_complete_paragraph`) |
+| Whole-chunk clean | a reading aid only, positions never replaced |
+| Votes T4 / T2 / T5, checkpoint E2 | unchanged and apply |
+| Default for all models (E3/E4) | `ProcessingPath::Path3` default; host Auto → Path 3 (model-class split removed); Paths 1 / 2 stay selectable |
+
+**Call cost per chunk (typical):** 1 clean + 1 listing per layout span + 1 boundary proposal + votes only at disagreements + 1 vote-set per CHANGED sentence. Path 1: ≥ 7 per paragraph. Path 2: ≥ 11 per sentence.
+**Still open:** Phase 4's graph-evidence confirm / merge of paragraphs for Path 3 (it runs as for Path 2 where a chunk has no paragraph nodes; confirming nodes that exist is the next refinement); comparison runs Path 1 / 2 / 3 on the same files (design §4).
