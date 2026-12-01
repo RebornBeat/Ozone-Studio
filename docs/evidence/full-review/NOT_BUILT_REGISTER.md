@@ -894,3 +894,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - My U1 ("env selector, default Path 1") is WITHDRAWN: the edit was refused by the operator before it was written (no file changed).
   - U1 is replaced by: **U1′** a Path 1 vs Path 2 comparison (from the code now; from runs when testing resumes) → the Path 3 design → Path 3 edits.
 - **U1′ Path 3 design DRAFT:** docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md. It covers: Path 1 vs Path 2 strengths / weaknesses from the code + live evidence; Path 3 = sentences first (every byte covered), call shape adapts to the reading model, paragraph boundaries from surface evidence (nominate) + graph evidence + a vote only when weak, format-aware record units, T4 / T2 / T5 votes, a T1b checkpoint, both carries; the test plan (both paths on the same real files) that confirms it before Path 3 becomes the default. Operator review before edits.
+- **E1 EDITED (2026-12-01, S22 4a):** text Path 1 lists sentences for every GAP between accepted paragraphs that holds real text (paragraph = none), so every byte of a chunk is under some sentence. Before, rejected / unjudged spans were missing from the graph in the mixed case.
+- **E2 EDITED (2026-12-01, T1b):** text per-chunk CHECKPOINT `<data>/analysis_cache/text/<reuse key>.chunks/<index>.json`.
+  - **Contents:** the chunk's text, section nodes, processed chunk, chunk graph, modality detections, plus the 4 cross-chunk carries it leaves.
+  - **On a resume:** a later run of the same text + parameters restores finished chunks with no model calls and continues at the first unfinished one.
+  - **Write:** atomic (tmp + rename); a failed write is said.
+  - **Off with** OZONE_ANALYSIS_REUSE=0.
+  - **Reviewed like a compiler:** types serialisable; carries are mutable locals; RawChunk.index u32.

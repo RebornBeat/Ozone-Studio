@@ -4919,10 +4919,37 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             || processing_path == ProcessingPath::OmexNative;
         let use_path2 = !use_omex && processing_path == ProcessingPath::Path2;
 
+        // E2 / T1b (2026-12-01, operator: "pause and resume … never killed and restarting from zero"): a per-chunk CHECKPOINT under the
+        // same key as the whole-analysis reuse store. Each finished chunk is saved with the cross-chunk carries it leaves behind; a later
+        // run of the SAME text + parameters restores finished chunks (and their carries) instead of re-asking the models, and continues at
+        // the first unfinished chunk. Off with OZONE_ANALYSIS_REUSE=0 like the reuse store. Best-effort I/O: a read / write error = no
+        // checkpoint (the chunk is processed), never a failed analysis.
+        let checkpoint_key = analysis_reuse_key(
+            text,
+            max_chunk_tokens,
+            &format!("{:?}", depth),
+            extract_entities,
+            extract_topics,
+            available_modalities,
+            &format!("{:?}", processing_path),
+            &format!("{:?}", executor_model),
+            &format!("{:?}", grammar_mode),
+        );
+
         for chunk in &chunks {
             let mut chunk_section_nodes: Vec<SectionNode> = Vec::new();
 
-            let (mut processed, chunk_graph, modalities) = if use_omex {
+            let restored = load_text_chunk_checkpoint(&checkpoint_key, chunk);
+            let was_restored = restored.is_some();
+            let (mut processed, chunk_graph, modalities) = if let Some(cp) = restored {
+                eprintln!("text analysis: chunk {} RESUMED from checkpoint {} (no model calls for it)", chunk.index, checkpoint_key);
+                chunk_section_nodes = cp.section_nodes;
+                section_carry = cp.section_carry;
+                paragraph_carry = cp.paragraph_carry;
+                sentence_carry = cp.sentence_carry;
+                modality_carry = cp.modality_carry;
+                (cp.processed, cp.chunk_graph, cp.modalities)
+            } else if use_omex {
                 match self
                     .process_chunk_omex(chunk, available_modalities, &mut section_carry)
                     .await
@@ -4992,6 +5019,20 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             };
 
             processed.section_nodes = chunk_section_nodes;
+            if !was_restored {
+                store_text_chunk_checkpoint(&checkpoint_key, chunk, &TextChunkCheckpoint {
+                    chunk_index: chunk.index,
+                    chunk_text: chunk.text.clone(),
+                    section_nodes: processed.section_nodes.clone(),
+                    processed: processed.clone(),
+                    chunk_graph: chunk_graph.clone(),
+                    modalities: modalities.clone(),
+                    section_carry: section_carry.clone(),
+                    paragraph_carry: paragraph_carry.clone(),
+                    sentence_carry: sentence_carry.clone(),
+                    modality_carry: modality_carry.clone(),
+                });
+            }
             all_modality_detections.extend(modalities);
             if first_chunk_graph.is_none() {
                 first_chunk_graph = Some(chunk_graph);
@@ -5624,6 +5665,30 @@ Return ONLY valid JSON with a single one-word answer:
                     (Some(p.node_id), s.min(chunk.text.len()), e.max(s))
                 })
                 .collect()
+        };
+        // E1 (S22 4a, 2026-12-01): every byte of the chunk ends up under SOME sentence. With some paragraphs accepted, the text between
+        // them (a rejected or unjudged span) used to get NO sentences and was missing from the text graph. Each gap that holds real text
+        // is listed too, with paragraph = none (tied by span in Phase 2, as Path 2 does for out-of-paragraph sentences).
+        let listing_targets = {
+            let mut targets = listing_targets;
+            if !paragraphs.is_empty() {
+                let mut covered: Vec<(usize, usize)> = targets.iter().map(|(_, s, e)| (*s, *e)).collect();
+                covered.sort_unstable();
+                let mut gaps: Vec<(Option<u64>, usize, usize)> = Vec::new();
+                let mut at = 0usize;
+                for (cs, ce) in covered {
+                    if cs > at && !chunk.text[at..cs].trim().is_empty() {
+                        gaps.push((None, at, cs));
+                    }
+                    at = at.max(ce);
+                }
+                if at < chunk.text.len() && !chunk.text[at..].trim().is_empty() {
+                    gaps.push((None, at, chunk.text.len()));
+                }
+                targets.extend(gaps);
+                targets.sort_by_key(|(_, s, _)| *s);
+            }
+            targets
         };
 
         for (para_id, s, e) in listing_targets {
@@ -8577,6 +8642,53 @@ fn analysis_reuse_enabled() -> bool {
 fn analysis_reuse_dir() -> Option<std::path::PathBuf> {
     let base = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     Some(std::path::Path::new(&base).join("analysis_cache").join("text"))
+}
+
+/// E2 / T1b: one finished chunk and the carries it leaves behind (`<reuse dir>/<key>.chunks/<index>.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TextChunkCheckpoint {
+    chunk_index: u32,
+    /// The chunk's exact text: a checkpoint is used only when it equals the chunk being processed.
+    chunk_text: String,
+    section_nodes: Vec<SectionNode>,
+    processed: ProcessedChunk,
+    chunk_graph: ChunkGraph,
+    modalities: Vec<ChunkModalityDetection>,
+    section_carry: SectionCarryState,
+    paragraph_carry: ParagraphCarryState,
+    sentence_carry: SentenceCarryState,
+    modality_carry: ModalityCarryState,
+}
+
+fn text_chunk_checkpoint_path(key: &str, index: u32) -> Option<std::path::PathBuf> {
+    if !analysis_reuse_enabled() {
+        return None;
+    }
+    Some(analysis_reuse_dir()?.join(format!("{key}.chunks")).join(format!("{index}.json")))
+}
+
+fn load_text_chunk_checkpoint(key: &str, chunk: &RawChunk) -> Option<TextChunkCheckpoint> {
+    let path = text_chunk_checkpoint_path(key, chunk.index)?;
+    let cp: TextChunkCheckpoint = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    (cp.chunk_index == chunk.index && cp.chunk_text == chunk.text).then_some(cp)
+}
+
+fn store_text_chunk_checkpoint(key: &str, chunk: &RawChunk, cp: &TextChunkCheckpoint) {
+    let Some(path) = text_chunk_checkpoint_path(key, chunk.index) else { return };
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+    }
+    match serde_json::to_string(cp) {
+        Ok(body) => {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+                eprintln!("text analysis: chunk {} checkpoint not written ({}): a resume would redo it", chunk.index, path.display());
+            }
+        }
+        Err(e) => eprintln!("text analysis: chunk {} checkpoint not serialisable: {e}", chunk.index),
+    }
 }
 
 fn load_reused_analysis(key: &str, text: &str) -> Option<TextModalityOutput> {
