@@ -39,6 +39,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -1071,7 +1073,7 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn infer_brain_regions(&self, signals: &[NeuralSignal]) -> Vec<(u64, String)> {
         if signals.is_empty() { return vec![]; }
-        let sig_list: Vec<serde_json::Value> = signals.iter().take(20).map(|s| serde_json::json!({
+        let sig_list: Vec<serde_json::Value> = signals.iter().map(|s| serde_json::json!({
             "signal_id": s.signal_id,
             "channel_id": s.channel_id,
             "signal_type": format!("{:?}", s.signal_type),
@@ -1080,6 +1082,14 @@ impl PipelineExecutor {
             "beta_power": s.spectral_power.get("beta"),
             "high_gamma": s.spectral_power.get("high_gamma"),
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&sig_list, "", 400 + 1024, |v| v.to_string());
+        if fit < signals.len() {
+            let mut out = Box::pin(self.infer_brain_regions(&signals[..fit])).await;
+            out.extend(Box::pin(self.infer_brain_regions(&signals[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Infer likely brain regions for these neural recording channels based on signal properties.
@@ -1108,7 +1118,7 @@ Return ONLY valid JSON array:
 
     async fn classify_motor_imagery_epochs(&self, epochs: &[MotorImageryEpoch]) -> Vec<(u64, String, HashMap<String, f32>)> {
         if epochs.is_empty() { return vec![]; }
-        let epoch_list: Vec<serde_json::Value> = epochs.iter().take(20).map(|e| serde_json::json!({
+        let epoch_list: Vec<serde_json::Value> = epochs.iter().map(|e| serde_json::json!({
             "epoch_id": e.epoch_id,
             "cue_label": e.cue_label,
             "alpha_power": e.features.alpha_band_power.iter().sum::<f32>() / e.features.alpha_band_power.len().max(1) as f32,
@@ -1116,6 +1126,14 @@ Return ONLY valid JSON array:
             "high_gamma": e.features.high_gamma_power.iter().sum::<f32>() / e.features.high_gamma_power.len().max(1) as f32,
             "csp_features": e.features.csp_features.iter().take(4).collect::<Vec<_>>(),
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&epoch_list, "", 800 + 1024, |v| v.to_string());
+        if fit < epochs.len() {
+            let mut out = Box::pin(self.classify_motor_imagery_epochs(&epochs[..fit])).await;
+            out.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify motor imagery epochs based on EEG features.
@@ -1151,7 +1169,7 @@ Return ONLY valid JSON array:
 
     async fn estimate_cognitive_states_llm(&self, features_list: &[CognitiveFeatures]) -> Vec<(usize, f32, f32, f32)> {
         if features_list.is_empty() { return vec![]; }
-        let feat_list: Vec<serde_json::Value> = features_list.iter().enumerate().take(20).map(|(i, f)| serde_json::json!({
+        let feat_list: Vec<serde_json::Value> = features_list.iter().enumerate().map(|(i, f)| serde_json::json!({
             "index": i,
             "frontal_theta": f.frontal_theta_power,
             "alpha": f.parietal_alpha_power,
@@ -1160,6 +1178,15 @@ Return ONLY valid JSON array:
             "frontal_asymmetry": f.frontal_asymmetry_alpha,
             "sample_entropy": f.sample_entropy,
         })).collect();
+        // E9 (2026-12-01): was `.take(20)` — windows past 20 were never estimated (a silent cut). Each feature window is judged on its own, so
+        // batches sized to the READING window are safe; results are keyed by POSITION ("index"), so the second half's indices are shifted by
+        // the split point to stay the caller's positions.
+        let fit = window_batch::first_batch_len(&feat_list, "", 500 + 1024, |v| v.to_string());
+        if fit < features_list.len() {
+            let mut out = Box::pin(self.estimate_cognitive_states_llm(&features_list[..fit])).await;
+            out.extend(Box::pin(self.estimate_cognitive_states_llm(&features_list[fit..])).await.into_iter().map(|(i, w, a, f)| (i + fit, w, a, f)));
+            return out;
+        }
 
         let prompt = format!(r#"
 Estimate cognitive states from EEG features.

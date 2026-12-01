@@ -28,6 +28,8 @@ mod link_handler;
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -892,7 +894,7 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn classify_signals_llm(&self, signals: &[DetectedSignal]) -> Vec<(u64, String, String)> {
         if signals.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = signals.iter().take(20).map(|s| serde_json::json!({
+        let list: Vec<serde_json::Value> = signals.iter().map(|s| serde_json::json!({
             "signal_id": s.signal_id,
             "center_freq_mhz": s.center_freq_hz / 1e6,
             "bandwidth_mhz": s.bandwidth_hz / 1e6,
@@ -903,6 +905,14 @@ impl PipelineExecutor {
             "spectral_kurtosis": s.features.spectral_kurtosis,
             "phase_continuity": s.features.phase_continuity,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < signals.len() {
+            let mut out = Box::pin(self.classify_signals_llm(&signals[..fit])).await;
+            out.extend(Box::pin(self.classify_signals_llm(&signals[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify each RF signal's modulation type and likely protocol/application.
@@ -929,13 +939,21 @@ Return ONLY valid JSON array:
 
     async fn classify_emitters_llm(&self, emitters: &[SignalEmitter]) -> Vec<(u64, String)> {
         if emitters.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = emitters.iter().take(15).map(|e| serde_json::json!({
+        let list: Vec<serde_json::Value> = emitters.iter().map(|e| serde_json::json!({
             "emitter_id": e.emitter_id,
             "signal_count": e.signal_ids.len(),
             "mobility": format!("{:?}", e.mobility),
             "has_location": e.location.is_some(),
             "identifier": e.identifier,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 300 + 1024, |v| v.to_string());
+        if fit < emitters.len() {
+            let mut out = Box::pin(self.classify_emitters_llm(&emitters[..fit])).await;
+            out.extend(Box::pin(self.classify_emitters_llm(&emitters[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify each RF emitter type:

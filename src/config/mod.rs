@@ -947,6 +947,23 @@ impl ModelConfig {
             "models": self.available_models,
         });
         env.push(("OZONE_FALLBACK_CHAIN".to_string(), chain.to_string()));
+        // E9 (2026-12-01, operator: "windows and chunks appropriate for ALL pipelines, MCPs and tools that traverse context"): the READING
+        // window = the smallest real window among the models a pipeline call can land on (the base model + every chain entry with a known
+        // context_length). Pipelines size their batches / chunks to it (assets/pipelines/shared/window_batch.rs), so whichever chain model
+        // ends up reading the prompt can hold it. Unknown windows (0) are not guessed.
+        let reading = std::iter::once(self.context_length)
+            .chain(
+                self.fallback
+                    .order
+                    .iter()
+                    .filter_map(|id| self.available_models.iter().find(|m| &m.identifier == id))
+                    .map(|m| m.context_length),
+            )
+            .filter(|w| *w > 0)
+            .min();
+        if let Some(w) = reading {
+            env.push(("OZONE_READING_WINDOW".to_string(), w.to_string()));
+        }
         env
     }
 }

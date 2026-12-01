@@ -286,3 +286,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E12 graft provenance + UI | amt.rs, grpc/mod.rs, ui amtLineage.ts + ForkLineageView.tsx | EDITED | — | this commit |
 | E11 vault keys for chain calls | (existing: execute_api env fallback + provider_env_for_pipelines) | SATISFIED, no edit | — | this commit |
 | E14 review store route + Capture tab | grpc/mod.rs, ui ReviewStoreView.tsx + CapturePanel.tsx | EDITED | — | this commit |
+| E9 windows per site (review + 23 sites + OZONE_READING_WINDOW + window_batch.rs) | config/mod.rs, shared/{semantic_relations,window_batch}.rs, modalities BCI EM hyperspectral IMU network proteomics sound thermal depth haptic geospatial 3D control biology | EDITED (window_batch tests written) | — | this commit |

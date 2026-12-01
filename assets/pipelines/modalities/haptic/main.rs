@@ -42,6 +42,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
@@ -1104,7 +1106,6 @@ Return ONLY valid JSON array of material candidates (most likely first):
     async fn classify_contact_events_llm(&self, events: &[ContactEvent]) -> Vec<(u64, ContactType)> {
         if events.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
-        if events.len() > 20 { let mut out = Vec::new(); for ch in events.chunks(20) { out.extend(Box::pin(self.classify_contact_events_llm(ch)).await); } return out; }
         let list: Vec<serde_json::Value> = events.iter().map(|ev| serde_json::json!({
             "event_id": ev.event_id,
             "duration_sec": ev.duration_sec,
@@ -1114,6 +1115,10 @@ Return ONLY valid JSON array of material candidates (most likely first):
             "pre_contact_velocity_ms": ev.pre_contact_velocity_ms,
             "impact_force_n": ev.impact_force_n,
         })).collect();
+        // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
+        // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < events.len() { let mut out = Box::pin(self.classify_contact_events_llm(&events[..fit])).await; out.extend(Box::pin(self.classify_contact_events_llm(&events[fit..])).await); return out; }
 
         let prompt = format!(r#"
 Classify each contact event type:

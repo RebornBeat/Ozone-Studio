@@ -1,0 +1,78 @@
+# Windows and chunks: per-site review across all pipelines, host loops and tools (E9, 2026-12-01)
+
+**Operator (2026-12-01):** "windows / chunks appropriate for ALL pipelines, MCPs and tools that traverse context" … "the window in text is specific to text handling, how it windows / chunks, so again we review to see where appropriate in others and how."
+
+**Rule applied:** the text pipeline's windowing (paragraph / sentence windows with carries) is TEXT-SPECIFIC and is NOT copied. Each call site is classified by WHAT it sends and HOW the answer depends on the items:
+
+| Shape | Meaning | Right chunking | Design used |
+|---|---|---|---|
+| A. independent per-item | each item judged alone (classify, label) | plain consecutive batches; order kept; results concatenated | `shared/window_batch.rs` (new): batch = what fits the READING window after scaffold + output reserve |
+| A′. positional per-item | as A, but results keyed by POSITION | as A + shift the later batch's positions | same + offset |
+| B. relationship (pairs) | pairs between items | overlapping windows so neighbouring windows share items | ESTABLISHED: `semantic_relations::windows_for` (token-aware, ~half overlap; doctrine audit #10, 2026-11-04) |
+| B′. all-pairs batches | every pair of fixed batches | complete pair coverage, quadratic calls | ESTABLISHED 2026-11-27 (geospatial, CAD) |
+| C. grouping across items | clusters spanning all items | overlapping windows + JOIN groups sharing a member | windows_for + union-find (new at the sound site) |
+| D. set vs set | a query set judged against many sets | batch the many; the query set is the shared scaffold | window_batch with the query as scaffold |
+| T. text | prose / records | text's own windows + carries | text only (unchanged) |
+
+**The reading window (one source):**
+- `semantic_relations::reading_window_tokens` reads OZONE_READING_WINDOW first, then OZONE_CONTEXT_LENGTH.
+- OZONE_READING_WINDOW is new: the host's `ModelConfig::to_pipeline_env` exports the SMALLEST known window among the base model and every fallback-chain entry.
+- Before this, pipelines sized windows from the base model's window only, so a smaller fallback (e.g. BitNet) could receive a window that did not fit.
+- `window_batch.rs` uses the same source; unknown → the host's labelled 8192 default (run_spans::default_model_window).
+
+## 1. Modality pipelines: every `llm_zero_shot` site with a cut, and the verdict
+
+| Site | Was | Shape | Edit (EDITED, not compiled) |
+|---|---|---|---|
+| BCI infer_brain_regions | take(20) | A | window_batch |
+| BCI classify_motor_imagery_epochs | take(20) | A | window_batch |
+| BCI estimate_cognitive_states_llm | take(20) | A′ (index) | window_batch + index shift |
+| electromagnetic classify_signals_llm | take(20) | A | window_batch |
+| electromagnetic classify_emitters_llm | take(15) | A | window_batch |
+| hyperspectral identify_materials_from_signatures | take(20) | A | window_batch |
+| IMU classify_motion_llm | take(20) | A′ (positional, no id) | window_batch; consecutive batches keep order (see §4 boundary note) |
+| network classify_hosts_llm | take(25) | A | window_batch |
+| proteomics infer_protein_functions | take(20) | A | window_batch |
+| proteomics infer_ptm_effects | take(30) | A | window_batch (proteins passed whole as lookup) |
+| sound identify_species_llm | take(15) | A | window_batch |
+| sound classify_call_types_llm | take(20) | A | window_batch |
+| thermal classify_hotspots_llm / classify_material_zones_llm / interpret_biological_signatures_llm | take(20/20/10) | A | window_batch |
+| depth classify_clusters_llm, haptic classify_contact_events_llm, geospatial classify_region_types_llm | fixed batches of 20 (11-27) | A | batch size from the window (window_batch on the prompt items) |
+| 3D infer_spatial_relationships_validated | first 20 objects | B | windows_for wrapper + `_window` inner; accepted / rejected merged; (from,to) dedup |
+| control infer_semantic_relationships | first 25 nodes | B | windows_for wrapper + `_window` inner; dedup |
+| biology infer_pathway_interactions_llm | first 20 pathways | B | windows_for wrapper + `_window` inner; dedup |
+| sound infer_individual_identities | first 30 | C | windows_for + union-find join of groups sharing a vocalization |
+| biology compute_pathway_enrichment_llm | 30 pathways × 20 genes × 30 query genes + a model-made 0–1 score turned into `enrichment_fdr = 1 − score` (FABRICATED) | D | every pathway in window batches, full query list as scaffold, full membership; YES / NO judgement; the fabricated FDR removed |
+| radar / sonar / kinematics / CAD / 3D / depth / haptic / network / biology `infer_semantic_relationships_window` | (already) | B | already windows_for: unchanged |
+| geospatial relationships, CAD feature relationships | all-pairs of 12 / 15 batches | B′ | UNCHANGED: sizing these from the window inside the recursion could re-split forever; needs a non-recursive rewrite (open, §5) |
+| text | (own design) | T | unchanged |
+
+**Per-FIELD cuts** (`content.chars().take(80)` inside an item, e.g. node names) are prompt-size choices per item, not item drops. They are kept, and listed for the per-field review in §5.
+
+## 2. Host loops (src/)
+- **Stages 6 / 8:** AMT renders are sized by `amt::render_within_window` (window / 8 tokens); every trim is recorded and an unknown window cuts nothing. That is a recorded CUT, not chunking.
+  - For the decision gate, chunking a judgement needs a merge rule. Proposed: the gate judges each AMT span; it passes only if every span passes (asymmetric, like the removal gates).
+  - Design, open (§5).
+- **Loops on run_spans::input_budget_tokens + context_budget::assemble:** 6 files. Same recorded-trim model.
+- **response.rs:** whole step outputs, nothing cut ("no window known at this site"). The fallback walk's context-fit pre-order defers models that cannot hold it. OK.
+- **graphs.rs, run_checkpoint.rs, voice_loop.rs, amt_loop.rs, grpc:** model calls carry small, bounded content (a modality span label, checkpoint metadata, a profile confirm, one AMT node). No window concern found.
+
+## 3. MCP servers / tools that traverse context
+- The tools under `tools/*-mcp` serve tool calls. They are not model readers.
+- The model-facing reader of their output is the host step that receives it, so it falls under §2.
+- An MCP-as-model (agent provider, e.g. claude-code) has its own window and terms (global-only doctrine). No pipeline-side sizing is applied.
+- Open: a tool whose RESULT is fed whole into a model prompt is covered by the receiving site's budget. No tool-side change.
+
+## 4. Known limits of the edits
+- **IMU / BCI time-series batches:** consecutive windows at a batch boundary lose their neighbour's context. Proposed: carry the previous window's features as read-only context (like text's carries). Open.
+- **sound grouping:** two groups of one animal that never share a window stay separate. Proposed: a representatives pass over the joined groups. Open.
+- **biology enrichment:** a query gene list larger than the window leaves the batch at one pathway per call with an over-window scaffold (the prompt pipeline reports `context_truncated`). Proposed: also chunk the query list (yes if ANY chunk says yes). Open.
+- A REAL enrichment statistic (hypergeometric) needs pathway gene membership on the graph nodes. Data gap.
+
+## 5. Still open (next edits)
+1. B′ sites (geospatial, CAD): non-recursive all-pairs with window-derived batch size.
+2. Gate / stage chunked judgement (asymmetric merge) instead of recorded trims (§2).
+3. Time-series carry for A′ (IMU / BCI).
+4. Sound representatives pass.
+5. Biology query-list chunking + native hypergeometric once gene membership is graphed.
+6. Per-field `chars().take(N)` review.

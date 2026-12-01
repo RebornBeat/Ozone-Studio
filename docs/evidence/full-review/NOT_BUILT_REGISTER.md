@@ -948,3 +948,17 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Already reachable / built:** voice confirmation votes = /capture/zero-shot-calls?call_site=voice_profile_confirm (Model calls tab); work-order checklists = the task / work-order views.
   - **Still open for E14:** T4 retry and T1 stall events are LOG lines only (no capture row): a capture row per retry / stall is the next edit.
 - **E13 FINDING:** UI_UX_FORK_PLAN's open rows E2 (Decision Review panel), E4 (failure / confetti highlighting) and E5 (model-switch timeline) are BUILT: `views/capture/DecisionReviewPanel.tsx`, `ConfettiViewer.tsx`, `ModelSwitchTimeline.tsx` are tabs in CapturePanel. The plan's checkboxes are stale. Only D2 (3D Fabric, optional stretch) remains.
+- **E9 EDITED (2026-12-01, windows / chunks per site; operator: text windowing is text-specific, review each):**
+  - **Review doc:** `docs/WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md` (shapes A / A′ / B / B′ / C / D / T and per-site verdicts).
+  - **Host:** `config/mod.rs` exports OZONE_READING_WINDOW (the smallest chain window).
+  - **Shared:**
+    - `semantic_relations::reading_window_tokens` reads it first;
+    - new `assets/pipelines/shared/window_batch.rs` (independent-item batches, 2 tests).
+  - **Edits:**
+    - 15 independent-item sites: window batches instead of `.take(N)`;
+    - BCI cognitive: index shift;
+    - 3 fixed-20 batch sites: window-sized;
+    - 3D / control / biology relations: established windows_for;
+    - sound identities: windows + union-find;
+    - biology enrichment: every pathway, yes/no, the FABRICATED `enrichment_fdr = 1 − model score` removed.
+  - **Open (review §5):** B′ sites, gate chunked judgement, time-series carry, sound representatives, enrichment query chunking + native statistic, per-field cuts.

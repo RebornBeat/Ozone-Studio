@@ -37,6 +37,8 @@ mod link_handler;
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -1225,11 +1227,14 @@ Return ONLY valid JSON array:
     async fn classify_region_types_llm(&self, regions: &[GeoRegion]) -> Vec<(u64, String)> {
         if regions.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
-        if regions.len() > 20 { let mut out = Vec::new(); for ch in regions.chunks(20) { out.extend(Box::pin(self.classify_region_types_llm(ch)).await); } return out; }
         let list: Vec<serde_json::Value> = regions.iter().map(|r| serde_json::json!({
             "region_id": r.region_id, "name": r.name, "area_km2": r.area_km2,
             "admin_level": r.admin_level, "properties": r.properties,
         })).collect();
+        // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
+        // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < regions.len() { let mut out = Box::pin(self.classify_region_types_llm(&regions[..fit])).await; out.extend(Box::pin(self.classify_region_types_llm(&regions[fit..])).await); return out; }
 
         let prompt = format!(r#"
 Classify each geographic region type:

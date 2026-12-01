@@ -43,6 +43,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -1289,7 +1291,7 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn infer_protein_functions(&self, proteins: &[Protein]) -> Vec<(u64, Vec<String>, Vec<String>)> {
         if proteins.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = proteins.iter().take(20).map(|p| serde_json::json!({
+        let list: Vec<serde_json::Value> = proteins.iter().map(|p| serde_json::json!({
             "protein_id": p.protein_id,
             "accession": &p.accession,
             "entry_name": &p.entry_name,
@@ -1298,6 +1300,14 @@ impl PipelineExecutor {
             "sequence_length": p.sequence_length,
             "reviewed": p.reviewed,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 1000 + 1024, |v| v.to_string());
+        if fit < proteins.len() {
+            let mut out = Box::pin(self.infer_protein_functions(&proteins[..fit])).await;
+            out.extend(Box::pin(self.infer_protein_functions(&proteins[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Infer molecular functions and biological processes for these proteins.
@@ -1332,7 +1342,7 @@ Return ONLY valid JSON array:
 
     async fn infer_ptm_effects(&self, ptms: &[PostTranslationalModification], proteins: &[Protein]) -> Vec<(u64, String)> {
         if ptms.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = ptms.iter().take(30).map(|ptm| {
+        let list: Vec<serde_json::Value> = ptms.iter().map(|ptm| {
             let protein_name = proteins.iter().find(|p| p.protein_id == ptm.protein_id).map(|p| p.entry_name.as_str()).unwrap_or("unknown");
             serde_json::json!({
                 "ptm_id": ptm.ptm_id,
@@ -1343,6 +1353,14 @@ Return ONLY valid JSON array:
                 "mass_shift_da": ptm.mass_shift_da,
             })
         }).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < ptms.len() {
+            let mut out = Box::pin(self.infer_ptm_effects(&ptms[..fit], proteins)).await;
+            out.extend(Box::pin(self.infer_ptm_effects(&ptms[fit..], proteins)).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Infer the functional effect of each post-translational modification.

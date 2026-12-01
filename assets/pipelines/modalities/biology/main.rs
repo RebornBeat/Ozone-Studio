@@ -32,6 +32,8 @@ mod link_handler;
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod grn;   // 2026-11-27: native regulatory-network reader (replaces the craft-mcp grn edge reading for the graph tool)
@@ -1169,9 +1171,23 @@ impl PipelineExecutor {
 }
 
 impl PipelineExecutor {
+    /// E9 (2026-12-01): was "the first 20 pathways" (pathways past 20 were never paired — a silent cut). Relationship call → the established
+    /// overlapping relation windows (semantic_relations::windows_for), sized to the reading model; duplicate (a,b) pairs removed.
     async fn infer_pathway_interactions_llm(&self, pathways: &[BiologicalPathway]) -> Vec<(String, String, String)> {
         if pathways.len() < 2 { return vec![]; }
-        let pw_list: Vec<serde_json::Value> = pathways.iter().take(20).map(|p| serde_json::json!({
+        let mut all: Vec<(String, String, String)> = Vec::new();
+        let sizes: Vec<usize> = pathways.iter().map(|p| p.name.len() + p.pathway_id.len() + 80).collect();
+        for (a, b) in semantic_relations::windows_for(&sizes) {
+            for e in self.infer_pathway_interactions_window(&pathways[a..b]).await {
+                if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1) { all.push(e); }
+            }
+        }
+        all
+    }
+
+    async fn infer_pathway_interactions_window(&self, pathways: &[BiologicalPathway]) -> Vec<(String, String, String)> {
+        if pathways.len() < 2 { return vec![]; }
+        let pw_list: Vec<serde_json::Value> = pathways.iter().map(|p| serde_json::json!({
             "id": p.pathway_id, "name": p.name, "category": format!("{:?}", p.category),
             "gene_count": p.gene_count, "enriched": p.is_enriched,
         })).collect();
@@ -1339,36 +1355,60 @@ Return ONLY valid JSON array:
         }
     }
 
-    async fn compute_pathway_enrichment_llm(&self, gene_list: &[String], pathways: &[BiologicalPathway]) -> Vec<(String, f64)> {
+    /// E9 + doctrines (2026-12-01). WAS: the first 30 pathways × their first 20 genes × the first 30 query genes (three silent cuts), and a
+    /// model-made 0–1 "enrichment score" that the caller turned into `enrichment_fdr = 1 − score` — a FABRICATED statistic. NOW:
+    ///   - every pathway is judged, in batches sized to the READING window (shared/window_batch.rs) with the FULL query gene list as the shared
+    ///     scaffold; each pathway carries its full gene membership when the graph has it;
+    ///   - the judgement is YES / NO per pathway (no self-reported number); no FDR / p-value is written from a model reply.
+    /// A real enrichment statistic (hypergeometric over gene-set overlap) belongs in the engine and needs pathway gene membership, which these
+    /// graph nodes do not carry yet (gene_symbols empty) — recorded in the E9 review as a data gap, not guessed.
+    async fn compute_pathway_enrichment_llm(&self, gene_list: &[String], pathways: &[BiologicalPathway]) -> Vec<(String, bool)> {
         if gene_list.is_empty() || pathways.is_empty() { return vec![]; }
-        let pw_info: Vec<serde_json::Value> = pathways.iter().take(30).map(|p| serde_json::json!({
+        let pw_info: Vec<serde_json::Value> = pathways.iter().map(|p| serde_json::json!({
             "id": p.pathway_id, "name": p.name,
-            "pathway_genes": p.gene_symbols.iter().take(20).collect::<Vec<_>>(),
+            "pathway_genes": p.gene_symbols,
         })).collect();
+        let genes = gene_list.join(", ");
+        let fit = window_batch::first_batch_len(&pw_info, &genes, 800 + 1024, |v| v.to_string());
+        if fit < pathways.len() {
+            let mut out = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..fit])).await;
+            out.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
-Perform pathway enrichment analysis.
+Pathway enrichment judgement.
 
 Query gene list ({}):
 {}
 
-Pathways with gene membership:
+Pathways (with gene membership where known):
 {}
 
-For each pathway, estimate the enrichment significance (0=not enriched, 1=highly enriched)
-based on overlap between query genes and pathway genes.
+For EACH pathway answer whether the query genes are enriched in it (substantial overlap between the query genes and the pathway's genes,
+or, where membership is not listed, the pathway's known genes). Answer yes or no only; give no score.
 
 Return ONLY valid JSON array:
-[{{"pathway_id": "id", "enrichment_score": 0.0-1.0}}]"#,
+[{{"pathway_id": "id", "enriched": "yes" | "no"}}]"#,
             gene_list.len(),
-            gene_list.iter().take(30).map(|g| g.as_str()).collect::<Vec<_>>().join(", "),
+            genes,
             serde_json::to_string_pretty(&pw_info).unwrap_or_default());
 
         match self.llm_zero_shot(&prompt, 800).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
-                    .into_iter().filter_map(|v| Some((v["pathway_id"].as_str()?.to_string(), v["enrichment_score"].as_f64().unwrap_or(0.0))))
+                    .into_iter()
+                    .filter_map(|v| {
+                        let id = v["pathway_id"].as_str()?.to_string();
+                        // only an explicit yes / no counts; anything else is no answer (the pathway stays un-judged, never defaulted)
+                        let yes = match v["enriched"].as_str().map(|x| x.trim().to_ascii_lowercase()) {
+                            Some(x) if x == "yes" => true,
+                            Some(x) if x == "no" => false,
+                            _ => match v["enriched"].as_bool() { Some(b) => b, None => return None },
+                        };
+                        Some((id, yes))
+                    })
                     .collect()
             }
             Err(_) => vec![],
@@ -2204,14 +2244,16 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                 }).collect();
 
             let scores = executor.compute_pathway_enrichment_llm(&gene_list, &pathway_nodes).await;
-            let mut enriched: Vec<BiologicalPathway> = pathway_nodes.into_iter().map(|mut pw| {
-                if let Some((_, score)) = scores.iter().find(|(id, _)| *id == pw.pathway_id) {
-                    pw.is_enriched = *score >= significance_threshold as f64;
-                    pw.enrichment_fdr = Some(1.0 - score);
+            // E9 / doctrine (2026-12-01): is_enriched = the model's YES; no FDR is written from a model reply (it was `1 − model score`, a
+            // fabricated statistic). `significance_threshold` applies to a REAL p-value / FDR once the engine computes one (data gap: pathway
+            // gene membership is not on these nodes yet).
+            let _ = significance_threshold;
+            let enriched: Vec<BiologicalPathway> = pathway_nodes.into_iter().map(|mut pw| {
+                if let Some((_, yes)) = scores.iter().find(|(id, _)| *id == pw.pathway_id) {
+                    pw.is_enriched = *yes;
                 }
                 pw
             }).filter(|pw| pw.is_enriched).collect();
-            enriched.sort_by(|a, b| a.enrichment_fdr.partial_cmp(&b.enrichment_fdr).unwrap_or(std::cmp::Ordering::Equal));
             Ok(BiologyModalityOutput { success: true, graph_id: Some(graph_id), enrichment_results: Some(enriched), ..Default::default() })
         }
 

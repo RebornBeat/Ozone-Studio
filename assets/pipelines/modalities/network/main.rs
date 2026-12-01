@@ -40,6 +40,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod edgelist;   // 2026-11-27: native generic graph reader (GML / JSON / text edge lists; replaces graph-mcp net.py)
@@ -1019,7 +1021,7 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn classify_hosts_llm(&self, hosts: &[NetworkHost]) -> Vec<(u64, HostType, HostCriticality)> {
         if hosts.is_empty() { return vec![]; }
-        let host_list: Vec<serde_json::Value> = hosts.iter().take(25).map(|h| serde_json::json!({
+        let host_list: Vec<serde_json::Value> = hosts.iter().map(|h| serde_json::json!({
             "host_id": h.host_id,
             "ips": h.ip_addresses,
             "hostname": h.hostname,
@@ -1027,6 +1029,14 @@ impl PipelineExecutor {
             "open_ports": h.open_ports.iter().map(|p| serde_json::json!({"port": p.port, "svc": p.service_name})).collect::<Vec<_>>(),
             "is_internal": h.is_internal,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&host_list, "", 600 + 1024, |v| v.to_string());
+        if fit < hosts.len() {
+            let mut out = Box::pin(self.classify_hosts_llm(&hosts[..fit])).await;
+            out.extend(Box::pin(self.classify_hosts_llm(&hosts[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify each network host based on its characteristics.

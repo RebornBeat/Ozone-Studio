@@ -39,6 +39,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod pointcloud;   // 2026-11-26: native PCD / LAS readers
@@ -903,7 +905,6 @@ impl PipelineExecutor {
     async fn classify_clusters_llm(&self, clusters: &[PointCluster]) -> Vec<(u64, String, String)> {
         if clusters.is_empty() { return vec![]; }
         // 2026-11-27: was `.take(20)` — items past 20 were NEVER sent (a silent cut). Now BATCHES of 20 (a prompt size, not a cap): every item is processed.
-        if clusters.len() > 20 { let mut out = Vec::new(); for ch in clusters.chunks(20) { out.extend(Box::pin(self.classify_clusters_llm(ch)).await); } return out; }
         let list: Vec<serde_json::Value> = clusters.iter().map(|c| serde_json::json!({
             "cluster_id": c.cluster_id,
             "point_count": c.point_count,
@@ -913,6 +914,10 @@ impl PipelineExecutor {
             "is_ground": c.is_ground,
             "mean_intensity": c.mean_intensity,
         })).collect();
+        // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
+        // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < clusters.len() { let mut out = Box::pin(self.classify_clusters_llm(&clusters[..fit])).await; out.extend(Box::pin(self.classify_clusters_llm(&clusters[fit..])).await); return out; }
 
         let prompt = format!(r#"
 Classify each 3D point cloud cluster by object type.

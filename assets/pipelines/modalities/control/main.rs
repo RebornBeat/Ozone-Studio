@@ -1190,9 +1190,23 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
         self.llm_zero_shot(&prompt, 80).await.unwrap_or_else(|_| "Control system".into()).trim().to_string()
     }
 
+    /// E9 (2026-12-01): was "the first 25 nodes" (nodes past 25 were never related — a silent cut). Relationship call → the established
+    /// overlapping relation windows (semantic_relations::windows_for), sized to the reading model; duplicate (from,to) pairs removed.
     async fn infer_semantic_relationships(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
         if nodes.len() < 2 { return vec![]; }
-        let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+        let mut all: Vec<(u64, u64, ControlEdgeType, String)> = Vec::new();
+        let sizes: Vec<usize> = nodes.iter().map(|n| n.content.chars().count().min(80) + 80).collect();
+        for (a, b) in semantic_relations::windows_for(&sizes) {
+            for e in self.infer_semantic_relationships_window(&nodes[a..b]).await {
+                if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1) { all.push(e); }
+            }
+        }
+        all
+    }
+
+    async fn infer_semantic_relationships_window(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
+        if nodes.len() < 2 { return vec![]; }
+        let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({
             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
             "content": n.content.chars().take(80).collect::<String>(),
             "is_stable": n.is_stable, "bandwidth_hz": n.bandwidth_hz,

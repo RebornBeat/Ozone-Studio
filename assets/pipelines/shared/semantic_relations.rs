@@ -344,7 +344,10 @@ const WINDOW_CALL_RESERVE_TOKENS: usize = 2500;
 /// The READING model's window in tokens (host exports `OZONE_CONTEXT_LENGTH` from config; pipeline children inherit it). `None` when
 /// unset/0 — callers then fall back to count-based windows (the previous, conservative behaviour).
 pub fn reading_window_tokens() -> Option<usize> {
-    std::env::var("OZONE_CONTEXT_LENGTH").ok()?.parse::<usize>().ok().filter(|w| *w > 0)
+    // E9 (2026-12-01): the SMALLEST window in the model chain first (OZONE_READING_WINDOW, exported by the host's ModelConfig::to_pipeline_env)
+    // — the base model's window alone over-sized windows whenever a fallback with a smaller window read the call. Then the base window.
+    let read = |k: &str| std::env::var(k).ok()?.parse::<usize>().ok().filter(|w| *w > 0);
+    read("OZONE_READING_WINDOW").or_else(|| read("OZONE_CONTEXT_LENGTH"))
 }
 
 /// TOKEN-AWARE overlapping windows `(start, end)` over `n = tokens.len()` items: each window holds as many WHOLE items as fit in

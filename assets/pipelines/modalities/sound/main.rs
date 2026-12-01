@@ -39,6 +39,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -1008,7 +1010,7 @@ impl PipelineExecutor {
     ) -> Vec<(u64, String, String)> {
         if vocalizations.is_empty() { return vec![]; }
 
-        let voc_list: Vec<serde_json::Value> = vocalizations.iter().take(15).map(|v| serde_json::json!({
+        let voc_list: Vec<serde_json::Value> = vocalizations.iter().map(|v| serde_json::json!({
             "vocalization_id": v.vocalization_id,
             "duration_ms": v.duration_ms,
             "freq_min_hz": v.freq_min_hz,
@@ -1019,6 +1021,14 @@ impl PipelineExecutor {
             "amplitude_db": v.amplitude_db,
             "snr_db": v.snr_db,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&voc_list, "", 800 + 1024, |v| v.to_string());
+        if fit < vocalizations.len() {
+            let mut out = Box::pin(self.identify_species_llm(&vocalizations[..fit], context)).await;
+            out.extend(Box::pin(self.identify_species_llm(&vocalizations[fit..], context)).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Identify the likely species for each vocalization based on its acoustic properties.
@@ -1068,13 +1078,21 @@ Return ONLY valid JSON array:
     async fn classify_call_types_llm(&self, vocalizations: &[Vocalization]) -> Vec<(u64, String, String)> {
         if vocalizations.is_empty() { return vec![]; }
 
-        let voc_list: Vec<serde_json::Value> = vocalizations.iter().take(20).map(|v| serde_json::json!({
+        let voc_list: Vec<serde_json::Value> = vocalizations.iter().map(|v| serde_json::json!({
             "vocalization_id": v.vocalization_id,
             "duration_ms": v.duration_ms,
             "freq_min_hz": v.freq_min_hz,
             "freq_max_hz": v.freq_max_hz,
             "unit_count": v.unit_ids.len(),
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&voc_list, "", 600 + 1024, |v| v.to_string());
+        if fit < vocalizations.len() {
+            let mut out = Box::pin(self.classify_call_types_llm(&vocalizations[..fit])).await;
+            out.extend(Box::pin(self.classify_call_types_llm(&vocalizations[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify the behavioral context and call type for each vocalization.
@@ -1202,10 +1220,50 @@ Return ONLY valid JSON array:
         v.accepted.iter().map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone()))).collect()
     }
 
+    /// E9 (2026-12-01): was "the first 30 vocalizations" (later ones were never grouped — a silent cut). GROUPING spans all items, so plain
+    /// batches would split one animal into unrelated groups. Uses the established overlapping relation windows (semantic_relations::windows_for,
+    /// ~half overlap, sized to the reading model) and JOINS window groups that share a vocalization (the overlap is the link): union-find over
+    /// vocalization ids. Known limit (recorded in the E9 review): two groups of one animal that never share a window stay separate until a
+    /// representatives pass compares groups across windows.
     async fn infer_individual_identities(&self, vocalizations: &[Vocalization]) -> Vec<Vec<u64>> {
         if vocalizations.len() < 2 { return vec![]; }
+        let sizes: Vec<usize> = vocalizations.iter().map(|_| 160).collect(); // six numeric / short fields per vocalization
+        let windows = semantic_relations::windows_for(&sizes);
+        if windows.len() <= 1 {
+            return self.infer_individual_identities_window(vocalizations).await;
+        }
+        let mut parent: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        fn root(p: &mut std::collections::HashMap<u64, u64>, x: u64) -> u64 {
+            let mut r = x;
+            while let Some(&q) = p.get(&r) { if q == r { break; } r = q; }
+            p.insert(x, r);
+            r
+        }
+        for (a, b) in windows {
+            for group in self.infer_individual_identities_window(&vocalizations[a..b]).await {
+                let mut it = group.into_iter();
+                let Some(first) = it.next() else { continue };
+                parent.entry(first).or_insert(first);
+                for v in it {
+                    parent.entry(v).or_insert(v);
+                    let (ra, rb) = (root(&mut parent, first), root(&mut parent, v));
+                    if ra != rb { parent.insert(rb, ra); }
+                }
+            }
+        }
+        let ids: Vec<u64> = parent.keys().copied().collect();
+        let mut groups: std::collections::BTreeMap<u64, Vec<u64>> = std::collections::BTreeMap::new();
+        for id in ids {
+            let r = root(&mut parent, id);
+            groups.entry(r).or_default().push(id);
+        }
+        groups.into_values().map(|mut g| { g.sort_unstable(); g }).collect()
+    }
 
-        let voc_list: Vec<serde_json::Value> = vocalizations.iter().take(30).map(|v| serde_json::json!({
+    async fn infer_individual_identities_window(&self, vocalizations: &[Vocalization]) -> Vec<Vec<u64>> {
+        if vocalizations.len() < 2 { return vec![]; }
+
+        let voc_list: Vec<serde_json::Value> = vocalizations.iter().map(|v| serde_json::json!({
             "vocalization_id": v.vocalization_id,
             "start_sec": v.start_sec,
             "peak_freq_hz": v.peak_freq_hz,

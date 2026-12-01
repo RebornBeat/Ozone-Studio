@@ -43,6 +43,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
@@ -1289,7 +1291,7 @@ impl PipelineExecutor {
     /// Classify motion windows with LLM zero-shot
     async fn classify_motion_llm(&self, features: &[MotionFeatures], window_duration_sec: f32) -> Vec<MotionClass> {
         if features.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = features.iter().take(20).map(|f| serde_json::json!({
+        let list: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
             "accel_mag_mean": f.accel_magnitude_mean,
             "accel_mag_std": f.accel_magnitude_std,
             "gyro_mean_z": f.gyro_mean[2],
@@ -1298,6 +1300,14 @@ impl PipelineExecutor {
             "zero_crossing_rate": f.zero_crossing_rate,
             "signal_magnitude_area": f.signal_magnitude_area,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 400 + 1024, |v| v.to_string());
+        if fit < features.len() {
+            let mut out = Box::pin(self.classify_motion_llm(&features[..fit], window_duration_sec)).await;
+            out.extend(Box::pin(self.classify_motion_llm(&features[fit..], window_duration_sec)).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify each motion window from these IMU features:

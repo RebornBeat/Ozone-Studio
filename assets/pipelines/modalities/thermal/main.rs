@@ -43,6 +43,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 mod real;   // 2026-11-26: native handlers (see the dispatch hook in main())
@@ -898,13 +900,21 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn classify_hotspots_llm(&self, hotspots: &[ThermalHotspot], context: &str) -> Vec<(u64, String)> {
         if hotspots.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = hotspots.iter().take(20).map(|h| serde_json::json!({
+        let list: Vec<serde_json::Value> = hotspots.iter().map(|h| serde_json::json!({
             "hotspot_id": h.hotspot_id,
             "peak_temp_c": Self::kelvin_to_celsius(h.peak_temp_k),
             "delta_t_k": h.delta_t_k,
             "area_pixels": h.area_pixels,
             "shape": format!("{:?}", h.shape),
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        if fit < hotspots.len() {
+            let mut out = Box::pin(self.classify_hotspots_llm(&hotspots[..fit], context)).await;
+            out.extend(Box::pin(self.classify_hotspots_llm(&hotspots[fit..], context)).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Classify each thermal hotspot in this context: {}
@@ -934,13 +944,21 @@ Return ONLY valid JSON array:
 
     async fn classify_material_zones_llm(&self, zones: &[ThermalMaterialZone]) -> Vec<(u64, String)> {
         if zones.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = zones.iter().take(20).map(|z| serde_json::json!({
+        let list: Vec<serde_json::Value> = zones.iter().map(|z| serde_json::json!({
             "zone_id": z.zone_id,
             "mean_temp_c": Self::kelvin_to_celsius(z.mean_temp_k),
             "emissivity_estimate": z.emissivity_estimate,
             "temp_stability": z.temp_stability,
             "area_pixels": z.area_pixels,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 500 + 1024, |v| v.to_string());
+        if fit < zones.len() {
+            let mut out = Box::pin(self.classify_material_zones_llm(&zones[..fit])).await;
+            out.extend(Box::pin(self.classify_material_zones_llm(&zones[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Identify the most likely material for each thermal zone based on temperature and emissivity.
@@ -1050,7 +1068,7 @@ Return ONLY valid JSON array:
 
     async fn interpret_biological_signatures_llm(&self, sigs: &[BiologicalThermalSignature]) -> Vec<(u64, String)> {
         if sigs.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = sigs.iter().take(10).map(|s| serde_json::json!({
+        let list: Vec<serde_json::Value> = sigs.iter().map(|s| serde_json::json!({
             "signature_id": s.signature_id,
             "organism_type": format!("{:?}", s.organism_type),
             "surface_temp_c": Self::kelvin_to_celsius(s.surface_temp_k),
@@ -1059,6 +1077,14 @@ Return ONLY valid JSON array:
             "symmetry_score": s.symmetry_score,
             "body_region": s.body_region,
         })).collect();
+        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+        let fit = window_batch::first_batch_len(&list, "", 400 + 1024, |v| v.to_string());
+        if fit < sigs.len() {
+            let mut out = Box::pin(self.interpret_biological_signatures_llm(&sigs[..fit])).await;
+            out.extend(Box::pin(self.interpret_biological_signatures_llm(&sigs[fit..])).await);
+            return out;
+        }
 
         let prompt = format!(r#"
 Interpret these biological thermal signatures for medical or veterinary significance.

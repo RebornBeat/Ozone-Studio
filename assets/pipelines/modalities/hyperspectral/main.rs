@@ -37,6 +37,8 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -981,7 +983,7 @@ impl PipelineExecutor {
 
         if sigs.is_empty() { return vec![]; }
 
-                let sig_list: Vec<serde_json::Value> = sigs.iter().take(20).map(|s| serde_json::json!({
+                let sig_list: Vec<serde_json::Value> = sigs.iter().map(|s| serde_json::json!({
                     "signature_id": s.signature_id,
                     "band_count": s.reflectance_values.len(),
                     "absorption_feature_count": s.absorption_features.len(),
@@ -996,6 +998,14 @@ impl PipelineExecutor {
                         s.wavelengths_nm.last().copied().unwrap_or(2500.0),
                     ],
                 })).collect();
+                // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
+                // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
+                let fit = window_batch::first_batch_len(&sig_list, "", 1000 + 1024, |v| v.to_string());
+                if fit < sigs.len() {
+                    let mut out = Box::pin(self.identify_materials_from_signatures(&sigs[..fit])).await;
+                    out.extend(Box::pin(self.identify_materials_from_signatures(&sigs[fit..])).await);
+                    return out;
+                }
 
                 let prompt = format!(r#"
         Identify materials and chemicals from these hyperspectral spectral signatures.

@@ -1635,10 +1635,30 @@ Return ONLY valid JSON array:
         self.infer_spatial_relationships_validated(objects).await.0
     }
 
+    /// E9 (2026-12-01): was "the first 20 objects" (objects past 20 were never related — a silent cut). A RELATIONSHIP call needs pairs, so
+    /// it uses the established relation windows (semantic_relations::windows_for: token-aware, ~half overlap so neighbouring windows share
+    /// objects and cross-window pairs are seen), sized to the reading model; accepted/rejected sets merged, duplicate (from,to) pairs removed.
     async fn infer_spatial_relationships_validated(&self, objects: &[&ThreeDGraphNode]) -> (Vec<(u64, u64, ThreeDEdgeType)>, semantic_relations::Validated) {
         if objects.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+        let mut legacy_all: Vec<(u64, u64, ThreeDEdgeType)> = Vec::new();
+        let mut validated_all = semantic_relations::Validated::default();
+        // per-object prompt size: the 40-char name + location / dimensions / bounding box numbers
+        let sizes: Vec<usize> = objects.iter().map(|n| n.content.len().min(40) + 200).collect();
+        for (a, b) in semantic_relations::windows_for(&sizes) {
+            let (legacy, validated) = self.infer_spatial_relationships_window(&objects[a..b]).await;
+            for e in legacy {
+                if !legacy_all.iter().any(|x| x.0 == e.0 && x.1 == e.1) { legacy_all.push(e); }
+            }
+            validated_all.accepted.extend(validated.accepted);
+            validated_all.rejected.extend(validated.rejected);
+        }
+        (legacy_all, validated_all)
+    }
 
-        let shown: Vec<&ThreeDGraphNode> = objects.iter().take(20).copied().collect();
+    async fn infer_spatial_relationships_window(&self, objects: &[&ThreeDGraphNode]) -> (Vec<(u64, u64, ThreeDEdgeType)>, semantic_relations::Validated) {
+        if objects.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+
+        let shown: Vec<&ThreeDGraphNode> = objects.to_vec();
         let obj_list: Vec<serde_json::Value> = shown.iter().map(|n| serde_json::json!({
             "node_id": n.node_id,
             "name": prefix_chars_safe(&n.content, 40),
