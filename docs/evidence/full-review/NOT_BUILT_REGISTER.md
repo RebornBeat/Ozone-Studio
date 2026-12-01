@@ -822,3 +822,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Next:** log the chain + exclusions per /model/call call; read where an offered agent enters a chain at runtime.
   - Answered YES (offsets exact) meanwhile.
   - Also seen: the OpenRouter free candidates fail with "other error" within ~50 ms in this window (cause not read yet).
+- **S19 ROOT CAUSE + FIX (T5b, 2026-12-01 ~14:20 UTC):** pipeline 9's `PromptInput` had no `exclude_models` field, so serde DROPPED it from every nested call, and `/model/call` (fixed in T5) never received an exclusion. Field added (serde default, skipped when absent); prompt crate rebuilt; live with no host restart. Verify: the next text vote is answered by a model other than claude-code.

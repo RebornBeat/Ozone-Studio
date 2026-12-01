@@ -169,6 +169,11 @@ pub struct PromptInput {
     /// captured under its real site. Absent = the caller did not say.
     #[serde(default)]
     pub call_site: Option<String>,
+    /// S19 / T5b (2026-12-01): the models this call must NOT use (a validation vote excludes the model that made the proposal it validates,
+    /// as `model_used` labels). The field was missing, so serde DROPPED it from every nested call and `/model/call` never saw an exclusion:
+    /// the proposing agent answered its own votes even after the host-side matcher was fixed (T5). Carried through unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_models: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
