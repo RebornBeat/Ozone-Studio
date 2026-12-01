@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
+mod pysyn;     // 2026-12-01: native tokenizer + block scanner for Python (counterpart of rustsyn; parity target = tools/code-graph-mcp/code_worker.py)
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
 use regex::Regex;
 
@@ -1166,6 +1167,8 @@ pub struct CodeModalityInput {
 pub enum CodeModalityAction {
     /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE exact Rust parse of one file (syn): functions (line, lines, cyclomatic complexity, calls, owner, is_test), types, uses.
     ParseRust { path: String },
+    /// 2026-12-01 (EDITED, uncompiled/untested): NATIVE tokenizer-based Python parse of one file (`pysyn`): functions (line, end line, async, decorators, owner path, params, return, calls, complexity, docstring), classes, imports (level / module / names). Counterpart of ParseRust; the parity target is tools/code-graph-mcp (see CODE_CALL_GRAPH_REDUNDANCY_LEDGER).
+    ParsePython { path: String },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, source text) its `k` nearest others by Jaccard of TOKEN 3-SHINGLES. Tokens = identifiers /
     /// keywords, numbers, and single punctuation; line comments (`//`, `#` to end of line) and block comments are dropped, and every string literal becomes one STR token, so
     /// renamed text in strings does not count. Language-agnostic; all pairs. Candidates only.
@@ -1297,6 +1300,9 @@ pub struct CodeModalityOutput {
     /// 2026-11-26: SimilarityNeighbours result
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub similarity: Option<Value>,
+    /// 2026-12-01: native Python parse (ParsePython)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python_parse: Option<Value>,
     /// 2026-12-01: JudgeRelations result (one verdict record per nominated pair)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation_judgements: Option<Value>,
@@ -1373,6 +1379,7 @@ impl Default for CodeModalityOutput {
             rust_parse: None,
             similarity: None,
             relation_judgements: None,
+            python_parse: None,
             build_diagnostics: None,
         }
     }
@@ -2043,6 +2050,10 @@ impl CodeModalityPipeline {
                 CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "piece_edges": piece_edges, "deferred_oversize": deferred, "basis": "edges = whole pairs whose strength-N verdict is yes; piece_edges = yes verdicts on line pieces of pairs too long for the reading window (piece-level only, no whole-pair verdict is derived); deferred_oversize stays empty unless a pair cannot be cut" })), ..Default::default() }
             }
             CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
+            CodeModalityAction::ParsePython { path } => match std::fs::read_to_string(&path) {
+                Ok(t) => { let r = pysyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.python_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
+                Err(e) => CodeModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },
+            },
             CodeModalityAction::ParseRust { path } => match std::fs::read_to_string(&path) {
                 Ok(t) => { let r = rustsyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.rust_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
                 Err(e) => CodeModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },

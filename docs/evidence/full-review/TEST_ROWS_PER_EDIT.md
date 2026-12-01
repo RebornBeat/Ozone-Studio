@@ -326,3 +326,6 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code JudgeRelations action (SimilarTo / AlternativeTo / Refactors / RelatesTo judge) | code/main.rs | EDITED | — | this commit |
 | code NominateAndJudge (nominate by shingle Jaccard, judge each pair, oversize listed) | code/main.rs | EDITED | — | this commit |
 | code NominateAndJudge chunked comparison of oversize pairs (piece_edges) | code/main.rs | EDITED | — | this commit |
+| code pysyn.rs + ParsePython (native tokenizer Python parse; 1 unit test) | code/pysyn.rs, main.rs | EDITED | — | this commit |
+
+- **Python parity run (needs build):** run `ParsePython` and `tools/code-graph-mcp/code_worker.py` over every .py in the repo; compare function / class / import sets; record each difference and who is right.
