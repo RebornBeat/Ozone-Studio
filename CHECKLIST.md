@@ -8034,3 +8034,7 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [x] E14 review store + stalls/retries (EDITED)
 - [ ] E3 Path 3, E4 model-class routing, E15 methodology gaps (next)
 - [ ] build + tests of everything EDITED (when the operator says build)
+
+### 2026-12-01 additive — per-modality relationship capture
+- [x] captured: MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md (177 gaps, spec-level designs, J-ledger status)
+- [ ] decide / build / reserve the 61 no-code-path types; spec §8 code designs; J16 UI; then build + tests

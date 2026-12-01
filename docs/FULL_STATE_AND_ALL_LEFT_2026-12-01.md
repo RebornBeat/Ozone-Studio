@@ -272,3 +272,8 @@ Details + per-item table: TEXT_PATH3_COMBINED_DESIGN §5.
 4. **Multi-tool / multi-methodology in the orchestrator:** verified (steps carry `methodology_ids` + `rule_refs` from several methodologies; tool selection returns several; provider steps call every chosen tool; closure creates one methodology + tool per gap).
 
 **Left:** grammar-edge judgement; far cross-sentence pairs by graph nomination; traversal-derived entities / topics; Phase 4 paragraph confirm; Path 1 / 2 / 3 comparison runs; E9 / E10 leftovers (§8.3); the §4 verify list; build + tests (§8.5 + the text-graph tests in the review doc §1/§6, graph-first gather with a project that has methodology edges, a step whose needed capability is missing).
+
+---
+
+# §13. Per-modality relationship capture (2026-12-01)
+Captured in full in `MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md`: the 177 unreserved declared-but-never-emitted relationship types per modality (class + reach), the J1–J16 status re-verified, the spec §8 / §26 code-analysis designs that were never built, and the document inventory. Nothing built from it yet (capture only, as instructed).
