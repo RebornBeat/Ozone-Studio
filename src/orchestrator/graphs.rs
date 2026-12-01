@@ -19,6 +19,55 @@ pub(crate) mod file_reader;
 /// every single pass. Update this list as more modalities gain a real
 /// handler; see docs/SEMANTIC_GRAPH_REALITY_GUIDE.md for the full per-modality
 /// cross-modal-link taxonomy (verified 2026-10-12).
+/// The `LinkToModality` payload the EXECUTING pipeline (`src_mod`) accepts (2026-12-01, found in the currency review). The host used to send ONE
+/// shape — `{source_graph_id, target_graph_id, target_modality, relationship: "ReferencesModality" | "ReferencedBy" | "RelatesTo"}` — to every
+/// pipeline: (a) the typed `CrossModalityRelation` enums of text / image / audio / video / math / chemistry / dna / eeg have no such variants, so
+/// the action failed to deserialize and the link was never made; (b) 3D / CAD / kinematics take a completely different action (`graph_id`,
+/// `target_modality`, `target_graph_id`, a DOMAIN-typed `link_type`). Now: the typed-enum pipelines get `{"Custom": <name>}` (every one of those
+/// enums has `Custom(String)`; the Value-typed shared-handler pipelines accept it too); 3D / CAD / kinematics get their own typed link, chosen by
+/// the target modality, and when no typed link exists for that pair NO link is made (a link is never invented). `None` = skip the pair.
+fn link_action_for(src_mod: &str, src_gid: u64, tgt_mod: &str, tgt_gid: u64, generic: &str) -> Option<serde_json::Value> {
+    let typed = |link_type: &str| {
+        Some(serde_json::json!({ "action": { "type": "LinkToModality", "graph_id": src_gid, "target_modality": tgt_mod, "target_graph_id": tgt_gid, "link_type": link_type } }))
+    };
+    let control = |m: &str| m == "control_systems" || m == "control";
+    match src_mod {
+        "3d" => match tgt_mod {
+            "text" => typed("DescribedByText"),
+            "code" => typed("ImplementedInCode"),
+            "image" => typed("VisualizedAsImage"),
+            "parametric_cad" => typed("ParametricGeneratesMesh"),
+            "kinematics" => typed("KinematicChainOf"),
+            m if control(m) => typed("ControlledBy"),
+            "radar" => typed("FusedFromRadar"),
+            "sonar" => typed("FusedFromSonar"),
+            "thermal" => typed("ThermalSurface"),
+            "haptic" => typed("HapticContact"),
+            "geospatial" => typed("GeoReferenced"),
+            "depth" => typed("DepthFused"),
+            _ => None,
+        },
+        "parametric_cad" => match tgt_mod {
+            "3d" => typed("GeneratesMeshIn3D"),
+            "kinematics" => typed("ProvidesJointGeometry"),
+            m if control(m) => typed("ProvidesActuatorSpec"),
+            "chemistry" => typed("MaterialFrom106"),
+            "hyperspectral" => typed("MaterialIdentifiedBy126"),
+            _ => None,
+        },
+        "kinematics" => match tgt_mod {
+            "3d" => typed("MapsToArmatureIn3D"),
+            "parametric_cad" => typed("JointGeometryFromCAD"),
+            m if control(m) => typed("FeedsControlSystem"),
+            "bci" => typed("MotorImageryFromBCI"),
+            "imu" => typed("JointAngleFromIMU"),
+            "biology" => typed("BiomechanicalContext"),
+            _ => None,
+        },
+        _ => Some(serde_json::json!({ "action": { "type": "LinkToModality", "source_graph_id": src_gid, "target_graph_id": tgt_gid, "target_modality": tgt_mod, "relationship": { "Custom": generic } } })),
+    }
+}
+
 const MODALITIES_WITH_LINK_HANDLER: &[&str] = &[
     "text", "image", "audio", "video", "chemistry", "dna", "eeg", "math", "3d",
     "parametric_cad", "kinematics",
@@ -416,15 +465,7 @@ impl PromptOrchestrator {
                     continue;
                 }
                 let text_pipeline = self.modality_name_to_pipeline_id("text");
-                let link_input = serde_json::json!({
-                    "action": {
-                        "type": "LinkToModality",
-                        "source_graph_id": text_gid,
-                        "target_graph_id": target_gid,
-                        "target_modality": target_modality,
-                        "relationship": "ReferencesModality"
-                    }
-                });
+                let Some(link_input) = link_action_for("text", text_gid, target_modality, *target_gid, "ReferencesModality") else { continue };
                 if let Ok(result) = self.executor.execute(text_pipeline, link_input).await {
                     if result.get("link_result").is_some() {
                         new_edges += 1;
@@ -446,15 +487,7 @@ impl PromptOrchestrator {
                         continue;
                     }
                     let source_pipeline = self.modality_name_to_pipeline_id(source_modality);
-                    let link_input = serde_json::json!({
-                        "action": {
-                            "type": "LinkToModality",
-                            "source_graph_id": source_gid,
-                            "target_graph_id": text_gid,
-                            "target_modality": "text",
-                            "relationship": "ReferencedBy"
-                        }
-                    });
+                    let Some(link_input) = link_action_for(source_modality, *source_gid, "text", text_gid, "ReferencedBy") else { continue };
                     if let Ok(result) = self.executor.execute(source_pipeline, link_input).await {
                         if result.get("link_result").is_some() {
                             new_edges += 1;
@@ -484,15 +517,7 @@ impl PromptOrchestrator {
                         continue;
                     }
                     let a_pipeline = self.modality_name_to_pipeline_id(a_mod);
-                    let link_input = serde_json::json!({
-                        "action": {
-                            "type": "LinkToModality",
-                            "source_graph_id": a_gid,
-                            "target_graph_id": b_gid,
-                            "target_modality": b_mod,
-                            "relationship": "RelatesTo"
-                        }
-                    });
+                    let Some(link_input) = link_action_for(a_mod, *a_gid, b_mod, *b_gid, "RelatesTo") else { continue };
                     if let Ok(result) = self.executor.execute(a_pipeline, link_input).await {
                         if result.get("link_result").is_some() {
                             new_edges += 1;

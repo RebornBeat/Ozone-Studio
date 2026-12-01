@@ -2218,6 +2218,11 @@ pub enum TextQueryType {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum CrossModalityRelation {
+    /// 2026-12-01: the HOST'S relationship names (graphs.rs cross-modal pass sends "ReferencesModality", "ReferencedBy", "RelatesTo"). They were not
+    /// variants, so the link action failed to deserialize and the cross-modal link was never made (found in the currency review).
+    ReferencesModality,
+    ReferencedBy,
+    RelatesTo,
     DescribesCode,
     DescribesImage,
     DescribesAudio,
@@ -8417,7 +8422,7 @@ RESPOND ONLY WITH JSON."#,
     /// GetContainer/pointer/UpdateContainer convention link_related_containers
     /// already uses in this file. Idempotent: skips the write if a RelatedTo
     /// edge to target_id already exists.
-    async fn add_cross_modal_relationship(container_id: u64, target_id: u64) -> Result<(), String> {
+    async fn add_cross_modal_relationship(container_id: u64, target_id: u64, relation_type: &str) -> Result<(), String> {
         let existing = zsei_query(serde_json::json!({
             "GetContainer": { "container_id": container_id }
         }))
@@ -8436,7 +8441,7 @@ RESPOND ONLY WITH JSON."#,
 
         let already_linked = relationships.iter().any(|r| {
             r.get("target_id").and_then(|v| v.as_u64()) == Some(target_id)
-                && r.get("relation_type").and_then(|v| v.as_str()) == Some("RelatedTo")
+                && r.get("relation_type").and_then(|v| v.as_str()) == Some(relation_type)
         });
         if already_linked {
             return Ok(());
@@ -8444,8 +8449,8 @@ RESPOND ONLY WITH JSON."#,
 
         relationships.push(serde_json::json!({
             "target_id": target_id,
-            "relation_type": "RelatedTo",
-            "discovered_via": "Manual"
+            "relation_type": relation_type,
+            "discovered_via": "TextAnalysis"
         }));
         let mut context_updated = context.clone();
         context_updated["relationships"] = serde_json::Value::Array(relationships);
@@ -8472,7 +8477,15 @@ RESPOND ONLY WITH JSON."#,
         _target_modality: &str,
         relationship: CrossModalityRelation,
     ) -> TextModalityOutput {
-        if let Err(e) = Self::add_cross_modal_relationship(source_graph_id, target_graph_id).await {
+        // TYPED container relations (was a generic `RelatedTo` both ways whatever the link was): a text graph that describes / references / is
+        // illustrated by another modality's graph `References` it and that graph is `ReferencedBy` the text; the host's back-reference pass
+        // (`ReferencedBy`) is the reverse; `RelatesTo` stays the generic `RelatedTo`.
+        let (fwd, back) = match &relationship {
+            CrossModalityRelation::ReferencedBy => ("ReferencedBy", "References"),
+            CrossModalityRelation::RelatesTo => ("RelatedTo", "RelatedTo"),
+            _ => ("References", "ReferencedBy"),
+        };
+        if let Err(e) = Self::add_cross_modal_relationship(source_graph_id, target_graph_id, fwd).await {
             return TextModalityOutput {
                 success: false,
                 error: Some(format!(
@@ -8482,7 +8495,7 @@ RESPOND ONLY WITH JSON."#,
                 ..Default::default()
             };
         }
-        if let Err(e) = Self::add_cross_modal_relationship(target_graph_id, source_graph_id).await {
+        if let Err(e) = Self::add_cross_modal_relationship(target_graph_id, source_graph_id, back).await {
             return TextModalityOutput {
                 success: false,
                 error: Some(format!(

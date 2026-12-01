@@ -5,7 +5,7 @@ Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2
 1. **97 types in `to_emit_next`** (with `to_emit_next_reasons`: the data each needs): derive when the builder / reader exposes it, else move to `reserved` WITH the reason. Ledger: 670 declared = 445 emitted + 121 reserved + 7 derived by rule + 97 next. Per-type proposals: `MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md`.
 2. The Rust **ratchet test** (J1) that fails when a declared type is in no bucket (the audit script already reports 0 silent today).
 3. **Spec §8 code designs** not built: DataFlowGraph, TypeDependency (beyond Extends / Implements), DesignPattern, ArchitecturalLayer, QualityMetrics (all but cyclomatic), PackageRelationType manifest classification + PackageUsageAnalysis. (Built: `DependsOn`, `Tests`, call-graph fan-in / out / recursion.)
-4. **Typed cross-modal relations** (`Describes*`, `TranscribedFrom`, `AppearsIn`, `Represents`) to the OTHER modality's graph for every embedded / linked modality (container-level `ReferencesModality` exists; typed ones do not); Lexeme-hub join beyond EEG / audio / text.
+4. **Typed cross-modal relations**: CONTAINER-level links are now fixed and typed (`link_action_for`; text ↔ modality `References` / `ReferencedBy`; 3D / CAD / kinematics domain-typed links) — see the register entry "CROSS-MODAL LINK BUG". STILL OPEN: in-graph typed edges (`Describes*`, `TranscribedFrom`, `AppearsIn`, `Represents`) between the two graphs and the Lexeme-hub join beyond EEG / audio / text.
 5. J-ledger leftovers: **J11** (EEG band-power Measure partly), **J12** (a real recorded graph per modality; 14 fixture dirs without one), **J16 UI**.
 6. Per-modality **UI renderers** for newly emitted types (text done).
 

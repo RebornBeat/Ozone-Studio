@@ -713,3 +713,6 @@ Detail and evidence: `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md`, `NOT_BUI
    - IMU near-tie;
    - BCI claims;
    - an unknown extension → capability gap row.
+
+### §30 addendum — cross-modal links (2026-12-01)
+Link a text prompt with an attached code file, an image and a CAD file: after the walk each pair must show a `References` / `ReferencedBy` container relationship (text ↔ modality graph; was a generic `RelatedTo`, and for most pipelines no link at all), 3D / CAD / kinematics pairs with a typed pair get their domain `link_type` link, and a pair with no typed mapping makes NO link. Check `cross_modal_edge_count` per graph in the walk's graph state.
