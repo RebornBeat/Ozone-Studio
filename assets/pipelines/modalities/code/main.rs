@@ -502,6 +502,12 @@ struct XfileIndexEntry {
     /// Function name -> its node id in that file's graph (external call nodes excluded).
     functions: HashMap<String, u64>,
     externals: Vec<XfileExternal>,
+    /// 2026-12-01 (cross-file TYPE references): class / type name -> its node id in that file's graph (external type nodes excluded). Older sidecars lack it.
+    #[serde(default)]
+    types: HashMap<String, u64>,
+    /// 2026-12-01: external TYPE nodes (a type named in a parameter / return annotation that this file imports): resolved against the other file's `types`.
+    #[serde(default)]
+    type_externals: Vec<XfileExternal>,
 }
 
 /// The resolution of one external-call node. Resolved = `to_node_id` is Some; otherwise `unresolved_reason` says why.
@@ -512,6 +518,9 @@ struct XfileResolution {
     external_node_id: u64,
     module: String,
     symbol: String,
+    /// "call" (default, older sidecars) or "type" (2026-12-01)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_graph_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -527,7 +536,19 @@ struct XfileResolution {
 fn xfile_entry(graph_id: u64, nodes: &[CodeGraphNode], analysis: &CodeAnalysisResult) -> XfileIndexEntry {
     let mut functions = HashMap::new();
     let mut externals = Vec::new();
+    let mut types: HashMap<String, u64> = HashMap::new();
+    let mut type_externals = Vec::new();
     for n in nodes {
+        if matches!(n.node_type, CodeNodeType::Class | CodeNodeType::Type) {
+            if n.properties.get("external").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let module = n.properties.get("module").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let symbol = n.properties.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !module.is_empty() && !symbol.is_empty() { type_externals.push(XfileExternal { node_id: n.node_id, module, symbol }); }
+            } else {
+                types.insert(n.name.clone(), n.node_id);
+            }
+            continue;
+        }
         if !matches!(n.node_type, CodeNodeType::Function) {
             continue;
         }
@@ -547,6 +568,8 @@ fn xfile_entry(graph_id: u64, nodes: &[CodeGraphNode], analysis: &CodeAnalysisRe
         language: analysis.language.clone(),
         functions,
         externals,
+        types,
+        type_externals,
     }
 }
 
@@ -715,6 +738,7 @@ fn derive_xfile_resolutions(index: &HashMap<String, XfileIndexEntry>) -> Vec<Xfi
                 external_node_id: x.node_id,
                 module: x.module.clone(),
                 symbol: x.symbol.clone(),
+                kind: Some("call".to_string()),
                 to_graph_id: None,
                 to_file: None,
                 to_node_id: None,
@@ -747,8 +771,59 @@ fn derive_xfile_resolutions(index: &HashMap<String, XfileIndexEntry>) -> Vec<Xfi
             }
             out.push(r);
         }
+        // CROSS-FILE TYPE REFERENCES (2026-12-01): the same module-path rules, resolved against the other file's class / type names.
+        for x in &e.type_externals {
+            let mut r = XfileResolution {
+                from_graph_id: e.graph_id,
+                from_file: e.file_path.clone(),
+                external_node_id: x.node_id,
+                module: x.module.clone(),
+                symbol: x.symbol.clone(),
+                kind: Some("type".to_string()),
+                to_graph_id: None,
+                to_file: None,
+                to_node_id: None,
+                method: None,
+                unresolved_reason: None,
+            };
+            if e.file_path.is_empty() {
+                r.unresolved_reason = Some("the importing file has no path (analysed from raw text), so a module path cannot be anchored".to_string());
+            } else {
+                match resolve_module_path(&e.language, &e.file_path, &x.module, &files) {
+                    Err(reason) => r.unresolved_reason = Some(reason),
+                    Ok((target, method)) => match by_file.get(&target) {
+                        Some(t) => match t.types.get(&x.symbol) {
+                            Some(&node_id) => {
+                                r.to_graph_id = Some(t.graph_id);
+                                r.to_file = Some(t.file_path.clone());
+                                r.to_node_id = Some(node_id);
+                                r.method = Some(method.to_string());
+                            }
+                            None => r.unresolved_reason = Some(format!("module resolves to {} but it defines no class / type named '{}' (a re-export, an alias or a non-type symbol)", t.file_path, x.symbol)),
+                        },
+                        None => r.unresolved_reason = Some("resolved file is not indexed".to_string()),
+                    },
+                }
+            }
+            out.push(r);
+        }
     }
     out
+}
+
+/// Which import brings `token` into this file? Returns (module, symbol): an import item equal to the token or aliased to it (`X as token`, python / js / ts), or a Rust
+/// `use a::b::Token;` whose last segment is the token. None = not imported by name (a local, a builtin, a glob import — not guessed).
+fn imported_symbol(imports: &[ImportDef], token: &str) -> Option<(String, String)> {
+    for im in imports {
+        for it in &im.items {
+            let it = it.trim();
+            let (name, alias) = match it.split_once(" as ") { Some((n, a)) => (n.trim(), Some(a.trim())), None => (it, None) };
+            if name.is_empty() || name == "*" { continue; }
+            if alias.unwrap_or(name) == token && !im.module.is_empty() { return Some((im.module.clone(), name.to_string())); }
+        }
+        if let Some((prefix, last)) = im.module.rsplit_once("::") { if last == token { return Some((prefix.to_string(), token.to_string())); } }
+    }
+    None
 }
 
 fn xfile_sidecar_path(project_id: u64) -> String {
@@ -3713,6 +3788,7 @@ fn build_graph_nodes_edges(
     {
         let tok = |t: &str| -> Vec<String> { t.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|x| !x.is_empty()).map(|x| x.to_string()).collect() };
         let mut seen: std::collections::HashSet<(u64, u64, &'static str)> = std::collections::HashSet::new();
+        let mut ext_type_ids: HashMap<String, u64> = HashMap::new();
         for f in &analysis.functions {
             let Some(&fid) = function_name_to_id.get(&f.name) else { continue };
             let mut uses: Vec<(&'static str, String)> = Vec::new();
@@ -3720,7 +3796,31 @@ fn build_graph_nodes_edges(
             if let Some(t) = &f.return_type { uses.push(("return", t.clone())); }
             for (role, text) in uses {
                 for name in tok(&text) {
-                    let Some(&tid) = class_name_to_id.get(&name).or_else(|| type_name_to_id.get(&name)) else { continue };
+                    let Some(&tid) = class_name_to_id.get(&name).or_else(|| type_name_to_id.get(&name)).or_else(|| ext_type_ids.get(&name)) else {
+                        // not defined in this file: if this file IMPORTS the name, it is an external TYPE node (module + symbol) the project-level cross-file layer
+                        // resolves to the other file's own class / type node (sidecar `type_externals`); a name that is not imported is not guessed.
+                        let Some((module, symbol)) = imported_symbol(&analysis.imports, &name) else { continue };
+                        let ext_id = node_id;
+                        node_id += 1;
+                        nodes.push(CodeGraphNode {
+                            node_id: ext_id,
+                            node_type: CodeNodeType::Type,
+                            name: format!("{}.{}", module, symbol),
+                            position: None,
+                            properties: {
+                                let mut props = HashMap::new();
+                                props.insert("external".to_string(), serde_json::json!(true));
+                                props.insert("module".to_string(), serde_json::json!(module));
+                                props.insert("symbol".to_string(), serde_json::json!(symbol));
+                                props
+                            },
+                        });
+                        ext_type_ids.insert(name.clone(), ext_id);
+                        if seen.insert((fid, ext_id, role)) {
+                            edges.push(CodeGraphEdge { from_node: fid, to_node: ext_id, edge_type: CodeEdgeType::References, weight: 1.0, properties: { let mut props = HashMap::new(); props.insert("role".to_string(), serde_json::json!(role)); props.insert("type_text".to_string(), serde_json::json!(text)); props.insert("external".to_string(), serde_json::json!(true)); props.insert("basis".to_string(), serde_json::json!("type name appears as a whole identifier in the declared parameter / return type and this file imports it (cross-file: resolved by the project-level layer)")); props } });
+                        }
+                        continue;
+                    };
                     if !seen.insert((fid, tid, role)) { continue; }
                     edges.push(CodeGraphEdge {
                         from_node: fid,
@@ -4273,13 +4373,18 @@ mod callgraph_tests {
     #[test]
     fn cross_file_resolution_links_the_external_node_to_the_other_files_function_and_records_the_rest_as_unresolved() {
         let mut index: HashMap<String, XfileIndexEntry> = HashMap::new();
-        let util = XfileIndexEntry { graph_id: 7, file_path: "/p/util.py".into(), language: "python".into(), functions: HashMap::from([("tokenize".to_string(), 3u64)]), externals: vec![] };
+        let util = XfileIndexEntry { graph_id: 7, file_path: "/p/util.py".into(), language: "python".into(), functions: HashMap::from([("tokenize".to_string(), 3u64)]), externals: vec![], types: HashMap::from([("Token".to_string(), 5u64)]), type_externals: vec![] };
         let app = XfileIndexEntry {
             graph_id: 8, file_path: "/p/app.py".into(), language: "python".into(), functions: HashMap::new(),
             externals: vec![
                 XfileExternal { node_id: 11, module: "util".into(), symbol: "tokenize".into() },
                 XfileExternal { node_id: 12, module: "util".into(), symbol: "gone".into() },
                 XfileExternal { node_id: 13, module: "requests".into(), symbol: "get".into() },
+            ],
+            types: HashMap::new(),
+            type_externals: vec![
+                XfileExternal { node_id: 21, module: "util".into(), symbol: "Token".into() },
+                XfileExternal { node_id: 22, module: "util".into(), symbol: "Missing".into() },
             ],
         };
         index.insert(xfile_key(&util), util);
@@ -4289,6 +4394,9 @@ mod callgraph_tests {
         assert_eq!((by(11).to_graph_id, by(11).to_node_id), (Some(7), Some(3)));
         assert!(by(12).to_node_id.is_none() && by(12).unresolved_reason.as_deref().unwrap().contains("no function named 'gone'"));
         assert!(by(13).to_node_id.is_none() && by(13).unresolved_reason.is_some());
+        // cross-file TYPE references (2026-12-01): `Token` resolves to the other file's class node; `Missing` is recorded as unresolved with the reason
+        assert_eq!((by(21).to_graph_id, by(21).to_node_id, by(21).kind.as_deref()), (Some(7), Some(5), Some("type")));
+        assert!(by(22).to_node_id.is_none() && by(22).unresolved_reason.as_deref().unwrap().contains("no class / type named 'Missing'"));
         assert_eq!(derive_xfile_resolutions(&index).len(), r.len(), "pure: the same index derives the same resolutions");
     }
 }

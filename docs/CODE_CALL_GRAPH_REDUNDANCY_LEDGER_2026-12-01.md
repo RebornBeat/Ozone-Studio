@@ -25,7 +25,7 @@ Operator ask: remove redundancy WITHOUT dropping anything; decide whether the gi
 
 ## 3. Cross-file REFERENCES (identifiers / types, not calls) — what is covered and what is not
 - Calls across files: covered for rust / python / js / ts by the pipeline's xfile layer (and for python also by code-graph-mcp).
-- Types / identifiers across files (`TypeDependency`, `References`): covered by NEITHER (the pipeline does same-file; code-graph-mcp does calls and imports only). Open: extend the xfile layer's index (it already has per-file external nodes and module-path rules) with exported type / class names — the same resolution rules, no new tool.
+- Types / identifiers across files (`TypeDependency`, `References`): covered by NEITHER (the pipeline does same-file; code-graph-mcp does calls and imports only). BUILT 2026-12-01 (EDITED): the xfile layer's index now carries `types` / `type_externals`; `References` edges to external Type nodes resolve to the other file's class / type node with the same module-path rules. (Was: Open: extend the xfile layer's index (it already has per-file external nodes and module-path rules) with exported type / class names — the same resolution rules, no new tool.
 
 ## 4. Other redundancy checks done in this review
 - `similarity.rs` (SimilarTo nominator) is shared by chemistry / DNA / code: one implementation — fine.
