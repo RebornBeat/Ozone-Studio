@@ -1989,7 +1989,7 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
         });
 
     // Build the prompt
-    let prompt = build_prompt(&input);
+    let prompt = build_bitnet_chat_prompt(&input);
 
     // Confirmed live: input.max_tokens is computed by the caller from
     // whichever model was ORIGINALLY intended for this step (e.g.
@@ -2113,6 +2113,23 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
 }
 
 /// Build prompt string from input, including aggregated context
+/// S11 (2026-12-01): BitNet's CLI spawn takes a RAW completion prompt, so it must be written in the model's OWN chat template, the one the
+/// GGUF carries (`tokenizer.chat_template` of ggml-model-i2_s.gguf: `{bos}Human: {content}\n\nBITNETAssistant: ` … `{eos}`). Sent as the
+/// generic "System: … User: …" it never reached an assistant turn, so it never emitted `<|end_of_text|>`: it generated to the window limit
+/// (~2,048 tokens, ~4.5 min per vote) with the answer buried in prose the vote parser could not read (every voice confirmation failed; register S10/S11).
+/// In its own template the same vote stopped by itself after 13 tokens (21 s) with `{"answer": "YES"}` (probe: target/build_logs/bitnet_probe).
+/// The keep-warm server path sends chat messages and the server applies this template itself.
+fn build_bitnet_chat_prompt(input: &PromptInput) -> String {
+    // the template has no system role: the system text leads the human turn, as the generic prompt's sections did
+    let mut content = build_prompt(input);
+    if let Some(rest) = content.strip_prefix("System: ") {
+        content = rest.to_string();
+    }
+    let content = content.replacen("\n\nUser: ", "\n\n", 1);
+    let content = content.strip_prefix("User: ").map(str::to_string).unwrap_or(content);
+    format!("Human: {content}\n\nBITNETAssistant: ")
+}
+
 fn build_prompt(input: &PromptInput) -> String {
     let mut prompt = String::new();
     

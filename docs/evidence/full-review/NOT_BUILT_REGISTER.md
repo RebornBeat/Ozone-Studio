@@ -642,3 +642,19 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **GAP:** the voice confirmation votes are NOT captured anywhere (`confirm_choice` in voice_loop.rs calls `executor.execute(PROMPT_PIPELINE_ID, …)` directly; no zero-shot capture row; the response is not logged). What BitNet answered (no / unparseable / other) is unrecoverable. With S2, an unparseable reply = "no".
   - **To fix:** capture every vote (prompt, model, raw response, parsed outcome) at the voice call site, like every other site.
   - **Operator decision:** voter choice: meta_fallback order (BitNet is the only non-chooser before openrouter/free).
+- **S11 ROOT CAUSE of S10 (2026-12-01, operator: "bitnet should be working so identify why its not"):** BitNet works; the Prompt pipeline did not speak its chat format.
+  - **What was wrong:**
+    - The GGUF's own template (`tokenizer.chat_template`): `Human: {content}\n\nBITNETAssistant: ` … `<|end_of_text|>`.
+    - `execute_bitnet`'s CLI spawn sent the generic `System: … User: …` raw completion, so BitNet never reached an assistant turn and never emitted its EOS.
+    - It generated to the window limit (~2,048 tokens, ~4.5 min per vote; `-n` = ctx/2 by the no-response-cap doctrine), with `{"answer": "YES"}` buried in prose and chat-marker noise (`<|im_sep|>`).
+    - `parse_yes_no` sliced from the first `{` to the last `}` (spanning prose and a second fragment) → None → counted "no" (S2).
+    - Intermittent: one reflection was confirmed + spoken at 12:25:25 UTC on the old path.
+  - **Probes** (`target/build_logs/bitnet_probe/`):
+    - old path: the response quoted in `out.json`;
+    - own template via llama-cli: EOS after 13 tokens, 21 s, ```json {"answer": "YES"}```;
+    - the REBUILT prompt binary, same input: 13 tokens, 30 s, finish stop, YES.
+  - **FIX 1 BUILT + LIVE:** `assets/pipelines/general/prompt/main.rs` `build_bitnet_chat_prompt` (CLI spawn path only; the keep-warm server path sends chat messages and the server applies the template).
+    - Prompt crate rebuilt 2026-12-01 08:25 local (summary.txt OK); new spawns use it with no host restart.
+  - **FIX 2 EDITED (host test + restart pending):** `shared/contracts/k_validation.rs` `parse_yes_no` reads EVERY JSON object with an `answer`.
+    - All agree → that vote; YES and NO both present → None (never pick-first).
+    - Tests added from the real BitNet replies.

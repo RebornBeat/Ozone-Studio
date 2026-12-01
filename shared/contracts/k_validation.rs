@@ -89,17 +89,25 @@ pub fn parse_yes_no(raw: &str) -> Option<bool> {
     if bare.eq_ignore_ascii_case("NO") {
         return Some(false);
     }
-    let start = trimmed.find('{')?;
-    let end = trimmed.rfind('}')?;
-    if end < start {
-        return None;
+    // S11 (2026-12-01): read EVERY JSON object in the reply that carries an `answer`, not one slice from the first `{` to the last `}`. A small
+    // model that kept talking after `{"answer": "YES"}` made that slice span prose and a second fragment, so a real YES parsed as "no answer".
+    // All answers found must agree; a reply holding both YES and NO is not a vote (never pick-first: confetti doctrine).
+    let mut found: Option<bool> = None;
+    for (i, _) in trimmed.match_indices('{') {
+        let mut it = serde_json::Deserializer::from_str(&trimmed[i..]).into_iter::<Value>();
+        let Some(Ok(v)) = it.next() else { continue };
+        let this = match v.get("answer").and_then(|a| a.as_str()) {
+            Some(a) if a.eq_ignore_ascii_case("YES") => true,
+            Some(a) if a.eq_ignore_ascii_case("NO") => false,
+            _ => continue,
+        };
+        match found {
+            None => found = Some(this),
+            Some(prev) if prev != this => return None,
+            _ => {}
+        }
     }
-    let parsed: Value = serde_json::from_str(&trimmed[start..=end]).ok()?;
-    match parsed.get("answer").and_then(|a| a.as_str()) {
-        Some(a) if a.eq_ignore_ascii_case("YES") => Some(true),
-        Some(a) if a.eq_ignore_ascii_case("NO") => Some(false),
-        _ => None,
-    }
+    found
 }
 
 /// OPTIMIZED ROUTE switch (config `[optimization] concurrent_votes` / `profile = "high_end"`, exported by the host as
@@ -174,6 +182,12 @@ mod tests {
         assert_eq!(parse_yes_no("{\"answer\": \"YES\"}"), Some(true));
         assert_eq!(parse_yes_no("Yes, it does provide that"), None);
         assert_eq!(parse_yes_no("maybe"), None);
+        // S11 (2026-12-01), real BitNet replies: a YES followed by prose holding another brace fragment is still YES …
+        assert_eq!(parse_yes_no("<|im_sep|> {\"answer\": \"YES\"}<|im_sep|> \n\nThis answer indicates … the strict format {\"answer\": \"YES\" nor \"NO\".}<|im_sep|> {\"answer\": \"YES\"}<|im_sep|> more"), Some(true));
+        // … the model's own template output (fenced JSON) is YES …
+        assert_eq!(parse_yes_no("```json\n{\n    \"answer\": \"YES\"\n}\n```"), Some(true));
+        // … and a reply carrying both answers is no vote (never pick-first)
+        assert_eq!(parse_yes_no("{\"answer\": \"YES\"} or maybe {\"answer\": \"NO\"}"), None);
     }
 
     #[tokio::test]
