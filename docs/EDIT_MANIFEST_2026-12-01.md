@@ -290,3 +290,8 @@ files: M:`CHECKLIST.md`, M:`assets/pipelines/modalities/IMU/main.rs`, M:`assets/
 - `assets/pipelines/modalities/network/main.rs` — 3 commits
 ## Addendum (currency review, same day)
 Commits after this manifest was generated: the no-caps pass (4539a4d), the full capture pass (86eb237), the gap completion (cd5c1e3, 47750ef), the currency review (a870067 and following). Regenerate with the script in this document's header (`git log --since="2026-12-01 00:00" --name-status`) for the exact current list; the integrity result at the last regeneration: none missing, none empty; 52 changed Rust files parse (`rustfmt --emit stdout`, parse-only, proven to detect a broken file) — which is NOT a compile.
+
+## Verification done WITHOUT building or running tests (2026-12-01, after the third pass)
+- **UI:** `ui/node_modules/.bin/tsc --noEmit -p ui/tsconfig.json` → exit 0, no errors (PrivacyChip, StatusBar, VaultChip, ReviewStoreView incl. the stalls / retries / judgment-rollup blocks, ForkLineageView + amtLineage grafts, the text node / edge renderers).
+- **Rust:** all 54 changed `.rs` files parse (`rustfmt --emit stdout`, parse-only; proven to flag a broken file) — NOT a compile: type, borrow and trait errors remain possible until the build pass.
+- **Data files:** `graph_derivation_rules.json`, `reserved_edge_types.json` parse; the relationship ledger check (`audit_relationship_emission.py --check-buckets`) passes (0 silent / 0 duplicate / 0 unreasoned).
