@@ -810,3 +810,15 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - The matched string is NOT in the capture (preview cut), so it is unverified.
   - Likely a false positive on LibriSpeech-style utterance IDs (dashed digit runs, e.g. 777-126732-0000).
   - **Next:** read one held call's full input in the held-calls store; if it is an utterance ID, the deterministic card detector needs the Luhn / format check it may lack (a detector refinement, not a skip).
+- **W4 LIVE CHECKS (host restarted 14:10 UTC with T1 / T2 / T3 / T5 / T6 / T7 + S11 fix 2):**
+  - **T6 LIVE-OK:** the first `voice_profile_confirm` row was captured at 14:15:34 UTC (bitnet:…gguf, success, fenced `{"answer": "YES"}`).
+  - **Graph-on-link:** the boot sweep queued 18 files; the worker started with the text transcript (no kill now).
+- **S19 (T5 NOT EFFECTIVE LIVE, 14:14 UTC, open):** a `text_yes_no_vote` (ar-d6b7b2d25d7be1b7, trace 1f99bac3bafb4ca7) still reached claude-code, although the vote input carried `exclude_models: ["mcp:agent:claude-code"]` (seen in the prompt process args).
+  - **Host log around it:**
+    - user-tier chain: openrouter/free + pool candidates (nemotron-3.5-lightning, particle-1) all "other error" in ~1 s;
+    - then `Pipeline call failed, trying next fallback … fallback_model=claude-code` (orchestrator/mod.rs:5096, inside walk_fallback_chain_standalone).
+  - claude-code is not in [models.fallback] (openrouter/free, openrouter/auto, bitnet-i2_s), so the chain that reached it is not the configured user chain as read here, and the exclusion did not apply to it.
+  - **NOT yet traced:** which list held claude-code (runtime-added agent entry? a second chain?) and whether the vote went through /model/call's walk branch.
+  - **Next:** log the chain + exclusions per /model/call call; read where an offered agent enters a chain at runtime.
+  - Answered YES (offsets exact) meanwhile.
+  - Also seen: the OpenRouter free candidates fail with "other error" within ~50 ms in this window (cause not read yet).
