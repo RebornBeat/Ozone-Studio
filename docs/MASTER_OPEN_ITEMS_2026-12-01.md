@@ -14,7 +14,7 @@ Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2
 8. ~~Strength-N judgement of the grammar edges~~ BUILT (2026-12-01; `OZONE_TEXT_GRAMMAR_EDGE_VOTES`, default on).
 9. ~~Far cross-sentence pairs~~ BUILT (2026-12-01: shared-entity nomination beyond the reach, same validation).
 10. Entities / topics / keywords **by traversal** of the grammar graph (the guide) vs the current separate extraction — decision + build.
-11. `ContainedBy` inverse; cross-chunk coreference merge.
+11. ~~`ContainedBy` inverse~~ BUILT 2026-12-01 (every Contains edge gets its reverse); cross-chunk coreference merge still open.
 12. **Path 1 / 2 / 3 comparison runs** on the same files, then confirm Path 3 as the default.
 
 ## C. Windows, chunks, caps, hits

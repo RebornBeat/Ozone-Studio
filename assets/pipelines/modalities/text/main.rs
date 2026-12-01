@@ -8055,6 +8055,17 @@ RESPOND ONLY WITH JSON."#,
             }
         }
 
+        // CONTAINEDBY INVERSE (2026-12-01, MASTER_OPEN_ITEMS 11): `ContainedBy` was declared but never emitted, so a walk from a sentence / paragraph up to
+        // its section / paragraph had no edge to follow. Every structural `Contains` edge (parent -> child, a measured fact of the layout) gets its reverse
+        // (child -> parent) — same weight, no judgement involved.
+        {
+            let inverses: Vec<(u64, u64, f32)> = edges.iter().filter(|e| matches!(e.edge_type, TextEdgeType::Contains)).map(|e| (e.to_node, e.from_node, e.weight)).collect();
+            for (from, to, w) in inverses {
+                edges.push(Self::text_new_edge(edge_id, from, to, TextEdgeType::ContainedBy, w));
+                edge_id += 1;
+            }
+        }
+
         // Cross-sentence relationships: real sentence-id endpoints already
         // (CrossSentenceRelationship.from_sentence_id/to_sentence_id), so
         // just validate the type string and check both ends were actually

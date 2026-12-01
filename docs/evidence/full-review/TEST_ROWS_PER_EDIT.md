@@ -310,3 +310,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | cross-modal link payloads per pipeline (link_action_for) + typed container relations in the text handler | src/orchestrator/graphs.rs, text/main.rs | EDITED | — | this commit |
 | grammar-edge strength-N vote; far cross-sentence pairs by shared entity | text/main.rs | EDITED | — | this commit |
 | judgment rollup route + UI | src/grpc/mod.rs, ui ReviewStoreView.tsx | EDITED | — | this commit |
+| ContainedBy inverse for every Contains edge (text) | text/main.rs | EDITED | — | this commit |
