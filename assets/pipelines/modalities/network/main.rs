@@ -1677,7 +1677,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         let anid = node_id;
         nodes.push(NetworkGraphNode {
             node_id: anid, node_type: NetworkNodeType::AnomalyNode,
-            content: format!("Anomaly {:?} [{:?}]: {}", anomaly.anomaly_type, anomaly.severity, anomaly.description.chars().take(60).collect::<String>()),
+            content: format!("Anomaly {:?} [{:?}]: {}", anomaly.anomaly_type, anomaly.severity, anomaly.description),
             materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/Anomaly/{}", project_id, graph_id, anomaly.anomaly_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["anomaly".into(), format!("{:?}", anomaly.anomaly_type).to_lowercase()],
@@ -2021,7 +2021,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                     NetworkUpdate::AddAnomaly { anomaly } => {
                         graph.nodes.push(NetworkGraphNode {
                             node_id: next_nid, node_type: NetworkNodeType::AnomalyNode,
-                            content: format!("Anomaly {:?} [{:?}]: {}", anomaly.anomaly_type, anomaly.severity, anomaly.description.chars().take(50).collect::<String>()),
+                            content: format!("Anomaly {:?} [{:?}]: {}", anomaly.anomaly_type, anomaly.severity, anomaly.description),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["anomaly".into()], hotness_score: 0.0, ..Default::default()
                         });
@@ -2265,7 +2265,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                         .enumerate()
                         .map(|(i, zone_node)| NetworkSegment {
                             segment_id: executor.generate_id(),
-                            name: zone_node.content.chars().take(30).collect(),
+                            name: zone_node.content.clone(), // 2026-12-01: full name (was cut at 30 chars)
                             segment_type: if zone_node.is_internal == Some(false) { SegmentType::DMZ } else { SegmentType::Corporate },
                             host_count: 0, service_count: 0,
                             boundary_devices: vec![],

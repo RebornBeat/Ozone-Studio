@@ -1478,9 +1478,9 @@ Phosphorylation, Dephosphorylation, Ubiquitination, Binding, Unknown
 
 Return ONLY the interaction type string, nothing else."#,
             prot_a.map(|p| p.entry_name.as_str()).unwrap_or("unknown"),
-            prot_a.map(|p| p.full_name.chars().take(40).collect::<String>()).unwrap_or_default(),
+            prot_a.map(|p| p.full_name.clone()).unwrap_or_default(),
             prot_b.map(|p| p.entry_name.as_str()).unwrap_or("unknown"),
-            prot_b.map(|p| p.full_name.chars().take(40).collect::<String>()).unwrap_or_default(),
+            prot_b.map(|p| p.full_name.clone()).unwrap_or_default(),
             ppi.experimental_method,
             ppi.combined_score,
         );
@@ -1914,7 +1914,7 @@ async fn create_graph(
         nodes.push(ProteomicsGraphNode {
             node_id: cid, node_type: ProteomicsNodeType::ComplexNode,
             content: format!("Complex: {} [{:?}] subunits={} function={}",
-                cx.name, cx.complex_type, cx.subunit_ids.len(), cx.complex_function.chars().take(50).collect::<String>()),
+                cx.name, cx.complex_type, cx.subunit_ids.len(), cx.complex_function),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Complex/{}", project_id, graph_id, cx.complex_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["complex".into(), cx.name.to_lowercase()],
@@ -2010,7 +2010,7 @@ async fn create_graph(
         nodes.push(ProteomicsGraphNode {
             node_id: eid, node_type: ProteomicsNodeType::EnzymeNode,
             content: format!("Enzyme EC{}: {} Km={:?}µM kcat={:?}/s",
-                enz.ec_number, enz.reaction_description.chars().take(50).collect::<String>(),
+                enz.ec_number, enz.reaction_description,
                 enz.km_um, enz.kcat_per_sec),
             ec_number: Some(enz.ec_number.clone()),
             materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Enzyme/{}", project_id, graph_id, enz.activity_id)),

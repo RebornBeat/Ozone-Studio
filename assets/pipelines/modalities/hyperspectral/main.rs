@@ -1048,27 +1048,23 @@ impl PipelineExecutor {
                 }
             }
 
+            /// 2026-12-01 (measurement belongs in the modality engine; never cut): WAS a model asked to "identify absorption features" from 20
+            /// evenly-spaced samples of the spectrum (every other band cut), with depth / width / symmetry defaulted (0.0 / 20 nm / 0.0) when the
+            /// reply omitted them — invented measurements. NOW the features are MEASURED on the FULL spectrum (`measure_absorption_features`:
+            /// convex-hull continuum removal, one feature per hull gap, depth / width at half depth / symmetry), and the model only ATTRIBUTES a
+            /// compound + bond to each measured feature (identification is a judgement; the numbers are not). An unattributed feature keeps
+            /// its measurement with compound / bond absent.
             async fn infer_absorption_features(&self, spectrum: &[f32], wavelengths: &[f32]) -> Vec<AbsorptionFeature> {
-                if spectrum.is_empty() || wavelengths.is_empty() { return vec![]; }
-
-                // Summarize spectrum for LLM — send only key statistics, not all bands
-                let n = spectrum.len().min(wavelengths.len());
-                let peak_val = spectrum[..n].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                let min_val = spectrum[..n].iter().cloned().fold(f32::INFINITY, f32::min);
-
-                // Sample 20 evenly-spaced points for LLM context
-                let step = (n / 20).max(1);
-                let sampled: Vec<serde_json::Value> = (0..n).step_by(step)
-                    .map(|i| serde_json::json!({ "wavelength_nm": wavelengths[i], "reflectance": spectrum[i] }))
-                    .collect();
-
-                let prompt = format!(r#"
-        Identify absorption features in this reflectance spectrum.
-        Reflectance range: {:.3}–{:.3}
-        Sampled spectrum (wavelength_nm, reflectance):
-        {}
-
-        Absorption features are local minima relative to the spectral continuum.
+                let mut features = measure_absorption_features(spectrum, wavelengths);
+                if features.is_empty() { return features; }
+                let items: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
+                    "feature_id": f.feature_id, "center_wavelength_nm": f.center_wavelength_nm,
+                    "depth": f.depth, "width_nm": f.width_nm, "symmetry": f.symmetry,
+                })).collect();
+                for r in window_batch::batches(&items, "", 600 + 1024, |v| v.to_string()) {
+                    let prompt = format!(r#"
+        These absorption features were MEASURED on a reflectance spectrum (continuum-removed; depth 0–1 relative to the continuum).
+        For each feature, name the compound and molecular bond it most likely belongs to, or leave both null when none fits.
         Known absorption features by material:
         - Water/hydroxyl: 1400nm, 1900nm, 2200nm (O-H stretch/bend)
         - Carbonates: 2300nm, 2350nm (CO3 stretch)
@@ -1078,41 +1074,24 @@ impl PipelineExecutor {
         - Organics/hydrocarbons: 1700nm, 2300nm (C-H bend)
         - Sulfates: 2400nm, 2480nm (S-O stretch)
 
-        Return ONLY valid JSON array:
-        [{{
-          "center_wavelength_nm": 1400.0,
-          "depth": 0.15,
-          "width_nm": 60.0,
-          "symmetry": 0.0,
-          "associated_compound": "Water",
-          "molecular_bond": "O-H stretch"
-        }}]"#,
-                    min_val, peak_val,
-                    serde_json::to_string_pretty(&sampled).unwrap_or_default()
-                );
+        Measured features:
+        {}
 
-                match self.llm_zero_shot(&prompt, 600).await {
-                    Ok(raw) => {
+        Return ONLY valid JSON array:
+        [{{"feature_id": N, "associated_compound": "Water" | null, "molecular_bond": "O-H stretch" | null}}]"#,
+                        serde_json::to_string_pretty(&items[r]).unwrap_or_default());
+                    if let Ok(raw) = self.llm_zero_shot(&prompt, 600).await {
                         let json_str = Self::extract_json_array(&raw);
-                        serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .enumerate()
-                            .filter_map(|(i, v)| {
-                                Some(AbsorptionFeature {
-                                    feature_id: i as u64 + 1,
-                                    center_wavelength_nm: v["center_wavelength_nm"].as_f64()? as f32,
-                                    depth: v["depth"].as_f64().unwrap_or(0.0) as f32,
-                                    width_nm: v["width_nm"].as_f64().unwrap_or(20.0) as f32,
-                                    symmetry: v["symmetry"].as_f64().unwrap_or(0.0) as f32,
-                                    associated_compound: v["associated_compound"].as_str().map(String::from),
-                                    molecular_bond: v["molecular_bond"].as_str().map(String::from),
-                                })
-                            })
-                            .collect()
+                        for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
+                            let Some(id) = v["feature_id"].as_u64() else { continue };
+                            if let Some(f) = features.iter_mut().find(|f| f.feature_id == id) {
+                                f.associated_compound = v["associated_compound"].as_str().map(String::from);
+                                f.molecular_bond = v["molecular_bond"].as_str().map(String::from);
+                            }
+                        }
                     }
-                    Err(_) => vec![],
                 }
+                features
             }
 
             async fn infer_semantic_relationships(
@@ -2214,7 +2193,7 @@ impl PipelineExecutor {
                         })
                         .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
                         .map(|(_, name)| name)
-                        .unwrap_or_else(|| "Unknown".to_string())
+                        .unwrap_or_else(|| "unidentified (empty spectral library)".to_string())
                     } else {
                         // LLM-based identification
                         let abs_summary: Vec<_> = features.iter().map(|f| serde_json::json!({
@@ -2227,7 +2206,9 @@ impl PipelineExecutor {
         Absorption features: {}
         Return ONLY the material name as a plain string, nothing else."#,
                             context, serde_json::to_string_pretty(&abs_summary).unwrap_or_default());
-                        executor.llm_zero_shot(&prompt, 50).await.unwrap_or_else(|_| "Unknown".to_string()).trim().to_string()
+                        // 2026-12-01 (no silent default): a failed call was "Unknown" as if judged; now the name says the identification failed.
+                        executor.llm_zero_shot(&prompt, 50).await.map(|x| x.trim().to_string()).ok().filter(|x| !x.is_empty())
+                            .unwrap_or_else(|| "unidentified (the model call failed)".to_string())
                     };
 
                     Ok(HyperspectralModalityOutput {
@@ -2633,4 +2614,79 @@ fn measure_spectra(items: &[SpectrumItem]) -> serde_json::Value {
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "bands": n, "range_nm": [x[0], x[n - 1]], "mean": mean, "centroid_nm": centroid, "slope_per_um": slope, "peak_nm": x[pk], "deepest_absorption_depth": best, "deepest_absorption_nm": best_nm }));
     }
     serde_json::json!({ "spectra": out, "method": "continuum removal against the upper convex hull of the spectrum; slope = least squares of value on wavelength in µm" })
+}
+
+/// MEASURED absorption features (2026-12-01; the engine measures, the model only names). Standard continuum removal:
+///   1. the continuum = the upper convex hull of (wavelength, reflectance) over the FULL spectrum (every band);
+///   2. continuum-removed reflectance cr = r / hull;
+///   3. each gap between consecutive hull vertices with a band below the hull is one feature: centre = the band of minimum cr,
+///      depth = 1 − cr_min, width = full width where cr ≤ 1 − depth/2 (walking out from the centre inside the gap),
+///      symmetry = (right half − left half) / width (0 = symmetric, positive = right-skewed, as the struct documents).
+/// Nothing is thresholded or invented: a gap whose minimum is not below the continuum is not a feature. Bands must be in wavelength order
+/// (sorted here by wavelength; NaN bands are skipped).
+fn measure_absorption_features(spectrum: &[f32], wavelengths: &[f32]) -> Vec<AbsorptionFeature> {
+    let mut pts: Vec<(f32, f32)> = spectrum.iter().zip(wavelengths.iter()).filter(|(r, w)| r.is_finite() && w.is_finite()).map(|(r, w)| (*w, *r)).collect();
+    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let n = pts.len();
+    if n < 3 { return vec![]; }
+    // upper hull (monotone chain), as indices into pts
+    let mut hull: Vec<usize> = Vec::new();
+    for i in 0..n {
+        while hull.len() >= 2 {
+            let (a, b) = (pts[hull[hull.len() - 2]], pts[hull[hull.len() - 1]]);
+            let c = pts[i];
+            let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+            if cross >= 0.0 { hull.pop(); } else { break; }
+        }
+        hull.push(i);
+    }
+    let cont = |i: usize, a: usize, b: usize| -> f32 {
+        let (pa, pb) = (pts[a], pts[b]);
+        if (pb.0 - pa.0).abs() < f32::EPSILON { return pa.1; }
+        pa.1 + (pb.1 - pa.1) * (pts[i].0 - pa.0) / (pb.0 - pa.0)
+    };
+    let mut out = Vec::new();
+    for w in hull.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b <= a + 1 { continue; }
+        let cr: Vec<(usize, f32)> = ((a + 1)..b).filter_map(|i| { let c = cont(i, a, b); if c > 0.0 { Some((i, pts[i].1 / c)) } else { None } }).collect();
+        let Some(&(m, cr_min)) = cr.iter().min_by(|x, y| x.1.partial_cmp(&y.1).unwrap_or(std::cmp::Ordering::Equal)) else { continue };
+        if cr_min >= 1.0 { continue; }
+        let depth = 1.0 - cr_min;
+        let half = 1.0 - depth / 2.0;
+        let crv = |i: usize| -> f32 { let c = cont(i, a, b); if c > 0.0 { pts[i].1 / c } else { 1.0 } };
+        let mut l = m;
+        while l > a && crv(l - 1) <= half { l -= 1; }
+        let mut r = m;
+        while r < b && crv(r + 1) <= half { r += 1; }
+        let width = pts[r].0 - pts[l].0;
+        let symmetry = if width > 0.0 { ((pts[r].0 - pts[m].0) - (pts[m].0 - pts[l].0)) / width } else { 0.0 };
+        out.push(AbsorptionFeature {
+            feature_id: out.len() as u64 + 1,
+            center_wavelength_nm: pts[m].0,
+            depth,
+            width_nm: width,
+            symmetry,
+            associated_compound: None,
+            molecular_bond: None,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod absorption_tests {
+    use super::*;
+
+    #[test]
+    fn a_single_gaussian_dip_is_measured_at_its_centre_with_its_depth() {
+        let wl: Vec<f32> = (0..201).map(|i| 1000.0 + i as f32 * 5.0).collect();
+        let r: Vec<f32> = wl.iter().map(|w| 0.8 - 0.3 * (-((w - 1500.0) / 40.0).powi(2)).exp()).collect();
+        let f = measure_absorption_features(&r, &wl);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!((f[0].center_wavelength_nm - 1500.0).abs() <= 5.0);
+        assert!((f[0].depth - 0.375).abs() < 0.02, "depth {}", f[0].depth); // 0.3 / 0.8
+        assert!(f[0].width_nm > 40.0 && f[0].width_nm < 100.0, "width {}", f[0].width_nm); // FWHM of exp(-(x/40)^2) ≈ 66.6 nm
+        assert!(f[0].symmetry.abs() < 0.1);
+    }
 }

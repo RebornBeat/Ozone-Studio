@@ -1257,7 +1257,65 @@ Return ONLY valid JSON array:
             let r = root(&mut parent, id);
             groups.entry(r).or_default().push(id);
         }
-        groups.into_values().map(|mut g| { g.sort_unstable(); g }).collect()
+        let groups: Vec<Vec<u64>> = groups.into_values().map(|mut g| { g.sort_unstable(); g }).collect();
+        // REPRESENTATIVES PASS (E9 open item, 2026-12-01): groups of one animal that never shared a window are compared as GROUP summaries
+        // (member count, measured mean peak frequency / bearing / duration, call types) in overlapping windows over the groups; groups the
+        // model names as the same individual are joined. Summaries are measured from the members, never invented.
+        if groups.len() < 2 { return groups; }
+        self.join_groups_by_representatives(vocalizations, groups).await
+    }
+
+    async fn join_groups_by_representatives(&self, vocalizations: &[Vocalization], groups: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
+        let by_id: std::collections::HashMap<u64, &Vocalization> = vocalizations.iter().map(|v| (v.vocalization_id, v)).collect();
+        let summaries: Vec<serde_json::Value> = groups.iter().enumerate().map(|(gi, g)| {
+            let ms: Vec<&Vocalization> = g.iter().filter_map(|id| by_id.get(id).copied()).collect();
+            let n = ms.len().max(1) as f64;
+            let mean = |f: &dyn Fn(&Vocalization) -> f64| ms.iter().map(|v| f(*v)).sum::<f64>() / n;
+            let bearings: Vec<f64> = ms.iter().filter_map(|v| v.source_direction_deg.map(|b| b as f64)).collect();
+            let mut types: Vec<String> = ms.iter().map(|v| format!("{:?}", v.call_type)).collect();
+            types.sort();
+            types.dedup();
+            serde_json::json!({
+                "group": gi, "members": ms.len(),
+                "mean_peak_freq_hz": mean(&|v: &Vocalization| v.peak_freq_hz as f64),
+                "mean_duration_ms": mean(&|v: &Vocalization| v.duration_ms as f64),
+                "mean_bearing_deg": if bearings.is_empty() { serde_json::Value::Null } else { serde_json::json!(bearings.iter().sum::<f64>() / bearings.len() as f64) },
+                "first_start_sec": ms.iter().map(|v| v.start_sec as f64).fold(f64::INFINITY, f64::min),
+                "call_types": types,
+            })
+        }).collect();
+        let mut parent: Vec<usize> = (0..groups.len()).collect();
+        fn find(p: &mut Vec<usize>, x: usize) -> usize { let mut r = x; while p[r] != r { r = p[r]; } p[x] = r; r }
+        let sizes: Vec<usize> = summaries.iter().map(|s| s.to_string().len()).collect();
+        for (a, b) in semantic_relations::windows_for(&sizes) {
+            if b <= a + 1 { continue; }
+            let prompt = format!(r#"
+These are groups of vocalizations, each group already judged to be ONE individual animal. Some groups may be the SAME individual
+(recorded at different times). Same individual: consistent peak frequency, bearing, duration and call types.
+
+Groups:
+{}
+
+Return ONLY valid JSON array of pairs of group numbers that are the same individual (empty array when none):
+[[g1, g2], ...]"#,
+                serde_json::to_string_pretty(&summaries[a..b]).unwrap_or_default());
+            let Ok(raw) = self.llm_zero_shot(&prompt, 300).await else { continue };
+            let json_str = Self::extract_json_array(&raw);
+            for pair in serde_json::from_str::<Vec<Vec<u64>>>(&json_str).unwrap_or_default() {
+                let [x, y] = pair[..] else { continue };
+                let (x, y) = (x as usize, y as usize);
+                // only groups that were in THIS window can be joined by it
+                if x < a || x >= b || y < a || y >= b || x == y { continue; }
+                let (rx, ry) = (find(&mut parent, x), find(&mut parent, y));
+                if rx != ry { parent[ry] = rx; }
+            }
+        }
+        let mut joined: std::collections::BTreeMap<usize, Vec<u64>> = std::collections::BTreeMap::new();
+        for gi in 0..groups.len() {
+            let r = find(&mut parent, gi);
+            joined.entry(r).or_default().extend(groups[gi].iter().copied());
+        }
+        joined.into_values().map(|mut g| { g.sort_unstable(); g.dedup(); g }).collect()
     }
 
     async fn infer_individual_identities_window(&self, vocalizations: &[Vocalization]) -> Vec<Vec<u64>> {

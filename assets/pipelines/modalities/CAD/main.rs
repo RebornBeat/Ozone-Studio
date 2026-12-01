@@ -25,6 +25,8 @@
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -1064,16 +1066,21 @@ impl PipelineExecutor {
 impl PipelineExecutor {
     async fn infer_feature_relationships(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
         if features.len() < 2 { return vec![]; }
-        // 2026-11-27: was `.take(30)` — features past 30 were never related (a silent cut). Now every PAIR of 15-feature batches is sent together
-        // (each prompt holds at most 30), so every feature pair appears in some prompt; duplicate proposals are merged.
-        if features.len() > 30 {
-            let chunks: Vec<&[FeatureInfo]> = features.chunks(15).collect(); let mut out: Vec<(u64, u64, CADEdgeType, String)> = Vec::new();
-            for i in 0..chunks.len() { for j in i..chunks.len() {
-                let combined: Vec<FeatureInfo> = if i == j { chunks[i].to_vec() } else { chunks[i].iter().chain(chunks[j].iter()).cloned().collect() };
-                for r in Box::pin(self.infer_feature_relationships(&combined)).await { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
-            } }
-            return out;
+        // 2026-11-27: was `.take(30)` (a silent cut) → every PAIR of 15-feature batches. E9 (2026-12-01): batch size from the READING window
+        // (shared/window_batch.rs all_pairs_plan) and NON-recursive (each prompt goes to the single-call `_one`). Every pair still covered.
+        let sizes: Vec<usize> = features.iter().map(|f| f.name.len() + f.parameters.len() * 28 + 120).collect();
+        let plan = window_batch::all_pairs_plan(&sizes, "", 800 + 1024);
+        if plan.len() <= 1 { return self.infer_feature_relationships_one(features).await; }
+        let mut out: Vec<(u64, u64, CADEdgeType, String)> = Vec::new();
+        for prompt_ranges in plan {
+            let combined: Vec<FeatureInfo> = prompt_ranges.into_iter().flat_map(|r| features[r].iter().cloned()).collect();
+            for r in self.infer_feature_relationships_one(&combined).await { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
         }
+        out
+    }
+
+    async fn infer_feature_relationships_one(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
+        if features.len() < 2 { return vec![]; }
         let list: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
             "feature_id": f.feature_id, "name": &f.name,
             "type": format!("{:?}", f.feature_type),
@@ -1192,7 +1199,7 @@ Return ONLY valid JSON array:
         }
     }
 
-    async fn classify_assembly_function(&self, analysis: &CADAnalysisResult) -> String {
+    async fn classify_assembly_function(&self, analysis: &CADAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "part_count": analysis.parts.len(),
             "assembly_count": analysis.assemblies.len(),
@@ -1212,7 +1219,9 @@ Choose: Mechanism, Structural_Frame, Enclosure_Housing, Robotic_Arm, Transmissio
 Fluid_System, Fastener_Assembly, Electrical_Enclosure, Fixture_Jig, General_Purpose.
 Return ONLY the single classification label."#,
             serde_json::to_string(&summary).unwrap_or_default());
-        self.llm_zero_shot(&prompt, 20).await.unwrap_or_else(|_| "General_Purpose".into()).trim().to_string()
+        // 2026-12-01 (no silent default): a failed call used to become "General_Purpose" — an invented label written into the graph as if judged. Now
+        // absent (None): the caller says the classification failed and adds no keyword.
+        self.llm_zero_shot(&prompt, 20).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 
     /// Compute worst-case tolerance stack-up for a chain of dimensions
@@ -1407,7 +1416,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
 
-    let function_class = executor.classify_assembly_function(&analysis).await;
+    let function_class_opt = executor.classify_assembly_function(&analysis).await;
+    let function_class = function_class_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
 
     // ── ROOT ──
     let root_id = node_id;
@@ -1419,7 +1429,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["cad".into(), "parametric".into(), function_class.to_lowercase()],
+        keywords: { let mut k: Vec<String> = vec!["cad".into(), "parametric".into()]; if let Some(x) = &function_class_opt { k.push(x.to_lowercase()); } k },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;
@@ -2096,7 +2106,7 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             let bom_nodes: Vec<&CADGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, CADNodeType::BOMEntryNode)).collect();
             let bom: Vec<BOMEntry> = bom_nodes.iter().enumerate().map(|(i, n)| BOMEntry {
                 entry_id: n.node_id, part_number: n.part_number.clone().unwrap_or_else(|| format!("PART-{}", i+1)),
-                description: n.content.chars().take(60).collect(),
+                description: n.content.clone(), // 2026-12-01: full description (was cut at 60 chars)
                 revision: n.revision.clone().unwrap_or_else(|| "A".into()),
                 quantity: 1, unit_mass_kg: n.mass_kg, total_mass_kg: n.mass_kg,
                 material: n.material_name.clone(), is_make: true, is_purchased: false, level: 0,

@@ -76,3 +76,27 @@
 4. Sound representatives pass.
 5. Biology query-list chunking + native hypergeometric once gene membership is graphed.
 6. Per-field `chars().take(N)` review.
+
+## 6. Open items: second pass (2026-12-01, EDITED, not compiled)
+| # | Item | Edit |
+|---|---|---|
+| 5.1 | B′ geospatial / CAD | `window_batch::all_pairs_plan` (k = half of one call's fit; every pair covered; test) + NON-recursive `_one` single-call functions |
+| 5.3 | time-series carry | IMU classify_motion + BCI cognitive states: in-order window batches, non-recursive; each later batch carries the PRECEDING window as read-only context. IMU answers are now KEYED by window index (positional replies misaligned every later window when a reply was short) |
+| 5.4 | sound representatives | `join_groups_by_representatives`: MEASURED group summaries (mean peak freq / duration / bearing, first start, call types) in overlapping windows; pairs named as the same individual are joined (union-find) |
+| 5.5 | biology query chunking | query gene list > half the window → chunks; YES if any chunk yes, NO only if every chunk no, else absent; a single chunk is never recursed on |
+| 5.6 | per-field cuts (23) | **Prompt evidence → full:** control content, geospatial content, 3D names (+ size estimates). **Stored names / descriptions → full:** biology pathway name, network anomaly descriptions + zone name, kinematics joint names ×3 + the JointLimits query name, CAD description, proteomics names / complex function / reaction description. **Kept (diagnostics, full reply captured elsewhere):** audio stderr, geospatial WKT in an error, text "invalid JSON" preview. **Kept (display label; content stored full beside it):** text NodeCore label. **Text-specific (text pipeline's own review):** text analyze_sentiment reads the first 2000 chars |
+| — | geospatial place references from text | was the first 2000 chars + model-guessed coordinates → whole text in window spans of whole lines; no coordinates asked (geocoder = a missing TOOL). The function has NO caller (unwired; recorded) |
+
+**Doctrine fixes found on the way (no fabricated values / no silent defaults / measurement in the engine):**
+- BCI cognitive estimates: a missing field defaulted to 0.5 / 0.5 / 0.2. Now absent.
+- 3D scene function, CAD assembly function, control system description, depth scene type and kinematics robot type: a failed call became an invented label ("Generic", "General_Purpose", "Control system", "Unknown", "Custom") written into the graph and keywords. Now `Option`: the content says "unclassified (the model call failed; no label)" and no keyword is added.
+- Hyperspectral absorption features were "identified" by a model from 20 sampled points, with depth / width / symmetry defaulted. Now MEASURED natively on the full spectrum (`measure_absorption_features`: convex-hull continuum removal, depth, FWHM, symmetry; test). The model only attributes compound + bond.
+- Hyperspectral material name: a failed call or an empty library said "Unknown". Now says why.
+- Geospatial geocode: the model-made "importance" (0.5 default; 1.0 hard-coded on reverse geocoding) is now `Option`, absent. LLM geocoding itself = model-recalled coordinates: a missing geocoder TOOL (register).
+
+**Still open after this pass:**
+- (5.2) host gate / stage chunked judgement;
+- text analyze_sentiment (text-specific);
+- the geocoder tool;
+- wiring extract_place_references;
+- the enrichment statistic data gap.

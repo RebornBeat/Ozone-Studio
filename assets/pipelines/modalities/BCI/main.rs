@@ -1167,9 +1167,12 @@ Return ONLY valid JSON array:
         }
     }
 
+    /// E9 (2026-12-01): every feature window is estimated (was the first 20). Batches sized to the READING window (shared/window_batch.rs),
+    /// in order and NON-recursive; answers keyed by the GLOBAL index (each item carries its own position, so no shift can go wrong). EEG
+    /// feature windows are a time series: each batch after the first carries the PRECEDING window's features as read-only context.
     async fn estimate_cognitive_states_llm(&self, features_list: &[CognitiveFeatures]) -> Vec<(usize, f32, f32, f32)> {
         if features_list.is_empty() { return vec![]; }
-        let feat_list: Vec<serde_json::Value> = features_list.iter().enumerate().map(|(i, f)| serde_json::json!({
+        let item = |i: usize, f: &CognitiveFeatures| serde_json::json!({
             "index": i,
             "frontal_theta": f.frontal_theta_power,
             "alpha": f.parietal_alpha_power,
@@ -1177,16 +1180,22 @@ Return ONLY valid JSON array:
             "theta_alpha_ratio": f.theta_alpha_ratio,
             "frontal_asymmetry": f.frontal_asymmetry_alpha,
             "sample_entropy": f.sample_entropy,
-        })).collect();
-        // E9 (2026-12-01): was `.take(20)` — windows past 20 were never estimated (a silent cut). Each feature window is judged on its own, so
-        // batches sized to the READING window are safe; results are keyed by POSITION ("index"), so the second half's indices are shifted by
-        // the split point to stay the caller's positions.
-        let fit = window_batch::first_batch_len(&feat_list, "", 500 + 1024, |v| v.to_string());
-        if fit < features_list.len() {
-            let mut out = Box::pin(self.estimate_cognitive_states_llm(&features_list[..fit])).await;
-            out.extend(Box::pin(self.estimate_cognitive_states_llm(&features_list[fit..])).await.into_iter().map(|(i, w, a, f)| (i + fit, w, a, f)));
-            return out;
+        });
+        let all: Vec<serde_json::Value> = features_list.iter().enumerate().map(|(i, f)| item(i, f)).collect();
+        let ctx_chars = all.first().map(|v| v.to_string().len()).unwrap_or(0);
+        let mut out = Vec::new();
+        for r in window_batch::batches(&all, &" ".repeat(ctx_chars), 500 + 1024, |v| v.to_string()) {
+            let prev = if r.start > 0 { Some(all[r.start - 1].clone()) } else { None };
+            out.extend(self.estimate_cognitive_states_batch(&all[r.clone()], prev).await);
         }
+        out
+    }
+
+    async fn estimate_cognitive_states_batch(&self, feat_list: &[serde_json::Value], prev: Option<serde_json::Value>) -> Vec<(usize, f32, f32, f32)> {
+        let context = match &prev {
+            Some(p) => format!("\nPreceding window (context only — do NOT estimate it): {}\n", p),
+            None => String::new(),
+        };
 
         let prompt = format!(r#"
 Estimate cognitive states from EEG features.
@@ -1198,11 +1207,12 @@ Known mappings:
 - High frontal asymmetry (positive) → approach motivation, positive affect
 - Low entropy → monotonous/fatigued; high entropy → complex activity
 
-Features:
+{}Features:
 {}
 
 Return ONLY valid JSON array:
 [{{"index": N, "workload": 0.0_to_1.0, "attention": 0.0_to_1.0, "fatigue": 0.0_to_1.0}}]"#,
+            context,
             serde_json::to_string_pretty(&feat_list).unwrap_or_default());
 
         match self.llm_zero_shot(&prompt, 500).await {
@@ -1211,9 +1221,11 @@ Return ONLY valid JSON array:
                 serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
                     .filter_map(|v| {
                         let idx = v["index"].as_u64()? as usize;
-                        let wl = v["workload"].as_f64().unwrap_or(0.5) as f32;
-                        let at = v["attention"].as_f64().unwrap_or(0.5) as f32;
-                        let fa = v["fatigue"].as_f64().unwrap_or(0.2) as f32;
+                        // 2026-12-01 (no fabricated values): a missing field was defaulted to 0.5 / 0.5 / 0.2 — invented numbers. Now a reply
+                        // without all three is NO answer for that window (absent, never defaulted).
+                        let wl = v["workload"].as_f64()? as f32;
+                        let at = v["attention"].as_f64()? as f32;
+                        let fa = v["fatigue"].as_f64()? as f32;
                         Some((idx, wl, at, fa))
                     }).collect()
             }

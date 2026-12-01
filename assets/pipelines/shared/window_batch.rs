@@ -60,6 +60,40 @@ pub fn first_batch_len<T, F: Fn(&T) -> String>(items: &[T], scaffold: &str, outp
     batches(items, scaffold, output_reserve_tokens, size_of).first().map(|r| r.len()).unwrap_or(0)
 }
 
+/// How many items fit one call when only each item's prompt SIZE in chars is known (the prompt list is built later). Same budget as
+/// [`first_batch_len`]; ≥ 1 when non-empty.
+pub fn fit_count_by_chars(item_chars: &[usize], scaffold: &str, output_reserve_tokens: usize) -> usize {
+    batches(item_chars, scaffold, output_reserve_tokens, |c| " ".repeat(*c)).first().map(|r| r.len()).unwrap_or(0)
+}
+
+/// ALL-PAIRS relationship coverage (shape B′, the geospatial / CAD design of 2026-11-27) with a WINDOW-DERIVED batch size and NO recursion:
+/// items are cut into consecutive batches of `k` = half of what one call holds, and every (i ≤ j) pair of batches is one prompt (batch i
+/// alone when i == j), so every item pair appears in some prompt and each prompt holds ≤ 2k ≤ one call's fit. Returns index ranges to
+/// concatenate per prompt. One batch (everything fits) → one prompt.
+pub fn all_pairs_plan(item_chars: &[usize], scaffold: &str, output_reserve_tokens: usize) -> Vec<Vec<std::ops::Range<usize>>> {
+    let n = item_chars.len();
+    if n == 0 {
+        return vec![];
+    }
+    let fit = fit_count_by_chars(item_chars, scaffold, output_reserve_tokens).max(1);
+    if fit >= n {
+        return vec![vec![0..n]];
+    }
+    let k = (fit / 2).max(1);
+    let chunks: Vec<std::ops::Range<usize>> = (0..n).step_by(k).map(|a| a..(a + k).min(n)).collect();
+    let mut plan = Vec::new();
+    for i in 0..chunks.len() {
+        for j in i..chunks.len() {
+            if i == j {
+                plan.push(vec![chunks[i].clone()]);
+            } else {
+                plan.push(vec![chunks[i].clone(), chunks[j].clone()]);
+            }
+        }
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +119,18 @@ mod tests {
         let items = vec!["a".repeat(10_000), "b".to_string()];
         let bs = batches(&items, "", 100, |s| s.clone());
         assert_eq!(bs, vec![0..1, 1..2]);
+    }
+
+    #[test]
+    fn all_pairs_plan_covers_every_pair() {
+        std::env::set_var("OZONE_READING_WINDOW", "1200");
+        let sizes = vec![300usize; 23];
+        let plan = all_pairs_plan(&sizes, "", 100);
+        assert!(plan.len() > 1);
+        for a in 0..23 {
+            for b in (a + 1)..23 {
+                assert!(plan.iter().any(|p| p.iter().any(|r| r.contains(&a)) && p.iter().any(|r| r.contains(&b))), "pair {a},{b} never together");
+            }
+        }
     }
 }

@@ -1232,7 +1232,7 @@ Return ONLY valid JSON array:
         }
     }
 
-    async fn classify_robot_type(&self, analysis: &KinematicsAnalysisResult) -> String {
+    async fn classify_robot_type(&self, analysis: &KinematicsAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "dof_total": analysis.dof_total,
             "chain_count": analysis.kinematic_chains.len(),
@@ -1251,7 +1251,9 @@ Humanoid_Robot, Biped, Quadruped, Hexapod, Wheeled_Robot, Human_Body, Animal_Bod
 Prosthetic_Limb, Four_Bar_Linkage, Gear_Train, Cam_Follower, Vehicle, Custom.
 Return ONLY the single classification label."#,
             serde_json::to_string(&summary).unwrap_or_default());
-        self.llm_zero_shot(&prompt, 20).await.unwrap_or_else(|_| "Custom".into()).trim().to_string()
+        // 2026-12-01 (no silent default): a failed call used to become "Custom" — an invented label written into the graph as if judged. Now
+        // absent (None): the caller says the classification failed and adds no keyword.
+        self.llm_zero_shot(&prompt, 20).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 }
 
@@ -1428,7 +1430,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
 
-    let robot_class = executor.classify_robot_type(&analysis).await;
+    let robot_class_opt = executor.classify_robot_type(&analysis).await;
+    let robot_class = robot_class_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
 
     // ── ROOT ──
     let root_id = node_id;
@@ -1442,7 +1445,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["kinematics".into(), robot_class.to_lowercase()],
+        keywords: { let mut k: Vec<String> = vec!["kinematics".into()]; if let Some(x) = &robot_class_opt { k.push(x.to_lowercase()); } k },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;
@@ -2289,7 +2292,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             // Build simplified DH params from joint node data
             let dh_params: Vec<DHParameters> = joint_nodes.iter().enumerate().map(|(i, n)| {
                 DHParameters {
-                    joint_name: n.content.chars().take(20).collect(),
+                    joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
                     a_mm: 100.0,        // default link length
                     d_mm: 0.0,
                     alpha_rad: 0.0,
@@ -2331,7 +2334,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             let n_joints = joint_nodes.len();
 
             let dh_params: Vec<DHParameters> = joint_nodes.iter().map(|n| DHParameters {
-                joint_name: n.content.chars().take(20).collect(),
+                joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
                 a_mm: 100.0, d_mm: 0.0, alpha_rad: 0.0, theta_rad: 0.0,
                 joint_type: JointType::Revolute,
                 joint_limits: JointLimits {
@@ -2540,7 +2543,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             let n_joints = joint_nodes.len().max(1);
 
             let dh_params: Vec<DHParameters> = joint_nodes.iter().map(|n| DHParameters {
-                joint_name: n.content.chars().take(20).collect(),
+                joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
                 a_mm: 150.0, d_mm: 0.0, alpha_rad: std::f64::consts::FRAC_PI_2, theta_rad: 0.0,
                 joint_type: JointType::Revolute,
                 joint_limits: JointLimits {
@@ -2739,7 +2742,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     let joints: Vec<serde_json::Value> = graph.edges.iter()
                         .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
                         .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node))
-                        .map(|n| serde_json::json!({ "node_id": n.node_id, "name": prefix_chars_safe(&n.content, 30), "lower": n.limit_lower, "upper": n.limit_upper, "current": n.current_position }))
+                        .map(|n| serde_json::json!({ "node_id": n.node_id, "name": n.content, "lower": n.limit_lower, "upper": n.limit_upper, "current": n.current_position }))
                         .collect();
                     serde_json::json!({ "joint_limits": joints })
                 }

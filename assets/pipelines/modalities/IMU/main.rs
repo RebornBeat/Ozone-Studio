@@ -1289,9 +1289,14 @@ impl PipelineExecutor {
     }
 
     /// Classify motion windows with LLM zero-shot
+    /// E9 (2026-12-01): every window is classified (was the first 20). Batches are sized to the READING window (shared/window_batch.rs) and
+    /// run in order, NON-recursively. Time-series shape: each batch after the first carries the PRECEDING window's features as read-only
+    /// context (not classified), so a boundary does not lose its neighbour. Answers are KEYED by window index (was positional: a short reply
+    /// shifted every later class onto the wrong window); a window the model did not answer stays `Unknown` (the enum's own not-classified
+    /// value, as on a failed call), aligned to its own position.
     async fn classify_motion_llm(&self, features: &[MotionFeatures], window_duration_sec: f32) -> Vec<MotionClass> {
         if features.is_empty() { return vec![]; }
-        let list: Vec<serde_json::Value> = features.iter().map(|f| serde_json::json!({
+        let item = |f: &MotionFeatures| serde_json::json!({
             "accel_mag_mean": f.accel_magnitude_mean,
             "accel_mag_std": f.accel_magnitude_std,
             "gyro_mean_z": f.gyro_mean[2],
@@ -1299,15 +1304,28 @@ impl PipelineExecutor {
             "jerk_mean": f.jerk_magnitude_mean,
             "zero_crossing_rate": f.zero_crossing_rate,
             "signal_magnitude_area": f.signal_magnitude_area,
-        })).collect();
-        // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
-        // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 400 + 1024, |v| v.to_string());
-        if fit < features.len() {
-            let mut out = Box::pin(self.classify_motion_llm(&features[..fit], window_duration_sec)).await;
-            out.extend(Box::pin(self.classify_motion_llm(&features[fit..], window_duration_sec)).await);
-            return out;
+        });
+        let sized: Vec<serde_json::Value> = features.iter().map(|f| item(f)).collect();
+        let mut out: Vec<MotionClass> = Vec::with_capacity(features.len());
+        // reserve room for the one context window each later batch carries
+        let ctx_chars = sized.first().map(|v| v.to_string().len()).unwrap_or(0);
+        for r in window_batch::batches(&sized, &" ".repeat(ctx_chars), 400 + 1024, |v| v.to_string()) {
+            let prev = if r.start > 0 { Some(item(&features[r.start - 1])) } else { None };
+            out.extend(self.classify_motion_batch(&sized[r.clone()], prev, window_duration_sec).await);
         }
+        out
+    }
+
+    async fn classify_motion_batch(&self, items: &[serde_json::Value], prev: Option<serde_json::Value>, window_duration_sec: f32) -> Vec<MotionClass> {
+        let list: Vec<serde_json::Value> = items.iter().enumerate().map(|(i, v)| {
+            let mut v = v.clone();
+            v["window"] = serde_json::json!(i);
+            v
+        }).collect();
+        let context = match &prev {
+            Some(p) => format!("\nPreceding window (context only — do NOT classify it): {}\n", p),
+            None => String::new(),
+        };
 
         let prompt = format!(r#"
 Classify each motion window from these IMU features:
@@ -1319,22 +1337,24 @@ Running: higher magnitude >12 m/s², faster cadence >2Hz
 Driving: low vibration 9.81+noise, smooth
 Elevator: vertical acceleration only
 
-Windows: {}
+{}Windows: {}
 
-Return ONLY valid JSON array (one class per window):
-["Walking", "Stationary", ...]
+Return ONLY valid JSON array, one object per window, keyed by its "window" number:
+[{{"window": 0, "class": "Walking"}}, ...]
 
 Valid classes: Stationary, Standing, Walking, Running, Jogging, Cycling, Driving, Elevator, Stairs_Up, Stairs_Down, Jumping, Falling, Swimming, Manipulating, Vibrating, Unknown"#,
             window_duration_sec,
+            context,
             serde_json::to_string_pretty(&list).unwrap_or_default());
 
         match self.llm_zero_shot(&prompt, 400).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<String>>(&json_str)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|s| match s.as_str() {
+                let mut aligned: Vec<MotionClass> = items.iter().map(|_| MotionClass::Unknown).collect();
+                for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
+                    let (Some(w), Some(c)) = (v["window"].as_u64().map(|x| x as usize), v["class"].as_str()) else { continue };
+                    if w >= aligned.len() { continue; }
+                    aligned[w] = match c {
                         "Stationary"   => MotionClass::Stationary,
                         "Standing"     => MotionClass::Standing,
                         "Walking"      => MotionClass::Walking,
@@ -1350,10 +1370,11 @@ Valid classes: Stationary, Standing, Walking, Running, Jogging, Cycling, Driving
                         "Manipulating" => MotionClass::Manipulating,
                         "Vibrating"    => MotionClass::Vibrating,
                         _              => MotionClass::Unknown,
-                    })
-                    .collect()
+                    };
+                }
+                aligned
             }
-            Err(_) => features.iter().map(|_| MotionClass::Unknown).collect(),
+            Err(_) => items.iter().map(|_| MotionClass::Unknown).collect(),
         }
     }
 

@@ -978,7 +978,7 @@ Return ONLY valid JSON array:
         }
     }
 
-    async fn infer_scene_type_llm(&self, analysis: &DepthAnalysisResult) -> String {
+    async fn infer_scene_type_llm(&self, analysis: &DepthAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "point_count": analysis.point_count,
             "height_range_m": analysis.height_max_m - analysis.height_min_m,
@@ -1000,7 +1000,9 @@ Scene summary: {}
 Return ONLY the single scene type label."#,
             serde_json::to_string(&summary).unwrap_or_default());
 
-        self.llm_zero_shot(&prompt, 15).await.unwrap_or_else(|_| "Unknown".into()).trim().to_string()
+        // 2026-12-01 (no silent default): a failed call used to become "Unknown" — an invented label written into the graph as if judged. Now
+        // absent (None): the caller says the classification failed and adds no keyword.
+        self.llm_zero_shot(&prompt, 15).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 
     /// (from, to, raw label) for each validated accepted relation. The raw label
@@ -1403,7 +1405,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
 
     // ── ROOT ──
     let root_id = node_id;
-    let scene_type = executor.infer_scene_type_llm(&analysis).await;
+    let scene_type_opt = executor.infer_scene_type_llm(&analysis).await;
+    let scene_type = scene_type_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
     nodes.push(DepthGraphNode {
         node_id: root_id, node_type: DepthNodeType::DepthScene,
         content: format!("Depth scene [{}]: {}pts {}clusters {}planes {}meshes {}objs coord={:?}",
@@ -1415,7 +1418,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["depth".into(), "point-cloud".into(), scene_type.to_lowercase()],
+        keywords: { let mut k: Vec<String> = vec!["depth".into(), "point-cloud".into()]; if let Some(x) = &scene_type_opt { k.push(x.to_lowercase()); } k },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;

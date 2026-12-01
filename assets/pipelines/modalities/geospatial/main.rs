@@ -598,7 +598,10 @@ pub struct GeocodedPlace {
     pub display_name: String,
     pub address: GeoAddress,
     pub place_type: String,
-    pub importance: f32,
+    /// 2026-12-01 (no self-reported scores): was a model-made 0–1 "importance" (0.5 when omitted) and a hard-coded 1.0 on reverse geocoding;
+    /// absent unless a real geocoder supplies one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importance: Option<f32>,
     pub bounding_box: Option<GeoBoundingBox>,
 }
 
@@ -1149,23 +1152,28 @@ impl PipelineExecutor {
 
     async fn infer_geographic_relationships_validated(&self, nodes: &[GeoGraphNode]) -> (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) {
         if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
-        // 2026-11-27: was `.take(25)` — nodes past 25 were never related (a silent cut). Now every PAIR of 12-node batches is sent together (each
-        // prompt holds at most 24), so every node pair appears in some prompt; edges are merged, accepted / rejected records concatenated.
-        if nodes.len() > 25 {
-            let chunks: Vec<&[GeoGraphNode]> = nodes.chunks(12).collect();
-            let (mut out, mut val): (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) = (Vec::new(), semantic_relations::Validated::default());
-            for i in 0..chunks.len() { for j in i..chunks.len() {
-                let combined: Vec<GeoGraphNode> = if i == j { chunks[i].to_vec() } else { chunks[i].iter().chain(chunks[j].iter()).cloned().collect() };
-                let (e, v) = Box::pin(self.infer_geographic_relationships_validated(&combined)).await;
-                for r in e { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
-                val.accepted.extend(v.accepted); val.rejected.extend(v.rejected);
-            } }
-            return (out, val);
+        // 2026-11-27: was `.take(25)` (a silent cut) → every PAIR of 12-node batches. E9 (2026-12-01): the batch size now comes from the READING
+        // window (shared/window_batch.rs all_pairs_plan: k = half of one call's fit) and the plan is NON-recursive (each prompt goes to the
+        // single-call `_one`, so a re-split can never loop). Every node pair still appears in some prompt; edges merged, records concatenated.
+        let sizes: Vec<usize> = nodes.iter().map(|n| n.content.len() + n.name.as_deref().map(|x| x.len()).unwrap_or(0) + 200).collect();
+        let plan = window_batch::all_pairs_plan(&sizes, "", 700 + 1024);
+        if plan.len() <= 1 { return self.infer_geographic_relationships_one(nodes).await; }
+        let (mut out, mut val): (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) = (Vec::new(), semantic_relations::Validated::default());
+        for prompt_ranges in plan {
+            let combined: Vec<GeoGraphNode> = prompt_ranges.into_iter().flat_map(|r| nodes[r].iter().cloned()).collect();
+            let (e, v) = self.infer_geographic_relationships_one(&combined).await;
+            for r in e { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
+            val.accepted.extend(v.accepted); val.rejected.extend(v.rejected);
         }
+        (out, val)
+    }
+
+    async fn infer_geographic_relationships_one(&self, nodes: &[GeoGraphNode]) -> (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) {
+        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
 
         let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({
             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
-            "content": n.content.chars().take(80).collect::<String>(),
+            "content": n.content, // E9 2026-12-01: full content (all-pairs batches are sized by it; was cut at 80 chars)
             "name": n.name,
             "region_type": n.region_type,
             "route_type": n.route_type,
@@ -1257,32 +1265,35 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#,
         }
     }
 
+    /// 2026-12-01 (E9 + doctrines): WAS the first 2000 chars of the text (the rest never read — a cut) and "best-guess coordinates" from the
+    /// model (invented positions). NOW the whole text is read in spans of whole lines sized to the READING window (shared/window_batch.rs);
+    /// references are merged by (name, type); coordinates are NOT asked of the model (None) — positions come from a geocoder tool (a missing
+    /// tool, recorded in the register), never a guess. NOTE: this function has no caller yet (unwired; recorded).
     async fn extract_place_references_from_text_llm(&self, text: &str) -> Vec<(String, String, Option<f64>, Option<f64>)> {
-        let prompt = format!(r#"
+        let lines: Vec<&str> = text.lines().collect();
+        let mut out: Vec<(String, String, Option<f64>, Option<f64>)> = Vec::new();
+        for r in window_batch::batches(&lines, "", 400 + 1024, |l| l.to_string()) {
+            let span = lines[r].join("\n");
+            if span.trim().is_empty() { continue; }
+            let prompt = format!(r#"
 Extract all geographic place references from this text.
-For each reference: name, type (city/country/region/address/landmark/etc.),
-and best-guess coordinates if known.
+For each reference: name and type (city/country/region/address/landmark/etc.). Do not give coordinates.
 
 Text: {}
 
 Return ONLY valid JSON array:
-[{{"name": "...", "type": "...", "lat": null_or_float, "lon": null_or_float}}]"#,
-            prefix_chars_safe(&text, 2000));
-
-        match self.llm_zero_shot(&prompt, 400).await {
-            Ok(raw) => {
+[{{"name": "...", "type": "..."}}]"#,
+                span);
+            if let Ok(raw) = self.llm_zero_shot(&prompt, 400).await {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
-                    .filter_map(|v| {
-                        let name = v["name"].as_str()?.to_string();
-                        let ptype = v["type"].as_str().unwrap_or("unknown").to_string();
-                        let lat = v["lat"].as_f64();
-                        let lon = v["lon"].as_f64();
-                        Some((name, ptype, lat, lon))
-                    }).collect()
+                for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
+                    let Some(name) = v["name"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) else { continue };
+                    let ptype = v["type"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| "untyped".to_string());
+                    if !out.iter().any(|o| o.0 == name && o.1 == ptype) { out.push((name, ptype, None, None)); }
+                }
             }
-            Err(_) => vec![],
         }
+        out
     }
 
     /// Dijkstra shortest path (simplified, works on geo graph node centroids)
@@ -2179,7 +2190,7 @@ Query: "{}"
 Limit: {} results
 
 Return ONLY valid JSON array:
-[{{"display_name": "...", "lat": float, "lon": float, "place_type": "city|region|address|landmark|...", "importance": 0.0-1.0}}]"#,
+[{{"display_name": "...", "lat": float, "lon": float, "place_type": "city|region|address|landmark|..."}}]"#,
                 query, limit);
 
             let results = match executor.llm_zero_shot(&prompt, 400).await {
@@ -2196,7 +2207,7 @@ Return ONLY valid JSON array:
                                 display_name: v["display_name"].as_str().unwrap_or("").to_string(),
                                 address: GeoAddress::default(),
                                 place_type: v["place_type"].as_str().unwrap_or("unknown").to_string(),
-                                importance: v["importance"].as_f64().unwrap_or(0.5) as f32,
+                                importance: None,
                                 bounding_box: None,
                             })
                         }).collect()
@@ -2230,7 +2241,7 @@ Return ONLY valid JSON:
                             ..Default::default()
                         },
                         place_type: v["place_type"].as_str().unwrap_or("unknown").to_string(),
-                        importance: 1.0, bounding_box: None,
+                        importance: None, bounding_box: None,
                     })
                 }
                 Err(_) => None,

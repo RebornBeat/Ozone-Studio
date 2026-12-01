@@ -1173,7 +1173,7 @@ impl PipelineExecutor {
 }
 
 impl PipelineExecutor {
-    async fn infer_system_description(&self, analysis: &ControlAnalysisResult) -> String {
+    async fn infer_system_description(&self, analysis: &ControlAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "plant_count": analysis.plants.len(),
             "controller_count": analysis.controllers.len(),
@@ -1187,7 +1187,9 @@ impl PipelineExecutor {
 Describe in one sentence the purpose of this control system.
 {}
 Return ONLY the description string, nothing else."#, serde_json::to_string(&summary).unwrap_or_default());
-        self.llm_zero_shot(&prompt, 80).await.unwrap_or_else(|_| "Control system".into()).trim().to_string()
+        // 2026-12-01 (no silent default): a failed call used to become "Control system" — an invented label written into the graph as if judged. Now
+        // absent (None): the caller says the classification failed and adds no keyword.
+        self.llm_zero_shot(&prompt, 80).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 
     /// E9 (2026-12-01): was "the first 25 nodes" (nodes past 25 were never related — a silent cut). Relationship call → the established
@@ -1195,7 +1197,7 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
     async fn infer_semantic_relationships(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
         if nodes.len() < 2 { return vec![]; }
         let mut all: Vec<(u64, u64, ControlEdgeType, String)> = Vec::new();
-        let sizes: Vec<usize> = nodes.iter().map(|n| n.content.chars().count().min(80) + 80).collect();
+        let sizes: Vec<usize> = nodes.iter().map(|n| n.content.len() + 80).collect();
         for (a, b) in semantic_relations::windows_for(&sizes) {
             for e in self.infer_semantic_relationships_window(&nodes[a..b]).await {
                 if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1) { all.push(e); }
@@ -1208,7 +1210,7 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
         if nodes.len() < 2 { return vec![]; }
         let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({
             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
-            "content": n.content.chars().take(80).collect::<String>(),
+            "content": n.content, // E9 2026-12-01: full content (the relation windows are sized by it; was cut at 80 chars)
             "is_stable": n.is_stable, "bandwidth_hz": n.bandwidth_hz,
         })).collect();
 
@@ -1636,7 +1638,8 @@ async fn create_graph(
     let mut node_id: u64 = 1;
     let mut edge_id: u64 = 1;
 
-    let system_desc = executor.infer_system_description(&analysis).await;
+    let system_desc_opt = executor.infer_system_description(&analysis).await;
+    let system_desc = system_desc_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
 
     // ── ROOT ──
     let root_id = node_id;

@@ -962,3 +962,18 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - sound identities: windows + union-find;
     - biology enrichment: every pathway, yes/no, the FABRICATED `enrichment_fdr = 1 − model score` removed.
   - **Open (review §5):** B′ sites, gate chunked judgement, time-series carry, sound representatives, enrichment query chunking + native statistic, per-field cuts.
+- **E9 second pass EDITED (2026-12-01):** see the review doc §6.
+  - B′ all-pairs plan, non-recursive;
+  - IMU / BCI time-series carry + keyed answers;
+  - sound representatives join;
+  - biology query chunking;
+  - 23 per-field cuts classified (13 removed);
+  - place references chunked.
+  - **Doctrine fixes:**
+    - 5 invented failure labels → Option;
+    - BCI defaults removed;
+    - hyperspectral absorption MEASURED natively (test);
+    - geocode importance → Option.
+  - **New gaps:**
+    - G-GEOCODER: a geocoder tool is missing (LLM coordinates are recall, not measurement); tool creation on identified need;
+    - G-UNWIRED-PLACEREF: geospatial extract_place_references has no caller.

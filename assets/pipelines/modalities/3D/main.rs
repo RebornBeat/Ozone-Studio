@@ -1643,7 +1643,7 @@ Return ONLY valid JSON array:
         let mut legacy_all: Vec<(u64, u64, ThreeDEdgeType)> = Vec::new();
         let mut validated_all = semantic_relations::Validated::default();
         // per-object prompt size: the 40-char name + location / dimensions / bounding box numbers
-        let sizes: Vec<usize> = objects.iter().map(|n| n.content.len().min(40) + 200).collect();
+        let sizes: Vec<usize> = objects.iter().map(|n| n.content.len() + 200).collect();
         for (a, b) in semantic_relations::windows_for(&sizes) {
             let (legacy, validated) = self.infer_spatial_relationships_window(&objects[a..b]).await;
             for e in legacy {
@@ -1661,7 +1661,7 @@ Return ONLY valid JSON array:
         let shown: Vec<&ThreeDGraphNode> = objects.to_vec();
         let obj_list: Vec<serde_json::Value> = shown.iter().map(|n| serde_json::json!({
             "node_id": n.node_id,
-            "name": prefix_chars_safe(&n.content, 40),
+            "name": n.content, // E9 2026-12-01: full content (the relation windows are sized by it; was cut at 40 chars)
             "location": n.location,
             "dimensions": n.dimensions,
             "bounding_box": n.bounding_box,
@@ -1711,7 +1711,7 @@ Return ONLY valid JSON array:
         }
     }
 
-    async fn classify_scene_function(&self, analysis: &ThreeDAnalysisResult) -> String {
+    async fn classify_scene_function(&self, analysis: &ThreeDAnalysisResult) -> Option<String> {
         let summary = serde_json::json!({
             "object_count": analysis.objects.len(),
             "has_armatures": !analysis.armatures.is_empty(),
@@ -1730,7 +1730,9 @@ Choose: Character/Creature, Architectural, Industrial, Robotics, Vehicle, Enviro
 Prop/Asset, VFX/Simulation, Mechanical/CAD, Medical, Game_Asset, Scientific, Generic.
 Return ONLY the single classification label."#,
             serde_json::to_string(&summary).unwrap_or_default());
-        self.llm_zero_shot(&prompt, 20).await.unwrap_or_else(|_| "Generic".into()).trim().to_string()
+        // 2026-12-01 (no silent default): a failed call used to become "Generic" — an invented label written into the graph as if judged. Now
+        // absent (None): the caller says the classification failed and adds no keyword.
+        self.llm_zero_shot(&prompt, 20).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 }
 
@@ -1814,7 +1816,8 @@ async fn create_graph(
 
     // ── ROOT: SCENE ──
     let root_id = node_id;
-    let scene_function = executor.classify_scene_function(&analysis).await;
+    let scene_function_opt = executor.classify_scene_function(&analysis).await;
+    let scene_function = scene_function_opt.clone().unwrap_or_else(|| "unclassified (the model call failed; no label)".to_string());
     nodes.push(ThreeDGraphNode {
         node_id: root_id, node_type: ThreeDNodeType::Scene,
         content: format!("3D Scene [{}]: {}objs {}meshes {}arms {}phys {}mats format={}",
@@ -1824,7 +1827,7 @@ async fn create_graph(
         materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}", project_id, graph_id)),
         provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Initial creation".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }],
-        keywords: vec!["scene".into(), "3d".into(), scene_function.to_lowercase()],
+        keywords: { let mut k: Vec<String> = vec!["scene".into(), "3d".into()]; if let Some(x) = &scene_function_opt { k.push(x.to_lowercase()); } k },
         hotness_score: 0.0, ..Default::default()
     });
     node_id += 1;

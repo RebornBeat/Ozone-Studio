@@ -1369,6 +1369,36 @@ Return ONLY valid JSON array:
             "pathway_genes": p.gene_symbols,
         })).collect();
         let genes = gene_list.join(", ");
+        // QUERY-LIST CHUNKING (E9 open item, 2026-12-01): a query gene list larger than half the reading window is split into chunks that
+        // each fit half the window; every pathway is judged against every chunk. Merge (asymmetric): YES when any chunk says yes (the
+        // overlap is real in that chunk), NO only when EVERY chunk answered no; a pathway missing an answer from some chunk and yes from
+        // none stays un-judged (absent), never defaulted.
+        let (window, _) = window_batch::reading_window_tokens();
+        let half = window / 2;
+        if genes.len() / 4 + 1 > half && gene_list.len() > 1 {
+            let mut chunks: Vec<&[String]> = Vec::new();
+            let mut start = 0usize;
+            let mut used = 0usize;
+            for (i, g) in gene_list.iter().enumerate() {
+                let t = (g.len() + 2) / 4 + 1; // + the ", " separator, so a chunk's joined estimate never exceeds `half`
+                if i > start && used + t > half { chunks.push(&gene_list[start..i]); start = i; used = 0; }
+                used += t;
+            }
+            chunks.push(&gene_list[start..]);
+            // a single chunk would re-enter with the same list: never recurse on it (judged whole below; the prompt pipeline reports truncation)
+            if chunks.len() > 1 {
+            let mut verdicts: std::collections::HashMap<String, (bool, usize)> = std::collections::HashMap::new(); // id → (any yes, no count)
+            for ch in &chunks {
+                for (id, yes) in Box::pin(self.compute_pathway_enrichment_llm(ch, pathways)).await {
+                    let e = verdicts.entry(id).or_insert((false, 0));
+                    if yes { e.0 = true; } else { e.1 += 1; }
+                }
+            }
+            return verdicts.into_iter().filter_map(|(id, (any_yes, nos))| {
+                if any_yes { Some((id, true)) } else if nos == chunks.len() { Some((id, false)) } else { None }
+            }).collect();
+        }
+        }
         let fit = window_batch::first_batch_len(&pw_info, &genes, 800 + 1024, |v| v.to_string());
         if fit < pathways.len() {
             let mut out = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..fit])).await;
@@ -2236,7 +2266,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
                 .filter(|n| matches!(n.node_type, BiologyNodeType::PathwayNode))
                 .map(|n| BiologicalPathway {
                     pathway_id: n.biological_id.clone().unwrap_or_default(),
-                    name: n.content.chars().take(50).collect(),
+                    name: n.content.clone(), // 2026-12-01: the full name (was cut at 50 chars — stored data lost)
                     database: format!("{:?}", database),
                     gene_count: n.gene_count.unwrap_or(0),
                     is_enriched: false,
