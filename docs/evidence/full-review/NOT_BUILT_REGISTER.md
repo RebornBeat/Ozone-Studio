@@ -619,3 +619,15 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Next:** log which branch pipeline 9 took (direct reason) and trace the env of this text run; then fix so votes route via `/model/call` with the site (or the direct path carries site + exclusion).
 - **S6 add (2026-12-01 11:03 UTC):** the AMT loop built AMT 54050 whose request text is 'is the initial main AMT', a fragment of AMT 53962's own build label. That is a self-referential AMT about re-expansion bookkeeping, and deepening it yields nothing (answered as such; ar-c2cf64874d5564d5). The echo filter (amt_loop NON_DEEPENABLE) does not cover AMTs created FROM an AMT's own label.
 - **S8 (2026-12-01):** the text pipeline's cost on a 66-line transcript: per paragraph, 1 detection + 5 strength votes, all through one agent. It took ~1 h to reach paragraph 1 (the queue waited on earlier requests). Plain-line transcripts (one utterance per line) make every line a paragraph, so ~400 calls for this file.
+- **S4 CORRECTION (2026-12-01 ~11:35 UTC):** I told the operator the host reads the OpenRouter key only from the environment, not from config.toml's `api_key` fields. **WRONG.**
+  - Model profiles carry `api_key` from config and pass it in each chain call's `model_override_config` (src/orchestrator/mod.rs:4244, amt_loop.rs:831, i_loop.rs:353, assistant.rs:661, voice_loop.rs:328, meta_loop.rs:1232).
+  - Live evidence: W3 text votes / sections answered by `particle-ai/particle-1:free` and `nvidia/nemotron-*:free` from ~11:25 UTC, with the vault never unlocked in the host.
+  - The vault's env hand-over (provider_env_for_pipelines) covers only pipeline-9 calls WITHOUT an override (the "API key not found in env" failures).
+  - The operator's "leave them for now" was decided on my wrong statement: re-ask.
+- **S9 (2026-12-01, text paragraphs):** a REJECTED paragraph candidate is skipped, not kept.
+  - **Live case:** line 1 of 777-126732.trans.txt (chars 0–50).
+    - 5× YES on order (claude-code);
+    - then the coherence check ("ONE coherent paragraph … one local point?") answered NO by nemotron-3-ultra (11:25:22 UTC).
+  - **Code path:** text/main.rs:3744–3753 sets `last_end = start+1` and continues, so the candidate is gone from the graph with no review row.
+  - **Conflicts with:** "confetti never dropped" (caught for review, never dropped).
+  - **Next:** record rejected candidates (offsets + the votes) for review; and decide whether one-line utterance records are paragraphs (S8: transcript format).
