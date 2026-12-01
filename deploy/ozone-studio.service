@@ -14,6 +14,8 @@ Type=simple
 User=ozone
 Group=ozone
 WorkingDirectory=/opt/ozone-studio
+# O1 (2026-12-01): glibc arena fragmentation grew the host to 4.7 GB in 8 min on a 4-core machine; 2 arenas held it near 1.6-2.0 GB (register O1, experiment B).
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/opt/ozone-studio/ozone-studio serve --config /opt/ozone-studio/config.toml
 Restart=always
 RestartSec=5

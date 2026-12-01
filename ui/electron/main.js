@@ -160,6 +160,9 @@ function tryLaunchBackend() {
       detached: false,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
+        // O1 (2026-12-01): glibc arena fragmentation grew the host to 4.7 GB in 8 min; 2 arenas held it near 1.6-2.0 GB (register O1, experiment B).
+        // A default only: an operator's own MALLOC_ARENA_MAX in the environment wins.
+        MALLOC_ARENA_MAX: "2",
         ...process.env,
         OZONE_CONFIG: isProduction
           ? path.join(app.getPath("userData"), "config.toml")

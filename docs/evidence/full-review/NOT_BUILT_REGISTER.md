@@ -595,3 +595,18 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - Log fix: `ui/electron/main.js` rawRequest NEVER logs a /vault/ body (before this, the bridge logged the first 200 chars of every body, which would have written the passphrase to the Electron log).
   - Verified: tsc 0 errors, `node --check` on main.js, vite build OK.
   - NOT yet verified live: the operator's unlock from the app with the host up.
+- **O1 experiment B (2026-12-01 ~03:28 UTC, ended by a PC restart at ~7 min):**
+  - **Setup:** `MALLOC_ARENA_MAX=2` + housekeeping deferred; otherwise the same as W2.
+  - **RSS by minute:** 0.23 → 1.31 → 1.48 → 1.54 → 1.64 → 1.64 → 1.71 → 1.99 GB. Readings from the per-minute monitor; the sampler was not running after the earlier restart.
+  - **Same setup without the limit (W2):** 4.1 GB @6 min → 4.7 @8.
+  - **Conclusion:** most of the growth is glibc ARENA FRAGMENTATION (4 cores → up to 32 arenas, ~43 threads), not retained data.
+  - **Residual growth (~0.1–0.3 GB/min after minute 5) remains, cause not yet identified.** Co-occurring:
+    - the stage-13 link pass of a walk resumed at boot loads every ranked hit's full container JSON (792 containers in B, 785 in W2, 762 in d) and compares all pairs (`src/orchestrator/graphs.rs:1086` run_link_pass, uncapped by design: audit #17);
+    - TextAnalysis / NarrativeConstruction / Voice / TraversalML pipelines run.
+- **S5 (2026-12-01):** graph-on-link processed only 1 of the 16 linked real files in 4 host runs.
+  - The boot sweep queues them, but a SINGLE worker runs jobs one at a time, and a row is written only when a job reaches a status. Each host run was stopped (memory) before the first long job (text analysis, call-site heavy) finished, so the other 15 have NO ledger row.
+  - 6 of the linked files got no `zsei_container_id` at link time (FASTA, SDF, GeoJSON, OBJ, STEP, URDF); the sweep counted 12 FileReferences. To check after the host can stay up.
+- **O1 mitigation applied (2026-12-01):**
+  - `MALLOC_ARENA_MAX=2` is now a launch default in `ui/electron/main.js` (an operator env value overrides it) and in `deploy/ozone-studio.service` (the VPS unit; reaches EU only on the operator's go).
+  - Manual launches set it too.
+  - The residual growth stays OPEN (guard kept at 4.5 GB).
