@@ -37,6 +37,11 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -2474,6 +2479,57 @@ impl PipelineExecutor {
         // MAIN
         // ─────────────────────────────────────────────────────────────────────────────
 
+/// E10 §A 48 (2026-12-01): the RX threshold (mean + σ·k of the scores) only NOMINATES anomaly pixels. Nominated pixels are grouped into
+/// 8-connected REGIONS (the NearTo edges the engine derived) and each region is judged once, strength-N yes/no, with its measured evidence
+/// (pixel count, bounding box shape — a 1-pixel-wide line suggests a sensor stripe —, max / mean RX score against the threshold): "a genuine
+/// spectral anomaly that warrants review?". Every pixel of the region carries the verdict record (`attributes.review_judgement`); nothing is
+/// removed (a NO is a reviewed nomination, kept).
+async fn judge_rx_anomalies(out: String) -> String {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&out) else { return out };
+    let thr = v["results"]["anomaly"]["threshold"].as_f64().unwrap_or(f64::NAN);
+    let sigma = v["results"]["anomaly"]["sigma"].as_f64().unwrap_or(f64::NAN);
+    let nodes = v["graph"]["nodes"].as_array().cloned().unwrap_or_default();
+    let idx: std::collections::HashMap<String, usize> = nodes.iter().enumerate()
+        .filter(|(_, n)| n["kind"].as_str() == Some("AnomalyPixel"))
+        .filter_map(|(i, n)| Some((n["key"].as_str()?.to_string(), i))).collect();
+    if idx.is_empty() { return out; }
+    let mut parent: std::collections::HashMap<usize, usize> = idx.values().map(|&i| (i, i)).collect();
+    fn root(p: &mut std::collections::HashMap<usize, usize>, x: usize) -> usize { let mut r = x; while p[&r] != r { r = p[&r]; } p.insert(x, r); r }
+    for e in v["graph"]["edges"].as_array().cloned().unwrap_or_default() {
+        if e["relation"].as_str() != Some("NearTo") { continue; }
+        if let (Some(&a), Some(&b)) = (e["from"].as_str().and_then(|k| idx.get(k)), e["to"].as_str().and_then(|k| idx.get(k))) {
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+            if ra != rb { parent.insert(rb, ra); }
+        }
+    }
+    let mut regions: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    let members: Vec<usize> = idx.values().copied().collect();
+    for i in members { let r = root(&mut parent, i); regions.entry(r).or_default().push(i); }
+    let executor = PipelineExecutor::new();
+    let ex = &executor;
+    let mut verdicts: Vec<(Vec<usize>, serde_json::Value)> = Vec::new();
+    for (_, px) in regions {
+        let scores: Vec<f64> = px.iter().filter_map(|&i| nodes[i]["attributes"]["rx_score"].as_f64()).collect();
+        let geoms: Vec<(f64, f64)> = px.iter().filter_map(|&i| Some((nodes[i]["attributes"]["geom"]["x"].as_f64()?, nodes[i]["attributes"]["geom"]["y"].as_f64()?))).collect();
+        let (x0, x1) = geoms.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), g| (a.min(g.0), b.max(g.0)));
+        let (y0, y1) = geoms.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), g| (a.min(g.1), b.max(g.1)));
+        let max = scores.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let mean = scores.iter().sum::<f64>() / scores.len().max(1) as f64;
+        let q = format!(
+            "Hyperspectral image, global RX anomaly detector (Mahalanobis distance of each pixel's spectrum from the scene). Threshold = mean + \
+             {sigma} σ of the scores = {thr:.3}. A connected region of {} pixel(s) is above it, spanning {:.0}×{:.0} pixels (x {:.0}–{:.0}, y {:.0}–{:.0}); \
+             its RX scores: max {max:.3}, mean {mean:.3}. Is this a GENUINE spectral anomaly that warrants review (not a sensor stripe, an image \
+             edge, or noise)?",
+            px.len(), x1 - x0 + 1.0, y1 - y0 + 1.0, x0, x1, y0, y1);
+        let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+        verdicts.push((px, judge::verdict_record("hyperspectral:rx_anomaly_review", &format!("RX score >= mean + {sigma}·σ (threshold rule)"), &q, yes)));
+    }
+    if let Some(ns) = v["graph"]["nodes"].as_array_mut() {
+        for (px, rec) in verdicts { for i in px { ns[i]["attributes"]["review_judgement"] = rec.clone(); } }
+    }
+    v.to_string()
+}
+
         fn main() {
             let args: Vec<String> = std::env::args().collect();
             let mut input_json = String::new();
@@ -2506,7 +2562,18 @@ impl PipelineExecutor {
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
     // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (ReadEnviCube / ComputeCubeIndex) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
-    if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
+    if let Some(out) = real::try_handle(&input_json) {
+        // E10 §A 48: `"judge": true` runs the RX anomaly REVIEW site over the nominated anomaly regions
+        let want_judge = serde_json::from_str::<serde_json::Value>(&input_json).ok().and_then(|v| v.get("judge").and_then(|j| j.as_bool())).unwrap_or(false);
+        let out = if want_judge {
+            match tokio::runtime::Runtime::new() {
+                Ok(rt) => rt.block_on(judge_rx_anomalies(out)),
+                Err(e) => { eprintln!("hyperspectral: no async runtime for the judgement site ({e}); anomalies stay unjudged nominations"); out }
+            }
+        } else { out };
+        println!("{}", out);
+        return;
+    }
             // RAW-DATA DESIGN LADDER (2026-10-16): an `Analyze` call with no
             // `data` field at all is a text-only mention with nothing real
             // to analyze (the orchestrator detected this modality in prompt
