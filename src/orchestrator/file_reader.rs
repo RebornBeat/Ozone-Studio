@@ -183,7 +183,7 @@ async fn chemistry(path: &str, ext: &str) -> Result<Prepared, String> {
         _ => return no_reader(path, 106, ext),
     };
     match tokio::fs::read_to_string(path).await {
-        Ok(text) => wrapped(json!({"type": "AnalyzeMolecule", "molecule": { variant: text }, "compute_properties": true, "find_functional_groups": true, "generate_3d": false})),
+        Ok(text) => wrapped(json!({"type": "AnalyzeMolecule", "molecule": { variant: text }, "compute_properties": true, "find_functional_groups": true, "generate_3d": false, "judge": true})),
         Err(e) => Err(format!("{path}: not readable as text ({e}); .{ext} is read as {variant} content")),
     }
 }
@@ -193,7 +193,7 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
         102 => wrapped(json!({"type": "Analyze", "image_data": {"FilePath": path}})),
         103 => wrapped(json!({"type": "Analyze", "audio_data": {"FilePath": path}})),
         104 => wrapped(json!({"type": "Analyze", "video_data": {"FilePath": path}})),
-        108 => wrapped(json!({"type": "Analyze", "eeg_data": {"FilePath": path}, "detect_events": true, "extract_bands": true, "detect_artifacts": true})),
+        108 => wrapped(json!({"type": "Analyze", "eeg_data": {"FilePath": path}, "detect_events": true, "extract_bands": true, "detect_artifacts": true, "judge": true})),
         107 => match ext {
             "fasta" | "fa" | "fna" | "ffn" | "faa" | "frn" | "fastq" | "fq" | "gbk" | "gb" | "genbank" => {
                 wrapped(json!({"type": "AnalyzeSequence", "sequence": {"FilePath": path}, "compute_statistics": true}))
@@ -207,7 +207,7 @@ fn path_based(path: &str, ext: &str, pipeline_id: u64) -> Result<Prepared, Strin
             _ => no_reader(path, pipeline_id, ext),
         },
         126 => match ext {
-            "hdr" => bare(json!({"type": "AnalyzeEnvi", "path": path})),   // 2026-11-26: ENVI cube, path-only native read
+            "hdr" => bare(json!({"type": "AnalyzeEnvi", "path": path, "judge": true})),   // 2026-11-26: ENVI cube, path-only native read
             _ => no_reader(path, pipeline_id, ext),
         },
         114 => match ext {
@@ -256,7 +256,7 @@ fn cad(path: &str, ext: &str) -> Result<Prepared, String> {
         "sat" => "SAT",
         _ => return no_reader(path, 120, ext),
     };
-    bare(json!({"type": "AnalyzeFile", "data": { variant: {"file_path": path} }, "extract_features": true, "extract_assembly": true, "extract_tolerances": true}))
+    bare(json!({"type": "AnalyzeFile", "data": { variant: {"file_path": path} }, "extract_features": true, "extract_assembly": true, "extract_tolerances": true, "judge": true}))
 }
 
 fn kinematics(path: &str, ext: &str) -> Result<Prepared, String> {

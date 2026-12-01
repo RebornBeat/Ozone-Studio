@@ -986,3 +986,33 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - GET /capture/stalls-and-retries.
   - The Review store tab shows both lists.
   - E14 is now complete: review store, voice votes (Model calls tab), retries, stalls, work orders.
+- **E10 EDITED (2026-12-01): register §Q — all 18 designed call sites built.**
+  - **Shared:**
+    - new `assets/pipelines/shared/judge.rs` (`confirm`: the yes/no strength-N site through `k_validation::confirm_consecutive_with_backoff` — T4: a failed vote is re-asked, never a no; `verdict_record`);
+    - new `shared/model_call.rs` (the pipeline-9 call + capture for crates without one).
+  - **Per site** (each crate gains `judge` / `k_validation` mods; a `judge` input flag, default false = rule output labelled a nomination):
+
+    | Site | Judgement |
+    |---|---|
+    | 55 | graph-tool text.py labels co-occurrence RelatesTo `nominated` (the judged relations are the text pipeline's own sites) |
+    | 57 | CAD ReadKicadPcb: decoupling "does C decouple U?" (NO → no edge in pcb.py) |
+    | 60 | eeg SignalWindows: "functionally related?" per |r| pair (sigseries.py: CorrelatesWith kept, FunctionallyRelated on YES) |
+    | 62 | audio AnalyzeMusic: "is this segment chord X?" (NO → "N") |
+    | 64 | audio AnalyzeMusic: "structural section boundary?" (NO → merged, rejected boundary kept) |
+    | 63 | thermal ComputeTileZones: "is zone A a detail of B?" (NO → row kept, rejected; grid.py no edge) |
+    | 40 / 41 | content sniff in modality_ext (`structure_content_kind`: HETATM-only .pdb → chemistry; macromolecular .cif → proteomics) + file_link judgement for AMBIGUOUS structure files |
+    | 53 | biology GRN: "regulatory hub?" for upper-quartile out-degree nominees |
+    | 59 | biology GRN: free-text sign label → activation? / repression? (neither = unknown) + FFL coherence recomputed |
+    | 45 | chemistry: borderline bonds (±0.15 Å of the cutoff) "covalent bond?" |
+    | 48 | hyperspectral: RX regions "genuine anomaly warranting review?" (verdicts on pixels + results.anomaly.review) |
+    | 47 | haptic: references in |ΔRa| order "is this surface material X?" |
+    | 51 | eeg: annotation text → one proposal + yes/no confirmation of the EventType |
+    | 39 | IMU: near-tie dominant axis (ratio ≥ 0.9) "meaningful?" (NO → provisional) |
+    | 43 | CAD AnalyzeFile: open shell "intended open surface or modelling error?" |
+    | 42 | graph_on_link awaiting_extractor → `record_capability_gaps` (kind extractor; necessity vote in the established closure) |
+    | 46 | BCI EstimateCognitiveState `claims` judged on published indices, marked UNVALIDATED (labelled-data gap); the uncalled 0–1 estimator marked LEGACY |
+
+  - **Host wiring:** `file_reader.rs` payloads set `judge: true` for the host route (chemistry AnalyzeMolecule, eeg Analyze, hyperspectral AnalyzeEnvi, CAD AnalyzeFile). Graph-tool routes (no model access) emit labelled nominations.
+  - **Open:**
+    - the host payloads for audio AnalyzeMusic / thermal ComputeTileZones / biology ReadRegulatoryNetwork / haptic ClassifyTexture / IMU CreateGraph / BCI claims / eeg SignalWindows / CAD ReadKicadPcb are not on the link route today (those actions are called by tools or later steps): the caller sets `judge`;
+    - DATA gap for 46.

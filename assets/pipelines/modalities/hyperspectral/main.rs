@@ -66,7 +66,7 @@ pub enum HyperspectralModalityAction {
     /// .mat label map (rows × cols), per-class pixel counts and mean spectra. `variable` picks the cube when the file holds several 3-D arrays.
     /// 2026-11-26 (EDITED, uncompiled/untested): WORKSPACE LINK action for ENVI cubes — path-only (everything is read from the .hdr + data file), returns a real
     /// HyperspectralAnalysisResult so the link flow's CreateGraph works; the full per-band / index / RX graph stays the ReadEnviCube handler (real.rs).
-    AnalyzeEnvi { path: String },
+    AnalyzeEnvi { path: String, /** E10 §A 48: run the RX anomaly review site (host route sets it) */ #[serde(default)] judge: bool },
     ReadMatCube { path: String, #[serde(default)] variable: Option<String>, #[serde(default)] ground_truth_path: Option<String>, #[serde(default)] ground_truth_variable: Option<String> },
     /// Link this modality graph to another modality's graph (bidirectional RelatedTo, idempotent).
     LinkToModality { source_graph_id: u64, target_graph_id: u64, target_modality: String, relationship: serde_json::Value },
@@ -2052,11 +2052,13 @@ impl PipelineExecutor {
                     }
                 }
                 HyperspectralModalityAction::Measure { items } => Ok(HyperspectralModalityOutput { success: true, measured: Some(measure_spectra(&items)), ..Default::default() }),
-                HyperspectralModalityAction::AnalyzeEnvi { path } => {
+                HyperspectralModalityAction::AnalyzeEnvi { path, judge: run_judge } => {
                     let text = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
                     let h = match real::parse_header(&text) { Ok(h) => h, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
                     // the data itself is decoded by the same handler (proves the cube is readable; its per-band statistics are reported, nothing invented)
-                    let probe: serde_json::Value = real::try_handle(&serde_json::json!({"type": "ReadEnviCube", "hdr_path": path}).to_string()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::Value::Null);
+                    let probe_raw = real::try_handle(&serde_json::json!({"type": "ReadEnviCube", "hdr_path": path}).to_string());
+                    let probe_raw = match (probe_raw, run_judge) { (Some(s), true) => Some(judge_rx_anomalies(s).await), (p, _) => p };
+                    let probe: serde_json::Value = probe_raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::Value::Null);
                     if probe.get("success").and_then(|x| x.as_bool()) != Some(true) { return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: cube not readable — {}", probe.get("error").and_then(|e| e.as_str()).unwrap_or("no result"))), ..Default::default() }); }
                     let to_nm = |w: f64| -> f64 { let u = h.wavelength_units.to_lowercase(); if u.starts_with("micro") || u == "um" || u == "µm" { w * 1000.0 } else { w } };
                     let wl: Vec<f32> = h.wavelengths.iter().map(|w| to_nm(*w) as f32).collect();
@@ -2524,6 +2526,8 @@ async fn judge_rx_anomalies(out: String) -> String {
         let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
         verdicts.push((px, judge::verdict_record("hyperspectral:rx_anomaly_review", &format!("RX score >= mean + {sigma}·σ (threshold rule)"), &q, yes)));
     }
+    // the per-region verdicts also go into results.anomaly.review (callers that keep only `results` — AnalyzeEnvi — still see them)
+    v["results"]["anomaly"]["review"] = serde_json::json!(verdicts.iter().map(|(px, rec)| serde_json::json!({"pixels": px.len(), "judgement": rec})).collect::<Vec<_>>());
     if let Some(ns) = v["graph"]["nodes"].as_array_mut() {
         for (px, rec) in verdicts { for i in px { ns[i]["attributes"]["review_judgement"] = rec.clone(); } }
     }

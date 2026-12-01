@@ -1015,3 +1015,20 @@ All are asked through `POST /judge/yes_no` / graph-mcp `judge_yes_no` (§38). Th
   - **S21:** the votes then FAILED on OpenRouter (429 per-minute / free daily limit; the router served a tool-call-only model, HTTP 400). With S2 every failure rejected its line.
   - **T4 (unit-tested; text 45/0/1, host 395/0; release building):** a failed vote is re-asked, never a "no", on every strength-N site.
   - **S20:** BitNet on the concurrent 4-vote route takes 219–334 s per vote.
+
+## §42 E10 judgement sites (2026-12-01, EDITED)
+New pipeline call sites (call_site label `pipeline:site`, captured by shared/capture.rs):
+- **Via the crate's own llm_zero_shot:**
+  - `cad:pcb_decoupling`, `cad:open_shell`;
+  - `thermal:detail_zone`;
+  - `biology:grn_sign`, `biology:grn_hub`;
+  - `hyperspectral:rx_anomaly_review`;
+  - `haptic:reference_material`;
+  - `imu` near-tie;
+  - `bci:cognitive_state_claim`.
+- **Via shared/model_call.rs:**
+  - `eeg:channel_relation`, `eeg:annotation_event_type_proposal`, `eeg:annotation_event_type`;
+  - `audio:music_judgement` (chord, section_boundary);
+  - `chemistry:borderline_bond`;
+  - `file_link:structure_routing`.
+- All are yes/no strength-N except the single eeg proposal call, which is confirmed by a yes/no.

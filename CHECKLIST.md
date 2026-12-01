@@ -8025,3 +8025,12 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - §5 decide;
   - §6 test;
   - §7 data.
+
+### 2026-12-01 additive — E8/E9/E10/E12/E14 (EDIT phase, no build, no test)
+- [x] E8 privacy indicator (EDITED)
+- [x] E9 windows per site: review doc + 3 passes, gate/compliance/simulation/rule-gate/blueprint spans (EDITED)
+- [x] E10 all 18 §Q call sites (EDITED)
+- [x] E12 graft provenance + UI (EDITED)
+- [x] E14 review store + stalls/retries (EDITED)
+- [ ] E3 Path 3, E4 model-class routing, E15 methodology gaps (next)
+- [ ] build + tests of everything EDITED (when the operator says build)

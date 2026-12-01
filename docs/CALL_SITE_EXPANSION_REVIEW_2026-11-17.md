@@ -117,3 +117,9 @@ Rows continue the table numbering. Verdicts:
 | 84 | T4 failed vote re-asked with backoff, never counted as no (shared primitive) | failure handling | NOT A RULE: removes a static "failure = no"; fail-closed kept (no confirmation without real answers) |
 | 85 | S20 concurrent votes on a LOCAL voter (BitNet) | dispatch policy | OPERATOR DECISION (high_end profile): sequential for a local voter, or the keep-warm server |
 | 86 | S21 tool-call-only model served by openrouter/free | model eligibility | DESIGN: a catalog capability check (plain chat) before a model enters a text chain; not a judgement |
+
+## §A NEEDS SITE rows — BUILT (2026-12-01, E10; EDITED, not compiled)
+Rows 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64.
+- Each is a yes/no strength-N site via `assets/pipelines/shared/judge.rs` (the one vote primitive, T4 backoff), with the measured evidence in the question and a verdict record on the output.
+- 55 is labelled on the graph-tool path (its judged form is the text pipeline's own relation sites); 42 joins the existing capability closure.
+- Details: NOT_BUILT_REGISTER E10.
