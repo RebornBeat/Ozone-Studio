@@ -59,7 +59,9 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 #[serde(tag = "type")]
 pub enum CADModalityAction {
     // ── ANALYSIS ──
-    AnalyzeFile       { data: CADDataSource, extract_features: bool, extract_assembly: bool, extract_tolerances: bool },
+    AnalyzeFile       { data: CADDataSource, extract_features: bool, extract_assembly: bool, extract_tolerances: bool,
+                        /// E10 §A 43 (2026-12-01): judge each OPEN shell "intended open surface or modelling error?" (default false)
+                        #[serde(default)] judge: bool },
     AnalyzePart       { data: CADDataSource, compute_mass_properties: bool, check_validity: bool },
     AnalyzeAssembly   { data: CADDataSource, resolve_constraints: bool, check_interference: bool },
     AnalyzeDrawing    { data: CADDataSource, extract_dimensions: bool, extract_notes: bool },
@@ -424,6 +426,9 @@ pub struct SolidBodyInfo {
     /// C7 (EDITED 2026-11-26): centroid of the enclosed volume (uniform density), when a closed shell was integrated; absent otherwise
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centroid_mm: Option<[f64; 3]>,
+    /// E10 §A 43: for an OPEN shell, the judgement "an intended open surface (YES) or a modelling error (NO)?" (absent = not judged)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_surface_judgement: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1918,6 +1923,17 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
         // rather than inventing new behavior for flags nothing downstream
         // consumes; a real implementation that honors them is separate,
         // larger work (this is a compile-blocker fix, not a capability one).
+        CADModalityAction::AnalyzeFile { data, judge: true, .. } => {
+            // E10 §A 43: the natively read sources, then the open-shell judgement site over the result
+            let out = match &data {
+                CADDataSource::STEP { file_path } => native_step_analysis(&executor, file_path),
+                CADDataSource::FCStd { file_path } => native_fcstd_analysis(&executor, file_path),
+                CADDataSource::IGES { file_path } => native_iges_analysis(&executor, file_path),
+                CADDataSource::BREP { file_path } | CADDataSource::OCC { file_path } => native_brep_analysis(&executor, file_path),
+                _ => return Err("the open-shell judgement needs a natively read source (STEP / FCStd / IGES / BREP / OCC); run without `judge` for the others".into()),
+            };
+            Ok(judge_open_shells(&executor, out).await)
+        }
         CADModalityAction::AnalyzeFile { data, .. } |
         CADModalityAction::AnalyzePart { data, .. } |
         CADModalityAction::AnalyzeAssembly { data, .. } |
@@ -2435,6 +2451,35 @@ fn ozone_input_arg(raw: &str) -> String {
 /// C1 (EDITED 2026-11-25, uncompiled/untested): build the CAD analysis from the native STEP reader. Every body/face/edge/vertex of the file (no cap). Fields Tier 1 cannot
 /// measure are NaN (serialised as null = absent) and named in the notes: face area, solid volume/area, non-line edge length. `center_mm` of a face = the mean of its
 /// boundary VERTICES (a boundary statistic, not the surface centroid — stated); the body bounding box = the vertex bounding box (curved faces can bulge beyond it — stated).
+/// E10 §A 43 (2026-12-01): an open shell is a measured FACT (an edge used by one face; kept static); whether it is an INTENDED open surface
+/// (a sheet / surface body) or a MODELLING ERROR (a solid with a gap) is a judgement — strength-N yes/no per open body with its measured
+/// evidence (faces, edges, vertices, bounding box, the surface types it is made of, the file's other bodies). The verdict is recorded on the body
+/// and in the processing notes; nothing is repaired or removed.
+async fn judge_open_shells(executor: &PipelineExecutor, mut out: CADModalityOutput) -> CADModalityOutput {
+    let Some(analysis) = out.analysis.as_mut() else { return out };
+    let n_bodies = analysis.bodies.len();
+    let closed = analysis.bodies.iter().filter(|b| b.is_solid).count();
+    let face_types: std::collections::HashMap<u64, String> = analysis.faces.iter().map(|f| (f.face_id, format!("{:?}", f.surface_type))).collect();
+    let mut notes = Vec::new();
+    for b in analysis.bodies.iter_mut().filter(|b| b.is_surface) {
+        let mut types: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for f in analysis.faces.iter().filter(|f| f.body_id == b.body_id) { *types.entry(face_types.get(&f.face_id).cloned().unwrap_or_default()).or_insert(0) += 1; }
+        let q = format!(
+            "CAD model ({} bodies, {} closed solids). Body \"{}\" is an OPEN shell (not closed): {} faces ({}), {} edges, {} vertices, bounding box \
+             {:.3} × {:.3} × {:.3} mm. Is this an INTENDED open surface (a sheet or surface body designed open), rather than a modelling error (a \
+             solid with a gap)?",
+            n_bodies, closed, b.name, b.face_count,
+            types.iter().map(|(t, n)| format!("{n} {t}")).collect::<Vec<_>>().join(", "),
+            b.edge_count, b.vertex_count, b.bounding_box.size_mm[0], b.bounding_box.size_mm[1], b.bounding_box.size_mm[2]);
+        let yes = judge::confirm(move |p: String| async move { executor.llm_zero_shot(&p, 20).await }, &q, true).await;
+        notes.push(format!("open shell \"{}\" (body {}): judged {} (strength {})", b.name, b.body_id,
+            if yes { "an INTENDED open surface" } else { "a MODELLING ERROR (a solid with a gap)" }, k_validation::configured_strength()));
+        b.open_surface_judgement = Some(judge::verdict_record("cad:open_shell", "an edge used by one face (topology fact)", &q, yes));
+    }
+    analysis.processing_notes.extend(notes);
+    out
+}
+
 fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModalityOutput {
     let text = match std::fs::read_to_string(file_path) { Ok(t) => t, Err(e) => return CADModalityOutput { success: false, error: Some(format!("cannot read {file_path}: {e}")), ..Default::default() } };
     let b = step::brep(&text);
@@ -2456,7 +2501,7 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
         let pts: Vec<[f64; 3]> = vs.iter().filter_map(|v| b.vertices.get(v).copied()).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); for p in &pts { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
         let bb = if pts.is_empty() { CADBoundingBox::default() } else { let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]; CADBoundingBox { min_mm: lo, max_mm: hi, center_mm: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } };
-        SolidBodyInfo { centroid_mm: None, body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
+        SolidBodyInfo { open_surface_judgement: None, centroid_mm: None, body_id: bd.id, name: bd.name.clone(), part_id: 0, is_solid: bd.closed, is_surface: !bd.closed, face_count: bd.faces.len() as u32, edge_count: fe.len() as u32, vertex_count: vs.len() as u32, volume_mm3: f64::NAN, surface_area_mm2: { let fa: Vec<Option<f64>> = b.faces.iter().filter(|f| f.body == bd.id).map(|f| f.area_mm2).collect(); if !fa.is_empty() && fa.iter().all(|x| x.is_some()) { fa.iter().map(|x| x.unwrap()).sum() } else { f64::NAN } }, is_closed: bd.closed, bounding_box: bb }
     }).collect();
     let unrec: Vec<String> = b.faces.iter().filter(|f| matches!(st(&f.surface), SurfaceType::Unrecognised)).map(|f| format!("face #{}: {}", f.id, f.surface)).collect();
     // F9 (EDITED 2026-11-25): TOPOLOGY CHECKS (never a repair) — in a CLOSED solid every edge is shared by exactly two faces: edges with 1 face = open (gap), > 2 = non-manifold
@@ -2506,7 +2551,7 @@ fn brep_into(name: &str, text: &str, k: usize, faces: &mut Vec<FaceInfo>, bodies
         match brep::shells(&b) {
             Ok(sh) => { if sh.len() > 1 { notes.push(format!("{name}: {} closed shells — listed one by one; nesting (cavities) is not resolved, so no total volume is claimed", sh.len())); }
                 for (j, x) in sh.iter().enumerate() { let size = [x.bbox_max_mm[0] - x.bbox_min_mm[0], x.bbox_max_mm[1] - x.bbox_min_mm[1], x.bbox_max_mm[2] - x.bbox_min_mm[2]];
-                    bodies.push(SolidBodyInfo { body_id: (k as u64 + 1) * 1_000 + j as u64 + 1, name: format!("{name} shell {}", j + 1), part_id: 0, is_solid: true, is_surface: false, face_count: 0, edge_count: 0, vertex_count: 0,
+                    bodies.push(SolidBodyInfo { open_surface_judgement: None, body_id: (k as u64 + 1) * 1_000 + j as u64 + 1, name: format!("{name} shell {}", j + 1), part_id: 0, is_solid: true, is_surface: false, face_count: 0, edge_count: 0, vertex_count: 0,
                         volume_mm3: x.volume_mm3_tessellated, surface_area_mm2: f64::NAN, is_closed: true, centroid_mm: Some(x.centroid_mm),
                         bounding_box: CADBoundingBox { min_mm: x.bbox_min_mm, max_mm: x.bbox_max_mm, center_mm: [(x.bbox_min_mm[0] + x.bbox_max_mm[0]) / 2.0, (x.bbox_min_mm[1] + x.bbox_max_mm[1]) / 2.0, (x.bbox_min_mm[2] + x.bbox_max_mm[2]) / 2.0], size_mm: size, diagonal_mm: (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() } });
                     notes.push(format!("{name} shell {}: {} triangles, enclosed volume {:.6} mm³ and centroid [{:.4}, {:.4}, {:.4}] mm from the STORED tessellation (divergence theorem; weld tolerance 1e-7 × bbox diagonal)", j + 1, x.triangles, x.volume_mm3_tessellated, x.centroid_mm[0], x.centroid_mm[1], x.centroid_mm[2])); } }
