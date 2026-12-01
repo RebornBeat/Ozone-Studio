@@ -42,6 +42,11 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -82,6 +87,9 @@ pub enum HapticModalityAction {
         tactile_scan: TactileScan,
         method: TextureClassificationMethod,
         reference_library: Option<Vec<TextureReference>>,
+        /// E10 §A 47: judge "is this surface the reference material?" (default false: the nearest-Ra nomination, labelled)
+        #[serde(default)]
+        judge: bool,
     },
     /// Compute contact geometry from pressure map
     ComputeContactGeometry {
@@ -608,6 +616,9 @@ pub struct TextureClassification {
     pub method: TextureClassificationMethod,
     pub match_score: f32,
     pub top_candidates: Vec<(String, f32)>,
+    /// E10 §A 47 (2026-12-01): the reference-material judgements made (nearest |ΔRa| first, until one is judged a match); empty = not judged
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judgements: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1190,6 +1201,7 @@ Return ONLY valid JSON:
                 let json_str = Self::extract_json_object(&raw);
                 serde_json::from_str::<serde_json::Value>(&json_str).ok().map(|v| {
                     TextureClassification {
+                        judgements: Vec::new(),
                         classification_id: self.generate_id(),
                         material_name: v["material_name"].as_str().unwrap_or("Unknown").to_string(),
                         surface_finish: v["surface_finish"].as_str().unwrap_or("Unknown").to_string(),
@@ -2138,7 +2150,7 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
             Ok(HapticModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
-        HapticModalityAction::ClassifyTexture { tactile_scan, method, reference_library } => {
+        HapticModalityAction::ClassifyTexture { tactile_scan, method, reference_library, judge: run_judge } => {
             // Compute vibration spectrum from last frame's row-mean profile
             let profile: Vec<f32> = if let Some(frame) = tactile_scan.frames.last() {
                 (0..frame.rows as usize).map(|r| {
@@ -2168,6 +2180,7 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
                     db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
                 });
                 best.map(|b| TextureClassification {
+                    judgements: Vec::new(),
                     classification_id: executor.generate_id(),
                     material_name: b.material_name.clone(),
                     surface_finish: b.surface_finish.clone(),
@@ -2187,6 +2200,35 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
                 })
             } else {
                 executor.classify_texture_llm(&[descriptor.clone()]).await
+            };
+            // E10 §A 47 (2026-12-01): nearest-by-Ra is ONE measure and only NOMINATES the material. With `judge`, the references are judged in
+            // |ΔRa| order — "is this surface the reference material X?" with both Ra values and the measured spectral evidence — until one is
+            // judged YES; that one is the material. None judged YES → "no reference matched (judged)". Every verdict is kept.
+            let classification = match (classification, &reference_library, run_judge) {
+                (Some(mut c), Some(lib), true) => {
+                    let mut order: Vec<&TextureReference> = lib.iter().collect();
+                    order.sort_by(|a, b| (a.roughness_ra_um - ra).abs().partial_cmp(&(b.roughness_ra_um - ra).abs()).unwrap_or(std::cmp::Ordering::Equal));
+                    let ex = &executor;
+                    let mut matched: Option<&TextureReference> = None;
+                    for r in order {
+                        let q = format!(
+                            "Tactile surface scan: measured roughness Ra {:.3} µm, Rz {:.3} µm, spectral centroid {} Hz, bandwidth {} Hz. Reference \
+                             material \"{}\" ({}) has Ra {:.3} µm (|ΔRa| = {:.3} µm); its feature vector has {} values. Is this scanned surface the \
+                             reference material \"{}\"?",
+                            ra, rz, descriptor.spectral_centroid_hz.map(|v| format!("{v:.1}")).unwrap_or_else(|| "not measured".into()),
+                            descriptor.spectral_bandwidth_hz.map(|v| format!("{v:.1}")).unwrap_or_else(|| "not measured".into()),
+                            r.material_name, r.surface_finish, r.roughness_ra_um, (r.roughness_ra_um - ra).abs(), r.feature_vector.len(), r.material_name);
+                        let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                        c.judgements.push(judge::verdict_record("haptic:reference_material", "nearest reference by |ΔRa| (one measure)", &q, yes));
+                        if yes { matched = Some(r); break; }
+                    }
+                    match matched {
+                        Some(r) => { c.material_name = r.material_name.clone(); c.surface_finish = r.surface_finish.clone(); }
+                        None => { c.material_name = "no reference matched (judged)".to_string(); c.surface_finish = String::new(); }
+                    }
+                    Some(c)
+                }
+                (c, _, _) => c,
             };
 
             Ok(HapticModalityOutput { success: true, texture_classification: classification, ..Default::default() })
