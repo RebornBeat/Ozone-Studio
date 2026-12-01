@@ -724,3 +724,14 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - (3) `wire_missing_container`: re-linking an already-linked file that has NO container now creates it on the same ref (single, multiple and folder links; idempotent, never a second ref).
   - Built (file_link OK 09:20 local).
   - **Live:** re-linked via ozone_link → containers fasta 54227, sdf 54228, geojson 54229, obj 54230, step 54231, urdf 54232.
+- **S14 (2026-12-01, A2):** route-table check for the 2 real files linked as Text.
+  - **karate.gml:**
+    - The route table (`modality_ext::modality_for_extension`) lists `"graphml" | "gexf" | "dot" | "gml" | "net" | "pajek" | "cyjs"` as TEXT ("text formats with no dedicated reader").
+    - BUT the network pipeline has had a NATIVE reader since 2026-11-27 (`modalities/network/edgelist.rs` `read_edge_list`: GML / JSON / text edge lists; `ReadEdgeList` action).
+    - The table is STALE for .gml (and possibly the other graph formats). Re-routing is an OPERATOR decision (every table updated: modality_for_extension, graph_extractor / route, file_link detect_modality, docs). NOT changed.
+  - **uci_standing.csv:** CORRECT per the table. A bare .csv is text; IMU needs a column map + units + sample rate the file does not state (`rejection_reason` "imu"). The IMU name hints (imu / accelerometer / gyroscope) are not in the filename. To graph it as IMU, a column map / rate has to be declared: an operator / data decision.
+- **S15 (2026-12-01):** 777-126732.trans.txt `failed_analyze`: "pipeline child killed: ceiling (1800s …)".
+  - The text pipeline's per-execution ceiling (30 min) kills a line-transcript analysis (~7 calls per line × 66 lines, S8).
+  - Each retry starts from zero, so it can never finish.
+  - Conflicts with "no response cap / failure pauses + resumes".
+  - Next: find the ceiling's source (executor watchdog) and whether progress can resume (checkpointed chunks) instead of restarting.
