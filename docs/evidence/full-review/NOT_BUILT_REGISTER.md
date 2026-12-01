@@ -633,3 +633,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Next:** record rejected candidates (offsets + the votes) for review; and decide whether one-line utterance records are paragraphs (S8: transcript format).
 - **S9 add (11:41 UTC):** line 2 (chars 51–107) was also rejected after 6x YES on order: the next request's state shows 'ended at offset 52', 0 captured. So far every one-line utterance fails the coherence check, and the transcript is heading to ZERO paragraphs, each candidate skipped without a review row.
 - **S4 operator decision (re-confirmed 2026-12-01 after the correction):** LEAVE config.toml's api_key values as they are for now.
+- **S10 (2026-12-01 W3, operator: "not hearing anything from the I-Loop reflection"):** nothing has been spoken since the host started (10:08 UTC).
+  - **spoken.jsonl:** 1 `no-confirmed-voice` (11:48:15) + `superseded` rows.
+  - **Chain:**
+    - the chooser is claude-code (`voice_profile_select`, captured);
+    - the voter = `resolve_meta_voter` = the next meta_fallback entry = bitnet-i2_s;
+    - the BitNet vote exec:b4fb0820 queued 11:40:36, ran 11:43:39–11:48:15 and completed success:true; 0.08 s later "the chosen voice was not confirmed attempt=1" + "no voice was confirmed … not spoken". The same at 10:55:57 (attempt 0).
+  - **GAP:** the voice confirmation votes are NOT captured anywhere (`confirm_choice` in voice_loop.rs calls `executor.execute(PROMPT_PIPELINE_ID, …)` directly; no zero-shot capture row; the response is not logged). What BitNet answered (no / unparseable / other) is unrecoverable. With S2, an unparseable reply = "no".
+  - **To fix:** capture every vote (prompt, model, raw response, parsed outcome) at the voice call site, like every other site.
+  - **Operator decision:** voter choice: meta_fallback order (BitNet is the only non-chooser before openrouter/free).
