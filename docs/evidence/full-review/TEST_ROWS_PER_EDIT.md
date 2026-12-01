@@ -316,3 +316,6 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | radar LocatedAt (target → GeographicLocation node from measured geo position) | radar/main.rs, reserved_edge_types.json | EDITED | — | this commit |
 | code documentation_coverage + per-function has_doc (measured) | code/main.rs | EDITED | — | this commit |
 | code: architectural_layer + design_pattern judged sites (CreateGraph.judge) | code/main.rs | EDITED | — | this commit |
+| code DependsOn dependency_kind from the nearest manifest | code/main.rs | EDITED | — | this commit |
+
+Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it in [dev-dependencies] → DependsOn dependency_kind=dev; a package absent from the manifest → null; package.json peerDependencies → peer.

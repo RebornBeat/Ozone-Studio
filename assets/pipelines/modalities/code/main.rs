@@ -39,6 +39,55 @@ mod k_validation;
 #[path = "../../shared/judge.rs"]
 mod judge;
 
+/// PACKAGE MANIFEST CLASSIFICATION (spec §8 `PackageRelationType`, 2026-12-01). Walks up from the analysed file to the nearest manifest and reads what
+/// IT states: Cargo.toml (`[dependencies]` = direct, `[dev-dependencies]` = dev, `[build-dependencies]` = build, incl. `[dependencies.NAME]` tables),
+/// package.json (`dependencies` = direct, `devDependencies` = dev, `peerDependencies` = peer, `optionalDependencies` = optional), requirements.txt
+/// (direct). Returns (manifest path, name → kind). A name not in the manifest is NOT classified (no default). Transitive needs the lockfile, not read.
+fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static str>)> {
+    let mut dir = std::path::Path::new(file_path).parent()?.to_path_buf();
+    loop {
+        for name in ["Cargo.toml", "package.json", "requirements.txt"] {
+            let m = dir.join(name);
+            if let Ok(text) = std::fs::read_to_string(&m) {
+                let mut out: HashMap<String, &'static str> = HashMap::new();
+                match name {
+                    "Cargo.toml" => {
+                        let mut kind: Option<&'static str> = None;
+                        for line in text.lines() {
+                            let t = line.trim();
+                            if t.starts_with('[') {
+                                let h = t.trim_matches(|c| c == '[' || c == ']');
+                                let (sec, tbl) = match h.split_once('.') { Some((a, b)) => (a, Some(b)), None => (h, None) };
+                                kind = match sec { "dependencies" => Some("direct"), "dev-dependencies" => Some("dev"), "build-dependencies" => Some("build"), _ => None };
+                                if let (Some(k), Some(n)) = (kind, tbl) { out.insert(n.trim().replace('-', "_"), k); }
+                            } else if let Some(k) = kind {
+                                if let Some((n, _)) = t.split_once('=') { let n = n.trim(); if !n.is_empty() && !n.starts_with('#') && !n.contains('.') { out.insert(n.replace('-', "_"), k); } }
+                            }
+                        }
+                    }
+                    "package.json" => {
+                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                            for (key, k) in [("dependencies", "direct"), ("devDependencies", "dev"), ("peerDependencies", "peer"), ("optionalDependencies", "optional")] {
+                                if let Some(o) = v.get(key).and_then(|x| x.as_object()) { for n in o.keys() { out.insert(n.clone(), k); } }
+                            }
+                        }
+                    }
+                    _ => {
+                        for line in text.lines() {
+                            let t = line.trim();
+                            if t.is_empty() || t.starts_with('#') || t.starts_with('-') { continue; }
+                            let n: String = t.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.').collect();
+                            if !n.is_empty() { out.insert(n.to_lowercase().replace('-', "_"), "direct"); }
+                        }
+                    }
+                }
+                return Some((m.to_string_lossy().to_string(), out));
+            }
+        }
+        if !dir.pop() { return None; }
+    }
+}
+
 /// One model call via the prompt pipeline (same spawn the other modality crates use), captured like every zero-shot call.
 async fn llm_zero_shot(prompt: &str, max_tokens: usize) -> Result<String, String> {
     let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
@@ -3435,6 +3484,7 @@ fn build_graph_nodes_edges(
     }
 
     // Import nodes + edges
+    let manifest = analysis.file_path.as_deref().and_then(read_manifest);
     for import in &analysis.imports {
         let import_node_id = node_id;
         nodes.push(CodeGraphNode {
@@ -3465,7 +3515,7 @@ fn build_graph_nodes_edges(
         });
         // DEPENDS-ON (spec §8 / §26, 2026-12-01): an EXTERNAL import is a dependency of the file on that package. The extractor's `is_external`
         // flag decides (a static, stated on the edge); the package is the first path segment of the module. Direct / dev / peer / transitive
-        // classification needs the manifest (not read here) — the edge says only "imported from outside the project".
+        // classification (direct / dev / build / peer / optional) is read from the nearest manifest (`read_manifest`); transitive needs the lockfile (not read).
         if import.is_external {
             let package: String = import.module.trim_start_matches(|c: char| c == '@' || c == '/').split(|c: char| c == '/' || c == '.' || c == ':').find(|p| !p.is_empty()).unwrap_or(&import.module).to_string();
             edges.push(CodeGraphEdge {
@@ -3476,7 +3526,13 @@ fn build_graph_nodes_edges(
                 properties: {
                     let mut props = HashMap::new();
                     props.insert("package".to_string(), serde_json::json!(package));
-                    props.insert("basis".to_string(), serde_json::json!("import flagged external by the extractor (a nomination for 'package dependency'; manifest classification not read)"));
+                    // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
+                    // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).
+                    match manifest.as_ref().and_then(|(mp, m)| m.get(&package.replace('-', "_")).or_else(|| m.get(&package)).map(|k| (mp, *k))) {
+                        Some((mp, kind)) => { props.insert("dependency_kind".to_string(), serde_json::json!(kind)); props.insert("manifest".to_string(), serde_json::json!(mp)); }
+                        None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
+                    }
+                    props.insert("basis".to_string(), serde_json::json!("import flagged external by the extractor (a nomination for 'package dependency'; dependency_kind from the nearest manifest where it lists the package)"));
                     props
                 },
             });
