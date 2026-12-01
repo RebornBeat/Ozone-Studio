@@ -43,6 +43,11 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 #[path = "../../shared/window_batch.rs"]
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
@@ -73,6 +78,9 @@ pub enum IMUModalityAction {
     CreateGraph {
         analysis: IMUAnalysisResult,
         project_id: u64,
+        /// E10 §A 39 (2026-12-01): judge near-tie dominant axes (second/largest std ratio >= 0.9 nominates); default false
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new IMU samples
     UpdateGraph {
@@ -1496,7 +1504,7 @@ fn map_imu_edge_str(s: &str) -> IMUEdgeType {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64) -> IMUModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, project_id: u64, judge_near_ties: bool) -> IMUModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<IMUGraphNode> = Vec::new();
@@ -1684,10 +1692,25 @@ async fn create_graph(executor: &PipelineExecutor, analysis: IMUAnalysisResult, 
             // one picked), and each node states the ratio second-largest / largest std so a near-tie is visible to review instead of being resolved by an index order.
             let sd = w.features.accel_std; let top = sd.iter().cloned().fold(f32::MIN, f32::max);
             let mut sorted = sd; sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal)); let ratio = if sorted[0] > 0.0 { sorted[1] / sorted[0] } else { 0.0 };
+            // E10 §A 39 (2026-12-01): a NEAR-tie (second/largest std ratio >= 0.9 — the nomination) is judged "is this window's dominant
+            // axis meaningful?" with the stds and the ratio; a NO keeps the axis node(s) but marks them provisional (Generated, not
+            // Validated) with the verdict in the content — measured facts stay, the claim of a dominant axis is not made.
+            let near_tie_verdict: Option<(bool, String)> = if judge_near_ties && top > 0.0 && ratio >= 0.9 {
+                let q = format!(
+                    "IMU window {}: accelerometer standard deviation per axis (x, y, z) = [{:.4}, {:.4}, {:.4}]; the second-largest / largest ratio is \
+                     {:.4}. Is there a MEANINGFUL dominant axis of dynamic acceleration in this window (rather than motion spread across axes)?",
+                    w.window_id, sd[0], sd[1], sd[2], ratio);
+                let yes = judge::confirm(move |p: String| async move { executor.llm_zero_shot(&p, 20).await }, &q, true).await;
+                Some((yes, format!("near-tie judged: {} (strength {})", if yes { "a meaningful dominant axis" } else { "NO meaningful dominant axis" }, k_validation::configured_strength())))
+            } else { None };
             for ax in (0..3).filter(|&i| sd[i] == top && top > 0.0) {
                 let aid = node_id; node_id += 1; let mut v = [0f32; 3]; v[ax] = 1.0;
-                nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?}; second/largest std ratio {:.4})", w.window_id, ["x", "y", "z"][ax], sd[ax], sd, ratio),
-                    timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), accel: Some(v), magnitude: Some(sd[ax]), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
+                nodes.push(IMUGraphNode { node_id: aid, node_type: IMUNodeType::AccelerationEventNode, content: format!("window {} dynamic acceleration axis {} (std {:.4}; stds {:?}; second/largest std ratio {:.4}){}", w.window_id, ["x", "y", "z"][ax], sd[ax], sd, ratio,
+                        near_tie_verdict.as_ref().map(|(_, t)| format!("; {t}")).unwrap_or_default()),
+                    timestamp_sec: Some(w.start_sec), duration_sec: Some((w.end_sec - w.start_sec) as f32), accel: Some(v), magnitude: Some(sd[ax]),
+                    provisional: matches!(near_tie_verdict, Some((false, _))),
+                    provisional_status: if matches!(near_tie_verdict, Some((false, _))) { ProvisionalStatus::Generated } else { ProvisionalStatus::Validated },
+                    version: 1, ..Default::default() });
                 edges.push(IMUGraphEdge { edge_id, from_node: mnid, to_node: aid, edge_type: IMUEdgeType::AcceleratesAlong, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
         }
@@ -2082,8 +2105,8 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
             return Ok(IMUModalityOutput { success: false, error: Some(format!("{} — received: {}", "IMU analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a IMU analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        IMUModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        IMUModalityAction::CreateGraph { analysis, project_id, judge } => {
+            Ok(create_graph(&executor, analysis, project_id, judge).await)
         }
 
         IMUModalityAction::UpdateGraph { graph_id, new_samples, project_id } => {
