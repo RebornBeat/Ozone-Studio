@@ -660,3 +660,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - Tests added from the real BitNet replies.
 - **S11 FIX 2 TESTED (2026-12-01):** host lib k_validation 7/7 OK (dev profile, guarded), including the new real-BitNet-reply assertions. It takes effect in the host + pipelines at the next rebuild + restart (the shared module is compiled into each).
 - **S5 add (2026-12-01 12:27 UTC):** karate.gml (a network GML file) was linked as modality Text and is getting the TEXT pipeline's section / paragraph analysis, not a network graph. The route table maps .gml to text; to check against the network route (graph tool).
+- **S11b (2026-12-01 ~12:40–12:58 UTC):** the template fix alone was NOT enough.
+  - **What happened:** the live 12:34 voice vote still ran ~4 min.
+    - Probe with the REAL reflection: `{"answer": "YES"}<|im_sep|>`, then 2,047 tokens / 366 s of prose (out3.json).
+    - BitNet writes its end-of-turn marker `<|im_sep|>` as TEXT instead of emitting EOS on some prompts.
+  - **FIX BUILT + VERIFIED + LIVE:**
+    - `execute_bitnet` CLI adds `-r "<|im_sep|>"` (stdin is null, so it never waits for input);
+    - `strip_bitnet_turn_markers` trims trailing `<|im_sep|>` / `[end of text]`.
+    - llama-cli probe: 11 tokens / 10 s. Rebuilt prompt binary (08:55 local) on the same real vote: rc 0, 11 s, 11 tokens, response exactly `{"answer": "YES"}` (out4.json).
+    - New spawns use it with no host restart.

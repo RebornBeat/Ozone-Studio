@@ -2050,6 +2050,11 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
                 "--repeat-penalty", "1.3",
                 "--repeat-last-n", "1024",
                 "--no-display-prompt",
+                // S11b (2026-12-01): BitNet often ends its turn by writing `<|im_sep|>` as TEXT instead of emitting its EOS token, then keeps
+                // generating to the window limit (live: a voice vote answered `{"answer": "YES"}<|im_sep|>` then 2,047 tokens / 6 min of prose).
+                // Stopping at its own end-of-turn marker is the turn boundary, not a response cap: same vote = 11 tokens, 10 s (probe rp_out.txt).
+                // stdin is null (run_bounded_child), so the reverse prompt never waits for input.
+                "-r", "<|im_sep|>",
             ])
             )
     })
@@ -2059,7 +2064,7 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
     match run {
         Ok(result) => {
             if result.status.success() {
-                let response = String::from_utf8_lossy(&result.stdout).to_string();
+                let response = strip_bitnet_turn_markers(&String::from_utf8_lossy(&result.stdout));
                 let stderr = String::from_utf8_lossy(&result.stderr);
                 let metrics = parse_bitnet_metrics(&stderr);
                 if metrics.is_none() {
@@ -2119,6 +2124,24 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
 /// (~2,048 tokens, ~4.5 min per vote) with the answer buried in prose the vote parser could not read (every voice confirmation failed; register S10/S11).
 /// In its own template the same vote stopped by itself after 13 tokens (21 s) with `{"answer": "YES"}` (probe: target/build_logs/bitnet_probe).
 /// The keep-warm server path sends chat messages and the server applies this template itself.
+/// S11b: the end-of-turn markers llama-cli leaves in BitNet's stdout (the `<|im_sep|>` reverse prompt it stopped at, llama.cpp's own
+/// ` [end of text]` EOS notice) are not part of the answer. Only TRAILING markers are removed; the text itself is untouched.
+fn strip_bitnet_turn_markers(raw: &str) -> String {
+    let mut s = raw.trim_end().to_string();
+    loop {
+        let before = s.len();
+        for m in ["<|im_sep|>", "[end of text]"] {
+            if let Some(rest) = s.strip_suffix(m) {
+                s = rest.trim_end().to_string();
+            }
+        }
+        if s.len() == before {
+            break;
+        }
+    }
+    s
+}
+
 fn build_bitnet_chat_prompt(input: &PromptInput) -> String {
     // the template has no system role: the system text leads the human turn, as the generic prompt's sections did
     let mut content = build_prompt(input);
