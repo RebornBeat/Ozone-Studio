@@ -126,3 +126,22 @@ Correction (2026-11-14): `assets/pipelines/shared` is not empty and WAS reviewed
 - **Wave A** durable writes: #504 lives at its new location (host). #505 now covers traversal_ml and any remaining `./` default.
 - **Wave 0:** 24 general crates were removed this day (15, 19, 22, 23, 37, 1, 2, 3, 4, 11, 13, 16, 18, 20, 24–29, 33, 34, 38, 55). They are not in the compile set; each is recoverable from git (review §2).
 - **New rows (not RUN):** T-CTX1–4, T-ZQ1–3, T-AUTH1, T-DEV1, T-JUR1, T-PKG1, T-TXT1, T-CODE1, T-VOICE1, T-STORE1 (definitions in the review §5).
+
+## 12. Live surgery 2026-11-30 → 12-01 (additive; the run log)
+- **Windows:**
+  - d (OOM risk), A / B (memory experiments), W1 / W2 (guarded), W3 (stable with MALLOC_ARENA_MAX=2, 3 h+).
+  - Each window: start → guard + sampler → offer claude-code → link real files → serve requests → record in the register.
+- **Found live and fixed:**
+  - O1 arena fragmentation;
+  - S1 vault label;
+  - S5 missing containers;
+  - S11 / S11b / S11c BitNet format + stop.
+- **Found live, fix built (restart pending):** S15 / T1 the 1800 s kill; S7 / T5 the exclusion labels; S10 / T6 vote capture; S6 / T7 the self-feeding AMT walks; T2 rejected candidates; T3 .gml route.
+- **Found live, open:** S2 / T4 3-way votes; T1b resume from progress; S8 text cost on line transcripts; S12 / S13 / T8 privacy + P2P indicators.
+- **Protocol additions (kept for every future wave):**
+  - (1) a request watcher that reports everything created after the host's start (no hidden backlog);
+  - (2) the scratchpad is wiped by a PC restart: keep watchers / probes under `target/build_logs/`;
+  - (3) never `pgrep -f` / `pkill -f` a pattern that is in your own command line (it matched the shell, 2026-12-01);
+  - (4) answer votes only after computing the exact offsets (`target/build_logs/para.py` for line-paragraph transcripts);
+  - (5) after any rebuild of a crate the host compiles, never edit a host-compiled file while the host build runs (restart the build instead).
+- **Test matrix for the next waves:** MASTER_TEST_GUIDE §29 (all pipelines + all flows + monitoring).

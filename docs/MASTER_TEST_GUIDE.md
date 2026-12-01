@@ -605,3 +605,70 @@ Acoustic fit gate: fitted tables must beat the hand tables on held-out-speaker W
 - **T-ROUTE-5 retarget:** pipeline 16 was removed. The stage-4 `zero_shot_simulation` CALL SITE must go through `metered_execute_resilient` → pipeline 9 (limiter line), with no direct provider POST.
 - **AG8:** "traversal → traversal_ml / context_aggregation" stands (21 is kept); "consensus" there means the strength-N multi-pass, not the removed pipeline 27.
 - **New rows:** T-CTX1–4, T-ZQ1–3, T-AUTH1, T-DEV1, T-JUR1, T-PKG1, T-TXT1, T-CODE1, T-VOICE1, T-STORE1 (`docs/SUPERSESSION_SURGERY_AND_CONTEXT_REVIEW_2026-11-26.md` §5).
+
+## §29 ALL PIPELINES + ALL FLOWS — test, expand, monitor (2026-12-01, CC; additive)
+Every row: what is tested, the real input, the pass criterion, the status as of 2026-12-01, and where it is monitored.
+
+Status levels:
+- **LIVE-OK** = run on the live host with real data and passed;
+- **UNIT** = unit tests pass;
+- **NOT RUN**;
+- **BLOCKED** (with the register ID).
+
+Detail and evidence: `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md`, `NOT_BUILT_REGISTER.md` (S, T), `REMAINING_2026-12-01.md`.
+
+### §29a Modality pipelines on REAL files (target/live_check/real/*, sources + licences in ~/ozone-data/real/manifest.tsv)
+| Modality (route) | Real file | Pass criterion | Status |
+|---|---|---|---|
+| speech (host audio 103) | wc_m105_spoken_en.ogg | ModalityGraph created; content checked against the recording (A4) | LIVE-OK graph 53987; content check NOT RUN |
+| audio (host 103) | sintel_trailer_audio.wav | same | LIVE-OK 53988; content NOT RUN |
+| EEG (graph tool signal) | karaone_mm05_start_120s.npz | Recording / Channel / Band / Window counts = the KaraOne numbers | LIVE-OK 53989 (62 ch, 120 windows) |
+| phylogeny (graph tool) | otl_primates.nwk | tips / clades / genera = the OTL study | LIVE-OK 53893 (748 tips, 584 clades) |
+| image (host 102) | vitruvian_man.jpg | graph + content | LIVE-OK 54163; content NOT RUN |
+| PCB (graph tool pcb) | interf_u.kicad_pcb | components / pads / nets read | LIVE-OK 54165 |
+| video (host 104) | sintel_trailer-480p.mp4 | graph + content | LIVE-OK 54171 (1 node, 0 edges: CHECK, may be thin) |
+| DNA (host 107) | hba_human_P69905.fasta | sequence graph | QUEUED (S5 repaired: container 54227) |
+| chemistry (host 106) | caffeine_cid2519.sdf | atoms 24 / bonds 25 for caffeine | QUEUED (54228) |
+| geospatial (host 117) | ne_110m_countries.geojson | 177 country features | QUEUED (54229) |
+| 3D (host 109) | spot.obj | vertices / faces of Spot | QUEUED (54230) |
+| CAD (host 120) | 608ZZ_Ball_Bearing.step | STEP entities / bodies | QUEUED (54231) |
+| kinematics (host 121) | r2d2_07-physics.urdf | links / joints of the URDF | QUEUED (54232) |
+| network (graph tool network, T3) | karate.gml | 34 nodes / 78 edges / max degree 17 | reader REAL-DATA OK; graph after re-link + host restart |
+| text (host 100) | 777-126732.trans.txt | sections / paragraphs / sentences; rejected candidates in the review store (T2) | BLOCKED: old 1800 s kill (T1 built, restart pending); S8 cost; T1b resume |
+| IMU (host 116) | uci_standing.csv | needs a declared column map / rate (T11) | NOT RUN (by decision) |
+| math, code, depth, thermal, radar, sonar, hyperspectral, haptic, BCI, sound, biology, proteomics, control, electromagnetic, uidocument | — | one real file each through link → graph | NOT RUN on real files (UNIT where crates have tests; R: all crates built + tested 11-30) |
+
+### §29b Flows (end to end)
+| Flow | Test | Status |
+|---|---|---|
+| link → FileReference container → graph-on-link job → work-order checklist (classify / analyze / graph / entries) → ledger | every real file; the work order shows 4/4 with evidence | LIVE-OK (e.g. task 1072: 4/4) |
+| re-link repairs a missing container (S5) | re-link a ref with no container | LIVE-OK (6 files) |
+| route table: host / graph tool / awaiting (T3 .gml) | a file per route | graph-tool LIVE-OK (pcb, nwk, npz); .gml after restart |
+| walk (stages 2 → 13) on a real prompt | one full walk, every stage in /callgraph/live | NOT RUN since 11-30 (EEG download walk paused) |
+| nested call sites → /model/call (M2, call_site label, T5 exclusion) | a text vote is NOT answered by the proposing model | T5 EDITED (host build); verify after restart |
+| strength-N votes: parse (S11 fix 2), 3-way outcome (T4) | Confirmed / Refused / Failed recorded per vote | parser UNIT; T4 NOT BUILT |
+| voice: choose → BitNet confirm → render → self-hear → utterance container; votes captured (T6) | spoken rows + `voice_profile_confirm` captures | LIVE-OK speaking (12:25 / 13:04 / 13:17); T6 after restart |
+| BitNet both optional routes (llama-cli, keep-warm server) | real vote ~10 s, clean `{"answer": …}` | LIVE-OK (both routes probed) |
+| background loops: I-Loop, meta loop, AMT loop, assistant, keyword housekeeping / settlement | each loop's captures in /callgraph/meta; no self-feeding (T7) | running; T7 after restart (no amt-loop task walked) |
+| methodology creation from a missing capability (meta loop) | the draft stored | LIVE-OK (checkpoint methodology, 13:54 UTC) |
+| never kill / pause / resume (T1, T1b) | a long job is never killed; a pause resumes from progress | T1 EDITED; T1b NOT BUILT |
+| rejected candidates for review (T2) | rejected_candidates.jsonl rows | built; first live row pending |
+| vault: set / delete-id / unlock chip (S1, S4) | the operator CLI + the chip | CLI LIVE-OK; chip built, not tried |
+| privacy + P2P indicators (S13 / T8) | routes classified; chips split | NOT BUILT |
+| memory (O1) | RSS stays flat under load with MALLOC_ARENA_MAX=2 | LIVE-OK 3 h+ (~1 GB) |
+| MCP on-call start (M1) | security-mcp starts on its first call | LIVE-OK |
+| agent provider (claude-code): requests served, nothing silent | every request answered or recorded | LIVE-OK (122 pre-start records kept, M7) |
+| jurisdiction review on tool calls (self-heard WAV) | Allow with the law list | LIVE-OK |
+
+### §29c Monitoring (what watches each flow live)
+- **Memory:** `target/build_logs/rss_guard.sh 4500` (graceful stop) + `rss_sampler.sh` (host_rss tsv).
+- **Graph-on-link:** `target/build_logs/watch_ledger.py` (ledger changes) + work orders (`ozone_work_order`).
+- **Agent requests:** `target/build_logs/watch_req.py` (HOST_T0 = this host's start; nothing created after it is hidden).
+- **Model calls:**
+  - `zsei_data/model_calls/{zero_shot_calls, pipeline_zero_shot_calls}.jsonl`;
+  - review stores `confetti_catch.jsonl`, `rejected_candidates.jsonl`.
+- **Voice:** `zsei_data/voice/spoken.jsonl` + `self_heard/`.
+- **Call graph:**
+  - static: `node tools/call-graph/extract_system_call_graph.mjs --check` (regenerated 2026-12-01: + `voice_profile_confirm`);
+  - live: `/callgraph/live`, `/callgraph/meta`, `/callgraph/runs`.
+- **Stalls (T1):** host log `call STALLED` / `pipeline invocation STALLED` warnings (no kill).
