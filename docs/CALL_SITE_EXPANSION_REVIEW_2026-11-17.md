@@ -113,3 +113,4 @@ Rows continue the table numbering. Verdicts:
 | 80 | PromptInput `exclude_models` carried (T5b) | data plumbing | NOT A RULE: carries the vote's exclusion to the chain |
 | 81 | keyword_validate missing-key behaviour (S17, open) | failure handling | DESIGN: pause on a missing key (doctrine), never a static retry loop |
 | 82 | card_number detector on utterance IDs (S18, open) | deterministic detector | NOMINATE ONLY: the detector nominates; a false positive is a detector refinement (Luhn / format), the judgement stays with the review |
+| 83 | voice confirmation votes captured as site `voice_profile_confirm` (T6) | capture | NOT A RULE: records each vote (prompt, model, raw reply); LIVE-OK 14:15:34 UTC |
