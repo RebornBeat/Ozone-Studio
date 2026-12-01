@@ -46,3 +46,5 @@
 - **Far cross-sentence pairs built:** sentences sharing an entity (the grammar subject / object texts) with the source but lying beyond its window reach are appended to its candidate list (a second token budget) and validated exactly like near pairs.
 - **Cross-modal container links fixed** (register entry "CROSS-MODAL LINK BUG"): not text-specific but found while reviewing the text modality-reference links.
 - **Still open:** entities / topics by traversal; Phase 4 paragraph confirmation; ContainedBy inverse; cross-chunk coreference merge; tests (a sentence whose proposed relation is false → no edge + a review row; two sentences 30 apart sharing a subject → a cross-sentence relation can form).
+
+- **Cross-chunk coreference merge (2026-12-01, EDITED):** chains with the same canonical form are nominated, a strength-N yes/no on both anchor sentences decides; confirmed → one chain; rejected → review store row kind `coreference_merge`. Test: the same name in two chunks referring to one entity merges; two different people sharing a name stay apart.

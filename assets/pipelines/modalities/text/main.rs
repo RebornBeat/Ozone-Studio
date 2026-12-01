@@ -7115,6 +7115,48 @@ Return ONLY valid JSON with a single one-word answer:
                     }
                 }
             }
+            // CROSS-CHUNK COREFERENCE MERGE (2026-12-01, MASTER_OPEN_ITEMS 11): chains are found by pairwise windows, so the same entity mentioned far
+            // apart (or in different chunks) forms SEPARATE chains. Chains whose canonical forms match (case-insensitive, ≥ 3 chars) are only NOMINATED
+            // as the same entity; a strength-N yes/no on the two anchor sentences decides. A confirmed pair is merged: the later chain's mentions join
+            // the earlier chain (duplicates by sentence id skipped). A rejected pair stays separate and is kept in the review store.
+            let mut chain_results = chain_results;
+            let mut i = 0;
+            while i < chain_results.len() {
+                let key = chain_results[i].canonical_form.trim().to_lowercase();
+                let mut j = i + 1;
+                while key.chars().count() >= 3 && j < chain_results.len() {
+                    if chain_results[j].canonical_form.trim().to_lowercase() == key {
+                        let sent_of = |c: &CoreferenceChain| c.mentions.first().and_then(|m| all_sentences.iter().find(|(id, _)| *id == m.sentence_id).map(|(_, t)| t.clone()));
+                        if let (Some(a), Some(b)) = (sent_of(&chain_results[i]), sent_of(&chain_results[j])) {
+                            let q = format!(
+                                r#"Two passages of one text each mention "{name}".
+
+PASSAGE A: "{a}"
+PASSAGE B: "{b}"
+
+QUESTION: does "{name}" refer to the SAME entity in both passages?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#,
+                                name = chain_results[i].canonical_form
+                            );
+                            if self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                                let later = chain_results.remove(j);
+                                for m in later.mentions {
+                                    if !chain_results[i].mentions.iter().any(|x| x.sentence_id == m.sentence_id && x.text == m.text) {
+                                        chain_results[i].mentions.push(m);
+                                    }
+                                }
+                                continue; // same j now holds the next chain
+                            } else {
+                                catch_rejected_candidate("coreference_merge", "coreference_merge_vote", 0, &serde_json::json!({ "canonical_form": chain_results[i].canonical_form }), &format!("{a} || {b}"));
+                            }
+                        }
+                    }
+                    j += 1;
+                }
+                i += 1;
+            }
             for chain in chain_results {
                 if let Some(first_id) = chain.mentions.first().map(|m| m.sentence_id) {
                     if let Some(chunk) = chunks
