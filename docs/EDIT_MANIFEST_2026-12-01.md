@@ -295,3 +295,11 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - **UI:** `ui/node_modules/.bin/tsc --noEmit -p ui/tsconfig.json` → exit 0, no errors (PrivacyChip, StatusBar, VaultChip, ReviewStoreView incl. the stalls / retries / judgment-rollup blocks, ForkLineageView + amtLineage grafts, the text node / edge renderers).
 - **Rust:** all 54 changed `.rs` files parse (`rustfmt --emit stdout`, parse-only; proven to flag a broken file) — NOT a compile: type, borrow and trait errors remain possible until the build pass.
 - **Data files:** `graph_derivation_rules.json`, `reserved_edge_types.json` parse; the relationship ledger check (`audit_relationship_emission.py --check-buckets`) passes (0 silent / 0 duplicate / 0 unreasoned).
+
+## Third pass additions (2026-12-01, later) — every file touched
+- `assets/pipelines/modalities/text/main.rs`: grammar-edge vote, far cross-sentence pairs, ContainedBy inverse, cross-chunk coreference merge, Phase 4 paragraph confirmation, `link_to_modality` typed relations + `linked_graph_candidates`.
+- `src/orchestrator/graphs.rs`: `link_action_for` (cross-modal payload per pipeline). `src/grpc/mod.rs` + `ui/src/views/capture/ReviewStoreView.tsx`: `/capture/judgment-rollup` + tab.
+- `assets/pipelines/modalities/radar/main.rs`: `LocatedAt`. `assets/pipelines/modalities/reserved_edge_types.json`: ledger move.
+- `assets/pipelines/modalities/code/main.rs`: documentation_coverage / has_doc, test_coverage / tested_by, manifest `dependency_kind`, `imported_items`, TypeDependency, judged layer + pattern (`CreateGraph.judge`), `JudgeRelations`, `NominateAndJudge` (+ chunked pieces), `ParsePython`, native Python in Analyze (`OZONE_CODE_PYTHON_NATIVE`).
+- **NEW FILE** `assets/pipelines/modalities/code/pysyn.rs` (+ 1 unit test).
+- Docs: `TO_EMIT_NEXT_TRIAGE_2026-12-01.md`, `CODE_CALL_GRAPH_REDUNDANCY_LEDGER_2026-12-01.md`, FULL_STATE §16–§20, MASTER_OPEN_ITEMS §H / §I, register §V, ZERO_SHOT §45.
