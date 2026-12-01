@@ -87,3 +87,11 @@
 - **New visible statuses:** `awaiting_extractor` (with the reason; re-runs when the file changes or an extractor is added) and `malformed` (the host-readiness check failed; re-runs when the file changes). `not_accepted` is retired.
 - **So in this matrix:** "NOT ACCEPTED" now reads **"links; awaiting extractor"**. Every row stays an open extractor EDIT, and none of those files is refused anymore.
 - **Measurement direction (agreed):** the native engines measure. Graph-tool extractors build and record graphs; those that parse raw files in Python (dna, protein, kin, geo, chem, text, audio onsets, pcb, phylo, net, grid, sigseries, expr, grn) move onto native readers. Every measure they have that the engine lacks is PORTED FIRST, so no work is lost. **Inventory and port list:** the next EDIT.
+
+## 2026-12-01: `.gml` route (register T3; additive)
+- `.gml` moved from the TEXT list to the graph-tool list: `graph_extractor_for_extension("gml") => "network"`.
+  - graph-mcp `net.py` reads it with the NATIVE network engine `ReadEdgeList` (network/edgelist.rs).
+  - Verified on the real karate.gml: 34 nodes, 78 edges, 1 component, max degree 17 (member 34). These match the published Zachary values.
+- NOT routed to the `network_topology` host pipeline (123): that pipeline's meaning is IT topology (hosts / subnets / zones), a different modality.
+- graphml / gexf / dot / net / pajek / cyjs stay TEXT until a native reader exists for each (checked per format).
+- One table: `assets/pipelines/shared/modality_ext.rs` is shared by the host and file_link via `#[path]`, so both see the change. A file linked earlier as Text keeps its old row until it is re-linked or its route is re-read by graph-on-link.

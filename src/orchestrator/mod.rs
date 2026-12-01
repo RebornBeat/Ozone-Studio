@@ -5591,12 +5591,9 @@ impl PromptOrchestrator {
             }
             return Ok(());
         }
-        let hard_ms = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(14400) * 1000;
+        // T1 (2026-12-01): no limit: the walk waits for the running reflection however long it takes (logged every minute), never refuses.
         let mut waited_ms = 0u64;
         while crate::consciousness::store::i_loop_busy() {
-            if waited_ms >= hard_ms {
-                return Err(format!("the I-Loop reflection was still running after {} s — the walk was not started", hard_ms / 1000));
-            }
             if waited_ms % 60_000 == 0 {
                 tracing::info!(waited_secs = waited_ms / 1000, "walk start: waiting for a running I-Loop reflection to finish");
             }
@@ -6157,10 +6154,14 @@ mod tests {
 /// queried the store in the last 300 s — `pipeline_activity_within`, the non-model signal) and is abandoned only when both are stale or
 /// at the hard ceiling `OZONE_WATCHDOG_HARD_SECS` (default 14400). Known limit: the signals are process-wide, so unrelated concurrent
 /// work can keep a genuinely hung call alive until the hard ceiling.
+/// T1 (operator 2026-12-01: "there is no limit … we never kill, it pauses and resumes"): this watchdog NEVER abandons the call any more
+/// (the stall abandon and the 4 h hard ceiling are GONE). Past `stall_secs`, a call with no progress signal for 300 s is reported as STALLED
+/// (a WARN every 5 min, with its age) and is kept; stopping it is a PAUSE by its caller / the operator, never a timer. `Err` is no longer
+/// produced; the signature stays so callers compile unchanged.
 async fn progress_bounded<F: std::future::Future>(stall_secs: u64, fut: F) -> Result<F::Output, ()> {
     tokio::pin!(fut);
     let started = std::time::Instant::now();
-    let hard: u64 = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(14400);
+    let mut last_warn: u64 = 0;
     loop {
         tokio::select! {
             out = &mut fut => return Ok(out),
@@ -6168,8 +6169,9 @@ async fn progress_bounded<F: std::future::Future>(stall_secs: u64, fut: F) -> Re
                 let elapsed = started.elapsed().as_secs();
                 if elapsed >= stall_secs {
                     let working = crate::model_ledger::model_activity_within(300) || crate::model_ledger::pipeline_activity_within(300) || crate::agent_requests::has_pending();
-                    if !working || elapsed >= hard {
-                        return Err(());
+                    if !working && elapsed.saturating_sub(last_warn) >= 300 {
+                        last_warn = elapsed;
+                        tracing::warn!(secs = elapsed, "call STALLED: no progress signal for 300 s — kept, never killed (T1); pause it to stop it");
                     }
                 }
             }

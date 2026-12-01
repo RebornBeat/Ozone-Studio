@@ -3161,6 +3161,8 @@ Return ONLY valid JSON with a single one-word answer:
                 .sentence_order_validation(chunk_text, last_original.as_deref(), &cand)
                 .await;
             if !order_ok {
+                // T2: the rejected candidate is kept for review.
+                catch_rejected_candidate("sentence", "sentence_order_validation", chunk_index, &serde_json::json!({"order": cand.order, "span_start": cand.span_start, "span_end": cand.span_end, "corrected": cand.corrected}), &cand.original);
                 consecutive_rejections += 1;
                 if consecutive_rejections >= 2 {
                     tracing::warn!(
@@ -3178,6 +3180,8 @@ Return ONLY valid JSON with a single one-word answer:
             // carryover) — otherwise the span guard already decided.
             if last_span_end.is_none() && !seen.is_empty() {
                 if !self.sentence_duplicate_validation(&seen, &cand).await {
+                    // T2: the rejected candidate is kept for review.
+                    catch_rejected_candidate("sentence", "sentence_duplicate_validation", chunk_index, &serde_json::json!({"order": cand.order, "span_start": cand.span_start, "span_end": cand.span_end}), &cand.original);
                     continue;
                 }
             }
@@ -3557,7 +3561,10 @@ Return ONLY valid JSON with a single one-word answer:
                 }
                 scan_offset = Self::ceil_to_char_boundary(chunk_text, pos + 1);
             } else {
-                // Rejected — advance past the marker to avoid a loop.
+                // Rejected — advance past the marker to avoid a loop. T2: the candidate is kept for review.
+                let from = Self::floor_to_char_boundary(chunk_text, pos.min(chunk_text.len()));
+                let to = Self::floor_to_char_boundary(chunk_text, (pos + 200).min(chunk_text.len()));
+                catch_rejected_candidate("section", "validate_section_event", chunk_index, &event, &chunk_text[from..to]);
                 scan_offset = Self::ceil_to_char_boundary(chunk_text, pos + 1);
             }
         }
@@ -3744,7 +3751,13 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
                 .validate_paragraph(chunk_text, &event, last_end.unwrap_or(0))
                 .await
             {
-                // Rejected — advance past the proposed start to avoid a loop.
+                // Rejected — advance past the proposed start to avoid a loop. T2: the candidate is kept for review.
+                {
+                    let st = event.get("start").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(0).min(chunk_text.len());
+                    let en = event.get("end").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(chunk_text.len()).min(chunk_text.len()).max(st);
+                    let (a, b) = (Self::floor_to_char_boundary(chunk_text, st), Self::floor_to_char_boundary(chunk_text, en));
+                    catch_rejected_candidate("paragraph", "validate_paragraph", chunk_index, &event, &chunk_text[a..b]);
+                }
                 if let Some(s) = event.get("start").and_then(|s| s.as_u64()) {
                     last_end = Some(
                         Self::ceil_to_char_boundary(chunk_text, s as usize + 1)
@@ -4013,6 +4026,8 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
                 .validate_modality(chunk_text, &event, last_end.unwrap_or(0))
                 .await
             {
+                // T2: the rejected candidate is kept for review.
+                catch_rejected_candidate("embedded_modality", "validate_modality", chunk_index, &event, &chunk_text[Self::floor_to_char_boundary(chunk_text, s)..Self::floor_to_char_boundary(chunk_text, e)]);
                 last_end = Some(
                     Self::ceil_to_char_boundary(chunk_text, s + 1).min(chunk_text.len()),
                 );
@@ -8202,6 +8217,40 @@ fn trim_to_sentence_boundary(
 /// append-only review catch (`<data_dir>/model_calls/confetti_catch.jsonl`: site, attempt, trace ids, the WHOLE raw text, candidate count) —
 /// so nothing is lost and the operator/meta review can act on it. A write failure is loud (stderr), never silent. Marking the affected
 /// graph item as pending-review (instead of absent) still needs the review queue's home to be confirmed (edit #523b).
+/// T2 (operator 2026-12-01: rejected candidates are KEPT FOR REVIEW, never silently skipped; register S9). A section / paragraph / sentence /
+/// embedded-modality candidate that a validation rejected is written with what it proposed (its offsets as the pipeline holds them: BYTES, after the
+/// L16 reply conversion), the text it covered,
+/// the stage that rejected it) to `model_calls/rejected_candidates.jsonl`, status `caught_for_review` — the same review store pattern as
+/// `catch_confetti`. The loop's own advance (past the proposed start) is unchanged; only the silent loss is gone.
+fn catch_rejected_candidate(kind: &str, stage: &str, chunk_index: u32, candidate: &serde_json::Value, covered_text: &str) {
+    use std::io::Write;
+    let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&dir).join("model_calls").join("rejected_candidates.jsonl");
+    let row = serde_json::json!({
+        "ts": chrono::Utc::now().to_rfc3339(),
+        "kind": kind,
+        "rejected_by": stage,
+        "chunk_index": chunk_index,
+        "candidate": candidate,
+        "covered_text": covered_text,
+        "trace_id": std::env::var("OZONE_TRACE_ID").ok().filter(|s| !s.is_empty()),
+        "parent_span": std::env::var("OZONE_PARENT_SPAN").ok().filter(|s| !s.is_empty()),
+        "source_path": std::env::var("OZONE_SOURCE_PATH").ok().filter(|s| !s.is_empty()),
+        "status": "caught_for_review",
+    });
+    let result = (|| -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        f.write_all(format!("{}\n", row).as_bytes())?;
+        f.sync_data()
+    })();
+    if let Err(e) = result {
+        eprintln!("catch_rejected_candidate: FAILED to record the rejected {kind} at {}: {e} (candidate NOT persisted)", path.display());
+    }
+}
+
 fn catch_confetti(site: &str, attempt: u32, raw: &str) {
     use std::io::Write;
     let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());

@@ -48,7 +48,7 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         | "csv" | "tsv" | "env" | "gitignore" | "dockerignore" | "editorconfig"
         | "cif" | "mol2" | "cml" | "cdxml" | "rxn" | "ct"
         | "gff" | "gff3" | "gtf" | "vcf" | "sam" | "bed" | "wig" | "nex" | "nexus" | "phy" | "phylip" | "aln"
-        | "graphml" | "gexf" | "dot" | "gml" | "net" | "pajek" | "cyjs"
+        | "graphml" | "gexf" | "dot" | "net" | "pajek" | "cyjs"   // .gml → graph tool `network` (T3 2026-12-01, below)
         | "sbml" | "owl" | "obo" | "biopax" | "rxnml" | "hmdb" | "kegg" => "text",
 
         // ── code (incl. structured text the host treats as code, and ui documents read as source text)
@@ -118,6 +118,11 @@ pub fn graph_extractor_for_extension(ext: &str) -> Option<&'static str> {
         "kicad_pcb" => "pcb",
         "nwk" | "newick" | "tre" | "tree" => "phylogeny",
         "npz" => "signal",   // (route() checks the members first: only the signal layout goes to the graph tool)
+        // T3 (2026-12-01): a generic graph file (GML) → the graph tool's `network` extractor, which reads it with the NATIVE network engine
+        // (`ReadEdgeList`, network/edgelist.rs; verified on karate.gml: 34 nodes, 78 edges, max degree 17). NOT the network_topology host
+        // pipeline (IT hosts / subnets / zones: a different meaning). Only .gml moves: graphml / gexf / dot / net / pajek / cyjs stay text
+        // until a native reader exists for each (checked per format, not assumed).
+        "gml" => "network",
         "cif" => "protein_structure",   // only when explicitly asked: .cif is accepted as TEXT by the table (collision rule); this names the structure route
         _ => return None,
     })

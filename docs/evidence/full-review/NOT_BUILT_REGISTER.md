@@ -756,3 +756,14 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
 - **T9 (P9) live self-heard renders join the Voice Box EVALUATION set (decided):** as evaluation material labelled "engine output", never as ground truth for fitting.
 - **T10 live training (decided: stays OFF):** not switched on until T1 / T4 are built and the Voice Box §9 run order (P2) has run; readiness is re-reviewed then.
 - **T11 .csv IMU (decided):** stays text unless a column map / units / rate is declared with the file (the route table's own reason). The real uci_standing.csv gets a declared map in the data manifest, then the IMU route.
+- **T1 / T2 / T3 EDITED (2026-12-01 ~13:40 UTC, not yet compiled):**
+  - **T1:** no time-based kill anywhere on the pipeline path.
+    - `src/pipeline/executor.rs`: ABS_CEILING (1800 s soft + 300 s no-progress) and OZONE_CHILD_HARD_CEILING_SECS (14400 s) REMOVED; the only stop is the caller's cancel (pause).
+    - `src/orchestrator/mod.rs` `progress_bounded`: never abandons; WARN "STALLED" every 5 min; the walk's wait for a running I-Loop has no ceiling.
+    - `src/orchestrator/adapters.rs` backstop: never abandons; WARN every 5 min.
+    - **Remaining (T1b):** resume from progress (checkpointed text chunks / sections / paragraphs / votes) instead of from zero after a pause; graph-on-link's retry still restarts a job from the start.
+  - **T2:** text/main.rs `catch_rejected_candidate` → `model_calls/rejected_candidates.jsonl` (status caught_for_review) at every rejection: section, paragraph, embedded modality, sentence order, sentence duplicate. Offsets in bytes (post-L16), the covered text, the rejecting stage.
+  - **T3:** `.gml` → graph tool `network` (modality_ext; native ReadEdgeList verified on karate.gml); NOT network_topology. Documented in WORKSPACE_EXTENSION_MATRIX.
+  - **Build + restart order:** text pipeline, file_link, host release (guarded), then a host restart. That restart also activates S11 fix 2 (vote parser).
+  - **Then:** re-link karate.gml (re-route); the 6 repaired files graph; serve.
+  - **Next window:** T4 (3-way vote), T5 (site / exclusion on all paths), T6 (voice vote capture), T7 (one main AMT), T8 (indicators), T1b (resume from progress).

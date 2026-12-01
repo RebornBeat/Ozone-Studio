@@ -175,8 +175,10 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             // is a STALL budget, not a wall-clock cap. Past `watchdog_secs` the invocation is kept while a model call made progress in
             // the last 300 s (the prompt binary stamps liveness while streaming); it is abandoned when it stalls, or at a very large
             // hard ceiling (OZONE_WATCHDOG_HARD_SECS, default 14400). A pipeline that does no model calls gets the old behaviour.
-            let hard: u64 = std::env::var("OZONE_WATCHDOG_HARD_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(14400);
+            // T1 (operator 2026-12-01: never kill — pause and resume): the stall abandon and the hard ceiling are GONE. A stalled invocation
+            // is reported (WARN every 5 min) and kept; only its caller / the operator stops it, as a pause.
             let started = std::time::Instant::now();
+            let mut last_warn: u64 = 0;
             tokio::pin!(exec_fut);
             loop {
                 tokio::select! {
@@ -185,15 +187,9 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
                         let elapsed = started.elapsed().as_secs();
                         if elapsed >= watchdog_secs {
                             let working = crate::model_ledger::model_activity_within(300) || crate::agent_requests::has_pending();
-                            if !working || elapsed >= hard {
-                                tracing::error!(
-                                    pipeline_id,
-                                    secs = elapsed,
-                                    "WATCHDOG: pipeline invocation stalled (no model-call progress for 300s) or hit the hard ceiling — failing loudly (hung call abandoned; note the underlying subprocess, if any, may outlive this future)"
-                                );
-                                return Err(format!(
-                                    "watchdog timeout after {elapsed}s — pipeline {pipeline_id} invocation made no progress"
-                                ));
+                            if !working && elapsed.saturating_sub(last_warn) >= 300 {
+                                last_warn = elapsed;
+                                tracing::warn!(pipeline_id, secs = elapsed, "pipeline invocation STALLED: no model-call progress for 300 s — kept, never killed (T1)");
                             }
                         }
                     }

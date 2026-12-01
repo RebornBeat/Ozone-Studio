@@ -14,15 +14,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-/// Hard bound for one pipeline child: an absolute wall-clock ceiling only.
-/// Operator direction (2026-10-07): "silence is not evidence of a hang" — a
-/// reasoning model can think for minutes with no stdout, so an idle-silence
-/// kill (briefly tried the same day) would kill working calls mid-thought.
-/// The only kill trigger left is ABS_CEILING in run_child_bounded: a child
-/// that outlives it is killed regardless of whether it was silent or
-/// streaming the whole time. Naming WHICH internal call is actually stuck
-/// (vs. merely slow) needs a call-start marker protocol with its own shared
-/// state — deferred, see docs/REVIEW_WATCHDOG_2026-10-07.md §10.
+/// NO time bound for a pipeline child (T1, operator 2026-12-01: "there is no limit … we never kill, it pauses and resumes"). A child runs
+/// as long as it works, silent or streaming ("silence is not evidence of a hang", 2026-10-07). The only stop is its caller's cancel
+/// (the caller's future dropped: an operator stop, shutdown or pause). Resuming from the progress made (not from zero) is the
+/// caller's checkpoint work (register T1b).
 // (The former blind watchdog+30 budget, the per-pipeline 3× table tried on
 // 2026-10-07, AND the 150s idle-silence kill tried the same day — all GONE.)
 
@@ -104,7 +99,7 @@ fn run_child_bounded(
     // silent or streaming, up to this one absolute bound. Diagnosing a
     // genuine hang (vs. merely slow) is deferred to the call-start marker
     // protocol — see docs/REVIEW_WATCHDOG_2026-10-07.md §10.
-    const ABS_CEILING: std::time::Duration = std::time::Duration::from_secs(1800);
+    // (T1 2026-12-01: ABS_CEILING removed; nothing is killed for time.)
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -228,7 +223,6 @@ fn run_child_bounded(
     // forwarded to tracing at info level as they arrive, prefixed with the
     // execution id so concurrent children stay attributable. stdout is NOT
     // streamed: it carries the result JSON and is parsed after exit.
-    let spawn_time = std::time::Instant::now();
     let out_rx = drain(child.stdout.take().unwrap(), activity.clone(), None, None);
     let err_rx = drain(
         child.stderr.take().unwrap(),
@@ -241,23 +235,12 @@ fn run_child_bounded(
         if let Some(status) = child.try_wait()? {
             break status;
         }
+        // T1 (operator 2026-12-01): "there is no limit … we never kill, it pauses and resumes, never killed". No time-based kill exists any
+        // more (the 1800 s soft ceiling + 300 s no-progress rule and the 14400 s hard ceiling are GONE: the soft rule killed a live text
+        // analysis at 2 h 17 min while it waited on a vote, and graph-on-link's retry restarted it from zero — register S15). The ONLY stop
+        // is the caller's own cancel (its future dropped: operator stop / shutdown / pause), which is the pause path.
         let reason = if cancel.load(Ordering::SeqCst) {
-            Some("its caller was dropped".to_string())
-        } else if std::time::Instant::now() - spawn_time > ABS_CEILING && {
-            // PROGRESS-AWARE (operator 2026-11-06: "timeouts should not be a limiter as long as it is doing work"). Past the soft
-            // ceiling the child is kept ONLY while it is demonstrably working: it wrote to stdout/stderr, or a model call (its own or a
-            // nested prompt call) made progress, within the last 300 s. The prompt binary now streams and stamps liveness, so "silent"
-            // finally means "stalled". A very large HARD ceiling (OZONE_CHILD_HARD_CEILING_SECS, default 14400) still applies.
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-            let child_idle_s = now_ms.saturating_sub(activity.load(Ordering::Relaxed)) / 1000;
-            let hard: u64 = std::env::var("OZONE_CHILD_HARD_CEILING_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(14400);
-            let working = child_idle_s < 300 || crate::model_ledger::model_activity_within(300) || crate::agent_requests::has_pending();
-            !working || (std::time::Instant::now() - spawn_time).as_secs() > hard
-        } {
-            Some(format!("ceiling ({}s soft, no progress for 300s or hard limit)", ABS_CEILING.as_secs()))
+            Some("its caller was dropped (paused or stopped by its caller)".to_string())
         } else {
             None
         };
