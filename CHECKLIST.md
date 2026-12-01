@@ -8013,3 +8013,4 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [x] T2 LIVE-OK 14:45 UTC (rejected paragraph kept for review); the rejection came from FAILED votes (S21 + S2) → T4 urgent
 - [ ] T4: unit-tested (text 45/0/1); host build + restart pending
 - [x] W5 host 15:28 UTC: T4 live (verifying)
+- [ ] S22 text windows/paths review: 4a gap coverage, 4b SLM→Path2 not wired, 4c line-record paragraphs, T4-in-window decision (docs/TEXT_WINDOWS_PATHS_AND_VOTES_REVIEW_2026-12-01.md)

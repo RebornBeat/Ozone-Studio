@@ -859,3 +859,10 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Live:** after the pipelines + host are rebuilt; the running text job keeps the old binary until its next spawn.
   - **TESTED (2026-12-01 10:57 local):** text crate 45 / 0 / 1 incl. `a_failed_vote_is_asked_again_never_counted_as_no`; host test + release build running.
 - **W5 (2026-12-01 15:28 UTC):** host restarted with T4 live (host release 24m31s, rc 0). Live check: no further rejected_candidates rows caused by failed votes, and host-side 'vote FAILED … retry N' lines on failures. The transcript restarted from zero (T1b not built).
+- **S22 TEXT WINDOWS / PATHS / VOTES REVIEW (2026-12-01; full: docs/TEXT_WINDOWS_PATHS_AND_VOTES_REVIEW_2026-12-01.md):**
+  - (4a) Path 1 lists sentences only inside ACCEPTED paragraphs, so rejected spans' text is missing from the graph in the mixed case.
+  - (4b) model-class routing (SLM → Path 2) is described but NOT WIRED: every graph-on-link text job runs Path 1.
+  - (4c) "paragraph" on line-record text gets opposite verdicts by model.
+  - (4d) = T1b.
+  - §3: T4 holds the window on a failed vote (decision: keep, or window-aware for in-window structural votes).
+  - §5: 7 modalities (audio, chemistry, code, DNA, EEG, image, video) have NO model-call site: measurement-only, correct in the call graph; the presentation's "others have one" applies to the 20 pipelines with model calls.
