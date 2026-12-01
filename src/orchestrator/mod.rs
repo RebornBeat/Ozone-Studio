@@ -2593,8 +2593,42 @@ impl PromptOrchestrator {
     async fn gather_methodologies(&self, state: &mut OrchestrationState) -> Result<(), String> {
         let stage_start = std::time::Instant::now();
 
-        // Search methodologies by keywords via ZSEI
-        let methodology_ids = self
+        // GRAPH FIRST, KEYWORDS SECOND (operator 2026-11-16 "we depend more on graphed data vs keywords", restated 2026-12-01: "graph first,
+        // keyword second"). Before: keyword search ran first and graph reach only expanded FROM the keyword hits, so the graph depended on the
+        // keywords. Now the graph leads: a span-out along the captured relationships from what THIS RUN already holds (attached-file graphs,
+        // prompt modality / chunk graphs, the project and workspace containers) reaches Methodology containers through the edges — no keyword
+        // involved; keyword search then ADDS what the graph did not reach; the union (graph first) goes on to the edge widening and the
+        // relevance filter below. A run with no captured graphs yet gets an empty graph set, honestly (the keyword set stands alone).
+        let graph_first: Vec<u64> = {
+            let mut seeds: Vec<span_out::SpanSeed> = Vec::new();
+            for id in state.file_graphs.values() {
+                seeds.push(span_out::SpanSeed::new(*id, 1.0, "attached-file graph"));
+            }
+            for id in state.modality_graphs.values() {
+                seeds.push(span_out::SpanSeed::new(*id, 1.0, "prompt modality graph"));
+            }
+            for id in &state.chunk_graph_ids {
+                seeds.push(span_out::SpanSeed::new(*id, 0.9, "prompt chunk graph"));
+            }
+            if let Some(id) = state.request.project_id {
+                seeds.push(span_out::SpanSeed::new(id, 0.8, "project"));
+            }
+            if let Some(id) = state.request.workspace_id {
+                seeds.push(span_out::SpanSeed::new(id, 0.6, "workspace"));
+            }
+            if seeds.is_empty() {
+                Vec::new()
+            } else {
+                let budget = (state.model_context_limit / 8).max(256);
+                let scope = span_out::SpanScope { project_id: state.request.project_id, workspace_id: state.request.workspace_id };
+                let r = span_out::span_out_scoped(&self.store, &self.data_dir, seeds, budget, Some(scope)).await;
+                tracing::info!(stage = 3, reached = r.items.len(), "methodology gather: graph-first span-out from the run's captured graphs");
+                r.items.iter().filter(|i| i.container_type.eq_ignore_ascii_case("Methodology")).map(|i| i.id).collect()
+            }
+        };
+
+        // Search methodologies by keywords via ZSEI (SECOND: adds what the graph did not reach)
+        let keyword_ids = self
             .store
             .search_by_keywords(
                 // ALL request keywords (no-cap doctrine, audit #3): methodology gathering is the heart of Stage 3 — it used to search only
@@ -2605,10 +2639,18 @@ impl PromptOrchestrator {
             .await
             .unwrap_or_default();
 
+        // the union, graph first, each id once
+        let mut methodology_ids: Vec<u64> = Vec::new();
+        for id in graph_first.iter().chain(keyword_ids.iter()) {
+            if !methodology_ids.contains(id) {
+                methodology_ids.push(*id);
+            }
+        }
         state.methodologies = methodology_ids;
         // HIT capture: every methodology gathered for this request (the negative class unless it is later applied or kept)
         for id in &state.methodologies {
-            crate::keyword_program::record_event("gathered", *id, &state.keywords, serde_json::json!({"via": "keyword-search"}));
+            let via = if graph_first.contains(id) { "graph-span-out" } else { "keyword-search" };
+            crate::keyword_program::record_event("gathered", *id, &state.keywords, serde_json::json!({"via": via}));
         }
 
         // METHODOLOGY FLOOR (operator, 2026-10-01: "methodologies created
