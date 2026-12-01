@@ -320,3 +320,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 
 Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it in [dev-dependencies] → DependsOn dependency_kind=dev; a package absent from the manifest → null; package.json peerDependencies → peer.
 | code DependsOn imported_items + call_count | code/main.rs | EDITED | — | this commit |
+| code test_coverage (structural) + tested_by | code/main.rs | EDITED | — | this commit |

@@ -3712,6 +3712,27 @@ fn build_graph_nodes_edges(
                 },
             });
         }
+        // TEST COVERAGE (spec §8 `QualityMetrics.test_coverage`, 2026-12-01): STRUCTURAL, from the Tests edges above — `tested_by` on each non-test function
+        // (distinct test functions that call it) and, on the file, the share of non-test functions with at least one. This is "called from a test in this
+        // file", NOT line / branch coverage (stated in `test_coverage_basis`); None when the file has no non-test function.
+        {
+            let mut by: HashMap<u64, usize> = HashMap::new();
+            for e in &edges { if matches!(e.edge_type, CodeEdgeType::Tests) { *by.entry(e.to_node).or_insert(0) += 1; } }
+            let mut total = 0usize; let mut covered = 0usize;
+            for n in nodes.iter_mut() {
+                if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && !test_ids.contains(&n.node_id) {
+                    let c = by.get(&n.node_id).copied().unwrap_or(0);
+                    total += 1; if c > 0 { covered += 1; }
+                    n.properties.insert("tested_by".to_string(), serde_json::json!(c));
+                }
+            }
+            if total > 0 {
+                if let Some(fnode) = nodes.iter_mut().find(|x| x.node_id == file_node_id) {
+                    fnode.properties.insert("test_coverage".to_string(), serde_json::json!(covered as f64 / total as f64));
+                    fnode.properties.insert("test_coverage_basis".to_string(), serde_json::json!("share of non-test functions called by a test-named function in this file (structural; not line or branch coverage)"));
+                }
+            }
+        }
     }
 
     (nodes, edges)
