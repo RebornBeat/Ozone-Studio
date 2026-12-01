@@ -1,5 +1,7 @@
 # OZONE STUDIO — Text Modality Processing Guide
 
+> **IMPLEMENTATION STATUS 2026-12-01 (later; EDITED, not compiled):** the graph this guide specifies is now built in `create_graph`: Document → Section (nested by level) → Paragraph → Sentence; `Follows` / `Precedes` (sentences and paragraphs); grammar structure (`SubjectOf` / `ObjectOf` / `ModifiedBy`, verb + modifier nodes); `Coreferences`; `ModalityReference` nodes; cross-sentence relations with window-derived reach, verbatim evidence and a strength-N vote. The default analysis is **Path 3** (sentences first; layout nominates, the `text_paragraph_boundaries` call site proposes, a vote settles disagreement). Still as the guide DESIGNED but not built that way: entities / topics / keywords derived by TRAVERSING the grammar graph (they are extracted separately), Phase 4 confirmation of paragraphs from graph evidence. Detail: `docs/TEXT_RELATIONSHIPS_AND_GRAMMAR_REVIEW_2026-12-01.md`, `docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md`.
+
 ## The Processing Flow
 
 ```
