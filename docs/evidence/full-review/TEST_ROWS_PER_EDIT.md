@@ -284,3 +284,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E6 tool-only model in the router | (no edit: router-side, unnamed) | DESIGN RESULT | T4 covers the failed attempt | this commit |
 | E8 privacy + P2P indicators | src/privacy.rs, lib.rs, jurisdiction/policy.rs, grpc/mod.rs, ui PrivacyChip + StatusBar + ozoneClient | EDITED (tests written in privacy.rs) | — | this commit |
 | E12 graft provenance + UI | amt.rs, grpc/mod.rs, ui amtLineage.ts + ForkLineageView.tsx | EDITED | — | this commit |
+| E11 vault keys for chain calls | (existing: execute_api env fallback + provider_env_for_pipelines) | SATISFIED, no edit | — | this commit |

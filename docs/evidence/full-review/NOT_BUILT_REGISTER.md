@@ -937,3 +937,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - `data/amtLineage.ts` `loadAmtGrafts` + `AmtGraft`;
     - `views/hierarchy/ForkLineageView.tsx` `GraftSection` in the detail panel: a fork shows what it grafted into main; main shows every graft received; "a fork existing ≠ it grafted" is shown explicitly.
   - Stale "v2, next" labels corrected additively in AMT_EXPANSION.md + STATE_CAPTURE.md.
+- **E11 DESIGN SATISFIED BY EXISTING CODE (2026-12-01, vault item b): no edit.**
+  - prompt/main.rs `execute_api` takes the key from the override / config `api_key`, else from env `api_key_env`.
+  - The executor injects vault ApiKey items (label = env-var name) into every pipeline child's env while the vault is unlocked (`provider_env_for_pipelines`).
+  - So any chain call whose model entry has no raw `api_key` already reads the vault key. Chain calls use config.toml's keys only because they are present (operator: leave config.toml for now).
+  - Switching to vault-only = removing those config values (operator action; no code).
