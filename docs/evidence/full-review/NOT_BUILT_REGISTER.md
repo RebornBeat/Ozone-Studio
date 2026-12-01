@@ -885,3 +885,11 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **U9:** register §Q (18 designed call sites).
   - **U10:** vault item (b): chain calls read provider keys from the vault (config.toml kept, operator).
   - **U11:** S20 (concurrent votes on a local voter) = operator decision recorded as open.
+- **U0 CORRECTED (operator 2026-12-01 ~16:00 UTC):** "the model routing not wired should be [a gap], it's right, … at first we use [the paths] to test, and the point was to identify all from Path 1 and Path 2, the pros from each, to make it one combined, the default PATH 3 for all models."
+  - So S22 §4b STANDS (routing not wired is a real gap).
+  - **The intended evolution:**
+    - (1) run Path 1 and Path 2 on the same files (testing);
+    - (2) identify each path's strengths and weaknesses from that evidence;
+    - (3) design and build PATH 3, one combined path, the DEFAULT for every model.
+  - My U1 ("env selector, default Path 1") is WITHDRAWN: the edit was refused by the operator before it was written (no file changed).
+  - U1 is replaced by: **U1′** a Path 1 vs Path 2 comparison (from the code now; from runs when testing resumes) → the Path 3 design → Path 3 edits.
