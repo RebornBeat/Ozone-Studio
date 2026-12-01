@@ -208,9 +208,6 @@
    "CorrelatesWith",
    "PhenotypeOf"
   ],
-  "code": [
-   "References"
-  ],
   "control": [
    "Stabilizes",
    "OutputsTrajectory",
@@ -344,9 +341,6 @@
    "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "PhenotypeOf": "NOT YET BUILT — derivation: gene → phenotype from the annotation database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
-  "code": {
-   "References": "NOT YET BUILT — derivation: identifier → definition across files (the structural call layer); same-file today (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
   "control": {
    "Stabilizes": "NOT YET BUILT — derivation: controller → plant where a stable closed loop is MEASURED (pole locations); else judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "OutputsTrajectory": "NOT YET BUILT — derivation: block → signal it outputs (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -466,7 +460,8 @@
   "code": [
    "DependsOn (external import → package, nominated)",
    "Tests (test-named function → what it calls, nominated)",
-   "fan_in / fan_out / is_recursive on function nodes"
+   "fan_in / fan_out / is_recursive on function nodes",
+   "References (function → same-file class / type named in a parameter or return type, with role; cross-file still open)"
   ],
   "radar": [
    "LocatedAt (target → GeographicLocation node, only where the detection carries a measured geo position)"
@@ -474,9 +469,9 @@
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 446,
+  "emitted": 447,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 96
+  "to_emit_next": 95
  }
 }
