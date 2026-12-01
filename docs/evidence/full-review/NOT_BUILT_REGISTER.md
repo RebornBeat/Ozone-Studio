@@ -575,3 +575,15 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - do NOT blank the leaked audit line (the audit stays append-only; the key is revoked instead).
 - **S2 (2026-12-01):** voice validation conflates "votes failed" with "not confirmed" (20 strength_n_vote attempts failed while OpenRouter had no key). See VOICE_LIVE_CAPTURE_STATE update 2026-12-01. Code fix to design: record the outcome per vote; pause + retry on a failed vote. My earlier reflection claim ("BitNet did not confirm") is unsupported, and that is recorded.
 - **S3 (2026-12-01):** the PC restarted during the host release build (vault fix); the release build was restarted. Zero-byte scan: clean; the repo is clean at 5edf43b.
+- **S2 widened (verified in code, 2026-12-01):** the cause is the SHARED vote primitive, not the voice loop.
+  - `shared/contracts/k_validation.rs:117` `confirm_consecutive_with` returns false on any answer `!= Some(want)`, so a FAILED or unparseable vote (`None`) counts exactly like a contrary vote.
+  - The voice loop maps `Err(_) => None` (`src/consciousness/voice_loop.rs` confirm_choice).
+  - **Every strength-N caller inherits this:** AMT validation, the text modality's 5× checks, the voice choice, and the removal / refinement gates.
+  - **Fail-closed** (nothing happens without real yeses) is right for the asymmetric gates. **But failure is not distinguishable from refusal:**
+    - no vote outcome is recorded per attempt;
+    - nothing pauses + retries.
+    - This conflicts with "failure pauses + resumes" and "no silent fallback".
+  - **Designed fix (NOT built; check the call-site review §A + ZERO_SHOT_CALL_REGISTRY first):**
+    - a 3-way outcome: Confirmed / Refused / Failed(cause);
+    - callers pause + retry on Failed (the existing pause/retry/resume path), and record each vote's outcome.
+  - **Operator review needed before building:** it touches every vote site.
