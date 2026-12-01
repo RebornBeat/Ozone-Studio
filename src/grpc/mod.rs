@@ -4347,6 +4347,55 @@ async fn get_unparsed_replies(
     Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
 }
 
+/// GET /capture/judgment-rollup[?subjects=1&kind=<k>] — 2026-12-01 (item 15 "hits for training"): `judgment_samples.jsonl` receives every yes/no verdict of the
+/// host AND of every pipeline (text votes, the E10 judgement sites, tool selection, branch coverage …). This streams the WHOLE file (never sampled,
+/// limited or rotated) and rolls it up per `kind`: total, yes, no, the strengths used; with `subjects=1` also per subject (every one, no top-N).
+/// A yes-rate is an OBSERVED count, not a confidence; unreadable lines are counted, never hidden. The learners (priors per kind / subject) build on this.
+async fn get_judgment_rollup(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    use std::io::BufRead;
+    let data_dir = {
+        let runtime = state.runtime.read().await;
+        runtime.config.general.data_dir.clone()
+    };
+    let want_subjects = q.get("subjects").map(|v| v == "1").unwrap_or(false);
+    let only_kind = q.get("kind").cloned();
+    let res = tokio::task::spawn_blocking(move || {
+        let path = format!("{}/judgment_samples.jsonl", data_dir);
+        let Ok(f) = std::fs::File::open(&path) else { return serde_json::json!({ "success": true, "kinds": {}, "total": 0, "unreadable_lines": 0, "file": path, "exists": false }) };
+        type Roll = (u64, u64, std::collections::BTreeMap<u64, u64>, std::collections::BTreeMap<String, (u64, u64)>);
+        let mut kinds: std::collections::BTreeMap<String, Roll> = std::collections::BTreeMap::new();
+        let (mut total, mut unreadable) = (0u64, 0u64);
+        for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+            if line.trim().is_empty() { continue; }
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { unreadable += 1; continue };
+            let (Some(kind), Some(yes)) = (v.get("kind").and_then(|k| k.as_str()), v.get("yes").and_then(|y| y.as_bool())) else { unreadable += 1; continue };
+            if only_kind.as_deref().map(|k| k != kind).unwrap_or(false) { continue; }
+            total += 1;
+            let e = kinds.entry(kind.to_string()).or_default();
+            if yes { e.0 += 1 } else { e.1 += 1 }
+            *e.2.entry(v.get("strength").and_then(|s| s.as_u64()).unwrap_or(0)).or_insert(0) += 1;
+            if want_subjects {
+                let subj = v.get("subject").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                let se = e.3.entry(subj).or_insert((0, 0));
+                if yes { se.0 += 1 } else { se.1 += 1 }
+            }
+        }
+        let out: serde_json::Map<String, serde_json::Value> = kinds.into_iter().map(|(k, (y, n, st, subs))| {
+            let mut o = serde_json::json!({ "samples": y + n, "yes": y, "no": n, "yes_rate": if y + n > 0 { y as f64 / (y + n) as f64 } else { 0.0 }, "strengths": st });
+            if want_subjects { o["subjects"] = serde_json::json!(subs.into_iter().map(|(s, (y, n))| serde_json::json!({ "subject": s, "yes": y, "no": n })).collect::<Vec<_>>()); }
+            (k, o)
+        }).collect();
+        serde_json::json!({ "success": true, "kinds": out, "total": total, "unreadable_lines": unreadable, "file": path, "exists": true })
+    }).await;
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(serde_json::json!({ "success": false, "error": format!("judgment rollup task failed: {e}") })),
+    }
+}
+
 /// GET /capture/stalls-and-retries — E14 (2026-12-01): `model_calls/stalls.jsonl` (T1: a call / pipeline invocation with no progress for
 /// 300 s, kept, never killed) and `model_calls/vote_retries.jsonl` (T4: a vote with no YES/NO answer re-asked with backoff, never counted
 /// as a no). Newest first, each list paged by `limit` (default capture limit).
@@ -6241,6 +6290,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/capture/rejected-candidates", get(get_rejected_candidates))
         // E14 (2026-12-01): T1 stall rows + T4 vote re-ask rows (were log lines only)
         .route("/capture/stalls-and-retries", get(get_stalls_and_retries))
+        .route("/capture/judgment-rollup", get(get_judgment_rollup)) // 2026-12-01: every yes/no verdict, rolled up per kind (and per subject on request)
         .route("/capture/tool-calls", get(get_tool_calls))
         .route("/config/get", post(get_config))
         .route("/config/set", post(set_config))

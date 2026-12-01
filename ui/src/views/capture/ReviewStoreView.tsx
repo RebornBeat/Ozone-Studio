@@ -68,6 +68,35 @@ const StallsAndRetries: React.FC = () => {
   );
 };
 
+/** Every yes/no verdict (host + pipelines), rolled up per kind from judgment_samples.jsonl (2026-12-01): observed counts, never a confidence. */
+const JudgmentRollup: React.FC = () => {
+  const [d, setD] = useState<{ kinds: Record<string, { samples: number; yes: number; no: number; yes_rate: number; strengths: Record<string, number> }>; total: number; unreadable_lines: number; exists: boolean } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    hostGet<any>("/capture/judgment-rollup")
+      .then((r) => !cancelled && setD(r))
+      .catch((e) => !cancelled && setErr(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (err) return <div style={{ color: "#f0b27a" }}>{err}</div>;
+  if (!d) return <div style={muted}>loading…</div>;
+  const kinds = Object.entries(d.kinds ?? {});
+  return (
+    <section style={{ minWidth: 0, marginTop: 16 }}>
+      <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Judgments by kind ({d.total}{d.unreadable_lines ? `, ${d.unreadable_lines} unreadable lines` : ""})</h3>
+      {!d.exists && <div style={muted}>No judgment sample file yet.</div>}
+      {kinds.map(([k, v]) => (
+        <div key={k} style={box}>
+          <b>{k}</b> · {v.samples} verdicts · yes {v.yes} / no {v.no} ({(v.yes_rate * 100).toFixed(1)}% yes, observed) · strengths {Object.entries(v.strengths).map(([s, n]) => `${s}×${n}`).join(", ")}
+        </div>
+      ))}
+    </section>
+  );
+};
+
 export const ReviewStoreView: React.FC = () => {
   const [kind, setKind] = useState<string>("");
   const rejected = useRows(`/capture/rejected-candidates?limit=200${kind ? `&kind=${kind}` : ""}`);
@@ -112,6 +141,7 @@ export const ReviewStoreView: React.FC = () => {
       </section>
       <div style={{ gridColumn: "1 / -1" }}>
         <StallsAndRetries />
+        <JudgmentRollup />
       </div>
     </div>
   );
