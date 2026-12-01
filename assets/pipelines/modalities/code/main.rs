@@ -3440,6 +3440,24 @@ fn build_graph_nodes_edges(
             weight: 1.0,
             properties: HashMap::new(),
         });
+        // DEPENDS-ON (spec §8 / §26, 2026-12-01): an EXTERNAL import is a dependency of the file on that package. The extractor's `is_external`
+        // flag decides (a static, stated on the edge); the package is the first path segment of the module. Direct / dev / peer / transitive
+        // classification needs the manifest (not read here) — the edge says only "imported from outside the project".
+        if import.is_external {
+            let package: String = import.module.trim_start_matches(|c: char| c == '@' || c == '/').split(|c: char| c == '/' || c == '.' || c == ':').find(|p| !p.is_empty()).unwrap_or(&import.module).to_string();
+            edges.push(CodeGraphEdge {
+                from_node: file_node_id,
+                to_node: import_node_id,
+                edge_type: CodeEdgeType::DependsOn,
+                weight: 1.0,
+                properties: {
+                    let mut props = HashMap::new();
+                    props.insert("package".to_string(), serde_json::json!(package));
+                    props.insert("basis".to_string(), serde_json::json!("import flagged external by the extractor (a nomination for 'package dependency'; manifest classification not read)"));
+                    props
+                },
+            });
+        }
 
         node_id += 1;
     }
@@ -3460,6 +3478,56 @@ fn build_graph_nodes_edges(
     for ex in &analysis.exports {
         let target = function_name_to_id.get(&ex.name).or_else(|| class_name_to_id.get(&ex.name)).or_else(|| type_name_to_id.get(&ex.name)).or_else(|| var_name_to_id.get(&ex.name)).copied();
         if let Some(t) = target { edges.push(CodeGraphEdge { from_node: file_node_id, to_node: t, edge_type: CodeEdgeType::Exports, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("export_type".to_string(), serde_json::json!(format!("{:?}", ex.export_type))); p } }); }
+    }
+
+    // CALL-GRAPH METRICS (spec §8 `CallGraphNode { fan_in, fan_out, is_recursive }`, 2026-12-01): measured from the Calls edges above and stored on
+    // each function / method node — distinct callers (fan_in), distinct callees (fan_out), and `is_recursive` (the function can reach itself
+    // through calls, direct or mutual). Same-file resolution only, like the Calls edges themselves.
+    {
+        let mut callees: HashMap<u64, Vec<u64>> = HashMap::new();
+        let mut callers: HashMap<u64, std::collections::HashSet<u64>> = HashMap::new();
+        for e in &edges {
+            if matches!(e.edge_type, CodeEdgeType::Calls) {
+                let c = callees.entry(e.from_node).or_default();
+                if !c.contains(&e.to_node) { c.push(e.to_node); }
+                callers.entry(e.to_node).or_default().insert(e.from_node);
+            }
+        }
+        let reaches_self = |start: u64| -> bool {
+            let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            let mut stack: Vec<u64> = callees.get(&start).cloned().unwrap_or_default();
+            while let Some(x) = stack.pop() {
+                if x == start { return true; }
+                if seen.insert(x) { if let Some(n) = callees.get(&x) { stack.extend(n.iter().copied()); } }
+            }
+            false
+        };
+        for n in nodes.iter_mut() {
+            if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) {
+                n.properties.insert("fan_in".to_string(), serde_json::json!(callers.get(&n.node_id).map(|s| s.len()).unwrap_or(0)));
+                n.properties.insert("fan_out".to_string(), serde_json::json!(callees.get(&n.node_id).map(|v| v.len()).unwrap_or(0)));
+                n.properties.insert("is_recursive".to_string(), serde_json::json!(reaches_self(n.node_id)));
+            }
+        }
+        // TESTS (2026-12-01): a function NAMED as a test calls the code it tests. The name is a static NOMINATION (stated on the edge); the call is measured.
+        let is_test = |name: &str| { let l = name.to_ascii_lowercase(); l.starts_with("test_") || (l.starts_with("test") && name.chars().nth(4).map(|c| c.is_uppercase()).unwrap_or(false)) || l.ends_with("_test") };
+        let test_ids: std::collections::HashSet<u64> = nodes.iter().filter(|n| matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && is_test(&n.name)).map(|n| n.node_id).collect();
+        let tested: Vec<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, CodeEdgeType::Calls) && test_ids.contains(&e.from_node) && !test_ids.contains(&e.to_node)).map(|e| (e.from_node, e.to_node)).collect();
+        let mut seen_pairs: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for (t, f) in tested {
+            if !seen_pairs.insert((t, f)) { continue; }
+            edges.push(CodeGraphEdge {
+                from_node: t,
+                to_node: f,
+                edge_type: CodeEdgeType::Tests,
+                weight: 1.0,
+                properties: {
+                    let mut props = HashMap::new();
+                    props.insert("basis".to_string(), serde_json::json!("a function named as a test calls this function (name = nomination, call = measured)"));
+                    props
+                },
+            });
+        }
     }
 
     (nodes, edges)

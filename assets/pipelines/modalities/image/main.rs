@@ -1669,11 +1669,12 @@ fn parse_png_facts(b: &[u8]) -> PngFacts {
                     out.facts.insert("frame_count".to_string(), Value::from(u32::from_be_bytes([d[0], d[1], d[2], d[3]])));
                 }
             }
-            b"tEXt" if text_chunks < 20 => {
+            b"tEXt" => { // 2026-12-01 (no caps): was `if text_chunks < 20` — every tEXt chunk is read
                 text_chunks += 1;
                 if let Some(z) = d.iter().position(|c| *c == 0) {
-                    let key: String = d[..z].iter().map(|c| *c as char).take(80).collect();
-                    let val: String = d[z + 1..].iter().map(|c| *c as char).take(200).collect();
+                    // 2026-12-01 (no caps): the key was cut at 80 and the value at 200 characters — metadata lost; kept whole
+                    let key: String = d[..z].iter().map(|c| *c as char).collect();
+                    let val: String = d[z + 1..].iter().map(|c| *c as char).collect();
                     out.facts.insert(format!("text:{key}"), Value::String(val));
                 }
             }
@@ -1748,7 +1749,7 @@ fn parse_exif(b: &[u8]) -> std::collections::BTreeMap<String, Value> {
     let ascii = |count: usize, voff: usize| -> Option<String> {
         let start = if count <= 4 { voff } else { u32at(voff)? as usize };
         let raw = t.get(start..start.checked_add(count)?)?;
-        let s: String = raw.iter().take_while(|c| **c != 0).map(|c| *c as char).take(120).collect();
+        let s: String = raw.iter().take_while(|c| **c != 0).map(|c| *c as char).collect(); // 2026-12-01: was cut at 120 characters
         Some(s)
     };
     let mut exif_ifd: Option<usize> = None;

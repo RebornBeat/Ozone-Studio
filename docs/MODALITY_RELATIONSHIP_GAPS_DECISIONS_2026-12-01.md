@@ -185,3 +185,11 @@ Totals: DERIVE 106, JUDGE 42, RESERVE 20, XMOD 9 = 177
 | video | `TranscribedAs` | cross-modal pass | no code path | **XMOD** | speech transcript graph: crosslink / speech_links |
 
 **Every row that says DERIVE also needs:** the edge to carry its source (`derived_from`, the measured value where there is one), an entry in `graph_fanout::classify`, a UI renderer entry (per-modality `graphRenderers`), a test row. **JUDGE** rows additionally: a `judgment_samples.jsonl` kind (automatic via `verdict_record`) and a ZERO_SHOT registry row.
+## RESULT OF THE COMPLETION PASS (2026-12-01, EDITED, not compiled)
+| Decision class | Count | State |
+|---|---|---|
+| RESERVE (20) + XMOD (9) + JUDGE (42) | 71 | every one now has an explicit entry with its reason in `assets/pipelines/modalities/reserved_edge_types.json` (`reserved`): discourse types template-inherited by radar; judgement pass-written types (relationship_judgement / graph_link) for modalities without an in-crate model site; zero-shot-path-only types for modalities with sites; cross-modal pass types; missing-data types |
+| DERIVE (106) — **derived by RULE** | 7 | `src/graph_derive.rs` + `assets/graph_derivation_rules.json` + `POST /graph/derive`: haptic `CausesVibration` (nominated) / `ContactLocatedAt`, IMU `ExperiencesForce`, sound `HarmonicOf` / `MaskingOf` (nominated), depth `DistanceTo` (nearest), control `SetPointFor` (unambiguous only); 2 unit tests |
+| DERIVE — **built in the code builder** | 2 (+ metrics) | code `DependsOn` (external import → package, nominated) and `Tests` (test-named function → what it calls, nominated), plus `fan_in` / `fan_out` / `is_recursive` on function nodes (spec §8 call-graph metrics) |
+| DERIVE — **to_emit_next with the exact data needed** | 97 | `reserved_edge_types.json` `to_emit_next` + `to_emit_next_reasons` (per type: "NOT YET BUILT — derivation: …"); the graph builder / reader does not yet carry or expose the data |
+Also this pass: sentiment analysis reads the WHOLE text (length-weighted mean of span measurements, no invented defaults); paragraph-to-paragraph `Follows` / `Precedes`; PNG tEXt chunks and EXIF strings no longer cut (20 chunks / 80-200-120 chars); unused chemistry caps removed.

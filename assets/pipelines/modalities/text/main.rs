@@ -7408,7 +7408,32 @@ Return ONLY valid JSON with a single one-word answer:
         })
     }
     /// Analyze sentiment via LLM
+    /// SENTIMENT over the WHOLE text (2026-12-01). WAS: only the first 2000 characters were read, and a reply without a field was filled with
+    /// 0.0 / 0.33 / 0.33 / 0.34 (invented values). NOW the text is cut at line boundaries into spans that fit a quarter of the reading
+    /// window (one span when it fits), each span is measured, and the result is the LENGTH-WEIGHTED MEAN of the span measurements; a span that
+    /// could not be measured makes the whole result None (never a partial claim read as the document's sentiment).
     async fn analyze_sentiment(&self, text: &str) -> Option<Sentiment> {
+        let budget_chars = active_window_tokens().map(|w| (w / 4).max(256) * 4).unwrap_or(8000);
+        let mut spans: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for line in text.split_inclusive('\n') {
+            if !cur.is_empty() && cur.len() + line.len() > budget_chars {
+                spans.push(std::mem::take(&mut cur));
+            }
+            cur.push_str(line);
+        }
+        if !cur.trim().is_empty() { spans.push(cur); }
+        if spans.is_empty() { return None; }
+        let (mut w, mut o, mut p, mut ng, mut nu) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for sp in &spans {
+            let s = self.analyze_sentiment_span(sp).await?;
+            let len = sp.len() as f64;
+            w += len; o += len * s.overall as f64; p += len * s.positive as f64; ng += len * s.negative as f64; nu += len * s.neutral as f64;
+        }
+        Some(Sentiment { overall: (o / w) as f32, positive: (p / w) as f32, negative: (ng / w) as f32, neutral: (nu / w) as f32 })
+    }
+
+    async fn analyze_sentiment_span(&self, text: &str) -> Option<Sentiment> {
         let prompt = format!(
             r#"Analyze the sentiment of this text.
 Return JSON: {{"overall": -1.0 to 1.0, "positive": 0-1, "negative": 0-1, "neutral": 0-1}}
@@ -7417,7 +7442,7 @@ TEXT:
 {}
 
 RESPOND ONLY WITH JSON."#,
-            prefix_chars_safe(&text, 2000)
+            text
         );
 
         let input = serde_json::json!({
@@ -7460,12 +7485,17 @@ RESPOND ONLY WITH JSON."#,
                 .unwrap_or_else(|| Self::extract_json_from_response(&raw, '{', '}'));
             match serde_json::from_str::<serde_json::Value>(&json_str) {
                 Ok(v) => {
-                    return Some(Sentiment {
-                        overall: v.get("overall").and_then(|o| o.as_f64()).unwrap_or(0.0) as f32,
-                        positive: v.get("positive").and_then(|p| p.as_f64()).unwrap_or(0.33) as f32,
-                        negative: v.get("negative").and_then(|n| n.as_f64()).unwrap_or(0.33) as f32,
-                        neutral: v.get("neutral").and_then(|n| n.as_f64()).unwrap_or(0.34) as f32,
-                    });
+                    // all four fields must be present: a missing one was defaulted (0.0 / 0.33 / 0.33 / 0.34) — invented numbers
+                    let (Some(o), Some(p), Some(n), Some(u)) = (
+                        v.get("overall").and_then(|x| x.as_f64()),
+                        v.get("positive").and_then(|x| x.as_f64()),
+                        v.get("negative").and_then(|x| x.as_f64()),
+                        v.get("neutral").and_then(|x| x.as_f64()),
+                    ) else {
+                        if attempt < MAX_ATTEMPTS { continue; }
+                        return None;
+                    };
+                    return Some(Sentiment { overall: o as f32, positive: p as f32, negative: n as f32, neutral: u as f32 });
                 }
                 Err(_) if attempt < MAX_ATTEMPTS => continue,
                 Err(_) => return None,
@@ -7929,6 +7959,18 @@ RESPOND ONLY WITH JSON."#,
             edge_id += 1;
             edges.push(Self::text_new_edge(edge_id, w[1], w[0], TextEdgeType::Precedes, 1.0));
             edge_id += 1;
+        }
+
+        // PARAGRAPH ORDER (2026-12-01): Follows / Precedes between consecutive paragraphs (reading order, a measured fact), as for sentences
+        {
+            let mut paras: Vec<(usize, u64)> = para_by_start.iter().map(|(s, id)| (*s, *id)).collect();
+            paras.sort_unstable();
+            for w in paras.windows(2) {
+                edges.push(Self::text_new_edge(edge_id, w[0].1, w[1].1, TextEdgeType::Follows, 1.0));
+                edge_id += 1;
+                edges.push(Self::text_new_edge(edge_id, w[1].1, w[0].1, TextEdgeType::Precedes, 1.0));
+                edge_id += 1;
+            }
         }
 
         // Cross-sentence relationships: real sentence-id endpoints already

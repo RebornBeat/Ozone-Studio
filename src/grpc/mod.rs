@@ -6271,6 +6271,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         .route("/lexicon/resolve", post(lexicon_resolve))
         .route("/lexicon/segment", post(lexicon_segment))
         .route("/graph/query", post(graph_query_route))
+        .route("/graph/derive", post(graph_derive_route)) // 2026-12-01: measured relations derived from a graph file by the rules file
         // 2026-11-30 (operator ruling, divergence fix): the ONE graph of a linked file — the modality pipeline's Analyze → CreateGraph — for tools
         .route("/graph/file", post(graph_file_route))
         .route("/graph/index", post(graph_index_route))
@@ -7317,6 +7318,38 @@ async fn graph_query_route(State(state): State<Arc<AppState>>, headers: axum::ht
         Ok(Ok(v)) => Json(serde_json::json!({ "success": true, "result": v })),
         Ok(Err(e)) => jx_err(e),
         Err(e) => jx_err(format!("graph query task failed: {e}")),
+    }
+}
+
+/// POST /graph/derive {"graph_file": "<modality>_<id>.json"} | {"all": true} — 2026-12-01: apply `assets/graph_derivation_rules.json` (measured relations:
+/// interval overlap, equal field, harmonic ratio, nearest neighbour …) to one persisted graph file or to every one. Additive and idempotent; each derived
+/// edge carries `derivation` (rule, measured values, nominated). Same access as the graph query (internal token or an operator session).
+async fn graph_derive_route(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    if !vault_internal_ok(&headers) && !vault_operator_session_ok(&state, &headers).await {
+        return jx_err("graph derivation is reachable with the host's internal token or an operator session");
+    }
+    let data_dir = {
+        let runtime = state.runtime.read().await;
+        runtime.config.general.data_dir.clone()
+    };
+    let res = tokio::task::spawn_blocking(move || {
+        let reps: Vec<Result<crate::graph_derive::DeriveReport, String>> = if body.get("all").and_then(|a| a.as_bool()).unwrap_or(false) {
+            crate::graph_derive::derive_all(&data_dir)
+        } else if let Some(f) = body.get("graph_file").and_then(|f| f.as_str()) {
+            let name = std::path::Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); // a bare file name under graphs/ (no path walking)
+            let modality = name.rsplit_once('_').map(|(m, _)| m.to_string()).unwrap_or_default();
+            vec![crate::graph_derive::derive_file(&format!("{data_dir}/graphs/{name}"), &modality)]
+        } else {
+            vec![Err("give {\"graph_file\": \"<modality>_<id>.json\"} or {\"all\": true}".to_string())]
+        };
+        reps.into_iter().map(|r| match r {
+            Ok(rep) => serde_json::json!({ "graph": rep.graph, "edges_added": rep.edges_added, "per_rule": rep.per_rule, "skipped_rules": rep.skipped_rules }),
+            Err(e) => serde_json::json!({ "error": e }),
+        }).collect::<Vec<_>>()
+    }).await;
+    match res {
+        Ok(v) => Json(serde_json::json!({ "success": true, "results": v })),
+        Err(e) => jx_err(format!("graph derivation task failed: {e}")),
     }
 }
 

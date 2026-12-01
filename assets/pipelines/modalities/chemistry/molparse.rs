@@ -1066,8 +1066,7 @@ pub struct Geom {
     pub notes: Vec<String>,
 }
 
-pub const MAX_ANGLES: usize = 600;
-pub const MAX_NEAR: usize = 200;
+// 2026-12-01: MAX_ANGLES (600) and MAX_NEAR (200) removed — geometry measures every angle and every near contact (no caps).
 pub const NEAR_CUTOFF: f64 = 3.0;
 
 pub fn geometry(mol: &ParsedMol) -> Option<Geom> {

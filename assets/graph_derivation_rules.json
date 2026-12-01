@@ -1,0 +1,145 @@
+{
+ "note": "Rules for src/graph_derive.rs. One row per relationship type the extracted data can HOLD as a measurement. `nominated: true` = the edge is a measured co-occurrence, not a judged causal / semantic claim (it says so on the edge). A rule whose node types or fields are absent from a graph derives nothing. Source: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md.",
+ "rules": [
+  {
+   "id": "haptic.CausesVibration",
+   "modality": "haptic",
+   "edge": "CausesVibration",
+   "from": "SlipEventNode",
+   "to": "VibrationEventNode",
+   "nominated": true,
+   "note": "a slip and a vibration burst overlap in time (measured); causation is a nomination",
+   "when": {
+    "kind": "interval_overlap",
+    "from": [
+     "timestamp_sec",
+     "duration_sec",
+     "dur"
+    ],
+    "to": [
+     "timestamp_sec",
+     "duration_sec",
+     "dur"
+    ]
+   }
+  },
+  {
+   "id": "haptic.ContactLocatedAt",
+   "modality": "haptic",
+   "edge": "ContactLocatedAt",
+   "from": "ContactEventNode",
+   "to": "ContactPointNode",
+   "note": "the contact and the contact point carry the same world location",
+   "when": {
+    "kind": "same_field",
+    "field": "location_world"
+   }
+  },
+  {
+   "id": "imu.ExperiencesForce",
+   "modality": "IMU",
+   "edge": "ExperiencesForce",
+   "from": "SensorNode",
+   "to": "ShockEventNode",
+   "only_if_from_count": 1,
+   "note": "the single sensor of the graph measured the shock (several sensors would be ambiguous: no edge)",
+   "when": {
+    "kind": "all_pairs"
+   }
+  },
+  {
+   "id": "sound.HarmonicOf",
+   "modality": "sound",
+   "edge": "HarmonicOf",
+   "from": "VocalizationNode",
+   "to": "VocalizationNode",
+   "reverse": true,
+   "note": "peak frequency at an integer multiple (\u00b13 %) of another call's peak while the two overlap in time; edge reads partial \u2192 fundamental",
+   "when": {
+    "kind": "all",
+    "conds": [
+     {
+      "kind": "harmonic",
+      "field": "peak_freq_hz"
+     },
+     {
+      "kind": "interval_overlap",
+      "from": [
+       "start_sec",
+       "end_sec"
+      ],
+      "to": [
+       "start_sec",
+       "end_sec"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "sound.MaskingOf",
+   "modality": "sound",
+   "edge": "MaskingOf",
+   "from": "SoundEventNode",
+   "to": "SoundEventNode",
+   "nominated": true,
+   "note": "louder event overlapping another in time AND frequency band (measured); masking as a perceptual claim is a nomination",
+   "when": {
+    "kind": "all",
+    "conds": [
+     {
+      "kind": "interval_overlap",
+      "from": [
+       "start_sec",
+       "end_sec"
+      ],
+      "to": [
+       "start_sec",
+       "end_sec"
+      ]
+     },
+     {
+      "kind": "interval_overlap",
+      "from": [
+       "freq_min_hz",
+       "freq_max_hz"
+      ],
+      "to": [
+       "freq_min_hz",
+       "freq_max_hz"
+      ]
+     },
+     {
+      "kind": "greater",
+      "field": "amplitude_db"
+     }
+    ]
+   }
+  },
+  {
+   "id": "depth.DistanceTo",
+   "modality": "depth",
+   "edge": "DistanceTo",
+   "from": "PointClusterNode",
+   "to": "PointClusterNode",
+   "note": "each cluster to its NEAREST neighbour (centroid distance on the edge); all-pairs would be n\u00b2 edges",
+   "when": {
+    "kind": "nearest",
+    "field": "centroid"
+   }
+  },
+  {
+   "id": "control.SetPointFor",
+   "modality": "control",
+   "edge": "SetPointFor",
+   "from": "SetPointNode",
+   "to": "ControllerNode",
+   "only_if_from_count": 1,
+   "only_if_to_count": 1,
+   "note": "one set point and one controller in the model: the reference feeds it (several would be ambiguous: no edge)",
+   "when": {
+    "kind": "all_pairs"
+   }
+  }
+ ]
+}

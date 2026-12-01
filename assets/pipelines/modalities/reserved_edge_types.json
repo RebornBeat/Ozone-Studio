@@ -1,5 +1,5 @@
 {
- "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25.",
+ "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`).",
  "reserved": {
   "audio": {
    "TranscribedTo": "written by the speech_links / text cross-modal pass (needs a transcript graph)",
@@ -29,58 +29,146 @@
   "radar": {
    "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
    "PartOf": "membership is carried by Contains/TracksTarget",
-   "AssociatedWeather": "no weather-cell \u2194 target id in the analysis (VelocityVector.associated_target_id is a velocity association)",
-   "FormsImageOf": "needs SAR image \u2192 scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets"
+   "AssociatedWeather": "no weather-cell ↔ target id in the analysis (VelocityVector.associated_target_id is a velocity association)",
+   "FormsImageOf": "needs SAR image → scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets",
+   "Performs": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Implies": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Contradicts": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Elaborates": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Summarizes": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Supports": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "CausedBy": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Enables": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Prevents": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "FunctionalRole": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "InstanceOf": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "ForkedFrom": "no fork concept in a radar capture"
   },
   "sonar": {
    "PartOf": "membership is carried by Contains",
    "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SpeciesSignature": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. target spectrum → species: judged"
   },
   "hyperspectral": {
    "Precedes": "nodes carry no time (chunk index only)",
    "SpatiallyAdjacentTo": "nodes carry no spatial extent",
    "VegetationIndexOf": "no explicit id from an index to the assessed region/health node",
-   "StressIndicatorOf": "no explicit id from a stress indicator to the health node"
+   "StressIndicatorOf": "no explicit id from a stress indicator to the health node",
+   "TemporalChangeFrom": "needs two dated cubes"
   },
-  "kinematics": {},
+  "kinematics": {
+   "TransmittedThrough": "needs the transmission chain",
+   "GRFAppliesAt": "needs ground-reaction-force data"
+  },
   "3D": {
    "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry",
-   "TextureUses": "means a shader node uses a texture; needs shader-node \u2192 texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)",
+   "TextureUses": "means a shader node uses a texture; needs shader-node → texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)",
    "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
    "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "NLABlends": "needs NLA strips; no reader exposes them",
+   "ModifiesAnimation": "needs F-curve modifiers; not exposed by the readers",
+   "SimilarTo": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. shape-descriptor neighbours nominate; yes/no judges"
   },
   "network": {
-   "AuthenticatedBy": "needs an authentication product from the traffic analysis"
+   "AuthenticatedBy": "needs an authentication product from the traffic analysis",
+   "EncapsulatedIn": "needs packet-level data",
+   "MirroredBy": "needs SPAN config",
+   "NAT_ted_To": "needs NAT table"
   },
   "geospatial": {
-   "Intersects": "on bounding boxes it equals Overlaps \u222a Borders \u222a Within (not duplicated); exact polygon intersection needs geometry",
+   "Intersects": "on bounding boxes it equals Overlaps ∪ Borders ∪ Within (not duplicated); exact polygon intersection needs geometry",
    "Adjacent": "synonym of Borders without a distance rule",
    "NeighborOf": "needs a distance rule not in the analysis",
-   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "ChangedTo": "needs two dated versions of a feature",
+   "DerivedFromTerrain": "needs the DEM the feature was derived from"
   },
   "thermal": {
    "AdjacentColdRegion": "needs region geometry",
    "GradientBetween": "needs a gradient product between regions",
-   "IsothermEncloses": "needs isotherm contour geometry"
+   "IsothermEncloses": "needs isotherm contour geometry",
+   "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "EvolutionOf": "needs a time series of fields"
   },
   "depth": {
    "AbovePlane": "needs the scene's up-axis convention, which the analysis does not declare (normal sign is ambiguous)",
-   "BelowPlane": "same: up-axis convention not declared"
+   "BelowPlane": "same: up-axis convention not declared",
+   "ScanCoverage": "needs sensor poses",
+   "NormalField": "needs per-point normals stored on the graph"
   },
   "chemistry": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for chemistry",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text / code that implements the molecule model: crosslink pass"
   },
   "dna": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "RegulatedBy": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "Regulates": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text describing the sequence: crosslink pass"
   },
   "image": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for image",
+   "Describes": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): caption text → image: crosslink",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code that renders it: crosslink",
+   "Represents": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): image ↔ entity: crosslink / judged"
   },
   "video": {
    "SynchronizedWith": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "AppearsIn": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): entity (image / text) → video shot: crosslink",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for video",
+   "TranscribedAs": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): speech transcript graph: crosslink / speech_links"
+  },
+  "CAD": {
+   "ConstraintLimitsDeformation": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. a constraint and a deformation nominate; judged (engineering judgement)",
+   "ToleranceAffectsAssemblyFit": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. tolerance chain + mate nominate; judged"
+  },
+  "biology": {
+   "DrivesProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. pathway → biological process: judged",
+   "InhibitsProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "Differentiates": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. cell-type lineage: judged from the cluster markers",
+   "PathologyOf": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "RegulatesOrgan": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesDisease": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged (causal claim) with evidence"
+  },
+  "code": {
+   "RelatesTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "AlternativeTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "Refactors": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code"
+  },
+  "control": {
+   "OutputToZero": "needs a regulation target; not in the model files",
+   "GainScheduledBy": "needs the scheduling variable; not exposed"
+  },
+  "electromagnetic": {
+   "DiffractsAround": "needs edge geometry + frequency model",
+   "TDOALocalizes": "needs ≥ 3 synchronised receivers"
+  },
+  "math": {
+   "Derives": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Implies": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Generalizes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Specializes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Contradicts": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code implementing it: crosslink",
+   "RepresentedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): expression ↔ rendering: crosslink"
+  },
+  "proteomics": {
+   "ColocalizesWithProtein": "needs localisation data"
+  },
+  "sound": {
+   "ExpressesState": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. call → behavioural state: judged",
+   "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges",
+   "AmplitudeModulatedBy": "needs the modulation analysis"
   }
  },
  "to_emit_next": {
@@ -128,7 +216,6 @@
   "IMU": [
    "AcceleratesAlong",
    "RotatesAbout",
-   "ExperiencesForce",
    "SensorMeasures"
   ],
   "audio": [
@@ -194,11 +281,9 @@
    "NoisyFrom",
    "CascadeOuter",
    "OutputToZero",
-   "SetPointFor",
    "GainScheduledBy"
   ],
   "depth": [
-   "DistanceTo",
    "SurfaceGeometryOf",
    "FillsVolume",
    "AbovePlane",
@@ -206,7 +291,8 @@
    "AdjacentCluster",
    "ReconstructedFrom",
    "ScanCoverage",
-   "NormalField"
+   "NormalField",
+   "RegisteredTo"
   ],
   "dna": [
    "ContainedBy",
@@ -262,13 +348,11 @@
   ],
   "haptic": [
    "FeelsForce",
-   "CausesVibration",
    "CharacterizesMaterial",
    "CorrelatesWithNormal",
    "SlidesOn",
    "IdentifiesMaterial",
-   "DeformsUnder",
-   "ContactLocatedAt"
+   "DeformsUnder"
   ],
   "hyperspectral": [
    "Precedes",
@@ -401,9 +485,7 @@
    "ExpressesState",
    "SameIndividualAs",
    "PropagatesVia",
-   "MaskingOf",
-   "AmplitudeModulatedBy",
-   "HarmonicOf"
+   "AmplitudeModulatedBy"
   ],
   "thermal": [
    "AffectsBiologicalProcess",
@@ -428,6 +510,171 @@
    "ContinuesFrom",
    "DescribedBy",
    "TranscribedAs"
+  ]
+ },
+ "to_emit_next_reasons": {
+  "3D": {
+   "BoundTo": "NOT YET BUILT — derivation: skin weights / vertex-group → bone from the rig the reader exposes (FBX / glTF skins); else RESERVE: needs a rig (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DrivenBy": "NOT YET BUILT — derivation: driver / constraint targets where the reader exposes them (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "Animates": "NOT YET BUILT — derivation: animation clip → target object from its channel targets (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "Drives": "NOT YET BUILT — derivation: the inverse of DrivenBy, written with it (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "KeyframeAt": "NOT YET BUILT — derivation: keyframe time on a channel (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CollidesWith": "NOT YET BUILT — derivation: bounding-box overlap measured (spatial.rs) NOMINATES; a yes/no judges real contact vs spatial overlap (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CachedAs": "NOT YET BUILT — derivation: cache file reference on the object (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ShaderConnectsTo": "NOT YET BUILT — derivation: material node-graph links (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "UVLayerOf": "NOT YET BUILT — derivation: UV set → mesh from the reader (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "CAD": {
+   "ParametricDrivesFeature": "NOT YET BUILT — derivation: parameter → feature from the feature tree (kicad / step / FCStd parametrics) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ConstrainsComponent": "NOT YET BUILT — derivation: assembly mates → component pairs (STEP assembly / FCStd constraints) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ToleranceChain": "NOT YET BUILT — derivation: ordered tolerance stack from GD&T + mates; needs the GD&T entities (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "GDTAppliesTo": "NOT YET BUILT — derivation: GD&T annotation → its face / feature (STEP AP242 PMI) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DatumOf": "NOT YET BUILT — derivation: datum feature → the feature it references (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "RequiresMaterial": "NOT YET BUILT — derivation: feature → material assignment where the file states it; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "MatesWidth": "NOT YET BUILT — derivation: mate distance / width measured from the two faces (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "biology": {
+   "CatalyzedBy": "NOT YET BUILT — derivation: reaction → enzyme from the pathway database rows (KEGG / Reactome) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "UpstreamOf": "NOT YET BUILT — derivation: pathway order from the reaction graph (topological) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DownstreamOf": "NOT YET BUILT — derivation: the inverse of UpstreamOf (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "SubstrateOf": "NOT YET BUILT — derivation: compound → reaction from the pathway rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ProductOf": "NOT YET BUILT — derivation: compound ← reaction from the pathway rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "BoundTo": "NOT YET BUILT — derivation: ligand / receptor binding rows; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "Transcribes": "NOT YET BUILT — derivation: gene → transcript from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ExpressedIn": "NOT YET BUILT — derivation: gene → tissue / cell type from the expression matrix (measured level above a stated threshold nominates; judged) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "OccursIn": "NOT YET BUILT — derivation: process → compartment from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CommunicatesWith": "NOT YET BUILT — derivation: ligand-receptor pair expressed in two cell types (database rows + expression) nominates; judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "LigandReceptorOf": "NOT YET BUILT — derivation: ligand-receptor database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "LocatedIn": "NOT YET BUILT — derivation: annotation compartment / organ (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "PhenotypeOf": "NOT YET BUILT — derivation: gene → phenotype from the annotation database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "code": {
+   "DependsOn": "NOT YET BUILT — derivation: package / module dependency from the manifest + imports (spec §26 PackageUsageAnalysis) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "References": "NOT YET BUILT — derivation: identifier → definition across files (the structural call layer); same-file today (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "Tests": "NOT YET BUILT — derivation: test function → the function it calls (call layer + test markers) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "control": {
+   "Stabilizes": "NOT YET BUILT — derivation: controller → plant where a stable closed loop is MEASURED (pole locations); else judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "OutputsTrajectory": "NOT YET BUILT — derivation: block → signal it outputs (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "FeedforwardTo": "NOT YET BUILT — derivation: feedforward block → summing junction (diagram links) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "NoisyFrom": "NOT YET BUILT — derivation: noise source block → signal (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "depth": {
+   "SurfaceGeometryOf": "NOT YET BUILT — derivation: plane / mesh → the cluster it was fitted to (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "FillsVolume": "NOT YET BUILT — derivation: voxel occupancy of a cluster (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "RegisteredTo": "NOT YET BUILT — derivation: ICP result between two scans (the registration transform is measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ReconstructedFrom": "NOT YET BUILT — derivation: mesh → its source points (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "dna": {
+   "TranscribesTo": "NOT YET BUILT — derivation: gene → RNA from the annotation (GFF) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "HomologousTo": "NOT YET BUILT — derivation: alignment score measured nominates; judged against a stated identity / coverage rule (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "electromagnetic": {
+   "ObstructedBy": "NOT YET BUILT — derivation: line-of-sight blocked by a geometry object (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ReflectsFrom": "NOT YET BUILT — derivation: specular path via a surface (measured geometry) nominates; judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "AntennaPatternOf": "NOT YET BUILT — derivation: pattern file → antenna node (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "TemporallyCorrelatedWith": "NOT YET BUILT — derivation: cross-correlation of two signal envelopes (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "PropagationModelOf": "NOT YET BUILT — derivation: model parameters → link (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "geospatial": {
+   "LocatedAt": "NOT YET BUILT — derivation: feature → geocoded point (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ServedBy": "NOT YET BUILT — derivation: POI inside a service area (point-in-polygon, measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "OnRoute": "NOT YET BUILT — derivation: point within tolerance of a route line (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "haptic": {
+   "CharacterizesMaterial": "NOT YET BUILT — derivation: texture descriptor → material class (the E10 reference-material site) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CorrelatesWithNormal": "NOT YET BUILT — derivation: force-vs-normal correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "SlidesOn": "NOT YET BUILT — derivation: tangential motion with sustained contact (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "IdentifiesMaterial": "NOT YET BUILT — derivation: result of the reference-material judgement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DeformsUnder": "NOT YET BUILT — derivation: compliance measured from force-displacement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "hyperspectral": {
+   "SimilarSpectralCurve": "NOT YET BUILT — derivation: spectral angle between two signatures (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ClassifiedAs": "NOT YET BUILT — derivation: the material identification result (library match / judgement) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "kinematics": {
+   "DrivesJoint": "NOT YET BUILT — derivation: actuator → joint (URDF transmission) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "GearMatesTo": "NOT YET BUILT — derivation: gear pair from the model (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "math": {
+   "Requires": "NOT YET BUILT — derivation: cited label → earlier statement (the extractor does this for graph-tool documents; the pipeline does not) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "References": "NOT YET BUILT — derivation: cited label (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "network": {
+   "RoutedThrough": "NOT YET BUILT — derivation: path through a router from the routing table / traceroute (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ConnectedViaSwitch": "NOT YET BUILT — derivation: host → switch from the CAM / LLDP table (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "LoadBalancedBy": "NOT YET BUILT — derivation: VIP → backends from the config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "AdvertisesPrefix": "NOT YET BUILT — derivation: BGP / OSPF advertisement rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ResolvedBy": "NOT YET BUILT — derivation: DNS query → resolver (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ForwardedBy": "NOT YET BUILT — derivation: forwarding rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "TunneledThrough": "NOT YET BUILT — derivation: tunnel interface config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "BlockedBy": "NOT YET BUILT — derivation: firewall rule match (measured against the rule list) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "proteomics": {
+   "Catalyzes": "NOT YET BUILT — derivation: enzyme → reaction (EC number rows) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "Inhibits": "NOT YET BUILT — derivation: inhibitor → target from interaction rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "InhibitedBy": "NOT YET BUILT — derivation: inverse of Inhibits (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ActivatedBy": "NOT YET BUILT — derivation: activation rows; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "SubstrateOf": "NOT YET BUILT — derivation: substrate rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DerivedFromGene": "NOT YET BUILT — derivation: protein → gene from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "radar": {
+   "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "InterferesWith": "NOT YET BUILT — derivation: overlapping frequency / time of two detections (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DerivedFromPulse": "NOT YET BUILT — derivation: detection → pulse index (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "LocatedAt": "NOT YET BUILT — derivation: detection → position (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DerivedFrom": "NOT YET BUILT — derivation: provenance between derived products (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "VersionOf": "NOT YET BUILT — derivation: version lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "RefinesTo": "NOT YET BUILT — derivation: refinement lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "sonar": {
+   "DetectedAtRange": "NOT YET BUILT — derivation: range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ReconstructsTo": "NOT YET BUILT — derivation: ping → reconstructed surface (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "PenetratesTo": "NOT YET BUILT — derivation: sub-bottom layer depth (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "MovingWithVelocity": "NOT YET BUILT — derivation: Doppler / track velocity (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "BeamformedFrom": "NOT YET BUILT — derivation: beam → element set (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ShadowedBy": "NOT YET BUILT — derivation: acoustic shadow behind an object (geometry measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "PropagatesThrough": "NOT YET BUILT — derivation: sound-speed profile segment (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "ScatteredBy": "NOT YET BUILT — derivation: scatterer → returns (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "RefractedBy": "NOT YET BUILT — derivation: sound-speed gradient crossing (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "sound": {
+   "ReconstructsTo": "NOT YET BUILT — derivation: spectral frame → waveform reconstruction (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "DerivedFromRawWaveform": "NOT YET BUILT — derivation: feature → source samples (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "PropagatesVia": "NOT YET BUILT — derivation: propagation path / environment (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  },
+  "thermal": {
+   "ThermalBridgeTo": "NOT YET BUILT — derivation: adjacent hot zone across a cold boundary (measured geometry) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
+   "HeatFluxThrough": "NOT YET BUILT — derivation: gradient × area from the field (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+  }
+ },
+ "derived_by_rule": {
+  "IMU": [
+   "ExperiencesForce"
+  ],
+  "control": [
+   "SetPointFor"
+  ],
+  "depth": [
+   "DistanceTo"
+  ],
+  "haptic": [
+   "CausesVibration",
+   "ContactLocatedAt"
+  ],
+  "sound": [
+   "MaskingOf",
+   "HarmonicOf"
+  ]
+ },
+ "built_in_builder_2026_12_01": {
+  "code": [
+   "DependsOn (external import → package, nominated)",
+   "Tests (test-named function → what it calls, nominated)",
+   "fan_in / fan_out / is_recursive on function nodes"
   ]
  }
 }

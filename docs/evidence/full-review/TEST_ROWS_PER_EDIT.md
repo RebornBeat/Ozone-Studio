@@ -304,3 +304,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | Per-modality relationship gap capture (177 types; spec §8/§26; J-ledger re-verified) | docs only | CAPTURED | — | this commit |
 | No-caps pass: span-out floor, pipeline hits, geometry/video/IMU/chem uncapped, network resilience measured | span_out.rs, k_validation.rs, judge.rs, text, geospatial/geometry.rs, video, IMU, chemistry/molparse.rs, network | EDITED | — | this commit |
 | Full capture pass (manifest, 177-gap decisions, per-modality windows + call sites + thresholds, master open index) | docs only | CAPTURED | — | this commit |
+| Gap completion: graph_derive engine + rules + route (2 tests), reserved/to_emit_next entries, code DependsOn/Tests/metrics, sentiment whole text, paragraph order edges | src/graph_derive.rs, lib.rs, grpc/mod.rs, assets/graph_derivation_rules.json, reserved_edge_types.json, code/text/image/chemistry | EDITED | — | this commit |
