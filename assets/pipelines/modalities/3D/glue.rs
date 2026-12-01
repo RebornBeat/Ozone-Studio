@@ -9,15 +9,24 @@ use super::*;
 use crate::readers::{self, GScene, Mesh, M4, V3};
 use crate::spatial::{self, Item, Method};
 
-const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// 2026-12-01: WAS a fixed 256 MiB refusal. The readers parse the whole file from memory, so what is physically possible depends on the
+/// machine: the bound is now DERIVED — a third of the memory available right now (`/proc/meminfo` MemAvailable), never below 256 MiB, with
+/// `OZONE_3D_MAX_FILE_BYTES` as an explicit operator override. A file over it is still refused HONESTLY (the message names the derived bound and why);
+/// a streaming reader per format (no whole-file read) is the real fix and stays an open edit (MASTER_OPEN_ITEMS).
+fn max_file_bytes() -> u64 {
+    if let Some(v) = std::env::var("OZONE_3D_MAX_FILE_BYTES").ok().and_then(|v| v.parse::<u64>().ok()) { return v; }
+    let avail_kib = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()))).unwrap_or(0);
+    (avail_kib * 1024 / 3).max(256 * 1024 * 1024)
+}
 
 fn read_file(path: &str) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("cannot stat '{}': {}", path, e))?;
     if !meta.is_file() {
         return Err(format!("'{}' is not a regular file", path));
     }
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(format!("'{}' is {} bytes, over the {} byte cap", path, meta.len(), MAX_FILE_BYTES));
+    let limit = max_file_bytes();
+    if meta.len() > limit {
+        return Err(format!("'{}' is {} bytes, over the {} byte bound derived from this machine's available memory (the readers parse the whole file; a streaming reader is an open edit; OZONE_3D_MAX_FILE_BYTES overrides)", path, meta.len(), limit));
     }
     std::fs::read(path).map_err(|e| format!("cannot read '{}': {}", path, e))
 }

@@ -127,13 +127,15 @@ pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id:
             "analysis_result": analysis_output.get("analysis").cloned().unwrap_or_default(),
             "project_id": project_id, "link_to_existing": true}}),
         Shape::Wrapped => json!({"action": {"type": "CreateGraph",
-            "analysis": analysis_output.get("result").cloned().unwrap_or_default(), "project_id": project_id}}),
+            "analysis": analysis_output.get("result").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
         Shape::Bare => json!({"type": "CreateGraph",
-            "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id}),
+            "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}),
     }
 }
 
 /// The persisted graph id the pipeline returned — never a minted stand-in; an absent id is a failure the caller records.
+// NOTE (2026-12-01): the graph-creation payloads of the host route carry `"judge": true` — the judgement sites of the graph builders (IMU near-tie
+// dominant axes …) run on the host route, which has model access; a crate whose CreateGraph has no `judge` field ignores it (no deny_unknown_fields).
 pub fn graph_id_of(pipeline_id: u64, created: &Value) -> Option<u64> {
     match shape_of(pipeline_id) {
         Shape::Math | Shape::Wrapped => created.get("result").and_then(|r| r.get("graph_id")).and_then(|g| g.as_u64()),
