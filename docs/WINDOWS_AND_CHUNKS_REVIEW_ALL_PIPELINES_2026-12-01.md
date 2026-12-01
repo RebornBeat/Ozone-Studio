@@ -119,3 +119,22 @@
 | pool_neighborhood_a/b, cross_modal_summary, intent_chunk, detail_chunk | AMT construction | chunks of already-chunked text; trims only when one chunk exceeds window / 4: re-chunk that chunk (text-shaped) |
 
 Next edits in this order: compliance spans → simulation spans → original request / gate request priority → branch batches → re-chunk oversize AMT chunks.
+
+## 9. §8 edits, first batch (2026-12-01, EDITED)
+- `amt::split_into_line_spans`: the shared span helper (whole lines; optional root line heading each span; "part i of k").
+- **compliance_output:** every output span judged against the rules. Any non-compliant span → non-compliant; else any unjudged → unjudged; else compliant.
+- **simulation_tree:** one simulation per AMT span. `merge_simulation_spans`:
+  - predictions concatenated;
+  - drifted `step_N` objects unioned field by field (never renamed away from the parser);
+  - clarifications unioned;
+  - feasibility = the LOWEST stated.
+  - Also: an omitted feasibility is now "unstated" (was an invented "medium").
+- **original_request, gate_request:** NEVER cut. Over-share → `request_over_window_share` event recorded.
+- **rule_gate_branches:** one rule-gate run per branch span; left out / removed only when EVERY span says so (intersection = the gate's own asymmetric rule, across spans).
+- **Kept as recorded-trim CONTEXT (not judged), per §8:**
+  - jurisdiction_summary, file_relationships (graph is the source);
+  - simulation entities / methodologies / related names, gate_methodologies (context beside the spanned tree).
+- **Next:**
+  - blueprint_branches (plan per branch span, steps concatenated in branch order);
+  - previous_step_outputs / tool_results (newest whole, older by graph reference);
+  - oversize AMT chunk re-chunking.

@@ -77,6 +77,35 @@ pub(crate) fn request_intent_text(state: &OrchestrationState) -> String {
     }
 }
 
+/// E9 §8 (2026-12-01; never cut — chunk): split a rendered tree / block at whole lines into spans of at most `budget_tokens` each. When
+/// `keep_root` is set, the first line (the root intent) heads every span, followed by "(part i of k …)". A single span means it fits.
+/// The caller judges every span and merges (each site states its merge rule).
+pub(crate) fn split_into_line_spans(text: &str, budget_tokens: usize, keep_root: bool, what: &str) -> Vec<String> {
+    let budget = budget_tokens.max(1);
+    let mut lines = text.split_inclusive('\n');
+    let root = if keep_root { lines.next().unwrap_or("").to_string() } else { String::new() };
+    let mut spans: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in lines {
+        if !cur.is_empty() && crate::context_budget::estimate_tokens(&cur) + crate::context_budget::estimate_tokens(line) > budget {
+            spans.push(std::mem::take(&mut cur));
+        }
+        cur.push_str(line);
+    }
+    if !cur.is_empty() || spans.is_empty() {
+        spans.push(cur);
+    }
+    let k = spans.len();
+    if k == 1 {
+        return vec![format!("{root}{}", spans.pop().unwrap_or_default())];
+    }
+    spans
+        .into_iter()
+        .enumerate()
+        .map(|(i, sp)| format!("{root}({what} part {} of {k}; the other parts are judged in their own calls)\n{sp}", i + 1))
+        .collect()
+}
+
 /// Window-derived render for a block that used to be cut by a fixed character
 /// budget. The block goes through the shared assembler at `window / divisor`
 /// tokens. Every cut is recorded in the run's thinking log. An unknown window

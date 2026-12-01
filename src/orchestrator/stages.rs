@@ -853,7 +853,15 @@ impl PromptOrchestrator {
                 }
             }
         }
-        let branches = super::amt::render_within_window(state, "rule_gate_branches", 4, branches);
+        // E9 §8 (2026-12-01; never cut — chunk): branches over the window's quarter are SPANNED (each span judged; below), not trimmed.
+        let rg_window = state.model_context_limit as usize;
+        let branch_spans: Vec<String> = if rg_window > 0 && crate::context_budget::estimate_tokens(&branches) > (rg_window / 4).max(1) {
+            let sp = super::amt::split_into_line_spans(&branches, (rg_window / 4).max(1), false, "branch list");
+            super::amt::record_intent_event(state, "rule_gate_branch_spans", serde_json::json!({ "spans": sp.len() }));
+            sp
+        } else {
+            vec![branches]
+        };
         let strength = crate::shared_contracts::k_validation::configured_strength();
         // steps are addressed by their POSITION in `blueprint_steps` (never by `step_index`, which a drafting model can duplicate)
         let steps_all: Vec<(usize, String, Vec<String>)> =
@@ -881,9 +889,22 @@ impl PromptOrchestrator {
             return;
         }
         let steps_ref = &steps_all;
-        let results = futures::future::join_all(
-            work.iter().map(|(_, name, items, unjudged, cites)| self.rule_gate_rounds(&request, &branches, name, items, unjudged, steps_ref, cites, strength)),
-        )
+        let spans_ref = &branch_spans;
+        let request_ref: &str = &request;
+        // Per methodology: one rule-gate run per branch span; the gate's own asymmetric rule extends across spans — a rule is left out /
+        // a citation removed only when EVERY span's run says so (intersection); a span run that failed leaves nothing out (empty sets).
+        let results = futures::future::join_all(work.iter().map(|(_, name, items, unjudged, cites)| async move {
+            let mut na: Option<std::collections::BTreeSet<String>> = None;
+            let mut nc: Option<std::collections::BTreeSet<(usize, String)>> = None;
+            let mut tokens = 0u64;
+            for span in spans_ref.iter() {
+                let (a, b, t) = self.rule_gate_rounds(request_ref, span, name, items, unjudged, steps_ref, cites, strength).await;
+                tokens += t;
+                na = Some(match na { None => a, Some(prev) => prev.intersection(&a).cloned().collect() });
+                nc = Some(match nc { None => b, Some(prev) => prev.intersection(&b).cloned().collect() });
+            }
+            (na.unwrap_or_default(), nc.unwrap_or_default(), tokens)
+        }))
         .await;
         let (mut judged, mut dropped, mut cites_dropped) = (0usize, 0usize, 0usize);
         for ((id, name, items, unjudged, cites), (not_applicable, not_carried, tokens)) in work.into_iter().zip(results) {
@@ -2450,8 +2471,21 @@ steps this AMT's branch count above actually requires, not necessarily two):
         let mut unbounded = usize::MAX;
         render_tree(amt, 0, &mut tree_render, &mut unbounded);
         // `amt` is not used past this point, so the state borrow is free again.
-        let tree_render =
-            super::amt::render_within_window(state, "simulation_tree", 8, tree_render);
+        // E9 §8 (2026-12-01): a tree larger than window / 8 is SPANNED, not trimmed — the simulation runs once per span (below) and the
+        // results merge (step predictions unioned per step, feasibility = the LOWEST span's, clarifications unioned). Unknown window or it
+        // fits → the previous single render.
+        let sim_window = state.model_context_limit as usize;
+        let tree_spans: Vec<String> = if sim_window > 0 && crate::context_budget::estimate_tokens(&tree_render) > (sim_window / 8).max(1) {
+            super::amt::split_into_line_spans(&tree_render, (sim_window / 8).max(1), true, "AMT")
+        } else {
+            Vec::new()
+        };
+        let tree_render = if tree_spans.len() > 1 {
+            super::amt::record_intent_event(state, "simulation_tree_spans", serde_json::json!({ "spans": tree_spans.len() }));
+            tree_spans[0].clone()
+        } else {
+            super::amt::render_within_window(state, "simulation_tree", 8, tree_render)
+        };
 
         let entities_desc_raw = if state.entities.is_empty() {
             "(none extracted)".to_string()
@@ -2708,8 +2742,15 @@ Return JSON:
                 .join("\n")
         );
 
+        let sim_prompts: Vec<String> = if tree_spans.len() > 1 {
+            tree_spans.iter().map(|sp| simulate_prompt.replacen(&tree_render, sp, 1)).collect()
+        } else {
+            vec![simulate_prompt]
+        };
+        let mut merged_sim: Option<serde_json::Value> = None;
+        for sim_prompt in sim_prompts {
         let sim_input = serde_json::json!({
-            "prompt": simulate_prompt,
+            "prompt": sim_prompt,
             "max_tokens": 800,
             "temperature": 0.3,
             "system_prompt": "Simulate execution and predict outcomes. Respond with JSON only."
@@ -2726,17 +2767,24 @@ Return JSON:
         let response = Self::response_text(&sim_result).ok_or_else(|| {
             "Zero-Shot Simulation: the model returned no response text — not substituting an empty simulation".to_string()
         })?;
-        let sim_json = Self::parse_json_object_strict(response)
+        let span_json = Self::parse_json_object_strict(response)
             .map_err(|e| format!("Zero-Shot Simulation: {e}"))?;
+        merged_sim = Some(match merged_sim {
+            None => span_json,
+            Some(acc) => merge_simulation_spans(acc, span_json),
+        });
+        }
+        let sim_json = merged_sim.ok_or_else(|| "Zero-Shot Simulation: no span was simulated".to_string())?;
 
         // NO self-reported confidence: the model's numeric self-assessment is
         // fabricated precision. Clarification is decided structurally —
         // clarifications exist or they don't. Feasibility stays as the
         // model's qualitative claim, recorded as data.
+        // 2026-12-01 (no silent default): an omitted feasibility was recorded as "medium" — an invented claim. Now "unstated".
         let feasibility = sim_json
             .get("overall_feasibility")
             .and_then(|f| f.as_str())
-            .unwrap_or("medium");
+            .unwrap_or("unstated");
 
         // Check for clarifications needed
         if let Some(clarifications) = sim_json
@@ -3009,9 +3057,15 @@ Return JSON:
         // are recorded.
         let methods_render =
             super::amt::render_within_window(state, "gate_methodologies", 8, methods_render);
-        let request_full = state.cleaned_prompt.clone();
-        let request_text =
-            super::amt::render_within_window(state, "gate_request", 8, request_full);
+        // E9 §8 (2026-12-01): the gate never judges a partial request — whole; an over-share request is RECORDED, not trimmed.
+        let request_text = state.cleaned_prompt.clone();
+        {
+            let w = state.model_context_limit as usize;
+            let t = crate::context_budget::estimate_tokens(&request_text);
+            if w > 0 && t > w / 8 {
+                super::amt::record_intent_event(state, "request_over_window_share", serde_json::json!({ "site": "gate_request", "tokens": t, "window": w }));
+            }
+        }
 
         let input = serde_json::json!({
             "action": "Evaluate",
@@ -4154,9 +4208,17 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             // background context instead of a real answer).
             // The original request is the task itself: whole, sized against the
             // window; any trim is recorded.
-            let original_request = state.cleaned_prompt.clone();
-            let request_text =
-                super::amt::render_within_window(state, "original_request", 2, original_request);
+            // E9 §8 (2026-12-01): the request is NEVER cut — a step cannot do part of a task it never read. Over the window's half it goes
+            // whole and the overflow is RECORDED (the fallback walk's context-fit pre-order defers any model that cannot hold the prompt;
+            // a request larger than every chain window is a request to graph first — recorded, never silently trimmed).
+            let request_text = state.cleaned_prompt.clone();
+            {
+                let w = state.model_context_limit as usize;
+                let t = crate::context_budget::estimate_tokens(&request_text);
+                if w > 0 && t > w / 2 {
+                    super::amt::record_intent_event(state, "request_over_window_share", serde_json::json!({ "site": "original_request", "tokens": t, "window": w }));
+                }
+            }
             let step_prompt = format!(
                 "Original request: {}\n\nCurrent step ({}): {}\n\n\
                  Background context (may be empty or only partially relevant — \
@@ -4392,8 +4454,30 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 let output_text = self.extract_output_text(&final_output);
                 // The whole output is what gets judged; a 1500-char cut could
                 // pass a non-compliant output on the part that was never read.
-                let output_text =
-                    super::amt::render_within_window(state, "compliance_output", 4, output_text);
+                // E9 §8 (2026-12-01; never cut — chunk): an output larger than the window's share (window / 4) was TRIMMED, so a
+                // non-compliant tail could pass unread. Now the output is split at line boundaries into spans of that size and EVERY span is
+                // judged against the same rules. Merge (asymmetric): any span non-compliant → non-compliant (that span's reason); else any
+                // span unjudged → unjudged (None, surfaced loudly as before); else compliant. Unknown window → one whole span.
+                let window = state.model_context_limit as usize;
+                let span_budget = (window / 4).max(1);
+                let output_spans: Vec<String> = if window > 0 && crate::context_budget::estimate_tokens(&output_text) > span_budget {
+                    let mut spans = Vec::new();
+                    let mut cur = String::new();
+                    for line in output_text.split_inclusive('\n') {
+                        if !cur.is_empty() && crate::context_budget::estimate_tokens(&cur) + crate::context_budget::estimate_tokens(line) > span_budget {
+                            spans.push(std::mem::take(&mut cur));
+                        }
+                        cur.push_str(line);
+                    }
+                    if !cur.is_empty() { spans.push(cur); }
+                    spans
+                } else {
+                    vec![output_text]
+                };
+                let span_count = output_spans.len();
+                let mut span_outcomes: Vec<Option<ComplianceCheckResult>> = Vec::with_capacity(span_count);
+                for (span_i, output_text) in output_spans.into_iter().enumerate() {
+                let output_text = if span_count > 1 { format!("(output part {} of {})\n{}", span_i + 1, span_count, output_text) } else { output_text };
                 let compliance_prompt = format!(
                     "Decision rules for this task:\n{}\n\nOutput produced:\n{}\n\n\
                      Does the output comply with these rules? Return ONLY valid JSON: \
@@ -4467,7 +4551,15 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                         "Compliance check failed after retries — real model/parsing issue, not a normal 'nothing to check' case"
                     );
                 }
-                outcome
+                span_outcomes.push(outcome);
+                }
+                if let Some(bad) = span_outcomes.iter().flatten().find(|o| !o.compliant) {
+                    Some(ComplianceCheckResult { compliant: false, reason: bad.reason.clone() })
+                } else if span_outcomes.iter().any(|o| o.is_none()) {
+                    None
+                } else {
+                    span_outcomes.into_iter().flatten().next()
+                }
             }
         };
 
@@ -5033,4 +5125,64 @@ mod reply_language_tests {
         assert_eq!(language_name("zh-Hans"), "Chinese");
         assert_eq!(language_name("xx"), "xx");
     }
+}
+
+/// E9 §8 (2026-12-01): merge two span simulations of one plan. `step_predictions` arrays are concatenated (the per-step union happens where
+/// they are parsed: entries for one step from several spans are all kept — each span saw a different part of the tree), `step_N` keys from
+/// the drifted shape are kept (a colliding key gets a `_spanN` suffix so nothing is dropped), clarifications are unioned, and
+/// `overall_feasibility` is the LOWEST stated (low < medium < high; an unrecognised value is kept as text over "high").
+fn merge_simulation_spans(mut acc: serde_json::Value, next: serde_json::Value) -> serde_json::Value {
+    let rank = |s: &str| match s.trim().to_ascii_lowercase().as_str() { "low" => 0, "medium" => 1, "high" => 2, _ => 1 };
+    if !acc.is_object() || !next.is_object() {
+        return acc;
+    }
+    let b = next.as_object().cloned().unwrap_or_default();
+    let b = &b;
+    let a = match acc.as_object_mut() { Some(a) => a, None => return serde_json::Value::Null };
+    let span_no = a.get("_spans").and_then(|v| v.as_u64()).unwrap_or(1) + 1;
+    for (k, v) in b {
+        match k.as_str() {
+            "step_predictions" | "clarifications_needed" => {
+                let mut arr = a.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                for item in v.as_array().cloned().unwrap_or_default() {
+                    if k == "clarifications_needed" && arr.contains(&item) { continue; }
+                    arr.push(item);
+                }
+                a.insert(k.clone(), serde_json::Value::Array(arr));
+            }
+            "overall_feasibility" => {
+                let take = match (a.get(k).and_then(|x| x.as_str()), v.as_str()) {
+                    (None, Some(_)) => true,
+                    (Some(cur), Some(new)) => rank(new) < rank(cur),
+                    _ => false,
+                };
+                if take { a.insert(k.clone(), v.clone()); }
+            }
+            _ if k.starts_with("step") && a.get(k).map(|x| x.is_object()).unwrap_or(false) && v.is_object() => {
+                // the drifted step_N shape from two spans: union each list field (needs / produces / risks), so the parser keeps both
+                let mut cur = a.get(k).and_then(|x| x.as_object()).cloned().unwrap_or_default();
+                for (f, fv) in v.as_object().cloned().unwrap_or_default() {
+                    let mut arr = cur.get(&f).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                    match fv {
+                        serde_json::Value::Array(items) => arr.extend(items),
+                        other => arr.push(other),
+                    }
+                    cur.insert(f, serde_json::Value::Array(arr));
+                }
+                a.insert(k.clone(), serde_json::Value::Object(cur));
+            }
+            _ if k.starts_with("step") && a.contains_key(k) => {
+                // a non-object step_N value from both spans: keep both as one list (the parser keeps non-object values as a risk string)
+                let prev = a.get(k).cloned().unwrap_or(serde_json::Value::Null);
+                let joined = format!("{} | {}", prev.as_str().map(String::from).unwrap_or_else(|| prev.to_string()), v.as_str().map(String::from).unwrap_or_else(|| v.to_string()));
+                a.insert(k.clone(), serde_json::json!(joined));
+            }
+            _ => {
+                let key = if a.contains_key(k) { format!("{k}_span{span_no}") } else { k.clone() };
+                a.insert(key, v.clone());
+            }
+        }
+    }
+    a.insert("_spans".to_string(), serde_json::json!(span_no));
+    acc
 }
