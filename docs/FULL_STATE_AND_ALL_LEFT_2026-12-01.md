@@ -214,3 +214,17 @@
 **No work lost (audited):** the git tree is clean, every edit's marker is present in the code, and the only zero-byte files are package / lock markers.
 
 **Left:** E3 Path 3, E4 routing, E15, the §8.3 leftovers (judge callers, place-reference wiring, geocoder tool, text sentiment), the verify list, then build + tests (§8.5).
+
+---
+
+# §10. Update after the decisions (2026-12-01, EDITED, not compiled)
+- **E3 text Path 3 — built as the default:** see TEXT_PATH3_COMBINED_DESIGN §5. Layout-nominated paragraphs, sentences first, no per-paragraph votes, cross-chunk carry. Open: the layout-vs-graph disagreement vote.
+- **E4 model-class routing — closed by Path 3:** the host's Auto no longer splits SLM → Path 2 / LLM → Path 1; graph-on-link jobs get Path 3 by default.
+- **E15 methodology gaps — recorded for the meta loop:** `seed_doctrine_methodology_gaps` (once, marker-guarded, at boot) records three gaps — no self-reported confidence; never cap training data + no letter-to-sound; privacy routes. The meta loop drafts the methodologies (never hand-written).
+- **Decisions built:** S20 local-CLI lock; compliance T4 backoff (§9).
+
+**Left now:**
+- the Path 3 disagreement vote (after the Path 1 / 2 / 3 comparison runs);
+- E9 / E10 leftovers (§8.3): judge callers on non-link actions, place-reference wiring, geocoder tool, text sentiment cut, tool_results trim;
+- the §4 verify list;
+- **build + tests** (§8.5, plus: text Path 3 — one-utterance-per-line file vs a prose file, a no-blank-line file, a multi-chunk file with an open paragraph at a chunk edge).

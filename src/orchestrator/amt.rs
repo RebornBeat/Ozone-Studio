@@ -2806,6 +2806,39 @@ Return ONLY valid JSON with a single one-word answer:
     /// near-identical keyword sets so a single busy request pattern doesn't
     /// flood the log. Durable (src/durable_write.rs): a failed write is retried
     /// until it succeeds (never silently swallowed) and never affects the orchestration response itself.
+    /// E15 (2026-12-01): operator doctrines that have NO methodology are recorded ONCE as methodology gaps (the meta loop drafts the
+    /// methodology around them — never hand-written). Guarded by a marker file under the data dir; the gap log's own dedup keeps a repeat
+    /// harmless. Each row names the doctrine, why it needs a methodology, and where it is written down.
+    pub(crate) fn seed_doctrine_methodology_gaps() {
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let marker = format!("{data_dir}/.doctrine_methodology_gaps_seeded_2026-12-01");
+        if std::path::Path::new(&marker).exists() {
+            return;
+        }
+        let seeds: [(&[&str], &str, &str); 3] = [
+            (
+                &["confidence", "judgment", "yes", "no", "strength", "vote", "self-reported"],
+                "No self-reported confidence: model judgments are yes/no through the strength-N vote; relationships are present or absent; a number a model makes up about itself is removed, never defaulted.",
+                "memory feedback_no_self_reported_confidence; E9/E10 removed fabricated FDR / defaults / importance",
+            ),
+            (
+                &["training", "data", "cap", "letter-to-sound", "lexicon", "pronunciation", "held-out"],
+                "Never cap training data; no letter-to-sound in training: fit on ALL graphed data (only declared held-out splits); a missing Lexicon word stays out until REAL pronunciation data closes the gap.",
+                "memory feedback_never_cap_training_data + feedback_no_letter_to_sound_in_training",
+            ),
+            (
+                &["privacy", "local", "route", "destination", "model", "indicator", "p2p"],
+                "Privacy routes: 'Local only' is about where model calls went (not P2P); which routes leave the device (remote API, agent as model, non-loopback keep-warm server); the privacy indicator reports destinations, never content.",
+                "memory privacy_indicator_and_model_routes; src/privacy.rs",
+            ),
+        ];
+        for (kw, reason, request) in seeds {
+            let kws: Vec<String> = kw.iter().map(|k| k.to_string()).collect();
+            Self::record_methodology_gap_ex(&kws, &["operator doctrine".to_string()], "new", None, reason, request);
+        }
+        crate::durable_write::replace(&marker, b"seeded".to_vec());
+    }
+
     pub(crate) fn record_methodology_gap(keywords: &[String], topics: &[String]) {
         Self::record_methodology_gap_ex(keywords, topics, "new", None, "", "");
     }

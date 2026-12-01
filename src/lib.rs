@@ -365,6 +365,8 @@ impl OzoneRuntime {
         }
         // Model ledger: load the table + write the derived stats snapshot at boot (model_calls/model_stats.json).
         crate::model_ledger::init();
+        // E15 (2026-12-01): operator doctrines without a methodology become methodology gaps (once) for the meta loop to draft around.
+        crate::orchestrator::PromptOrchestrator::seed_doctrine_methodology_gaps();
         // Optimized routes (config [optimization]) — standard sequential paths stay the default.
         for (k, v) in config.optimization.to_pipeline_env() {
             std::env::set_var(&k, &v);

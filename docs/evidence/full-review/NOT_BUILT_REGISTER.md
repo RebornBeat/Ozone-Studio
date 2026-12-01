@@ -1017,3 +1017,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - the host payloads for audio AnalyzeMusic / thermal ComputeTileZones / biology ReadRegulatoryNetwork / haptic ClassifyTexture / IMU CreateGraph / BCI claims / eeg SignalWindows / CAD ReadKicadPcb are not on the link route today (those actions are called by tools or later steps): the caller sets `judge`;
     - DATA gap for 46.
 - **E3 + E4 EDITED (2026-12-01):** text Path 3 is the default (layout-nominated paragraphs, sentences first, no per-paragraph votes); host Auto → Path 3 (model-class split removed); Paths 1 / 2 selectable. See TEXT_PATH3_COMBINED_DESIGN §5. Open: the disagreement vote between layout and graph evidence.
+- **E15 EDITED (2026-12-01):** three doctrine gaps (no self-reported confidence; never cap training data / no letter-to-sound; privacy routes) recorded once at boot as methodology gaps for the meta loop.
