@@ -290,3 +290,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E9 pass 2 (B′ plan, time-series carry, sound join, enrichment chunks, field cuts, doctrine fixes, native absorption) | shared/window_batch.rs; modalities geospatial CAD IMU BCI sound biology control 3D network kinematics proteomics hyperspectral depth | EDITED (tests: all_pairs_plan, absorption gaussian) | — | this commit |
 | E9 5.2 gate in spans | src/orchestrator/stages.rs | EDITED | — | this commit |
 | E9 §8 batch 1 (compliance/simulation/rule-gate spans, request whole) | src/orchestrator/{stages,amt}.rs | EDITED | — | this commit |
+| E9 §8 batch 2 (previous outputs, blueprint spans, rechunk) | src/orchestrator/{stages,amt}.rs | EDITED | — | this commit |

@@ -77,6 +77,37 @@ pub(crate) fn request_intent_text(state: &OrchestrationState) -> String {
     }
 }
 
+/// E9 §8 (2026-12-01): a processed chunk larger than the window's quarter (the share the intent / detail extraction prompts give it) was
+/// TRIMMED by render_within_window, so its tail never yielded intents or details. Now it is split at whole lines into sub-chunks of that
+/// size, each keeping the chunk's `index` (provenance: branch `source_chunk_indices` still match). Unknown window → unchanged.
+pub(crate) fn rechunk_to_window(state: &mut OrchestrationState, chunks: &[crate::orchestrator::ProcessedChunk]) -> Vec<crate::orchestrator::ProcessedChunk> {
+    let w = state.model_context_limit as usize;
+    if w == 0 {
+        return chunks.to_vec();
+    }
+    let budget = (w / 4).max(1);
+    let mut out = Vec::with_capacity(chunks.len());
+    let mut split = 0usize;
+    for c in chunks {
+        if crate::context_budget::estimate_tokens(&c.cleaned_text) <= budget {
+            out.push(c.clone());
+            continue;
+        }
+        let parts = split_into_line_spans(&c.cleaned_text, budget, false, "chunk");
+        split += 1;
+        for p in parts {
+            let mut sub = c.clone();
+            sub.token_count = crate::context_budget::estimate_tokens(&p) as u32;
+            sub.cleaned_text = p;
+            out.push(sub);
+        }
+    }
+    if split > 0 {
+        record_intent_event(state, "chunks_rechunked_to_window", serde_json::json!({ "split_chunks": split, "budget_tokens": budget }));
+    }
+    out
+}
+
 /// E9 §8 (2026-12-01; never cut — chunk): split a rendered tree / block at whole lines into spans of at most `budget_tokens` each. When
 /// `keep_root` is set, the first line (the root intent) heads every span, followed by "(part i of k …)". A single span means it fits.
 /// The caller judges every span and merges (each site states its merge rule).
@@ -1449,7 +1480,7 @@ Return ONLY valid JSON with a single one-word answer:
             // Snapshot: loop body calls metered_execute (&mut state) — iterate
             // an owned clone so borrows don't conflict. Chunks are not mutated
             // in this loop; iteration semantics identical.
-            let chunks_snapshot = state.processed_chunks.clone();
+            let chunks_snapshot = { let pc = state.processed_chunks.clone(); rechunk_to_window(state, &pc) }; // E9 §8: an oversize chunk is split, never trimmed
         let mut intent_calls: Vec<(u32, serde_json::Value)> = Vec::new();
             for chunk in &chunks_snapshot {
                 // The chunk is what the model analyzes: whole, sized against the
@@ -1776,7 +1807,7 @@ Return ONLY valid JSON with a single one-word answer:
 
             // --- PHASE 2: Detail discovery over chunks ---
             // Snapshot (metered_execute needs &mut state inside the loop).
-            let chunks_snapshot = state.processed_chunks.clone();
+            let chunks_snapshot = { let pc = state.processed_chunks.clone(); rechunk_to_window(state, &pc) }; // E9 §8: an oversize chunk is split, never trimmed
             for chunk in &chunks_snapshot {
                 // Build context of existing branches for this chunk
                 let branches_summary: Vec<serde_json::Value> = state

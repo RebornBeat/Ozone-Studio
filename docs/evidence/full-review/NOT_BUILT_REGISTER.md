@@ -979,3 +979,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
     - G-UNWIRED-PLACEREF: geospatial extract_place_references has no caller.
 - **E9 5.2 EDITED (2026-12-01):** the consciousness gate judges the AMT in window spans (asymmetric merge). The verdict table for the other 23 host trim sites is in review §8; their edits are the next items.
 - **E9 §8 batch 1 EDITED (2026-12-01):** compliance spans, simulation spans + merge, request never cut, rule gate per branch span (intersection); feasibility "unstated" not "medium". Review §9.
+- **E9 §8 batch 2 EDITED (2026-12-01):** previous outputs newest-first whole + referenced; blueprint per branch span + merge; oversize AMT chunks re-chunked. tool_results and the methodology / pool context blocks are kept as recorded trims (verdicts in review §10).

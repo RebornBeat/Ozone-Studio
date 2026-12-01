@@ -138,3 +138,12 @@ Next edits in this order: compliance spans → simulation spans → original req
   - blueprint_branches (plan per branch span, steps concatenated in branch order);
   - previous_step_outputs / tool_results (newest whole, older by graph reference);
   - oversize AMT chunk re-chunking.
+
+## 10. §8 edits, second batch (2026-12-01, EDITED)
+- **previous_step_outputs:** the old trim cut the NEWEST outputs (joined oldest-first, trimmed from the end).
+  - Now newest first, each output whole while it fits window / 4 (the newest is always whole).
+  - Older outputs that do not fit are NAMED as this task's stored step result. Event `previous_outputs_referenced`.
+- **blueprint_branches:** drafted per branch span; `merge_blueprint_spans` concatenates steps in branch order, step_index shifted, missing capabilities unioned.
+- **intent_chunk / detail_chunk:** `amt::rechunk_to_window` splits an oversize processed chunk at whole lines into sub-chunks that keep the chunk index (provenance).
+- **tool_results:** KEPT as recorded-trim context. Tool output is untrusted context for one step; running the step once per tool span would change the step's meaning. If the operator wants it, the next design is tool output → graph and span-out by query.
+- **pool_neighborhood_a/b, cross_modal_summary, methodology_summaries, methodology_rules, compliance_methodology_rules:** CONTEXT, kept as recorded trims. Rules are judged one by one by the rule gate, which is now spanned.

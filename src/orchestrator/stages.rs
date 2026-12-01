@@ -1763,8 +1763,21 @@ impl PromptOrchestrator {
                 branch_block.push_str(&format!("    - {}\n", g.content));
             }
         }
-        let branch_block =
-            super::amt::render_within_window(state, "blueprint_branches", 4, branch_block);
+        // E9 §8 (2026-12-01; never cut — chunk): a branch list over window / 4 is SPANNED, not trimmed — the blueprint is drafted once
+        // per branch span (below) and the drafts merge: steps concatenated in span (branch) order with step_index renumbered after the
+        // previous spans, missing capabilities unioned, the first span's name kept, descriptions joined.
+        let bp_window = state.model_context_limit as usize;
+        let bp_branch_spans: Vec<String> = if bp_window > 0 && crate::context_budget::estimate_tokens(&branch_block) > (bp_window / 4).max(1) {
+            super::amt::split_into_line_spans(&branch_block, (bp_window / 4).max(1), false, "branch list")
+        } else {
+            Vec::new()
+        };
+        let branch_block = if bp_branch_spans.len() > 1 {
+            super::amt::record_intent_event(state, "blueprint_branch_spans", serde_json::json!({ "spans": bp_branch_spans.len() }));
+            bp_branch_spans[0].clone()
+        } else {
+            super::amt::render_within_window(state, "blueprint_branches", 4, branch_block)
+        };
 
         let blueprint_prompt = format!(
             r#"Create a blueprint (execution plan) from this AMT.
@@ -1867,6 +1880,13 @@ steps this AMT's branch count above actually requires, not necessarily two):
             methodologies_desc
         );
 
+        let bp_prompts: Vec<String> = if bp_branch_spans.len() > 1 {
+            bp_branch_spans.iter().map(|sp| blueprint_prompt.replacen(&branch_block, sp, 1)).collect()
+        } else {
+            vec![blueprint_prompt]
+        };
+        let mut merged_bp: Option<serde_json::Value> = None;
+        for blueprint_prompt in bp_prompts {
         let bp_input = serde_json::json!({
             "prompt": blueprint_prompt,
             "max_tokens": 1000,
@@ -1898,8 +1918,14 @@ steps this AMT's branch count above actually requires, not necessarily two):
         let response = Self::response_text(&bp_result).ok_or_else(|| {
             "Blueprint Assignment: the model returned no response text — not substituting an empty blueprint".to_string()
         })?;
-        let bp_json = Self::parse_json_object_strict(response)
+        let span_bp = Self::parse_json_object_strict(response)
             .map_err(|e| format!("Blueprint Assignment: {e}"))?;
+        merged_bp = Some(match merged_bp {
+            None => span_bp,
+            Some(acc) => merge_blueprint_spans(acc, span_bp),
+        });
+        }
+        let bp_json = merged_bp.ok_or_else(|| "Blueprint Assignment: no branch span was drafted".to_string())?;
 
         let name = bp_json
             .get("name")
@@ -3977,13 +4003,39 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             let previous_block = if previous_outputs.is_empty() {
                 String::new()
             } else {
-                let joined = previous_outputs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, o)| format!("Step {}: {}", i + 1, o))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                super::amt::render_within_window(state, "previous_step_outputs", 4, joined)
+                // E9 §8 (2026-12-01): the joined block (oldest first) was TRIMMED from its end — the cut fell on the NEWEST outputs, the
+                // ones the next step builds on. Now outputs go NEWEST FIRST, each WHOLE, while they fit window / 4; an older output that
+                // does not fit is NAMED with where it is (this task's stored step result) — referenced, never silently dropped. Unknown
+                // window → every output whole (nothing cut on a guess). Shown back in step order.
+                let w = state.model_context_limit as usize;
+                let budget = if w > 0 { (w / 4).max(1) } else { usize::MAX };
+                let mut used = 0usize;
+                let mut shown: Vec<String> = Vec::with_capacity(previous_outputs.len());
+                let mut referenced = 0usize;
+                for (i, o) in previous_outputs.iter().enumerate().rev() {
+                    let line = format!("Step {}: {}", i + 1, o);
+                    let t = crate::context_budget::estimate_tokens(&line);
+                    if used + t <= budget || shown.is_empty() {
+                        used += t;
+                        shown.push(line);
+                    } else {
+                        referenced += 1;
+                        shown.push(format!(
+                            "Step {}: (output not shown — over this step model's window share; it is this task's stored step result {})",
+                            i + 1,
+                            i + 1
+                        ));
+                    }
+                }
+                shown.reverse();
+                if referenced > 0 {
+                    super::amt::record_intent_event(
+                        state,
+                        "previous_outputs_referenced",
+                        serde_json::json!({ "shown_whole": previous_outputs.len() - referenced, "referenced": referenced, "budget_tokens": budget }),
+                    );
+                }
+                shown.join("\n")
             };
 
             // Build full context with previous outputs + coordination layer.
@@ -5184,5 +5236,43 @@ fn merge_simulation_spans(mut acc: serde_json::Value, next: serde_json::Value) -
         }
     }
     a.insert("_spans".to_string(), serde_json::json!(span_no));
+    acc
+}
+
+/// E9 §8 (2026-12-01): merge the blueprint drafted for one branch span into the drafts of the earlier spans. Steps are concatenated in
+/// span order; each later step's `step_index` is shifted past the steps already present (a missing index takes its position), so the
+/// plan's order stays the branch order. Missing capabilities are unioned; the first span's name is kept; descriptions are joined.
+fn merge_blueprint_spans(mut acc: serde_json::Value, next: serde_json::Value) -> serde_json::Value {
+    let base = acc.get("steps").and_then(|s| s.as_array()).map(|a| a.len()).unwrap_or(0) as u64;
+    let next_steps: Vec<serde_json::Value> = next
+        .get("steps")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut st)| {
+            let local = st.get("step_index").and_then(|v| v.as_u64()).unwrap_or(i as u64);
+            if let Some(o) = st.as_object_mut() {
+                o.insert("step_index".to_string(), serde_json::json!(base + local));
+            }
+            st
+        })
+        .collect();
+    let Some(a) = acc.as_object_mut() else { return next };
+    let mut steps = a.get("steps").and_then(|s| s.as_array()).cloned().unwrap_or_default();
+    steps.extend(next_steps);
+    a.insert("steps".to_string(), serde_json::Value::Array(steps));
+    let mut caps = a.get("missing_capabilities").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+    for c in next.get("missing_capabilities").and_then(|m| m.as_array()).cloned().unwrap_or_default() {
+        if !caps.contains(&c) {
+            caps.push(c);
+        }
+    }
+    a.insert("missing_capabilities".to_string(), serde_json::Value::Array(caps));
+    if let Some(d) = next.get("description").and_then(|d| d.as_str()).filter(|d| !d.is_empty()) {
+        let cur = a.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        a.insert("description".to_string(), serde_json::json!(if cur.is_empty() { d.to_string() } else { format!("{cur} {d}") }));
+    }
     acc
 }
