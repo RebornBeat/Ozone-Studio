@@ -2010,6 +2010,9 @@ pub enum TextNodeType {
     SupplementarySection,
     GrammarSubject,
     GrammarObject,
+    /// 2026-12-01 (guide: VerbNode / ModifierNode): the main verb and the modifiers the grammar extraction already parsed, now graph nodes
+    GrammarVerb,
+    GrammarModifier,
     InferredConcept,
 }
 
@@ -2096,6 +2099,10 @@ pub struct SentenceAnalysis {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum TextEdgeType {
+    /// 2026-12-01 (guide, grammar edges per sentence): subject → verb, object → verb, modified element → modifier
+    SubjectOf,
+    ObjectOf,
+    ModifiedBy,
     /// 2026-12-01 (guide: "Coreferences GrammarNode → GrammarNode / sentence in a different sentence"): two mentions of the SAME entity.
     /// Coreference chains were stored as `SimilarTo` (semantic similarity) — a different relationship.
     Coreferences,
@@ -6625,11 +6632,13 @@ Return ONLY valid JSON:
                             .and_then(|t| t.as_str())
                             .unwrap_or("action")
                             .to_string();
+                        // 2026-12-01: a missing edge_type was defaulted to "Performs" — an INVENTED relationship on every sentence whose reply
+                        // omitted it. Now absent = no relationship edge for the sentence (its grammar nodes are still kept).
                         let edge_type = parsed
                             .get("edge_type")
                             .and_then(|t| t.as_str())
-                            .unwrap_or("Performs")
-                            .to_string();
+                            .map(|t| t.trim().to_string())
+                            .unwrap_or_default();
 
                         if !subject_text.is_empty() {
                             grammar_nodes.push(GrammarNode {
@@ -6738,14 +6747,19 @@ Return ONLY valid JSON:
                                         column: None,
                                     },
                                     children: Vec::new(),
-                                    properties: GrammarProperties::default(),
+                                    // `subtype` carries WHAT it modifies (subject | verb | object), as the extraction stated it — it was
+                                    // parsed and then dropped, so no ModifiedBy edge could be made
+                                    properties: GrammarProperties {
+                                        subtype: m_val.get("modifies").and_then(|t| t.as_str()).map(String::from),
+                                        ..Default::default()
+                                    },
                                 });
                             }
                         }
 
                         // The relationship IS the sentence's grammar — tied
                         // to the SentenceNode, not a chunk-level bag.
-                        if !subject_text.is_empty() && !verb_text.is_empty() {
+                        if !subject_text.is_empty() && !verb_text.is_empty() && !edge_type.is_empty() {
                             relationships.push(ChunkGrammarRelationship {
                                 from_text: subject_text.clone(),
                                 to_text: object_text.clone().unwrap_or_default(),
@@ -7848,6 +7862,60 @@ RESPOND ONLY WITH JSON."#,
                     edges.push(edge);
                     edge_id += 1;
                 }
+
+                // GRAMMAR STRUCTURE (guide: SubjectNode / VerbNode / ObjectNode / ModifierNode; SubjectOf / ObjectOf / ModifiedBy). The grammar
+                // extraction parsed the verb and every modifier (with what it modifies) into `sentence.grammar_nodes`, but only the subject and
+                // object ever became graph nodes (through the relationship loop above). Reuses that loop's nodes by text; adds the verb and the
+                // modifiers; the structural edges are the parse itself (not judged): subject → verb, object → verb, and a ModifiedBy edge only
+                // where the extraction STATED what the modifier modifies.
+                {
+                    let mut ensure = |text: &str, ntype: TextNodeType, nodes: &mut Vec<TextGraphNode>, edges: &mut Vec<TextGraphEdge>, node_id: &mut u64, edge_id: &mut u64, span_ids: &mut HashMap<String, u64>| -> u64 {
+                        if let Some(id) = span_ids.get(text) { return *id; }
+                        let id = *node_id;
+                        *node_id += 1;
+                        nodes.push(Self::text_new_node(id, ntype, text.to_string(), None, HashMap::new()));
+                        edges.push(Self::text_new_edge(*edge_id, sentence_node_id, id, TextEdgeType::Contains, 1.0));
+                        *edge_id += 1;
+                        span_ids.insert(text.to_string(), id);
+                        id
+                    };
+                    let (mut subj, mut verb, mut obj): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
+                    for g in &sentence.grammar_nodes {
+                        if g.text.trim().is_empty() { continue; }
+                        match g.node_type {
+                            GrammarNodeType::Subject => subj = Some(ensure(&g.text, TextNodeType::GrammarSubject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)),
+                            GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb => {
+                                if verb.is_none() { verb = Some(ensure(&g.text, TextNodeType::GrammarVerb, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)); }
+                            }
+                            GrammarNodeType::DirectObject => obj = Some(ensure(&g.text, TextNodeType::GrammarObject, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids)),
+                            _ => {}
+                        }
+                    }
+                    if let (Some(a), Some(v)) = (subj, verb) {
+                        edges.push(Self::text_new_edge(edge_id, a, v, TextEdgeType::SubjectOf, 1.0));
+                        edge_id += 1;
+                    }
+                    if let (Some(o), Some(v)) = (obj, verb) {
+                        edges.push(Self::text_new_edge(edge_id, o, v, TextEdgeType::ObjectOf, 1.0));
+                        edge_id += 1;
+                    }
+                    for g in &sentence.grammar_nodes {
+                        if g.text.trim().is_empty() || matches!(g.node_type, GrammarNodeType::Subject | GrammarNodeType::MainVerb | GrammarNodeType::LinkingVerb | GrammarNodeType::HelpingVerb | GrammarNodeType::DirectObject) { continue; }
+                        let m = ensure(&g.text, TextNodeType::GrammarModifier, &mut nodes, &mut edges, &mut node_id, &mut edge_id, &mut span_ids);
+                        let target = match g.properties.subtype.as_deref().map(|t| t.trim().to_ascii_lowercase()).as_deref() {
+                            Some("subject") => subj,
+                            Some("verb") => verb,
+                            Some("object") => obj,
+                            _ => None,
+                        };
+                        if let Some(t) = target {
+                            if t != m {
+                                edges.push(Self::text_new_edge(edge_id, t, m, TextEdgeType::ModifiedBy, 1.0));
+                                edge_id += 1;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -8514,6 +8582,9 @@ RESPOND ONLY WITH JSON."#,
             "forkedfrom" => Some(TextEdgeType::ForkedFrom),
             "referencesmodality" => Some(TextEdgeType::ReferencesModality),
             "coreference" | "coreferences" => Some(TextEdgeType::Coreferences),
+            "subjectof" => Some(TextEdgeType::SubjectOf),
+            "objectof" => Some(TextEdgeType::ObjectOf),
+            "modifiedby" => Some(TextEdgeType::ModifiedBy),
             "referencedby" => Some(TextEdgeType::ReferencedBy),
             "describedby" => Some(TextEdgeType::DescribedBy),
             "describes" => Some(TextEdgeType::Describes),

@@ -30,6 +30,11 @@ const REAL_TYPES = new Set([
   "Sentence",
   "GrammarSubject",
   "GrammarObject",
+  // 2026-12-01: built by create_graph now (paragraph hierarchy, the verb + modifiers the grammar parse already held, embedded-modality spans)
+  "Paragraph",
+  "GrammarVerb",
+  "GrammarModifier",
+  "ModalityReference",
 ]);
 
 const BASE = MODALITY_COLOR.text;
@@ -44,6 +49,10 @@ const REAL_VISUAL: Record<string, NodeVisual> = {
   Keyword: { shape: "circle", radius: 6, fill: BASE, stroke: STROKE, glyph: "K" },
   GrammarSubject: { shape: "hexagon", radius: 6, fill: "#d9f5a5", stroke: STROKE, glyph: "Su" },
   GrammarObject: { shape: "hexagon", radius: 6, fill: "#9fe0c8", stroke: STROKE, glyph: "Ob" },
+  Paragraph: { shape: "square", radius: 6, fill: "#8fdcae", stroke: STROKE, glyph: "¶" },
+  GrammarVerb: { shape: "hexagon", radius: 6, fill: "#f2d98a", stroke: STROKE, glyph: "V" },
+  GrammarModifier: { shape: "hexagon", radius: 5, fill: "#e6c6f0", stroke: STROKE, glyph: "M" },
+  ModalityReference: { shape: "diamond", radius: 7, fill: "#9ec9ff", stroke: STROKE, glyph: "◇" },
 };
 
 const NOT_REAL_VISUAL: NodeVisual = {

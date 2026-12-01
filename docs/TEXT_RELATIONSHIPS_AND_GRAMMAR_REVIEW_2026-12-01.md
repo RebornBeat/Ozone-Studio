@@ -34,3 +34,9 @@
 4. paragraph-to-paragraph Follows; ContainedBy inverse;
 5. Phase 4 confirm / merge of paragraphs (Path 3) from graph evidence;
 6. tests: a file with headings (nesting), paragraphs across a chunk edge (one node), a long text with a far-apart cause/effect, a text with a code block (ModalityReference), sentence Follows/Precedes counts, a coreference chain (Coreferences edge).
+
+## 6. Second pass (same day, EDITED, not compiled)
+- **Grammar structure built:** `GrammarVerb` / `GrammarModifier` nodes (the verb and modifiers the extraction already parsed were dropped), `SubjectOf` (subject → verb), `ObjectOf` (object → verb), `ModifiedBy` only where the extraction STATED what a modifier modifies (it was parsed into `modifies` and dropped; now carried in `GrammarProperties.subtype`).
+- **Invented default removed:** a missing per-sentence `edge_type` became "Performs" (an invented relationship on every such sentence); now no relationship edge (grammar nodes kept).
+- **UI:** `graphRenderers/textNodes.ts` + `textEdges.ts` render Paragraph, GrammarVerb, GrammarModifier, ModalityReference; Coreferences, Follows, Precedes, SubjectOf, ObjectOf, ModifiedBy, ReferencesModality (they were drawn as "not real" or not at all; the file header comment still describes the old state: corrected in place by this note).
+- **Still open:** strength-N judgement of grammar edges themselves; far cross-sentence pairs; traversal-derived entities / topics; Phase 4 paragraph confirm; tests (§1 list + a sentence with a modifier: ModifiedBy present; a sentence without edge_type: no relationship edge).

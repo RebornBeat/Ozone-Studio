@@ -76,8 +76,21 @@ const REAL_VISUAL = new Map<string, EdgeVisual>([
   ["DerivedFrom", DERIVATION],
   ["VersionOf", DERIVATION],
 
-  // Symmetric-ish similarity (also the coreference star): no arrowhead.
+  // Semantic similarity: no arrowhead.
   ["SimilarTo", { stroke: "#f78fb3", strokeWidth: 1.4 }],
+
+  // 2026-12-01 — built by create_graph now:
+  // two mentions of the SAME entity (was drawn as SimilarTo)
+  ["Coreferences", { stroke: "#ff8fd0", strokeWidth: 1.5, strokeDasharray: "2 3", arrow: true }],
+  // reading order between consecutive sentences (thin, neutral, arrowed so the direction reads)
+  ["Follows", { stroke: "#4a5b75", strokeWidth: 1, opacity: 0.7, arrow: true }],
+  ["Precedes", { stroke: "#4a5b75", strokeWidth: 1, opacity: 0.45, strokeDasharray: "2 2", arrow: true }],
+  // grammar structure of one sentence
+  ["SubjectOf", { stroke: "#c2e86a", strokeWidth: 1.3, arrow: true }],
+  ["ObjectOf", { stroke: "#6fe0c0", strokeWidth: 1.3, arrow: true }],
+  ["ModifiedBy", { stroke: "#d6a8f0", strokeWidth: 1.2, strokeDasharray: "4 2", arrow: true }],
+  // an embedded non-text span (code / math / …) referenced from its parent
+  ["ReferencesModality", { stroke: "#7fb6ff", strokeWidth: 1.3, strokeDasharray: "5 2", arrow: true }],
 ]);
 
 // Declared-only variants, classified by the TextEdgeType enum's own grouping.
@@ -123,7 +136,8 @@ export const textEdgeRenderer: ModalityEdgeRenderer = {
   modality: "text",
   classify: (raw) => {
     const t = raw.edge_type;
-    if (t === "Contains") return { edgeClass: "structural", isReal: true };
+    if (t === "Contains" || t === "Follows" || t === "Precedes" || t === "SubjectOf" || t === "ObjectOf" || t === "ModifiedBy") return { edgeClass: "structural", isReal: true };
+    if (t === "ReferencesModality") return { edgeClass: "cross-modal", isReal: true };
     if (REAL_VISUAL.has(t)) return { edgeClass: "semantic", isReal: true };
     return { edgeClass: SCHEMA_ONLY_CLASS.get(t) ?? "semantic", isReal: false };
   },
