@@ -1,5 +1,7 @@
 # Text: windows, paths, votes: original intent vs what runs (review, 2026-12-01)
 
+> **STATE NOTE 2026-12-01 (later):** the findings below were true at the time; since then: **4a** (bytes outside accepted paragraphs) → built (E1; Path 3 covers every byte with a verbatim guard + gap re-listing); **4b** (model-class routing not wired) → closed by design: Path 3 is the default for ALL models and the host's Auto no longer splits by model class; **4d** (resume) → built (E2 per-chunk checkpoints); **4c** (one-utterance lines) → Path 3 has no per-line coherence vote. "Every linked text file runs Path 1" is no longer true (default = Path 3).
+
 The operator asked (2026-12-01): "if it rejects … the window moves … is it captured properly … are we using windows appropriately to identify, or with graph, or both … what has been superseded from the original intentions — review all."
 
 This is a review, not a decision. Every statement below names its source: the guide (`text_modality_guide.md`), the code (`assets/pipelines/modalities/text/main.rs` line numbers as of 7428342), or the live data.

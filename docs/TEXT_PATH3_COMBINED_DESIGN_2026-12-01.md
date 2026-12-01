@@ -1,5 +1,7 @@
 # Text Path 3: one combined default path for all models (design draft, 2026-12-01)
 
+> **STATE NOTE 2026-12-01 (later):** this was a DESIGN DRAFT; it is now BUILT (EDITED, not compiled) as `process_chunk_path3` — see §5 (corrected after the operator's review: the first build was wrong). The status lines "DESIGN DRAFT" and "nothing is edited until the operator confirms" below are historical. Open: Phase 4 graph confirmation, the Path 1 / 2 / 3 comparison runs.
+
 **Operator intent (2026-12-01):** "at first we use [Path 1 / Path 2] to test, and the point was to identify all from Path 1 and Path 2, the pros from each, to make it one combined, the default PATH 3 for all models."
 
 **Status:** DESIGN DRAFT for operator review.

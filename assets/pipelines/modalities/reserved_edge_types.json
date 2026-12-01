@@ -1,5 +1,5 @@
 {
- "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`).",
+ "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`). 2026-12-01 CLEANUP: each declared-but-not-built-by-the-builder type is in EXACTLY ONE bucket (reserved with a reason | derived_by_rule | to_emit_next); entries of the 2026-11-25 to_emit_next list that the builders now emit, and those that also carry a reason or a rule, were removed. `summary_2026_12_01` holds the counts (checked against tools/relationship_audit).",
  "reserved": {
   "audio": {
    "TranscribedTo": "written by the speech_links / text cross-modal pass (needs a transcript graph)",
@@ -174,55 +174,23 @@
  "to_emit_next": {
   "3D": [
    "BoundTo",
-   "ShapeKeyAffects",
-   "VertexGroupWeights",
    "DrivenBy",
    "Animates",
    "Drives",
    "KeyframeAt",
-   "NLABlends",
-   "ModifiesAnimation",
    "CollidesWith",
    "CachedAs",
-   "HasModifier",
-   "TextureUses",
    "ShaderConnectsTo",
-   "UVLayerOf",
-   "ExportsToMJCF",
-   "SoundDescribes",
-   "MaterialFrom126",
-   "SimilarTo"
-  ],
-  "BCI": [
-   "CorrelatesWithIntent",
-   "SameTrialAs"
+   "UVLayerOf"
   ],
   "CAD": [
    "ParametricDrivesFeature",
-   "FeatureCreatesBody",
-   "FeatureCreatesFace",
-   "FeatureConsumesBody",
-   "BoundsFace",
-   "ConnectsVertex",
    "ConstrainsComponent",
    "ToleranceChain",
    "GDTAppliesTo",
    "DatumOf",
    "RequiresMaterial",
-   "ConstraintLimitsDeformation",
-   "ToleranceAffectsAssemblyFit",
    "MatesWidth"
-  ],
-  "IMU": [
-   "AcceleratesAlong",
-   "RotatesAbout",
-   "SensorMeasures"
-  ],
-  "audio": [
-   "ContainedBy",
-   "Follows",
-   "Overlaps",
-   "BelongsToSection"
   ],
   "biology": [
    "CatalyzedBy",
@@ -233,121 +201,45 @@
    "BoundTo",
    "Transcribes",
    "ExpressedIn",
-   "DrivesProcess",
-   "InhibitsProcess",
    "OccursIn",
-   "Differentiates",
    "CommunicatesWith",
    "LigandReceptorOf",
    "LocatedIn",
-   "AssociatedWith",
-   "PathologyOf",
-   "RegulatesOrgan",
    "CorrelatesWith",
-   "CausesDisease",
-   "PhenotypeOf",
-   "DrugTargetedBy",
-   "PolllinatesOrDispurses",
-   "InhabitedBy"
-  ],
-  "chemistry": [
-   "PartOf",
-   "ReactsWith",
-   "Produces",
-   "CatalyzedBy",
-   "SimilarTo",
-   "IsomerOf",
-   "PrecedesIn",
-   "FollowsIn",
-   "DescribedBy",
-   "ImplementedBy"
+   "PhenotypeOf"
   ],
   "code": [
-   "Exports",
-   "DependsOn",
-   "References",
-   "TypeOf",
-   "RelatesTo",
-   "SimilarTo",
-   "AlternativeTo",
-   "Refactors",
-   "Tests"
+   "References"
   ],
   "control": [
    "Stabilizes",
    "OutputsTrajectory",
    "FeedforwardTo",
-   "MeasuredBy",
-   "NoisyFrom",
-   "CascadeOuter",
-   "OutputToZero",
-   "GainScheduledBy"
+   "NoisyFrom"
   ],
   "depth": [
    "SurfaceGeometryOf",
    "FillsVolume",
-   "AbovePlane",
-   "BelowPlane",
-   "AdjacentCluster",
    "ReconstructedFrom",
-   "ScanCoverage",
-   "NormalField",
    "RegisteredTo"
   ],
   "dna": [
-   "ContainedBy",
-   "Overlaps",
-   "AdjacentTo",
    "TranscribesTo",
-   "TranslatesTo",
-   "RegulatedBy",
-   "Regulates",
-   "UpstreamOf",
-   "DownstreamOf",
-   "SplicedTo",
-   "HomologousTo",
-   "SimilarTo",
-   "DescribedBy",
-   "ImplementedBy"
-  ],
-  "eeg": [
-   "Precedes",
-   "Follows",
-   "Overlaps",
-   "OccursDuring",
-   "CorrelatesWith"
+   "HomologousTo"
   ],
   "electromagnetic": [
    "ObstructedBy",
    "ReflectsFrom",
-   "DiffractsAround",
-   "TDOALocalizes",
    "AntennaPatternOf",
    "TemporallyCorrelatedWith",
-   "FrequencyAdjacentTo",
-   "SameEmitterAs",
    "PropagationModelOf"
   ],
   "geospatial": [
    "LocatedAt",
-   "Borders",
-   "Overlaps",
-   "Intersects",
-   "Adjacent",
-   "ConnectsTo",
    "ServedBy",
-   "ChangedTo",
-   "GeocodedFrom",
-   "NeighborOf",
-   "DerivedFromTerrain",
-   "OnRoute",
-   "HasElevationProfile",
-   "Within",
-   "Encloses",
-   "NearTo"
+   "OnRoute"
   ],
   "haptic": [
-   "FeelsForce",
    "CharacterizesMaterial",
    "CorrelatesWithNormal",
    "SlidesOn",
@@ -355,161 +247,65 @@
    "DeformsUnder"
   ],
   "hyperspectral": [
-   "Precedes",
-   "PartOf",
    "SimilarSpectralCurve",
-   "TemporalChangeFrom",
-   "SpatiallyAdjacentTo",
-   "ClassifiedAs",
-   "VegetationIndexOf",
-   "StressIndicatorOf"
-  ],
-  "image": [
-   "ContainedBy",
-   "SimilarTo",
-   "DescribedBy",
-   "Describes",
-   "ImplementedBy",
-   "Represents"
+   "ClassifiedAs"
   ],
   "kinematics": [
-   "KinematicallyLinked",
-   "LinkConnects",
-   "ParentJoint",
-   "ChildJoint",
    "DrivesJoint",
    "GearMatesTo",
-   "TransmittedThrough",
-   "BioKinematicToMecha",
-   "SegmentProximal",
-   "SegmentDistal",
-   "GaitPhaseContainsEvent",
-   "StepEventOccursIn",
-   "GRFAppliesAt"
+   "BioKinematicToMecha"
   ],
   "math": [
-   "Derives",
    "Requires",
-   "Implies",
-   "References",
-   "BindsVariable",
-   "UsesVariable",
-   "Generalizes",
-   "Specializes",
-   "Contradicts",
-   "SimilarTo",
-   "ImplementedBy",
-   "RepresentedBy"
+   "References"
   ],
   "network": [
-   "TopologicallyConnected",
    "RoutedThrough",
    "ConnectedViaSwitch",
-   "ConnectedViaRouter",
    "LoadBalancedBy",
-   "InVLAN",
    "AdvertisesPrefix",
    "ResolvedBy",
-   "AuthenticatedBy",
    "ForwardedBy",
    "TunneledThrough",
-   "EncapsulatedIn",
-   "MirroredBy",
-   "BlockedBy",
-   "NAT_ted_To"
+   "BlockedBy"
   ],
   "proteomics": [
-   "HasMotif",
-   "HasSecondaryStructure",
-   "CleavedAt",
-   "DisulfideBridged",
-   "HasSignalPeptide",
    "Catalyzes",
    "Inhibits",
-   "ColocalizesWithProtein",
-   "BindsLigand",
    "InhibitedBy",
    "ActivatedBy",
    "SubstrateOf",
    "CoexpressedWith",
-   "OrthologTo",
-   "ParalogTo",
    "DerivedFromGene"
   ],
   "radar": [
-   "Precedes",
-   "PartOf",
    "DetectedAtRange",
    "InterferesWith",
-   "FormsImageOf",
    "DerivedFromPulse",
    "LocatedAt",
-   "AssociatedWeather",
-   "Performs",
-   "Implies",
-   "Contradicts",
-   "Elaborates",
-   "Summarizes",
-   "Supports",
-   "TemporalPrecedes",
-   "TemporalFollows",
-   "CausedBy",
-   "Enables",
-   "Prevents",
-   "FunctionalRole",
-   "InstanceOf",
    "DerivedFrom",
    "VersionOf",
-   "RefinesTo",
-   "ForkedFrom"
+   "RefinesTo"
   ],
   "sonar": [
-   "Precedes",
-   "PartOf",
    "DetectedAtRange",
    "ReconstructsTo",
    "PenetratesTo",
-   "SpeciesSignature",
    "MovingWithVelocity",
    "BeamformedFrom",
-   "FormsImageOf",
    "ShadowedBy",
    "PropagatesThrough",
    "ScatteredBy",
-   "RefractedBy",
-   "GeoreferencedAt"
+   "RefractedBy"
   ],
   "sound": [
    "ReconstructsTo",
    "DerivedFromRawWaveform",
-   "ExpressesState",
-   "SameIndividualAs",
-   "PropagatesVia",
-   "AmplitudeModulatedBy"
+   "PropagatesVia"
   ],
   "thermal": [
-   "AffectsBiologicalProcess",
-   "CausesExpansion",
-   "CausesContraction",
    "ThermalBridgeTo",
-   "AdjacentColdRegion",
-   "GradientBetween",
-   "IsothermEncloses",
-   "HeatFluxThrough",
-   "TemporallyPrecedes",
-   "EvolutionOf"
-  ],
-  "video": [
-   "ContainedBy",
-   "Follows",
-   "Overlaps",
-   "AppearsIn",
-   "SynchronizedWith",
-   "SimilarTo",
-   "TransitionsTo",
-   "ContinuesFrom",
-   "DescribedBy",
-   "TranscribedAs"
+   "HeatFluxThrough"
   ]
  },
  "to_emit_next_reasons": {
@@ -550,9 +346,7 @@
    "PhenotypeOf": "NOT YET BUILT — derivation: gene → phenotype from the annotation database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "code": {
-   "DependsOn": "NOT YET BUILT — derivation: package / module dependency from the manifest + imports (spec §26 PackageUsageAnalysis) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "References": "NOT YET BUILT — derivation: identifier → definition across files (the structural call layer); same-file today (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "Tests": "NOT YET BUILT — derivation: test function → the function it calls (call layer + test markers) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "References": "NOT YET BUILT — derivation: identifier → definition across files (the structural call layer); same-file today (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "control": {
    "Stabilizes": "NOT YET BUILT — derivation: controller → plant where a stable closed loop is MEASURED (pole locations); else judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -676,5 +470,12 @@
    "Tests (test-named function → what it calls, nominated)",
    "fan_in / fan_out / is_recursive on function nodes"
   ]
+ },
+ "summary_2026_12_01": {
+  "declared": 670,
+  "emitted": 445,
+  "reserved_with_reason": 121,
+  "derived_by_rule": 7,
+  "to_emit_next": 97
  }
 }

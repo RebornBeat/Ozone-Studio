@@ -1,5 +1,7 @@
 # Call-site expansion review — where static logic can become judgment (or learned), where it must stay static (2026-11-17)
 
+> **STATE NOTE 2026-12-01 (later):** the "NEEDS SITE" rows 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64 are BUILT (see the §A BUILT section at the end; rows 87–117 continue the numbering). Rows that say text / audio / chemistry / EEG have "no model-call site" are stale: audio, chemistry, EEG, hyperspectral, haptic, thermal, IMU, CAD, BCI, biology now have judgement sites.
+
 Operator: "review if call-site expansions identify where it is applicable and where call-site intelligence can expand and improve vs static". METHOD: grep inventory of static classification tables, numeric thresholds, word lists and substring heuristics in `src/` and `assets/pipelines/`, each triaged against the doctrines (judgments are yes/no via strength-N; no self-reported confidence; graph first, keyword on top; hits feed ML; review-before-judge; no stoplist reliance). This is inventory v1 — re-run the greps to extend it; every adopted expansion follows ZERO_SHOT_EXPANSION_GUIDE §6 (registry row, drift test, methodology, fan-out check).
 
 ## A. Strong candidates (evidence)

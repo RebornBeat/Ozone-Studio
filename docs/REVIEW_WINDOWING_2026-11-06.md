@@ -1,5 +1,7 @@
 # Windowing / chunking review + edit ledger (2026-11-06)
 
+> **STATE NOTE 2026-12-01:** superseded in part by `WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md` (per-site shapes, `OZONE_READING_WINDOW`, `window_batch.rs`, host spans) and `WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md`. Read this one for the 2026-11-06 findings only.
+
 Operator: "ensure our window is working correctly, be extremely careful editing caps, try not to diverge from what we have, review prompt normalization, chunk where we can (traversal, normalization), windowings are meant to work as originally intended, capture all other edits and caps." This doc = (1) the window machinery AS IT IS (read from code, not assumed), (2) findings, (3) the LEDGER of every cap/edit made in this stretch so nothing is uncaptured. Findings W* are CAPTURED ONLY unless the ledger says edited.
 
 ## 1. The machinery today (evidence)

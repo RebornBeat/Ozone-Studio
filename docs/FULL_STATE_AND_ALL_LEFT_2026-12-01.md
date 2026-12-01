@@ -1,5 +1,12 @@
 # Full state + everything left (2026-12-01 ~16:10 UTC)
 
+> ## CURRENT STATE (authoritative; written 2026-12-01 after the currency review) — sections §1–§7 below are the original sweep and §8–§15 are dated updates; where they disagree, THIS block and `MASTER_OPEN_ITEMS_2026-12-01.md` win.
+> - **Rule in force:** EDIT / CAPTURE ONLY — nothing compiled, nothing tested. "EDITED" never means "works".
+> - **Done (EDITED, committed; `EDIT_MANIFEST_2026-12-01.md`: 85+ commits, no file missing or empty):** E1 E2 E3 (Path 3, corrected) E4 E5 E7 E8 E9 (+ host spans) E10 (18 judge sites) E11 E12 E13 E14 E15; tool-selection judge + proposal; branch coverage; graph-first methodology gather; step-time capability identification; text graph structure (paragraphs, hierarchy, order, grammar, coreference, modality refs) + validated cross-sentence relations; the no-caps pass; relationship-gap completion (`graph_derive`, reserved / to_emit_next ledger); decisions S20 / compliance backoff.
+> - **Relationship ledger (checked by `tools/relationship_audit`):** 670 declared = 445 emitted + 121 reserved with a reason + 7 derived by rule + 97 `to_emit_next` (one bucket each, 0 silent).
+> - **Left:** the 97 `to_emit_next` types (data the builders do not expose yet); spec §8 code designs (DataFlowGraph, DesignPattern, ArchitecturalLayer, quality metrics, package classification); Phase 4 paragraph confirmation (Path 3); grammar-edge judgement; far cross-sentence pairs; traversal-derived entities / topics; typed cross-modal relations; learners for the new hit kinds; 3D streaming readers; per-modality UI renderers + J16 UI; the verify list; **build + tests** (§8.5, MASTER_TEST_GUIDE §30).
+> - **Closed / decided:** E3 / E4 / E15 (built); S20; compliance T4 backoff; judge volume; graph-tool routes; L210; T11.
+
 **Sources swept:**
 - CHECKLIST.md (45 unchecked lines);
 - `NOT_BUILT_REGISTER.md` (A–U);

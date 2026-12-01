@@ -1,5 +1,7 @@
 # Graph Relationship Registry — nodes, edges, relationships, source of truth
 
+> **STATE NOTE 2026-12-01 (later, authoritative counts from `tools/relationship_audit`):** 670 declared relationship types across the modality enums = **445 emitted** by the builders + **121 reserved WITH a reason** + **7 derived by rule** (`src/graph_derive.rs`) + **97 in `to_emit_next`** with the data they need (`assets/pipelines/modalities/reserved_edge_types.json`, one bucket each, checked). The per-modality sections below predate this: the text section has its own 2026-12-01 addendum; **code** now also emits `DependsOn` (external import, nominated), `Tests` (test-named function, nominated) and `fan_in` / `fan_out` / `is_recursive` on function nodes.
+
 > **STATE NOTE 2026-11-13:** this registry predates the structural layers landed after 2026-10: cross-file code `Calls` (structural call layer, commit 4d8ac59), AMT lineage (`ForkOf`/`ContinuedBy`), UiDocument `Renders`/`Locates`/`DepictsSameEntity`, `JurisdictionScope`. Container `RelationType` (src/types/container.rs) currently has: DependsOn PartOf Contains SimilarTo RelatedTo Contradicts Supersedes ImportsFrom ExportsTo CallsTo CalledBy Implements Extends Precedes Follows References ReferencedBy Above Below NearTo InFrontOf Overlaps DocumentedAt SourcedFrom ForkOf ContinuedBy JurisdictionScope LeftOf RightOf; whether each has a CONSTRUCTOR is re-verified in the 2026-11-13 full code review (docs/evidence/full-review/). Treat the "schema-only / never constructed" rows below as unverified until then.
 
 

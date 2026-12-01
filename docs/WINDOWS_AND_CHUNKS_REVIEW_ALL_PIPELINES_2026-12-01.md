@@ -44,7 +44,7 @@
 | sound infer_individual_identities | first 30 | C | windows_for + union-find join of groups sharing a vocalization |
 | biology compute_pathway_enrichment_llm | 30 pathways × 20 genes × 30 query genes + a model-made 0–1 score turned into `enrichment_fdr = 1 − score` (FABRICATED) | D | every pathway in window batches, full query list as scaffold, full membership; YES / NO judgement; the fabricated FDR removed |
 | radar / sonar / kinematics / CAD / 3D / depth / haptic / network / biology `infer_semantic_relationships_window` | (already) | B | already windows_for: unchanged |
-| geospatial relationships, CAD feature relationships | all-pairs of 12 / 15 batches | B′ | UNCHANGED: sizing these from the window inside the recursion could re-split forever; needs a non-recursive rewrite (open, §5) |
+| geospatial relationships, CAD feature relationships | all-pairs of 12 / 15 batches | B′ | **SUPERSEDED (pass 2, §6):** built non-recursively with a window-derived batch size (`window_batch::all_pairs_plan`; single-call `_one` functions) |
 | text | (own design) | T | unchanged |
 
 **Per-FIELD cuts** (`content.chars().take(80)` inside an item, e.g. node names) are prompt-size choices per item, not item drops. They are kept, and listed for the per-field review in §5.

@@ -1,5 +1,7 @@
 # Master Test Guide — everything, end to end (2026-10-29, cc)
 
+> **STATE NOTE 2026-12-01 (later):** the text default path is now **Path 3** — a test written for "the default text path" must name `processing_path` explicitly (Path 1 / Path 2 are test options). §30 lists the tests of the 2026-12-01 edit phase.
+
 > Operator ask: capture one finalized guide that tests **everything** — CLI, host routes, orchestration, graphs and context
 > flow, every modality and file type, workspaces (different workspaces, different files), every MCP and cross-MCP capability
 > (including Blender 3D creation and handling), the acting loop and watchdogs, UI, mobile, P2P, security, EU/VPS — "all

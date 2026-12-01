@@ -8043,3 +8043,6 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] OPEN: 3D size refusal, image EXIF cuts, cross-modal typed relations, 177 relationship gaps, spec §8 code designs; build + tests
 
 - [x] 2026-12-01 full capture pass: EDIT_MANIFEST, GAPS_DECISIONS (177), WINDOWS_PER_MODALITY…METHOD, MASTER_OPEN_ITEMS
+
+- [x] 2026-12-01 currency review: stale banners added (TEXT_PATH3 design, TEXT_WINDOWS review, REVIEW_WINDOWING, CALL_SITE review, GRAPH_RELATIONSHIP_REGISTRY, text_modality_guide.md, MASTER_TEST_GUIDE); FULL_STATE CURRENT STATE block; MASTER_OPEN_ITEMS rewritten; reserved_edge_types.json de-duplicated (670 = 445 + 121 + 7 + 97)
+- [x] E3 / E4 / E15 BUILT (EDITED) — the earlier unchecked lines for them above are superseded
