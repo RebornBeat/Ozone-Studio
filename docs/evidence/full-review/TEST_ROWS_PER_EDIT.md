@@ -314,3 +314,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | cross-chunk coreference merge (nominate by canonical form, strength-N vote) | text/main.rs | EDITED | — | this commit |
 | Phase 4 paragraph confirmation (merge graph-tied adjacent paragraphs by vote) | text/main.rs | EDITED | — | this commit |
 | radar LocatedAt (target → GeographicLocation node from measured geo position) | radar/main.rs, reserved_edge_types.json | EDITED | — | this commit |
+| code documentation_coverage + per-function has_doc (measured) | code/main.rs | EDITED | — | this commit |

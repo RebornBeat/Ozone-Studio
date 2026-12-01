@@ -3502,6 +3502,42 @@ fn build_graph_nodes_edges(
             }
             false
         };
+        // DOCUMENTATION COVERAGE (spec §8 `QualityMetrics.documentation_coverage`, 2026-12-01): MEASURED, not judged. A function counts as documented
+        // when a doc-comment line (the extractor's `is_doc`) ends within 4 lines ABOVE its first line (room for attributes / decorators) with no
+        // other function between them, or — for Python, whose docstring is the first statement — begins on the line right below the `def`.
+        // The window is stated on the node (`doc_basis`); a function with no such line is `has_doc: false`, never guessed. File value = documented /
+        // functions (None when the file has no function).
+        {
+            let doc_lines: Vec<usize> = analysis.comments.iter().filter(|c| c.is_doc).map(|c| c.line).collect();
+            let is_py = analysis.language == "python";
+            let mut documented = 0usize;
+            let mut total = 0usize;
+            let mut doc_by_start: HashMap<usize, bool> = HashMap::new();
+            for f in &analysis.functions {
+                let above = doc_lines.iter().any(|&d| d < f.start_line && f.start_line - d <= 4 && !analysis.functions.iter().any(|g| g.end_line >= d && g.end_line < f.start_line));
+                let below = is_py && doc_lines.iter().any(|&d| d == f.start_line + 1);
+                doc_by_start.insert(f.start_line, above || below);
+            }
+            for n in nodes.iter_mut() {
+                if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) {
+                    if let Some(pos) = &n.position {
+                        if let Some(has) = doc_by_start.get(&pos.start_line) {
+                            total += 1;
+                            if *has { documented += 1; }
+                            n.properties.insert("has_doc".to_string(), serde_json::json!(has));
+                        }
+                    }
+                }
+            }
+            if total > 0 {
+                if let Some(fnode) = nodes.iter_mut().find(|x| x.node_id == file_node_id) {
+                    fnode.properties.insert("documentation_coverage".to_string(), serde_json::json!(documented as f64 / total as f64));
+                    fnode.properties.insert("documented_functions".to_string(), serde_json::json!(documented));
+                    fnode.properties.insert("functions_total".to_string(), serde_json::json!(total));
+                    fnode.properties.insert("doc_basis".to_string(), serde_json::json!("doc-comment line within 4 lines above the function (no function between) or, python, directly below the def"));
+                }
+            }
+        }
         for n in nodes.iter_mut() {
             if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) {
                 n.properties.insert("fan_in".to_string(), serde_json::json!(callers.get(&n.node_id).map(|s| s.len()).unwrap_or(0)));
