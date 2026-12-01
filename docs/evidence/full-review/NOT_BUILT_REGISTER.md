@@ -631,3 +631,5 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Code path:** text/main.rs:3744–3753 sets `last_end = start+1` and continues, so the candidate is gone from the graph with no review row.
   - **Conflicts with:** "confetti never dropped" (caught for review, never dropped).
   - **Next:** record rejected candidates (offsets + the votes) for review; and decide whether one-line utterance records are paragraphs (S8: transcript format).
+- **S9 add (11:41 UTC):** line 2 (chars 51–107) was also rejected after 6x YES on order: the next request's state shows 'ended at offset 52', 0 captured. So far every one-line utterance fails the coherence check, and the transcript is heading to ZERO paragraphs, each candidate skipped without a review row.
+- **S4 operator decision (re-confirmed 2026-12-01 after the correction):** LEAVE config.toml's api_key values as they are for now.
