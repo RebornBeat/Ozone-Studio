@@ -713,6 +713,45 @@ async fn limiter_lock(dir: &std::path::Path) -> Option<LimiterLock> {
     None
 }
 
+/// S20 decided (CC, 2026-12-01, operator: "you decide"): ONE local CLI inference per model file at a time, across every process. The
+/// concurrent-vote route (4 votes at once) spawned 4 llama-cli processes against one local model on the same CPU, and each vote took
+/// 219–334 s instead of ~10–30 s alone. Concurrent votes stay concurrent for remote models, agents and a keep-warm server (it queues its
+/// own requests); for the CLI spawn path the votes now QUEUE here. The lock file holds the owner's pid; a lock whose pid is gone is stale
+/// (no age limit — an inference may legitimately run for minutes). Waiting is unbounded (never kill — pause semantics), logged every 60 s.
+async fn local_cli_lock(model_path: &str) -> LimiterLock {
+    use std::hash::{Hash, Hasher};
+    let dir = limiter_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    model_path.hash(&mut h);
+    let path = dir.join(format!("local_cli_{:016x}.lock", h.finish()));
+    let started = std::time::Instant::now();
+    let mut last_log = 0u64;
+    loop {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = write!(f, "{}", std::process::id());
+                return LimiterLock(path);
+            }
+            Err(_) => {
+                let owner = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok());
+                let alive = owner.map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists()).unwrap_or(true);
+                if !alive {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                let waited = started.elapsed().as_secs();
+                if waited >= last_log + 60 {
+                    last_log = waited;
+                    eprintln!("prompt: local model busy (another inference on {model_path}) — queued {waited} s (S20: one local CLI inference at a time)");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        }
+    }
+}
+
 fn limiter_load(dir: &std::path::Path) -> (Vec<u64>, u64) {
     let raw = std::fs::read_to_string(dir.join("openrouter_bucket.json")).unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
@@ -1995,6 +2034,9 @@ async fn execute_bitnet(input: PromptInput, config: &ModelConfig) -> Result<Prom
         .unwrap_or_else(|| {
             std::env::var("BITNET_CLI_PATH").unwrap_or_else(|_| "llama-cli".to_string())
         });
+
+    // S20: queue behind any other CLI inference on this model (held until this function returns)
+    let _local_lock = local_cli_lock(model_path).await;
 
     // Build the prompt
     let prompt = build_bitnet_chat_prompt(&input);

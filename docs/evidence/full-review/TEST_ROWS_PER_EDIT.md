@@ -293,3 +293,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E9 §8 batch 2 (previous outputs, blueprint spans, rechunk) | src/orchestrator/{stages,amt}.rs | EDITED | — | this commit |
 | E14 stalls + vote retries capture | orchestrator/{mod,adapters}.rs, shared/contracts/k_validation.rs, grpc/mod.rs, ui ReviewStoreView.tsx | EDITED | — | this commit |
 | E10 §Q 18 call sites (judge.rs, model_call.rs, 15 crates + file_reader wiring) | shared/{judge,model_call,modality_ext}.rs; modalities CAD eeg audio thermal biology chemistry hyperspectral haptic IMU BCI; general/file_link; tools/graph-mcp/extractors/{text,pcb,sigseries,grid}.py; src/orchestrator/{graph_on_link,file_reader}.rs | EDITED | — | commits 5fe2643..this |
+| D1 S20 local CLI lock; D5 compliance T4 backoff | prompt/main.rs, src/orchestrator/stages.rs | EDITED | — | this commit |

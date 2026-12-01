@@ -196,3 +196,21 @@
   - all_pairs_plan;
   - privacy (2).
 - **Live:** T4 first retry, the privacy chip, the Review store tab, grafts after a merge-back, the gate in spans on a large AMT, one judged file per E10 site (MASTER_TEST_GUIDE §30).
+
+---
+
+# §9. DECISIONS (CC decided on the operator's "you decide", 2026-12-01) + what was built from them (EDITED, not compiled)
+| Open item | Decision | State |
+|---|---|---|
+| S20 concurrent votes on a local voter | One local CLI inference per model file at a time (lock in the prompt pipeline; votes queue). Concurrent votes stay concurrent for remote models, agents and a keep-warm server. | EDITED (`local_cli_lock`, prompt/main.rs) |
+| Compliance retry | T4 behaviour: re-ask with backoff (5 s → 60 s), never given up or counted. | EDITED (stages.rs) |
+| Path 3 (E3) | Build it as the default; Paths 1 / 2 stay selectable for testing. | NOT YET BUILT |
+| E4 model-class routing, E15 methodology gaps | Build. | NOT YET BUILT |
+| Judge volume | Keep judging on the host route; no quota gating (the no-quota doctrine). | decided, nothing to build |
+| Graph-tool routes judging | No model access there; they emit labelled nominations; judgement is the host route. | decided |
+| L210 bridges A / B / C | Already resolved 2026-11-12 (console retired, folded into the host; A/B/C superseded). Stale open item. | closed |
+| T11 IMU csv | Already decided (text unless a column map is declared with the file). | closed |
+
+**No work lost (audited):** the git tree is clean, every edit's marker is present in the code, and the only zero-byte files are package / lock markers.
+
+**Left:** E3 Path 3, E4 routing, E15, the §8.3 leftovers (judge callers, place-reference wiring, geocoder tool, text sentiment), the verify list, then build + tests (§8.5).

@@ -4550,8 +4550,7 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 // step itself: after retries are exhausted, this surfaces
                 // loudly (tracing::error!) as a real, visible problem rather
                 // than being treated the same as "no methodology matched."
-                const MAX_COMPLIANCE_RETRIES: u32 = 2;
-                let mut attempt = 0;
+                        let mut attempt: u32 = 0;
                 let mut outcome: Option<ComplianceCheckResult> = None;
                 let mut last_error: Option<String> = None;
                 loop {
@@ -4589,11 +4588,13 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                             last_error = Some(e);
                         }
                     }
+                    // D5 (CC decided 2026-12-01, T4 doctrine): a compliance verdict that could not be obtained (call error / unreadable reply) is
+                    // RE-ASKED with backoff (5 s doubling, held at 60 s) and never given up on or counted — a provider being down means pause,
+                    // not "unjudged". (It was 2 quick retries, then None.) The wait is logged every round; the stall watchdog reports it.
                     attempt += 1;
-                    if attempt > MAX_COMPLIANCE_RETRIES {
-                        break;
-                    }
-                    tokio::time::sleep(tokio::time::Duration::from_millis(150 * attempt as u64)).await;
+                    let wait_ms = 5_000u64.saturating_mul(1u64 << (attempt.min(10) - 1)).min(60_000);
+                    tracing::warn!(step_index = step.step_index, attempt, wait_ms, error = ?last_error, "compliance check: no verdict — re-asking after backoff (never counted as compliant or not)");
+                    tokio::time::sleep(tokio::time::Duration::from_millis(wait_ms)).await;
                 }
                 if outcome.is_none() {
                     tracing::error!(
