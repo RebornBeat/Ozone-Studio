@@ -2096,6 +2096,9 @@ pub struct SentenceAnalysis {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum TextEdgeType {
+    /// 2026-12-01 (guide: "Coreferences GrammarNode → GrammarNode / sentence in a different sentence"): two mentions of the SAME entity.
+    /// Coreference chains were stored as `SimilarTo` (semantic similarity) — a different relationship.
+    Coreferences,
     // Structural
     Contains,
     ContainedBy,
@@ -6780,18 +6783,32 @@ Return ONLY valid JSON:
         //       forward window — Stage 1 context pools in the orchestrator
         //       expand outward from these seeds) ──
         if all_sentences.len() > 1 {
-            // Forward-window reach from the shared pairwise contract.
+            // FORWARD REACH (2026-12-01, operator review of text relationships): was a FIXED 8 following sentences (k_loops::PairwisePolicy) — a
+            // cause and its effect, or a summary and what it summarizes, more than 8 sentences apart were never compared. The reach now follows the
+            // READING window: as many following sentences as fit a quarter of it (token estimate), so a bigger window reaches further and a small
+            // one reaches less per call but every sentence is still the source of its own call. No window known → the contract's count.
             let window = k_loops::PairwisePolicy::default().forward_window;
+            let reach_tokens: Option<usize> = active_window_tokens().map(|w| (w / 4).max(256));
             let mut rel_results: Vec<CrossSentenceRelationship> = Vec::new();
             let mut chain_results: Vec<CoreferenceChain> = Vec::new();
 
             for (i, (from_id, from_text)) in all_sentences.iter().enumerate() {
-                let to_slice: Vec<(u64, String)> = all_sentences
-                    .iter()
-                    .skip(i + 1)
-                    .take(window)
-                    .cloned()
-                    .collect();
+                let to_slice: Vec<(u64, String)> = {
+                    let mut v: Vec<(u64, String)> = Vec::new();
+                    let mut used = 0usize;
+                    for (id, t) in all_sentences.iter().skip(i + 1) {
+                        match reach_tokens {
+                            Some(budget) => {
+                                let c = context_assemble::estimate_tokens(t) + 8;
+                                if !v.is_empty() && used + c > budget { break; }
+                                used += c;
+                            }
+                            None => { if v.len() >= window { break; } }
+                        }
+                        v.push((*id, t.clone()));
+                    }
+                    v
+                };
                 if to_slice.is_empty() {
                     continue;
                 }
@@ -6897,19 +6914,46 @@ If nothing relates, return empty arrays."#,
                                 if to_id == 0 {
                                     continue;
                                 }
+                                // WAS: a missing type became "Elaborates" (an invented relationship), the evidence quote was never checked, and one
+                                // unvalidated reply became an edge. NOW (the proposal only NOMINATES): a type from the offered list (none → review
+                                // store, never a default); a target the call actually showed; evidence that is VERBATIM in one of the two sentences;
+                                // then a strength-N yes/no "does this relationship hold?" before it exists. Every rejection is kept for review.
+                                const ALLOWED: [&str; 11] = ["Elaborates", "Causes", "Enables", "Prevents", "Contradicts", "Exemplifies", "Summarizes", "TemporalPrecedes", "Coreference", "PartOf", "SimilarTo"];
+                                let raw_type = rel.get("relationship_type").and_then(|t| t.as_str()).map(|t| t.trim().to_string()).unwrap_or_default();
+                                let Some(rtype) = ALLOWED.iter().find(|a| a.eq_ignore_ascii_case(&raw_type)) else {
+                                    catch_rejected_candidate("cross_sentence_relationship", "type_not_offered", 0, rel, from_text);
+                                    continue;
+                                };
+                                let Some((_, to_text)) = to_slice.iter().find(|(id, _)| *id == to_id) else {
+                                    catch_rejected_candidate("cross_sentence_relationship", "target_not_shown", 0, rel, from_text);
+                                    continue;
+                                };
+                                let evidence = rel.get("evidence").and_then(|e| e.as_str()).unwrap_or("").trim().to_string();
+                                if evidence.is_empty() || !(from_text.contains(&evidence) || to_text.contains(&evidence)) {
+                                    catch_rejected_candidate("cross_sentence_relationship", "evidence_not_verbatim", 0, rel, from_text);
+                                    continue;
+                                }
+                                let q = format!(
+                                    r#"You are validating a relationship between two sentences of one text.
+
+SENTENCE A: "{from_text}"
+SENTENCE B: "{to_text}"
+PROPOSED: A —{rtype}→ B. Evidence quoted: "{evidence}"
+
+QUESTION: does the relationship "{rtype}" really hold from sentence A to sentence B?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#
+                                );
+                                if !self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                                    catch_rejected_candidate("cross_sentence_relationship", "relationship_vote", 0, rel, from_text);
+                                    continue;
+                                }
                                 rel_results.push(CrossSentenceRelationship {
                                     from_sentence_id: *from_id,
                                     to_sentence_id: to_id,
-                                    relationship_type: rel
-                                        .get("relationship_type")
-                                        .and_then(|t| t.as_str())
-                                        .unwrap_or("Elaborates")
-                                        .to_string(),
-                                    evidence: rel
-                                        .get("evidence")
-                                        .and_then(|e| e.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
+                                    relationship_type: rtype.to_string(),
+                                    evidence,
                                 });
                             }
                         }
@@ -6923,9 +6967,17 @@ If nothing relates, return empty arrays."#,
                                     grammar_role: "subject".to_string(),
                                 })
                                 .chain(mentions.iter().filter_map(|mv| {
+                                    // a mention must be VERBATIM in the sentence it points at (and that sentence must be one the call showed)
+                                    let tid = mv.get("to_id").and_then(|v| v.as_u64())?;
+                                    let mtext = mv.get("text").and_then(|v| v.as_str())?;
+                                    let shown = to_slice.iter().find(|(id, _)| *id == tid).map(|(_, t)| t.contains(mtext)).unwrap_or(false);
+                                    if !shown {
+                                        catch_rejected_candidate("coreference_mention", "mention_not_verbatim", 0, mv, from_text);
+                                        return None;
+                                    }
                                     Some(CoreferenceMention {
-                                        sentence_id: mv.get("to_id").and_then(|v| v.as_u64())?,
-                                        text: mv.get("text").and_then(|v| v.as_str())?.to_string(),
+                                        sentence_id: tid,
+                                        text: mtext.to_string(),
                                         grammar_role: mv
                                             .get("grammar_role")
                                             .and_then(|v| v.as_str())
@@ -7467,8 +7519,17 @@ RESPOND ONLY WITH JSON."#,
         node_id += 1;
 
         // Create section nodes
+        let mut section_spans: Vec<(u64, usize, usize)> = Vec::new(); // (graph node id, start, end) — paragraphs find their section by span
+        let mut section_stack: Vec<(i64, u64)> = Vec::new();
         for section in &analysis.structure.sections {
             let section_node_id = node_id;
+            section_spans.push((section_node_id, section.start_offset, section.end_offset));
+            // NESTING (guide: Document → Section → Paragraph → Sentence, sections by LEVEL): a section's parent is the nearest earlier section of
+            // a LOWER level (the section tracker records the level); every section hung flat from the Document before.
+            let lvl = section.level as i64;
+            while section_stack.last().map(|(lv, _)| *lv >= lvl).unwrap_or(false) { section_stack.pop(); }
+            let section_parent = section_stack.last().map(|(_, id)| *id).unwrap_or(doc_node_id);
+            section_stack.push((lvl, section_node_id));
             nodes.push(Self::text_new_node(
                 section_node_id,
                 TextNodeType::Section,
@@ -7488,7 +7549,7 @@ RESPOND ONLY WITH JSON."#,
 
             edges.push(Self::text_new_edge(
                 edge_id,
-                doc_node_id,
+                section_parent,
                 section_node_id,
                 TextEdgeType::Contains,
                 1.0,
@@ -7650,10 +7711,50 @@ RESPOND ONLY WITH JSON."#,
         // repeated subject/object phrase within one sentence doesn't
         // proliferate duplicate nodes.
         let mut sentence_ids_present: HashSet<u64> = HashSet::new();
+        let mut sentence_order: Vec<u64> = Vec::new();
+
+        // PARAGRAPH NODES + the hierarchy the guide specifies (Document → Section → Paragraph → Sentence). They were NEVER built: the text
+        // graph attached every sentence straight to the Document, so no paragraph structure (Path 1's or Path 3's) reached the graph.
+        // A paragraph that stays open across a chunk edge exists once per chunk in the pipeline; here it is ONE node (same absolute start),
+        // and every chunk's copy maps to it. Its section = the section whose span contains its start (else the Document).
+        let mut para_map: HashMap<u64, u64> = HashMap::new(); // pipeline paragraph id → graph paragraph node id
+        let mut para_by_start: HashMap<usize, u64> = HashMap::new();
+        let mut unique_paras: Vec<&ParagraphNode> = Vec::new();
+        for chunk in &chunks {
+            for p in &chunk.paragraph_nodes {
+                if let Some(existing) = para_by_start.get(&p.position.start_offset) {
+                    para_map.insert(p.node_id, *existing); // a later chunk's copy of an open paragraph
+                } else {
+                    para_by_start.insert(p.position.start_offset, p.node_id);
+                    para_map.insert(p.node_id, p.node_id);
+                    unique_paras.push(p);
+                }
+            }
+        }
+        for p in unique_paras {
+            let start = p.position.start_offset;
+            let sentences_here: Vec<&SentenceNode> = chunks
+                .iter()
+                .flat_map(|c| c.sentence_nodes.iter())
+                .filter(|sn| sn.paragraph_id.and_then(|pid| para_map.get(&pid).copied()) == Some(p.node_id))
+                .collect();
+            let end = sentences_here.iter().map(|sn| sn.position.end_offset).max().unwrap_or(if p.position.end_offset == usize::MAX { start } else { p.position.end_offset });
+            nodes.push(Self::text_new_node(
+                p.node_id,
+                TextNodeType::Paragraph,
+                format!("paragraph of {} sentence(s)", sentences_here.len().max(p.sentence_count as usize)),
+                Some(TextPosition { start_offset: start, end_offset: end, line: None, column: None }),
+                HashMap::new(),
+            ));
+            let parent = section_spans.iter().rev().find(|(_, s0, e0)| start >= *s0 && start < *e0).map(|(id, _, _)| *id).unwrap_or(doc_node_id);
+            edges.push(Self::text_new_edge(edge_id, parent, p.node_id, TextEdgeType::Contains, 1.0));
+            edge_id += 1;
+        }
 
         for chunk in &chunks {
             for sentence in &chunk.sentence_nodes {
                 let sentence_node_id = sentence.node_id;
+                sentence_order.push(sentence_node_id);
                 nodes.push(Self::text_new_node(
                     sentence_node_id,
                     TextNodeType::Sentence,
@@ -7670,9 +7771,11 @@ RESPOND ONLY WITH JSON."#,
                 ));
                 sentence_ids_present.insert(sentence_node_id);
 
+                // the sentence's parent is its PARAGRAPH when it has one (its section / the document through the paragraph), else the Document
+                let sentence_parent = sentence.paragraph_id.and_then(|pid| para_map.get(&pid).copied()).unwrap_or(doc_node_id);
                 edges.push(Self::text_new_edge(
                     edge_id,
-                    doc_node_id,
+                    sentence_parent,
                     sentence_node_id,
                     TextEdgeType::Contains,
                     1.0,
@@ -7748,6 +7851,15 @@ RESPOND ONLY WITH JSON."#,
             }
         }
 
+        // SENTENCE ORDER (guide: Follows / Precedes between consecutive sentences). Order is a measured fact (reading order of the listed
+        // sentences), not a judgement — so these are built, not asked.
+        for w in sentence_order.windows(2) {
+            edges.push(Self::text_new_edge(edge_id, w[0], w[1], TextEdgeType::Follows, 1.0));
+            edge_id += 1;
+            edges.push(Self::text_new_edge(edge_id, w[1], w[0], TextEdgeType::Precedes, 1.0));
+            edge_id += 1;
+        }
+
         // Cross-sentence relationships: real sentence-id endpoints already
         // (CrossSentenceRelationship.from_sentence_id/to_sentence_id), so
         // just validate the type string and check both ends were actually
@@ -7788,9 +7900,7 @@ RESPOND ONLY WITH JSON."#,
             }
         }
 
-        // Coreference chains: no dedicated TextEdgeType variant exists for
-        // coreference, so this uses SimilarTo (a deliberate choice, not a
-        // fabricated new type) — star topology from the chain's first
+        // Coreference chains: the `Coreferences` edge (2026-12-01; they were SimilarTo before) — star topology from the chain's first
         // mention to every other mention, avoiding O(n^2) edges on long
         // chains while keeping the chain's component discoverable via one
         // traversal hop from any mention to the anchor.
@@ -7831,13 +7941,39 @@ RESPOND ONLY WITH JSON."#,
                         edge_id,
                         anchor.sentence_id,
                         mention.sentence_id,
-                        TextEdgeType::SimilarTo,
+                        TextEdgeType::Coreferences,
                         1.0,
                     );
                     edge.properties = props;
                     edges.push(edge);
                     edge_id += 1;
                 }
+            }
+        }
+
+        // MODALITY REFERENCES (guide Phase 4: "Create ModalityReferenceNode for non-text spans … store span_start / span_end, NO content snippet").
+        // Detected embedded code / math / chemistry / data spans were found and tied to their parent sentence or paragraph, but NEVER became
+        // nodes — the graph did not know they existed. One node per detection (the modality name + span; no snippet), linked from its parent
+        // with `ReferencesModality`. Cross-modality GRAPH links (Describes*) are made where the other modality's graph exists (graph_on_link).
+        for chunk in &chunks {
+            for m in &chunk.detected_modalities {
+                let parent = m.parent_node_id.map(|pid| para_map.get(&pid).copied().unwrap_or(pid)).filter(|pid| sentence_ids_present.contains(pid) || para_by_start.values().any(|v| v == pid)).unwrap_or(doc_node_id);
+                let mod_id = node_id;
+                node_id += 1;
+                let mut props = HashMap::new();
+                props.insert("modality".to_string(), serde_json::json!(m.modality));
+                props.insert("span_start".to_string(), serde_json::json!(m.span_start));
+                props.insert("span_end".to_string(), serde_json::json!(m.span_end));
+                props.insert("chunk_index".to_string(), serde_json::json!(m.chunk_index));
+                nodes.push(Self::text_new_node(
+                    mod_id,
+                    TextNodeType::ModalityReference,
+                    format!("{} span", m.modality),
+                    Some(TextPosition { start_offset: m.span_start, end_offset: m.span_end, line: None, column: None }),
+                    props,
+                ));
+                edges.push(Self::text_new_edge(edge_id, parent, mod_id, TextEdgeType::ReferencesModality, 1.0));
+                edge_id += 1;
             }
         }
 
@@ -8377,6 +8513,7 @@ RESPOND ONLY WITH JSON."#,
             "refinesto" => Some(TextEdgeType::RefinesTo),
             "forkedfrom" => Some(TextEdgeType::ForkedFrom),
             "referencesmodality" => Some(TextEdgeType::ReferencesModality),
+            "coreference" | "coreferences" => Some(TextEdgeType::Coreferences),
             "referencedby" => Some(TextEdgeType::ReferencedBy),
             "describedby" => Some(TextEdgeType::DescribedBy),
             "describes" => Some(TextEdgeType::Describes),

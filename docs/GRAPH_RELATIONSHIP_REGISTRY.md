@@ -268,3 +268,6 @@ exceptions — this doc's entire value is being the place someone checks
 | `ChatTurn` | `RelatedTo` | text graph of the full response | `chat_store` (background) |
 | `ChatSession` | structural parent of | `ChatTurn` | ZSEI `CreateContainer` |
 `ChatSession` is parented to the project / workspace container (root for the global chat). Both types are excluded from AMT re-expansion candidates.
+
+## Addendum 2026-12-01 — text modality current state (CC; EDITED, not compiled)
+§3 above (2026-09-22) is stale. Now built in `create_graph`: Section nesting by level; **Paragraph nodes** (open-across-chunk paragraphs are one node) with sentence → paragraph → section hierarchy; `Follows` / `Precedes` between consecutive sentences; `Coreferences` edges for coreference chains (were `SimilarTo`); `ModalityReference` nodes + `ReferencesModality` edges for detected embedded modalities; cross-sentence relations validated (offered type, shown target, verbatim evidence, strength-N vote; reach derived from the reading window). Full class-by-class table and what is still open: `docs/TEXT_RELATIONSHIPS_AND_GRAMMAR_REVIEW_2026-12-01.md`.

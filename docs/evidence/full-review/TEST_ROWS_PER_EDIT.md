@@ -299,3 +299,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E3 corrected: process_chunk_path3 (verified listing, correction vote, boundary call site + vote), assemble_chunk_result split | text/main.rs | EDITED | — | this commit |
 | Tool selection judge (tool_routing.rs) + ensure_branch_coverage (stages.rs) | src/orchestrator/{tool_routing,stages}.rs | EDITED | — | this commit |
 | tool_search_proposal call site | src/orchestrator/tool_routing.rs | EDITED | — | this commit |
+| Text graph: paragraphs + hierarchy, Follows/Precedes, Coreferences, ModalityReference, validated cross-sentence relations | text/main.rs create_graph + extract_grammar_from_graphs | EDITED | — | this commit |
