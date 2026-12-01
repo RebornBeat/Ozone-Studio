@@ -543,3 +543,12 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - all 17 remaining crates built + tests OK: geospatial 28, kinematics 11, CAD 11, haptic 16, radar 16, network 11, thermal 15, electromagnetic 11, biology 11, sonar 11, 3D 48, IMU 17, BCI 11, sound 22, hyperspectral 16, control 25, proteomics 20;
   - host release built (19:52 local).
   - **All of N1–N10 are now BUILT + unit-tested. Live verification follows** (live surgery run, host with the memory sampler).
+- **O1 MEASURED (2026-12-01 ~00:20 UTC; sampler `target/build_logs/host_rss_2026-11-30.tsv`):** the growth is anonymous heap, from BOOT (before any file links).
+  - **Run d (normal):** 2.1 GB @2 min → 2.9 @5 → 3.5 @8 → 4.5 @14 → 5.2 @17 min. Stopped gracefully (844 MB free).
+  - **Experiment A** (`OZONE_KEYWORD_HOUSEKEEPING_SECS=86400`, rollup / training deferred): 0.87 GB @0 → 1.68 @1 → 1.84 @2 → 1.99 @3 → 2.44 @4 → 2.57 GB @6 min. Slower, still growing.
+  - **Co-occurring:**
+    - the keyword rollup in run d took 13 min (49,539 events → 4,010 container updates, each a graph event);
+    - in A the AMT re-expansion loop ran 195 review passes in ~4 min, all "woken by graph ripple" (the echo filter excludes its own writes; the wakes come from other writers' proj: / file: scoped events);
+    - ~1,000 failed OpenRouter calls per run (no key).
+  - **Not yet identified:** no heap profiler is installed (heaptrack / valgrind absent). **Next:** a heap profile, or a bisection with the AMT ripple wake isolated.
+  - **Operation until then:** the host runs in guarded windows (graceful stop at 4.5 GB; the ledger resumes unfinished jobs).
