@@ -261,7 +261,7 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | S11c keep-warm server route: same stop + trim | prompt/main.rs `execute_bitnet_server` | run (temporary 127.0.0.1 server) | 7 tokens / 9 s, finish stop, YES | da00273, out_srv.json |
 | S5 file_link coarse container modality + loud CreateContainer failure + re-link repairs a missing container | file_link/main.rs | LIVE | 6 real files got containers 54227–54232 | e588e42 |
 | T1 no time-based kill (executor ceiling, progress_bounded, adapter backstop, I-Loop wait) | executor.rs, orchestrator/mod.rs, adapters.rs | EDITED (host build running) | — | 7e0f863 |
-| T2 rejected text candidates kept for review | text/main.rs `catch_rejected_candidate` (5 sites) | built + unit-tested crate | text 44 / 0 / 1; no rejection exercised yet | 7e0f863 |
+| T2 rejected text candidates kept for review | text/main.rs `catch_rejected_candidate` (5 sites) | LIVE-OK | text 44 / 0 / 1; live 14:45:12 UTC: line 1 caught_for_review (its votes had FAILED: S21 + S2) | 7e0f863 |
 | T3 `.gml` → graph tool `network` | shared/modality_ext.rs | built (file_link, text); host build running | native ReadEdgeList on karate.gml: 34 nodes / 78 edges / max degree 17 (REAL-DATA, read only) | 7e0f863 |
 | T5 /model/call exclusion matches reported model labels | src/grpc/mod.rs `excluded_chain_id` | EDITED + test written (host build running) | — | 0c9fa02 |
 | T6 voice confirmation votes captured | src/consciousness/voice_loop.rs | EDITED (host build running) | — | caf3be5 |

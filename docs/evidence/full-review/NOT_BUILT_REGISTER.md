@@ -845,3 +845,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **To review:**
     - a tool-only model must be excluded from plain-text chains (a catalog capability check);
     - T4 (a failed vote ≠ no) becomes urgent because OpenRouter is rate-limited now.
+- **T2 LIVE-OK (2026-12-01 14:45:12 UTC):** the first rejected candidate was kept for review: `zsei_data/model_calls/rejected_candidates.jsonl`, kind paragraph, rejected_by validate_paragraph, chunk 0, "777-126732-0000 ALL IDEALISATION MAKES LIFE POORER", status caught_for_review. Before T2 it was silently skipped (S9).
+  - **But the rejection was NOT a judgement:**
+    - its votes FAILED (S21: OpenRouter 429 / daily free limit, a tool-only model HTTP 400);
+    - with S2 a failed vote counts as "no".
+    - T4 (Confirmed / Refused / Failed) is what stops a failure from rejecting text; the review row is what lets this one be re-judged.
