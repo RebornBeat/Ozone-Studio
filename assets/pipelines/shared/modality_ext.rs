@@ -178,7 +178,91 @@ pub fn resolve_modality(path: &str) -> Option<&'static str> {
     if ext.eq_ignore_ascii_case("sdf") && sdf_is_kinematics(path) {
         return Some("kinematics");
     }
+    // §A 40 / 41 (2026-12-01): a CONTENT SNIFF (measurement: which record types and residue names the file holds) refines the extension
+    // rule for structure files. .pdb / .ent holding only HETATM records (a ligand / small molecule, no polymer chain) → chemistry; a .cif
+    // holding macromolecular `_atom_site.` rows with standard residues → proteomics (else it stays text, the collision rule). AMBIGUOUS
+    // content keeps the extension's route and is JUDGED at link time (file_link: `structure_needs_judgement`).
+    let low = ext.to_ascii_lowercase();
+    if matches!(low.as_str(), "pdb" | "ent") && structure_content_kind(path) == Some("small_molecule") {
+        return Some("chemistry");
+    }
+    if low == "cif" && structure_content_kind(path) == Some("protein") {
+        return Some("proteomics");
+    }
     base
+}
+
+/// Standard amino-acid residue names (+ the common modified MSE / SEC / PYL) — a LEXICON for the sniff (measurement of names, not a judgement).
+const AMINO_ACIDS: &[&str] = &[
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+    "MSE", "SEC", "PYL",
+];
+
+/// What a structure file holds (streamed whole, no cap): "protein" (polymer atom records with standard amino-acid residues), "small_molecule"
+/// (only heteroatom records: no polymer chain), or None (ambiguous — e.g. nucleic-acid-only or non-standard residues — or not a structure).
+/// PDB: ATOM / HETATM records, residue name in columns 18–20. CIF: mmCIF `_atom_site.` loop (group_PDB ATOM / HETATM, label_comp_id) vs the
+/// small-molecule core dictionary's `_atom_site_` items.
+pub fn structure_content_kind(path: &str) -> Option<&'static str> {
+    use std::io::BufRead;
+    let f = std::fs::File::open(path).ok()?;
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let (mut std_atom, mut other_atom, mut het, mut mm_loop, mut small_core) = (0usize, 0usize, 0usize, false, false);
+    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+        if ext == "cif" {
+            let t = line.trim_start();
+            if t.starts_with("_atom_site.") { mm_loop = true; continue; }
+            if t.starts_with("_atom_site_") { small_core = true; continue; }
+            if mm_loop && (t.starts_with("ATOM") || t.starts_with("HETATM")) {
+                let is_atom = t.starts_with("ATOM");
+                let std = t.split_whitespace().any(|tok| AMINO_ACIDS.contains(&tok));
+                if is_atom && std { std_atom += 1 } else if is_atom { other_atom += 1 } else { het += 1 }
+            }
+        } else {
+            let rec = line.get(0..6).unwrap_or("").trim_end();
+            let res = line.get(17..20).unwrap_or("").trim();
+            match rec {
+                "ATOM" => { if AMINO_ACIDS.contains(&res) { std_atom += 1 } else { other_atom += 1 } }
+                "HETATM" => het += 1,
+                _ => {}
+            }
+        }
+    }
+    if std_atom > 0 { return Some("protein"); }
+    if ext == "cif" && small_core && !mm_loop { return Some("small_molecule"); }
+    if other_atom == 0 && het > 0 { return Some("small_molecule"); }
+    None
+}
+
+/// §A 40 / 41: the yes/no question for an AMBIGUOUS structure file (None when the sniff decided or the file is not a structure file). The
+/// question carries the measured evidence: record counts and the distinct residue names seen.
+pub fn structure_needs_judgement(path: &str) -> Option<String> {
+    use std::io::BufRead;
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "pdb" | "ent" | "cif") || structure_content_kind(path).is_some() { return None; }
+    let f = std::fs::File::open(path).ok()?;
+    let (mut atom, mut het) = (0usize, 0usize);
+    let mut residues: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+        if ext == "cif" {
+            let t = line.trim_start();
+            if t.starts_with("ATOM") || t.starts_with("HETATM") {
+                if t.starts_with("ATOM") { atom += 1 } else { het += 1 }
+                if let Some(tok) = t.split_whitespace().nth(5) { residues.insert(tok.to_string()); }
+            }
+        } else {
+            let rec = line.get(0..6).unwrap_or("").trim_end();
+            if rec == "ATOM" || rec == "HETATM" {
+                if rec == "ATOM" { atom += 1 } else { het += 1 }
+                if let Some(r) = line.get(17..20) { residues.insert(r.trim().to_string()); }
+            }
+        }
+    }
+    if atom + het == 0 { return None; }
+    let names: Vec<String> = residues.into_iter().collect();
+    Some(format!(
+        "A molecular structure file ({}) has {} ATOM records and {} HETATM records; residue names present: {}. None is a standard amino acid. \
+         Is this a PROTEIN (polypeptide chain) structure, as opposed to a small molecule, ligand set or nucleic acid?",
+        ext, atom, het, names.join(", ")))
 }
 
 // Path hints for the genuinely ambiguous extensions (whole-token match; directory names count).

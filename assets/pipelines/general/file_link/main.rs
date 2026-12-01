@@ -17,6 +17,16 @@ mod ozone_serve;
 #[allow(dead_code)]
 #[path = "../../shared/modality_ext.rs"]
 mod modality_ext;
+#[path = "../../shared/capture.rs"]
+#[allow(dead_code)]
+mod capture; // E10: model-call capture for the judgement sites
+#[path = "../../shared/model_call.rs"]
+mod model_call; // E10: pipeline-9 call for the judgement sites
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 
 // Same real-ZSEI-over-HTTP pattern as text/code modality and
 // context_aggregation — ZSEIQuery is externally-tagged, wire format
@@ -979,6 +989,28 @@ fn create_file_ref(project_id: u64, file_path: &str, analyze: bool) -> FileRefIn
 
 /// Analyze a file using CodeAnalysis or TextAnalysis based on modality
 async fn analyze_file(file_path: &str, modality: &str) -> Result<serde_json::Value, String> {
+    // §A 40 / 41 (2026-12-01): an AMBIGUOUS structure file (the content sniff could not decide) is routed by a strength-N yes/no JUDGEMENT
+    // with the measured evidence (record counts, residue names): YES → proteomics; NO → chemistry for .pdb / .ent, text for .cif (the
+    // collision rule). The verdict is recorded in the analysis result.
+    let mut routing_judgement: Option<serde_json::Value> = None;
+    let judged_modality: String;
+    let modality = if let Some(q) = modality_ext::structure_needs_judgement(file_path) {
+        let yes = judge::confirm(|p: String| model_call::ask("file_link", "structure_routing", p, 20), &q, true).await;
+        routing_judgement = Some(judge::verdict_record("file_link:structure_routing", "extension route (.pdb/.ent → proteomics, .cif → text)", &q, yes));
+        let is_cif = file_path.to_lowercase().ends_with(".cif");
+        judged_modality = (if yes { "Proteomics" } else if is_cif { "Text" } else { "Chemistry" }).to_string();
+        judged_modality.as_str()
+    } else {
+        modality
+    };
+    let result = analyze_file_routed(file_path, modality).await;
+    match (result, routing_judgement) {
+        (Ok(mut v), Some(j)) => { if let Some(o) = v.as_object_mut() { o.insert("routing_judgement".to_string(), j); } Ok(v) }
+        (r, _) => r,
+    }
+}
+
+async fn analyze_file_routed(file_path: &str, modality: &str) -> Result<serde_json::Value, String> {
     // Real dispatch first, for the modalities actually wired to one — these
     // are binary-safe (never read as text) and get a real graph from the
     // real pipeline, not metadata-only guessing. Checked as a `(Some,
