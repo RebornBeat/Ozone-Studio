@@ -1,5 +1,14 @@
 # Modality → Tool/MCP Affinity Guide (2026-10-30, operator directive)
 
+> **STATE NOTE 2026-12-01 (later) — the rules a new or extended modality follows now (everything below predates them):**
+> 1. **Windows:** size every model call to the READING window (`OZONE_READING_WINDOW`): independent items → `shared/window_batch.rs`; pairs → `semantic_relations::windows_for` (or `all_pairs_plan`); grouping → windows + union-find; text keeps its own chunking (`docs/WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md`). No `.take(N)` / `truncate` / `MAX_*` on data.
+> 2. **Static rules only NOMINATE:** a measurement stays static and is stated on the edge; a judgement is a call site (`shared/judge.rs`, strength-N yes/no with the real evidence; failures re-asked, never counted) — `docs/WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md`.
+> 3. **Relationships:** every declared edge type is emitted, derived by a rule (`assets/graph_derivation_rules.json`), RESERVED with a reason, or listed in `to_emit_next` (`assets/pipelines/modalities/reserved_edge_types.json`; check with `tools/relationship_audit`) — none silent.
+> 4. **No invented values:** a failed call is absent (Option / honest text), never a default label or number; measurement belongs in the modality engine.
+> 5. **Hits:** every verdict is a row in `judgment_samples.jsonl` (automatic through `judge::verdict_record`); hits are never rotated or limited.
+> 6. **UI:** add the modality's new node / edge types to `ui/src/graphRenderers/<modality>Nodes.ts` / `…Edges.ts`.
+> 7. **Ledgers:** NOT_BUILT_REGISTER, TEST_ROWS_PER_EDIT, ZERO_SHOT_CALL_REGISTRY, CALL_SITE_EXPANSION_REVIEW, CHECKLIST (additive).
+
 > The doctrine (RUN-VS-TOOLS, parity manifest): content arrives → **the
 > modality runs itself on it first** (its pipeline — the owning analysis →
 > the base graph) → **tools/MCPs run ON TOP as guests**, extending the same

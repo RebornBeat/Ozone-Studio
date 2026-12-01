@@ -288,3 +288,5 @@ files: M:`CHECKLIST.md`, M:`assets/pipelines/modalities/IMU/main.rs`, M:`assets/
 - `assets/pipelines/modalities/BCI/main.rs` — 3 commits
 - `assets/pipelines/modalities/biology/main.rs` — 3 commits
 - `assets/pipelines/modalities/network/main.rs` — 3 commits
+## Addendum (currency review, same day)
+Commits after this manifest was generated: the no-caps pass (4539a4d), the full capture pass (86eb237), the gap completion (cd5c1e3, 47750ef), the currency review (a870067 and following). Regenerate with the script in this document's header (`git log --since="2026-12-01 00:00" --name-status`) for the exact current list; the integrity result at the last regeneration: none missing, none empty; 52 changed Rust files parse (`rustfmt --emit stdout`, parse-only, proven to detect a broken file) — which is NOT a compile.
