@@ -857,3 +857,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Tests:** `a_failed_vote_is_asked_again_never_counted_as_no` (failure→YES confirms; failure→NO refuses).
   - **Known limit (recorded, not hidden):** a model that ALWAYS replies unparseably at temperature 0 is re-asked indefinitely (visible as repeated retry logs). The chain's own failure ordering moves a failing model back; a per-site capture of the raw replies (T6 pattern) shows it.
   - **Live:** after the pipelines + host are rebuilt; the running text job keeps the old binary until its next spawn.
+  - **TESTED (2026-12-01 10:57 local):** text crate 45 / 0 / 1 incl. `a_failed_vote_is_asked_again_never_counted_as_no`; host test + release build running.

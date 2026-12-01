@@ -8011,3 +8011,4 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] S16 doctrines missing as methodologies (meta loop) · S17 keyword_validate no-pause on a missing key · S18 card_number holds (verify)
 - [x] T5 + T5b LIVE-OK 14:29 UTC (votes skip the proposer); [ ] S20 BitNet concurrent votes 3.5–5.5 min each (local voter + concurrent route)
 - [x] T2 LIVE-OK 14:45 UTC (rejected paragraph kept for review); the rejection came from FAILED votes (S21 + S2) → T4 urgent
+- [ ] T4: unit-tested (text 45/0/1); host build + restart pending
