@@ -8048,3 +8048,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [x] E3 / E4 / E15 BUILT (EDITED) — the earlier unchecked lines for them above are superseded
 
 - **2026-12-01 third pass:** cross-modal link fix, grammar-edge vote, far pairs, judgment rollup — all EDITED; full snapshot in FULL_STATE §16.
+
+- **2026-12-01 (later):** all still-open items captured: MASTER_OPEN_ITEMS §H (code) + §I (whole stretch); register §V. Built: code metrics / manifest / usage / type dependency / judged layer + pattern; text far pairs, grammar vote, coref merge, paragraph confirm, ContainedBy; radar LocatedAt; rollup. Nothing compiled.

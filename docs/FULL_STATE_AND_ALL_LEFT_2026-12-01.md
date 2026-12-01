@@ -332,3 +332,6 @@ BCI                    22      12    10) · CHECKLIST.md (additive) · DESIGNED_
 
 ## §17. DECISION 2026-12-01 (operator: "you decide on all open") — hits learners
 The judgment rollup (`/capture/judgment-rollup`) is observed counts. **Decided:** (1) a past yes/no rate NEVER skips, shortens or pre-answers a vote (a prior standing in for the judgement is a static rule; no-evidence = no removal; gates stay asymmetric); (2) the rollup feeds REVIEW ORDER (kinds / subjects with the most "no" and the most review-store rows are read first) and the TRAINING SET of a local classifier, which is only ever trained on the full graphed verdicts (no per-kind caps) and only consulted as a NOMINATOR after a declared held-out evaluation; (3) the keyword keeper stays the only kind the system learns from at run time until (2)'s evaluation exists. So the "learners" item is a build of (2) once real verdict volume exists — it needs live data, not more design.
+
+## §18. Capture addendum (2026-12-01, after §16 / §17)
+Since §16: built (EDITED) ContainedBy inverse, cross-chunk coreference merge, Phase 4 paragraph confirmation, radar `LocatedAt`, the code metrics / manifest / usage / type-dependency / judged layer + pattern set. Open lists are now complete in MASTER_OPEN_ITEMS §H (code) and §I (whole stretch); the register entry is §V. `to_emit_next` = 96.
