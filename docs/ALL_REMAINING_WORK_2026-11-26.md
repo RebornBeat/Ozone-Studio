@@ -339,3 +339,5 @@ Nothing here is new scope: each line points to where it is defined. Status words
   7. the OMEX span unit;
   8. EEG native readers on real recordings;
   9. operator decisions (P1, P9, the OpenRouter key, live-training readiness).
+
+- **2026-12-01 consolidated remaining list:** docs/evidence/full-review/REMAINING_2026-12-01.md (A blocking the presentation, B built-not-live, C live defects, D designed-not-built, E Voice Box, F earlier sections, G data, H decisions).
