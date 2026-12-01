@@ -294,3 +294,38 @@ Full record: `WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md` (mechan
 
 # §15. Full capture pass (2026-12-01)
 Integrity: `EDIT_MANIFEST_2026-12-01.md` — 85 commits, 89 files, none missing, none empty, tree clean. Gaps: `MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md` (177, per-type proposals). Windows / call sites / thresholds / matrix / expansion rows: `WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md`. One index of everything open: `MASTER_OPEN_ITEMS_2026-12-01.md`.
+
+---
+## §16. FULL STATE SNAPSHOT — end of third pass (2026-12-01, HEAD 9a210c8); additive, supersedes nothing above
+
+**Phase rule:** EDIT / CAPTURE ONLY. Nothing compiled, nothing tested. Level of every item below = EDITED unless stated; parse-only (rustfmt) clean on all changed Rust files; UI `tsc --noEmit` exit 0; ledger check 0 silent / 0 duplicate / 0 unreasoned. Commits since 2026-12-01 00:00: 97.
+
+### 16.1 FINALIZED (decided, no open question)
+Reading window = smallest in chain · text windowing is text-specific (per-site review) · no caps, chunk instead · no fallbacks (pause/retry) · never kill for time · judgements = strength-N yes/no with real evidence, static rules only nominate/measure · legacy kept until transferred · Path 3 default (corrected) · S20 local-CLI lock · compliance T4 backoff · judge volume kept, no quota gating · graph-tool routes label nominations · L210 + T11 closed · "Local Only" = privacy, separate from P2P chip.
+
+### 16.2 BUILT = EDITED (awaiting build + test)
+E1–E15 (privacy chip, graft provenance, gate/compliance/simulation/blueprint spans, tool judging + proposal, capability-gap identification, graph-first gather, Path 3, E10 judgement sites in ~25 modality crates, derivation engine + rules + /graph/derive, no-caps pass), relationship ledger + ratchet, text grammar structure + validated cross-sentence relations, sentiment over whole text, **this pass:** cross-modal link payload fix (`link_action_for`) + typed container relations; grammar-edge strength-N vote; far cross-sentence pairs by shared entity; `GET /capture/judgment-rollup` + Review-store tab.
+
+### 16.3 DESIGNED, NOT BUILT (each has a design; none dropped)
+- Spec §8 code designs: DataFlowGraph, TypeDependency beyond Extends/Implements, DesignPattern, ArchitecturalLayer, QualityMetrics (all but cyclomatic), PackageRelationType manifest classification + PackageUsageAnalysis.
+- Phase 4 paragraph confirm/merge from graph evidence (Path 3) · entities/topics by traversal · ContainedBy inverse · cross-chunk coreference merge.
+- In-graph typed cross-modal edges (Describes*, TranscribedFrom, AppearsIn, Represents) + Lexeme-hub join beyond EEG/audio/text.
+- Hits learners (priors per kind/subject from the rollup) · 3D streaming readers · recorded-trim host blocks decision · provider_graph 8-capability cut · voice take(60) / context_aggregation take(3).
+- Per-modality UI renderers (non-text) · J16 UI · §27 UI connection display · J11 / J12 (14+ fixture dirs without a recorded graph).
+- E10 leftovers: judge on non-link actions (AnalyzeMusic, ComputeTileZones, ReadRegulatoryNetwork, ClassifyTexture, BCI claims, SignalWindows, ReadKicadPcb), geospatial place-reference caller, geocoder tool, BCI labelled data, biology pathway gene membership.
+- Screenshot→visual-ingest hook (DESIGNED_NOT_BUILT_REGISTRY §1 onward) and the rest of that registry (see its STATE NOTE for what is built).
+- 18 call sites "NEEDS SITE" (register §Q) and per-modality threshold→judged-site rows (continue at 118).
+
+### 16.4 LEFT TO DESIGN
+- The 97 `to_emit_next` relationship types need builder/reader data first (reasons in the ledger); each is either derived by rule or moved to `reserved` with a reason once data exists.
+- Learner design for the rollup (which kinds learn, how priors are applied without self-reported confidence).
+- Which per-modality static thresholds become judged sites (image 48, proteomics 31, audio 29, IMU/control 19, eeg 17, geospatial/haptic 16, BCI/EM 14, 3D 13).
+- Path 1/2/3 comparison protocol results (runs needed).
+
+### 16.5 NOT RUN (gates)
+Host build (-j1, memory cap), every crate in EDIT_MANIFEST, Rust tests (window_batch, absorption, privacy, graph_derive, ratchet), MASTER_TEST_GUIDE §30 live rows, EU sync (operator go only), push (operator go only).
+
+### 16.6 Ledger map (where each lives)
+NOT_BUILT_REGISTER (sections A–U, ~1030 lines) · MASTER_OPEN_ITEMS_2026-12-01 (single current list) · EDIT_MANIFEST_2026-12-01 · TEST_ROWS_PER_EDIT · ZERO_SHOT_CALL_REGISTRY §41–§44 · CALL_SITE_EXPANSION_REVIEW · reserved_edge_types.json (modality         declared emitted never
+3D                     37      20    17
+BCI                    22      12    10) · CHECKLIST.md (additive) · DESIGNED_NOT_BUILT_REGISTRY · older ledgers (K1–K22, V/W/X/Y voice, G1–G24, SALVAGE, SUPERSEDED) are history; their open rows are carried in NOT_BUILT_REGISTER §A–§U.

@@ -8046,3 +8046,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 
 - [x] 2026-12-01 currency review: stale banners added (TEXT_PATH3 design, TEXT_WINDOWS review, REVIEW_WINDOWING, CALL_SITE review, GRAPH_RELATIONSHIP_REGISTRY, text_modality_guide.md, MASTER_TEST_GUIDE); FULL_STATE CURRENT STATE block; MASTER_OPEN_ITEMS rewritten; reserved_edge_types.json de-duplicated (670 = 445 + 121 + 7 + 97)
 - [x] E3 / E4 / E15 BUILT (EDITED) — the earlier unchecked lines for them above are superseded
+
+- **2026-12-01 third pass:** cross-modal link fix, grammar-edge vote, far pairs, judgment rollup — all EDITED; full snapshot in FULL_STATE §16.
