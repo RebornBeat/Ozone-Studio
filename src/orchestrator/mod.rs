@@ -115,6 +115,8 @@ pub enum ProcessingPathPref {
     Path1,
     Path2,
     OmexNative,
+    /// E3 / E4 (2026-12-01): the combined default for every model (text pipeline `ProcessingPath::Path3`).
+    Path3,
 }
 
 /// Executor model class (host-side mirror of the pipeline's enum).
@@ -132,6 +134,7 @@ fn path_str(p: ProcessingPathPref) -> &'static str {
         ProcessingPathPref::Path1 => "Path1",
         ProcessingPathPref::Path2 => "Path2",
         ProcessingPathPref::OmexNative => "OmexNative",
+        ProcessingPathPref::Path3 => "Path3",
         ProcessingPathPref::Auto => "Auto",
     }
 }
@@ -1916,16 +1919,17 @@ impl PromptOrchestrator {
             (_, ProcessingPathPref::OmexNative) => ProcessingPathPref::OmexNative,
             (_, ProcessingPathPref::Path1) => ProcessingPathPref::Path1,
             (_, ProcessingPathPref::Path2) => ProcessingPathPref::Path2,
-            (ExecutorModelKind::Slm, ProcessingPathPref::Auto) => ProcessingPathPref::Path2,
-            (ExecutorModelKind::Llm, ProcessingPathPref::Auto) => ProcessingPathPref::Path1,
+            (_, ProcessingPathPref::Path3) => ProcessingPathPref::Path3,
+            // E3 / E4 (2026-12-01, operator: "one combined default Path 3 for all models"): Auto no longer splits by model class
+            // (SLM → Path 2, LLM → Path 1). Path 3 adapts to the reading model through the window-sized chunks and the same
+            // strength-N votes; Paths 1 / 2 stay selectable explicitly for testing. `context_limit` is no longer a routing input.
             _ => {
+                let _ = context_limit;
                 let id = model_identifier.to_lowercase();
                 if id.contains("omex") {
                     ProcessingPathPref::OmexNative
-                } else if context_limit <= 8192 {
-                    ProcessingPathPref::Path2
                 } else {
-                    ProcessingPathPref::Path1
+                    ProcessingPathPref::Path3
                 }
             }
         }

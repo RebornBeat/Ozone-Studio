@@ -797,11 +797,18 @@ pub enum ProcessingPath {
     /// OMEX GrammarParser — the entire chunk graph in one forward pass.
     #[serde(alias = "omex")]
     OmexNative,
+    /// E3 (2026-12-01) — the COMBINED DEFAULT for all models (docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md): SENTENCES FIRST, every byte
+    /// covered (Path 2's strength, listed in one call per span like Path 1), with paragraph boundaries NOMINATED by the document's own layout
+    /// (blank lines) and NO per-paragraph order / coherence votes (Path 1's 7+ calls per paragraph); weaker structure is built from the
+    /// sentence graph in Phase 4 (graph evidence). Where the layout gives no boundary, the chunk is one listing span. Paths 1 / 2 stay
+    /// selectable for testing and comparison (legacy-until-transferred).
+    #[serde(alias = "path3")]
+    Path3,
 }
 
 impl Default for ProcessingPath {
     fn default() -> Self {
-        ProcessingPath::Path1
+        ProcessingPath::Path3 // E3 / E4: one combined default for every model (host-side Auto resolves to it too)
     }
 }
 
@@ -3721,6 +3728,57 @@ Return ONLY valid JSON: {{"answer": "YES"}} or {{"answer": "NO"}}"#
 
     /// Path 1 paragraph loop: 1x1 in order, carry-aware. Updates the carry
     /// and returns ParagraphNodes for this chunk (absolute positions).
+    /// PATH 3 paragraph nomination (E3, 2026-12-01): STATIC layout evidence only NOMINATES, as the design requires — a paragraph boundary is a
+    /// run of blank lines. No model call, no vote: a document that states its paragraphs by layout needs no 7 calls per paragraph (the live
+    /// transcript cost ~7 per one-line utterance). A chunk with NO blank line is ONE span with no paragraph node (the caller lists the whole
+    /// chunk; Phase 4 builds any paragraph structure from the sentence graph's evidence — shared coreference, relationships, subjects).
+    /// Cross-chunk: a chunk that ends without a trailing blank line leaves its last paragraph OPEN (carry: absolute start + tail), and the next
+    /// chunk's first span continues it (same carry contract as Path 1). Every non-empty span is covered; blank gaps are skipped.
+    fn paragraphs_by_layout(chunk_text: &str, chunk_start_char: usize, carry: &mut ParagraphCarryState, section_id: Option<u64>) -> Vec<ParagraphNode> {
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let mut cur_start: Option<usize> = None;
+        let mut cur_end = 0usize;
+        let mut pos = 0usize;
+        for line in chunk_text.split_inclusive('\n') {
+            let (ls, le) = (pos, pos + line.len());
+            pos = le;
+            if line.trim().is_empty() {
+                if let Some(s) = cur_start.take() { spans.push((s, cur_end)); }
+            } else {
+                if cur_start.is_none() { cur_start = Some(ls); }
+                cur_end = le;
+            }
+        }
+        let ends_open = cur_start.is_some() && !chunk_text.ends_with("\n\n") && !chunk_text.ends_with("\r\n\r\n");
+        if let Some(s) = cur_start.take() { spans.push((s, cur_end)); }
+        if spans.len() <= 1 && !carry.open {
+            return Vec::new();
+        }
+        let mut nodes = Vec::new();
+        let last = spans.len().saturating_sub(1);
+        for (i, (s, e)) in spans.iter().enumerate() {
+            let continues = i == 0 && carry.open;
+            let abs_start = if continues { carry.absolute_start.unwrap_or(chunk_start_char + s) } else { chunk_start_char + s };
+            let open_here = i == last && ends_open;
+            nodes.push(ParagraphNode {
+                node_id: Self::generate_id(),
+                node_type: GrammarNodeType::Paragraph,
+                sentence_count: 0,
+                parent_section: section_id,
+                position: TextPosition { start_offset: abs_start, end_offset: if open_here { usize::MAX } else { chunk_start_char + e }, line: None, column: None },
+            });
+            if i == 0 { carry.open = false; carry.absolute_start = None; carry.tail = None; }
+            carry.paragraphs_found_total += 1;
+            if open_here {
+                carry.open = true;
+                carry.absolute_start = Some(abs_start);
+                let ts = Self::floor_to_char_boundary(chunk_text, *e);
+                carry.tail = Some(chunk_text[..ts].chars().rev().take(60).collect::<String>().chars().rev().collect());
+            }
+        }
+        nodes
+    }
+
     async fn detect_paragraphs_ordered(
         &self,
         chunk_text: &str,
@@ -4985,6 +5043,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                                 sid,
                                 &mut paragraph_carry,
                                 &mut modality_carry,
+                                processing_path == ProcessingPath::Path3,
                             )
                             .await
                         }
@@ -5013,6 +5072,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                         sid,
                         &mut paragraph_carry,
                         &mut modality_carry,
+                        processing_path == ProcessingPath::Path3,
                     )
                     .await
                 }
@@ -5620,11 +5680,15 @@ Return ONLY valid JSON with a single one-word answer:
         section_id: Option<u64>,
         paragraph_carry: &mut ParagraphCarryState,
         modality_carry: &mut ModalityCarryState,
+        evidence_paragraphs: bool,
     ) -> (ProcessedChunk, ChunkGraph, Vec<ChunkModalityDetection>) {
         let chunk_start = chunk.start_char as usize;
 
-        // ── 1. Paragraphs ──
-        let paragraphs = self
+        // ── 1. Paragraphs ── (Path 3: nominated by the document's own layout, no votes; Path 1: found + voted 1x1)
+        let paragraphs = if evidence_paragraphs {
+            Self::paragraphs_by_layout(&chunk.text, chunk_start, paragraph_carry, section_id)
+        } else {
+            self
             .detect_paragraphs_ordered(
                 &chunk.text,
                 chunk.index,
@@ -5632,7 +5696,8 @@ Return ONLY valid JSON with a single one-word answer:
                 paragraph_carry,
                 section_id,
             )
-            .await;
+            .await
+        };
 
         // ── 2. Whole-chunk clean ──
         let clean_output = self.clean_chunk(chunk.clone()).await;

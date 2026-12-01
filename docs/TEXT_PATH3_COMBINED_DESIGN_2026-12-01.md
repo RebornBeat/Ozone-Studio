@@ -58,3 +58,11 @@
   - agreement with a human reading.
 - **Compare; adjust §3 where the evidence says so; then build Path 3 as the default for all models.**
 - Paths 1 / 2 stay selectable for testing and comparison (legacy-until-transferred doctrine).
+
+## 5. BUILT (EDITED, not compiled; 2026-12-01, E3 + E4)
+- **Pipeline:** `ProcessingPath::Path3` is the DEFAULT. `process_chunk_path1(…, evidence_paragraphs)`; Path 3 passes true.
+- **Sentences first / every byte covered:** a chunk with no layout boundary is one listing span (the existing empty-paragraphs branch). E1's gap coverage covers any text outside nominated spans.
+- **Boundaries = layout evidence nominates:** `paragraphs_by_layout` (blank-line runs; no model call, no vote); cross-chunk open-paragraph carry with the same contract as Path 1. Weak / absent layout → no paragraph nodes; Phase 4 builds structure from the sentence graph (graph evidence).
+- **Format-aware units / votes:** no per-paragraph order or coherence votes (the ~7 calls per paragraph and the S9 / S22 4c disagreement on one-utterance lines are gone). T4 / T2 / T5 and the checkpoint (E2) apply unchanged.
+- **E4 model-class routing closed by design:** host `resolve_processing_path` no longer splits SLM → Path 2 / LLM → Path 1; Auto → Path 3 (OmexNative still by model id / executor). graph-on-link text jobs send no path, so they get Path 3. Paths 1 / 2 remain explicit options for the comparison runs.
+- **Not in this build (open):** the surface-vs-graph DISAGREEMENT vote (design §3 (c)) — Phase 4 currently uses graph evidence as it did for Path 2; a vote at disagreement is the next refinement after the Path 1 / 2 / 3 comparison runs.
