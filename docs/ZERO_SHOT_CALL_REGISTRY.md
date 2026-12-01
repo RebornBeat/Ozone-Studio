@@ -1048,3 +1048,6 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 | text cross-sentence relation vote (`text_vote`) | "does relationship X hold from sentence A to B?" after the type / target / verbatim-evidence guards | strength-N yes |
 | text sentiment (`text_sentiment`, per span) | sentiment of each window-sized span | length-weighted mean; an unmeasured span = no result |
 All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
+
+### §45 (2026-12-01) — code pipeline: first model call sites
+`code:architectural_layer` (file; nominated by a path segment; one yes/no per nominated layer, strength-N, evidence = exported functions + imports) and `code:design_pattern` (class; nominated by a pattern word in the class name; evidence = methods, fields, extends / implements). Both only when `CreateGraph.judge`; results on node properties (`architectural_layers`, `design_patterns` + the judgement records); no nomination = nothing asked or set. Cost: one vote set per nominated layer per file / per nominated pattern per class.

@@ -31,6 +31,26 @@ mod similarity;   // 2026-11-26: shared SimilarTo nominator
 #[path = "../../shared/capture.rs"]
 mod capture;
 
+// 2026-12-01 (spec §8 DesignPattern / ArchitecturalLayer): the FIRST model call sites of the code pipeline — yes/no strength-N judgements
+// (static name / path rules only NOMINATE). Off unless `CreateGraph.judge` is set (the host's graph-creation payload sets it).
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation;
+#[path = "../../shared/judge.rs"]
+mod judge;
+
+/// One model call via the prompt pipeline (same spawn the other modality crates use), captured like every zero-shot call.
+async fn llm_zero_shot(prompt: &str, max_tokens: usize) -> Result<String, String> {
+    let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
+    let input = serde_json::json!({"action":"Prompt","call_site":"code:judge","prompt":prompt,"max_tokens":max_tokens,"temperature":0.05,"system_prompt":"Software architecture analysis. Return only valid JSON."});
+    let result: Result<serde_json::Value, String> = std::process::Command::new(&path)
+        .arg("--input").arg(input.to_string()).output()
+        .map_err(|e| e.to_string())
+        .and_then(|out| serde_json::from_slice(&out.stdout).map_err(|e| e.to_string()));
+    capture::capture_zero_shot_call("code", "judge", prompt, &result);
+    result.and_then(|r| r["response"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.to_string()).ok_or_else(|| "prompt pipeline returned no response".to_string()))
+}
+
 // Same real-ZSEI-over-HTTP pattern as the text modality pipeline (100) and
 // context_aggregation (21): ZSEIQuery is externally-tagged, wire format
 // {"VariantName": {fields...}}.
@@ -1116,6 +1136,9 @@ pub enum CodeModalityAction {
         project_id: u64,
         #[serde(default)]
         link_to_existing: bool,
+        /// 2026-12-01: run the architecture JUDGEMENT SITES (file layer, class design patterns). Default false; the host's payload sets it.
+        #[serde(default)]
+        judge: bool,
     },
     
     /// Update existing graph with code changes
@@ -1878,8 +1901,8 @@ impl CodeModalityPipeline {
                 self.analyze_code(&code, language, file_path, depth)
             }
             
-            CodeModalityAction::CreateGraph { analysis_result, project_id, link_to_existing } => {
-                self.create_graph(analysis_result, project_id, link_to_existing).await
+            CodeModalityAction::CreateGraph { analysis_result, project_id, link_to_existing, judge } => {
+                self.create_graph(analysis_result, project_id, link_to_existing, judge).await
             }
             
             CodeModalityAction::UpdateGraph { graph_id, delta } => {
@@ -2654,7 +2677,7 @@ impl CodeModalityPipeline {
         lines.len()
     }
 
-    async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool) -> CodeModalityOutput {
+    async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool, judge: bool) -> CodeModalityOutput {
         let graph_id = self.generate_graph_id();
         // Extracted to build_graph_nodes_edges (task 65) so update_graph can
         // genuinely re-derive a graph's nodes/edges from re-analyzed content
@@ -3502,6 +3525,64 @@ fn build_graph_nodes_edges(
             }
             false
         };
+        // ARCHITECTURE JUDGEMENTS (spec §8 `ArchitecturalLayer` / `DesignPattern`, 2026-12-01; only when `judge`). Static rules NOMINATE (a path segment for
+        // a layer, a class-name word for a pattern); a yes/no strength-N question carrying the real evidence JUDGES. Nothing nominated → nothing asked,
+        // nothing set (no default layer / pattern). The verdict record (nominated_by, question, verdict) rides on the property.
+        if judge {
+            let path = analysis.file_path.clone().unwrap_or_default().to_lowercase();
+            let seg = |k: &[&str]| k.iter().any(|w| path.split(|c: char| c == '/' || c == '\\').any(|s| s == *w || s.starts_with(w)));
+            let layers: Vec<(&str, bool)> = vec![
+                ("Presentation", seg(&["ui", "views", "view", "components", "pages", "controllers", "controller"])),
+                ("Application", seg(&["services", "service", "usecases", "application"])),
+                ("Domain", seg(&["domain", "models", "model", "entities", "entity"])),
+                ("Infrastructure", seg(&["infra", "infrastructure", "adapters", "config"])),
+                ("DataAccess", seg(&["db", "dao", "repository", "repositories", "storage"])),
+                ("API", seg(&["api", "routes", "handlers", "grpc"])),
+                ("Utility", seg(&["utils", "util", "helpers", "common"])),
+            ];
+            let fns: Vec<&str> = analysis.functions.iter().map(|f| f.name.as_str()).collect();
+            let imps: Vec<&str> = analysis.imports.iter().map(|i| i.module.as_str()).collect();
+            let mut judged_layers: Vec<serde_json::Value> = Vec::new();
+            for (layer, nominated) in layers.iter().filter(|(_, n)| *n) {
+                let _ = nominated;
+                let q = format!("File `{}` exports functions {:?} and imports {:?}.\n\nQUESTION: does this file belong to the {} layer of the application architecture?", path, fns, imps, layer);
+                let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                let rec = judge::verdict_record("code:architectural_layer", "a path segment names the layer (static nomination)", &q, yes);
+                judged_layers.push(serde_json::json!({ "layer": layer, "record": rec }));
+            }
+            if !judged_layers.is_empty() {
+                let confirmed: Vec<String> = judged_layers.iter().filter(|j| j["record"]["verdict"] == "yes").filter_map(|j| j["layer"].as_str().map(|s| s.to_string())).collect();
+                if let Some(fnode) = nodes.iter_mut().find(|x| x.node_id == file_node_id) {
+                    fnode.properties.insert("architectural_layers".to_string(), serde_json::json!(confirmed));
+                    fnode.properties.insert("architectural_layer_judgements".to_string(), serde_json::json!(judged_layers));
+                }
+            }
+            let patterns: [(&str, &[&str]); 9] = [
+                ("Singleton", &["singleton"]), ("Factory", &["factory", "builder"]), ("Observer", &["observer", "listener", "subscriber"]),
+                ("Strategy", &["strategy", "policy"]), ("Decorator", &["decorator", "wrapper"]), ("Adapter", &["adapter"]),
+                ("Facade", &["facade"]), ("Repository", &["repository"]), ("ServiceLocator", &["locator", "registry"]),
+            ];
+            for class in &analysis.classes {
+                let lname = class.name.to_lowercase();
+                let mut recs: Vec<serde_json::Value> = Vec::new();
+                for (pat, words) in patterns.iter() {
+                    if !words.iter().any(|w| lname.contains(w)) { continue; }
+                    let methods: Vec<&str> = class.methods.iter().map(|m| m.name.as_str()).collect();
+                    let fields: Vec<&str> = class.fields.iter().map(|f| f.name.as_str()).collect();
+                    let q = format!("Class `{}` (extends {:?}, implements {:?}) has methods {:?} and fields {:?}.\n\nQUESTION: does this class implement the {} design pattern?", class.name, class.extends, class.implements, methods, fields, pat);
+                    let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let rec = judge::verdict_record("code:design_pattern", "the class name contains a pattern word (static nomination)", &q, yes);
+                    recs.push(serde_json::json!({ "pattern": pat, "record": rec }));
+                }
+                if recs.is_empty() { continue; }
+                let confirmed: Vec<String> = recs.iter().filter(|j| j["record"]["verdict"] == "yes").filter_map(|j| j["pattern"].as_str().map(|s| s.to_string())).collect();
+                if let Some(cnode) = nodes.iter_mut().find(|x| matches!(x.node_type, CodeNodeType::Class) && x.name == class.name) {
+                    cnode.properties.insert("design_patterns".to_string(), serde_json::json!(confirmed));
+                    cnode.properties.insert("design_pattern_judgements".to_string(), serde_json::json!(recs));
+                }
+            }
+        }
+
         // DOCUMENTATION COVERAGE (spec §8 `QualityMetrics.documentation_coverage`, 2026-12-01): MEASURED, not judged. A function counts as documented
         // when a doc-comment line (the extractor's `is_doc`) ends within 4 lines ABOVE its first line (room for attributes / decorators) with no
         // other function between them, or — for Python, whose docstring is the first statement — begins on the line right below the `def`.
