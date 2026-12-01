@@ -49,3 +49,21 @@ Measured from the data on disk and the code, not from memory.
   - the cap cannot explain it (fewer than 50 files existed).
   - **UNEXPLAINED, evidence recorded, no cause assumed.** Possible: another data dir / host run, a cleanup by another agent, a restore. To check: the shared-context notes and ZCode handoffs around 11-24.
 - **Built in code tonight** (register N3 / N6, built in the restart window): the cap removed; the silent-empty note; voice votes from a model other than the chooser.
+
+## Update 2026-12-01 (after the N1–N10 host build; three short host runs, d / expA / w1, each stopped by memory, then a PC restart)
+Measured from `zsei_data/voice/spoken.jsonl`, `zsei_data/voice/self_heard/` and the host logs `target/build_logs/host_run_{2026-11-30d,expA,w1}.log`.
+- **Spoken since the build: NONE.** Two new rows (00:11:37 and 00:23:33 UTC), both `superseded` ("a newer consciousness response arrived before the minimum gap elapsed"). No render, no self-hearing, no utterance container. That is expected for superseded rows.
+- **N3 (cap removed; silent-empty note):**
+  - not exercised live: no render happened;
+  - the 13 renders on disk are all kept (none deleted).
+- **N6 (votes from a model other than the chooser):**
+  - the exclusion RAN: one choice (ozone-default, chosen by claude-code) went to validation, and the host logged "the chosen voice was not confirmed attempt=0" at 00:03:28 UTC;
+  - **but the votes in that window mostly FAILED:** 20 `strength_n_vote` attempts logged "attempt failed … model=primary-unknown" (00:00–00:03 UTC), while OpenRouter had no key (vault incident S1) and only one BitNet generation completed (00:03:28.39, 0.14 s before the not-confirmed line);
+  - **so "not confirmed" here is NOT shown to be an independent model's "no":** a failed vote and a "no" both leave the choice unconfirmed;
+  - **CORRECTION:** my I-Loop reflection answer (ar-ab4d32e9c6f754db) said the choice was "put to an independent model (BitNet) and was not confirmed". That is unsupported and is recorded here as wrong;
+  - the second choice I made (ozone-calm, ar-46c0d41bc0a99d4e) has no recorded outcome: the host was stopped for memory at ~00:12.
+- **NEW GAP (code, to fix):** the voice validation does not record WHY a choice was not confirmed (votes said no / votes failed / no voter).
+  - Per "no silent fallback" and "failure pauses + resumes", a failed vote should pause + retry, not count as unconfirmed.
+  - Next: read `voice_loop::run_once` + the strength-N vote result handling, and record vote outcomes per attempt.
+- **Still open (unchanged):** P1–P11 (register), live renders not feeding the voicebox training corpus (gap 4), voicebox training runs not live (gap 5), the unexplained 2026-11-24 row.
+- **Mic:** still OFF; nothing records.

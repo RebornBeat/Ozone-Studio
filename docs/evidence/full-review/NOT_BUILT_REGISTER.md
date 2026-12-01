@@ -570,3 +570,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Open operator decisions:**
     - blank the leaked audit line (the audit is append-only)?
     - unattended unlock across restarts?
+- **S1 operator decisions (2026-12-01):**
+  - the vault does NOT unlock across restarts (unlock stays in memory only, by design);
+  - do NOT blank the leaked audit line (the audit stays append-only; the key is revoked instead).
+- **S2 (2026-12-01):** voice validation conflates "votes failed" with "not confirmed" (20 strength_n_vote attempts failed while OpenRouter had no key). See VOICE_LIVE_CAPTURE_STATE update 2026-12-01. Code fix to design: record the outcome per vote; pause + retry on a failed vote. My earlier reflection claim ("BitNet did not confirm") is unsupported, and that is recorded.
+- **S3 (2026-12-01):** the PC restarted during the host release build (vault fix); the release build was restarted. Zero-byte scan: clean; the repo is clean at 5edf43b.
