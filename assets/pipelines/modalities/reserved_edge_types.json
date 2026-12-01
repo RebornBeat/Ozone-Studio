@@ -282,7 +282,6 @@
    "DetectedAtRange",
    "InterferesWith",
    "DerivedFromPulse",
-   "LocatedAt",
    "DerivedFrom",
    "VersionOf",
    "RefinesTo"
@@ -419,7 +418,6 @@
    "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "InterferesWith": "NOT YET BUILT — derivation: overlapping frequency / time of two detections (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DerivedFromPulse": "NOT YET BUILT — derivation: detection → pulse index (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "LocatedAt": "NOT YET BUILT — derivation: detection → position (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DerivedFrom": "NOT YET BUILT — derivation: provenance between derived products (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "VersionOf": "NOT YET BUILT — derivation: version lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "RefinesTo": "NOT YET BUILT — derivation: refinement lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
@@ -469,13 +467,16 @@
    "DependsOn (external import → package, nominated)",
    "Tests (test-named function → what it calls, nominated)",
    "fan_in / fan_out / is_recursive on function nodes"
+  ],
+  "radar": [
+   "LocatedAt (target → GeographicLocation node, only where the detection carries a measured geo position)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 445,
+  "emitted": 446,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 97
+  "to_emit_next": 96
  }
 }

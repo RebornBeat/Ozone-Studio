@@ -1663,6 +1663,39 @@ async fn create_graph(
         edge_id += 1;
     }
 
+    // ── LOCATED AT (2026-12-01, relationship ledger): a target whose detection carries a MEASURED geo position gets a GeographicLocation node
+    //    (lat / lon / alt exactly as measured — no geocoding, nothing defaulted) and `target —LocatedAt→ location`. No position → no node, no edge. ──
+    for (target, (_, tid)) in analysis.targets.iter().zip(target_node_ids.iter()) {
+        let Some(geo) = target.geo_location else { continue };
+        let gid_node = node_id;
+        nodes.push(RadarGraphNode {
+            node_id: gid_node,
+            node_type: RadarNodeType::GeographicLocation,
+            content: format!("Position lat={:.6} lon={:.6} alt={:.1}m", geo.0, geo.1, geo.2),
+            geo_location: Some(geo),
+            materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/Target/{}/Location", project_id, graph_id, target.target_id)),
+            provisional: false,
+            provisional_status: ProvisionalStatus::Validated,
+            version: 1,
+            keywords: vec!["location".into(), "geo".into()],
+            hotness_score: 0.0,
+            provenance: EdgeProvenance::DerivedFromPrompt,
+            ..Default::default()
+        });
+        edges.push(RadarGraphEdge {
+            edge_id,
+            from_node: *tid,
+            to_node: gid_node,
+            edge_type: RadarEdgeType::LocatedAt,
+            weight: 1.0,
+            provenance: EdgeProvenance::DerivedFromPrompt,
+            version: 1,
+            ..Default::default()
+        });
+        edge_id += 1;
+        node_id += 1;
+    }
+
     // ── VELOCITY VECTOR NODES ──
     let vel_node_ids: Vec<(u64, u64)> = analysis
         .velocity_vectors
