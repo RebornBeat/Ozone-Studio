@@ -279,3 +279,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | S20 BitNet concurrent votes 219–334 s each (finding) | k_validation concurrent route + local voter | — | measured live 14:29 UTC (latency_ms 219550 / 225287 / 333888); operator decision | 22421f4 |
 | E1 Path 1 gap coverage | text/main.rs process_chunk_path1 | EDITED | — | this commit |
 | E2 T1b per-chunk checkpoint resume | text/main.rs analyze_text + TextChunkCheckpoint | EDITED | — | this commit |
+| E5 keyword calls on the meta chain + pause on missing key | src/orchestrator/keyword_settle.rs | EDITED | — | this commit |

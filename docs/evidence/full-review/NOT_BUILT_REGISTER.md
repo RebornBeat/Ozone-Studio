@@ -901,3 +901,8 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **Write:** atomic (tmp + rename); a failed write is said.
   - **Off with** OZONE_ANALYSIS_REUSE=0.
   - **Reviewed like a compiler:** types serialisable; carries are mutable locals; RawChunk.index u32.
+- **E5 EDITED (2026-12-01, S17):** `src/orchestrator/keyword_settle.rs`.
+  - **(1) Routing:** the `keyword_validate` and `keyword_settle` calls now carry the META CHAIN's model (`resolve_meta_model` → `model_override_config`), the established pattern of i_loop / amt_loop. They no longer read the base config's env key.
+  - **(2) PAUSE:** a "API key not found" / no-model failure pauses the pass. The remaining terms stay unresolved; `settle_once` stops with a note "PAUSED this pass: <reason> (resumes next pass)"; the next pass starts unpaused (resume).
+  - **CONSEQUENCE TO WATCH (recorded, not hidden):** meta_fallback order starts with claude-code (operator 11-17: loops answered by the agent for testing), so keyword validation will reach the agent once live. Volume will be far below the 29k failures (successful passes settle containers), but it is new agent load. The meta order is the operator's lever (BitNet first for this loop if preferred).
+  - The keeper vote (line ~228) uses the shared primitive: with T4 a missing key there waits with backoff (≤ 60 s), not a burn.

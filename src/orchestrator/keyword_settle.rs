@@ -24,7 +24,7 @@ use super::meta_loop::{methodology_whole, reader_window};
 use crate::config::{AvailableModel, ModelFallbackConfig};
 use crate::keyword_program::CONTAINER_TOTALS_KEY;
 use crate::orchestrator::run_spans::{self, PassStats};
-use crate::orchestrator::{PipelineExecutor, PromptOrchestrator, StoreAccess};
+use crate::orchestrator::{ModelConfigOverride, PipelineExecutor, PromptOrchestrator, StoreAccess};
 use crate::shared_contracts::{k_validation, keyword_model as km};
 use crate::types::container::{Container, ContainerScope, ContainerType, TermMeta};
 use crate::types::zsei::ContainerUpdate;
@@ -381,13 +381,21 @@ async fn validate_terms(
             let assembled = crate::context_budget::assemble(sections, budget);
             run_spans::record_view_trims("keyword_validate", "", window, window_source, want_output, &assembled);
             let prompt = assembled.text;
-            let input = serde_json::json!({
+            if settle_paused() {
+                out.unresolved.extend(chunk);
+                continue; // E5: paused this pass; the terms stay unresolved for the next pass
+            }
+            let mut input = serde_json::json!({
                 "prompt": prompt, "max_tokens": want_output, "temperature": 0.1,
                 "system_prompt": "You validate search keywords for graph containers. Return only valid JSON."
             });
+            if let Some(o) = meta_override(available_models, meta_fallback) {
+                input["model_override_config"] = o;
+            }
             stats.calls_made += 1;
             let res = executor.execute(PROMPT_PIPELINE_ID, input).await;
             PromptOrchestrator::capture_loop_model_call("keyword_validate", &prompt, &res);
+            pause_on_unfixable(&res);
             match model_json(&res) {
                 None => out.unresolved.extend(chunk),
                 Some(v) => {
@@ -542,13 +550,17 @@ async fn settle_container(
         let assembled = crate::context_budget::assemble(sections, budget);
         run_spans::record_view_trims("keyword_settle", "", window, window_source, want_output, &assembled);
         let prompt = assembled.text;
-        let input = serde_json::json!({
+        let mut input = serde_json::json!({
             "prompt": prompt, "max_tokens": want_output, "temperature": 0.1,
             "system_prompt": "You improve search keywords for graph containers. Return only valid JSON."
         });
+        if let Some(o) = meta_override(available_models, meta_fallback) {
+            input["model_override_config"] = o;
+        }
         stats.calls_made += 1;
         let res = executor.execute(PROMPT_PIPELINE_ID, input).await;
         PromptOrchestrator::capture_loop_model_call("keyword_settle", &prompt, &res);
+        pause_on_unfixable(&res);
         match model_json(&res) {
             None => model_ok = false,
             Some(p) => {
@@ -716,6 +728,49 @@ pub async fn scrub_legacy_hotness_once(store: &Arc<dyn StoreAccess>, stats: &mut
 
 /// One settlement pass over every unsettled container (most-searched types first). No count cap; a container whose model call fails is
 /// retried on the next pass.
+/// E5 / S17 (2026-12-01): the keyword calls ran pipeline 9 with NO model override, so they read the base config's env key; with the vault
+/// locked that key is absent and the loop failed 28,636 times in a day without pausing. The calls now carry the META CHAIN's model, as every
+/// other background loop does (i_loop / amt_loop: `resolve_meta_model` → override), and a missing key / no reachable model PAUSES the pass:
+/// the rest stays unresolved and the next pass (after the loop's own idle wait) tries again: pause, retry, resume; never a burn loop.
+static SETTLE_PAUSED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn meta_override(available_models: &[AvailableModel], meta_fallback: &ModelFallbackConfig) -> Option<serde_json::Value> {
+    let m = PromptOrchestrator::resolve_meta_model(available_models, meta_fallback)?;
+    serde_json::to_value(&ModelConfigOverride {
+        model_type: Some(m.model_type.clone()),
+        model_identifier: Some(m.identifier.clone()),
+        max_tokens: None,
+        temperature: None,
+        context_length: Some(m.context_length as u32),
+        api_endpoint: m.api_endpoint.clone(),
+        api_key_env: m.api_key_env.clone(),
+        api_key: m.api_key.clone(),
+        wire_protocol: m.wire_protocol.clone(),
+        bitnet_cli_path: m.bitnet_cli_path.clone(),
+        local_model_path: m.local_model_path.clone(),
+    })
+    .ok()
+}
+
+/// A failure no retry within this pass can fix (no key / no model) → pause the pass, with the reason.
+fn pause_on_unfixable(res: &Result<serde_json::Value, String>) {
+    if let Err(e) = res {
+        let low = e.to_ascii_lowercase();
+        if low.contains("api key not found") || low.contains("no model") || low.contains("no reachable model") {
+            if let Ok(mut g) = SETTLE_PAUSED.lock() {
+                if g.is_none() {
+                    tracing::warn!(reason = %e, "keyword settlement PAUSED for this pass: a missing key / model cannot be fixed by retrying now (resumes next pass)");
+                }
+                *g = Some(e.clone());
+            }
+        }
+    }
+}
+
+fn settle_paused() -> bool {
+    SETTLE_PAUSED.lock().map(|g| g.is_some()).unwrap_or(false)
+}
+
 pub async fn settle_once(
     executor: &Arc<dyn PipelineExecutor>,
     store: &Arc<dyn StoreAccess>,
@@ -725,9 +780,17 @@ pub async fn settle_once(
 ) {
     let mut settled = 0usize;
     // (the typed-scope backfill runs in the housekeeping actor, keyword_loops.rs)
-    for &ctype in SETTLE_ORDER {
+    if let Ok(mut g) = SETTLE_PAUSED.lock() {
+        *g = None; // E5: each pass starts unpaused (resume); a fresh missing-key failure pauses it again
+    }
+    'types: for &ctype in SETTLE_ORDER {
         let Ok(ids) = store.list_ids(Some(ctype)).await else { continue };
         for id in ids {
+            if settle_paused() {
+                let reason = SETTLE_PAUSED.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
+                stats.notes.push(format!("keyword settlement PAUSED this pass: {reason} (resumes next pass)"));
+                break 'types;
+            }
             let unsettled = match store.get_container(id).await {
                 Ok(Some(v)) => serde_json::from_value::<Container>(v).map(|c| !is_settled(&c) || needs_rejudge(&c)).unwrap_or(false),
                 _ => false,
