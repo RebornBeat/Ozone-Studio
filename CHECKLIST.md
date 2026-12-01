@@ -7979,3 +7979,16 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
   - no self-votes (voice + text); chord nominations; call-site labels (19 crates); native .npz for the signal route; voice capture (no cap, no silent empty).
   - Host stopped gracefully (imminent OOM, O1). Reconciliation: call sites code ↔ registry; Voice Box items P1–P11; designed-not-built sites Q (18).
 - [ ] OPEN: O1 cause; restart + resume the download walk; Q sites; voice P2 run order; operator decisions (P1, P9, key, readiness).
+
+## 2026-12-01 (CC) — live surgery W1–W3, vault, memory (full detail: docs/evidence/full-review/NOT_BUILT_REGISTER.md R, S1–S9, O1)
+- [x] R: all crates + host release built, tests OK (N1–N10 built)
+- [x] S1: vault label guard + `vault delete-id` (built, vault:: 5/5); bad entry deleted, OPENROUTER_API_KEY set by the operator
+- [x] S4: vault unlock chip in the status bar + Electron never logs /vault/ bodies (tsc 0, vite OK; not tried live, by operator choice)
+- [x] O1: MALLOC_ARENA_MAX=2 launch default (Electron + service unit); host stable ~0.76 GB for 1.5 h+ (was 4.7 GB @8 min)
+- [ ] O1 residual growth (small; guard kept at 4.5 GB)
+- [ ] S2: vote primitive counts a failed vote as "no" (designed 3-way outcome; operator review before building, touches every vote site)
+- [ ] S5: graph-on-link single worker; 6 linked files got no FileReference container
+- [ ] S6: duplicate / self-referential AMTs per restart
+- [ ] S7: text votes lose call_site + exclude_models on the nested pipeline-9 path (N6/M4 not effective for text)
+- [ ] S8/S9: one-line transcripts: every line is a paragraph candidate; rejected candidates skipped with no review row (heading to 0 paragraphs)
+- [ ] vault item (b): host reading provider keys from the vault for chain calls (config.toml api_key LEFT as is, operator 2026-12-01)
