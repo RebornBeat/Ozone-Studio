@@ -24,6 +24,16 @@ use std::env;
 
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
+#[path = "../../shared/capture.rs"]
+#[allow(dead_code)]
+mod capture; // E10: model-call capture for the judgement sites
+#[path = "../../shared/model_call.rs"]
+mod model_call; // E10: pipeline-9 call for the judgement sites
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // E10: the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // E10: yes/no strength-N judgement sites
 
 #[path = "../../shared/acoustics.rs"]
 #[allow(dead_code)]
@@ -169,6 +179,9 @@ pub enum AudioAction {
         extract_chords: bool,
         #[serde(default)]
         extract_melody: bool,
+        /// E10 §A 62 / 64 (2026-12-01): run the chord and section-boundary JUDGEMENT SITES (default false: rule nominations, labelled)
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Create graph from analysis result
@@ -590,6 +603,12 @@ pub struct MusicSection {
     pub boundary_novelty: f32,   // 2026-11-27: MEASURED chroma novelty at the opening boundary (was named confidence)
     /// Repetition index (1st verse, 2nd verse, etc.)
     pub repetition: Option<u32>,
+    /// E10 §A 64: the boundary judgement that opened this section (absent = an unjudged rule nomination)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgement: Option<serde_json::Value>,
+    /// E10 §A 64: boundaries inside this section that the judgement site REJECTED (kept for review, never dropped)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_boundaries: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -607,6 +626,9 @@ pub struct ChordEvent {
     /// treat `chord` as a nomination.
     #[serde(default)]
     pub basis: String,
+    /// E10 §A 62: the chord judgement (absent = an unjudged rule nomination)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgement: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1076,9 +1098,10 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             extract_beats,
             extract_chords,
             extract_melody,
+            judge,
         } => {
             let analysis =
-                analyze_music(&audio_data, extract_beats, extract_chords, extract_melody).await?;
+                analyze_music(&audio_data, extract_beats, extract_chords, extract_melody, judge).await?;
             for (k, v) in &analysis.absent {
                 notes.push(format!("absent {}: {}", k, v));
             }
@@ -2122,7 +2145,7 @@ fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<Chord
             Some(last) if last.chord == lab => { last.end_time = t1; }
             _ => {
                 let basis = if lab == "N" { "no triad template above Pearson r 0.6 (rule)".to_string() } else { "NOMINATION: best triad template, Pearson r > 0.6 (rule, not judged)".to_string() };
-                out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 }, basis })
+                out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 }, basis, judgement: None })
             }
         }
         i += per;
@@ -2155,10 +2178,10 @@ fn sections_from_chroma(frames: &[[f64; 12]], hop_s: f64, duration: f32, win_s: 
     let mut prev_t = 0.0f32; let mut prev_nov = 0.0f32;
     for (n, &i) in chosen.iter().enumerate() {
         let t = (i as f64 * hop_s) as f32;
-        out.push(MusicSection { label: format!("section {}", n + 1), start_time: prev_t, end_time: t, boundary_novelty: prev_nov, repetition: None });
+        out.push(MusicSection { label: format!("section {}", n + 1), start_time: prev_t, end_time: t, boundary_novelty: prev_nov, repetition: None, judgement: None, rejected_boundaries: Vec::new() });
         prev_t = t; prev_nov = nov[i] as f32;
     }
-    out.push(MusicSection { label: format!("section {}", chosen.len() + 1), start_time: prev_t, end_time: duration, boundary_novelty: prev_nov, repetition: None });
+    out.push(MusicSection { label: format!("section {}", chosen.len() + 1), start_time: prev_t, end_time: duration, boundary_novelty: prev_nov, repetition: None, judgement: None, rejected_boundaries: Vec::new() });
     out
 }
 
@@ -2507,13 +2530,81 @@ async fn analyze_music(
     extract_beats: bool,
     _extract_chords: bool,
     _extract_melody: bool,
+    judge: bool,
 ) -> Result<MusicAnalysis, String> {
     let pcm = load_pcm(audio_data).await?;
     if pcm.frames() == 0 {
         return Err("audio has no samples".to_string());
     }
     let feats = analyze_signal(&pcm);
-    Ok(music_from_features(&feats, pcm.duration(), extract_beats))
+    let mut m = music_from_features(&feats, pcm.duration(), extract_beats);
+    if judge {
+        judge_music(&mut m, &feats).await;
+    }
+    Ok(m)
+}
+
+/// E10 §A 62 / 64 (2026-12-01): the JUDGEMENT SITES for the two chroma rules. The measurements (template r, novelty, chroma) stay; the rule
+/// outputs are judged strength-N yes/no with the MEASURED chroma and its contrast in the question (scale-free caveat: a pitchless click train
+/// got "B" — the question carries the tonal evidence so a judge can say no).
+///   62: each non-"N" chord segment — "is this segment the chord X?"; a NO relabels it "N" (the template label kept in `basis` as rejected).
+///   64: each section boundary — "is there a structural section boundary at t?"; a NO merges the two sections across it.
+/// Each event carries its verdict record in `judgement`.
+async fn judge_music(m: &mut MusicAnalysis, f: &Features) {
+    let hop_s = f.hop as f64 / f.sr as f64;
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let chroma_between = |t0: f64, t1: f64| -> [f64; 12] {
+        let (a, b) = ((t0 / hop_s) as usize, ((t1 / hop_s) as usize).min(f.chroma_frames.len()));
+        let mut c = [0.0f64; 12];
+        for fr in f.chroma_frames.get(a..b.max(a)).unwrap_or(&[]) { for k in 0..12 { c[k] += fr[k]; } }
+        let s: f64 = c.iter().sum();
+        if s > 0.0 { c.iter_mut().for_each(|x| *x /= s); }
+        c
+    };
+    let show = |c: &[f64; 12]| NAMES.iter().zip(c.iter()).map(|(n, v)| format!("{n} {:.3}", v)).collect::<Vec<_>>().join(", ");
+    let ask = |p: String| model_call::ask("audio", "music_judgement", p, 20);
+    for ch in m.chords.iter_mut() {
+        if ch.chord == "N" { continue; }
+        let c = chroma_between(ch.start_time as f64, ch.end_time as f64);
+        let mut sorted = c; sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let q = format!(
+            "Audio segment {:.2}–{:.2} s. Measured 12-bin chroma (energy share per pitch class): {}. The three strongest classes hold {:.3} of \
+             the energy (a flat, pitchless signal spreads it evenly: 0.25). The best major/minor triad template is {} (Pearson r {:.3}). Is this \
+             segment the chord {} (a tonal sound whose pitch content is that triad)?",
+            ch.start_time, ch.end_time, show(&c), sorted[0] + sorted[1] + sorted[2], ch.chord, ch.template_r, ch.chord);
+        let yes = judge::confirm(ask, &q, true).await;
+        ch.judgement = Some(judge::verdict_record("audio:chord", "best triad template with Pearson r > 0.6 (legacy rule)", &q, yes));
+        if !yes {
+            ch.basis = format!("judged NOT {} (the template rule had nominated it); no chord", ch.chord);
+            ch.chord = "N".to_string();
+        } else {
+            ch.basis = "JUDGED: the template rule's chord, confirmed strength-N".to_string();
+        }
+    }
+    // 64: boundaries are the starts of sections 2..n
+    let mut i = 1;
+    while i < m.sections.len() {
+        let t = m.sections[i].start_time as f64;
+        let (before, after) = (chroma_between((t - 4.0).max(0.0), t), chroma_between(t, t + 4.0));
+        let q = format!(
+            "Music recording, a candidate section boundary at {:.2} s. Measured chroma novelty there: {:.3} (1 − Pearson r between the mean \
+             chroma of the 4 s before and the 4 s after). Chroma before: {}. Chroma after: {}. Is there a STRUCTURAL section boundary here \
+             (the music changes section, e.g. verse to chorus), not just a passing chord change?",
+            t, m.sections[i].boundary_novelty, show(&before), show(&after));
+        let yes = judge::confirm(ask, &q, true).await;
+        let rec = judge::verdict_record("audio:section_boundary", "chroma-novelty local peak > 0.25 (legacy rule)", &q, yes);
+        if yes {
+            m.sections[i].judgement = Some(rec);
+            i += 1;
+        } else {
+            // merge section i into i-1 (the boundary was not confirmed); the rejected boundary's record is kept on the merged section
+            let end = m.sections[i].end_time;
+            m.sections[i - 1].end_time = end;
+            m.sections[i - 1].rejected_boundaries.push(rec);
+            m.sections.remove(i);
+        }
+    }
+    for (n, s) in m.sections.iter_mut().enumerate() { s.label = format!("section {}", n + 1); }
 }
 
 // ============================================================================
