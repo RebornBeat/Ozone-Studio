@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "tools/call-graph/extract_system_call_graph.mjs",
-  "inputs_sha256": "1a26a8a0008f3c078a01450c56387c6e18f9d7f7b149ed52f034d231b7f58042",
+  "inputs_sha256": "09f3064a63e4814f31ec4482ea9a140058a26c24a9fc5b8c1550ead55113921d",
   "notes": [
     "Static and name-based: reachability follows calls to functions whose name is defined exactly once under src/orchestrator; same-named functions are left out, never guessed.",
     "37 function name(s) are defined more than once and take no part in reachability.",
@@ -42,21 +42,21 @@
           "label": "prompt_normalization",
           "order": 2,
           "file": "src/orchestrator/mod.rs",
-          "line": 2278
+          "line": 2283
         },
         {
           "id": "fn:prompt_normalization",
           "kind": "fn",
           "label": "prompt_normalization",
           "file": "src/orchestrator/mod.rs",
-          "line": 2278
+          "line": 2283
         },
         {
           "id": "site:keyword_reask",
           "kind": "call_site",
           "label": "keyword_reask",
           "file": "src/orchestrator/mod.rs",
-          "line": 2528,
+          "line": 2533,
           "in_registry": true
         },
         {
@@ -65,35 +65,35 @@
           "label": "gather_methodologies",
           "order": 3,
           "file": "src/orchestrator/mod.rs",
-          "line": 2584
+          "line": 2589
         },
         {
           "id": "fn:confirm_yes_no_batch",
           "kind": "fn",
           "label": "confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5154
+          "line": 5176
         },
         {
           "id": "vote:confirm_yes_no_batch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_batch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5160
+          "line": 5182
         },
         {
           "id": "fn:gather_methodologies",
           "kind": "fn",
           "label": "gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2584
+          "line": 2589
         },
         {
           "id": "vote:gather_methodologies",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in gather_methodologies",
           "file": "src/orchestrator/mod.rs",
-          "line": 2716
+          "line": 2721
         },
         {
           "id": "stage:classify_file_graphs_post_creation",
@@ -101,21 +101,21 @@
           "label": "classify_file_graphs_post_creation",
           "order": 4,
           "file": "src/orchestrator/graphs.rs",
-          "line": 474
+          "line": 513
         },
         {
           "id": "fn:classify_file_graphs_post_creation",
           "kind": "fn",
           "label": "classify_file_graphs_post_creation",
           "file": "src/orchestrator/graphs.rs",
-          "line": 474
+          "line": 513
         },
         {
           "id": "site:file_role_classification",
           "kind": "call_site",
           "label": "file_role_classification",
           "file": "src/orchestrator/graphs.rs",
-          "line": 566,
+          "line": 605,
           "in_registry": true
         },
         {
@@ -176,14 +176,14 @@
           "kind": "fn",
           "label": "confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5139
+          "line": 5161
         },
         {
           "id": "vote:confirm_yes_no_orch",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in confirm_yes_no_orch",
           "file": "src/orchestrator/mod.rs",
-          "line": 5145
+          "line": 5167
         },
         {
           "id": "stage:stage_3_validated",
@@ -191,21 +191,21 @@
           "label": "stage_3_validated",
           "order": 6,
           "file": "src/orchestrator/stages.rs",
-          "line": 1498
+          "line": 1497
         },
         {
           "id": "fn:stage_3_blueprint_assignment",
           "kind": "fn",
           "label": "stage_3_blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1507
+          "line": 1506
         },
         {
           "id": "site:blueprint_assignment",
           "kind": "call_site",
           "label": "blueprint_assignment",
           "file": "src/orchestrator/stages.rs",
-          "line": 1872,
+          "line": 1873,
           "in_registry": true
         },
         {
@@ -214,35 +214,35 @@
           "label": "close_capability_gaps",
           "order": 7,
           "file": "src/orchestrator/stages.rs",
-          "line": 1093
+          "line": 1092
         },
         {
           "id": "fn:close_capability_gaps",
           "kind": "fn",
           "label": "close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1093
+          "line": 1092
         },
         {
           "id": "vote:close_capability_gaps",
           "kind": "vote_site",
           "label": "strength-N yes/no votes in close_capability_gaps",
           "file": "src/orchestrator/stages.rs",
-          "line": 1151
+          "line": 1150
         },
         {
           "id": "fn:create_tool_for_capability",
           "kind": "fn",
           "label": "create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1213
+          "line": 1212
         },
         {
           "id": "site:capability_tool_draft",
           "kind": "call_site",
           "label": "capability_tool_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1253,
+          "line": 1252,
           "in_registry": true
         },
         {
@@ -250,21 +250,21 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in create_tool_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1284
+          "line": 1283
         },
         {
           "id": "fn:draft_methodology_for_capability",
           "kind": "fn",
           "label": "draft_methodology_for_capability",
           "file": "src/orchestrator/stages.rs",
-          "line": 1393
+          "line": 1392
         },
         {
           "id": "site:capability_closure_draft",
           "kind": "call_site",
           "label": "capability_closure_draft",
           "file": "src/orchestrator/stages.rs",
-          "line": 1409,
+          "line": 1408,
           "in_registry": true
         },
         {
@@ -272,14 +272,14 @@
           "kind": "fn",
           "label": "match_registered_provider",
           "file": "src/orchestrator/stages.rs",
-          "line": 1328
+          "line": 1327
         },
         {
           "id": "site:capability_provider_match",
           "kind": "call_site",
           "label": "capability_provider_match",
           "file": "src/orchestrator/stages.rs",
-          "line": 1350,
+          "line": 1349,
           "in_registry": true
         },
         {
@@ -287,7 +287,7 @@
           "kind": "vote_site",
           "label": "strength-N yes/no votes in match_registered_provider",
           "file": "src/orchestrator/stages.rs",
-          "line": 1376
+          "line": 1375
         },
         {
           "id": "stage:stage_4_zero_shot_simulation",
@@ -295,21 +295,21 @@
           "label": "stage_4_zero_shot_simulation",
           "order": 8,
           "file": "src/orchestrator/stages.rs",
-          "line": 2403
+          "line": 2404
         },
         {
           "id": "fn:stage_4_zero_shot_simulation",
           "kind": "fn",
           "label": "stage_4_zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2403
+          "line": 2404
         },
         {
           "id": "site:zero_shot_simulation",
           "kind": "call_site",
           "label": "zero_shot_simulation",
           "file": "src/orchestrator/stages.rs",
-          "line": 2721,
+          "line": 2722,
           "in_registry": true
         },
         {
@@ -318,14 +318,14 @@
           "label": "stage_5_consciousness_gate",
           "order": 9,
           "file": "src/orchestrator/stages.rs",
-          "line": 2887
+          "line": 2888
         },
         {
           "id": "fn:stage_5_consciousness_gate",
           "kind": "fn",
           "label": "stage_5_consciousness_gate",
           "file": "src/orchestrator/stages.rs",
-          "line": 2887
+          "line": 2888
         },
         {
           "id": "site:decision_review",
@@ -349,21 +349,21 @@
           "label": "stage_6_to_8_execute_steps",
           "order": 11,
           "file": "src/orchestrator/stages.rs",
-          "line": 3131
+          "line": 3132
         },
         {
           "id": "fn:execute_provider_step",
           "kind": "fn",
           "label": "execute_provider_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3475
+          "line": 3479
         },
         {
           "id": "site:provider_tool_choice",
           "kind": "call_site",
           "label": "provider_tool_choice",
           "file": "src/orchestrator/stages.rs",
-          "line": 3528,
+          "line": 3535,
           "in_registry": true
         },
         {
@@ -371,14 +371,14 @@
           "kind": "fn",
           "label": "execute_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3692
+          "line": 3699
         },
         {
           "id": "site:context_compaction",
           "kind": "call_site",
           "label": "context_compaction",
           "file": "src/orchestrator/stages.rs",
-          "line": 3968,
+          "line": 3975,
           "in_registry": true
         },
         {
@@ -386,7 +386,7 @@
           "kind": "call_site",
           "label": "methodology_compliance_check",
           "file": "src/orchestrator/stages.rs",
-          "line": 4347,
+          "line": 4354,
           "in_registry": true
         },
         {
@@ -394,14 +394,14 @@
           "kind": "fn",
           "label": "execute_web_search_step",
           "file": "src/orchestrator/stages.rs",
-          "line": 3603
+          "line": 3610
         },
         {
           "id": "site:web_search_decompose",
           "kind": "call_site",
           "label": "web_search_decompose",
           "file": "src/orchestrator/stages.rs",
-          "line": 3636,
+          "line": 3643,
           "in_registry": true
         },
         {
@@ -409,14 +409,14 @@
           "kind": "fn",
           "label": "on_step_complete",
           "file": "src/orchestrator/mod.rs",
-          "line": 5271
+          "line": 5299
         },
         {
           "id": "site:on_step_complete_alignment",
           "kind": "call_site",
           "label": "on_step_complete_alignment",
           "file": "src/orchestrator/mod.rs",
-          "line": 5332,
+          "line": 5360,
           "in_registry": true
         },
         {
@@ -425,7 +425,7 @@
           "label": "stage_9_result_collection",
           "order": 12,
           "file": "src/orchestrator/stages.rs",
-          "line": 4440
+          "line": 4447
         },
         {
           "id": "stage:stage_10_post_execution",
@@ -433,7 +433,7 @@
           "label": "stage_10_post_execution",
           "order": 13,
           "file": "src/orchestrator/stages.rs",
-          "line": 4548
+          "line": 4555
         },
         {
           "id": "stage:deliver_then_link",
@@ -441,7 +441,7 @@
           "label": "deliver_then_link",
           "order": 14,
           "file": "src/orchestrator/graphs.rs",
-          "line": 927
+          "line": 987
         },
         {
           "id": "fn:render_response_graph_tier1",
@@ -484,7 +484,7 @@
           "label": "resume_resimulation",
           "file": "src/orchestrator/run_checkpoint.rs",
           "line": 401,
-          "in_registry": false,
+          "in_registry": true,
           "attached": false,
           "fn": "resimulate_after_failure"
         },
@@ -1122,11 +1122,19 @@
           "file": "src/consciousness/voice_loop.rs"
         },
         {
+          "id": "site:voice_profile_confirm",
+          "kind": "call_site",
+          "label": "voice_profile_confirm",
+          "file": "src/consciousness/voice_loop.rs",
+          "line": 468,
+          "in_registry": true
+        },
+        {
           "id": "site:voice_profile_select",
           "kind": "call_site",
           "label": "voice_profile_select",
           "file": "src/consciousness/voice_loop.rs",
-          "line": 384,
+          "line": 415,
           "in_registry": true
         },
         {
@@ -1263,6 +1271,11 @@
         },
         {
           "from": "loop:voice_loop",
+          "to": "site:voice_profile_confirm",
+          "kind": "calls_model"
+        },
+        {
+          "from": "loop:voice_loop",
           "to": "site:voice_profile_select",
           "kind": "calls_model"
         },
@@ -1334,7 +1347,7 @@
           "label": "llm_zero_shot",
           "pipeline": "3D",
           "file": "assets/pipelines/modalities/3D/main.rs",
-          "line": 1491,
+          "line": 1500,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1350,7 +1363,7 @@
           "label": "llm_zero_shot",
           "pipeline": "BCI",
           "file": "assets/pipelines/modalities/BCI/main.rs",
-          "line": 1015,
+          "line": 1030,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1366,7 +1379,7 @@
           "label": "llm_zero_shot",
           "pipeline": "CAD",
           "file": "assets/pipelines/modalities/CAD/main.rs",
-          "line": 1012,
+          "line": 1028,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1382,7 +1395,7 @@
           "label": "llm_zero_shot",
           "pipeline": "IMU",
           "file": "assets/pipelines/modalities/IMU/main.rs",
-          "line": 914,
+          "line": 923,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1398,7 +1411,7 @@
           "label": "llm_zero_shot",
           "pipeline": "biology",
           "file": "assets/pipelines/modalities/biology/main.rs",
-          "line": 1126,
+          "line": 1134,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1414,7 +1427,7 @@
           "label": "llm_zero_shot",
           "pipeline": "control",
           "file": "assets/pipelines/modalities/control/main.rs",
-          "line": 1137,
+          "line": 1141,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1430,7 +1443,7 @@
           "label": "llm_zero_shot",
           "pipeline": "depth",
           "file": "assets/pipelines/modalities/depth/main.rs",
-          "line": 847,
+          "line": 861,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1446,7 +1459,7 @@
           "label": "llm_zero_shot",
           "pipeline": "electromagnetic",
           "file": "assets/pipelines/modalities/electromagnetic/main.rs",
-          "line": 851,
+          "line": 855,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1462,7 +1475,7 @@
           "label": "llm_zero_shot",
           "pipeline": "geospatial",
           "file": "assets/pipelines/modalities/geospatial/main.rs",
-          "line": 1014,
+          "line": 1102,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1478,7 +1491,7 @@
           "label": "llm_zero_shot",
           "pipeline": "haptic",
           "file": "assets/pipelines/modalities/haptic/main.rs",
-          "line": 993,
+          "line": 998,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1494,7 +1507,7 @@
           "label": "llm_zero_shot",
           "pipeline": "hyperspectral",
           "file": "assets/pipelines/modalities/hyperspectral/main.rs",
-          "line": 915,
+          "line": 935,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1510,7 +1523,7 @@
           "label": "llm_zero_shot",
           "pipeline": "kinematics",
           "file": "assets/pipelines/modalities/kinematics/main.rs",
-          "line": 1028,
+          "line": 1039,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1526,7 +1539,7 @@
           "label": "resolve_implicit_step_references",
           "pipeline": "math",
           "file": "assets/pipelines/modalities/math/main.rs",
-          "line": 1969,
+          "line": 1979,
           "fn": "resolve_implicit_step_references",
           "in_registry": true
         },
@@ -1542,7 +1555,7 @@
           "label": "llm_zero_shot",
           "pipeline": "network",
           "file": "assets/pipelines/modalities/network/main.rs",
-          "line": 975,
+          "line": 983,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1558,7 +1571,7 @@
           "label": "llm_zero_shot",
           "pipeline": "proteomics",
           "file": "assets/pipelines/modalities/proteomics/main.rs",
-          "line": 1235,
+          "line": 1256,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1574,7 +1587,7 @@
           "label": "llm_zero_shot",
           "pipeline": "radar",
           "file": "assets/pipelines/modalities/radar/main.rs",
-          "line": 1020,
+          "line": 1037,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1590,7 +1603,7 @@
           "label": "llm_zero_shot",
           "pipeline": "sonar",
           "file": "assets/pipelines/modalities/sonar/main.rs",
-          "line": 881,
+          "line": 888,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1606,7 +1619,7 @@
           "label": "llm_zero_shot",
           "pipeline": "sound",
           "file": "assets/pipelines/modalities/sound/main.rs",
-          "line": 950,
+          "line": 960,
           "fn": "llm_zero_shot",
           "in_registry": true
         },
@@ -1622,7 +1635,7 @@
           "label": "text_clean_chunk",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4188,
+          "line": 4271,
           "fn": "clean_chunk",
           "in_registry": true
         },
@@ -1632,7 +1645,7 @@
           "label": "text_embedded_modality",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3830,
+          "line": 3911,
           "fn": "extract_next_modality",
           "in_registry": true
         },
@@ -1642,7 +1655,7 @@
           "label": "text_entities",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4431,
+          "line": 4514,
           "fn": "extract_entities_from_text",
           "in_registry": true
         },
@@ -1652,7 +1665,7 @@
           "label": "text_grammar_extraction",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 5930,
+          "line": 6018,
           "fn": "grammar_extraction_task",
           "in_registry": true
         },
@@ -1662,7 +1675,7 @@
           "label": "text_grammar_relationships",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4082,
+          "line": 4165,
           "fn": "extract_grammar_relationships_from_text",
           "in_registry": true
         },
@@ -1672,7 +1685,7 @@
           "label": "text_keywords",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4375,
+          "line": 4458,
           "fn": "extract_keywords_attempt",
           "in_registry": true
         },
@@ -1682,7 +1695,7 @@
           "label": "text_next_sentence",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 2826,
+          "line": 2888,
           "fn": "extract_next_sentence",
           "in_registry": true
         },
@@ -1692,7 +1705,7 @@
           "label": "text_omex_parser",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6560,
+          "line": 6648,
           "fn": "process_chunk_omex",
           "in_registry": true
         },
@@ -1702,7 +1715,7 @@
           "label": "text_paragraph",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3568,
+          "line": 3643,
           "fn": "extract_next_paragraph",
           "in_registry": true
         },
@@ -1712,7 +1725,7 @@
           "label": "text_section_event",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 3284,
+          "line": 3350,
           "fn": "extract_next_section_event",
           "in_registry": true
         },
@@ -1722,7 +1735,7 @@
           "label": "text_sentence_list",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 5660,
+          "line": 5747,
           "fn": "list_sentences_for_paragraph",
           "in_registry": true
         },
@@ -1732,7 +1745,7 @@
           "label": "text_sentence_relationships",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6387,
+          "line": 6475,
           "fn": "extract_grammar_from_graphs",
           "in_registry": true
         },
@@ -1742,7 +1755,7 @@
           "label": "text_sentiment",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 6904,
+          "line": 6986,
           "fn": "analyze_sentiment",
           "in_registry": true
         },
@@ -1752,7 +1765,7 @@
           "label": "text_topics",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 4524,
+          "line": 4606,
           "fn": "extract_topics_attempt",
           "in_registry": true
         },
@@ -1762,7 +1775,7 @@
           "label": "text_yes_no_vote",
           "pipeline": "text",
           "file": "assets/pipelines/modalities/text/main.rs",
-          "line": 2729,
+          "line": 2791,
           "fn": "ask_yes_no",
           "in_registry": true
         },
@@ -1778,7 +1791,7 @@
           "label": "llm_zero_shot",
           "pipeline": "thermal",
           "file": "assets/pipelines/modalities/thermal/main.rs",
-          "line": 847,
+          "line": 852,
           "fn": "llm_zero_shot",
           "in_registry": true
         }
