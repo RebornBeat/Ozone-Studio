@@ -866,3 +866,22 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - (4d) = T1b.
   - §3: T4 holds the window on a failed vote (decision: keep, or window-aware for in-window structural votes).
   - §5: 7 modalities (audio, chemistry, code, DNA, EEG, image, video) have NO model-call site: measurement-only, correct in the call graph; the presentation's "others have one" applies to the 20 pipelines with model calls.
+
+## U. OPERATOR RULINGS + EDIT PHASE (2026-12-01 ~15:50 UTC: "provider down … of course it's paused … pause/resume properly … path 1 and 2 are more for testing … both paths can work with each model, both also chunk … build and design for all other modalities / pipelines in which it is missing, even MCPs / tools which traverse context: ensure we have windows / chunks appropriately … all designed, finalized, captured … no design should be unbuilt … capture all edits, no build, no tests")
+- **U0 rulings:**
+  - **T4 STAYS:** a failed vote pauses; resuming properly is T1b.
+  - **S22 §4b CORRECTED:** Path 1 / Path 2 / OMEX are TEST / selection options that work with ANY model and both chunk. Not model-bound; "SLM→Path2 not wired" is NOT a defect. What is missing is SELECTING a path for a linked file (operator / test choice).
+  - **Windows / chunks must be right for EVERY pipeline, MCP and tool that sends content to a model** (doctrine: chunk to the reading model's window, never refuse or cut).
+  - **Phase:** EDIT ONLY (no build, no test); every design becomes code; everything captured.
+- **U-list (edit order):**
+  - **U1:** path selection for linked text (env / config `OZONE_TEXT_PROCESSING_PATH`, default Path 1) so both paths can be run on the same file.
+  - **U2:** Path 1 gap coverage (S22 4a): spans not inside an accepted paragraph still get sentences (paragraph = none, tied in Phase 2).
+  - **U3:** T1b resume from progress for the text pipeline (per-chunk checkpoint keyed by content hash + chunk index + path; a resumed run skips completed chunks).
+  - **U4:** windows audit + edits: every model call site (19 modality llm_zero_shot, host loops, MCP / tools that traverse context) fits its content to the reading model's window (chunk, never cut).
+  - **U5:** T8 / S13 two indicators (host destination record + status field + keep-warm URL classification + StatusBar split).
+  - **U6:** S17 keyword_validate through the meta chain (/model/call) and a paused loop on a missing key.
+  - **U7:** S21 a tool-call-only model is kept out of plain-text chains.
+  - **U8:** S18 verify the card_number holds, then detector refinement (Luhn).
+  - **U9:** register §Q (18 designed call sites).
+  - **U10:** vault item (b): chain calls read provider keys from the vault (config.toml kept, operator).
+  - **U11:** S20 (concurrent votes on a local voter) = operator decision recorded as open.
