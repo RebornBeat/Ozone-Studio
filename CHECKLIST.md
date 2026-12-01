@@ -7993,3 +7993,14 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - [ ] S8/S9: one-line transcripts: every line is a paragraph candidate; rejected candidates skipped with no review row (heading to 0 paragraphs)
 - [ ] vault item (b): host reading provider keys from the vault for chain calls (config.toml api_key LEFT as is, operator 2026-12-01)
 - [ ] S13: split the status bar into TWO indicators: (1) P2P connection (Offline / Paired / unpaired, kept); (2) PRIVACY "Local only" vs off-device destinations, from the host's classified model-call destinations (incl. keep-warm URL). Captured 2026-12-01, not built.
+- [x] S11/S11b/S11c: BitNet in its own chat format + stops at its end-of-turn marker on BOTH optional routes (llama-cli, keep-warm server); voice confirmed + spoken again (live)
+- [x] S5: file_link coarse container modality + loud failures + re-link repairs a missing container; the 6 real files now have containers (live)
+- [ ] T1: no time-based kill anywhere (executor, progress_bounded, adapter backstop, I-Loop wait): EDITED, host build running; T1b resume-from-progress OPEN
+- [ ] T2: rejected text candidates kept for review (rejected_candidates.jsonl): BUILT (text 44 / 0 / 1) — live after restart
+- [ ] T3: .gml → graph tool network (native ReadEdgeList, karate verified): BUILT (file_link, text) — host build running
+- [ ] T4: 3-way vote outcome (Confirmed / Refused / Failed): OPEN (next window)
+- [ ] T5: /model/call exclusion matches reported model labels (S7 root cause) + unit test: EDITED, host build running
+- [ ] T6: voice confirmation votes captured: EDITED, host build running
+- [ ] T7: task executor never walks amt-loop records (S6 self-feeding AMT loop): EDITED, host build running
+- [ ] T8: P2P + PRIVACY indicators: OPEN (after the presentation blockers)
+- [ ] T9 / T10 / T11: decided (self-heard = evaluation set; live training stays OFF; IMU csv needs a declared column map)
