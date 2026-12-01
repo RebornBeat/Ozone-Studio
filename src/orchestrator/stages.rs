@@ -1049,6 +1049,75 @@ impl PromptOrchestrator {
         (alive.into_iter().collect(), doubtful, tokens)
     }
 
+    /// STEP-TIME CAPABILITY IDENTIFICATION (2026-12-01). ONE zero-shot call per step (`step_capability_gaps`, captured): the step, the registered
+    /// tools (name + declared capabilities; names only when the list exceeds window / 8), and the titles of the methodologies gathered for the run
+    /// → the capabilities the step NEEDS that none of them provides. Each named capability enters `state.missing_capabilities` (source `step`) and
+    /// goes through the SAME closure as every other gap (`close_capability_gaps`: registered-provider identity check, strength-N necessity vote,
+    /// methodology drafted on the spot, tool created on the identified need, privacy-checked before publish) — before the step executes. A name
+    /// already attempted this run is not re-judged. Nothing is capped; an unreadable proposal is re-asked, never read as "none missing".
+    pub(crate) async fn identify_step_capability_gaps(&self, state: &mut OrchestrationState, step: &BlueprintStep) -> Result<(), String> {
+        if step.is_provider_step() {
+            return Ok(()); // a provider step IS its capability (checked by the provider-step path)
+        }
+        let tools = crate::mcp::registry_entries().await.unwrap_or_default();
+        let window = state.model_context_limit as usize;
+        let full: String = tools.iter().map(|t| format!("- {}: {}", t.name, t.capabilities.join("; "))).collect::<Vec<_>>().join("\n");
+        let tool_list = if window > 0 && crate::context_budget::estimate_tokens(&full) > (window / 8).max(1) {
+            tools.iter().map(|t| format!("- {}", t.name)).collect::<Vec<_>>().join("\n")
+        } else {
+            full
+        };
+        let mut method_titles: Vec<String> = Vec::new();
+        for id in state.methodologies.iter().chain(step.methodology_ids.iter()) {
+            if let Ok(Some(c)) = self.store.get_container(*id).await {
+                if let Some(n) = c.pointer("/local_state/metadata/name").and_then(|n| n.as_str()) {
+                    if !method_titles.iter().any(|m| m == n) { method_titles.push(n.to_string()); }
+                }
+            }
+        }
+        let prompt = format!(
+            "STEP ABOUT TO RUN:\n{}\n\nREGISTERED TOOLS / PROVIDERS:\n{}\n\nMETHODOLOGIES GATHERED FOR THIS RUN:\n{}\n\nWhat capabilities does this step NEED that NONE of the tools or methodologies above provides? Name each as a short snake_case capability. Answer ONLY valid JSON: {{\"missing\": [\"capability_name\", ...]}} — an empty list when everything the step needs is provided.",
+            step.description,
+            if tool_list.is_empty() { "(none registered)".to_string() } else { tool_list },
+            if method_titles.is_empty() { "(none)".to_string() } else { method_titles.join("\n") },
+        );
+        let input = serde_json::json!({"prompt": prompt, "max_tokens": 400, "temperature": 0.0,
+            "system_prompt": "You identify capabilities a step needs that are not provided. Return only valid JSON."});
+        let mut proposed: Option<Vec<String>> = None;
+        for _ in 0..3 {
+            let res = self.executor.execute(9, input.clone()).await;
+            PromptOrchestrator::capture_loop_model_call("step_capability_gaps", &prompt, &res);
+            if let Ok(r) = &res {
+                if let Some(t) = r.get("response").and_then(|x| x.as_str()) {
+                    if let (Some(a), Some(b)) = (t.find('{'), t.rfind('}')) {
+                        if let Some(arr) = serde_json::from_str::<serde_json::Value>(&t[a..=b]).ok().and_then(|v| v.get("missing").and_then(|m| m.as_array()).cloned()) {
+                            proposed = Some(arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let Some(names) = proposed else {
+            return Err(format!("step {}: the capability check could not be read after 3 asks — the step pauses (never read as 'nothing missing')", step.step_index));
+        };
+        let mut new_gaps: Vec<super::tool_binding::GapInput> = Vec::new();
+        for name in names {
+            if state.closure_attempted.contains(&name.to_lowercase()) || state.missing_capabilities.iter().any(|m| m["name"].as_str().map(|n| n.eq_ignore_ascii_case(&name)).unwrap_or(false)) {
+                continue;
+            }
+            state.missing_capabilities.push(serde_json::json!({ "kind": "capability", "name": name, "source": "step", "status": "missing" }));
+            new_gaps.push(super::tool_binding::GapInput { kind: "capability".to_string(), name, source: "step".to_string(), detail: format!("step {}: {}", step.step_index, step.description) });
+        }
+        if new_gaps.is_empty() {
+            return Ok(());
+        }
+        super::tool_binding::record_capability_gaps(&new_gaps);
+        let (created, needed) = self.close_capability_gaps(state).await?;
+        tracing::info!(step = step.step_index, identified = new_gaps.len(), needed, created, "step-time capability identification: gaps closed before the step runs");
+        Ok(())
+    }
+
     /// BRANCH COVERAGE (2026-12-01, operator review of blueprint creation): "a genuinely multi-intent AMT repeatedly produced a 1-step
     /// blueprint that silently answered only one intent" — the comments in this file and in walk_expansion.rs still point at a
     /// "branch-reconciliation pass" that no longer exists. This is it, as a JUDGEMENT site (no static count or text match decides coverage):
@@ -3936,6 +4005,11 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
     ) -> Result<StepResult, String> {
         let step_note = format!("step {} (pipeline {})", step.step_index, step.pipeline_id);
         self.emit_marker(state, "[10.step]", &step_note);
+        // CAPABILITIES IDENTIFIED DURING THE RUN (operator 2026-12-01: "even if something survives the search we may still be missing
+        // capabilities … ensure we have all created upon identification during the run itself"): before the step runs, what it needs that no
+        // registered tool / provider / gathered methodology provides is identified and closed NOW — necessity vote, methodology drafted, tool
+        // created on the identified need — so the step runs with them, not without. A failure PAUSES the step (the closure's own doctrine).
+        self.identify_step_capability_gaps(state, step).await?;
         let mut total_iterations = 0;
         let mut sub_step_results = Vec::new();
         let mut final_output = serde_json::json!({});
