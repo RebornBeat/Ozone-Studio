@@ -977,3 +977,4 @@ Verified on the DR host (ozone_marketplace_view): P2P enabled, `peers.paired = [
   - **New gaps:**
     - G-GEOCODER: a geocoder tool is missing (LLM coordinates are recall, not measurement); tool creation on identified need;
     - G-UNWIRED-PLACEREF: geospatial extract_place_references has no caller.
+- **E9 5.2 EDITED (2026-12-01):** the consciousness gate judges the AMT in window spans (asymmetric merge). The verdict table for the other 23 host trim sites is in review §8; their edits are the next items.

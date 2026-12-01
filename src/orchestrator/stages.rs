@@ -2919,8 +2919,41 @@ Return JSON:
             let mut unbounded = usize::MAX;
             render(amt, 0, &mut amt_full, &mut unbounded);
         }
-        let amt_render =
-            super::amt::render_within_window(state, "gate_amt_render", 8, amt_full);
+        // E9 5.2 (2026-12-01; never cut — chunk): an AMT larger than the gate's share of the window (window / 8) was TRIMMED (the cut recorded,
+        // the rest never judged). Now it is split at whole tree lines into spans of that size, each span carrying the root intent line, and
+        // the gate judges EVERY span with the same plan / blueprint / jurisdiction / methodology / simulation context. Merge (asymmetric, like
+        // the removal gates): any span Declined → Declined (that span's reasoning); otherwise a non-Proceed decision of any span wins over
+        // Proceed; Proceed only when every span said Proceed. Unknown window → one whole render (nothing cut on a guess), as before.
+        let gate_window = state.model_context_limit as usize;
+        let gate_span_budget = (gate_window / 8).max(1);
+        let amt_spans: Vec<String> = if gate_window > 0 && crate::context_budget::estimate_tokens(&amt_full) > gate_span_budget {
+            let mut lines = amt_full.lines();
+            let root_line = lines.next().unwrap_or("").to_string();
+            let mut spans: Vec<String> = Vec::new();
+            let mut cur = String::new();
+            for line in lines {
+                if !cur.is_empty() && crate::context_budget::estimate_tokens(&cur) + crate::context_budget::estimate_tokens(line) > gate_span_budget {
+                    spans.push(std::mem::take(&mut cur));
+                }
+                cur.push_str(line);
+                cur.push('\n');
+            }
+            if !cur.is_empty() { spans.push(cur); }
+            let k = spans.len();
+            spans.into_iter().enumerate().map(|(i, sp)| format!("{root_line}\n(AMT part {} of {k}; the other parts are judged in their own reviews)\n{sp}", i + 1)).collect()
+        } else {
+            Vec::new()
+        };
+        let amt_render = if amt_spans.len() > 1 {
+            super::amt::record_intent_event(
+                state,
+                "gate_amt_spans",
+                serde_json::json!({ "spans": amt_spans.len(), "span_budget_tokens": gate_span_budget }),
+            );
+            amt_spans[0].clone()
+        } else {
+            super::amt::render_within_window(state, "gate_amt_render", 8, amt_full)
+        };
         let blueprint_render = state
             .blueprint_steps
             .iter()
@@ -3007,8 +3040,29 @@ Return JSON:
         // durable awaiting item and re-asks with backoff — it never fails
         // open and never hands the decision to a human. The orchestrate walk
         // is detached, so waiting does not hold a client connection.
+        // One gate input per AMT span (E9 5.2); a single input when the AMT fits.
+        let gate_inputs: Vec<serde_json::Value> = if amt_spans.len() > 1 {
+            amt_spans
+                .iter()
+                .map(|sp| {
+                    let mut v = input.clone();
+                    if let Some(ts) = v.get("task_summary").and_then(|t| t.as_str()).map(|t| t.replacen(&amt_render, sp, 1)) {
+                        v["task_summary"] = serde_json::json!(ts);
+                    }
+                    v
+                })
+                .collect()
+        } else {
+            vec![input.clone()]
+        };
+        let span_count = gate_inputs.len();
+        let mut span_results: Vec<serde_json::Value> = Vec::with_capacity(span_count);
+        for (span_i, input) in gate_inputs.into_iter().enumerate() {
+        if span_count > 1 {
+            tracing::info!(stage = 8, span = span_i + 1, of = span_count, "[8.2s] consciousness gate: judging AMT span");
+        }
         let mut await_id: Option<String> = None;
-        let result = loop {
+        let span_result = loop {
             self.emit_marker(state, "[8.2]", "");
             let attempt = self.executor.execute(39, input.clone()).await;
             tracing::info!(stage = 8, "[8.3] gate execute returned");
@@ -3080,6 +3134,20 @@ Return JSON:
                 }
             }
         };
+
+        span_results.push(span_result);
+        }
+        // Asymmetric merge over spans: any Decline wins; else any non-Proceed (modifications / clarification / pause); else the first (all Proceed).
+        let dec_of = |v: &serde_json::Value| v.get("gate").and_then(|g| g.get("decision")).and_then(|d| d.as_str()).unwrap_or("").to_string();
+        let pick = span_results
+            .iter()
+            .position(|v| dec_of(v) == "Decline")
+            .or_else(|| span_results.iter().position(|v| dec_of(v) != "Proceed"))
+            .unwrap_or(0);
+        let result = span_results.swap_remove(pick);
+        if span_count > 1 {
+            tracing::info!(stage = 8, spans = span_count, deciding_span = pick + 1, "[8.3s] consciousness gate: spans merged");
+        }
 
         let decision = result
             .get("gate")

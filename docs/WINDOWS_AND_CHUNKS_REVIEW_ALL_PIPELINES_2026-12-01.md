@@ -100,3 +100,22 @@
 - the geocoder tool;
 - wiring extract_place_references;
 - the enrichment statistic data gap.
+
+## 7. Host: the consciousness gate in spans (5.2): EDITED
+- `stages.rs` stage 5 gate: an AMT larger than window / 8 is split at whole tree lines into spans. Each span carries the root intent line plus "AMT part i of k".
+- Every span is judged with the same plan context, each through the existing await / backoff loop (T4-style: never fails open).
+- **Merge (asymmetric):** any Decline wins (with its reasoning); else any non-Proceed (modifications / clarification / pause); else Proceed.
+- One span (it fits) or an unknown window → the previous single render, unchanged. Event `gate_amt_spans` recorded.
+
+## 8. Other host trim sites (render_within_window / render_within_budget, 23 sites): per-site verdict
+| Site(s) | What the call does with it | Verdict / design |
+|---|---|---|
+| simulation_tree, simulation_entities, simulation_methodologies, related_names (stage 4 simulation) | one feasibility simulation over the plan | SPANS like the gate: simulate per AMT span; merge = union of step predictions; feasibility = the lowest span's |
+| gate_methodologies, gate_request (stage 5) | context of the gate | the REQUEST is never cut (the gate cannot judge a partial request): give it priority, reducing the AMT span size; methodologies: rules are judged per rule by the rule gate already, so the gate sees names + rule counts when over budget |
+| rule_gate_branches, blueprint_branches, methodology_rules | per-branch drafting / rule checks | per-branch calls already; over-budget branch lists → batches of branches (window_batch shape A) |
+| jurisdiction_summary, file_relationships | context blocks | summaries of records already graphed; over budget → the graph is the source (span out by query), trimmed view acceptable as CONTEXT (not judged). Keep with the recorded trim |
+| previous_step_outputs, tool_results, original_request (step execution) | step prompt context | previous outputs: newest first, older outputs reachable through the graph (span-out); original request: NEVER cut (priority 0) |
+| compliance_output | compliance judgement of one step's output | SPANS: judge each span; any non-compliant span → non-compliant |
+| pool_neighborhood_a/b, cross_modal_summary, intent_chunk, detail_chunk | AMT construction | chunks of already-chunked text; trims only when one chunk exceeds window / 4: re-chunk that chunk (text-shaped) |
+
+Next edits in this order: compliance spans → simulation spans → original request / gate request priority → branch batches → re-chunk oversize AMT chunks.

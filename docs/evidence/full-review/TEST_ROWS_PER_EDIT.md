@@ -288,3 +288,4 @@ Columns: edit id, source file, priority, surface (RS = host/pipeline Rust → L1
 | E14 review store route + Capture tab | grpc/mod.rs, ui ReviewStoreView.tsx + CapturePanel.tsx | EDITED | — | this commit |
 | E9 windows per site (review + 23 sites + OZONE_READING_WINDOW + window_batch.rs) | config/mod.rs, shared/{semantic_relations,window_batch}.rs, modalities BCI EM hyperspectral IMU network proteomics sound thermal depth haptic geospatial 3D control biology | EDITED (window_batch tests written) | — | this commit |
 | E9 pass 2 (B′ plan, time-series carry, sound join, enrichment chunks, field cuts, doctrine fixes, native absorption) | shared/window_batch.rs; modalities geospatial CAD IMU BCI sound biology control 3D network kinematics proteomics hyperspectral depth | EDITED (tests: all_pairs_plan, absorption gaussian) | — | this commit |
+| E9 5.2 gate in spans | src/orchestrator/stages.rs | EDITED | — | this commit |
