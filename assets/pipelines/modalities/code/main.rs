@@ -3570,6 +3570,39 @@ fn build_graph_nodes_edges(
         if let Some(t) = target { edges.push(CodeGraphEdge { from_node: file_node_id, to_node: t, edge_type: CodeEdgeType::Exports, weight: 1.0, properties: { let mut p = HashMap::new(); p.insert("export_type".to_string(), serde_json::json!(format!("{:?}", ex.export_type))); p } }); }
     }
 
+    // TYPE DEPENDENCY (spec §8 `TypeDependency`, 2026-12-01): a function whose PARAMETER or RETURN type names (as whole identifier tokens, so `Vec<Foo>` and
+    // `&mut Foo` both name `Foo`) a class / type defined in this file `References` it; the edge carries the role (`parameter` / `return`) and the type text.
+    // Same-file, exact identifiers only (cross-file needs the project's type index); no inference of aliases or generics' meaning.
+    {
+        let tok = |t: &str| -> Vec<String> { t.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|x| !x.is_empty()).map(|x| x.to_string()).collect() };
+        let mut seen: std::collections::HashSet<(u64, u64, &'static str)> = std::collections::HashSet::new();
+        for f in &analysis.functions {
+            let Some(&fid) = function_name_to_id.get(&f.name) else { continue };
+            let mut uses: Vec<(&'static str, String)> = Vec::new();
+            for p in &f.parameters { if let Some(t) = &p.param_type { uses.push(("parameter", t.clone())); } }
+            if let Some(t) = &f.return_type { uses.push(("return", t.clone())); }
+            for (role, text) in uses {
+                for name in tok(&text) {
+                    let Some(&tid) = class_name_to_id.get(&name).or_else(|| type_name_to_id.get(&name)) else { continue };
+                    if !seen.insert((fid, tid, role)) { continue; }
+                    edges.push(CodeGraphEdge {
+                        from_node: fid,
+                        to_node: tid,
+                        edge_type: CodeEdgeType::References,
+                        weight: 1.0,
+                        properties: {
+                            let mut props = HashMap::new();
+                            props.insert("role".to_string(), serde_json::json!(role));
+                            props.insert("type_text".to_string(), serde_json::json!(text));
+                            props.insert("basis".to_string(), serde_json::json!("type name appears as a whole identifier in the declared parameter / return type (same file)"));
+                            props
+                        },
+                    });
+                }
+            }
+        }
+    }
+
     // CALL-GRAPH METRICS (spec §8 `CallGraphNode { fan_in, fan_out, is_recursive }`, 2026-12-01): measured from the Calls edges above and stored on
     // each function / method node — distinct callers (fan_in), distinct callees (fan_out), and `is_recursive` (the function can reach itself
     // through calls, direct or mutual). Same-file resolution only, like the Calls edges themselves.
