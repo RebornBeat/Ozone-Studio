@@ -241,6 +241,40 @@ async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> R
     Ok(serde_json::json!({ "written": path, "relation": relation, "functions": n_items, "edges": result["edges"].as_array().map(|a| a.len()).unwrap_or(0), "piece_edges": result["piece_edges"].as_array().map(|a| a.len()).unwrap_or(0), "unreadable": unreadable.len() }))
 }
 
+async fn judge_refactors(project_id: u64, file: &str, from_v: u64, to_v: u64, pairs: Vec<(String, String)>) -> Result<Value, String> {
+    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
+    let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({ "layer": "semantic", "kind": "code_relations", "project_id": project_id, "relations": {} }));
+    let prefix = format!("{file}@v{from_v}-{to_v}#");
+    if doc["relations"]["Refactors"]["result"]["judgements"].as_array().map(|a| a.iter().any(|r| r["a"].as_str().map(|x| x.starts_with(&prefix)).unwrap_or(false))).unwrap_or(false) {
+        return Ok(serde_json::json!({ "skipped": "this (file, from, to) was already judged", "file": file, "from": from_v, "to": to_v }));
+    }
+    let (mut judged, mut edges): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    let mut index = serde_json::Map::new();
+    for (k, (removed, added)) in pairs.iter().enumerate() {
+        let (ida, idb) = (format!("{prefix}{k}:removed"), format!("{prefix}{k}:added"));
+        // the question carries both blocks IN FULL (a block longer than the reading window is the caller's to chunk: the pieces path of NominateAndJudge handles whole sources, not hunks)
+        let q = format!("CODE A (before, {file} v{from_v}):\n{removed}\n\nCODE B (after, {file} v{to_v}):\n{added}\n\nQUESTION: is CODE B a refactoring of CODE A (the same behaviour, restructured)?");
+        let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+        let rec = judge::verdict_record("code:refactors", "a run of removed lines replaced by a run of added lines in the version history diff", &q, yes);
+        let row = serde_json::json!({ "a": ida, "b": idb, "relation": "Refactors", "record": rec, "from_version": from_v, "to_version": to_v });
+        index.insert(ida, serde_json::json!({ "name": format!("{file} v{from_v} (removed block {k})"), "file": file, "lines": [0, 0] }));
+        index.insert(idb, serde_json::json!({ "name": format!("{file} v{to_v} (added block {k})"), "file": file, "lines": [0, 0] }));
+        if yes { edges.push(row.clone()); }
+        judged.push(row);
+    }
+    let sec = &mut doc["relations"]["Refactors"];
+    if sec.is_null() { *sec = serde_json::json!({ "run_at": "", "functions": 0, "result": { "relation": "Refactors", "judgements": [], "edges": [], "piece_edges": [], "deferred_oversize": [] }, "functions_index": {}, "unreadable": [] }); }
+    sec["run_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+    if let Some(a) = sec["result"]["judgements"].as_array_mut() { a.extend(judged.iter().cloned()); }
+    if let Some(a) = sec["result"]["edges"].as_array_mut() { a.extend(edges.iter().cloned()); }
+    if let Some(m) = sec["functions_index"].as_object_mut() { for (k, v) in index { m.insert(k, v); } }
+    let tmp = format!("{}.tmp", path);
+    if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+    std::fs::write(&tmp, serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(serde_json::json!({ "written": path, "file": file, "from": from_v, "to": to_v, "pairs": pairs.len(), "refactors": edges.len() }))
+}
+
 /// One model call via the prompt pipeline (same spawn the other modality crates use), captured like every zero-shot call.
 async fn llm_zero_shot(prompt: &str, max_tokens: usize) -> Result<String, String> {
     let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
@@ -1415,6 +1449,11 @@ pub enum CodeModalityAction {
     /// the project's SEMANTIC sidecar `graphs/code_semantic_<project_id>.json` (own layer: the structural xfile sidecar and the per-file graphs are never touched; the relation's
     /// section is replaced wholesale on each run, other relations' sections are kept). Item ids are `<graph_id>:<node_id>`. Functions whose file cannot be read are LISTED, not dropped.
     JudgeProjectRelations { project_id: u64, relation: String, k: usize },
+    /// 2026-12-01 `Refactors` from the VERSION HISTORY (the diff itself is git-mcp / `src/history`'s; the pipeline has no diff code): the caller sends the file, the two history
+    /// versions and the replacement PAIRS it read from that diff — `(removed block, added block)` where a run of removed lines was replaced by a run of added lines. Each pair is judged
+    /// ("is the added block a refactoring of the removed one?", strength-N yes/no) and APPENDED to the project's semantic sidecar under `Refactors` (ids `<file>@v<from>-<to>#<k>`);
+    /// a (file, from, to) already judged is skipped, never asked twice.
+    JudgeRefactors { project_id: u64, file: String, from_version: u64, to_version: u64, pairs: Vec<(String, String)> },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -2215,6 +2254,10 @@ impl CodeModalityPipeline {
                 CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "judgements": rows, "basis": "a pair is an edge only where record.verdict == yes" })), ..Default::default() }
             }
             CodeModalityAction::NominateAndJudge { relation, items, k } => match nominate_and_judge(&relation, items, k, &[]).await {
+                Ok(v) => CodeModalityOutput { success: true, relation_judgements: Some(v), ..Default::default() },
+                Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
+            },
+            CodeModalityAction::JudgeRefactors { project_id, file, from_version, to_version, pairs } => match judge_refactors(project_id, &file, from_version, to_version, pairs).await {
                 Ok(v) => CodeModalityOutput { success: true, relation_judgements: Some(v), ..Default::default() },
                 Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
             },

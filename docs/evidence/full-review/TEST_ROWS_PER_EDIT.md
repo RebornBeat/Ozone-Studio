@@ -350,3 +350,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | ui generic edge renderer from generated emittedEdgeTypes.json (+ generator --check) | ui graphRenderers/index.ts, emittedEdgeTypes.json, tools/relationship_audit/gen_ui_emitted_edges.py | EDITED (tsc exit 0) | — | this commit |
 | /zsei/stats (ZSEIQuery::GetStats) + status bar ZSEI item | src/types/zsei.rs, zsei/query.rs, grpc/mod.rs, StatusBar.tsx | EDITED (ui tsc exit 0) | — | this commit |
 | code OZONE_CODE_PARITY log (regex vs native names → code_parity.jsonl) | code/main.rs | EDITED | — | this commit |
+| code JudgeRefactors action + host note_code_file (history diff → replacement pairs) + replacement_pairs test | code/main.rs, orchestrator/code_relations.rs, adapters.rs | EDITED | — | this commit |

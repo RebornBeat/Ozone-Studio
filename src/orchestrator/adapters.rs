@@ -77,10 +77,10 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
         }
         // AUTOMATIC CODE RELATIONS (operator 2026-12-01): remember the project when this call is the code pipeline's CreateGraph; after it succeeds the project's
         // SimilarTo relations are re-judged in the background (src/orchestrator/code_relations.rs).
-        let code_graph_project: Option<u64> = if pipeline_id == 101 {
-            let a = input.get("action");
-            a.filter(|a| a.get("type").and_then(|t| t.as_str()) == Some("CreateGraph")).and_then(|a| a.get("project_id").and_then(|p| p.as_u64()))
-        } else { None };
+        let (code_graph_project, code_graph_file): (Option<u64>, Option<String>) = if pipeline_id == 101 {
+            let a = input.get("action").filter(|a| a.get("type").and_then(|t| t.as_str()) == Some("CreateGraph"));
+            (a.and_then(|a| a.get("project_id").and_then(|p| p.as_u64())), a.and_then(|a| a.pointer("/analysis_result/file_path").and_then(|p| p.as_str()).map(String::from)))
+        } else { (None, None) };
         // LOCK-SCOPE FIX (found live 2026-10-02 via 6-thread all-futex dump):
         // this fn used to hold `self.registry.read()` across the ENTIRE
         // pipeline execution. A queued writer (a boot-time self-registration)
@@ -239,6 +239,7 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
 
         if let Some(pid) = code_graph_project {
             crate::orchestrator::code_relations::note_code_graph(self.registry.clone(), pid);
+            if let Some(f) = code_graph_file { crate::orchestrator::code_relations::note_code_file(self.registry.clone(), pid, f); }
         }
         serde_json::to_value(&output.data).map_err(|e| e.to_string())
     }
