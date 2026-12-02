@@ -337,3 +337,5 @@ Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serd
 | code DataFlow (pysyn scan_flow, data_flow property; test data_flow_kinds) | code/pysyn.rs, main.rs | EDITED | — | this commit |
 | code rustsyn data flow (RFlow; test rust_data_flow_kinds) | code/rustsyn.rs | EDITED | — | this commit |
 | code Analyze: rust functions via rustsyn behind OZONE_CODE_RUST_NATIVE=1 (+ quote dependency) | code/rustsyn.rs, main.rs, Cargo.toml | EDITED | — | this commit |
+| code JudgeProjectRelations + shared nominate_and_judge + code_semantic sidecar | code/main.rs | EDITED | — | this commit |
+Test: a project with two near-identical functions in two files → SimilarTo edge in graphs/code_semantic_<project>.json with both ids, line ranges and the verdict records; an unreadable file is listed under unreadable; running AlternativeTo afterwards keeps the SimilarTo section.

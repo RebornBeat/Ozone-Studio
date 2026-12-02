@@ -115,6 +115,111 @@ fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<S
     None
 }
 
+/// Nominate (token 3-shingle Jaccard neighbours) and JUDGE (strength-N yes/no) one relation over `(id, source)` items; pairs too long for the reading window are cut into line
+/// pieces and judged piece-level. Shared by the `NominateAndJudge` action and the project-level caller `JudgeProjectRelations`.
+async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usize) -> Result<Value, String> {
+    let relation = relation.to_string();
+                let question = match relation.as_str() {
+                    "SimilarTo" => "do these two pieces of code implement substantially the same behaviour?",
+                    "AlternativeTo" => "could one of these be used in place of the other to do the same job?",
+                    "Refactors" => "is CODE B a refactoring of CODE A (the same behaviour, restructured)?",
+                    "RelatesTo" => "are these two pieces of code meaningfully related in a way no more specific relation (similar, alternative, refactoring) describes?",
+                    other => return Err(format!("NominateAndJudge: unknown relation `{other}` (SimilarTo / AlternativeTo / Refactors / RelatesTo)")),
+                };
+                let src: HashMap<String, String> = items.iter().cloned().collect();
+                let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, s)| { let t = code_tokens(s); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
+                let nominated = similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)");
+                let mut pairs: Vec<(String, String)> = Vec::new();
+                for row in nominated["items"].as_array().cloned().unwrap_or_default() {
+                    let a = row["id"].as_str().unwrap_or("").to_string();
+                    for nb in row["neighbours"].as_array().cloned().unwrap_or_default() {
+                        let b = nb["id"].as_str().unwrap_or("").to_string();
+                        let key = if a <= b { (a.clone(), b) } else { (b, a.clone()) };
+                        if !pairs.contains(&key) { pairs.push(key); }
+                    }
+                }
+                let window_chars: Option<usize> = std::env::var("OZONE_READING_WINDOW").ok().or_else(|| std::env::var("OZONE_CONTEXT_LENGTH").ok()).and_then(|v| v.parse::<usize>().ok()).filter(|w| *w > 0).map(|w| w.saturating_sub(256) * 4);
+                let (mut judged, mut edges, mut deferred): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+                let mut piece_edges: Vec<Value> = Vec::new();
+                for (ida, idb) in pairs {
+                    let (Some(a), Some(b)) = (src.get(&ida), src.get(&idb)) else { continue };
+                    if let Some(w) = window_chars.filter(|w| a.len() + b.len() + 400 > *w) {
+                        // CHUNKED COMPARISON (never refuse by size): each source is cut into LINE pieces that fit half the window together with the scaffold; every piece of A
+                        // is paired with its best-matching piece(s) of B (token 3-shingle Jaccard, ties kept — a nomination) and each such piece pair is JUDGED. The result is
+                        // PIECE-LEVEL (`piece_edges`, with line ranges): no whole-pair verdict is derived from pieces (no invented aggregation rule).
+                        let budget = (w.saturating_sub(400) / 2).max(200);
+                        let cut = |text: &str| -> Vec<(usize, usize, String)> {
+                            let mut out: Vec<(usize, usize, String)> = Vec::new();
+                            let (mut cur, mut start) = (String::new(), 1usize);
+                            for (i, line) in text.lines().enumerate() {
+                                if !cur.is_empty() && cur.len() + line.len() + 1 > budget { out.push((start, i, std::mem::take(&mut cur))); start = i + 1; }
+                                if !cur.is_empty() { cur.push('\n'); }
+                                cur.push_str(line);
+                            }
+                            if !cur.is_empty() { out.push((start, text.lines().count(), cur)); }
+                            out
+                        };
+                        let (pa, pb) = (cut(a), cut(b));
+                        let shingles = |t: &str| -> std::collections::BTreeSet<u64> { code_tokens(t).windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect() };
+                        let sb: Vec<std::collections::BTreeSet<u64>> = pb.iter().map(|x| shingles(&x.2)).collect();
+                        for (ia, (a0, a1, ta)) in pa.iter().enumerate() {
+                            let sa = shingles(ta);
+                            if sa.is_empty() { continue; }
+                            let sims: Vec<f64> = sb.iter().map(|x| similarity::jaccard(&sa, x)).collect();
+                            let best = sims.iter().cloned().fold(f64::MIN, f64::max);
+                            for (ib, (b0, b1, tb)) in pb.iter().enumerate() {
+                                if sb[ib].is_empty() || sims[ib] < best { continue; }
+                                let q = format!("PIECE OF CODE A ({ida}, lines {a0}-{a1}):\n{ta}\n\nPIECE OF CODE B ({idb}, lines {b0}-{b1}):\n{tb}\n\nQUESTION: {}", question.replace("these two pieces of code", "these two pieces").replace("CODE B", "the piece of B").replace("CODE A", "the piece of A"));
+                                let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                                let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated: best-matching piece by token 3-shingle Jaccard (oversize pair, chunked)", &q, yes);
+                                let row = serde_json::json!({ "a": ida, "a_lines": [a0, a1], "b": idb, "b_lines": [b0, b1], "relation": relation, "record": rec, "piece_level": true, "piece_indices": [ia, ib] });
+                                if yes { piece_edges.push(row.clone()); }
+                                judged.push(row);
+                            }
+                        }
+                        continue;
+                    }
+                    let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
+                    let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated by token 3-shingle Jaccard neighbours", &q, yes);
+                    let row = serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec });
+                    if yes { edges.push(row.clone()); }
+                    judged.push(row);
+                }
+                Ok(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "piece_edges": piece_edges, "deferred_oversize": deferred, "basis": "edges = whole pairs whose strength-N verdict is yes; piece_edges = yes verdicts on line pieces of pairs too long for the reading window (piece-level only, no whole-pair verdict is derived); deferred_oversize stays empty unless a pair cannot be cut" }))
+}
+
+async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> Result<Value, String> {
+    let mut gids = find_project_code_graphs(project_id).await?;
+    gids.sort();
+    let (mut items, mut unreadable): (Vec<(String, String)>, Vec<Value>) = (Vec::new(), Vec::new());
+    let mut names: HashMap<String, Value> = HashMap::new();
+    for gid in gids {
+        let g = match read_code_graph(gid).await { Ok(g) => g, Err(e) => { unreadable.push(serde_json::json!({ "graph_id": gid, "reason": e })); continue } };
+        let Some(path) = g.analysis.file_path.clone() else { unreadable.push(serde_json::json!({ "graph_id": gid, "reason": "the graph was analysed from raw text (no file path)" })); continue };
+        let text = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => { unreadable.push(serde_json::json!({ "graph_id": gid, "file": path, "reason": e.to_string() })); continue } };
+        let lines: Vec<&str> = text.lines().collect();
+        for n in g.nodes.iter().filter(|n| matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && !n.properties.get("external").and_then(|v| v.as_bool()).unwrap_or(false)) {
+            let Some(pos) = &n.position else { continue };
+            if pos.start_line == 0 || pos.start_line > lines.len() { continue; }
+            let end = pos.end_line.max(pos.start_line).min(lines.len());
+            let id = format!("{}:{}", gid, n.node_id);
+            names.insert(id.clone(), serde_json::json!({ "graph_id": gid, "node_id": n.node_id, "name": n.name, "file": path, "lines": [pos.start_line, end] }));
+            items.push((id, lines[pos.start_line - 1..end].join("\n")));
+        }
+    }
+    let n_items = items.len();
+    let result = nominate_and_judge(relation, items, k).await?;
+    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
+    let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({ "layer": "semantic", "kind": "code_relations", "project_id": project_id, "relations": {} }));
+    doc["relations"][relation] = serde_json::json!({ "run_at": chrono::Utc::now().to_rfc3339(), "functions": n_items, "result": result, "functions_index": names, "unreadable": unreadable });
+    let tmp = format!("{}.tmp", path);
+    if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+    std::fs::write(&tmp, serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(serde_json::json!({ "written": path, "relation": relation, "functions": n_items, "edges": result["edges"].as_array().map(|a| a.len()).unwrap_or(0), "piece_edges": result["piece_edges"].as_array().map(|a| a.len()).unwrap_or(0), "unreadable": unreadable.len() }))
+}
+
 /// One model call via the prompt pipeline (same spawn the other modality crates use), captured like every zero-shot call.
 async fn llm_zero_shot(prompt: &str, max_tokens: usize) -> Result<String, String> {
     let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
@@ -1284,6 +1389,11 @@ pub enum CodeModalityAction {
     /// A pair whose two sources do not fit the reading window together (`OZONE_READING_WINDOW`, else `OZONE_CONTEXT_LENGTH`; ~4 chars per token, answer reserve 256) is NOT
     /// judged and NOT dropped: it is listed in `deferred_oversize` (chunked comparison of two long sources is open work, MASTER_OPEN_ITEMS §H6).
     NominateAndJudge { relation: String, items: Vec<(String, String)>, k: usize },
+    /// 2026-12-01 the PROJECT-LEVEL caller for the judged code edges: reads every persisted code graph of the project, takes the REAL source of each (non-external) function
+    /// (its file's lines start..end, read from disk at call time — nothing is stored or invented), runs `nominate_and_judge` over all of them for `relation`, and WRITES the result to
+    /// the project's SEMANTIC sidecar `graphs/code_semantic_<project_id>.json` (own layer: the structural xfile sidecar and the per-file graphs are never touched; the relation's
+    /// section is replaced wholesale on each run, other relations' sections are kept). Item ids are `<graph_id>:<node_id>`. Functions whose file cannot be read are LISTED, not dropped.
+    JudgeProjectRelations { project_id: u64, relation: String, k: usize },
     /// Analyze code and create structural representation
     Analyze {
         code: String,
@@ -2083,76 +2193,14 @@ impl CodeModalityPipeline {
                 }
                 CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "judgements": rows, "basis": "a pair is an edge only where record.verdict == yes" })), ..Default::default() }
             }
-            CodeModalityAction::NominateAndJudge { relation, items, k } => {
-                let question = match relation.as_str() {
-                    "SimilarTo" => "do these two pieces of code implement substantially the same behaviour?",
-                    "AlternativeTo" => "could one of these be used in place of the other to do the same job?",
-                    "Refactors" => "is CODE B a refactoring of CODE A (the same behaviour, restructured)?",
-                    "RelatesTo" => "are these two pieces of code meaningfully related in a way no more specific relation (similar, alternative, refactoring) describes?",
-                    other => return CodeModalityOutput { success: false, error: Some(format!("NominateAndJudge: unknown relation `{other}` (SimilarTo / AlternativeTo / Refactors / RelatesTo)")), ..Default::default() },
-                };
-                let src: HashMap<String, String> = items.iter().cloned().collect();
-                let sets: Vec<(String, std::collections::BTreeSet<u64>)> = items.iter().map(|(id, s)| { let t = code_tokens(s); let set = t.windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect(); (id.clone(), set) }).collect();
-                let nominated = similarity::neighbours(sets, k, "Jaccard of token 3-shingles (comments dropped, strings as STR)");
-                let mut pairs: Vec<(String, String)> = Vec::new();
-                for row in nominated["items"].as_array().cloned().unwrap_or_default() {
-                    let a = row["id"].as_str().unwrap_or("").to_string();
-                    for nb in row["neighbours"].as_array().cloned().unwrap_or_default() {
-                        let b = nb["id"].as_str().unwrap_or("").to_string();
-                        let key = if a <= b { (a.clone(), b) } else { (b, a.clone()) };
-                        if !pairs.contains(&key) { pairs.push(key); }
-                    }
-                }
-                let window_chars: Option<usize> = std::env::var("OZONE_READING_WINDOW").ok().or_else(|| std::env::var("OZONE_CONTEXT_LENGTH").ok()).and_then(|v| v.parse::<usize>().ok()).filter(|w| *w > 0).map(|w| w.saturating_sub(256) * 4);
-                let (mut judged, mut edges, mut deferred): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
-                let mut piece_edges: Vec<Value> = Vec::new();
-                for (ida, idb) in pairs {
-                    let (Some(a), Some(b)) = (src.get(&ida), src.get(&idb)) else { continue };
-                    if let Some(w) = window_chars.filter(|w| a.len() + b.len() + 400 > *w) {
-                        // CHUNKED COMPARISON (never refuse by size): each source is cut into LINE pieces that fit half the window together with the scaffold; every piece of A
-                        // is paired with its best-matching piece(s) of B (token 3-shingle Jaccard, ties kept — a nomination) and each such piece pair is JUDGED. The result is
-                        // PIECE-LEVEL (`piece_edges`, with line ranges): no whole-pair verdict is derived from pieces (no invented aggregation rule).
-                        let budget = (w.saturating_sub(400) / 2).max(200);
-                        let cut = |text: &str| -> Vec<(usize, usize, String)> {
-                            let mut out: Vec<(usize, usize, String)> = Vec::new();
-                            let (mut cur, mut start) = (String::new(), 1usize);
-                            for (i, line) in text.lines().enumerate() {
-                                if !cur.is_empty() && cur.len() + line.len() + 1 > budget { out.push((start, i, std::mem::take(&mut cur))); start = i + 1; }
-                                if !cur.is_empty() { cur.push('\n'); }
-                                cur.push_str(line);
-                            }
-                            if !cur.is_empty() { out.push((start, text.lines().count(), cur)); }
-                            out
-                        };
-                        let (pa, pb) = (cut(a), cut(b));
-                        let shingles = |t: &str| -> std::collections::BTreeSet<u64> { code_tokens(t).windows(3).map(|w| similarity::fnv(w.join("\u{1f}").as_bytes())).collect() };
-                        let sb: Vec<std::collections::BTreeSet<u64>> = pb.iter().map(|x| shingles(&x.2)).collect();
-                        for (ia, (a0, a1, ta)) in pa.iter().enumerate() {
-                            let sa = shingles(ta);
-                            if sa.is_empty() { continue; }
-                            let sims: Vec<f64> = sb.iter().map(|x| similarity::jaccard(&sa, x)).collect();
-                            let best = sims.iter().cloned().fold(f64::MIN, f64::max);
-                            for (ib, (b0, b1, tb)) in pb.iter().enumerate() {
-                                if sb[ib].is_empty() || sims[ib] < best { continue; }
-                                let q = format!("PIECE OF CODE A ({ida}, lines {a0}-{a1}):\n{ta}\n\nPIECE OF CODE B ({idb}, lines {b0}-{b1}):\n{tb}\n\nQUESTION: {}", question.replace("these two pieces of code", "these two pieces").replace("CODE B", "the piece of B").replace("CODE A", "the piece of A"));
-                                let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
-                                let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated: best-matching piece by token 3-shingle Jaccard (oversize pair, chunked)", &q, yes);
-                                let row = serde_json::json!({ "a": ida, "a_lines": [a0, a1], "b": idb, "b_lines": [b0, b1], "relation": relation, "record": rec, "piece_level": true, "piece_indices": [ia, ib] });
-                                if yes { piece_edges.push(row.clone()); }
-                                judged.push(row);
-                            }
-                        }
-                        continue;
-                    }
-                    let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
-                    let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
-                    let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated by token 3-shingle Jaccard neighbours", &q, yes);
-                    let row = serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec });
-                    if yes { edges.push(row.clone()); }
-                    judged.push(row);
-                }
-                CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "piece_edges": piece_edges, "deferred_oversize": deferred, "basis": "edges = whole pairs whose strength-N verdict is yes; piece_edges = yes verdicts on line pieces of pairs too long for the reading window (piece-level only, no whole-pair verdict is derived); deferred_oversize stays empty unless a pair cannot be cut" })), ..Default::default() }
-            }
+            CodeModalityAction::NominateAndJudge { relation, items, k } => match nominate_and_judge(&relation, items, k).await {
+                Ok(v) => CodeModalityOutput { success: true, relation_judgements: Some(v), ..Default::default() },
+                Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
+            },
+            CodeModalityAction::JudgeProjectRelations { project_id, relation, k } => match judge_project_relations(project_id, &relation, k).await {
+                Ok(v) => CodeModalityOutput { success: true, relation_judgements: Some(v), ..Default::default() },
+                Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
+            },
             CodeModalityAction::ParseBuildLog { output, language } => CodeModalityOutput { success: true, build_diagnostics: Some(build_log::parse(&output, &language)), ..Default::default() },
             CodeModalityAction::ParsePython { path } => match std::fs::read_to_string(&path) {
                 Ok(t) => { let r = pysyn::parse_file(&t); let ok = r.error.is_none(); let mut o = CodeModalityOutput { success: ok, error: r.error.clone(), ..Default::default() }; o.python_parse = Some(serde_json::to_value(&r).unwrap_or(Value::Null)); o }
