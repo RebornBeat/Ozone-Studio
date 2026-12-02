@@ -319,17 +319,20 @@ pub struct Specialist {
     pub format: Option<&'static str>,
 }
 
-/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3`, `.kgml`); otherwise the file's own SIGNATURE does (a
-/// measurement of its first 4 KiB — a KGML doctype, the `iptables-save` header, `lldpctl` keys, a `default via` route line, a tunnel line, the `resolv.conf` name). A `.sif`
-/// must be text (a Singularity image of the same extension is binary and gets none). `.gtf` is NOT GFF3 and gets none. The reader itself still reports what it cannot read.
+/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3` / `.gtf`, `.kgml`, `.sbml`); otherwise the file's own SIGNATURE does (a
+/// measurement of its first 4 KiB — a KGML doctype, an `<sbml` root in an `.xml`, the `iptables-save` header, `lldpctl` keys, a `default via` route line, a tunnel line, the `resolv.conf` name). A `.sif`
+/// must be text (a Singularity image of the same extension is binary and gets none). The reader itself still reports what it cannot read.
 pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     use std::io::Read;
     let p = std::path::Path::new(path);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
     let one = |modality: &'static str, action: &'static str, format: Option<&'static str>| vec![Specialist { modality, action, format }];
-    if ext == "gff" || ext == "gff3" {
+    if ext == "gff" || ext == "gff3" || ext == "gtf" {
         return one("dna", "ReadGff", None);
+    }
+    if ext == "sbml" {
+        return one("biology", "ReadSbml", None);
     }
     if ext == "kgml" {
         return one("biology", "ReadKgml", None);
@@ -347,7 +350,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let first = lines.iter().copied().find(|l| !l.starts_with('#')).unwrap_or("");
     if ext == "xml" {
-        return if text.contains("<!DOCTYPE pathway") || text.contains("<pathway name=\"path:") { one("biology", "ReadKgml", None) } else { Vec::new() };
+        if text.contains("<!DOCTYPE pathway") || text.contains("<pathway name=\"path:") {
+            return one("biology", "ReadKgml", None);
+        }
+        return if text.contains("<sbml") { one("biology", "ReadSbml", None) } else { Vec::new() };
     }
     if ext == "sif" {
         let rows = lines.iter().filter(|l| !l.starts_with('#')).any(|l| l.split_whitespace().count() >= 3);

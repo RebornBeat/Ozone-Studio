@@ -1533,8 +1533,10 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// The annotation graph of one GFF3 file (2026-12-02). See the action's doc.
 fn gff_graph(path: &str, project_id: u64) -> Result<DNAGraph, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let (features, unread) = gff::parse(&text);
-    if features.is_empty() { return Err(format!("{path}: no GFF3 feature row could be read ({} unreadable)", unread.len())); }
+    // `.gtf` is the GFF2 dialect (`gene_id "…"; transcript_id "…";`): same graph, its own attribute reader
+    let gtf = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("gtf")).unwrap_or(false);
+    let (features, unread) = if gtf { gff::parse_gtf(&text) } else { gff::parse(&text) };
+    if features.is_empty() { return Err(format!("{path}: no GFF3 / GTF feature row could be read ({} unreadable)", unread.len())); }
     let mut nodes: Vec<DNAGraphNode> = Vec::new();
     let mut edges: Vec<DNAGraphEdge> = Vec::new();
     let mut seqs: HashMap<String, u64> = HashMap::new();

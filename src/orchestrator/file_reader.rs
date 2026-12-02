@@ -418,7 +418,9 @@ mod tests {
         let gff = put("a.gff3", b"##gff-version 3\n");
         assert_eq!(one(&gff), Some(("dna", "ReadGff", None)));
         assert_eq!(modality_ext::route(&gff), modality_ext::Route::Host("text"), "the ordinary route is kept");
-        assert_eq!(one(&put("a.gtf", b"chr1\t.\tgene\n")), None);
+        assert_eq!(one(&put("a.gtf", b"chr1\t.\tgene\n")), Some(("dna", "ReadGff", None)), "GTF has its own attribute reader behind the same action");
+        assert_eq!(one(&put("m.sbml", b"<sbml/>")), Some(("biology", "ReadSbml", None)));
+        assert_eq!(one(&put("m2.xml", b"<?xml version=\"1.0\"?>\n<sbml level=\"3\"/>")), Some(("biology", "ReadSbml", None)));
         assert_eq!(one(&put("p.xml", b"<?xml version=\"1.0\"?>\n<!DOCTYPE pathway SYSTEM \"k.dtd\">\n<pathway name=\"path:hsa00010\"/>")), Some(("biology", "ReadKgml", None)));
         assert_eq!(one(&put("c.xml", b"<robot/>")), None);
         assert_eq!(one(&put("n.sif", b"A inhibits B\n")), Some(("proteomics", "ReadInteractions", None)));

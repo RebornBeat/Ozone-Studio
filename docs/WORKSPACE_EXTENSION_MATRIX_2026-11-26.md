@@ -102,6 +102,8 @@ Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its or
 | File | Ordinary route (unchanged) | Specialist graph |
 |---|---|---|
 | `.gff` / `.gff3` | text | dna `ReadGff` |
+| `.gtf` | text | dna `ReadGff` (GTF attribute reader) |
+| `.sbml`, or `.xml` with an `<sbml` root | text / code | biology `ReadSbml` |
 | `.kgml` | none (was: no extractor) | biology `ReadKgml` |
 | `.xml` with a KGML signature | code | biology `ReadKgml` |
 | `.sif` (text, ≥3 fields) | none (was: no extractor) | proteomics `ReadInteractions` (a binary Singularity `.sif` gets none) |
@@ -110,7 +112,6 @@ Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its or
 | file named `resolv.conf` | code | network resolv_conf |
 | first row `default via …` | same | network ip_route |
 | first row `…: x/ip remote …` | same | network ip_tunnel |
-| `.gtf` | text | none (not GFF3 syntax) |
 
-Not changed: `.urdf` (kinematics, which now also reads transmissions), `.gltf` / `.glb` (3d, which now also reads skins and animations), `.sbml` / `.biopax` / `.owl` / `.graphml` / `.dot` (text; no native reader).
+Not changed: `.urdf` (kinematics, which now also reads transmissions), `.gltf` / `.glb` (3d, which now also reads skins and animations), `.biopax` / `.owl` / `.graphml` / `.dot` (text; no native reader).
 Transition: a file already processed gets its specialist graph at its next trigger (change or boot sweep); its existing graph and ledger row are kept (`specialists` is added to the row and carried over). A route dump with other first rows is not detected — run the action explicitly (`/pipeline/execute`).

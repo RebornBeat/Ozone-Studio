@@ -363,3 +363,4 @@ Test: a skinned animated glTF (e.g. Khronos CesiumMan) → BoundTo mesh→joints
 | specialist readers routed additively (shared table + host module + ledger carry-over + transition) + detection test; shared xml numeric entities + test | shared/modality_ext.rs, shared/xml.rs, orchestrator/{specialist_readers,graph_on_link,graphs,mod,file_reader}.rs | EDITED | — | this commit |
 Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-boot with a previously processed .gff → dna graph added, text graph id unchanged.
 | text: OZONE_SOURCE_PATH set from Analyze file_path so review rows name their file | text/main.rs | EDITED | — | this commit |
+| biology ReadSbml (sbml.rs + test); dna GTF reader behind ReadGff (parse_gtf + test); routed additively | biology/{main,sbml}.rs, dna/{main,gff}.rs, shared/modality_ext.rs, file_reader.rs | EDITED | — | this commit |

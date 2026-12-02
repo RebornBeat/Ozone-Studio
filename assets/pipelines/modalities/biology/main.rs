@@ -28,6 +28,7 @@
 
 #[path = "../../shared/xml.rs"]
 mod xml; // the shared native XML reader (also URDF / GPX / KML)
+mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
 mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
@@ -120,6 +121,9 @@ pub enum BiologyModalityAction {
     /// `binding/association` → BoundTo, a directed PPrel / GErel regulation → UpstreamOf + DownstreamOf, reaction substrates / products → SubstrateOf / ProductOf, entries naming the
     /// reaction → CatalyzedBy, group components → PartOf. Relation subtypes with no such meaning are LISTED in `query_result.unmapped_relations`, never dropped.
     ReadKgml { path: String, project_id: u64 },
+    /// 2026-12-02: NATIVE SBML → model graph: species and reaction nodes; reactant —SubstrateOf→ reaction, product —ProductOf→ reaction, reaction —CatalyzedBy→ a modifier whose
+    /// sboTerm states a catalyst, an inhibitor-sbo modifier —Inhibits→ the reaction. Other modifiers are listed in `query_result.unmapped_modifiers`.
+    ReadSbml { path: String, project_id: u64 },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: BiologySemanticHook },
     ExportProduct { graph_id: u64, format: BiologyExportFormat },
@@ -1623,6 +1627,62 @@ async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) ->
     BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
 }
 
+/// Build + persist the graph of one SBML model (2026-12-02). See the action's doc.
+async fn sbml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let m = match sbml::parse(&text) { Ok(m) => m, Err(e) => return fail(format!("{path}: {e}")) };
+    if m.species.is_empty() && m.reactions.is_empty() { return fail(format!("{path}: the model states no species and no reaction")); }
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = Vec::new();
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    let node = |nodes: &mut Vec<BiologyGraphNode>, node_type: BiologyNodeType, content: String, bio_id: String, keyword: String| -> u64 {
+        let id = nodes.len() as u64 + 1;
+        nodes.push(BiologyGraphNode {
+            node_id: id, node_type, content, biological_id: Some(bio_id),
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Sbml/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), keyword], hotness_score: 0.0, ..Default::default()
+        });
+        id
+    };
+    let edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("sbml"));
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    };
+    let title = if m.name.is_empty() { m.id.clone() } else { m.name.clone() };
+    let root = node(&mut nodes, BiologyNodeType::BiologyScene, format!("SBML model {title}"), m.id.clone(), title.to_lowercase());
+    let mut by_species: HashMap<String, u64> = HashMap::new();
+    for sp in &m.species {
+        let name = if sp.name.is_empty() { sp.id.clone() } else { sp.name.clone() };
+        let id = node(&mut nodes, BiologyNodeType::MetaboliteNode, format!("Species {name} [{}] in {}", sp.id, sp.compartment), sp.id.clone(), name.to_lowercase());
+        by_species.insert(sp.id.clone(), id);
+        edge(&mut edges, root, id, BiologyEdgeType::Contains);
+    }
+    let mut unmapped: Vec<serde_json::Value> = Vec::new();
+    for r in &m.reactions {
+        let name = if r.name.is_empty() { r.id.clone() } else { r.name.clone() };
+        let rn = node(&mut nodes, BiologyNodeType::MetabolicReactionNode, format!("Reaction {name} [{}]", r.id), r.id.clone(), name.to_lowercase());
+        edge(&mut edges, root, rn, BiologyEdgeType::Contains);
+        for s in &r.reactants { match by_species.get(s) { Some(&sn) => edge(&mut edges, sn, rn, BiologyEdgeType::SubstrateOf), None => unmapped.push(serde_json::json!({ "reaction": r.id, "species": s, "reason": "reactant not in listOfSpecies" })) } }
+        for s in &r.products { match by_species.get(s) { Some(&sn) => edge(&mut edges, sn, rn, BiologyEdgeType::ProductOf), None => unmapped.push(serde_json::json!({ "reaction": r.id, "species": s, "reason": "product not in listOfSpecies" })) } }
+        for (s, sbo) in &r.modifiers {
+            let Some(&sn) = by_species.get(s) else { unmapped.push(serde_json::json!({ "reaction": r.id, "species": s, "reason": "modifier not in listOfSpecies" })); continue };
+            match sbml::role(sbo) {
+                sbml::Role::Catalyst => edge(&mut edges, rn, sn, BiologyEdgeType::CatalyzedBy),
+                sbml::Role::Inhibitor => edge(&mut edges, sn, rn, BiologyEdgeType::Inhibits),
+                sbml::Role::Other => unmapped.push(serde_json::json!({ "reaction": r.id, "species": s, "sboTerm": sbo, "reason": "the modifier states no catalyst / inhibitor role" })),
+            }
+        }
+    }
+    let counts = serde_json::json!({ "model": title, "species": m.species.len(), "reactions": m.reactions.len(), "nodes": nodes.len(), "edges": edges.len(), "unmapped_modifiers": unmapped });
+    let mut graph = BiologyGraph { graph_id, project_id, source_description: format!("SBML {path}"), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -2544,6 +2604,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         }
 
         BiologyModalityAction::ReadKgml { path, project_id } => Ok(kgml_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadSbml { path, project_id } => Ok(sbml_graph(&executor, &path, project_id).await),
 
         BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
             let mut r = grn::read_grn(&path)?;

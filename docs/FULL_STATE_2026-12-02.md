@@ -21,7 +21,7 @@ This is the one summary document. Detail lives in the ledgers named at the end; 
 ### 1.4 Code pipeline
 - `DependsOn` with manifest / lockfile kind and imported-item call counts; `Tests`, structural test coverage, documentation coverage; fan-in / out / recursion; same-file and cross-file type references; judged architecture layer and design pattern; judged SimilarTo / AlternativeTo / RelatesTo / Refactors (chunked pieces for long sources); native Python (`pysyn`) and Rust (`rustsyn`) paths with data flow, both off by default, with an automatic parity log.
 ### 1.5 Native readers (2026-12-02)
-- biology `ReadKgml`; network `ReadNetworkConfig` (ip route, iptables-save, lldpctl keyvalue, resolv.conf, ip tunnel); dna `ReadGff`; proteomics `ReadInteractions`; kinematics URDF transmissions; 3D glTF skins and animation channels; geospatial `ExtractPlaceReferences`, and geocoding now through geospatial-mcp instead of a model's guess.
+- biology `ReadKgml` and `ReadSbml`; dna GTF behind `ReadGff`; network `ReadNetworkConfig` (ip route, iptables-save, lldpctl keyvalue, resolv.conf, ip tunnel); dna `ReadGff`; proteomics `ReadInteractions`; kinematics URDF transmissions; 3D glTF skins and animation channels; geospatial `ExtractPlaceReferences`, and geocoding now through geospatial-mcp instead of a model's guess.
 ### 1.6 UI
 - Review store (rejected candidates, unparsed replies, stalls, retries, judgements by kind, code relations); privacy chip; graft view; ZSEI status item; renderers: text, code, image, math current, and a generic edge renderer for the others driven by a generated file.
 
@@ -128,7 +128,7 @@ Reasons per type: `reserved_edge_types.json` (`to_emit_next_reasons`); reader in
 - Call sites: threshold → judged rows from 118; the 18 "NEEDS SITE" register rows not covered by this phase; BCI labelled data; biology pathway membership.
 - Hits: learners (decided: never pre-answer a vote; needs live verdict volume and a held-out evaluation).
 - UI: J16; contribution counters (no real source yet); node styling for modalities without a renderer; App.css duplicate selectors (needs a visual pass); verify list (CHECKLIST 191–198, L204–L209).
-- Routing: a `.gtf` reader; SBML / BioPAX / GMT readers; network dumps without a recognised first row; the link-time message names only the ordinary route.
+- Routing: BioPAX / GMT readers (GTF and SBML built after this capture); network dumps without a recognised first row; the link-time message names only the ordinary route.
 
 ### 6.4 Older open work (NOT re-audited in this phase — carried as recorded)
 `docs/evidence/full-review/NOT_BUILT_REGISTER.md`:
