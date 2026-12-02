@@ -73,8 +73,6 @@ export function StatusBar() {
     return typeof num === 'number' && Number.isFinite(num) && num > 0 ? num.toLocaleString() : '—';
   };
 
-  // Trust half of the P2P posture (connected != trusted). Best-effort; the
-  // route may be session-gated, in which case paired stays 0 (honest).
   // ZSEI container count + tree depth (2026-12-01, §27): REAL numbers from GET /zsei/stats (store index size; longest child chain from the root; the host caches
   // 60 s). Until the first answer (or when the host cannot answer) the item shows "—", never a fake 0.
   const [zsei, setZsei] = useState<{ containers: number; depth: number } | null>(null);
@@ -91,6 +89,8 @@ export function StatusBar() {
       clearInterval(t);
     };
   }, []);
+  // Trust half of the P2P posture (connected != trusted). Best-effort; the
+  // route may be session-gated, in which case paired stays 0 (honest).
   const [pairedCount, setPairedCount] = useState(0);
   const [lastReflection, setLastReflection] = useState<string | null>(null);
   useEffect(() => {
