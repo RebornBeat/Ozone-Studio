@@ -263,14 +263,15 @@ export function MetaPortion({ width }: MetaPortionProps) {
     }
   }, [iLoopState.currentQuestion]);
 
-  // Voice waveform — REAL mic level while listening (AnalyserNode RMS);
-  // synthesized motion only while the assistant is speaking.
+  // Voice waveform — REAL mic level while listening (AnalyserNode RMS). While the
+  // assistant is speaking there is no playback level here, so the bars are a UNIFORM
+  // pulse (all the same height): an activity indicator that cannot be read as a signal
+  // (2026-12-02: it was Math.random() per bar, which looked like a measured waveform).
   useEffect(() => {
     if (isSpeaking) {
       const interval = setInterval(() => {
-        setVoiceWaveform(prev =>
-          prev.map(() => 0.1 + Math.random() * 0.9)
-        );
+        const level = 0.3 + 0.2 * Math.abs(Math.sin(Date.now() / 300));
+        setVoiceWaveform(prev => prev.map(() => level));
       }, 80);
       return () => clearInterval(interval);
     }
