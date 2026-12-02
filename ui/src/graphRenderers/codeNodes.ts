@@ -20,7 +20,8 @@ import type { GraphViewNode, RawGraphNode } from "../graphViewTypes";
 import type { ModalityNodeRenderer, NodeClassification, NodeVisual } from "./types";
 import { MODALITY_COLOR } from "./defaults";
 
-const REAL_NODE_TYPES: readonly string[] = ["File", "Function", "Class", "Import"];
+// UPDATED 2026-12-01: Variable and Type nodes are constructed (K17: file-level variables / type definitions; external Type nodes for imported types named in annotations).
+const REAL_NODE_TYPES: readonly string[] = ["File", "Function", "Class", "Import", "Variable", "Type"];
 
 function isRealNodeType(nodeType: string): boolean {
   return REAL_NODE_TYPES.includes(nodeType);
@@ -153,6 +154,11 @@ function classify(raw: RawGraphNode): NodeClassification {
 
 const BASE = MODALITY_COLOR.code;
 
+/** An external Type node (imported type named in an annotation; resolved cross-file by the project layer). */
+function raw_external(node: GraphViewNode): boolean {
+  return propBool(node.raw, "external") === true;
+}
+
 function visual(node: GraphViewNode): NodeVisual {
   if (!node.isReal || !isRealNodeType(node.nodeType)) {
     // Honest "schema-only / unknown type" state: same modality hue, but
@@ -174,6 +180,10 @@ function visual(node: GraphViewNode): NodeVisual {
       return { shape: "hexagon", radius: 9, fill: BASE, glyph: "C" };
     case "Import":
       return { shape: "diamond", radius: 7, fill: BASE, glyph: "I" };
+    case "Variable":
+      return { shape: "circle", radius: 5, fill: BASE, glyph: "v" };
+    case "Type":
+      return { shape: "hexagon", radius: 7, fill: BASE, glyph: "T", opacity: raw_external(node) ? 0.6 : 1 };
     default: {
       // Function — radius scales gently with the real `complexity` property
       // (clamped 1..10 → 6.3..9) when present; fixed size when absent.

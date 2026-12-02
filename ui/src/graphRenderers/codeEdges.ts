@@ -7,10 +7,11 @@
 // same-file resolution only (bare identifiers matched against this file's own
 // class/function names) — nothing here implies cross-file resolution.
 //
-// Every other declared variant (Exports, DependsOn, References, TypeOf,
-// RelatesTo, SimilarTo, AlternativeTo, Refactors, Tests) has no construction
-// site: classified by its declared semantics but isReal=false, and drawn in the
-// shared "not real" style. Unknown strings get the same treatment.
+// UPDATED 2026-12-01: construction sites now exist for Exports (file → exported symbol), TypeOf (variable → type), DependsOn (file → external import: package,
+// `dependency_kind`, `imported_items`), References (function → class / type named in a parameter / return type, `role`; external type nodes resolved cross-file),
+// Tests (test function → the function it calls). They are REAL. Still schema-only (no construction in the pipeline; the judged `JudgeRelations` results live in the
+// semantic sidecar, not in the graph): RelatesTo, SimilarTo, AlternativeTo, Refactors — classified by declared semantics, isReal=false, "not real" style.
+// Unknown strings get the same treatment.
 import type { EdgeClass } from "../graphViewTypes";
 import type { EdgeVisual, ModalityEdgeRenderer } from "./types";
 
@@ -20,19 +21,19 @@ const REAL_EDGE_CLASS: Record<string, EdgeClass> = {
   Extends: "dependency",
   Implements: "dependency",
   Calls: "dependency",
+  Exports: "structural",
+  TypeOf: "dependency",
+  DependsOn: "dependency",
+  References: "dependency",
+  Tests: "semantic",
 };
 
 // Declared-only variants, grouped as the CodeEdgeType enum comments group them.
 const SCHEMA_ONLY_EDGE_CLASS: Record<string, EdgeClass> = {
-  Exports: "structural",
-  DependsOn: "dependency",
-  References: "dependency",
-  TypeOf: "dependency",
   RelatesTo: "semantic",
   SimilarTo: "semantic",
   AlternativeTo: "semantic",
   Refactors: "semantic",
-  Tests: "semantic",
 };
 
 const REAL_VISUAL: Record<string, EdgeVisual> = {
@@ -41,6 +42,11 @@ const REAL_VISUAL: Record<string, EdgeVisual> = {
   Extends: { stroke: "#c792ea", strokeWidth: 2, arrow: true },
   Implements: { stroke: "#f78fb3", strokeWidth: 1.8, arrow: true },
   Calls: { stroke: "#ff8a65", strokeWidth: 1.4, strokeDasharray: "6 3", arrow: true },
+  Exports: { stroke: "#7fdbca", strokeWidth: 1.2, arrow: true },
+  TypeOf: { stroke: "#82aaff", strokeWidth: 1.2, strokeDasharray: "2 2", arrow: true },
+  DependsOn: { stroke: "#ffcb6b", strokeWidth: 1.6, strokeDasharray: "8 2", arrow: true },
+  References: { stroke: "#89ddff", strokeWidth: 1.2, strokeDasharray: "4 2", arrow: true },
+  Tests: { stroke: "#c3e88d", strokeWidth: 1.4, strokeDasharray: "1 3", arrow: true },
 };
 
 const NOT_REAL_VISUAL: EdgeVisual = {
