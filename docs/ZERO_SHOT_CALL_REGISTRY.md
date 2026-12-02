@@ -1054,3 +1054,6 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 
 #### 2026-12-01 addendum — code JudgeRelations
 `code:similarto` / `code:alternativeto` / `code:refactors` / `code:relatesto`: per nominated pair, evidence = both sources in full, strength-N yes/no; the caller owns nomination and edge writing.
+
+#### 2026-12-01 addendum — text entities by traversal
+`text_entity_type` call site (one word from PERSON|ORG|LOCATION|DATE|PRODUCT|EVENT|TECHNOLOGY|OTHER after a strength-N yes/no named-entity vote); nominated by grammar subject / object texts and coreference canonical forms.

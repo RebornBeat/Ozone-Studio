@@ -343,3 +343,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | host seam injects judge:true for judged modality actions (OZONE_JUDGE_INJECT) | src/orchestrator/adapters.rs | EDITED | — | this commit |
 | geospatial: ExtractPlaceReferences action; Geocode / ReverseGeocode via geospatial-mcp (no model coordinates) | geospatial/main.rs | EDITED | — | this commit |
 | voice_loop all uses (no take(60)); context_aggregation all experiences newest-first (no take(3)) | consciousness/voice_loop.rs, general/context_aggregation/main.rs | EDITED | — | this commit |
+| text entities by traversal (second nominator + vote + taxonomy type) | text/main.rs | EDITED | — | this commit |

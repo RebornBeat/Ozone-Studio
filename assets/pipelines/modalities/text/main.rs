@@ -5440,6 +5440,54 @@ Return ONLY valid JSON with a single one-word answer:
             }
         }
 
+        // ENTITIES BY TRAVERSAL (FULL_STATE §19.2, 2026-12-01): the grammar graph now exists, so its subject / object texts and the coreference chains' canonical forms are a SECOND
+        // NOMINATOR for entities beside the model extraction (never replacing it — parallel paths stay as training signal). A candidate (static nomination: starts with an uppercase
+        // letter or contains a digit) that the extraction ALREADY names (case-insensitive) is agreement — nothing to add. Otherwise a strength-N yes/no with the sentence decides
+        // whether it is a named entity, and only then is its TYPE asked, from the EXISTING taxonomy (PERSON|ORG|LOCATION|DATE|PRODUCT|EVENT|TECHNOLOGY|OTHER); a type reply outside the
+        // taxonomy adds nothing (review store) — a type is never defaulted. `OZONE_TEXT_ENTITY_TRAVERSAL=0` switches it off (it costs a vote set per new candidate).
+        if std::env::var("OZONE_TEXT_ENTITY_TRAVERSAL").map(|v| v != "0").unwrap_or(true) {
+            const TAXONOMY: [&str; 8] = ["PERSON", "ORG", "LOCATION", "DATE", "PRODUCT", "EVENT", "TECHNOLOGY", "OTHER"];
+            for ci in 0..chunks.len() {
+                let mut seen: std::collections::HashSet<String> = chunks[ci].entities.iter().map(|e| e.text.trim().to_lowercase()).collect();
+                let mut cands: Vec<(String, String)> = Vec::new(); // (candidate text, the sentence it came from)
+                for sn in &chunks[ci].sentence_nodes {
+                    for rel in &sn.grammar_relationships {
+                        for t in [Some(rel.from_text.as_str()), rel.object.as_deref(), Some(rel.to_text.as_str())].into_iter().flatten() {
+                            let t = t.trim();
+                            let nominated = t.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) || t.chars().any(|c| c.is_ascii_digit());
+                            if nominated && t.chars().count() >= 2 && seen.insert(t.to_lowercase()) { cands.push((t.to_string(), sn.content.clone())); }
+                        }
+                    }
+                }
+                for ch in &chunks[ci].coreference_chains {
+                    let t = ch.canonical_form.trim();
+                    let nominated = t.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) || t.chars().any(|c| c.is_ascii_digit());
+                    if nominated && t.chars().count() >= 2 && seen.insert(t.to_lowercase()) {
+                        if let Some(sent) = ch.mentions.first().and_then(|m| chunks[ci].sentence_nodes.iter().find(|x| x.node_id == m.sentence_id)).map(|x| x.content.clone()) { cands.push((t.to_string(), sent)); }
+                    }
+                }
+                for (cand, sentence) in cands {
+                    let q = format!(r#"SENTENCE: "{sentence}"
+
+QUESTION: is "{cand}" a named entity in this sentence (a specific person, organisation, place, date, product, event or technology — not a common noun or a generic phrase)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#);
+                    if !self.confirm_times_yes(q, k_validation::configured_strength()).await { continue; }
+                    let input = serde_json::json!({
+                        "prompt": format!("SENTENCE: \"{sentence}\"\n\nWhat type of named entity is \"{cand}\"? Answer with exactly one of: PERSON, ORG, LOCATION, DATE, PRODUCT, EVENT, TECHNOLOGY, OTHER."),
+                        "max_tokens": 8, "temperature": 0.0,
+                        "system_prompt": "Output exactly one word from the list. No explanation."
+                    });
+                    let reply = self.llm_execute_at("text_entity_type", 9, input).await.ok().and_then(|r| r.get("response").and_then(|x| x.as_str()).map(|x| x.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_uppercase()));
+                    match reply.filter(|r| TAXONOMY.contains(&r.as_str())) {
+                        Some(ty) => chunks[ci].entities.push(ExtractedEntity { text: cand, entity_type: ty, start_offset: None, end_offset: None }),
+                        None => catch_rejected_candidate("entity_by_traversal", "entity_type_outside_taxonomy", chunks[ci].index, &serde_json::json!({ "candidate": cand }), &sentence),
+                    }
+                }
+            }
+        }
+
         // Global sentence index: (global order, chunk idx, sentence idx).
         let mut global: Vec<(usize, usize, usize)> = Vec::new();
         for (ci, chunk) in chunks.iter().enumerate() {
