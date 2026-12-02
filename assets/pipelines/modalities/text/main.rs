@@ -5488,6 +5488,49 @@ Return ONLY valid JSON with a single one-word answer:
             }
         }
 
+        // TOPICS BY TRAVERSAL (2026-12-01, same pattern as entities): a grammar subject that recurs in MORE THAN ONE sentence of the whole text is a topic CANDIDATE (the count is a
+        // measured fact; it nominates, it does not decide). One the extraction already lists as a topic is agreement. Otherwise a strength-N yes/no over the sentences it appears in
+        // (as many as fit a quarter of the reading window, in text order — the budget is the window, not a count) decides whether it is a topic of the text. A topic is added
+        // to the chunk of its FIRST sentence. `OZONE_TEXT_TOPIC_TRAVERSAL=0` switches it off.
+        if std::env::var("OZONE_TEXT_TOPIC_TRAVERSAL").map(|v| v != "0").unwrap_or(true) {
+            let mut have: std::collections::HashSet<String> = chunks.iter().flat_map(|c| c.topics.iter().map(|t| t.trim().to_lowercase())).collect();
+            let mut by_subject: Vec<(String, String, Vec<(usize, String)>)> = Vec::new(); // (key, display, [(chunk idx, sentence)])
+            for (ci, c) in chunks.iter().enumerate() {
+                for sn in &c.sentence_nodes {
+                    let mut subjects: Vec<&str> = sn.grammar_relationships.iter().map(|r| r.subject.trim()).filter(|t| !t.is_empty()).collect();
+                    subjects.sort_unstable(); subjects.dedup();
+                    for t in subjects {
+                        let k = t.to_lowercase();
+                        match by_subject.iter_mut().find(|x| x.0 == k) { Some(x) => x.2.push((ci, sn.content.clone())), None => by_subject.push((k, t.to_string(), vec![(ci, sn.content.clone())])) }
+                    }
+                }
+            }
+            let budget = active_window_tokens().map(|w| (w / 4).max(256));
+            for (key, display, sents) in by_subject.into_iter().filter(|x| x.2.len() > 1) {
+                if !have.insert(key.clone()) { continue; }
+                let (mut shown, mut used): (Vec<&str>, usize) = (Vec::new(), 0);
+                for (_, t) in &sents {
+                    let c = context_assemble::estimate_tokens(t) + 8;
+                    if budget.map(|b| !shown.is_empty() && used + c > b).unwrap_or(false) { break; }
+                    used += c; shown.push(t.as_str());
+                }
+                let q = format!(r#"A text mentions "{display}" as the subject of {n} sentences. Here are the sentences (in text order):
+
+{list}
+
+QUESTION: is "{display}" one of the topics this text is about (not an incidental, generic or purely grammatical subject)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#, n = sents.len(), list = shown.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"));
+                if self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                    let ci = sents[0].0;
+                    chunks[ci].topics.push(display);
+                } else {
+                    catch_rejected_candidate("topic_by_traversal", "topic_vote", chunks[sents[0].0].index, &serde_json::json!({ "candidate": display, "sentences": sents.len() }), shown.first().copied().unwrap_or(""));
+                }
+            }
+        }
+
         // Global sentence index: (global order, chunk idx, sentence idx).
         let mut global: Vec<(usize, usize, usize)> = Vec::new();
         for (ci, chunk) in chunks.iter().enumerate() {
