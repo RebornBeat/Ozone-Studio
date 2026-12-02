@@ -93,6 +93,11 @@ pub enum GeoModalityAction {
         updates: Vec<GeoUpdate>,
         project_id: u64,
     },
+    /// 2026-12-01 (E10 leftover: the place-reference extractor had no caller): read a TEXT (whole, in reading-window spans) and return the place references it names — name + type,
+    /// NO coordinates (positions come from a geocoder tool: the `Geocode` action, or a tool the capability-gap path creates; none is guessed here).
+    ExtractPlaceReferences {
+        text: String,
+    },
     /// Geocode an address or place name
     Geocode {
         query: String,
@@ -915,6 +920,9 @@ pub struct GeoModalityOutput {
     /// 2026-11-25: native GeoJSON study (GeoStudy)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geo_study: Option<serde_json::Value>,
+    /// 2026-12-01: ExtractPlaceReferences result — `{name, type}` per reference (no coordinates)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_references: Option<Vec<serde_json::Value>>,
     pub graph_id: Option<u64>,
     pub graph: Option<GeoGraph>,
     pub analysis: Option<GeoAnalysisResult>,
@@ -1268,7 +1276,7 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#,
     /// 2026-12-01 (E9 + doctrines): WAS the first 2000 chars of the text (the rest never read — a cut) and "best-guess coordinates" from the
     /// model (invented positions). NOW the whole text is read in spans of whole lines sized to the READING window (shared/window_batch.rs);
     /// references are merged by (name, type); coordinates are NOT asked of the model (None) — positions come from a geocoder tool (a missing
-    /// tool, recorded in the register), never a guess. NOTE: this function has no caller yet (unwired; recorded).
+    /// tool, recorded in the register), never a guess. Called by the `ExtractPlaceReferences` action (2026-12-01).
     async fn extract_place_references_from_text_llm(&self, text: &str) -> Vec<(String, String, Option<f64>, Option<f64>)> {
         let lines: Vec<&str> = text.lines().collect();
         let mut out: Vec<(String, String, Option<f64>, Option<f64>)> = Vec::new();
@@ -1986,6 +1994,27 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One call to a registered tool through the host's metered `/mcp/call` (internal token; the same pattern the audio / text pipelines use). Returns the tool's `output` object, or
+/// the reason it could not be had (host unreachable, tool not registered / not running, tool-side failure) — never a substitute.
+async fn geo_tool(tool: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {
+    let host = env::var("OZONE_HOST").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let mut req = reqwest::Client::new().post(format!("{host}/mcp/call"));
+    if let Ok(tok) = env::var("OZONE_INTERNAL_TOKEN") { if !tok.is_empty() { req = req.header("x-oz-internal", tok); } }
+    let resp = req
+        .json(&serde_json::json!({ "tool": tool, "agent": "pipeline:geospatial", "input": input, "context": { "source": "geospatial-modality" }, "session_token": "" }))
+        .timeout(std::time::Duration::from_secs(60))
+        .send().await.map_err(|e| format!("host unreachable: {e}"))?;
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("bad reply: {e}"))?;
+    if body.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        return Err(body.get("error").and_then(|e| e.as_str()).unwrap_or("the host refused or could not run the tool (is geospatial-mcp registered and running?)").to_string());
+    }
+    let out = body.get("output").map(|o| o.get("output").unwrap_or(o)).ok_or("no output")?;
+    if out.get("success").and_then(|s| s.as_bool()) == Some(false) {
+        return Err(out.get("error").and_then(|e| e.as_str()).unwrap_or("the tool failed").to_string());
+    }
+    Ok(out.clone())
+}
+
 pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
@@ -2182,71 +2211,62 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             Ok(GeoModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
+        GeoModalityAction::ExtractPlaceReferences { text } => {
+            let refs = executor.extract_place_references_from_text_llm(&text).await;
+            Ok(GeoModalityOutput { success: true, place_references: Some(refs.into_iter().map(|(n, t, _, _)| serde_json::json!({ "name": n, "type": t })).collect()), ..Default::default() })
+        }
         GeoModalityAction::Geocode { query, limit } => {
-            // LLM-based geocoding (zero-shot): extract coordinates for well-known places
-            let prompt = format!(r#"
-Geocode this query to geographic coordinates.
-Query: "{}"
-Limit: {} results
-
-Return ONLY valid JSON array:
-[{{"display_name": "...", "lat": float, "lon": float, "place_type": "city|region|address|landmark|..."}}]"#,
-                query, limit);
-
-            let results = match executor.llm_zero_shot(&prompt, 400).await {
-                Ok(raw) => {
-                    let json_str = PipelineExecutor::extract_json_array(&raw);
-                    serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter().enumerate()
-                        .filter_map(|(i, v)| {
-                            let lat = v["lat"].as_f64()?;
-                            let lon = v["lon"].as_f64()?;
-                            Some(GeocodedPlace {
-                                place_id: executor.generate_id(),
-                                query: query.clone(),
-                                point: GeoPoint { lat, lon, ..Default::default() },
-                                display_name: v["display_name"].as_str().unwrap_or("").to_string(),
-                                address: GeoAddress::default(),
-                                place_type: v["place_type"].as_str().unwrap_or("unknown").to_string(),
-                                importance: None,
-                                bounding_box: None,
-                            })
-                        }).collect()
+            // 2026-12-01 (doctrine: positions come from a REAL geocoder, never a model's guess): was a zero-shot prompt asking the model for coordinates. NOW the registered
+            // geospatial-mcp `geo_search` (Nominatim) through the host's metered `/mcp/call`. No fallback: an unreachable / unregistered tool is reported, not guessed around.
+            match geo_tool("geo_search", serde_json::json!({ "query": query })).await {
+                Err(e) => Ok(GeoModalityOutput { success: false, error: Some(format!("Geocode: the geocoder tool is unavailable ({e}); positions are never guessed by a model")), ..Default::default() }),
+                Ok(out) => {
+                    let results: Vec<GeocodedPlace> = out.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default().into_iter().take(limit.max(1) as usize).filter_map(|v| {
+                        Some(GeocodedPlace {
+                            place_id: executor.generate_id(),
+                            query: query.clone(),
+                            point: GeoPoint { lat: v["lat"].as_f64()?, lon: v["lon"].as_f64()?, ..Default::default() },
+                            display_name: v["display_name"].as_str().unwrap_or("").to_string(),
+                            address: GeoAddress::default(),
+                            place_type: v["type"].as_str().map(String::from).unwrap_or_default(),
+                            importance: None,
+                            bounding_box: None,
+                        })
+                    }).collect();
+                    Ok(GeoModalityOutput { success: true, geocoded: Some(results), ..Default::default() })
                 }
-                Err(_) => vec![],
-            };
-            Ok(GeoModalityOutput { success: true, geocoded: Some(results), ..Default::default() })
+            }
         }
 
-        GeoModalityAction::ReverseGeocode { lat, lon, radius_m } => {
-            let point = GeoPoint { lat, lon, ..Default::default() };
-            let prompt = format!(r#"
-Reverse geocode: what is at ({:.6}, {:.6}) with radius {:.0}m?
-Return ONLY valid JSON:
-{{"display_name": "...", "street": "...", "city": "...", "state": "...", "country": "...", "postal_code": "...", "place_type": "..."}}"#,
-                lat, lon, radius_m);
-            let place = match executor.llm_zero_shot(&prompt, 200).await {
-                Ok(raw) => {
-                    let json_str = PipelineExecutor::extract_json_object(&raw);
-                    serde_json::from_str::<serde_json::Value>(&json_str).ok().map(|v| GeocodedPlace {
+        GeoModalityAction::ReverseGeocode { lat, lon, radius_m: _ } => {
+            // 2026-12-01: was a zero-shot prompt (the model "knowing" what is at a coordinate). NOW geospatial-mcp `geo_reverse` (Nominatim), same host route, no fallback.
+            // The tool has no radius: it answers for the point itself (the action's `radius_m` is not used).
+            match geo_tool("geo_reverse", serde_json::json!({ "lat": lat, "lon": lon })).await {
+                Err(e) => Ok(GeoModalityOutput { success: false, error: Some(format!("ReverseGeocode: the geocoder tool is unavailable ({e}); a place is never guessed by a model")), ..Default::default() }),
+                Ok(out) => {
+                    let a = &out["address"];
+                    let pick = |keys: &[&str]| keys.iter().find_map(|k| a.get(*k).and_then(|x| x.as_str())).map(String::from);
+                    let place = GeocodedPlace {
                         place_id: executor.generate_id(),
                         query: format!("{:.6},{:.6}", lat, lon),
-                        point: point.clone(),
-                        display_name: v["display_name"].as_str().unwrap_or("").to_string(),
+                        point: GeoPoint { lat, lon, ..Default::default() },
+                        display_name: out["display_name"].as_str().unwrap_or("").to_string(),
                         address: GeoAddress {
-                            street: v["street"].as_str().map(String::from),
-                            city: v["city"].as_str().map(String::from),
-                            state: v["state"].as_str().map(String::from),
-                            country: v["country"].as_str().map(String::from),
-                            postal_code: v["postal_code"].as_str().map(String::from),
-                            ..Default::default()
+                            street: pick(&["road", "pedestrian", "footway"]),
+                            house_number: pick(&["house_number"]),
+                            city: pick(&["city", "town", "village", "municipality"]),
+                            state: pick(&["state", "region"]),
+                            country: pick(&["country"]),
+                            postal_code: pick(&["postcode"]),
+                            country_code: pick(&["country_code"]),
                         },
-                        place_type: v["place_type"].as_str().unwrap_or("unknown").to_string(),
-                        importance: None, bounding_box: None,
-                    })
+                        place_type: String::new(),
+                        importance: None,
+                        bounding_box: None,
+                    };
+                    Ok(GeoModalityOutput { success: true, geocoded: Some(vec![place]), ..Default::default() })
                 }
-                Err(_) => None,
-            };
-            Ok(GeoModalityOutput { success: true, geocoded: place.map(|p| vec![p]), ..Default::default() })
+            }
         }
 
         GeoModalityAction::ComputeRoute { graph_id, waypoints, mode, options } => {

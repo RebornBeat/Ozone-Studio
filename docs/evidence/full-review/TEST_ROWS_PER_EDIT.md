@@ -341,3 +341,4 @@ Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serd
 Test: a project with two near-identical functions in two files → SimilarTo edge in graphs/code_semantic_<project>.json with both ids, line ranges and the verdict records; an unreadable file is listed under unreadable; running AlternativeTo afterwards keeps the SimilarTo section.
 | /capture/code-relations route + Review store Judged code relations | src/grpc/mod.rs, ReviewStoreView.tsx | EDITED (ui tsc exit 0) | — | this commit |
 | host seam injects judge:true for judged modality actions (OZONE_JUDGE_INJECT) | src/orchestrator/adapters.rs | EDITED | — | this commit |
+| geospatial: ExtractPlaceReferences action; Geocode / ReverseGeocode via geospatial-mcp (no model coordinates) | geospatial/main.rs | EDITED | — | this commit |
