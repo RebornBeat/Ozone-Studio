@@ -117,8 +117,14 @@ fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<S
 
 /// Nominate (token 3-shingle Jaccard neighbours) and JUDGE (strength-N yes/no) one relation over `(id, source)` items; pairs too long for the reading window are cut into line
 /// pieces and judged piece-level. Shared by the `NominateAndJudge` action and the project-level caller `JudgeProjectRelations`.
-async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usize) -> Result<Value, String> {
+async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usize, prior: &[Value]) -> Result<Value, String> {
     let relation = relation.to_string();
+    // REUSE (2026-12-01): a verdict already made for the SAME pair of SOURCES is not asked again — each row carries the fingerprints of both sources (`a_fp`, `b_fp`, FNV-1a of the text);
+    // a prior row whose fingerprints still match the current sources is carried over unchanged (so the automatic re-runs after each new graph only judge pairs that are new or changed).
+    let fp = |t: &str| similarity::fnv(t.as_bytes());
+    let prior_whole: HashMap<(String, String), &Value> = prior.iter().filter(|r| r["piece_level"] != true).filter_map(|r| Some(((r["a"].as_str()?.to_string(), r["b"].as_str()?.to_string()), r))).collect();
+    let mut prior_pieces: HashMap<(String, String), Vec<&Value>> = HashMap::new();
+    for r in prior.iter().filter(|r| r["piece_level"] == true) { if let (Some(a), Some(b)) = (r["a"].as_str(), r["b"].as_str()) { prior_pieces.entry((a.to_string(), b.to_string())).or_default().push(r); } }
                 let question = match relation.as_str() {
                     "SimilarTo" => "do these two pieces of code implement substantially the same behaviour?",
                     "AlternativeTo" => "could one of these be used in place of the other to do the same job?",
@@ -147,6 +153,11 @@ async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usi
                         // CHUNKED COMPARISON (never refuse by size): each source is cut into LINE pieces that fit half the window together with the scaffold; every piece of A
                         // is paired with its best-matching piece(s) of B (token 3-shingle Jaccard, ties kept — a nomination) and each such piece pair is JUDGED. The result is
                         // PIECE-LEVEL (`piece_edges`, with line ranges): no whole-pair verdict is derived from pieces (no invented aggregation rule).
+                        let (fa, fb) = (fp(a), fp(b));
+                        if let Some(olds) = prior_pieces.get(&(ida.clone(), idb.clone())).filter(|v| !v.is_empty() && v.iter().all(|r| r["a_fp"] == fa && r["b_fp"] == fb)) {
+                            for old in olds { let row = (*old).clone(); if row["record"]["verdict"] == "yes" { piece_edges.push(row.clone()); } judged.push(row); }
+                            continue;
+                        }
                         let budget = (w.saturating_sub(400) / 2).max(200);
                         let cut = |text: &str| -> Vec<(usize, usize, String)> {
                             let mut out: Vec<(usize, usize, String)> = Vec::new();
@@ -172,17 +183,24 @@ async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usi
                                 let q = format!("PIECE OF CODE A ({ida}, lines {a0}-{a1}):\n{ta}\n\nPIECE OF CODE B ({idb}, lines {b0}-{b1}):\n{tb}\n\nQUESTION: {}", question.replace("these two pieces of code", "these two pieces").replace("CODE B", "the piece of B").replace("CODE A", "the piece of A"));
                                 let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
                                 let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated: best-matching piece by token 3-shingle Jaccard (oversize pair, chunked)", &q, yes);
-                                let row = serde_json::json!({ "a": ida, "a_lines": [a0, a1], "b": idb, "b_lines": [b0, b1], "relation": relation, "record": rec, "piece_level": true, "piece_indices": [ia, ib] });
+                                let row = serde_json::json!({ "a": ida, "a_lines": [a0, a1], "b": idb, "b_lines": [b0, b1], "relation": relation, "record": rec, "piece_level": true, "piece_indices": [ia, ib], "a_fp": fa, "b_fp": fb });
                                 if yes { piece_edges.push(row.clone()); }
                                 judged.push(row);
                             }
                         }
                         continue;
                     }
+                    let (fa, fb) = (fp(a), fp(b));
+                    if let Some(old) = prior_whole.get(&(ida.clone(), idb.clone())).filter(|r| r["a_fp"] == fa && r["b_fp"] == fb) {
+                        let row = (*old).clone();
+                        if row["record"]["verdict"] == "yes" { edges.push(row.clone()); }
+                        judged.push(row);
+                        continue;
+                    }
                     let q = format!("CODE A ({ida}):\n{a}\n\nCODE B ({idb}):\n{b}\n\nQUESTION: {question}");
                     let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
                     let rec = judge::verdict_record(&format!("code:{}", relation.to_lowercase()), "nominated by token 3-shingle Jaccard neighbours", &q, yes);
-                    let row = serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec });
+                    let row = serde_json::json!({ "a": ida, "b": idb, "relation": relation, "record": rec, "a_fp": fa, "b_fp": fb });
                     if yes { edges.push(row.clone()); }
                     judged.push(row);
                 }
@@ -209,7 +227,10 @@ async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> R
         }
     }
     let n_items = items.len();
-    let result = nominate_and_judge(relation, items, k).await?;
+    let data_dir0 = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let prior: Vec<Value> = std::fs::read_to_string(format!("{}/graphs/code_semantic_{}.json", data_dir0, project_id)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|d| d["relations"][relation]["result"]["judgements"].as_array().cloned()).unwrap_or_default();
+    let result = nominate_and_judge(relation, items, k, &prior).await?;
     let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
     let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
     let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({ "layer": "semantic", "kind": "code_relations", "project_id": project_id, "relations": {} }));
@@ -2193,7 +2214,7 @@ impl CodeModalityPipeline {
                 }
                 CodeModalityOutput { success: true, relation_judgements: Some(serde_json::json!({ "relation": relation, "judgements": rows, "basis": "a pair is an edge only where record.verdict == yes" })), ..Default::default() }
             }
-            CodeModalityAction::NominateAndJudge { relation, items, k } => match nominate_and_judge(&relation, items, k).await {
+            CodeModalityAction::NominateAndJudge { relation, items, k } => match nominate_and_judge(&relation, items, k, &[]).await {
                 Ok(v) => CodeModalityOutput { success: true, relation_judgements: Some(v), ..Default::default() },
                 Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
             },

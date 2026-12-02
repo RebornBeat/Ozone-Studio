@@ -352,3 +352,8 @@ DECIDED: hits learners never pre-answer a vote; container pair = cross-modal tru
 NEEDS A BUILD / LIVE RUN (cannot be finished by editing): both parity runs (native Python vs `code_worker.py`; native Rust vs regex), all new unit tests, Path 1 / 2 / 3 comparison runs, J12 recorded graphs, the 3D streaming readers (a real design: per-format span ingestion), live verification of every EDITED item.
 NEEDS EXTRACTOR CARRIAGE: the 95 `to_emit_next` relationship types (TO_EMIT_NEXT_TRIAGE).
 NEEDS A DECISION OF YOURS: automatic trigger for `JudgeProjectRelations` (cost); a whole-pair verdict from piece edges; flipping the two native-path defaults after parity.
+
+## §23. Operator answers 2026-12-01 ("sure run it automatically, and for others you decide")
+1. **Automatic `JudgeProjectRelations`: YES — built** (code_relations.rs; coalesced, fingerprint-reused, SimilarTo only, `OZONE_CODE_RELATIONS_AUTO=0` to stop).
+2. **Whole-pair verdict from piece edges: NO.** Decided: piece edges stay piece-level. A "pair is similar because some pieces are" rule would be an invented aggregation (which share of pieces? which pieces?); the judged unit is what the model actually saw. Consumers that need a pair-level statement can ask `JudgeRelations` on the two whole sources chunked by the caller's own policy.
+3. **Native-path defaults (Python / Rust): stay OFF until measured, but the measuring is automatic** — `OZONE_CODE_PARITY=1` makes Analyze run BOTH paths for Python / Rust files and append the differences (function / class / import name sets) to `zsei_data/code_parity.jsonl`; the defaults flip when that log shows the native path agreeing or differing only where it is the exact one. (Flipping blind, uncompiled, would replace a working path with an unproven one.)
