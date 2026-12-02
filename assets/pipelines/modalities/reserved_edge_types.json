@@ -173,9 +173,7 @@
  },
  "to_emit_next": {
   "3D": [
-   "BoundTo",
    "DrivenBy",
-   "Animates",
    "Drives",
    "KeyframeAt",
    "CollidesWith",
@@ -289,9 +287,7 @@
  },
  "to_emit_next_reasons": {
   "3D": {
-   "BoundTo": "NOT YET BUILT — derivation: skin weights / vertex-group → bone from the rig the reader exposes (FBX / glTF skins); else RESERVE: needs a rig (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DrivenBy": "NOT YET BUILT — derivation: driver / constraint targets where the reader exposes them (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "Animates": "NOT YET BUILT — derivation: animation clip → target object from its channel targets (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "Drives": "NOT YET BUILT — derivation: the inverse of DrivenBy, written with it (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "KeyframeAt": "NOT YET BUILT — derivation: keyframe time on a channel (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "CollidesWith": "NOT YET BUILT — derivation: bounding-box overlap measured (spatial.rs) NOMINATES; a yes/no judges real contact vs spatial overlap (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -458,13 +454,17 @@
    "ActivatedBy (ReadInteractions: the list's interaction word)",
    "SubstrateOf (ReadInteractions: the list's interaction word)",
    "DerivedFromGene (ReadInteractions: the list's interaction word)"
+  ],
+  "3D_gltf_2026_12_02": [
+   "BoundTo (glTF skins / animation channels)",
+   "Animates (glTF skins / animation channels)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 464,
+  "emitted": 466,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 78
+  "to_emit_next": 76
  }
 }

@@ -1,6 +1,8 @@
 {
  "3D": {
   "emitted": [
+   "Animates",
+   "BoundTo",
    "Constrains",
    "ControlledBy",
    "Deforms",
@@ -24,8 +26,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "Animates",
-   "BoundTo",
    "CachedAs",
    "CollidesWith",
    "DrivenBy",

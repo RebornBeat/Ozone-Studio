@@ -188,11 +188,14 @@ pub fn analyze_scene(
                     res.processing_notes.push("materials: names only; parameter values (roughness, metallic, textures) were not extracted".to_string());
                 }
             }
+            // object ids are node index + 1 (see above)
             if extract_animation && sc.animation_count > 0 {
-                res.processing_notes.push(format!("{} animation(s) declared in the file; curves not extracted by this reader", sc.animation_count));
+                res.gltf_animations = sc.animations.iter().map(|(name, ch)| serde_json::json!({ "name": name, "channels": ch.iter().map(|(n, path)| serde_json::json!({ "object_id": *n as u64 + 1, "path": path })).collect::<Vec<_>>() })).collect();
+                res.processing_notes.push(format!("{} animation(s): their target channels are read; keyframe curves are not extracted by this reader", sc.animation_count));
             }
             if sc.skin_count > 0 {
-                res.processing_notes.push(format!("{} skin(s) declared; armatures not extracted by this reader", sc.skin_count));
+                res.gltf_skins = sc.skinned.iter().map(|&(mesh_node, s)| serde_json::json!({ "object_id": mesh_node as u64 + 1, "skin": sc.skins[s].0, "joint_object_ids": sc.skins[s].1.iter().map(|j| *j as u64 + 1).collect::<Vec<_>>() })).collect();
+                res.processing_notes.push(format!("{} skin(s): mesh → joint bindings are read; armature rest data and weights are not extracted by this reader", sc.skin_count));
             }
             if sc.camera_count > 0 {
                 res.processing_notes.push(format!("{} camera definition(s) declared; camera parameters not extracted", sc.camera_count));

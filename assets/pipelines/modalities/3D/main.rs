@@ -242,6 +242,11 @@ pub struct ThreeDAnalysisResult {
 
     // ANIMATION
     pub actions: Vec<ActionInfo>,
+    /// 2026-12-02: glTF animation channels `{name, channels: [{object_id, path}]}` and skin bindings `{object_id, skin, joint_object_ids}` as the file states them
+    #[serde(default)]
+    pub gltf_animations: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub gltf_skins: Vec<serde_json::Value>,
     pub fcurves: Vec<FCurveInfo>,
     pub drivers: Vec<DriverInfo>,
     pub nla_tracks: Vec<NLATrackInfo>,
@@ -2048,6 +2053,44 @@ async fn create_graph(
         }
 
         node_id += 1;
+    }
+
+    // glTF SKINS AND ANIMATIONS (2026-12-02): a skinned mesh node is BoundTo each joint node of its skin; each animation is an Action node that Animates each node its channels target
+    // (the channel paths — translation / rotation / scale / weights — on the edge). Exactly the file's statements; ids that name no object give no edge.
+    for sk in &analysis.gltf_skins {
+        let Some(&mesh_nid) = sk["object_id"].as_u64().and_then(|o| obj_id_to_nid.get(&o)) else { continue };
+        for j in sk["joint_object_ids"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_u64()) {
+            let Some(&jn) = obj_id_to_nid.get(&j) else { continue };
+            let mut properties = HashMap::new();
+            properties.insert("skin".to_string(), sk["skin"].clone());
+            edges.push(ThreeDGraphEdge { edge_id, from_node: mesh_nid, to_node: jn, edge_type: ThreeDEdgeType::BoundTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+    for an in &analysis.gltf_animations {
+        let name = an["name"].as_str().unwrap_or("animation").to_string();
+        let aid = node_id;
+        node_id += 1;
+        nodes.push(ThreeDGraphNode {
+            node_id: aid, node_type: ThreeDNodeType::Action,
+            content: format!("Action: {name} (glTF animation)"),
+            materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/Animation/{}", project_id, graph_id, aid)),
+            provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+            keywords: vec!["action".into(), "animation".into(), name.to_lowercase()],
+            hotness_score: 0.0, ..Default::default()
+        });
+        let mut by_target: Vec<(u64, Vec<String>)> = Vec::new();
+        for ch in an["channels"].as_array().cloned().unwrap_or_default() {
+            let (Some(o), Some(path)) = (ch["object_id"].as_u64(), ch["path"].as_str()) else { continue };
+            match by_target.iter_mut().find(|x| x.0 == o) { Some(x) => x.1.push(path.to_string()), None => by_target.push((o, vec![path.to_string()])) }
+        }
+        for (o, paths) in by_target {
+            let Some(&target) = obj_id_to_nid.get(&o) else { continue };
+            let mut properties = HashMap::new();
+            properties.insert("paths".to_string(), serde_json::json!(paths));
+            edges.push(ThreeDGraphEdge { edge_id, from_node: aid, to_node: target, edge_type: ThreeDEdgeType::Animates, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
     }
 
     // Object parent-child hierarchy

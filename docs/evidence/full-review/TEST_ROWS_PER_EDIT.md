@@ -357,3 +357,5 @@ Test: a real KEGG KGML file → gene / compound / reaction nodes, CatalyzedBy fr
 | dna ReadGff: native GFF3 reader (gff.rs + 1 test) → annotation graph, TranscribesTo from Parent links | dna/main.rs, dna/gff.rs, ledger | EDITED | — | this commit |
 | kinematics URDF <transmission> → actuator node —DrivesJoint→ joint (+ 1 test) | kinematics/main.rs, urdf.rs, ledger | EDITED | — | this commit |
 | proteomics ReadInteractions: native SIF / 3-column interaction list (sif.rs + 1 test) → protein graph | proteomics/main.rs, sif.rs, ledger | EDITED | — | this commit |
+| 3D glTF skins → BoundTo, animation channels → Action —Animates→ target | 3D/readers.rs, glue.rs, main.rs, ledger | EDITED | — | this commit |
+Test: a skinned animated glTF (e.g. Khronos CesiumMan) → BoundTo mesh→joints and one Action animating the channel targets.

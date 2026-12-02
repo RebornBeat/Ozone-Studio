@@ -742,6 +742,11 @@ pub struct GScene {
     pub material_names: Vec<String>,
     pub animation_count: usize,
     pub skin_count: usize,
+    /// 2026-12-02: glTF `skins` — (name, joint node indices) — and the nodes that use one: (mesh node, skin index)
+    pub skins: Vec<(String, Vec<usize>)>,
+    pub skinned: Vec<(usize, usize)>,
+    /// 2026-12-02: glTF `animations` — (name, channels (target node index, target path: translation | rotation | scale | weights))
+    pub animations: Vec<(String, Vec<(usize, String)>)>,
     pub camera_count: usize,
     pub generator: Option<String>,
     pub notes: Vec<String>,
@@ -1086,7 +1091,21 @@ pub fn parse_gltf(bytes: &[u8], base_dir: Option<&std::path::Path>) -> Result<GS
     if unreachable > 0 {
         notes.push(format!("{} node(s) are not reachable from the scene roots: their world transform is their local transform", unreachable));
     }
+    // skins and animation channels as the file states them (indices checked against the node list; a channel without a target node is not listed)
+    let node_count = nodes.len();
+    let skins: Vec<(String, Vec<usize>)> = j["skins"].as_array().unwrap_or(&empty).iter().enumerate().map(|(i, s)| (
+        s["name"].as_str().map(String::from).unwrap_or_else(|| format!("skin{i}")),
+        s["joints"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).filter(|x| *x < node_count).collect()).unwrap_or_default(),
+    )).collect();
+    let skinned: Vec<(usize, usize)> = j["nodes"].as_array().unwrap_or(&empty).iter().enumerate().filter_map(|(i, n)| n["skin"].as_u64().map(|s| (i, s as usize))).filter(|(i, s)| *i < node_count && *s < skins.len()).collect();
+    let animations: Vec<(String, Vec<(usize, String)>)> = j["animations"].as_array().unwrap_or(&empty).iter().enumerate().map(|(i, a)| (
+        a["name"].as_str().map(String::from).unwrap_or_else(|| format!("animation{i}")),
+        a["channels"].as_array().map(|c| c.iter().filter_map(|ch| Some((ch["target"]["node"].as_u64()? as usize, ch["target"]["path"].as_str()?.to_string()))).filter(|(n, _)| *n < node_count).collect()).unwrap_or_default(),
+    )).collect();
     Ok(GScene {
+        skins,
+        skinned,
+        animations,
         scene_name,
         nodes,
         roots,
