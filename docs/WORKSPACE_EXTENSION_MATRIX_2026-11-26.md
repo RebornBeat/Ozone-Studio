@@ -95,3 +95,22 @@
 - NOT routed to the `network_topology` host pipeline (123): that pipeline's meaning is IT topology (hosts / subnets / zones), a different modality.
 - graphml / gexf / dot / net / pajek / cyjs stay TEXT until a native reader exists for each (checked per format).
 - One table: `assets/pipelines/shared/modality_ext.rs` is shared by the host and file_link via `#[path]`, so both see the change. A file linked earlier as Text keeps its old row until it is re-linked or its route is re-read by graph-on-link.
+
+## 2026-12-02: specialist readers (ADDITIVE routing; EDITED, not compiled)
+Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its ordinary route (above) and, where a native structured reader also understands it, gets a SECOND graph from that reader, cross-referenced to the first (`LinkToModality`). Nothing is re-routed away. One table: `modality_ext::specialist_readers`.
+
+| File | Ordinary route (unchanged) | Specialist graph |
+|---|---|---|
+| `.gff` / `.gff3` | text | dna `ReadGff` |
+| `.kgml` | none (was: no extractor) | biology `ReadKgml` |
+| `.xml` with a KGML signature | code | biology `ReadKgml` |
+| `.sif` (text, ≥3 fields) | none (was: no extractor) | proteomics `ReadInteractions` (a binary Singularity `.sif` gets none) |
+| `iptables-save` header (no ext / .txt / .conf / .rules / .out / .log) | text / code / none | network `ReadNetworkConfig` iptables_save |
+| `lldp.` keys | same | network lldp_keyvalue |
+| file named `resolv.conf` | code | network resolv_conf |
+| first row `default via …` | same | network ip_route |
+| first row `…: x/ip remote …` | same | network ip_tunnel |
+| `.gtf` | text | none (not GFF3 syntax) |
+
+Not changed: `.urdf` (kinematics, which now also reads transmissions), `.gltf` / `.glb` (3d, which now also reads skins and animations), `.sbml` / `.biopax` / `.owl` / `.graphml` / `.dot` (text; no native reader).
+Transition: a file already processed gets its specialist graph at its next trigger (change or boot sweep); its existing graph and ledger row are kept (`specialists` is added to the row and carried over). A route dump with other first rows is not detected — run the action explicitly (`/pipeline/execute`).

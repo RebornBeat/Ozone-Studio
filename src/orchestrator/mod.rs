@@ -72,6 +72,7 @@ pub mod jurisdiction;
 pub mod run_checkpoint; // failure-pause checkpoints + resume from the failed step (2026-11-02)
 pub mod span_out; // the one context fan-out (span-out) algorithm, token-budgeted (2026-11-02)
 pub mod code_relations; // automatic judged code relations (SimilarTo) after a code graph is created; coalesced per project, verdicts reused
+pub mod specialist_readers; // native structured readers add a second, cross-referenced graph for a file (KGML, GFF3, interaction lists, network dumps)
 pub mod graph_on_link; // the full graph creation process on file link / file change / workspace load, as wo_graph work-order tasks; per-modality entry concepts (2026-11-11)
 pub mod call_graph; // the system's own call graphs as graph containers (walk / loops / routes), created at boot from assets/call_graphs/system_call_graph.json; live overlay reader (2026-11-11)
 pub mod walk_expansion; // in-walk AMT expansion: discovered branches become AMT nodes + steps + work-order items while the task is open; the completion gate lives in task/mod.rs (2026-11-11)

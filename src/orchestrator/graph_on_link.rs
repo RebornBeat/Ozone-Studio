@@ -103,7 +103,7 @@ fn put_row(container_id: u64, row: Value) {
     put_row_key(&container_id.to_string(), row);
 }
 
-/// Write one ledger row. For the SAME content the keys the walk owns (`semantic_layers`, `previous_task_id`) and who created the graph (`created_by`) are
+/// Write one ledger row. For the SAME content the keys the walk owns (`semantic_layers`, `previous_task_id`), the specialist-reader rows (`specialists`) and who created the graph (`created_by`) are
 /// carried over from the old row, so a worker update never erases what the walk recorded (and the other way round).
 fn put_row_key(key: &str, mut row: Value) {
     let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -114,7 +114,7 @@ fn put_row_key(key: &str, mut row: Value) {
         let created_by = if same { old["created_by"].as_str().unwrap_or("link").to_string() } else { "link".to_string() };
         r.entry("created_by".to_string()).or_insert(json!(created_by));
         if same {
-            for k in ["semantic_layers", "previous_task_id"] {
+            for k in ["semantic_layers", "previous_task_id", "specialists"] {
                 if let Some(v) = old.get(k) {
                     r.entry(k.to_string()).or_insert(v.clone());
                 }
@@ -218,6 +218,18 @@ impl Claim {
     pub(crate) fn prev(&self) -> &Value {
         &self.prev
     }
+    /// The specialist rows recorded for THIS content (a row of an older content says nothing about this one).
+    pub(crate) fn done_specialists(&self) -> Value {
+        if self.prev["hash"].as_str() == Some(self.hash.as_str()) { self.prev["specialists"].clone() } else { Value::Null }
+    }
+
+    /// Add the specialist-reader rows to this file's ledger row (so the link worker does not build them again).
+    pub(crate) fn record_specialists(&self, rows: Value) {
+        let mut row = load_ledger().get(&self.key).cloned().unwrap_or_else(|| json!({"path": self.path, "hash": self.hash}));
+        row["specialists"] = rows;
+        put_row_key(&self.key, row);
+    }
+
     /// The walk built the structural graph itself: record it so the link worker (and every later walk) sees it. Same content → same row; a changed file
     /// keeps the old task as `previous_task_id` so the worker's new task is `rerun_of` it.
     pub(crate) fn record_created(&self, graph_id: u64, modality: &str, pipeline_id: u64, project_id: u64) {
@@ -519,7 +531,11 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
     let prev = claim.prev().clone();
     let same_content = prev["hash"].as_str() == Some(hash.as_str());
     if same_content && prev["status"].as_str() == Some("complete") {
-        return Ok(()); // this content was already processed: the graph exists
+        // this content was already processed: the graph exists. TRANSITION (2026-12-02): a file processed before the specialist readers existed (or whose specialist
+        // run failed) gets its specialist graph now — the existing graph is kept as it is, only cross-referenced.
+        let base = prev["graph_id"].as_u64().map(|g| (prev["modality"].as_str().unwrap_or("text").to_string(), g));
+        run_specialists(executor, job, base).await;
+        return Ok(());
     }
 
     // 2. classify → EXTRACTOR (2026-11-26, EDITED, uncompiled/untested). The linker and the extractor are two different things (operator): a linked file is never
@@ -536,6 +552,17 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 }
             }
             crate::types::modality::modality_ext::Route::NoExtractorYet(reason) => {
+                // a specialist reader reads it (`.kgml`, `.sif`, a network dump with no extension): that is its extractor, not a gap
+                if !crate::types::modality::modality_ext::specialist_readers(&job.path).is_empty() {
+                    let done = if same_content { prev["specialists"].clone() } else { Value::Null };
+                    let rows = super::specialist_readers::run(executor, &job.path, job.project_id, None, &done).await;
+                    let first = rows.iter().find_map(|r| r["graph_id"].as_u64().map(|g| (g, r["modality"].as_str().unwrap_or("").to_string(), r["pipeline_id"].as_u64().unwrap_or(0))));
+                    return match first {
+                        Some((gid, modality, pid)) => { put_row(job.container_id, ledger_row(job, &hash, &modality, pid, "complete", json!({"graph_id": gid, "specialists": rows}))); Ok(()) }
+                        // recorded with the reader's own reason; it re-runs on the next trigger (file change / boot sweep), never in a hot loop
+                        None => { put_row(job.container_id, ledger_row(job, &hash, "", 0, "failed_extract", json!({"specialists": rows}))); Ok(()) }
+                    };
+                }
                 if !(same_content && prev["status"].as_str() == Some("awaiting_extractor")) {
                     put_row(job.container_id, ledger_row(job, &hash, "", 0, "awaiting_extractor", json!({"reason": reason})));
                     // E10 §A 42 (2026-12-01): the missing extractor is a CAPABILITY GAP in the established closure family — recorded once per
@@ -666,6 +693,7 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
                 job.container_id,
                 ledger_row(job, &hash, &modality, pipeline_id, "complete", json!({"task_id": task_id, "graph_id": gid, "nodes": d.nodes, "edges": d.edges, "entries": d.entries})),
             );
+            run_specialists(executor, job, Some((modality.clone(), gid))).await;
         }
         None => {
             // the graph container exists but its graph file could not be read back yet: the task stays OPEN, honestly; the next trigger retries only this step
@@ -673,6 +701,21 @@ async fn process_job(store: &dyn StoreAccess, executor: &dyn PipelineExecutor, t
         }
     }
     Ok(())
+}
+
+/// Run the specialist readers still missing for this file and add their rows to its ledger row (`specialists`). The base graph is never touched.
+async fn run_specialists(executor: &dyn PipelineExecutor, job: &Job, base: Option<(String, u64)>) {
+    if crate::types::modality::modality_ext::specialist_readers(&job.path).is_empty() {
+        return;
+    }
+    let mut row = load_ledger().get(&job.container_id.to_string()).cloned().unwrap_or(Value::Null);
+    let done = row["specialists"].clone();
+    let rows = super::specialist_readers::run(executor, &job.path, job.project_id, base.as_ref().map(|(m, g)| (m.as_str(), *g)), &done).await;
+    if rows.is_empty() || !row.is_object() {
+        return;
+    }
+    row["specialists"] = Value::Array(rows);
+    put_row(job.container_id, row);
 }
 
 /// The digest of a ModalityGraph container's graph FILE (`storage.object_store_path`, relative to the data dir — the same read `span_out` does).

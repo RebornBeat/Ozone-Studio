@@ -26,7 +26,7 @@ pub(crate) mod file_reader;
 /// `target_modality`, `target_graph_id`, a DOMAIN-typed `link_type`). Now: the typed-enum pipelines get `{"Custom": <name>}` (every one of those
 /// enums has `Custom(String)`; the Value-typed shared-handler pipelines accept it too); 3D / CAD / kinematics get their own typed link, chosen by
 /// the target modality, and when no typed link exists for that pair NO link is made (a link is never invented). `None` = skip the pair.
-fn link_action_for(src_mod: &str, src_gid: u64, tgt_mod: &str, tgt_gid: u64, generic: &str) -> Option<serde_json::Value> {
+pub(crate) fn link_action_for(src_mod: &str, src_gid: u64, tgt_mod: &str, tgt_gid: u64, generic: &str) -> Option<serde_json::Value> {
     let typed = |link_type: &str| {
         Some(serde_json::json!({ "action": { "type": "LinkToModality", "graph_id": src_gid, "target_modality": tgt_mod, "target_graph_id": tgt_gid, "link_type": link_type } }))
     };
@@ -846,6 +846,15 @@ impl PromptOrchestrator {
         if let (Some(c), Some(gid)) = (&claim, built) {
             let modality = crate::types::modality::ModalityType::from_path(&file_spec.file_path).path_name().to_string();
             c.record_created(gid, &modality, pipeline_id, project_id);
+        }
+        // SPECIALIST READERS (2026-12-02, additive): the native structured reader's graph of the same file, cross-referenced to the one above (an inline attachment has no file to read)
+        if !file_spec.is_inline {
+            let modality = crate::types::modality::ModalityType::from_path(&file_spec.file_path).path_name().to_string();
+            let done = claim.as_ref().map(|c| c.done_specialists()).unwrap_or(serde_json::Value::Null);
+            let rows = super::specialist_readers::run(&*self.executor, &file_spec.file_path, project_id, built.map(|g| (modality.as_str(), g)), &done).await;
+            if let (Some(c), false) = (&claim, rows.is_empty()) {
+                c.record_specialists(serde_json::Value::Array(rows));
+            }
         }
         Ok(built)
     }

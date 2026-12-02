@@ -13,7 +13,45 @@ impl El {
     pub fn attr(&self, n: &str) -> Option<&str> { self.attrs.get(n).map(|s| s.as_str()) }
 }
 
-fn decode(s: &str) -> String { s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&") }
+/// The five named entities and NUMERIC character references (`&#945;`, `&#x3B1;`), decoded in ONE pass (so `&amp;lt;` stays the text `&lt;`). An unknown or malformed
+/// reference is kept exactly as written. (2026-12-02: numeric references were missing here — the KGML reader's own scanner had them before it moved onto this one.)
+fn decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let named = [("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&apos;", '\''), ("&amp;", '&')];
+        if let Some((e, c)) = named.iter().find(|(e, _)| rest.starts_with(e)) {
+            out.push(*c);
+            rest = &rest[e.len()..];
+            continue;
+        }
+        if let Some(body) = rest.strip_prefix("&#") {
+            if let Some(end) = body.find(';') {
+                let digits = &body[..end];
+                let n = match digits.strip_prefix('x').or_else(|| digits.strip_prefix('X')) { Some(h) => u32::from_str_radix(h, 16).ok(), None => digits.parse::<u32>().ok() };
+                if let Some(c) = n.and_then(char::from_u32) {
+                    out.push(c);
+                    rest = &body[end + 1..];
+                    continue;
+                }
+            }
+        }
+        out.push('&');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod decode_tests {
+    #[test]
+    fn named_and_numeric_references_in_one_pass() {
+        assert_eq!(super::decode("a &lt;b&gt; &amp;lt; &#945;&#x3B2; &unknown; & &#zz;"), "a <b> &lt; \u{3b1}\u{3b2} &unknown; & &#zz;");
+    }
+}
 
 /// Parse an XML document into its root element. Err names the position of the first malformation.
 pub fn parse_xml(text: &str) -> Result<El, String> {
