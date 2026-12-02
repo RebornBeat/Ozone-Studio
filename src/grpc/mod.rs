@@ -3613,6 +3613,16 @@ struct CrossModalPairsQuery {
     dst: Option<String>,
 }
 
+/// GET /zsei/stats — the real container count and container-tree depth (ZSEIQuery::GetStats), for the status bar's ZSEI item.
+async fn zsei_stats(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let runtime = state.runtime.read().await;
+    match runtime.query_zsei(crate::types::zsei::ZSEIQuery::GetStats {}).await {
+        Ok(crate::types::zsei::ZSEIQueryResult::Content { json: Some(j), .. }) => Json(j),
+        Ok(_) => jx_err("unexpected result variant"),
+        Err(e) => jx_err(e.to_string()),
+    }
+}
+
 async fn get_cross_modal_pairs(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(q): axum::extract::Query<CrossModalPairsQuery>,
@@ -6240,6 +6250,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
     // MCP accepts 20MB, the call surface must match.
     let app = Router::new().layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024))
         .route("/health", get(health))
+        .route("/zsei/stats", get(zsei_stats)) // 2026-12-01 (§27 UI): real container count + tree depth
         .route("/durable_writes", get(durable_writes_status))
         .route("/auth/challenge", post(request_challenge))
         .route("/auth/authenticate", post(authenticate))

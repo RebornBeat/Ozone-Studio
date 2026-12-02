@@ -29,7 +29,7 @@ Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2
 
 ## E. Orchestrator / verify
 19. Verify list (earlier parse-only items): CHECKLIST 191–198, UI audit leftovers (App.css duplicates, plan retire, StatusBar contribution placeholders, unaudited views); jurisdiction phase 3 L204–L209 (L210 closed 2026-11-12).
-20. §27 UI connection display (contribution / ZSEI depth) — partial (P2P + privacy chips built).
+20. §27 UI connection display: ZSEI container count + depth BUILT 2026-12-01 (`GET /zsei/stats` ← `ZSEIQuery::GetStats`, store index size + longest child chain from the root, 60 s cache; status bar shows them, "—" until answered; ui tsc 0). P2P + privacy chips built earlier. STILL OPEN: the contribution counters (totalContributions / myContributions / methodologies / blueprints / findings shared) — they need a real collective-stats source (P2P marketplace manifests received / offered; no number is invented, they stay "—").
 
 ## F. Decided 2026-12-01 (built where code was needed)
 S20 local-CLI lock · compliance T4 backoff · Path 3 default (corrected) · judge volume kept (no quota gating) · graph-tool routes label nominations · L210 + T11 closed.

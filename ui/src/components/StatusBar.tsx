@@ -75,6 +75,22 @@ export function StatusBar() {
 
   // Trust half of the P2P posture (connected != trusted). Best-effort; the
   // route may be session-gated, in which case paired stays 0 (honest).
+  // ZSEI container count + tree depth (2026-12-01, §27): REAL numbers from GET /zsei/stats (store index size; longest child chain from the root; the host caches
+  // 60 s). Until the first answer (or when the host cannot answer) the item shows "—", never a fake 0.
+  const [zsei, setZsei] = useState<{ containers: number; depth: number } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      hostGet<{ containers?: number; depth?: number; success?: boolean }>('/zsei/stats')
+        .then((r) => !cancelled && typeof r.containers === 'number' && typeof r.depth === 'number' && setZsei({ containers: r.containers, depth: r.depth }))
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, []);
   const [pairedCount, setPairedCount] = useState(0);
   const [lastReflection, setLastReflection] = useState<string | null>(null);
   useEffect(() => {
@@ -317,11 +333,11 @@ export function StatusBar() {
       <div className="status-divider" />
 
       {/* ZSEI Status */}
-      <div className="status-item status-zsei" title="ZSEI container count / depth are not tracked by the host yet — shown as — rather than a fake 0">
+      <div className="status-item status-zsei" title="ZSEI: containers in the store and the depth of the container tree (GET /zsei/stats); — until the host answers">
         <span className="status-icon">🔍</span>
-        <span className="status-value">{systemStats.zseiContainers ? formatNumber(systemStats.zseiContainers) : '—'}</span>
+        <span className="status-value">{zsei ? formatNumber(zsei.containers) : (systemStats.zseiContainers ? formatNumber(systemStats.zseiContainers) : '—')}</span>
         <span className="status-label">ZSEI</span>
-        <span className="status-sublabel">Depth: {systemStats.zseiDepth ? systemStats.zseiDepth : '—'}</span>
+        <span className="status-sublabel">Depth: {zsei ? zsei.depth : (systemStats.zseiDepth ? systemStats.zseiDepth : '—')}</span>
       </div>
 
       {/* Divider */}

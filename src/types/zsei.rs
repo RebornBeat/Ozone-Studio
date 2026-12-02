@@ -152,6 +152,8 @@ pub enum ZSEIQuery {
     /// (e.g. "Text", "Code"); omit either for all pairs. Same-modality edges
     /// and dangling targets are excluded by construction (src/cross_modal_index.rs).
     GetCrossModalPairs { src: Option<String>, dst: Option<String> },
+    /// 2026-12-01 (§27 UI): how many containers the store holds and how deep the container tree is (longest child chain from the root). Read-only.
+    GetStats {},
     
     // Category/Methodology
     GetCategories { modality: Modality, parent_category: Option<ContainerID> },

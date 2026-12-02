@@ -302,6 +302,7 @@ impl QueryProcessor {
                 | ZSEIQuery::Traverse(_)
                 | ZSEIQuery::GetVersionHistory { .. }
                 | ZSEIQuery::GetCrossModalPairs { .. }
+                | ZSEIQuery::GetStats { .. }
         )
     }
 
@@ -363,6 +364,33 @@ impl QueryProcessor {
                     json: Some(json),
                     raw: None,
                 })
+            }
+
+            ZSEIQuery::GetStats {} => {
+                // REAL numbers: the container count is the store's index size; the depth is the longest chain of `child_ids` from the root (breadth-first over the
+                // containers actually stored; a container reached twice is counted once, so a cycle cannot loop). Cached for 60 s — the walk loads every container.
+                use std::sync::Mutex;
+                static CACHE: Mutex<Option<(std::time::Instant, serde_json::Value)>> = Mutex::new(None);
+                if let Some((at, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    if at.elapsed().as_secs() < 60 { return Ok(ZSEIQueryResult::Content { container_id: 0, json: Some(v.clone()), raw: None }); }
+                }
+                let containers = storage.all_ids().len();
+                let mut seen: std::collections::HashSet<ContainerID> = std::collections::HashSet::new();
+                let mut frontier: Vec<ContainerID> = vec![crate::types::container::ROOT_CONTAINER_ID];
+                let (mut depth, mut reached) = (0usize, 0usize);
+                while !frontier.is_empty() {
+                    let mut next = Vec::new();
+                    for id in frontier {
+                        if !seen.insert(id) { continue; }
+                        reached += 1;
+                        if let Ok(kids) = storage.get_children(id) { next.extend(kids); }
+                    }
+                    if !next.is_empty() { depth += 1; }
+                    frontier = next;
+                }
+                let json = serde_json::json!({ "containers": containers, "depth": depth, "reached_from_root": reached, "basis": "containers = store index size; depth = longest child_ids chain from container 0 (cached 60 s)" });
+                *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), json.clone()));
+                Ok(ZSEIQueryResult::Content { container_id: 0, json: Some(json), raw: None })
             }
 
             ZSEIQuery::GetProjects { workspace_id } => {

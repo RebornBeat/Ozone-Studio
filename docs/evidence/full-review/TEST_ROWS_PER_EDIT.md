@@ -348,3 +348,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | ui code renderers: DependsOn / References / Tests / Exports / TypeOf edges + Variable / Type nodes real | ui graphRenderers/codeEdges.ts, codeNodes.ts | EDITED (tsc exit 0) | — | this commit |
 | ui image + math edge renderers: newly emitted types real | ui graphRenderers/imageEdges.ts, mathEdges.ts | EDITED (tsc exit 0) | — | this commit |
 | ui generic edge renderer from generated emittedEdgeTypes.json (+ generator --check) | ui graphRenderers/index.ts, emittedEdgeTypes.json, tools/relationship_audit/gen_ui_emitted_edges.py | EDITED (tsc exit 0) | — | this commit |
+| /zsei/stats (ZSEIQuery::GetStats) + status bar ZSEI item | src/types/zsei.rs, zsei/query.rs, grpc/mod.rs, StatusBar.tsx | EDITED (ui tsc exit 0) | — | this commit |
