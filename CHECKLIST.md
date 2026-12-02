@@ -8052,3 +8052,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-12-01 (later):** all still-open items captured: MASTER_OPEN_ITEMS §H (code) + §I (whole stretch); register §V. Built: code metrics / manifest / usage / type dependency / judged layer + pattern; text far pairs, grammar vote, coref merge, paragraph confirm, ContainedBy; radar LocatedAt; rollup. Nothing compiled.
 
 - **2026-12-01 (autonomous continuation):** see FULL_STATE §22 — code / text / host / geospatial / UI builds, decisions, and what needs a build, live run, extractor carriage or an operator decision.
+
+- **2026-12-02:** native readers (KGML, network dumps, GFF3, interaction lists, URDF transmissions, glTF rig); to_emit_next 95 → 74; reader actions not yet in the file route table (FULL_STATE §24).

@@ -310,3 +310,7 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - `assets/pipelines/modalities/code/{main.rs,pysyn.rs,rustsyn.rs,Cargo.toml}` (JudgeRelations / NominateAndJudge / JudgeProjectRelations / JudgeRefactors, fingerprint reuse, parity log, native Python + Rust paths, data flow, lockfile reader, cross-file types, `quote` dependency), `assets/pipelines/modalities/geospatial/main.rs` (geocoding via geospatial-mcp, ExtractPlaceReferences), `assets/pipelines/modalities/text/main.rs` (entities + topics by traversal).
 - UI: `ReviewStoreView.tsx` (code relations), `StatusBar.tsx` (ZSEI), `graphRenderers/{index,codeEdges,codeNodes,imageEdges,mathEdges}.ts`.
 - **Sidecar race CLOSED (2026-12-01):** the semantic sidecar is one file PER RELATION (`graphs/code_semantic_<project>__<relation>.json`), so `JudgeProjectRelations` (per relation) and `JudgeRefactors` (Refactors only) never write the same file, and the host serialises the Refactors writers with an async mutex. `GET /capture/code-relations` reads every `__<relation>` file of the project.
+
+## 2026-12-02 additions (after the restart) — native readers
+- NEW FILES: `biology/kgml.rs` (on `shared/xml.rs`), `network/netconf.rs`, `dna/gff.rs`, `proteomics/sif.rs`; each with unit tests.
+- `biology/main.rs` (`ReadKgml`, `GeneNode`), `network/main.rs` (`ReadNetworkConfig`), `dna/main.rs` (`ReadGff`), `proteomics/main.rs` (`ReadInteractions`), `kinematics/{main.rs,urdf.rs}` (URDF transmissions), `3D/{main.rs,glue.rs,readers.rs}` (glTF skins / animations); ledger + generated UI edge file.
