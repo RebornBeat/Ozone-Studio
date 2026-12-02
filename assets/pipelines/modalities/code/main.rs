@@ -3904,9 +3904,10 @@ fn build_graph_nodes_edges(
                 let mut recs: Vec<serde_json::Value> = Vec::new();
                 for (pat, words) in patterns.iter() {
                     if !words.iter().any(|w| lname.contains(w)) { continue; }
-                    let methods: Vec<&str> = class.methods.iter().map(|m| m.name.as_str()).collect();
-                    let fields: Vec<&str> = class.fields.iter().map(|f| f.name.as_str()).collect();
-                    let q = format!("Class `{}` (extends {:?}, implements {:?}) has methods {:?} and fields {:?}.\n\nQUESTION: does this class implement the {} design pattern?", class.name, class.extends, class.implements, methods, fields, pat);
+                    // methods = the file's functions whose first line lies inside the class's line range (`ClassDef.methods` is not filled by the extractors, so
+                    // reading it would show an EMPTY list as if the class had no methods); fields are not extracted either, so none are claimed.
+                    let methods: Vec<&str> = analysis.functions.iter().filter(|m| m.start_line >= class.start_line && m.start_line <= class.end_line).map(|m| m.name.as_str()).collect();
+                    let q = format!("Class `{}` (extends {:?}, implements {:?}) has methods {:?}.\n\nQUESTION: does this class implement the {} design pattern?", class.name, class.extends, class.implements, methods, pat);
                     let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
                     let rec = judge::verdict_record("code:design_pattern", "the class name contains a pattern word (static nomination)", &q, yes);
                     recs.push(serde_json::json!({ "pattern": pat, "record": rec }));
