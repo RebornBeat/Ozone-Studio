@@ -26,6 +26,7 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Biology/
 
+mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -113,6 +114,10 @@ pub enum BiologyModalityAction {
     /// values kept, unknown signs null, every record kept, feed-forward loops). Read-only: no graph is stored by this action.
     /// E10 §A 53 / 59 (2026-12-01): `judge` runs the GRN JUDGEMENT SITES (free-text sign labels; regulatory hubs). Default false: rule output.
     ReadRegulatoryNetwork { path: String, #[serde(default)] judge: bool },
+    /// 2026-12-02: NATIVE KGML read → pathway graph. Only what the file's rows state becomes an edge: `activation` / `expression` → Activates, `inhibition` / `repression` → Inhibits,
+    /// `binding/association` → BoundTo, a directed PPrel / GErel regulation → UpstreamOf + DownstreamOf, reaction substrates / products → SubstrateOf / ProductOf, entries naming the
+    /// reaction → CatalyzedBy, group components → PartOf. Relation subtypes with no such meaning are LISTED in `query_result.unmapped_relations`, never dropped.
+    ReadKgml { path: String, project_id: u64 },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: BiologySemanticHook },
     ExportProduct { graph_id: u64, format: BiologyExportFormat },
@@ -858,6 +863,8 @@ pub enum BiologyNodeType {
     SpeciesNode, EcologicalInteractionNode, HabitatNode, BiodiversityNode,
     // NETWORK
     RegulatoryEdgeNode, ProteinInteractionNode,
+    /// 2026-12-02: a gene / gene product entry of a pathway file (KGML `gene` / `ortholog` / `enzyme`)
+    GeneNode,
     // CROSS-MODAL
     CrossModalRef,
 }
@@ -1531,6 +1538,89 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
+/// Build + persist the pathway graph of one KGML file (2026-12-02). See the action's doc for the row → edge mapping.
+async fn kgml_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let k = match kgml::parse(&text) { Ok(k) => k, Err(e) => return fail(format!("{path}: {e}")) };
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = Vec::new();
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    let mut next_node: u64 = 1;
+    let mut next_edge: u64 = 1;
+    let title = if k.title.is_empty() { k.name.clone() } else { k.title.clone() };
+    let mut add_node = |nodes: &mut Vec<BiologyGraphNode>, node_type: BiologyNodeType, content: String, bio_id: String, keywords: Vec<String>| -> u64 {
+        let id = next_node;
+        next_node += 1;
+        nodes.push(BiologyGraphNode {
+            node_id: id, node_type, content, biological_id: Some(bio_id), organism: Some(k.org.clone()).filter(|o| !o.is_empty()),
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Kgml/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords, hotness_score: 0.0, ..Default::default()
+        });
+        id
+    };
+    let mut add_edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: serde_json::Value| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("kgml"));
+        properties.insert("basis".to_string(), basis);
+        edges.push(BiologyGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        next_edge += 1;
+    };
+    let root = add_node(&mut nodes, BiologyNodeType::BiologyScene, format!("KEGG pathway {title} [{}] org={}", k.name, k.org), k.name.clone(), vec!["biology".into(), "pathway".into(), title.to_lowercase()]);
+    let words = |s: &str| -> Vec<String> { s.split(|c: char| c == ',' || c.is_whitespace()).map(|w| w.trim().trim_end_matches("...").to_lowercase()).filter(|w| !w.is_empty()).collect() };
+    let mut by_entry: HashMap<String, u64> = HashMap::new();
+    for e in &k.entries {
+        let node_type = match e.etype.as_str() { "gene" | "ortholog" | "enzyme" => BiologyNodeType::GeneNode, "compound" => BiologyNodeType::MetaboliteNode, "map" => BiologyNodeType::PathwayNode, "group" => BiologyNodeType::ProteinInteractionNode, _ => BiologyNodeType::CrossModalRef };
+        let label = e.label.clone().unwrap_or_else(|| e.name.clone());
+        let id = add_node(&mut nodes, node_type, format!("{} {label} [{}]", e.etype, e.name), e.name.clone(), words(&label));
+        by_entry.insert(e.id.clone(), id);
+        add_edge(&mut edges, root, id, BiologyEdgeType::Contains, serde_json::json!("entry of the pathway"));
+    }
+    for e in k.entries.iter().filter(|e| !e.components.is_empty()) {
+        let Some(&group) = by_entry.get(&e.id) else { continue };
+        for c in &e.components { if let Some(&m) = by_entry.get(c) { add_edge(&mut edges, m, group, BiologyEdgeType::PartOf, serde_json::json!("group component")); } }
+    }
+    let mut unmapped: Vec<serde_json::Value> = Vec::new();
+    for r in &k.relations {
+        let (Some(&a), Some(&b)) = (by_entry.get(&r.entry1), by_entry.get(&r.entry2)) else { unmapped.push(serde_json::json!({ "entry1": r.entry1, "entry2": r.entry2, "type": r.rtype, "reason": "an endpoint is not an entry of this file" })); continue };
+        let names: Vec<String> = r.subtypes.iter().map(|s| s.0.clone()).collect();
+        let basis = serde_json::json!({ "relation": r.rtype, "subtypes": names });
+        let mut mapped = false;
+        if names.iter().any(|n| n == "activation" || n == "expression") { add_edge(&mut edges, a, b, BiologyEdgeType::Activates, basis.clone()); mapped = true; }
+        if names.iter().any(|n| n == "inhibition" || n == "repression") { add_edge(&mut edges, a, b, BiologyEdgeType::Inhibits, basis.clone()); mapped = true; }
+        if names.iter().any(|n| n == "binding/association") { add_edge(&mut edges, a, b, BiologyEdgeType::BoundTo, basis.clone()); mapped = true; }
+        // a directed regulation (PPrel / GErel) states the signal order entry1 → entry2
+        if (r.rtype == "PPrel" || r.rtype == "GErel") && names.iter().any(|n| matches!(n.as_str(), "activation" | "inhibition" | "expression" | "repression" | "phosphorylation" | "dephosphorylation")) {
+            add_edge(&mut edges, a, b, BiologyEdgeType::UpstreamOf, basis.clone());
+            add_edge(&mut edges, b, a, BiologyEdgeType::DownstreamOf, basis.clone());
+            mapped = true;
+        }
+        if !mapped { unmapped.push(serde_json::json!({ "entry1": r.entry1, "entry2": r.entry2, "type": r.rtype, "subtypes": names })); }
+    }
+    for rx in &k.reactions {
+        let rn = add_node(&mut nodes, BiologyNodeType::MetabolicReactionNode, format!("Reaction {} ({})", rx.name, rx.rtype), rx.name.clone(), words(&rx.name));
+        add_edge(&mut edges, root, rn, BiologyEdgeType::Contains, serde_json::json!("reaction of the pathway"));
+        for (rows, etype) in [(&rx.substrates, BiologyEdgeType::SubstrateOf), (&rx.products, BiologyEdgeType::ProductOf)] {
+            for (cid, cname) in rows {
+                // the compound's entry node; a reaction may name a compound the file draws no entry for — it gets its own node, named as the row names it
+                let c = match by_entry.get(cid) { Some(&c) => c, None => { let id = add_node(&mut nodes, BiologyNodeType::MetaboliteNode, format!("compound {cname}"), cname.clone(), words(cname)); by_entry.insert(cid.clone(), id); add_edge(&mut edges, root, id, BiologyEdgeType::Contains, serde_json::json!("compound named by a reaction")); id } };
+                add_edge(&mut edges, c, rn, etype.clone(), serde_json::json!({ "reaction": rx.name }));
+            }
+        }
+        // enzymes: gene entries whose `reaction` attribute names this reaction (space-separated list in KGML)
+        let names: Vec<&str> = rx.name.split_whitespace().collect();
+        for e in k.entries.iter().filter(|e| e.reaction.as_deref().map(|r| r.split_whitespace().any(|x| names.contains(&x))).unwrap_or(false) && e.etype != "map" && e.etype != "compound") {
+            if let Some(&g) = by_entry.get(&e.id) { add_edge(&mut edges, rn, g, BiologyEdgeType::CatalyzedBy, serde_json::json!({ "reaction": rx.name })); }
+        }
+    }
+    let counts = serde_json::json!({ "pathway": k.name, "title": title, "entries": k.entries.len(), "relations": k.relations.len(), "reactions": k.reactions.len(), "nodes": nodes.len(), "edges": edges.len(), "unmapped_relations": unmapped });
+    let mut graph = BiologyGraph { graph_id, project_id, source_description: format!("KGML {path}"), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -2450,6 +2540,8 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
             };
             Ok(BiologyModalityOutput { success: true, query_result: Some(result), ..Default::default() })
         }
+
+        BiologyModalityAction::ReadKgml { path, project_id } => Ok(kgml_graph(&executor, &path, project_id).await),
 
         BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
             let mut r = grn::read_grn(&path)?;

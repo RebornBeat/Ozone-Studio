@@ -162,10 +162,13 @@
    "Activates",
    "AssociatedWith",
    "AssociatedWithDisease",
+   "BoundTo",
+   "CatalyzedBy",
    "ChemistryOf",
    "CoExistsWith",
    "Competes",
    "ComposedOf",
+   "DownstreamOf",
    "DrugTargetedBy",
    "GenomicSequenceIn",
    "GeospatialLocation",
@@ -179,18 +182,18 @@
    "PathwayRegulatesProcess",
    "PolllinatesOrDispurses",
    "Predates",
+   "ProductOf",
    "StructureIn112",
+   "SubstrateOf",
+   "UpstreamOf",
    "VegetationSignalIn"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "BoundTo",
-   "CatalyzedBy",
    "CausesDisease",
    "CommunicatesWith",
    "CorrelatesWith",
    "Differentiates",
-   "DownstreamOf",
    "DrivesProcess",
    "ExpressedIn",
    "InhibitsProcess",
@@ -199,11 +202,8 @@
    "OccursIn",
    "PathologyOf",
    "PhenotypeOf",
-   "ProductOf",
    "RegulatesOrgan",
-   "SubstrateOf",
-   "Transcribes",
-   "UpstreamOf"
+   "Transcribes"
   ]
  },
  "chemistry": {

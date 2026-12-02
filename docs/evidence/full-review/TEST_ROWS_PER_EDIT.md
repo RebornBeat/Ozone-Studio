@@ -351,3 +351,5 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | /zsei/stats (ZSEIQuery::GetStats) + status bar ZSEI item | src/types/zsei.rs, zsei/query.rs, grpc/mod.rs, StatusBar.tsx | EDITED (ui tsc exit 0) | — | this commit |
 | code OZONE_CODE_PARITY log (regex vs native names → code_parity.jsonl) | code/main.rs | EDITED | — | this commit |
 | code JudgeRefactors action + host note_code_file (history diff → replacement pairs) + replacement_pairs test | code/main.rs, orchestrator/code_relations.rs, adapters.rs | EDITED | — | this commit |
+| biology ReadKgml: native KGML reader (kgml.rs + 1 test) → typed pathway graph; 6 ledger types now emitted; GeneNode type | biology/main.rs, biology/kgml.rs, reserved_edge_types.json, emittedEdgeTypes.json | EDITED (ui tsc exit 0) | — | this commit |
+Test: a real KEGG KGML file → gene / compound / reaction nodes, CatalyzedBy from the reaction attribute, SubstrateOf / ProductOf from rows, unmapped relation subtypes listed in query_result.

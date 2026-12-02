@@ -193,12 +193,6 @@
    "MatesWidth"
   ],
   "biology": [
-   "CatalyzedBy",
-   "UpstreamOf",
-   "DownstreamOf",
-   "SubstrateOf",
-   "ProductOf",
-   "BoundTo",
    "Transcribes",
    "ExpressedIn",
    "OccursIn",
@@ -326,12 +320,6 @@
    "MatesWidth": "NOT YET BUILT — derivation: mate distance / width measured from the two faces (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "biology": {
-   "CatalyzedBy": "NOT YET BUILT — derivation: reaction → enzyme from the pathway database rows (KEGG / Reactome) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "UpstreamOf": "NOT YET BUILT — derivation: pathway order from the reaction graph (topological) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DownstreamOf": "NOT YET BUILT — derivation: the inverse of UpstreamOf (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "SubstrateOf": "NOT YET BUILT — derivation: compound → reaction from the pathway rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ProductOf": "NOT YET BUILT — derivation: compound ← reaction from the pathway rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "BoundTo": "NOT YET BUILT — derivation: ligand / receptor binding rows; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "Transcribes": "NOT YET BUILT — derivation: gene → transcript from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ExpressedIn": "NOT YET BUILT — derivation: gene → tissue / cell type from the expression matrix (measured level above a stated threshold nominates; judged) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "OccursIn": "NOT YET BUILT — derivation: process → compartment from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -465,13 +453,21 @@
   ],
   "radar": [
    "LocatedAt (target → GeographicLocation node, only where the detection carries a measured geo position)"
+  ],
+  "biology_kgml_2026_12_02": [
+   "CatalyzedBy (ReadKgml: from KGML rows)",
+   "UpstreamOf (ReadKgml: from KGML rows)",
+   "DownstreamOf (ReadKgml: from KGML rows)",
+   "SubstrateOf (ReadKgml: from KGML rows)",
+   "ProductOf (ReadKgml: from KGML rows)",
+   "BoundTo (ReadKgml: from KGML rows)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 447,
+  "emitted": 453,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 95
+  "to_emit_next": 89
  }
 }
