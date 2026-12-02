@@ -16,7 +16,11 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct PParam { pub name: String, pub annotation: Option<String>, pub default: Option<String> }
 #[derive(Debug, Clone, Serialize, Default)]
+pub struct PFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct PFn {
+    /// DATA FLOW (spec §8 `DataFlowGraph`, 2026-12-01): name-level flows inside this function (parameters / local assignments → locals / `<return>`); see `scan_flow`.
+    pub flows: Vec<PFlow>,
     pub name: String, pub line: usize, pub end_line: usize, pub is_async: bool, pub decorators: Vec<String>, pub owner: Option<String>,
     pub params: Vec<PParam>, pub returns: Option<String>, pub calls: Vec<String>, pub complexity: usize, pub docstring: Option<String>, pub has_doc: bool,
 }
@@ -136,6 +140,42 @@ fn scan_line(toks: &[Tk], calls: &mut std::collections::BTreeSet<String>, cx: &m
     }
 }
 
+/// DATA FLOW of one body line (2026-12-01): `NAME = rhs` / `NAME op= rhs` (augmented counts the target as a source too) and `return rhs`. Sources = the TRACKED names (parameters
+/// and earlier assigned locals; `self` / `cls` excluded) read in `rhs`, call names excluded. Flow type: `Conditional` when the line sits under an `if` / `elif` / `else`
+/// block or the rhs has an inline `if … else`; else `PassThrough` when rhs is one tracked name; else `Transformation` when rhs has a call or an operator; else `Assignment`
+/// (attribute / subscript reads of a tracked name). Tuple targets, comprehension variables, `global` / attribute targets (`self.x = …`) and loop variables are NOT tracked
+/// (stated) — nothing is guessed for them.
+fn scan_flow(l: &Logical, tracked: &mut std::collections::BTreeSet<String>, conditional: bool, out: &mut Vec<PFlow>) {
+    let t = &l.toks;
+    let (target, rhs, aug): (Option<String>, &[Tk], bool) = match t.first() {
+        Some(Tk::Name(n)) if n == "return" => (Some("<return>".to_string()), &t[1..], false),
+        Some(Tk::Name(n)) if !KW.contains(&n.as_str()) => match (t.get(1), t.get(2)) {
+            (Some(Tk::Op(o)), _) if o == "=" => (Some(n.clone()), &t[2..], false),
+            (Some(Tk::Op(a)), Some(Tk::Op(e))) if e == "=" && matches!(a.as_str(), "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<" | ">") => (Some(n.clone()), &t[3..], true),
+            (Some(Tk::Op(a)), Some(Tk::Op(e))) if e == "=" && (a == "**" || a == "//") => (Some(n.clone()), &t[3..], true),
+            _ => (None, &t[0..0], false),
+        },
+        _ => (None, &t[0..0], false),
+    };
+    let Some(target) = target else { return };
+    let mut sources: Vec<String> = Vec::new();
+    for (k, x) in rhs.iter().enumerate() {
+        if let Tk::Name(n) = x {
+            let is_call = matches!(rhs.get(k + 1), Some(Tk::Op(o)) if o == "(");
+            let after_dot = matches!(k.checked_sub(1).and_then(|p| rhs.get(p)), Some(Tk::Op(o)) if o == ".");
+            if !is_call && !after_dot && tracked.contains(n) && !sources.contains(n) { sources.push(n.clone()); }
+        }
+    }
+    if aug && tracked.contains(&target) && !sources.contains(&target) { sources.push(target.clone()); }
+    let inline_cond = rhs.iter().any(|x| matches!(x, Tk::Name(n) if n == "if")) && rhs.iter().any(|x| matches!(x, Tk::Name(n) if n == "else"));
+    let has_call = rhs.iter().enumerate().any(|(k, x)| matches!(x, Tk::Name(_)) && matches!(rhs.get(k + 1), Some(Tk::Op(o)) if o == "("));
+    let has_op = rhs.iter().any(|x| matches!(x, Tk::Op(o) if !matches!(o.as_str(), "(" | ")" | "," | "." | "[" | "]")));
+    let single = rhs.len() == 1 && matches!(rhs.first(), Some(Tk::Name(_)));
+    let kind = if conditional || inline_cond { "Conditional" } else if single { "PassThrough" } else if has_call || has_op || aug { "Transformation" } else { "Assignment" };
+    for from in sources { out.push(PFlow { from, to: target.clone(), flow_type: kind.to_string(), line: l.line }); }
+    if target != "<return>" { tracked.insert(target); }
+}
+
 pub fn parse_file(src: &str) -> PFile {
     let (lines, err) = logical_lines(src);
     let mut out = PFile { error: err, ..Default::default() };
@@ -188,6 +228,9 @@ pub fn parse_file(src: &str) -> PFile {
                 // body: lines after this one that are indented deeper
                 let mut calls = std::collections::BTreeSet::new(); let mut cx = 1usize;
                 let mut doc: Option<String> = None; let mut first_body = true;
+                let mut flows: Vec<PFlow> = Vec::new();
+                let mut tracked: std::collections::BTreeSet<String> = params.iter().map(|p| p.name.clone()).filter(|n| n != "self" && n != "cls").collect();
+                let mut cond: Vec<usize> = Vec::new();
                 let mut j = li + 1;
                 while j < lines.len() && lines[j].indent > l.indent {
                     let bl = &lines[j];
@@ -196,11 +239,14 @@ pub fn parse_file(src: &str) -> PFile {
                     if first_body { if let (Some(Tk::Str(s)), 1) = (bl.toks.first(), bl.toks.len()) { doc = Some(s.clone()); } first_body = false; }
                     if nested { let ni = bl.indent; j += 1; while j < lines.len() && lines[j].indent > ni { j += 1; } continue; }
                     scan_line(&bl.toks, &mut calls, &mut cx);
+                    while matches!(cond.last(), Some(&c) if bl.indent <= c) { cond.pop(); }
+                    scan_flow(bl, &mut tracked, !cond.is_empty(), &mut flows);
+                    if matches!(bl.toks.first(), Some(Tk::Name(n)) if n == "if" || n == "elif" || n == "else") { cond.push(bl.indent); }
                     j += 1;
                 }
                 let decorators = std::mem::take(&mut pending_decorators);
                 let idx = out.functions.len();
-                out.functions.push(PFn { name: name.clone(), line: l.line, end_line: l.last_line, is_async, decorators, owner: owner(), params, returns, calls: calls.into_iter().collect(), complexity: cx, has_doc: doc.is_some(), docstring: doc });
+                out.functions.push(PFn { name: name.clone(), line: l.line, end_line: l.last_line, is_async, decorators, owner: owner(), params, returns, flows, calls: calls.into_iter().collect(), complexity: cx, has_doc: doc.is_some(), docstring: doc });
                 stack.push(Open { indent: l.indent, is_fn: true, idx, name });
             }
             Some(Tk::Name(kw)) if kw == "class" => {
@@ -271,5 +317,20 @@ mod tests {
         assert_eq!(r.classes[0].bases, vec!["Base".to_string()], "keyword arguments (metaclass=M) are not bases");
         assert_eq!(r.imports.len(), 3);
         assert_eq!(r.imports[1].level, 2);
+    }
+
+    #[test]
+    fn data_flow_kinds() {
+        let src = "def f(a, b):\n    x = a\n    y = x + b\n    if y:\n        z = y\n    w = len(z)\n    y += 1\n    return w\n";
+        let r = parse_file(src);
+        let f = &r.functions[0];
+        let has = |from: &str, to: &str, k: &str| f.flows.iter().any(|x| x.from == from && x.to == to && x.flow_type == k);
+        assert!(has("a", "x", "PassThrough"));
+        assert!(has("x", "y", "Transformation") && has("b", "y", "Transformation"));
+        assert!(has("y", "z", "Conditional"));
+        assert!(has("z", "w", "Transformation"), "an argument of a call is a source; the call name is not");
+        assert!(has("y", "y", "Transformation"), "augmented assignment reads its own target");
+        assert!(has("w", "<return>", "PassThrough"));
+        assert!(!f.flows.iter().any(|x| x.from == "len"));
     }
 }

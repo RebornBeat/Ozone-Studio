@@ -1540,6 +1540,9 @@ pub struct FunctionDef {
     /// reached from any entry point (unreachable/utility-only).
     #[serde(default)]
     pub call_order: Option<u32>,
+    /// 2026-12-01 (spec §8 DataFlowGraph): name-level flows inside the function (native Python path only; empty elsewhere) — `{from, to, flow_type, line}`.
+    #[serde(default)]
+    pub data_flow: Vec<Value>,
     /// True when this function is a detected entry point (main-like name,
     /// or zero in-degree within the file's resolved call graph).
     #[serde(default)]
@@ -2240,6 +2243,7 @@ impl CodeModalityPipeline {
                 parameters: f.params.iter().map(|p| Parameter { name: p.name.clone(), param_type: p.annotation.clone(), default_value: p.default.clone() }).collect(),
                 return_type: f.returns.clone(), is_async: f.is_async, is_public: !f.name.starts_with('_'), doc_comment: f.docstring.clone(),
                 calls: f.calls.clone(), complexity: f.complexity, call_order: None, is_entry_point: false,
+                data_flow: f.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect(),
             }).collect();
             let cls: Vec<ClassDef> = r.classes.iter().map(|c| ClassDef {
                 name: c.name.clone(), start_line: c.line, end_line: c.end_line, methods: Vec::new(), fields: Vec::new(),
@@ -2424,6 +2428,7 @@ impl CodeModalityPipeline {
                         calls: Vec::new(),
                         complexity: 1,
                         call_order: None,
+                        data_flow: Vec::new(),
                         is_entry_point: false,
                     });
                 }
@@ -3567,6 +3572,10 @@ fn build_graph_nodes_edges(
                 // CALL-GRAPH ORDERING (2026-09-29): entry-point flag + call
                 // sequence position ride as node attributes — UI/order
                 // consumers sort and filter on these without schema changes.
+                // DATA FLOW (spec §8, 2026-12-01): the function's name-level flows (native Python path) ride as one property; graph-level DataFlow nodes are not modelled.
+                if !func.data_flow.is_empty() {
+                    props.insert("data_flow".to_string(), serde_json::json!(func.data_flow));
+                }
                 if let Some(order) = func.call_order {
                     props.insert("call_order".to_string(), serde_json::json!(order));
                 }

@@ -334,3 +334,4 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code judged design-pattern evidence uses functions inside the class range (ClassDef.methods is never filled) | code/main.rs | EDITED | — | this commit |
 | code transitive dependency_kind from Cargo.lock / package-lock.json (read_lock) | code/main.rs | EDITED | — | this commit |
 Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serde_derive, importing serde_derive → transitive + lockfile path; a name in neither → null.
+| code DataFlow (pysyn scan_flow, data_flow property; test data_flow_kinds) | code/pysyn.rs, main.rs | EDITED | — | this commit |
