@@ -336,3 +336,4 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serde_derive, importing serde_derive → transitive + lockfile path; a name in neither → null.
 | code DataFlow (pysyn scan_flow, data_flow property; test data_flow_kinds) | code/pysyn.rs, main.rs | EDITED | — | this commit |
 | code rustsyn data flow (RFlow; test rust_data_flow_kinds) | code/rustsyn.rs | EDITED | — | this commit |
+| code Analyze: rust functions via rustsyn behind OZONE_CODE_RUST_NATIVE=1 (+ quote dependency) | code/rustsyn.rs, main.rs, Cargo.toml | EDITED | — | this commit |

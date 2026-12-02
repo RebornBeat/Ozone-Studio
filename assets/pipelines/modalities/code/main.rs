@@ -2257,6 +2257,19 @@ impl CodeModalityPipeline {
                 else { vec![ImportDef { module, items: i.names.iter().map(|(n, _)| n.clone()).collect(), is_external: external, line }] }
             }).collect();
             (fns, cls, imps)
+        } else if language == "rust" && std::env::var("OZONE_CODE_RUST_NATIVE").map(|v| v == "1").unwrap_or(false) {
+            // NATIVE RUST FUNCTIONS (2026-12-01, behind `OZONE_CODE_RUST_NATIVE=1`; default OFF = regex path kept for comparison): functions come from `rustsyn` (syn, exact —
+            // multi-line signatures, impl / trait methods, nested fns, closures counted into their fn) with exact parameter / return types, async, pub, doc attributes, calls,
+            // complexity and DATA FLOW. Classes (`struct` / `enum` / `trait`) and imports stay on the regex path: rustsyn's type / `use` lists carry no end line / line numbers, and none is invented.
+            let r = rustsyn::parse_file(code);
+            let fns: Vec<FunctionDef> = if r.error.is_some() { self.extract_functions(code, &language) } else { r.functions.iter().map(|f| FunctionDef {
+                name: f.name.clone(), start_line: f.line, end_line: f.line + f.lines.saturating_sub(1),
+                parameters: f.params.iter().map(|(n, t)| Parameter { name: n.clone(), param_type: t.clone(), default_value: None }).collect(),
+                return_type: f.returns.clone(), is_async: f.is_async, is_public: f.is_pub, doc_comment: f.doc.clone(),
+                calls: f.calls.clone(), complexity: f.complexity, call_order: None, is_entry_point: false,
+                data_flow: f.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect(),
+            }).collect() };
+            (fns, self.extract_classes(code, &language), self.extract_imports(code, &language))
         } else {
             (self.extract_functions(code, &language), self.extract_classes(code, &language), self.extract_imports(code, &language))
         };
