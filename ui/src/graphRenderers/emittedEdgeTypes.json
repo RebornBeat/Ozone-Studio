@@ -584,10 +584,12 @@
    "InSubnet",
    "InVLAN",
    "PlacedIn3D",
+   "ResolvedBy",
    "RoutedThrough",
    "ServesOver",
    "TopologicallyConnected",
-   "TransmitsTo"
+   "TransmitsTo",
+   "TunneledThrough"
   ],
   "derived_by_rule": [],
   "never_emitted": [
@@ -597,9 +599,7 @@
    "ForwardedBy",
    "LoadBalancedBy",
    "MirroredBy",
-   "NAT_ted_To",
-   "ResolvedBy",
-   "TunneledThrough"
+   "NAT_ted_To"
   ]
  },
  "proteomics": {

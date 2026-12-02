@@ -69,8 +69,57 @@ pub fn lldp_keyvalue(text: &str) -> (Vec<Neighbor>, Unread) {
     (out, un)
 }
 
+/// `/etc/resolv.conf`: each `nameserver <address>` row (`search` / `domain` / `options` rows are not servers and are listed as unread with that reason).
+pub fn resolv_conf(text: &str) -> (Vec<(usize, String)>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with('#') || l.starts_with(';') { continue; }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if t[0] == "nameserver" && t.len() >= 2 { out.push((i + 1, t[1].to_string())); } else { un.rows.push((i + 1, l.to_string(), "not a nameserver row".to_string())); }
+    }
+    (out, un)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tunnel { pub name: String, pub mode: String, pub remote: String, pub local: Option<String>, pub line: usize }
+
+/// `ip tunnel show`: `<name>: <mode>/ip remote <addr> local <addr> …`. A tunnel whose remote is `any` has no fixed peer and is listed, not mapped.
+pub fn ip_tunnel(text: &str) -> (Vec<Tunnel>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() { continue; }
+        let Some((name, rest)) = l.split_once(':') else { un.rows.push((i + 1, l.to_string(), "not a tunnel row".to_string())); continue };
+        let t: Vec<&str> = rest.split_whitespace().collect();
+        let after = |k: &str| t.iter().position(|x| *x == k).and_then(|p| t.get(p + 1)).map(|s| s.to_string());
+        match after("remote") {
+            Some(r) if r != "any" => out.push(Tunnel { name: name.trim().to_string(), mode: t.first().copied().unwrap_or("").to_string(), remote: r, local: after("local"), line: i + 1 }),
+            _ => un.rows.push((i + 1, l.to_string(), "the tunnel names no fixed remote endpoint".to_string())),
+        }
+    }
+    (out, un)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resolvers_and_tunnels() {
+        let (r, u) = super::resolv_conf("# c
+search lan
+nameserver 10.0.0.53
+");
+        assert_eq!(r, vec![(3, "10.0.0.53".to_string())]);
+        assert_eq!(u.rows.len(), 1);
+        let (t, u) = super::ip_tunnel("gre1: gre/ip remote 10.1.1.2 local 10.1.1.1 ttl inherit
+tunl0: ip/ip remote any local any ttl inherit nopmtudisc
+");
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].name.as_str(), t[0].remote.as_str(), t[0].local.as_deref()), ("gre1", "10.1.1.2", Some("10.1.1.1")));
+        assert_eq!(u.rows.len(), 1);
+    }
     use super::*;
     #[test]
     fn routes_rules_neighbours_and_unread_rows() {

@@ -359,3 +359,4 @@ Test: a real KEGG KGML file → gene / compound / reaction nodes, CatalyzedBy fr
 | proteomics ReadInteractions: native SIF / 3-column interaction list (sif.rs + 1 test) → protein graph | proteomics/main.rs, sif.rs, ledger | EDITED | — | this commit |
 | 3D glTF skins → BoundTo, animation channels → Action —Animates→ target | 3D/readers.rs, glue.rs, main.rs, ledger | EDITED | — | this commit |
 Test: a skinned animated glTF (e.g. Khronos CesiumMan) → BoundTo mesh→joints and one Action animating the channel targets.
+| network resolv.conf → ResolvedBy, ip tunnel → TunneledThrough (+ 1 test) | network/main.rs, netconf.rs, ledger | EDITED | — | this commit |

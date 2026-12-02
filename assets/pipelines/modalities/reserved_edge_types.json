@@ -249,9 +249,7 @@
   "network": [
    "LoadBalancedBy",
    "AdvertisesPrefix",
-   "ResolvedBy",
-   "ForwardedBy",
-   "TunneledThrough"
+   "ForwardedBy"
   ],
   "proteomics": [
    "CoexpressedWith"
@@ -363,9 +361,7 @@
   "network": {
    "LoadBalancedBy": "NOT YET BUILT — derivation: VIP → backends from the config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "AdvertisesPrefix": "NOT YET BUILT — derivation: BGP / OSPF advertisement rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ResolvedBy": "NOT YET BUILT — derivation: DNS query → resolver (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ForwardedBy": "NOT YET BUILT — derivation: forwarding rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "TunneledThrough": "NOT YET BUILT — derivation: tunnel interface config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "ForwardedBy": "NOT YET BUILT — derivation: forwarding rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "proteomics": {
    "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
@@ -439,7 +435,9 @@
   "network_netconf_2026_12_02": [
    "RoutedThrough (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
    "ConnectedViaSwitch (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
-   "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)"
+   "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+   "ResolvedBy (ReadNetworkConfig: resolv.conf / ip tunnel)",
+   "TunneledThrough (ReadNetworkConfig: resolv.conf / ip tunnel)"
   ],
   "dna_gff_2026_12_02": [
    "TranscribesTo (ReadGff: the file's Parent links)"
@@ -462,9 +460,9 @@
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 466,
+  "emitted": 468,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 76
+  "to_emit_next": 74
  }
 }

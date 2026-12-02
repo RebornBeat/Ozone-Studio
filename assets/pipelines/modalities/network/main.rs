@@ -125,7 +125,7 @@ pub enum NetworkModalityAction {
     TriggerSemanticHook { graph_id: u64, hook: NetworkSemanticHook },
     ExportProduct { graph_id: u64, format: NetworkExportFormat },
     StreamToUI { graph_id: u64, session_id: String, display_mode: NetworkDisplayMode },
-    /// 2026-12-02: NATIVE config read → graph. `format`: `ip_route` | `iptables_save` | `lldp_keyvalue`. Only stated rows become edges: a route with a next hop → destination subnet
+    /// 2026-12-02: NATIVE config read → graph. `format`: `ip_route` | `iptables_save` | `lldp_keyvalue` | `resolv_conf` (this host ResolvedBy each nameserver) | `ip_tunnel` (this host TunneledThrough each fixed remote endpoint). Only stated rows become edges: a route with a next hop → destination subnet
     /// RoutedThrough that router; a connected route with `src` → this host InSubnet it; a DROP / REJECT rule with a source (or destination) → that endpoint BlockedBy this host's
     /// firewall; an ACCEPT rule → FirewalledBy (controlled by it); an LLDP neighbour → this host ConnectedViaSwitch it (the interface and remote port on the edge). Rows the reader
     /// cannot model are listed in `query_result.unread`. The dump names no local host: the node is "this host (where the output was taken)" unless `host_name` is given.
@@ -1989,7 +1989,25 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue)")),
+        "resolv_conf" => {
+            let (servers, un) = netconf::resolv_conf(&text);
+            for (line, addr) in servers {
+                let dns = node(&mut nodes, NetworkNodeType::HostNode, addr.clone(), format!("DNS server {addr}"));
+                edge(&mut edges, root, dns, NetworkEdgeType::Contains, serde_json::json!({ "line": line }));
+                edge(&mut edges, host, dns, NetworkEdgeType::ResolvedBy, serde_json::json!({ "line": line }));
+            }
+            un
+        }
+        "ip_tunnel" => {
+            let (tunnels, un) = netconf::ip_tunnel(&text);
+            for t in tunnels {
+                let remote = node(&mut nodes, NetworkNodeType::RouterNode, t.remote.clone(), format!("Tunnel endpoint {}", t.remote));
+                edge(&mut edges, root, remote, NetworkEdgeType::Contains, serde_json::json!({ "line": t.line }));
+                edge(&mut edges, host, remote, NetworkEdgeType::TunneledThrough, serde_json::json!({ "line": t.line, "tunnel": t.name, "mode": t.mode, "local": t.local }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }
