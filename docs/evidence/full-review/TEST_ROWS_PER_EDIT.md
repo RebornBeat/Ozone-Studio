@@ -332,3 +332,5 @@ Test: a Rust file importing serde_json under a crate whose Cargo.toml lists it i
 | code Analyze: python via pysyn behind OZONE_CODE_PYTHON_NATIVE=1 (exact docstring has_doc) | code/main.rs | EDITED | — | this commit |
 | code cross-file TYPE references (external Type nodes, xfile types / type_externals, resolution kind) + test extended | code/main.rs | EDITED | — | this commit |
 | code judged design-pattern evidence uses functions inside the class range (ClassDef.methods is never filled) | code/main.rs | EDITED | — | this commit |
+| code transitive dependency_kind from Cargo.lock / package-lock.json (read_lock) | code/main.rs | EDITED | — | this commit |
+Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serde_derive, importing serde_derive → transitive + lockfile path; a name in neither → null.

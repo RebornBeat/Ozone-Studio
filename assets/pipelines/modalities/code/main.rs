@@ -89,6 +89,32 @@ fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static st
     }
 }
 
+/// LOCKFILE READER (2026-12-01, for TRANSITIVE dependencies): the lockfile beside the manifest — Cargo.lock (`[[package]]` `name = "…"`), package-lock.json (`packages`
+/// keys `…node_modules/<name>`, v1 `dependencies` keys) — gives the full resolved package set. A package that is in the lockfile but NOT listed by the manifest is
+/// `transitive` (pulled in by something that is). Returns (lockfile path, normalised names). None when there is no lockfile (then nothing is called transitive).
+fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<String>)> {
+    let dir = std::path::Path::new(manifest_path).parent()?;
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for lock in ["Cargo.lock", "package-lock.json"] {
+        let lp = dir.join(lock);
+        let Ok(text) = std::fs::read_to_string(&lp) else { continue };
+        if lock == "Cargo.lock" {
+            let mut in_pkg = false;
+            for line in text.lines() {
+                let t = line.trim();
+                if t == "[[package]]" { in_pkg = true; continue; }
+                if t.starts_with('[') { in_pkg = false; }
+                if in_pkg { if let Some(rest) = t.strip_prefix("name = \"") { if let Some(n) = rest.strip_suffix('"') { names.insert(n.replace('-', "_")); } } }
+            }
+        } else if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            if let Some(o) = v.get("packages").and_then(|x| x.as_object()) { for k in o.keys() { if let Some(n) = k.rsplit("node_modules/").next().filter(|n| !n.is_empty() && *n != k.as_str() || k.contains("node_modules/")) { names.insert(n.to_string()); } } }
+            if let Some(o) = v.get("dependencies").and_then(|x| x.as_object()) { for k in o.keys() { names.insert(k.clone()); } }
+        }
+        return Some((lp.to_string_lossy().to_string(), names));
+    }
+    None
+}
+
 /// One model call via the prompt pipeline (same spawn the other modality crates use), captured like every zero-shot call.
 async fn llm_zero_shot(prompt: &str, max_tokens: usize) -> Result<String, String> {
     let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").or_else(|_| std::env::var("OZONE_PROMPT_PIPELINE")).unwrap_or_else(|_| "./pipeline_9".into());
@@ -3697,6 +3723,7 @@ fn build_graph_nodes_edges(
 
     // Import nodes + edges
     let manifest = analysis.file_path.as_deref().and_then(read_manifest);
+    let lock = manifest.as_ref().and_then(|(mp, _)| read_lock(mp));
     for import in &analysis.imports {
         let import_node_id = node_id;
         nodes.push(CodeGraphNode {
@@ -3753,7 +3780,11 @@ fn build_graph_nodes_edges(
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).
                     match manifest.as_ref().and_then(|(mp, m)| m.get(&package.replace('-', "_")).or_else(|| m.get(&package)).map(|k| (mp, *k))) {
                         Some((mp, kind)) => { props.insert("dependency_kind".to_string(), serde_json::json!(kind)); props.insert("manifest".to_string(), serde_json::json!(mp)); }
-                        None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
+                        // not listed by the manifest: in the lockfile = TRANSITIVE (stated with the lockfile path); in neither = unclassified (null)
+                        None => match lock.as_ref().filter(|(_, names)| names.contains(&package.replace('-', "_")) || names.contains(&package)) {
+                            Some((lp, _)) => { props.insert("dependency_kind".to_string(), serde_json::json!("transitive")); props.insert("lockfile".to_string(), serde_json::json!(lp)); }
+                            None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
+                        },
                     }
                     props.insert("basis".to_string(), serde_json::json!("import flagged external by the extractor (a nomination for 'package dependency'; dependency_kind from the nearest manifest where it lists the package)"));
                     props
