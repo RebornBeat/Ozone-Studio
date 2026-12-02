@@ -513,6 +513,7 @@
    "ChainContainsJoint",
    "ChainContainsLink",
    "ChildJoint",
+   "DrivesJoint",
    "EndEffectorOf",
    "FeedsControlSystem",
    "FollowedByJoint",
@@ -537,7 +538,6 @@
   "derived_by_rule": [],
   "never_emitted": [
    "BioKinematicToMecha",
-   "DrivesJoint",
    "GRFAppliesAt",
    "GearMatesTo",
    "TransmittedThrough"

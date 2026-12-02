@@ -241,7 +241,6 @@
    "ClassifiedAs"
   ],
   "kinematics": [
-   "DrivesJoint",
    "GearMatesTo",
    "BioKinematicToMecha"
   ],
@@ -364,7 +363,6 @@
    "ClassifiedAs": "NOT YET BUILT — derivation: the material identification result (library match / judgement) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "kinematics": {
-   "DrivesJoint": "NOT YET BUILT — derivation: actuator → joint (URDF transmission) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "GearMatesTo": "NOT YET BUILT — derivation: gear pair from the model (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
@@ -461,13 +459,16 @@
   ],
   "dna_gff_2026_12_02": [
    "TranscribesTo (ReadGff: the file's Parent links)"
+  ],
+  "kinematics_urdf_2026_12_02": [
+   "DrivesJoint (URDF <transmission>)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 457,
+  "emitted": 458,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 85
+  "to_emit_next": 84
  }
 }

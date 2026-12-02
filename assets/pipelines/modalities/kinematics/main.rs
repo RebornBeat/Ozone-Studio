@@ -338,6 +338,9 @@ pub struct KinematicsAnalysisResult {
     pub mechanism_links: Vec<MechanismLink>,
     pub mechanism_joints: Vec<MechanismJoint>,
     pub transmission_ratios: Vec<TransmissionRatio>,
+    /// 2026-12-02: URDF `<transmission>` rows — `{name, type, joints: [name], actuators: [{name, mechanical_reduction}]}` (the file's actuator → joint statements)
+    #[serde(default)]
+    pub urdf_transmissions: Vec<serde_json::Value>,
 
     // TRAJECTORIES (if computed)
     pub planned_trajectories: Vec<PlannedTrajectory>,
@@ -1814,6 +1817,43 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         node_id += 1;
     }
 
+    // ACTUATORS (2026-12-02): each actuator a URDF `<transmission>` names gets a node and `actuator —DrivesJoint→ joint` to every joint that transmission names (exact names; the
+    // reduction on the edge). A joint name no joint node carries gives no edge.
+    {
+        let mut actuator_nid: HashMap<String, u64> = HashMap::new();
+        for t in &analysis.urdf_transmissions {
+            for a in t["actuators"].as_array().cloned().unwrap_or_default() {
+                let Some(name) = a["name"].as_str().map(String::from) else { continue };
+                let aid = match actuator_nid.get(&name) {
+                    Some(&id) => id,
+                    None => {
+                        let id = node_id;
+                        node_id += 1;
+                        nodes.push(KinematicsGraphNode {
+                            node_id: id, node_type: KinematicsNodeType::TransmissionNode,
+                            content: format!("Actuator {name} (transmission {}, {})", t["name"].as_str().unwrap_or(""), t["type"].as_str().unwrap_or("type not stated")),
+                            materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Actuator/{}", project_id, graph_id, name)),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: vec!["actuator".into(), name.to_lowercase()], hotness_score: 0.0, ..Default::default()
+                        });
+                        edges.push(KinematicsGraphEdge { edge_id, from_node: root_id, to_node: id, edge_type: KinematicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                        edge_id += 1;
+                        actuator_nid.insert(name.clone(), id);
+                        id
+                    }
+                };
+                for jname in t["joints"].as_array().cloned().unwrap_or_default().iter().filter_map(|j| j.as_str()) {
+                    let Some(&jn) = analysis.joints.iter().find(|j| j.name == jname).and_then(|j| joint_id_to_nid.get(&j.joint_id)) else { continue };
+                    let mut properties = HashMap::new();
+                    properties.insert("transmission".to_string(), t["name"].clone());
+                    properties.insert("mechanical_reduction".to_string(), a["mechanical_reduction"].clone());
+                    edges.push(KinematicsGraphEdge { edge_id, from_node: aid, to_node: jn, edge_type: KinematicsEdgeType::DrivesJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+        }
+    }
+
     // K17 (EDITED 2026-11-25, uncompiled/untested): TREE STRUCTURE from the joints' own parent/child link ids. `LinkConnects` ("link connects two joints") each link → every joint attached to it; `ParentJoint` joint → the joint whose CHILD link is this joint's PARENT link (the joint above it in the chain) and the stored inverse `ChildJoint`. Exact id matches only; a joint whose parent link is nobody's child (the base) gets no ParentJoint. `DrivesJoint` (actuator → joint) and `TransmittedThrough` need actuator/transmission products the analysis does not carry (triage).
     {
         let mut by_child: HashMap<u64, u64> = HashMap::new();                         // child_link_id → joint node id
@@ -1962,6 +2002,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             };
 
             // Build a minimal KinematicsAnalysisResult from available data
+            let mut urdf_transmissions: Vec<serde_json::Value> = Vec::new();
             let (joints, links, chains, dof) = match &data {
                 KinematicsDataSource::DHTable { params } => {
                     let joints: Vec<Joint> = params.iter().map(|dh| Joint {
@@ -2015,6 +2056,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                 KinematicsDataSource::URDF { file_path } => {
                     let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
                     let robot = urdf::read(&text).map_err(|e| format!("{file_path}: {e}"))?;
+                    urdf_transmissions = robot.transmissions.iter().map(|t| serde_json::json!({ "name": t.name, "type": t.kind, "joints": t.joints, "actuators": t.actuators.iter().map(|(n, r)| serde_json::json!({ "name": n, "mechanical_reduction": r })).collect::<Vec<_>>() })).collect();
                     let link_ids: std::collections::HashMap<String, u64> = robot.links.iter().map(|l| (l.name.clone(), executor.generate_id())).collect();
                     let joints: Vec<Joint> = robot.joints.iter().map(|uj| {
                         let jt = match uj.kind.as_str() { "revolute" => JointType::Revolute, "continuous" => JointType::Continuous, "prismatic" => JointType::Prismatic, "fixed" => JointType::Fixed,
@@ -2085,6 +2127,7 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     kinematic_chains: chains,
                     dof_total: dof,
                     dof_actuated: dof,
+                    urdf_transmissions,
                     ..Default::default()
                 }),
                 ..Default::default()

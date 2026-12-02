@@ -16,7 +16,9 @@ pub fn num(s: Option<&str>) -> Option<f64> { s?.trim().parse::<f64>().ok() }
 pub struct UJoint { pub name: String, pub kind: String, pub parent: String, pub child: String, pub xyz_m: [f64; 3], pub rpy: [f64; 3], pub axis: [f64; 3],
     pub lower: Option<f64>, pub upper: Option<f64>, pub velocity: Option<f64>, pub effort: Option<f64>, pub mimic: Option<(String, f64)>, pub damping: Option<f64>, pub friction: Option<f64> }
 pub struct ULink { pub name: String, pub mass_kg: Option<f64>, pub com_m: Option<[f64; 3]>, pub inertia: Option<[[f64; 3]; 3]>, pub has_visual: bool, pub has_collision: bool, pub has_inertial: bool }   // 2026-11-26: flags ported from graph-mcp kin.py
-pub struct Robot { pub name: String, pub links: Vec<ULink>, pub joints: Vec<UJoint> }
+/// `<transmission name><type/><joint name/>…<actuator name><mechanicalReduction/></actuator>…</transmission>` — the file's statement of which actuator drives which joint.
+pub struct UTransmission { pub name: String, pub kind: Option<String>, pub joints: Vec<String>, pub actuators: Vec<(String, Option<f64>)> }
+pub struct Robot { pub name: String, pub links: Vec<ULink>, pub joints: Vec<UJoint>, pub transmissions: Vec<UTransmission> }
 
 pub fn read(text: &str) -> Result<Robot, String> {
     let root = parse_xml(text)?;
@@ -41,5 +43,27 @@ pub fn read(text: &str) -> Result<Robot, String> {
             mimic: j.child("mimic").and_then(|m| Some((m.attr("joint")?.to_string(), num(m.attr("multiplier")).unwrap_or(1.0)))),
             damping: dy.and_then(|d| num(d.attr("damping"))), friction: dy.and_then(|d| num(d.attr("friction"))) });
     }
-    Ok(Robot { name: root.attr("name").unwrap_or("").to_string(), links, joints })
+    let transmissions = root.all("transmission").map(|t| UTransmission {
+        name: t.attr("name").unwrap_or("").to_string(),
+        kind: t.child("type").map(|x| x.text.trim().to_string()).filter(|x| !x.is_empty()).or_else(|| t.attr("type").map(String::from)),
+        joints: t.all("joint").filter_map(|j| j.attr("name").map(String::from)).collect(),
+        actuators: t.all("actuator").filter_map(|a| a.attr("name").map(|n| (n.to_string(), num(a.child("mechanicalReduction").map(|m| m.text.as_str())).or_else(|| num(t.child("mechanicalReduction").map(|m| m.text.as_str())))))).collect(),
+    }).collect();
+    Ok(Robot { name: root.attr("name").unwrap_or("").to_string(), links, joints, transmissions })
+}
+
+#[cfg(test)]
+mod transmission_tests {
+    use super::*;
+    #[test]
+    fn transmissions_name_the_actuator_and_the_joint() {
+        let x = r#"<robot name="r"><link name="a"/><link name="b"/><joint name="j1" type="revolute"><parent link="a"/><child link="b"/></joint>
+<transmission name="t1"><type>transmission_interface/SimpleTransmission</type><joint name="j1"><hardwareInterface>EffortJointInterface</hardwareInterface></joint><actuator name="m1"><mechanicalReduction>50</mechanicalReduction></actuator></transmission></robot>"#;
+        let r = read(x).unwrap();
+        assert_eq!(r.transmissions.len(), 1);
+        let t = &r.transmissions[0];
+        assert_eq!(t.joints, vec!["j1".to_string()]);
+        assert_eq!(t.actuators, vec![("m1".to_string(), Some(50.0))]);
+        assert_eq!(t.kind.as_deref(), Some("transmission_interface/SimpleTransmission"));
+    }
 }
