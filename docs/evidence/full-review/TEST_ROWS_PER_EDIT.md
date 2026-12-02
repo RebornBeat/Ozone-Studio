@@ -362,3 +362,4 @@ Test: a skinned animated glTF (e.g. Khronos CesiumMan) → BoundTo mesh→joints
 | network resolv.conf → ResolvedBy, ip tunnel → TunneledThrough (+ 1 test) | network/main.rs, netconf.rs, ledger | EDITED | — | this commit |
 | specialist readers routed additively (shared table + host module + ledger carry-over + transition) + detection test; shared xml numeric entities + test | shared/modality_ext.rs, shared/xml.rs, orchestrator/{specialist_readers,graph_on_link,graphs,mod,file_reader}.rs | EDITED | — | this commit |
 Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-boot with a previously processed .gff → dna graph added, text graph id unchanged.
+| text: OZONE_SOURCE_PATH set from Analyze file_path so review rows name their file | text/main.rs | EDITED | — | this commit |

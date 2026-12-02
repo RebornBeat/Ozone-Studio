@@ -2423,6 +2423,9 @@ impl TextModalityPipeline {
                 grammar_mode,
                 file_path,
             } => {
+                // 2026-12-02: the rejected-candidate capture reads OZONE_SOURCE_PATH, which nothing set — a rejection never said which file it came from. One call = one process
+                // = one source, so the action's own file path is exported here.
+                if let Some(fp) = file_path.as_deref() { std::env::set_var("OZONE_SOURCE_PATH", fp); }
                 // Binary document formats: extract real text first.
                 let text = match (text.trim().is_empty(), file_path.as_deref()) {
                     (true, Some(fp)) if doc_extract::is_document_path(fp) => {
