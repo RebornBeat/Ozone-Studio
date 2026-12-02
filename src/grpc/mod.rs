@@ -4347,6 +4347,34 @@ async fn get_unparsed_replies(
     Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
 }
 
+/// GET /capture/code-relations?project_id=N[&relation=SimilarTo] — 2026-12-01: reads the project's SEMANTIC sidecar `graphs/code_semantic_<project_id>.json` written by the code pipeline's
+/// `JudgeProjectRelations` action (run it with POST /pipeline/execute {pipeline_id: 101, input: {action: {type: "JudgeProjectRelations", project_id, relation, k}}}). Returns the
+/// confirmed `edges` and `piece_edges` with the function index (name / file / lines) for each relation, plus how many verdicts were no and the files that could not be read. Read-only;
+/// nothing is judged here. A project with no sidecar says so (`exists: false`).
+async fn get_code_relations(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let Some(project_id) = q.get("project_id").and_then(|v| v.parse::<u64>().ok()) else { return jx_err("give ?project_id=<number>") };
+    let only = q.get("relation").cloned();
+    let data_dir = { let runtime = state.runtime.read().await; runtime.config.general.data_dir.clone() };
+    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
+    let res = tokio::task::spawn_blocking(move || {
+        let Ok(text) = std::fs::read_to_string(&path) else { return serde_json::json!({ "success": true, "exists": false, "project_id": project_id, "file": path }) };
+        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else { return serde_json::json!({ "success": false, "error": format!("{path} is not valid JSON") }) };
+        let mut out = serde_json::Map::new();
+        for (rel, v) in doc["relations"].as_object().cloned().unwrap_or_default() {
+            if only.as_deref().map(|o| o != rel).unwrap_or(false) { continue; }
+            let judgements = v["result"]["judgements"].as_array().map(|a| a.len()).unwrap_or(0);
+            let edges = v["result"]["edges"].as_array().cloned().unwrap_or_default();
+            let pieces = v["result"]["piece_edges"].as_array().cloned().unwrap_or_default();
+            out.insert(rel, serde_json::json!({ "run_at": v["run_at"], "functions": v["functions"], "verdicts": judgements, "edges": edges, "piece_edges": pieces, "functions_index": v["functions_index"], "unreadable": v["unreadable"], "deferred_oversize": v["result"]["deferred_oversize"] }));
+        }
+        serde_json::json!({ "success": true, "exists": true, "project_id": project_id, "file": path, "relations": out })
+    }).await;
+    match res { Ok(v) => Json(v), Err(e) => jx_err(format!("code relations task failed: {e}")) }
+}
+
 /// GET /capture/judgment-rollup[?subjects=1&kind=<k>] — 2026-12-01 (item 15 "hits for training"): `judgment_samples.jsonl` receives every yes/no verdict of the
 /// host AND of every pipeline (text votes, the E10 judgement sites, tool selection, branch coverage …). This streams the WHOLE file (never sampled,
 /// limited or rotated) and rolls it up per `kind`: total, yes, no, the strengths used; with `subjects=1` also per subject (every one, no top-N).
@@ -6291,6 +6319,7 @@ pub async fn start_server(runtime: Arc<RwLock<OzoneRuntime>>) -> OzoneResult<()>
         // E14 (2026-12-01): T1 stall rows + T4 vote re-ask rows (were log lines only)
         .route("/capture/stalls-and-retries", get(get_stalls_and_retries))
         .route("/capture/judgment-rollup", get(get_judgment_rollup)) // 2026-12-01: every yes/no verdict, rolled up per kind (and per subject on request)
+        .route("/capture/code-relations", get(get_code_relations)) // 2026-12-01: the judged code relations (SimilarTo / AlternativeTo / Refactors / RelatesTo) of a project, read from graphs/code_semantic_<project>.json
         .route("/capture/tool-calls", get(get_tool_calls))
         .route("/config/get", post(get_config))
         .route("/config/set", post(set_config))

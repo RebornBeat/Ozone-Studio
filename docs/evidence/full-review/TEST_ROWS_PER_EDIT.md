@@ -339,3 +339,4 @@ Test: a crate whose Cargo.toml lists only serde, with Cargo.lock containing serd
 | code Analyze: rust functions via rustsyn behind OZONE_CODE_RUST_NATIVE=1 (+ quote dependency) | code/rustsyn.rs, main.rs, Cargo.toml | EDITED | — | this commit |
 | code JudgeProjectRelations + shared nominate_and_judge + code_semantic sidecar | code/main.rs | EDITED | — | this commit |
 Test: a project with two near-identical functions in two files → SimilarTo edge in graphs/code_semantic_<project>.json with both ids, line ranges and the verdict records; an unreadable file is listed under unreadable; running AlternativeTo afterwards keeps the SimilarTo section.
+| /capture/code-relations route + Review store Judged code relations | src/grpc/mod.rs, ReviewStoreView.tsx | EDITED (ui tsc exit 0) | — | this commit |

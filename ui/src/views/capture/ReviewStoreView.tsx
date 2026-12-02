@@ -97,6 +97,56 @@ const JudgmentRollup: React.FC = () => {
   );
 };
 
+/** Judged code relations of one project (2026-12-01): confirmed SimilarTo / AlternativeTo / Refactors / RelatesTo pairs from graphs/code_semantic_<project>.json. Read-only. */
+const CodeRelations: React.FC = () => {
+  const [pid, setPid] = useState<string>("");
+  const [d, setD] = useState<any | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pid.trim()) {
+      setD(null);
+      return;
+    }
+    let cancelled = false;
+    hostGet<any>(`/capture/code-relations?project_id=${encodeURIComponent(pid.trim())}`)
+      .then((r) => !cancelled && (setErr(r.success === false ? String(r.error ?? "failed") : null), setD(r)))
+      .catch((e) => !cancelled && setErr(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [pid]);
+  const label = (idx: Record<string, any> | undefined, id: string) => {
+    const f = idx?.[id];
+    return f ? `${f.name} (${String(f.file).split("/").pop()}:${f.lines?.[0]}-${f.lines?.[1]})` : id;
+  };
+  return (
+    <section style={{ minWidth: 0, marginTop: 16 }}>
+      <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Judged code relations</h3>
+      <input value={pid} onChange={(e) => setPid(e.target.value)} placeholder="project id" style={{ fontSize: 12, marginBottom: 8 }} />
+      {err && <div style={{ color: "#f0b27a" }}>{err}</div>}
+      {d && d.exists === false && <div style={muted}>No judged relations for this project yet (run JudgeProjectRelations).</div>}
+      {d?.relations &&
+        Object.entries<any>(d.relations).map(([rel, v]) => (
+          <div key={rel} style={box}>
+            <b>{rel}</b> · {v.functions} functions · {v.verdicts} verdicts · {v.edges.length} edges · {v.piece_edges.length} piece edges
+            {v.unreadable?.length ? ` · ${v.unreadable.length} unreadable` : ""}
+            {v.deferred_oversize?.length ? ` · ${v.deferred_oversize.length} deferred` : ""}
+            {v.edges.map((e: any, i: number) => (
+              <div key={i} style={{ fontSize: 11 }}>
+                {label(v.functions_index, e.a)} ↔ {label(v.functions_index, e.b)}
+              </div>
+            ))}
+            {v.piece_edges.map((e: any, i: number) => (
+              <div key={`p${i}`} style={{ fontSize: 11 }}>
+                {label(v.functions_index, e.a)} [{e.a_lines?.join("-")}] ↔ {label(v.functions_index, e.b)} [{e.b_lines?.join("-")}]
+              </div>
+            ))}
+          </div>
+        ))}
+    </section>
+  );
+};
+
 export const ReviewStoreView: React.FC = () => {
   const [kind, setKind] = useState<string>("");
   const rejected = useRows(`/capture/rejected-candidates?limit=200${kind ? `&kind=${kind}` : ""}`);
@@ -142,6 +192,7 @@ export const ReviewStoreView: React.FC = () => {
       <div style={{ gridColumn: "1 / -1" }}>
         <StallsAndRetries />
         <JudgmentRollup />
+        <CodeRelations />
       </div>
     </div>
   );
