@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -124,6 +125,11 @@ pub enum NetworkModalityAction {
     TriggerSemanticHook { graph_id: u64, hook: NetworkSemanticHook },
     ExportProduct { graph_id: u64, format: NetworkExportFormat },
     StreamToUI { graph_id: u64, session_id: String, display_mode: NetworkDisplayMode },
+    /// 2026-12-02: NATIVE config read → graph. `format`: `ip_route` | `iptables_save` | `lldp_keyvalue`. Only stated rows become edges: a route with a next hop → destination subnet
+    /// RoutedThrough that router; a connected route with `src` → this host InSubnet it; a DROP / REJECT rule with a source (or destination) → that endpoint BlockedBy this host's
+    /// firewall; an ACCEPT rule → FirewalledBy (controlled by it); an LLDP neighbour → this host ConnectedViaSwitch it (the interface and remote port on the edge). Rows the reader
+    /// cannot model are listed in `query_result.unread`. The dump names no local host: the node is "this host (where the output was taken)" unless `host_name` is given.
+    ReadNetworkConfig { path: String, format: String, project_id: u64, #[serde(default)] host_name: Option<String> },
     HeadlessProcess { graph_id: u64, operations: Vec<NetworkOperation> },
 }
 
@@ -1903,6 +1909,98 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
+/// Build + persist the graph of one network configuration dump (2026-12-02). See the action's doc for the row → edge mapping.
+async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, project_id: u64, host_name: Option<String>) -> NetworkModalityOutput {
+    let fail = |e: String| NetworkModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<NetworkGraphNode> = Vec::new();
+    let mut edges: Vec<NetworkGraphEdge> = Vec::new();
+    let mut ids: HashMap<String, u64> = HashMap::new();
+    let mut next_node: u64 = 1;
+    let mut next_edge: u64 = 1;
+    // one node per distinct (kind, key): the same address / subnet / switch is the same node across rows
+    let mut node = |nodes: &mut Vec<NetworkGraphNode>, kind: NetworkNodeType, key: String, content: String| -> u64 {
+        let k = format!("{kind:?}:{key}");
+        if let Some(&id) = ids.get(&k) { return id; }
+        let id = next_node;
+        next_node += 1;
+        let is_cidr = matches!(kind, NetworkNodeType::SubnetNode);
+        let is_ip = matches!(kind, NetworkNodeType::RouterNode);
+        nodes.push(NetworkGraphNode {
+            node_id: id, node_type: kind, content,
+            cidr: is_cidr.then(|| key.clone()), ip_address: is_ip.then(|| key.clone()),
+            materialized_path: Some(format!("/Modalities/Network/Project_{}/Graph_{}/Config/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+            keywords: vec!["network".into(), key.to_lowercase()], hotness_score: 0.0, ..Default::default()
+        });
+        ids.insert(k, id);
+        id
+    };
+    let mut edge = |edges: &mut Vec<NetworkGraphEdge>, from: u64, to: u64, edge_type: NetworkEdgeType, basis: serde_json::Value| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!(format));
+        properties.insert("row".to_string(), basis);
+        edges.push(NetworkGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+        next_edge += 1;
+    };
+    let host_label = host_name.clone().unwrap_or_else(|| "this host (where the output was taken)".to_string());
+    let root = node(&mut nodes, NetworkNodeType::NetworkScene, path.to_string(), format!("Network configuration ({format}) from {path}"));
+    let host = node(&mut nodes, NetworkNodeType::HostNode, host_label.clone(), format!("Host {host_label}"));
+    edge(&mut edges, root, host, NetworkEdgeType::Contains, serde_json::json!("the machine the dump describes"));
+    let unread: netconf::Unread = match format {
+        "ip_route" => {
+            let (routes, un) = netconf::ip_route(&text);
+            for r in routes {
+                let subnet = node(&mut nodes, NetworkNodeType::SubnetNode, r.dest.clone(), format!("Destination {}", r.dest));
+                edge(&mut edges, root, subnet, NetworkEdgeType::Contains, serde_json::json!({ "line": r.line }));
+                if let Some(via) = &r.via {
+                    let router = node(&mut nodes, NetworkNodeType::RouterNode, via.clone(), format!("Next hop {via}"));
+                    edge(&mut edges, subnet, router, NetworkEdgeType::RoutedThrough, serde_json::json!({ "line": r.line, "dev": r.dev }));
+                } else if let Some(src) = &r.src {
+                    edge(&mut edges, host, subnet, NetworkEdgeType::InSubnet, serde_json::json!({ "line": r.line, "dev": r.dev, "address": src }));
+                }
+            }
+            un
+        }
+        "iptables_save" => {
+            let (rules, un) = netconf::iptables_save(&text);
+            let fw = node(&mut nodes, NetworkNodeType::FirewallNode, host_label.clone(), format!("Firewall of {host_label}"));
+            edge(&mut edges, host, fw, NetworkEdgeType::Contains, serde_json::json!("iptables"));
+            for r in rules {
+                let etype = if r.target == "ACCEPT" { NetworkEdgeType::FirewalledBy } else { NetworkEdgeType::BlockedBy };
+                let basis = serde_json::json!({ "line": r.line, "rule": r.text, "table": r.table, "chain": r.chain, "protocol": r.protocol, "dport": r.dport, "target": r.target });
+                // the endpoint the rule names; a rule naming neither applies to any peer and is recorded on the host itself
+                let endpoint = r.source.clone().or_else(|| r.destination.clone());
+                let from = match &endpoint {
+                    Some(a) => { let n = node(&mut nodes, NetworkNodeType::SubnetNode, a.clone(), format!("Endpoint {a}")); edge(&mut edges, root, n, NetworkEdgeType::Contains, serde_json::json!({ "line": r.line })); n }
+                    None => host,
+                };
+                edge(&mut edges, from, fw, etype, basis);
+            }
+            un
+        }
+        "lldp_keyvalue" => {
+            let (neighbors, un) = netconf::lldp_keyvalue(&text);
+            for n in neighbors {
+                let sw = node(&mut nodes, NetworkNodeType::SwitchNode, n.chassis.clone(), format!("Neighbour {}", n.chassis));
+                edge(&mut edges, root, sw, NetworkEdgeType::Contains, serde_json::json!("lldp neighbour"));
+                edge(&mut edges, host, sw, NetworkEdgeType::ConnectedViaSwitch, serde_json::json!({ "interface": n.interface, "remote_port": n.port }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue)")),
+    };
+    let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
+    if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }
+    let counts = serde_json::json!({ "format": format, "nodes": nodes.len(), "edges": edges.len(), "unread": unread_rows });
+    let mut graph = NetworkGraph { graph_id, project_id, source_description: format!("{format} {path}"), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_network_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    NetworkModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_network_graph(graph: &mut NetworkGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -2688,6 +2786,8 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             }
 
         }
+
+        NetworkModalityAction::ReadNetworkConfig { path, format, project_id, host_name } => Ok(config_graph(&executor, &path, &format, project_id, host_name).await),
 
         NetworkModalityAction::HeadlessProcess { graph_id, operations } => {
             let mut graph = executor.load_graph(graph_id)?;

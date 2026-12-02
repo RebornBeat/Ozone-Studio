@@ -251,14 +251,11 @@
    "References"
   ],
   "network": [
-   "RoutedThrough",
-   "ConnectedViaSwitch",
    "LoadBalancedBy",
    "AdvertisesPrefix",
    "ResolvedBy",
    "ForwardedBy",
-   "TunneledThrough",
-   "BlockedBy"
+   "TunneledThrough"
   ],
   "proteomics": [
    "Catalyzes",
@@ -378,14 +375,11 @@
    "References": "NOT YET BUILT — derivation: cited label (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "network": {
-   "RoutedThrough": "NOT YET BUILT — derivation: path through a router from the routing table / traceroute (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ConnectedViaSwitch": "NOT YET BUILT — derivation: host → switch from the CAM / LLDP table (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "LoadBalancedBy": "NOT YET BUILT — derivation: VIP → backends from the config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "AdvertisesPrefix": "NOT YET BUILT — derivation: BGP / OSPF advertisement rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ResolvedBy": "NOT YET BUILT — derivation: DNS query → resolver (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ForwardedBy": "NOT YET BUILT — derivation: forwarding rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "TunneledThrough": "NOT YET BUILT — derivation: tunnel interface config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "BlockedBy": "NOT YET BUILT — derivation: firewall rule match (measured against the rule list) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "TunneledThrough": "NOT YET BUILT — derivation: tunnel interface config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "proteomics": {
    "Catalyzes": "NOT YET BUILT — derivation: enzyme → reaction (EC number rows) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -461,13 +455,18 @@
    "SubstrateOf (ReadKgml: from KGML rows)",
    "ProductOf (ReadKgml: from KGML rows)",
    "BoundTo (ReadKgml: from KGML rows)"
+  ],
+  "network_netconf_2026_12_02": [
+   "RoutedThrough (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+   "ConnectedViaSwitch (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
+   "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 453,
+  "emitted": 456,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 89
+  "to_emit_next": 86
  }
 }

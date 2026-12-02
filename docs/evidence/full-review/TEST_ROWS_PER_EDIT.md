@@ -353,3 +353,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | code JudgeRefactors action + host note_code_file (history diff → replacement pairs) + replacement_pairs test | code/main.rs, orchestrator/code_relations.rs, adapters.rs | EDITED | — | this commit |
 | biology ReadKgml: native KGML reader (kgml.rs + 1 test) → typed pathway graph; 6 ledger types now emitted; GeneNode type | biology/main.rs, biology/kgml.rs, reserved_edge_types.json, emittedEdgeTypes.json | EDITED (ui tsc exit 0) | — | this commit |
 Test: a real KEGG KGML file → gene / compound / reaction nodes, CatalyzedBy from the reaction attribute, SubstrateOf / ProductOf from rows, unmapped relation subtypes listed in query_result.
+| network ReadNetworkConfig: native ip route / iptables-save / lldp readers (netconf.rs + 1 test) → graph | network/main.rs, network/netconf.rs, ledger | EDITED | — | this commit |

@@ -571,8 +571,10 @@
  "network": {
   "emitted": [
    "BGPPeersWith",
+   "BlockedBy",
    "CarriedByEM",
    "ConnectedViaRouter",
+   "ConnectedViaSwitch",
    "ControlPlaneOf",
    "DependsOnService",
    "FirewalledBy",
@@ -582,6 +584,7 @@
    "InSubnet",
    "InVLAN",
    "PlacedIn3D",
+   "RoutedThrough",
    "ServesOver",
    "TopologicallyConnected",
    "TransmitsTo"
@@ -590,15 +593,12 @@
   "never_emitted": [
    "AdvertisesPrefix",
    "AuthenticatedBy",
-   "BlockedBy",
-   "ConnectedViaSwitch",
    "EncapsulatedIn",
    "ForwardedBy",
    "LoadBalancedBy",
    "MirroredBy",
    "NAT_ted_To",
    "ResolvedBy",
-   "RoutedThrough",
    "TunneledThrough"
   ]
  },

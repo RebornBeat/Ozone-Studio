@@ -1,0 +1,90 @@
+//! NATIVE READERS for three plain-text network configuration dumps (written 2026-12-02; EDITED, not compiled, not tested):
+//!   * `ip route` (Linux): `default via 10.0.0.1 dev eth0`, `10.1.0.0/16 via 10.0.0.2 dev eth0`, `192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5`
+//!   * `iptables-save`: `*filter` tables and `-A CHAIN … -j TARGET` rules
+//!   * `lldpctl -f keyvalue`: `lldp.<iface>.chassis.name=…`, `lldp.<iface>.port.ifname=…`
+//! Only what a row STATES is returned. A line that cannot be read, and a rule that uses a match this reader does not model (a negation `!`, a set match, a jump to another chain),
+//! is LISTED with the reason — never silently dropped and never turned into a relation it does not state.
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route { pub dest: String, pub via: Option<String>, pub dev: Option<String>, pub src: Option<String>, pub line: usize }
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule { pub table: String, pub chain: String, pub source: Option<String>, pub destination: Option<String>, pub protocol: Option<String>, pub dport: Option<String>, pub target: String, pub line: usize, pub text: String }
+#[derive(Debug, Clone, PartialEq)]
+pub struct Neighbor { pub interface: String, pub chassis: String, pub port: Option<String> }
+#[derive(Debug, Clone, Default)]
+pub struct Unread { pub rows: Vec<(usize, String, String)> } // (line, text, reason)
+
+pub fn ip_route(text: &str) -> (Vec<Route>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with('#') { continue; }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        let first = t[0];
+        if matches!(first, "blackhole" | "unreachable" | "prohibit" | "broadcast" | "local" | "multicast" | "throw") { un.rows.push((i + 1, l.to_string(), format!("route type `{first}` is not modelled"))); continue; }
+        if first != "default" && !first.chars().next().map(|c| c.is_ascii_hexdigit() || c == ':').unwrap_or(false) { un.rows.push((i + 1, l.to_string(), "not a route row".to_string())); continue; }
+        let after = |k: &str| t.iter().position(|x| *x == k).and_then(|p| t.get(p + 1)).map(|s| s.to_string());
+        out.push(Route { dest: first.to_string(), via: after("via"), dev: after("dev"), src: after("src"), line: i + 1 });
+    }
+    (out, un)
+}
+
+pub fn iptables_save(text: &str) -> (Vec<Rule>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    let mut table = String::new();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with('#') || l.starts_with(':') || l == "COMMIT" { continue; }
+        if let Some(t) = l.strip_prefix('*') { table = t.to_string(); continue; }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if t.first() != Some(&"-A") || t.len() < 2 { un.rows.push((i + 1, l.to_string(), "not an `-A` rule".to_string())); continue; }
+        if t.contains(&"!") { un.rows.push((i + 1, l.to_string(), "negated match is not modelled".to_string())); continue; }
+        if t.iter().any(|x| *x == "--match-set") { un.rows.push((i + 1, l.to_string(), "set match is not modelled".to_string())); continue; }
+        let after = |keys: &[&str]| t.iter().position(|x| keys.contains(x)).and_then(|p| t.get(p + 1)).map(|s| s.to_string());
+        let Some(target) = after(&["-j", "--jump"]) else { un.rows.push((i + 1, l.to_string(), "rule has no -j target".to_string())); continue };
+        if !matches!(target.as_str(), "ACCEPT" | "DROP" | "REJECT") { un.rows.push((i + 1, l.to_string(), format!("jump to `{target}` is not a verdict (chains are not followed)"))); continue; }
+        out.push(Rule { table: table.clone(), chain: t[1].to_string(), source: after(&["-s", "--source"]), destination: after(&["-d", "--destination"]), protocol: after(&["-p", "--protocol"]), dport: after(&["--dport", "--destination-port"]), target, line: i + 1, text: l.to_string() });
+    }
+    (out, un)
+}
+
+pub fn lldp_keyvalue(text: &str) -> (Vec<Neighbor>, Unread) {
+    let mut by_if: std::collections::BTreeMap<String, (Option<String>, Option<String>)> = Default::default();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() { continue; }
+        let Some((key, val)) = l.split_once('=') else { un.rows.push((i + 1, l.to_string(), "not key=value".to_string())); continue };
+        let Some(rest) = key.strip_prefix("lldp.") else { un.rows.push((i + 1, l.to_string(), "not an lldp key".to_string())); continue };
+        let Some((iface, field)) = rest.split_once('.') else { continue };
+        let e = by_if.entry(iface.to_string()).or_default();
+        match field { "chassis.name" => e.0 = Some(val.to_string()), "port.ifname" | "port.ifalias" => if e.1.is_none() { e.1 = Some(val.to_string()) }, _ => {} }
+    }
+    let mut out = Vec::new();
+    for (iface, (chassis, port)) in by_if {
+        match chassis { Some(c) => out.push(Neighbor { interface: iface, chassis: c, port }), None => un.rows.push((0, iface, "neighbour without a chassis name".to_string())) }
+    }
+    (out, un)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routes_rules_neighbours_and_unread_rows() {
+        let (r, u) = ip_route("default via 10.0.0.1 dev eth0\n192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5\nblackhole 10.9.0.0/16\n");
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].via.as_deref(), Some("10.0.0.1"));
+        assert_eq!(r[1].src.as_deref(), Some("192.168.1.5"));
+        assert_eq!(u.rows.len(), 1);
+        let (rules, u) = iptables_save("*filter\n:INPUT ACCEPT [0:0]\n-A INPUT -s 1.2.3.4/32 -j DROP\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A INPUT ! -s 10.0.0.0/8 -j DROP\n-A FORWARD -j DOCKER\nCOMMIT\n");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].source.as_deref(), Some("1.2.3.4/32"));
+        assert_eq!(rules[1].dport.as_deref(), Some("22"));
+        assert_eq!(u.rows.len(), 2, "the negation and the chain jump are listed, not guessed");
+        let (n, _) = lldp_keyvalue("lldp.eth0.via=LLDP\nlldp.eth0.chassis.name=core-sw1\nlldp.eth0.port.ifname=Gi0/4\n");
+        assert_eq!(n, vec![Neighbor { interface: "eth0".into(), chassis: "core-sw1".into(), port: Some("Gi0/4".into()) }]);
+    }
+}
