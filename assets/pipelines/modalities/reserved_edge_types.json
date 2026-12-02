@@ -256,13 +256,7 @@
    "TunneledThrough"
   ],
   "proteomics": [
-   "Catalyzes",
-   "Inhibits",
-   "InhibitedBy",
-   "ActivatedBy",
-   "SubstrateOf",
-   "CoexpressedWith",
-   "DerivedFromGene"
+   "CoexpressedWith"
   ],
   "radar": [
    "DetectedAtRange",
@@ -378,13 +372,7 @@
    "TunneledThrough": "NOT YET BUILT — derivation: tunnel interface config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "proteomics": {
-   "Catalyzes": "NOT YET BUILT — derivation: enzyme → reaction (EC number rows) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "Inhibits": "NOT YET BUILT — derivation: inhibitor → target from interaction rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "InhibitedBy": "NOT YET BUILT — derivation: inverse of Inhibits (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ActivatedBy": "NOT YET BUILT — derivation: activation rows; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "SubstrateOf": "NOT YET BUILT — derivation: substrate rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DerivedFromGene": "NOT YET BUILT — derivation: protein → gene from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "radar": {
    "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -462,13 +450,21 @@
   ],
   "kinematics_urdf_2026_12_02": [
    "DrivesJoint (URDF <transmission>)"
+  ],
+  "proteomics_sif_2026_12_02": [
+   "Catalyzes (ReadInteractions: the list's interaction word)",
+   "Inhibits (ReadInteractions: the list's interaction word)",
+   "InhibitedBy (ReadInteractions: the list's interaction word)",
+   "ActivatedBy (ReadInteractions: the list's interaction word)",
+   "SubstrateOf (ReadInteractions: the list's interaction word)",
+   "DerivedFromGene (ReadInteractions: the list's interaction word)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 458,
+  "emitted": 464,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 84
+  "to_emit_next": 78
  }
 }

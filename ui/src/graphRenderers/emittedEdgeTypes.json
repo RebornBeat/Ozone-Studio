@@ -605,15 +605,18 @@
  "proteomics": {
   "emitted": [
    "Acetylates",
+   "ActivatedBy",
    "Activates",
    "AnalysisCodeIn",
    "AnnotatedWith",
    "BindsLigand",
    "BindsTo",
+   "Catalyzes",
    "CleavedAt",
    "Cleaves",
    "CodingSequenceIn",
    "Dephosphorylates",
+   "DerivedFromGene",
    "DifferentiallyExpressed",
    "DisulfideBridged",
    "ExpressedIn",
@@ -627,6 +630,8 @@
    "HasSecondaryStructure",
    "HasSignalPeptide",
    "InBiologyPathway",
+   "InhibitedBy",
+   "Inhibits",
    "InteractsWith",
    "LocalizedTo",
    "MechanismInChemistry",
@@ -638,20 +643,15 @@
    "ParticipatesIn",
    "Phosphorylates",
    "ScoredByMath",
+   "SubstrateOf",
    "TissueMapFrom126",
    "UbiquitinatedAt",
    "Ubiquitinates"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "ActivatedBy",
-   "Catalyzes",
    "CoexpressedWith",
-   "ColocalizesWithProtein",
-   "DerivedFromGene",
-   "InhibitedBy",
-   "Inhibits",
-   "SubstrateOf"
+   "ColocalizesWithProtein"
   ]
  },
  "radar": {

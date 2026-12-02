@@ -356,3 +356,4 @@ Test: a real KEGG KGML file → gene / compound / reaction nodes, CatalyzedBy fr
 | network ReadNetworkConfig: native ip route / iptables-save / lldp readers (netconf.rs + 1 test) → graph | network/main.rs, network/netconf.rs, ledger | EDITED | — | this commit |
 | dna ReadGff: native GFF3 reader (gff.rs + 1 test) → annotation graph, TranscribesTo from Parent links | dna/main.rs, dna/gff.rs, ledger | EDITED | — | this commit |
 | kinematics URDF <transmission> → actuator node —DrivesJoint→ joint (+ 1 test) | kinematics/main.rs, urdf.rs, ledger | EDITED | — | this commit |
+| proteomics ReadInteractions: native SIF / 3-column interaction list (sif.rs + 1 test) → protein graph | proteomics/main.rs, sif.rs, ledger | EDITED | — | this commit |

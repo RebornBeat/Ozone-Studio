@@ -30,6 +30,7 @@ mod structure;   // 2026-11-26: WIRED — native PDB / mmCIF / FASTA parsing, ch
 mod seqprops;   // 2026-11-25: native protein sequence properties (port of the Biopython ProtParam methods; RDKit/Biopython removed path)
 use std::env;
 
+mod sif; // 2026-12-02: native interaction-list (SIF) reader
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -55,6 +56,10 @@ mod capture;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ProteomicsModalityAction {
+    /// 2026-12-02: NATIVE interaction list (SIF / three columns) → graph. Each distinct name is one protein node; the interaction word decides the edge: inhibits → Inhibits + InhibitedBy,
+    /// activates → Activates + ActivatedBy, catalyzes → Catalyzes, substrate_of → SubstrateOf, pp / binding → InteractsWith, encoded_by → DerivedFromGene (to a gene reference node).
+    /// Unknown words and unreadable lines are listed in `query_result`, never mapped by guess.
+    ReadInteractions { path: String, project_id: u64 },
     /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE FASTA sequence properties — every record of the file (no cap): length, molecular weight (average masses),
     /// isoelectric point (charge bisection, Bjellqvist-type pK set as used by EMBOSS/Biopython), GRAVY (Kyte–Doolittle), aromaticity, and Biopython's composition
     /// proxy for helix/turn/sheet fractions (labelled as a composition proxy, NOT a structure prediction). `not_native_yet` lists the instability index (DIWV table).
@@ -1579,6 +1584,73 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
+/// Graph of one interaction list (2026-12-02). See the action's doc.
+async fn interaction_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> ProteomicsModalityOutput {
+    let fail = |e: String| ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let (rows, unread) = sif::parse(&text);
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<ProteomicsGraphNode> = Vec::new();
+    let mut edges: Vec<ProteomicsGraphEdge> = Vec::new();
+    let mut ids: HashMap<(bool, String), u64> = HashMap::new(); // (is a gene reference, name) -> node
+    let mut next_node: u64 = 1;
+    let mut next_edge: u64 = 1;
+    let make = |id: u64, node_type: ProteomicsNodeType, name: &str, gene: bool| ProteomicsGraphNode {
+        node_id: id, node_type, content: if gene { format!("Gene {name}") } else { format!("Protein {name}") },
+        accession: (!gene).then(|| name.to_string()), gene_name: gene.then(|| name.to_string()), sequence_length: None, residue_position: None, molecular_weight_da: None, score: None, abundance: None,
+        go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, provisional: false, provisional_status: ProvisionalStatus::Validated,
+        materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Sif/{}", project_id, graph_id, id)), created_by_step: None, updated_by_step: None, version: 1, version_notes: Vec::new(),
+        keywords: vec![if gene { "gene".into() } else { "protein".into() }, name.to_lowercase()], embedding_hint: None, hotness_score: 0.0, source_chunk_index: None, source_start_char: None, source_end_char: None,
+    };
+    let root = next_node;
+    next_node += 1;
+    let mut root_node = make(root, ProteomicsNodeType::ProteomeRoot, path, false);
+    root_node.content = format!("Interaction list {path}");
+    root_node.accession = None;
+    nodes.push(root_node);
+    let mut push_edge = |edges: &mut Vec<ProteomicsGraphEdge>, from: u64, to: u64, edge_type: ProteomicsEdgeType, row: Option<&sif::Row>| {
+        let mut properties = HashMap::new();
+        if let Some(r) = row { properties.insert("source".to_string(), serde_json::json!("sif")); properties.insert("line".to_string(), serde_json::json!(r.line)); properties.insert("word".to_string(), serde_json::json!(r.word)); }
+        edges.push(ProteomicsGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, created_by_step: None, version: 1, version_notes: Vec::new(), properties });
+        next_edge += 1;
+    };
+    let mut unmapped: Vec<serde_json::Value> = Vec::new();
+    for r in &rows {
+        let Some(m) = sif::meaning(&r.word) else { unmapped.push(serde_json::json!({ "line": r.line, "source": r.source, "word": r.word, "target": r.target })); continue };
+        let gene_target = m == sif::Meaning::EncodedBy;
+        let mut ends = [0u64; 2];
+        for (k, (name, gene)) in [(&r.source, false), (&r.target, gene_target)].into_iter().enumerate() {
+            ends[k] = match ids.get(&(gene, name.clone())) {
+                Some(&id) => id,
+                None => {
+                    let id = next_node;
+                    next_node += 1;
+                    nodes.push(make(id, if gene { ProteomicsNodeType::CrossModalRef } else { ProteomicsNodeType::ProteinNode }, name, gene));
+                    ids.insert((gene, name.clone()), id);
+                    push_edge(&mut edges, root, id, ProteomicsEdgeType::Contains, None);
+                    id
+                }
+            };
+        }
+        let (a, b) = (ends[0], ends[1]);
+        match m {
+            sif::Meaning::Inhibits => { push_edge(&mut edges, a, b, ProteomicsEdgeType::Inhibits, Some(r)); push_edge(&mut edges, b, a, ProteomicsEdgeType::InhibitedBy, Some(r)); }
+            sif::Meaning::Activates => { push_edge(&mut edges, a, b, ProteomicsEdgeType::Activates, Some(r)); push_edge(&mut edges, b, a, ProteomicsEdgeType::ActivatedBy, Some(r)); }
+            sif::Meaning::Catalyzes => push_edge(&mut edges, a, b, ProteomicsEdgeType::Catalyzes, Some(r)),
+            sif::Meaning::SubstrateOf => push_edge(&mut edges, a, b, ProteomicsEdgeType::SubstrateOf, Some(r)),
+            sif::Meaning::Interacts => push_edge(&mut edges, a, b, ProteomicsEdgeType::InteractsWith, Some(r)),
+            sif::Meaning::EncodedBy => push_edge(&mut edges, a, b, ProteomicsEdgeType::DerivedFromGene, Some(r)),
+        }
+    }
+    if nodes.len() <= 1 { return fail(format!("{path}: no interaction row could be mapped ({} unmapped, {} unreadable lines)", unmapped.len(), unread.len())); }
+    let counts = serde_json::json!({ "nodes": nodes.len(), "edges": edges.len(), "unmapped": unmapped, "unreadable_lines": unread.iter().map(|(l, t)| serde_json::json!({ "line": l, "text": t })).collect::<Vec<_>>() });
+    let mut graph = ProteomicsGraph { graph_id, project_id, source_description: format!("interaction list {path}"), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_proteomics_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    ProteomicsModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_proteomics_graph(graph: &mut ProteomicsGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -2216,6 +2288,8 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
     let executor = PipelineExecutor::new();
 
     match input {
+        ProteomicsModalityAction::ReadInteractions { path, project_id } => Ok(interaction_graph(&executor, &path, project_id).await),
+
         ProteomicsModalityAction::LinkToModality { source_graph_id, target_graph_id, target_modality, relationship } => {
             match link_handler::link_bidirectional(&zsei_query, source_graph_id, target_graph_id).await {
                 Ok(outcome) => Ok(ProteomicsModalityOutput {
