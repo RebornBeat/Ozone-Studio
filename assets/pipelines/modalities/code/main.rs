@@ -207,6 +207,13 @@ async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usi
                 Ok(serde_json::json!({ "relation": relation, "nominated": nominated, "judgements": judged, "edges": edges, "piece_edges": piece_edges, "deferred_oversize": deferred, "basis": "edges = whole pairs whose strength-N verdict is yes; piece_edges = yes verdicts on line pieces of pairs too long for the reading window (piece-level only, no whole-pair verdict is derived); deferred_oversize stays empty unless a pair cannot be cut" }))
 }
 
+/// The semantic sidecar of ONE relation of a project (2026-12-01): `graphs/code_semantic_<project>__<relation>.json`. One file per relation so the writers (`JudgeProjectRelations` per
+/// relation, `JudgeRefactors` for Refactors) never read-modify-write the same file; the host serialises the Refactors writers (code_relations.rs).
+fn semantic_file(project_id: u64, relation: &str) -> String {
+    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    format!("{}/graphs/code_semantic_{}__{}.json", data_dir, project_id, relation)
+}
+
 async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> Result<Value, String> {
     let mut gids = find_project_code_graphs(project_id).await?;
     gids.sort();
@@ -227,14 +234,11 @@ async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> R
         }
     }
     let n_items = items.len();
-    let data_dir0 = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    let prior: Vec<Value> = std::fs::read_to_string(format!("{}/graphs/code_semantic_{}.json", data_dir0, project_id)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|d| d["relations"][relation]["result"]["judgements"].as_array().cloned()).unwrap_or_default();
+    let path = semantic_file(project_id, relation);
+    let prior: Vec<Value> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|d| d["result"]["judgements"].as_array().cloned()).unwrap_or_default();
     let result = nominate_and_judge(relation, items, k, &prior).await?;
-    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
-    let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({ "layer": "semantic", "kind": "code_relations", "project_id": project_id, "relations": {} }));
-    doc["relations"][relation] = serde_json::json!({ "run_at": chrono::Utc::now().to_rfc3339(), "functions": n_items, "result": result, "functions_index": names, "unreadable": unreadable });
+    let doc = serde_json::json!({ "layer": "semantic", "kind": "code_relation", "project_id": project_id, "relation": relation, "run_at": chrono::Utc::now().to_rfc3339(), "functions": n_items, "result": result, "functions_index": names, "unreadable": unreadable });
     let tmp = format!("{}.tmp", path);
     if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
     std::fs::write(&tmp, serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{path}: {e}"))?;
@@ -242,11 +246,10 @@ async fn judge_project_relations(project_id: u64, relation: &str, k: usize) -> R
 }
 
 async fn judge_refactors(project_id: u64, file: &str, from_v: u64, to_v: u64, pairs: Vec<(String, String)>) -> Result<Value, String> {
-    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
-    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
-    let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({ "layer": "semantic", "kind": "code_relations", "project_id": project_id, "relations": {} }));
+    let path = semantic_file(project_id, "Refactors");
+    let mut doc: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let prefix = format!("{file}@v{from_v}-{to_v}#");
-    if doc["relations"]["Refactors"]["result"]["judgements"].as_array().map(|a| a.iter().any(|r| r["a"].as_str().map(|x| x.starts_with(&prefix)).unwrap_or(false))).unwrap_or(false) {
+    if doc["result"]["judgements"].as_array().map(|a| a.iter().any(|r| r["a"].as_str().map(|x| x.starts_with(&prefix)).unwrap_or(false))).unwrap_or(false) {
         return Ok(serde_json::json!({ "skipped": "this (file, from, to) was already judged", "file": file, "from": from_v, "to": to_v }));
     }
     let (mut judged, mut edges): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
@@ -263,8 +266,8 @@ async fn judge_refactors(project_id: u64, file: &str, from_v: u64, to_v: u64, pa
         if yes { edges.push(row.clone()); }
         judged.push(row);
     }
-    let sec = &mut doc["relations"]["Refactors"];
-    if sec.is_null() { *sec = serde_json::json!({ "run_at": "", "functions": 0, "result": { "relation": "Refactors", "judgements": [], "edges": [], "piece_edges": [], "deferred_oversize": [] }, "functions_index": {}, "unreadable": [] }); }
+    if doc.is_null() { doc = serde_json::json!({ "layer": "semantic", "kind": "code_relation", "project_id": project_id, "relation": "Refactors", "run_at": "", "functions": 0, "result": { "relation": "Refactors", "judgements": [], "edges": [], "piece_edges": [], "deferred_oversize": [] }, "functions_index": {}, "unreadable": [] }); }
+    let sec = &mut doc;
     sec["run_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
     if let Some(a) = sec["result"]["judgements"].as_array_mut() { a.extend(judged.iter().cloned()); }
     if let Some(a) = sec["result"]["edges"].as_array_mut() { a.extend(edges.iter().cloned()); }

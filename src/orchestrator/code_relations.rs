@@ -91,6 +91,9 @@ pub fn note_code_file(registry: Arc<RwLock<PipelineRegistry>>, project_id: u64, 
         let diff = crate::history::diff::diff_versions(&a, &b, &from.chunks, &to.chunks);
         let pairs = replacement_pairs(&diff);
         if pairs.is_empty() { return; }
+        // one Refactors writer at a time (the sidecar file is read-modify-write): an async mutex held across the pipeline call
+        static REFACTORS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = REFACTORS_LOCK.lock().await;
         let exec = super::adapters::RegistryExecutorAdapter { registry };
         let input = serde_json::json!({ "action": { "type": "JudgeRefactors", "project_id": project_id, "file": file_path, "from_version": from.v, "to_version": to.v, "pairs": pairs } });
         match super::PipelineExecutor::execute(&exec, 101, input).await {

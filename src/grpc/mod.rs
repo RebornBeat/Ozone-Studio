@@ -4357,7 +4357,7 @@ async fn get_unparsed_replies(
     Json(serde_json::json!({ "rows": page, "total": total, "offset": offset, "limit": limit }))
 }
 
-/// GET /capture/code-relations?project_id=N[&relation=SimilarTo] — 2026-12-01: reads the project's SEMANTIC sidecar `graphs/code_semantic_<project_id>.json` written by the code pipeline's
+/// GET /capture/code-relations?project_id=N[&relation=SimilarTo] — 2026-12-01: reads the project's SEMANTIC sidecars `graphs/code_semantic_<project_id>__<relation>.json` (one file per relation) written by the code pipeline's
 /// `JudgeProjectRelations` action (run it with POST /pipeline/execute {pipeline_id: 101, input: {action: {type: "JudgeProjectRelations", project_id, relation, k}}}). Returns the
 /// confirmed `edges` and `piece_edges` with the function index (name / file / lines) for each relation, plus how many verdicts were no and the files that could not be read. Read-only;
 /// nothing is judged here. A project with no sidecar says so (`exists: false`).
@@ -4368,19 +4368,23 @@ async fn get_code_relations(
     let Some(project_id) = q.get("project_id").and_then(|v| v.parse::<u64>().ok()) else { return jx_err("give ?project_id=<number>") };
     let only = q.get("relation").cloned();
     let data_dir = { let runtime = state.runtime.read().await; runtime.config.general.data_dir.clone() };
-    let path = format!("{}/graphs/code_semantic_{}.json", data_dir, project_id);
+    let dir = format!("{}/graphs", data_dir);
     let res = tokio::task::spawn_blocking(move || {
-        let Ok(text) = std::fs::read_to_string(&path) else { return serde_json::json!({ "success": true, "exists": false, "project_id": project_id, "file": path }) };
-        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else { return serde_json::json!({ "success": false, "error": format!("{path} is not valid JSON") }) };
+        // one file per relation: graphs/code_semantic_<project>__<relation>.json
+        let prefix = format!("code_semantic_{}__", project_id);
         let mut out = serde_json::Map::new();
-        for (rel, v) in doc["relations"].as_object().cloned().unwrap_or_default() {
+        let mut found = false;
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(rel) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".json")) else { continue };
             if only.as_deref().map(|o| o != rel).unwrap_or(false) { continue; }
+            found = true;
+            let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { out.insert(rel.to_string(), serde_json::json!({ "error": format!("{name} is not valid JSON") })); continue };
             let judgements = v["result"]["judgements"].as_array().map(|a| a.len()).unwrap_or(0);
-            let edges = v["result"]["edges"].as_array().cloned().unwrap_or_default();
-            let pieces = v["result"]["piece_edges"].as_array().cloned().unwrap_or_default();
-            out.insert(rel, serde_json::json!({ "run_at": v["run_at"], "functions": v["functions"], "verdicts": judgements, "edges": edges, "piece_edges": pieces, "functions_index": v["functions_index"], "unreadable": v["unreadable"], "deferred_oversize": v["result"]["deferred_oversize"] }));
+            out.insert(rel.to_string(), serde_json::json!({ "run_at": v["run_at"], "functions": v["functions"], "verdicts": judgements, "edges": v["result"]["edges"], "piece_edges": v["result"]["piece_edges"], "functions_index": v["functions_index"], "unreadable": v["unreadable"], "deferred_oversize": v["result"]["deferred_oversize"] }));
         }
-        serde_json::json!({ "success": true, "exists": true, "project_id": project_id, "file": path, "relations": out })
+        serde_json::json!({ "success": true, "exists": found, "project_id": project_id, "dir": dir, "relations": out })
     }).await;
     match res { Ok(v) => Json(v), Err(e) => jx_err(format!("code relations task failed: {e}")) }
 }
