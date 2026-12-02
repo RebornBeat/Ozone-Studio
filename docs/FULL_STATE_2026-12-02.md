@@ -25,6 +25,11 @@ This is the one summary document. Detail lives in the ledgers named at the end; 
 ### 1.6 UI
 - Review store (rejected candidates, unparsed replies, stalls, retries, judgements by kind, code relations); privacy chip; graft view; ZSEI status item; renderers: text, code, image, math current, and a generic edge renderer for the others driven by a generated file.
 
+### 1.7 Added after this capture (2026-12-02)
+- Readers: biology `ReadSbml` (catalyst / inhibitor only where the sboTerm says so) and `ReadGmt` (gene PartOf set); GTF behind dna `ReadGff`. All routed additively (`.sbml`, `.xml` with `<sbml`, `.gmt`, `.gtf`).
+- UI: the speaking waveform was random data; now a uniform activity pulse.
+- Older checklist items S2 / S6 / S7 / S9 already had edits (T4 / T7 / T5 / T2); noted in CHECKLIST, not ticked (no live run).
+
 ## 2. Routing (decided 2026-12-02: additive, multi-modality cross-reference)
 A file keeps its ordinary graph; a native reader adds a second, linked graph. Table and transition rule: `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md` (last section). Already-processed files gain the specialist graph at their next trigger.
 
@@ -330,3 +335,6 @@ MASTER_OPEN_ITEMS_2026-12-01.md (current list) · FULL_STATE_AND_ALL_LEFT_2026-1
 - 444b3ef CC: network — resolv.conf (ResolvedBy) and ip tunnel (TunneledThrough) readers. EDITED
 - ac03b85 CC: 2026-12-02 capture — manifest, FULL_STATE §24, open item 6b (route the reader actions), CHECKLIST
 - 951cd57 CC: specialist readers routed additively — a file keeps its ordinary graph and gains the native reader's graph, cross-referenced (shared routing table); already-processed files get it at the next trigger; shared XML d…
+- f1f94ab CC: native SBML reader (stated modifier roles only) and GTF reader (gene_id/transcript_id); both routed additively. EDITED
+- 00e1d4c CC: native GMT gene-set reader (ReadGmt, gene PartOf set), routed; open-list correction (the link step reports no route). EDITED
+- eabfb6f CC: ui — the speaking waveform was Math.random (looked like a measured signal); now a uniform activity pulse. Checklist note on older boxes that already have edits. EDITED (tsc 0)
