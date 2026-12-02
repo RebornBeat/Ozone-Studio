@@ -103,6 +103,7 @@ Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its or
 |---|---|---|
 | `.gff` / `.gff3` | text | dna `ReadGff` |
 | `.gtf` | text | dna `ReadGff` (GTF attribute reader) |
+| `.gmt` | none (was: no extractor) | biology `ReadGmt` |
 | `.sbml`, or `.xml` with an `<sbml` root | text / code | biology `ReadSbml` |
 | `.kgml` | none (was: no extractor) | biology `ReadKgml` |
 | `.xml` with a KGML signature | code | biology `ReadKgml` |
