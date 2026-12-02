@@ -60,6 +60,21 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
                 }
             }
         }
+        // JUDGEMENT FLAG (2026-12-01, MASTER_OPEN_ITEMS 18): the E10 judgement sites of the modality pipelines run only when the action carries `judge: true`
+        // (default false). The host's own graph-creation payloads set it (file_reader); an action a methodology STEP sends to a modality pipeline (AnalyzeMusic,
+        // ComputeTileZones, ReadRegulatoryNetwork, ClassifyTexture, SignalWindows, ReadKicadPcb, AnalyzeFile, AnalyzeMolecule, AnalyzeEnvi …) crosses THIS seam,
+        // so the flag is set here — unless the caller states its own value. A crate whose action has no `judge` field ignores it. `OZONE_JUDGE_INJECT=0` switches it off.
+        if (100..=140).contains(&pipeline_id) && std::env::var("OZONE_JUDGE_INJECT").map(|v| v != "0").unwrap_or(true) {
+            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeEnvi"];
+            let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
+            let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
+            if let Some(a) = target {
+                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && pipeline_id == 108)).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types
+                if is_judged && a.get("judge").is_none() {
+                    a["judge"] = serde_json::json!(true);
+                }
+            }
+        }
         // LOCK-SCOPE FIX (found live 2026-10-02 via 6-thread all-futex dump):
         // this fn used to hold `self.registry.read()` across the ENTIRE
         // pipeline execution. A queued writer (a boot-time self-registration)
