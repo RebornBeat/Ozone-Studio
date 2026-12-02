@@ -12,9 +12,9 @@
 // e.g. the verified `person Above person` / `Overlaps` edges on container
 // 40277.
 //
-// Every other declared variant (ContainedBy, AdjacentTo, SimilarTo,
-// RelatesTo, PartOf, DescribedBy, Describes, ImplementedBy, Represents) has
-// no construction site: classified by declared semantics but isReal=false.
+// UPDATED 2026-12-01 (relationship audit: image emits Above, AdjacentTo, Below, ContainedBy, Contains, LeftOf, Overlaps, PartOf, RelatesTo, RightOf): ContainedBy,
+// AdjacentTo, PartOf and RelatesTo are now constructed → REAL. Still no construction site (isReal=false, classified by declared semantics): SimilarTo, DescribedBy,
+// Describes, ImplementedBy, Represents.
 import type { EdgeClass } from "../graphViewTypes";
 import type { EdgeVisual, ModalityEdgeRenderer } from "./types";
 
@@ -25,14 +25,14 @@ const REAL_EDGE_CLASS: Record<string, EdgeClass> = {
   RightOf: "semantic",
   Above: "semantic",
   Below: "semantic",
+  ContainedBy: "structural",
+  AdjacentTo: "semantic",
+  RelatesTo: "semantic",
+  PartOf: "structural",
 };
 
 const SCHEMA_ONLY_EDGE_CLASS: Record<string, EdgeClass> = {
-  ContainedBy: "structural",
-  AdjacentTo: "semantic",
   SimilarTo: "semantic",
-  RelatesTo: "semantic",
-  PartOf: "structural",
   DescribedBy: "cross-modal",
   Describes: "cross-modal",
   ImplementedBy: "cross-modal",
@@ -46,6 +46,10 @@ const REAL_VISUAL: Record<string, EdgeVisual> = {
   RightOf: { stroke: "#e5a5d8", strokeWidth: 1, strokeDasharray: "4 2", arrow: true },
   Above: { stroke: "#e5a5d8", strokeWidth: 1, strokeDasharray: "4 2", arrow: true },
   Below: { stroke: "#e5a5d8", strokeWidth: 1, strokeDasharray: "4 2", arrow: true },
+  ContainedBy: { stroke: "#3d4c63", strokeWidth: 1, strokeDasharray: "2 2", arrow: true },
+  AdjacentTo: { stroke: "#e5c0e0", strokeWidth: 1.2, strokeDasharray: "1 3" },
+  PartOf: { stroke: "#9a6aa0", strokeWidth: 1.2, arrow: true },
+  RelatesTo: { stroke: "#c9a0c4", strokeWidth: 1, strokeDasharray: "6 3" },
 };
 
 const NOT_REAL_VISUAL: EdgeVisual = {
