@@ -125,7 +125,9 @@ pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id:
         }
         Shape::TextLike => json!({"action": {"type": "CreateGraph",
             "analysis_result": analysis_output.get("analysis").cloned().unwrap_or_default(),
-            "project_id": project_id, "link_to_existing": true}}),
+            // `judge` (2026-12-01): the code pipeline's CreateGraph runs its architecture judgement sites (file layer, class design patterns) only when set; the text
+            // pipeline's CreateGraph has no such field and ignores it (no deny_unknown_fields).
+            "project_id": project_id, "link_to_existing": true, "judge": true}}),
         Shape::Wrapped => json!({"action": {"type": "CreateGraph",
             "analysis": analysis_output.get("result").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
         Shape::Bare => json!({"type": "CreateGraph",
