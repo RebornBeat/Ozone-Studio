@@ -316,7 +316,7 @@ mod tests {
         assert!(!r.functions.iter().any(|f| f.name == "fake"), "a def inside a docstring is not code");
         assert_eq!(r.classes[0].bases, vec!["Base".to_string()], "keyword arguments (metaclass=M) are not bases");
         assert_eq!(r.imports.len(), 3);
-        assert_eq!(r.imports[1].level, 2);
+        assert_eq!(r.imports[2].level, 2, "imports: os, sys as s, then the relative from-import");
     }
 
     #[test]
