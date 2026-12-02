@@ -347,3 +347,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | text topics by traversal (recurring subject nominates, vote decides) | text/main.rs | EDITED | — | this commit |
 | ui code renderers: DependsOn / References / Tests / Exports / TypeOf edges + Variable / Type nodes real | ui graphRenderers/codeEdges.ts, codeNodes.ts | EDITED (tsc exit 0) | — | this commit |
 | ui image + math edge renderers: newly emitted types real | ui graphRenderers/imageEdges.ts, mathEdges.ts | EDITED (tsc exit 0) | — | this commit |
+| ui generic edge renderer from generated emittedEdgeTypes.json (+ generator --check) | ui graphRenderers/index.ts, emittedEdgeTypes.json, tools/relationship_audit/gen_ui_emitted_edges.py | EDITED (tsc exit 0) | — | this commit |
