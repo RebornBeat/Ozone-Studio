@@ -32,3 +32,6 @@ Operator ask: remove redundancy WITHOUT dropping anything; decide whether the gi
 - `Refactors` diff: git-mcp / history diff (no pipeline diff).
 - `ozone_callgraph_*` MCP tools and `code_callgraph`: different subjects; both stay.
 - Nothing was deleted, renamed or re-routed in this review.
+
+## 5. Parity measurement is now automatic (2026-12-01, EDITED)
+`OZONE_CODE_PARITY=1` → Analyze of a Python / Rust file runs BOTH the regex path and the native path and appends one row per file to `<data dir>/code_parity.jsonl` (file, language, bytes, content fingerprint, function / class / import counts and the names only one side found, `agree`). The analysis returned is the SELECTED path (unchanged). Decision rule for flipping `OZONE_CODE_PYTHON_NATIVE` / `OZONE_CODE_RUST_NATIVE` to default-on: read the log over this repo's own files; every `only_regex` / `only_native` name is decided one by one (who is right); flip when the native path agrees or differs only where it is the exact one. `tools/code-graph-mcp` stays until the Python checklist in §2 is ticked.

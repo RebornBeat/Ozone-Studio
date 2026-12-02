@@ -349,3 +349,4 @@ Test: a project with two near-identical functions in two files → SimilarTo edg
 | ui image + math edge renderers: newly emitted types real | ui graphRenderers/imageEdges.ts, mathEdges.ts | EDITED (tsc exit 0) | — | this commit |
 | ui generic edge renderer from generated emittedEdgeTypes.json (+ generator --check) | ui graphRenderers/index.ts, emittedEdgeTypes.json, tools/relationship_audit/gen_ui_emitted_edges.py | EDITED (tsc exit 0) | — | this commit |
 | /zsei/stats (ZSEIQuery::GetStats) + status bar ZSEI item | src/types/zsei.rs, zsei/query.rs, grpc/mod.rs, StatusBar.tsx | EDITED (ui tsc exit 0) | — | this commit |
+| code OZONE_CODE_PARITY log (regex vs native names → code_parity.jsonl) | code/main.rs | EDITED | — | this commit |

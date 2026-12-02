@@ -2304,6 +2304,36 @@ impl CodeModalityPipeline {
         // against tools/code-graph-mcp passes — CODE_CALL_GRAPH_REDUNDANCY_LEDGER): functions / classes / imports come from `pysyn` (tokenizer + block scanner).
         // Differences from the regex path, stated: plain `import a.b as c` has module `a.b` (the regex path put it in `items` with an empty module); a relative
         // import's module keeps its dots (`..pkg`); `is_public` = the name has no leading underscore; ClassDef.methods stay empty (methods are in `functions`, as before).
+        // PARITY LOG (2026-12-01, `OZONE_CODE_PARITY=1`): for Python and Rust files run BOTH the regex path and the native path and append what differs (function / class / import
+        // NAME sets, and function counts) to `<data dir>/code_parity.jsonl` — one row per file, with the file path and a content fingerprint. The analysis returned is unchanged
+        // (the selected path); this only measures, so the defaults can be flipped on evidence, not on a guess.
+        if std::env::var("OZONE_CODE_PARITY").map(|v| v == "1").unwrap_or(false) && (language == "python" || language == "rust") {
+            use std::collections::BTreeSet;
+            let rx_fns: BTreeSet<String> = self.extract_functions(code, &language).into_iter().map(|f| f.name).collect();
+            let rx_cls: BTreeSet<String> = self.extract_classes(code, &language).into_iter().map(|c| c.name).collect();
+            let (nt_fns, nt_cls, nt_imps): (BTreeSet<String>, BTreeSet<String>, Option<BTreeSet<String>>) = if language == "python" {
+                let r = pysyn::parse_file(code);
+                (r.functions.iter().map(|f| f.name.clone()).collect(), r.classes.iter().map(|c| c.name.clone()).collect(), Some(r.imports.iter().map(|i| format!("{}{}", ".".repeat(i.level), i.module)).collect()))
+            } else {
+                let r = rustsyn::parse_file(code);
+                (r.functions.iter().map(|f| f.name.clone()).collect(), r.types.iter().map(|t| t.1.clone()).collect(), None)
+            };
+            let rx_imps: BTreeSet<String> = self.extract_imports(code, &language).into_iter().map(|i| i.module).collect();
+            let diff = |a: &BTreeSet<String>, b: &BTreeSet<String>| -> Vec<String> { a.symmetric_difference(b).cloned().collect() };
+            let row = serde_json::json!({
+                "file": file_path, "language": language, "bytes": code.len(), "fp": similarity::fnv(code.as_bytes()),
+                "functions": { "regex": rx_fns.len(), "native": nt_fns.len(), "only_in_one": diff(&rx_fns, &nt_fns), "only_regex": rx_fns.difference(&nt_fns).cloned().collect::<Vec<_>>(), "only_native": nt_fns.difference(&rx_fns).cloned().collect::<Vec<_>>() },
+                "classes": { "regex": rx_cls.len(), "native": nt_cls.len(), "only_in_one": diff(&rx_cls, &nt_cls) },
+                "imports": nt_imps.map(|n| serde_json::json!({ "regex": rx_imps.len(), "native": n.len(), "only_in_one": diff(&rx_imps, &n) })),
+                "agree": rx_fns == nt_fns && rx_cls == nt_cls,
+            });
+            let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{}/code_parity.jsonl", dir)) {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", row);
+            }
+        }
         let native_py = language == "python" && std::env::var("OZONE_CODE_PYTHON_NATIVE").map(|v| v == "1").unwrap_or(false);
         let (functions, classes, imports) = if native_py {
             let r = pysyn::parse_file(code);
