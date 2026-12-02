@@ -533,7 +533,13 @@ fn build_consciousness_context(data: &serde_json::Value) -> Option<Consciousness
     });
     
     let relevant_experiences: Vec<String> = data.get("experiences").and_then(|e| e.get("experiences")).and_then(|exp| exp.as_object())
-        .map(|obj| obj.values().take(3).filter_map(|v| v.get("summary").and_then(|s| s.as_str()).map(|s| s.to_string())).collect()).unwrap_or_default();
+        .map(|obj| {
+            // 2026-12-01 (no caps): was `.take(3)` over the map's values — THREE ARBITRARY experiences (object order is not time order), the rest silently absent. Now ALL of them,
+            // newest first (their own `timestamp`); the context assembler downstream is what fits them to the reading window and records any trim.
+            let mut rows: Vec<(u64, String)> = obj.values().filter_map(|v| v.get("summary").and_then(|s| s.as_str()).map(|s| (v.get("timestamp").and_then(|t| t.as_u64()).unwrap_or(0), s.to_string()))).collect();
+            rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+            rows.into_iter().map(|r| r.1).collect()
+        }).unwrap_or_default();
     
     Some(ConsciousnessContext { emotional_state, relationship_context: None, relevant_experiences })
 }

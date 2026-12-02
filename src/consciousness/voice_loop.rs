@@ -273,7 +273,8 @@ async fn gather_candidates(store: &Arc<dyn StoreAccess>, profiles: &BTreeMap<Str
             .map(|a| a.iter().filter(|r| r.get("relation_type").and_then(|t| t.as_str()) == Some("ReferencedBy")).filter_map(|r| r.get("target_id").and_then(|t| t.as_u64())).collect())
             .unwrap_or_default();
         let mut similar = 0usize;
-        for u in utts.iter().rev().take(60) {
+        // 2026-12-01 (no caps): was `.rev().take(60)` — "used N time(s) in a similar state … of {total} total uses" compared a count over the LAST 60 uses with the total of ALL uses. Every use is checked.
+        for u in utts.iter().rev() {
             let Ok(Some(uc)) = store.get_container(*u).await else { continue };
             let has = uc.pointer("/local_state/context/keywords").and_then(|k| k.as_array()).map(|k| k.iter().any(|w| w.as_str() == Some(emo.as_str()))).unwrap_or(false);
             if has {
