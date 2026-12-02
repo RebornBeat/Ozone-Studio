@@ -26,6 +26,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Biology/
 
+#[path = "../../shared/xml.rs"]
+mod xml; // the shared native XML reader (also URDF / GPX / KML)
 mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
