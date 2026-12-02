@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
+mod gff;       // 2026-12-02: native GFF3 reader — the file's Parent links give gene → transcript (TranscribesTo)
 mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
 
@@ -58,6 +59,9 @@ pub enum DNAAction {
     /// 2026-11-27 (EDITED, uncompiled/untested): read every tree of a Newick file natively (newick.rs: iterative; annotations kept;
     /// multi-tree files read; unparseable lengths kept raw; genus monophyly incl. single-tip genera).
     ReadNewick { path: String },
+    /// 2026-12-02: NATIVE GFF3 → annotation graph. Per sequence id a Sequence node; gene / transcript / exon / CDS / other features as nodes with their spans and strand; the FILE'S
+    /// `Parent` links give gene —TranscribesTo→ transcript and Contains (parent → child); nothing is derived from overlaps. Unreadable rows and unknown parents are listed on the root.
+    ReadGff { path: String, project_id: u64 },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
@@ -1038,6 +1042,14 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("FindVariants", DNAResult::Variants(result))
         }
 
+        DNAAction::ReadGff { path, project_id } => {
+            let mut graph = gff_graph(&path, project_id)?;
+            if let Err(e) = persist_dna_graph(&mut graph).await {
+                eprintln!("dna ReadGff: ZSEI persistence failed: {e}");
+            }
+            ("ReadGff", DNAResult::Graph(graph))
+        }
+
         DNAAction::CreateGraph {
             analysis,
             project_id,
@@ -1516,6 +1528,71 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
     } else {
         Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("zsei query failed").to_string())
     }
+}
+
+/// The annotation graph of one GFF3 file (2026-12-02). See the action's doc.
+fn gff_graph(path: &str, project_id: u64) -> Result<DNAGraph, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let (features, unread) = gff::parse(&text);
+    if features.is_empty() { return Err(format!("{path}: no GFF3 feature row could be read ({} unreadable)", unread.len())); }
+    let mut nodes: Vec<DNAGraphNode> = Vec::new();
+    let mut edges: Vec<DNAGraphEdge> = Vec::new();
+    let mut seqs: HashMap<String, u64> = HashMap::new();
+    let mut by_id: HashMap<String, (u64, String)> = HashMap::new(); // GFF ID -> (node id, feature type)
+    let mut node_of: Vec<u64> = Vec::with_capacity(features.len());
+    for f in &features {
+        if !seqs.contains_key(&f.seqid) {
+            let id = nodes.len() as u64 + 1;
+            nodes.push(DNAGraphNode { node_id: id, node_type: DNANodeType::Sequence, label: f.seqid.clone(), content: format!("Sequence {}", f.seqid), position: None, strand: None, properties: HashMap::new(), annotations: Vec::new() });
+            seqs.insert(f.seqid.clone(), id);
+        }
+        let id = nodes.len() as u64 + 1;
+        let node_type = match f.ftype.as_str() { "gene" | "pseudogene" => DNANodeType::Gene, "exon" => DNANodeType::Exon, "intron" => DNANodeType::Intron, "CDS" => DNANodeType::CDS, "five_prime_UTR" | "three_prime_UTR" => DNANodeType::UTR, _ => DNANodeType::Feature };
+        let label = f.name.clone().or_else(|| f.id.clone()).unwrap_or_else(|| format!("{}:{}-{}", f.ftype, f.start, f.end));
+        let mut properties = HashMap::new();
+        properties.insert("feature_type".to_string(), Value::from(f.ftype.clone()));
+        properties.insert("seqid".to_string(), Value::from(f.seqid.clone()));
+        if let Some(i) = &f.id { properties.insert("gff_id".to_string(), Value::from(i.clone())); }
+        let strand = match f.strand { '+' => Strand::Forward, '-' => Strand::Reverse, _ => Strand::Unknown };
+        nodes.push(DNAGraphNode { node_id: id, node_type, label: label.clone(), content: format!("{} {label} {}:{}-{} ({})", f.ftype, f.seqid, f.start, f.end, f.strand), position: Some(SequencePosition { start: f.start, end: f.end }), strand: Some(strand), properties, annotations: Vec::new() });
+        if let Some(i) = &f.id { by_id.entry(i.clone()).or_insert((id, f.ftype.clone())); } // a repeated ID (multi-row feature) keeps its first node as the parent target
+        node_of.push(id);
+    }
+    let mut missing_parents: Vec<Value> = Vec::new();
+    let edge = |edges: &mut Vec<DNAGraphEdge>, from: u64, to: u64, edge_type: DNAEdgeType, line: usize| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), Value::from("gff3"));
+        properties.insert("line".to_string(), Value::from(line));
+        edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties });
+    };
+    for (f, &id) in features.iter().zip(node_of.iter()) {
+        if f.parents.is_empty() { edge(&mut edges, seqs[&f.seqid], id, DNAEdgeType::Contains, f.line); continue; }
+        for p in &f.parents {
+            match by_id.get(p) {
+                Some((pid, ptype)) => {
+                    edge(&mut edges, *pid, id, DNAEdgeType::Contains, f.line);
+                    if (ptype == "gene" || ptype == "pseudogene") && gff::is_transcript(&f.ftype) { edge(&mut edges, *pid, id, DNAEdgeType::TranscribesTo, f.line); }
+                }
+                None => missing_parents.push(serde_json::json!({ "line": f.line, "parent": p })),
+            }
+        }
+    }
+    // what could not be read stays visible on the first sequence node
+    if let Some(root) = nodes.first_mut() {
+        root.properties.insert("unread_rows".to_string(), serde_json::json!(unread.iter().map(|(l, why)| serde_json::json!({ "line": l, "reason": why })).collect::<Vec<_>>()));
+        root.properties.insert("missing_parents".to_string(), Value::Array(missing_parents));
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let graph_id = generate_graph_id();
+    let gene_count = nodes.iter().filter(|n| matches!(n.node_type, DNANodeType::Gene)).count();
+    let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("annotation").to_string();
+    let length = features.iter().map(|f| f.end).max().unwrap_or(0);
+    Ok(DNAGraph {
+        graph_id, name: name.clone(), modality: "dna".to_string(), project_id,
+        sequence_info: SequenceInfo { sequence_id: name, length, sequence_type: SequenceType::DNA, organism: None, assembly: None },
+        metadata: GraphMetadata { node_count: nodes.len(), edge_count: edges.len(), gene_count, feature_count: features.len(), sequence_length: length, ..Default::default() },
+        nodes, edges, created_at: now.clone(), updated_at: now,
+    })
 }
 
 async fn persist_dna_graph(graph: &mut DNAGraph) -> Result<(), String> {

@@ -215,7 +215,6 @@
    "RegisteredTo"
   ],
   "dna": [
-   "TranscribesTo",
    "HomologousTo"
   ],
   "electromagnetic": [
@@ -339,7 +338,6 @@
    "ReconstructedFrom": "NOT YET BUILT — derivation: mesh → its source points (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "dna": {
-   "TranscribesTo": "NOT YET BUILT — derivation: gene → RNA from the annotation (GFF) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "HomologousTo": "NOT YET BUILT — derivation: alignment score measured nominates; judged against a stated identity / coverage rule (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "electromagnetic": {
@@ -460,13 +458,16 @@
    "RoutedThrough (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
    "ConnectedViaSwitch (ReadNetworkConfig: ip route / iptables-save / lldp rows)",
    "BlockedBy (ReadNetworkConfig: ip route / iptables-save / lldp rows)"
+  ],
+  "dna_gff_2026_12_02": [
+   "TranscribesTo (ReadGff: the file's Parent links)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 456,
+  "emitted": 457,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 86
+  "to_emit_next": 85
  }
 }

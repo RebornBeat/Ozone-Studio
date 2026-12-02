@@ -325,6 +325,7 @@
    "DownstreamOf",
    "Overlaps",
    "SplicedTo",
+   "TranscribesTo",
    "TranslatesTo",
    "UpstreamOf"
   ],
@@ -335,8 +336,7 @@
    "ImplementedBy",
    "RegulatedBy",
    "Regulates",
-   "SimilarTo",
-   "TranscribesTo"
+   "SimilarTo"
   ]
  },
  "eeg": {
