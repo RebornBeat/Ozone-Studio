@@ -5,19 +5,58 @@
 //! path did, because tests call code inside assert!/assert_eq!), the owning impl type, and is_test (#[test] / #[tokio::test] attribute or a `test` name prefix).
 use syn::visit::Visit;
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct RFn { pub name: String, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
+pub struct RFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RFn { pub flows: Vec<RFlow>, pub name: String, pub line: usize, pub lines: usize, pub complexity: usize, pub calls: Vec<String>, pub owner: Option<String>, pub is_test: bool }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RFile { pub functions: Vec<RFn>, pub types: Vec<(String, String, usize)>, pub uses: Vec<String>, pub error: Option<String> }
 
-struct Body { cx: usize, calls: std::collections::BTreeSet<String>, owner: Option<String>, locals: std::collections::HashMap<String, String> }
+struct Body { cx: usize, calls: std::collections::BTreeSet<String>, owner: Option<String>, locals: std::collections::HashMap<String, String>,
+    // DATA FLOW (spec §8 DataFlowGraph, 2026-12-01): tracked names (parameters + `let` / assigned locals), flows, and how many if / match arms enclose the current expression
+    tracked: std::collections::BTreeSet<String>, flows: Vec<RFlow>, cond_depth: usize }
+/// Tracked single-segment names READ by an expression (callee paths are not reads; call ARGUMENTS and method receivers are).
+struct Reads<'t> { tracked: &'t std::collections::BTreeSet<String>, names: Vec<String> }
+impl<'a, 't> Visit<'a> for Reads<'t> {
+    fn visit_expr_path(&mut self, p: &'a syn::ExprPath) { if let Some(id) = p.path.get_ident() { let n = id.to_string(); if self.tracked.contains(&n) && !self.names.contains(&n) { self.names.push(n); } } }
+    fn visit_expr_call(&mut self, e: &'a syn::ExprCall) { for a in &e.args { self.visit_expr(a); } }
+}
+impl Body {
+    /// One flow per tracked name read in `rhs` into `target`. Type: Conditional (inside an if / match arm, or the rhs is an if / match), PassThrough (the rhs is exactly one tracked
+    /// name), Transformation (call / method call / binary / unary / macro / cast), else Assignment (field / index / reference reads). Nothing is guessed for patterns other than a plain ident.
+    fn flow(&mut self, target: &str, rhs: &syn::Expr, line: usize, also_self: bool) {
+        let mut r = Reads { tracked: &self.tracked, names: Vec::new() }; r.visit_expr(rhs); let mut names = r.names;
+        if also_self && self.tracked.contains(target) && !names.contains(&target.to_string()) { names.push(target.to_string()); }
+        let rhs_cond = matches!(rhs, syn::Expr::If(_) | syn::Expr::Match(_));
+        let single = matches!(rhs, syn::Expr::Path(p) if p.path.get_ident().is_some());
+        let transform = also_self || matches!(rhs, syn::Expr::Call(_) | syn::Expr::MethodCall(_) | syn::Expr::Binary(_) | syn::Expr::Unary(_) | syn::Expr::Macro(_) | syn::Expr::Cast(_));
+        let kind = if self.cond_depth > 0 || rhs_cond { "Conditional" } else if single { "PassThrough" } else if transform { "Transformation" } else { "Assignment" };
+        for from in names { self.flows.push(RFlow { from, to: target.to_string(), flow_type: kind.to_string(), line }); }
+        if target != "<return>" { self.tracked.insert(target.to_string()); }
+    }
+}
 impl<'a> Visit<'a> for Body {
-    fn visit_expr_if(&mut self, e: &'a syn::ExprIf) { self.cx += 1; syn::visit::visit_expr_if(self, e); }
+    fn visit_expr_if(&mut self, e: &'a syn::ExprIf) { self.cx += 1; self.cond_depth += 1; syn::visit::visit_expr_if(self, e); self.cond_depth -= 1; }
     fn visit_expr_while(&mut self, e: &'a syn::ExprWhile) { self.cx += 1; syn::visit::visit_expr_while(self, e); }
     fn visit_expr_for_loop(&mut self, e: &'a syn::ExprForLoop) { self.cx += 1; syn::visit::visit_expr_for_loop(self, e); }
     fn visit_expr_loop(&mut self, e: &'a syn::ExprLoop) { self.cx += 1; syn::visit::visit_expr_loop(self, e); }
-    fn visit_expr_match(&mut self, e: &'a syn::ExprMatch) { self.cx += e.arms.len().saturating_sub(1); syn::visit::visit_expr_match(self, e); }
+    fn visit_expr_match(&mut self, e: &'a syn::ExprMatch) { self.cx += e.arms.len().saturating_sub(1); self.cond_depth += 1; syn::visit::visit_expr_match(self, e); self.cond_depth -= 1; }
     fn visit_expr_try(&mut self, e: &'a syn::ExprTry) { self.cx += 1; syn::visit::visit_expr_try(self, e); }
-    fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) { if matches!(e.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) { self.cx += 1; } syn::visit::visit_expr_binary(self, e); }
+    fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) {
+        if matches!(e.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) { self.cx += 1; }
+        // compound assignment (`x += rhs`): the target is read too
+        if matches!(e.op, syn::BinOp::AddAssign(_) | syn::BinOp::SubAssign(_) | syn::BinOp::MulAssign(_) | syn::BinOp::DivAssign(_) | syn::BinOp::RemAssign(_) | syn::BinOp::BitXorAssign(_) | syn::BinOp::BitAndAssign(_) | syn::BinOp::BitOrAssign(_) | syn::BinOp::ShlAssign(_) | syn::BinOp::ShrAssign(_)) {
+            if let syn::Expr::Path(p) = &*e.left { if let Some(id) = p.path.get_ident() { use syn::spanned::Spanned; let t = id.to_string(); let line = e.span().start().line; self.flow(&t, &e.right, line, true); } }
+        }
+        syn::visit::visit_expr_binary(self, e);
+    }
+    fn visit_expr_assign(&mut self, e: &'a syn::ExprAssign) {
+        if let syn::Expr::Path(p) = &*e.left { if let Some(id) = p.path.get_ident() { use syn::spanned::Spanned; let t = id.to_string(); let line = e.span().start().line; self.flow(&t, &e.right, line, false); } }
+        syn::visit::visit_expr_assign(self, e);
+    }
+    fn visit_expr_return(&mut self, e: &'a syn::ExprReturn) {
+        if let Some(x) = &e.expr { use syn::spanned::Spanned; let line = e.span().start().line; self.flow("<return>", x, line, false); }
+        syn::visit::visit_expr_return(self, e);
+    }
     fn visit_expr_call(&mut self, e: &'a syn::ExprCall) { if let syn::Expr::Path(p) = &*e.func { if let Some(s) = p.path.segments.last() { self.calls.insert(s.ident.to_string()); } } syn::visit::visit_expr_call(self, e); }
     // F11 (EDITED 2026-11-25): a method call whose RECEIVER TYPE is knowable is recorded as `Type::method` (beside the bare name): `self.m()` → the impl owner; a local bound by
     // `let x: Type = …` or `let x = Type::ctor(…)` → Type. Unknown receivers stay name-only (no guessing).
@@ -27,6 +66,10 @@ impl<'a> Visit<'a> for Body {
         syn::visit::visit_expr_method_call(self, e);
     }
     fn visit_local(&mut self, l: &'a syn::Local) {
+        {
+            let name = match &l.pat { syn::Pat::Ident(i) => Some(i.ident.to_string()), syn::Pat::Type(pt) => match &*pt.pat { syn::Pat::Ident(i) => Some(i.ident.to_string()), _ => None }, _ => None };
+            if let (Some(n), Some(init)) = (name, &l.init) { use syn::spanned::Spanned; let line = l.span().start().line; self.flow(&n, &init.expr, line, false); }
+        }
         let (name, ty) = match &l.pat { syn::Pat::Type(pt) => (match &*pt.pat { syn::Pat::Ident(i) => Some(i.ident.to_string()), _ => None }, match &*pt.ty { syn::Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()), _ => None }), syn::Pat::Ident(i) => (Some(i.ident.to_string()), None), _ => (None, None) };
         let ty = ty.or_else(|| l.init.as_ref().and_then(|i| if let syn::Expr::Call(c) = &*i.expr { if let syn::Expr::Path(p) = &*c.func { let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect(); if segs.len() >= 2 { Some(segs[segs.len() - 2].clone()) } else { None } } else { None } } else { None }));
         if let (Some(n), Some(t)) = (name, ty) { self.locals.insert(n, t); }
@@ -42,19 +85,22 @@ impl<'a> Visit<'a> for Body {
 fn is_test_attr(attrs: &[syn::Attribute]) -> bool { attrs.iter().any(|a| a.path().segments.last().map_or(false, |s| s.ident == "test")) }
 fn span_lines(s: proc_macro2::Span) -> (usize, usize) { let (a, b) = (s.start().line, s.end().line); (a, b.saturating_sub(a) + 1) }
 
+fn input_names<'a>(it: impl Iterator<Item = &'a syn::FnArg>) -> Vec<String> { it.filter_map(|a| if let syn::FnArg::Typed(pt) = a { if let syn::Pat::Ident(i) = &*pt.pat { Some(i.ident.to_string()) } else { None } } else { None }).collect() }
 struct FileV { out: RFile, owner: Option<String> }
 impl FileV {
-    fn push(&mut self, name: String, attrs: &[syn::Attribute], span: proc_macro2::Span, block: &syn::Block) {
-        let mut b = Body { cx: 1, calls: Default::default(), owner: self.owner.clone(), locals: Default::default() }; b.visit_block(block);
+    fn push(&mut self, name: String, attrs: &[syn::Attribute], span: proc_macro2::Span, block: &syn::Block, inputs: Vec<String>) {
+        let mut b = Body { cx: 1, calls: Default::default(), owner: self.owner.clone(), locals: Default::default(), tracked: inputs.into_iter().filter(|n| n != "self").collect(), flows: Vec::new(), cond_depth: 0 }; b.visit_block(block);
+        // the TAIL expression (no semicolon) is the function's value
+        if let Some(syn::Stmt::Expr(e, None)) = block.stmts.last() { use syn::spanned::Spanned; let line = e.span().start().line; b.flow("<return>", e, line, false); }
         let (line, lines) = span_lines(span);
-        self.out.functions.push(RFn { is_test: is_test_attr(attrs) || name.starts_with("test"), name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
+        self.out.functions.push(RFn { flows: b.flows, is_test: is_test_attr(attrs) || name.starts_with("test"), name, line, lines, complexity: b.cx, calls: b.calls.into_iter().collect(), owner: self.owner.clone() });
     }
 }
 impl<'a> Visit<'a> for FileV {
-    fn visit_item_fn(&mut self, f: &'a syn::ItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block); syn::visit::visit_item_fn(self, f); }
+    fn visit_item_fn(&mut self, f: &'a syn::ItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block, input_names(f.sig.inputs.iter())); syn::visit::visit_item_fn(self, f); }
     fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) { let prev = self.owner.clone(); self.owner = Some(quote_type(&i.self_ty)); syn::visit::visit_item_impl(self, i); self.owner = prev; }
-    fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block); syn::visit::visit_impl_item_fn(self, f); }
-    fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) { use syn::spanned::Spanned; if let Some(b) = &f.default { self.push(f.sig.ident.to_string(), &f.attrs, f.span(), b); } syn::visit::visit_trait_item_fn(self, f); }
+    fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) { use syn::spanned::Spanned; self.push(f.sig.ident.to_string(), &f.attrs, f.span(), &f.block, input_names(f.sig.inputs.iter())); syn::visit::visit_impl_item_fn(self, f); }
+    fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) { use syn::spanned::Spanned; if let Some(b) = &f.default { self.push(f.sig.ident.to_string(), &f.attrs, f.span(), b, input_names(f.sig.inputs.iter())); } syn::visit::visit_trait_item_fn(self, f); }
     fn visit_item_struct(&mut self, s: &'a syn::ItemStruct) { use syn::spanned::Spanned; self.out.types.push(("struct".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_struct(self, s); }
     fn visit_item_enum(&mut self, s: &'a syn::ItemEnum) { use syn::spanned::Spanned; self.out.types.push(("enum".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_enum(self, s); }
     fn visit_item_trait(&mut self, s: &'a syn::ItemTrait) { use syn::spanned::Spanned; self.out.types.push(("trait".into(), s.ident.to_string(), s.span().start().line)); syn::visit::visit_item_trait(self, s); }
@@ -68,4 +114,21 @@ fn use_tree(t: &syn::UseTree, prefix: &mut String, out: &mut Vec<String>) {
 }
 pub fn parse_file(text: &str) -> RFile {
     match syn::parse_file(text) { Ok(f) => { let mut v = FileV { out: RFile::default(), owner: None }; v.visit_file(&f); v.out } Err(e) => RFile { error: Some(format!("syn parse error at line {}: {e}", e.span().start().line)), ..Default::default() } }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    #[test]
+    fn rust_data_flow_kinds() {
+        let src = "fn f(a: i32, b: i32) -> i32 {\n    let x = a;\n    let mut y = x + b;\n    if y > 0 { y = x; }\n    y += b;\n    let w = g(y);\n    w\n}\n";
+        let r = parse_file(src);
+        let f = &r.functions[0];
+        let has = |from: &str, to: &str, k: &str| f.flows.iter().any(|x| x.from == from && x.to == to && x.flow_type == k);
+        assert!(has("a", "x", "PassThrough"));
+        assert!(has("x", "y", "Transformation") && has("b", "y", "Transformation"));
+        assert!(has("x", "y", "Conditional"), "an assignment inside an if block is Conditional");
+        assert!(has("y", "w", "Transformation") && !f.flows.iter().any(|x| x.from == "g"));
+        assert!(has("w", "<return>", "PassThrough"), "the tail expression is the return value");
+    }
 }
