@@ -4,7 +4,8 @@
 //!   * statements: `let|const|var x = rhs` (each declarator), `x = rhs`, `x op= rhs` and `x++ / x--` (the target is a source too), `return rhs`;
 //!   * flow type: `Conditional` under an `if` / `else` / `switch` block or braceless branch, or a `?` in the rhs; else `PassThrough` (the rhs is one tracked name); else
 //!     `Transformation` (a call, an operator or a template); else `Assignment` (member / index reads);
-//!   * NOT tracked (stated, nothing guessed): destructuring and member targets (`this.x =`), loop-header variables, destructured parameters, the bodies of nested functions
+//!   * destructuring declarations (`const {a, b: c} = x`, `const [i, j] = y`) give each bound name a flow from the right-hand side (2026-12-03);
+//!   * NOT tracked (stated, nothing guessed): destructuring ASSIGNMENTS without `let|const|var` and member targets (`this.x =`), loop-header variables, destructured parameters, the bodies of nested functions
 //!     and arrow functions (their names shadow), object keys, and — because the existing extractor only finds `function` declarations — arrow functions and class methods
 //!     as functions of their own. Statement ends without `;` follow a simplified automatic-semicolon rule.
 
@@ -201,6 +202,30 @@ fn record(target: &str, rhs: &[Tok], also_self: bool, conditional: bool, line: u
 
 const KEYWORDS: &[&str] = &["if", "else", "for", "while", "switch", "case", "default", "break", "continue", "return", "function", "let", "const", "var", "new", "delete", "typeof", "throw", "try", "catch", "finally", "do", "this", "super", "class", "import", "export", "await", "yield", "type", "interface"];
 
+/// The names a destructuring pattern between `open` (`{` or `[`) and `close` BINDS: shorthand names, the name after `key:`, names after `...`, nested patterns. Default
+/// expressions (`a = expr`) are not bindings. A computed key `[k]: v` binds `v`.
+fn pattern_names(t: &[Tok], open: usize, close: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let object = t[open].is("{");
+    let mut k = open + 1;
+    while k < close {
+        let x = &t[k];
+        if x.is("{") || x.is("[") {
+            let end = matching(t, k).min(close);
+            // `[key]:` in an object pattern is a computed key, not a nested pattern
+            if !(object && x.is("[") && t.get(end + 1).map(|n| n.is(":")).unwrap_or(false)) { out.extend(pattern_names(t, k, end)); }
+            k = end + 1;
+            continue;
+        }
+        if x.is("=") { k = expr_end(t, k + 1, close).max(k + 1); continue; }
+        if let Some(name) = x.name() {
+            if !t.get(k + 1).map(|n| n.is(":")).unwrap_or(false) { out.push(name.to_string()); }
+        }
+        k += 1;
+    }
+    out
+}
+
 /// Flows of one function body: tokens strictly between `open` (its `{`) and `close`.
 fn body_flows(t: &[Tok], open: usize, close: usize, params: Vec<String>) -> Vec<JFlow> {
     let mut tracked: std::collections::BTreeSet<String> = params.into_iter().collect();
@@ -265,7 +290,12 @@ fn body_flows(t: &[Tok], open: usize, close: usize, params: Vec<String>) -> Vec<
                     }
                     if k < close && t[k].is("=") {
                         let end = expr_end(t, k + 1, close);
-                        if let Some(name) = &target { record(name, &t[k + 1..end], false, conditional, t[j].line, &mut tracked, &mut flows); }
+                        if let Some(name) = &target {
+                            record(name, &t[k + 1..end], false, conditional, t[j].line, &mut tracked, &mut flows);
+                        } else {
+                            // destructuring: every bound name receives from the right-hand side (name-level; which element goes where is not modelled)
+                            for name in pattern_names(t, j, matching(t, j).min(close)) { record(&name, &t[k + 1..end], false, conditional, t[j].line, &mut tracked, &mut flows); }
+                        }
                         k = end;
                     }
                     if k < close && t[k].is(",") { j = k + 1; continue; }
@@ -477,7 +507,8 @@ mod tests {
         let outer = r.iter().find(|f| f.name == "outer").unwrap();
         assert!(has(outer, "items", "m", "Transformation"));
         assert!(!outer.flows.iter().any(|x| x.from == "k"), "the arrow parameter shadows and an object key is not a read");
-        assert!(!outer.flows.iter().any(|x| x.to == "q" || x.to == "p" || x.to == "v"));
+        assert!(!outer.flows.iter().any(|x| x.to == "q" || x.to == "v"));
+        assert!(has(outer, "items", "p", "PassThrough"), "a destructured binding receives from the right-hand side");
         assert!(has(outer, "m", "<return>", "PassThrough"));
         let inner = r.iter().find(|f| f.name == "inner").unwrap();
         assert!(has(inner, "z", "q", "PassThrough") && has(inner, "q", "<return>", "PassThrough"));
@@ -492,5 +523,13 @@ mod tests {
         assert!(d[0].exported && d[0].flows.iter().any(|f| f.from == "n" && f.to == "<return>"));
         assert_eq!((d[2].end_line, d[4].end_line), (5, 11));
         assert!(d[4].flows.iter().any(|f| f.from == "url" && f.to == "r"));
+    }
+
+    #[test]
+    fn destructuring_binds_names_not_keys_or_defaults() {
+        let r = super::function_flows("function f(o, k) {\n  const { a, b: c, d = k, ...rest } = o;\n  let [i, [j]] = rest;\n}\n");
+        let to: Vec<&str> = r[0].flows.iter().map(|x| x.to.as_str()).collect();
+        assert_eq!(to, vec!["a", "c", "d", "rest", "i", "j"]);
+        assert!(r[0].flows.iter().all(|x| x.from == "o" || x.from == "rest"));
     }
 }
