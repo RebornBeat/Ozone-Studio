@@ -2,13 +2,13 @@
 
 **How to read:** each line is copied exactly from its source, newest document first. Status is AS RECORDED THERE on that date — many have been built or superseded since; nothing here was re-verified, and nothing was dropped to make the list shorter. The current, curated list is `MASTER_OPEN_ITEMS_2026-12-01.md`; the current summary is `FULL_STATE_2026-12-02.md`.
 
-Sources: 28 documents; 3956 carried lines.
+Sources: 28 documents; 4029 carried lines.
 
 | Document | Date | Lines carried |
 |---|---|---|
-| docs/FULL_STATE_2026-12-02.md | 2026-12-02 | 292 |
+| docs/FULL_STATE_2026-12-02.md | 2026-12-02 | 336 |
 | docs/evidence/full-review/REMAINING_2026-12-01.md | 2026-12-01 | 74 |
-| docs/MASTER_OPEN_ITEMS_2026-12-01.md | 2026-12-01 | 32 |
+| docs/MASTER_OPEN_ITEMS_2026-12-01.md | 2026-12-01 | 59 |
 | docs/FULL_STATE_AND_ALL_LEFT_2026-12-01.md | 2026-12-01 | 103 |
 | docs/CODE_CALL_GRAPH_REDUNDANCY_LEDGER_2026-12-01.md | 2026-12-01 | 7 |
 | docs/FULL_STATE_CAPTURE_2026-11-27.md | 2026-11-27 | 104 |
@@ -33,9 +33,9 @@ Sources: 28 documents; 3956 carried lines.
 | docs/HANDOFF_ZCODE_2026-10-06.md | 2026-10-06 | 20 |
 | docs/STATE_CAPTURE.md | 2026-09-19 | 53 |
 | docs/SESSION_HANDOFF.md | 2026-09-16 | 26 |
-| CHECKLIST.md | 2026-09-15 | 975 |
+| CHECKLIST.md | 2026-09-15 | 977 |
 
-## docs/FULL_STATE_2026-12-02.md  (2026-12-02; 292 lines)
+## docs/FULL_STATE_2026-12-02.md  (2026-12-02; 336 lines)
 
 ### 0. How far to trust this
 L6: - **Nothing since 2026-11-30 has been compiled or tested.** "Built" below means EDITED.
@@ -69,301 +69,353 @@ L29: - Readers: biology `ReadSbml` (catalyst / inhibitor only where the sboTerm 
 L30: - UI: the speaking waveform was random data; now a uniform activity pulse.
 L31: - Older checklist items S2 / S6 / S7 / S9 already had edits (T4 / T7 / T5 / T2); noted in CHECKLIST, not ticked (no live run).
 
+### 1.8 Later on 2026-12-02
+L34: - Code: dependency version constraints and features from the manifest; imported items also count type-annotation and inheritance uses.
+L35: - Readers: biology `ReadBioPax` (`.biopax`, BioPAX `.owl`). Math: `Requires` between labelled statements. Relationships now 469 emitted / 121 reserved / 7 derived / **73 to emit** (§6.2's table predates the last items; the ledger JSON is authoritative).
+L36: - Syntax check note: run `rustfmt --color never` (a coloured internal message had not been counted). `math/main.rs` has a rustfmt "trailing whitespace" internal message that predates this phase; it is not a syntax error.
+
 ### 3. Replaced behaviour (old path NOT kept — listed so nothing disappears silently)
-L37: - Geospatial `Geocode` / `ReverseGeocode`: model-guessed coordinates → the geocoder tool (no fallback).
-L38: - Geospatial relationship inference: 25-node threshold / 12-node chunks / 80-character cut → all pairs planned to the window.
-L39: - Hyperspectral absorption features: a model prompt over a 20-point sample → native measurement over the whole spectrum.
-L40: - Model-made values removed: geocode `importance`, biology enrichment FDR from a score, BCI defaults, sentiment 1/3 split, heuristic network metrics, invented default labels.
-L41: - Fixed caps replaced: first-N takes in voice loop, context aggregation and modality prompts; the 3D 256 MiB bound (now derived from memory — still a refusal above it).
+L42: - Geospatial `Geocode` / `ReverseGeocode`: model-guessed coordinates → the geocoder tool (no fallback).
+L43: - Geospatial relationship inference: 25-node threshold / 12-node chunks / 80-character cut → all pairs planned to the window.
+L44: - Hyperspectral absorption features: a model prompt over a 20-point sample → native measurement over the whole spectrum.
+L45: - Model-made values removed: geocode `importance`, biology enrichment FDR from a score, BCI defaults, sentiment 1/3 split, heuristic network metrics, invented default labels.
+L46: - Fixed caps replaced: first-N takes in voice loop, context aggregation and modality prompts; the 3D 256 MiB bound (now derived from memory — still a refusal above it).
 
 ### 4. New files
-L45: - assets/graph_derivation_rules.json
-L46: - assets/pipelines/modalities/biology/kgml.rs
-L47: - assets/pipelines/modalities/code/pysyn.rs
-L48: - assets/pipelines/modalities/dna/gff.rs
-L49: - assets/pipelines/modalities/network/netconf.rs
-L50: - assets/pipelines/modalities/proteomics/sif.rs
-L51: - assets/pipelines/shared/judge.rs
-L52: - assets/pipelines/shared/model_call.rs
-L53: - assets/pipelines/shared/window_batch.rs
-L54: - docs/CODE_CALL_GRAPH_REDUNDANCY_LEDGER_2026-12-01.md
-L55: - docs/EDIT_MANIFEST_2026-12-01.md
-L56: - docs/FULL_STATE_AND_ALL_LEFT_2026-12-01.md
-L57: - docs/MASTER_OPEN_ITEMS_2026-12-01.md
-L58: - docs/MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md
-L59: - docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md
-L60: - docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md
-L61: - docs/TEXT_RELATIONSHIPS_AND_GRAMMAR_REVIEW_2026-12-01.md
-L62: - docs/TEXT_WINDOWS_PATHS_AND_VOTES_REVIEW_2026-12-01.md
-L63: - docs/TO_EMIT_NEXT_TRIAGE_2026-12-01.md
-L64: - docs/WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md
-L65: - docs/WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md
-L66: - docs/WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md
-L67: - docs/evidence/full-review/REMAINING_2026-12-01.md
-L68: - src/graph_derive.rs
-L69: - src/orchestrator/code_relations.rs
-L70: - src/orchestrator/specialist_readers.rs
-L71: - src/privacy.rs
-L72: - tools/relationship_audit/gen_ui_emitted_edges.py
-L73: - ui/src/components/PrivacyChip.tsx
-L74: - ui/src/graphRenderers/emittedEdgeTypes.json
-L75: - ui/src/views/capture/ReviewStoreView.tsx
+L50: - assets/graph_derivation_rules.json
+L51: - assets/pipelines/modalities/biology/kgml.rs
+L52: - assets/pipelines/modalities/code/pysyn.rs
+L53: - assets/pipelines/modalities/dna/gff.rs
+L54: - assets/pipelines/modalities/network/netconf.rs
+L55: - assets/pipelines/modalities/proteomics/sif.rs
+L56: - assets/pipelines/shared/judge.rs
+L57: - assets/pipelines/shared/model_call.rs
+L58: - assets/pipelines/shared/window_batch.rs
+L59: - docs/CODE_CALL_GRAPH_REDUNDANCY_LEDGER_2026-12-01.md
+L60: - docs/EDIT_MANIFEST_2026-12-01.md
+L61: - docs/FULL_STATE_AND_ALL_LEFT_2026-12-01.md
+L62: - docs/MASTER_OPEN_ITEMS_2026-12-01.md
+L63: - docs/MODALITY_RELATIONSHIP_GAPS_ALL_2026-12-01.md
+L64: - docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md
+L65: - docs/TEXT_PATH3_COMBINED_DESIGN_2026-12-01.md
+L66: - docs/TEXT_RELATIONSHIPS_AND_GRAMMAR_REVIEW_2026-12-01.md
+L67: - docs/TEXT_WINDOWS_PATHS_AND_VOTES_REVIEW_2026-12-01.md
+L68: - docs/TO_EMIT_NEXT_TRIAGE_2026-12-01.md
+L69: - docs/WINDOWS_AND_CHUNKS_REVIEW_ALL_PIPELINES_2026-12-01.md
+L70: - docs/WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md
+L71: - docs/WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md
+L72: - docs/evidence/full-review/REMAINING_2026-12-01.md
+L73: - src/graph_derive.rs
+L74: - src/orchestrator/code_relations.rs
+L75: - src/orchestrator/specialist_readers.rs
+L76: - src/privacy.rs
+L77: - tools/relationship_audit/gen_ui_emitted_edges.py
+L78: - ui/src/components/PrivacyChip.tsx
+L79: - ui/src/graphRenderers/emittedEdgeTypes.json
+L80: - ui/src/views/capture/ReviewStoreView.tsx
 
 ### 5. Switches (environment)
-L78: | Switch | Default | Meaning |
-L80: | OZONE_READING_WINDOW | smallest chain window | reading window exported to pipelines |
-L81: | OZONE_SPAN_OUT_SCORE_FLOOR | 0 | span-out score floor |
-L82: | OZONE_PRIVACY_WINDOW_SECS | 900 | privacy chip look-back |
-L83: | OZONE_GRAPH_DERIVE_RULES | assets/graph_derivation_rules.json | derivation rules file |
-L84: | OZONE_JUDGE_INJECT | on | set `judge` on judged modality actions |
-L85: | OZONE_CODE_RELATIONS_AUTO | on | automatic SimilarTo |
-L86: | OZONE_CODE_REFACTORS_AUTO | on | automatic Refactors from history |
-L87: | OZONE_CODE_PYTHON_NATIVE / OZONE_CODE_RUST_NATIVE | off | native code paths |
-L88: | OZONE_CODE_PARITY | off | log regex-vs-native differences |
-L89: | OZONE_TEXT_GRAMMAR_EDGE_VOTES | on | vote on each grammar edge |
-L90: | OZONE_TEXT_ENTITY_TRAVERSAL / OZONE_TEXT_TOPIC_TRAVERSAL | on | traversal nominators |
-L91: | OZONE_3D_MAX_FILE_BYTES | derived | 3D size bound override |
-L92: | OZONE_SOURCE_PATH | set by the text pipeline from its Analyze file path | source path on rejected-candidate rows (was never set; wired 2026-12-02) |
+L83: | Switch | Default | Meaning |
+L85: | OZONE_READING_WINDOW | smallest chain window | reading window exported to pipelines |
+L86: | OZONE_SPAN_OUT_SCORE_FLOOR | 0 | span-out score floor |
+L87: | OZONE_PRIVACY_WINDOW_SECS | 900 | privacy chip look-back |
+L88: | OZONE_GRAPH_DERIVE_RULES | assets/graph_derivation_rules.json | derivation rules file |
+L89: | OZONE_JUDGE_INJECT | on | set `judge` on judged modality actions |
+L90: | OZONE_CODE_RELATIONS_AUTO | on | automatic SimilarTo |
+L91: | OZONE_CODE_REFACTORS_AUTO | on | automatic Refactors from history |
+L92: | OZONE_CODE_PYTHON_NATIVE / OZONE_CODE_RUST_NATIVE | off | native code paths |
+L93: | OZONE_CODE_PARITY | off | log regex-vs-native differences |
+L94: | OZONE_TEXT_GRAMMAR_EDGE_VOTES | on | vote on each grammar edge |
+L95: | OZONE_TEXT_ENTITY_TRAVERSAL / OZONE_TEXT_TOPIC_TRAVERSAL | on | traversal nominators |
+L96: | OZONE_3D_MAX_FILE_BYTES | derived | 3D size bound override |
+L97: | OZONE_SOURCE_PATH | set by the text pipeline from its Analyze file path | source path on rejected-candidate rows (was never set; wired 2026-12-02) |
 
 ### 6.1 Gates (nothing else can be called working before these)
-L98: 1. Host build (`-j1`, memory cap, build guard); every crate in `EDIT_MANIFEST_2026-12-01.md` (the code crate gained `quote`; its lock file updates offline).
-L99: 2. Rust tests (27 new test functions added in this phase, plus earlier ones).
-L100: 3. Live rows: `MASTER_TEST_GUIDE` §30 and `TEST_ROWS_PER_EDIT.md`.
-L101: 4. Parity: Python native vs regex vs `code_worker.py`; Rust native vs regex. Then decide the defaults.
-L102: 5. Text Path 1 / 2 / 3 comparison on the same files.
-L103: 6. EU sync and push: only on the operator's go.
+L103: 1. Host build (`-j1`, memory cap, build guard); every crate in `EDIT_MANIFEST_2026-12-01.md` (the code crate gained `quote`; its lock file updates offline).
+L104: 2. Rust tests (27 new test functions added in this phase, plus earlier ones).
+L105: 3. Live rows: `MASTER_TEST_GUIDE` §30 and `TEST_ROWS_PER_EDIT.md`.
+L106: 4. Parity: Python native vs regex vs `code_worker.py`; Rust native vs regex. Then decide the defaults.
+L107: 5. Text Path 1 / 2 / 3 comparison on the same files.
+L108: 6. EU sync and push: only on the operator's go.
 
 ### 6.2 Relationship types (468 emitted, 121 reserved with reason, 7 derived by rule, 74 to emit)
-L106: | Modality | Count | Types |
-L108: | 3D | 7 | DrivenBy, Drives, KeyframeAt, CollidesWith, CachedAs, ShaderConnectsTo, UVLayerOf |
-L109: | CAD | 7 | ParametricDrivesFeature, ConstrainsComponent, ToleranceChain, GDTAppliesTo, DatumOf, RequiresMaterial, MatesWidth |
-L110: | biology | 8 | Transcribes, ExpressedIn, OccursIn, CommunicatesWith, LigandReceptorOf, LocatedIn, CorrelatesWith, PhenotypeOf |
-L111: | control | 4 | Stabilizes, OutputsTrajectory, FeedforwardTo, NoisyFrom |
-L112: | depth | 4 | SurfaceGeometryOf, FillsVolume, ReconstructedFrom, RegisteredTo |
-L113: | dna | 1 | HomologousTo |
-L114: | electromagnetic | 5 | ObstructedBy, ReflectsFrom, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf |
-L115: | geospatial | 3 | LocatedAt, ServedBy, OnRoute |
-L116: | haptic | 5 | CharacterizesMaterial, CorrelatesWithNormal, SlidesOn, IdentifiesMaterial, DeformsUnder |
-L117: | hyperspectral | 2 | SimilarSpectralCurve, ClassifiedAs |
-L118: | kinematics | 2 | GearMatesTo, BioKinematicToMecha |
-L119: | math | 2 | Requires, References |
-L120: | network | 3 | LoadBalancedBy, AdvertisesPrefix, ForwardedBy |
-L121: | proteomics | 1 | CoexpressedWith |
-L122: | radar | 6 | DetectedAtRange, InterferesWith, DerivedFromPulse, DerivedFrom, VersionOf, RefinesTo |
-L123: | sonar | 9 | DetectedAtRange, ReconstructsTo, PenetratesTo, MovingWithVelocity, BeamformedFrom, ShadowedBy, PropagatesThrough, ScatteredBy, RefractedBy |
-L124: | sound | 3 | ReconstructsTo, DerivedFromRawWaveform, PropagatesVia |
-L125: | thermal | 2 | ThermalBridgeTo, HeatFluxThrough |
+L111: | Modality | Count | Types |
+L113: | 3D | 7 | DrivenBy, Drives, KeyframeAt, CollidesWith, CachedAs, ShaderConnectsTo, UVLayerOf |
+L114: | CAD | 7 | ParametricDrivesFeature, ConstrainsComponent, ToleranceChain, GDTAppliesTo, DatumOf, RequiresMaterial, MatesWidth |
+L115: | biology | 8 | Transcribes, ExpressedIn, OccursIn, CommunicatesWith, LigandReceptorOf, LocatedIn, CorrelatesWith, PhenotypeOf |
+L116: | control | 4 | Stabilizes, OutputsTrajectory, FeedforwardTo, NoisyFrom |
+L117: | depth | 4 | SurfaceGeometryOf, FillsVolume, ReconstructedFrom, RegisteredTo |
+L118: | dna | 1 | HomologousTo |
+L119: | electromagnetic | 5 | ObstructedBy, ReflectsFrom, AntennaPatternOf, TemporallyCorrelatedWith, PropagationModelOf |
+L120: | geospatial | 3 | LocatedAt, ServedBy, OnRoute |
+L121: | haptic | 5 | CharacterizesMaterial, CorrelatesWithNormal, SlidesOn, IdentifiesMaterial, DeformsUnder |
+L122: | hyperspectral | 2 | SimilarSpectralCurve, ClassifiedAs |
+L123: | kinematics | 2 | GearMatesTo, BioKinematicToMecha |
+L124: | math | 2 | Requires, References |
+L125: | network | 3 | LoadBalancedBy, AdvertisesPrefix, ForwardedBy |
+L126: | proteomics | 1 | CoexpressedWith |
+L127: | radar | 6 | DetectedAtRange, InterferesWith, DerivedFromPulse, DerivedFrom, VersionOf, RefinesTo |
+L128: | sonar | 9 | DetectedAtRange, ReconstructsTo, PenetratesTo, MovingWithVelocity, BeamformedFrom, ShadowedBy, PropagatesThrough, ScatteredBy, RefractedBy |
+L129: | sound | 3 | ReconstructsTo, DerivedFromRawWaveform, PropagatesVia |
+L130: | thermal | 2 | ThermalBridgeTo, HeatFluxThrough |
 
 ### 6.3 By area
-L130: - Code: `MASTER_OPEN_ITEMS` §H (graph-level data-flow nodes, JS/TS flows, other lockfiles, `Method` nodes decision, identifier references beyond annotated types, one-line Python bodies, metric quality, code-graph-mcp retirement checklist).
-L131: - Text: tests for the new votes; comparison runs; hub-node topics.
-L132: - Windows / size: 3D streaming readers (a real design); per-modality threshold review (audio, proteomics, IMU, control, EEG, geospatial, haptic, BCI, EM, 3D — image and video done).
-L133: - Call sites: threshold → judged rows from 118; the 18 "NEEDS SITE" register rows not covered by this phase; BCI labelled data; biology pathway membership.
-L134: - Hits: learners (decided: never pre-answer a vote; needs live verdict volume and a held-out evaluation).
-L135: - UI: J16; contribution counters (no real source yet); node styling for modalities without a renderer; App.css duplicate selectors (needs a visual pass); verify list (CHECKLIST 191–198, L204–L209).
-L136: - Routing: BioPAX reader (GTF, SBML and GMT built after this capture); network dumps without a recognised first row. (Corrected: the link step reports no route at all, only rejections.)
+L135: - Code: `MASTER_OPEN_ITEMS` §H (graph-level data-flow nodes, JS/TS flows, other lockfiles, `Method` nodes decision, identifier references beyond annotated types, one-line Python bodies, metric quality, code-graph-mcp retirement checklist).
+L136: - Text: tests for the new votes; comparison runs; hub-node topics.
+L137: - Windows / size: 3D streaming readers (a real design); per-modality threshold review (audio, proteomics, IMU, control, EEG, geospatial, haptic, BCI, EM, 3D — image and video done).
+L138: - Call sites: threshold → judged rows from 118; the 18 "NEEDS SITE" register rows not covered by this phase; BCI labelled data; biology pathway membership.
+L139: - Hits: learners (decided: never pre-answer a vote; needs live verdict volume and a held-out evaluation).
+L140: - UI: J16; contribution counters (no real source yet); node styling for modalities without a renderer; App.css duplicate selectors (needs a visual pass); verify list (CHECKLIST 191–198, L204–L209).
+L141: - Routing: (GTF, SBML, GMT and BioPAX readers built after this capture); network dumps without a recognised first row. (Corrected: the link step reports no route at all, only rejections.)
 
 ### 6.4 Older open work (NOT re-audited in this phase — carried as recorded)
-L140: - A. Partially built — what is left
-L141: - B. Not built — by priority (P1 first)
-L142: - C. Not built — edits that live in other documents (no row in the edit tables above)
-L143: - D. Not run / not observed (gates and tests)
-L144: - E. Not reviewed (operator-deferred) — to be done by Ozone's own graph traversal
-L145: - F. Decisions still open (each blocks the edits named)
-L146: - G. Added 2026-11-15 (after the methodology apply)
-L147: - H. Jurisdiction review redesign (operator 2026-11-15; docs/JURISDICTION_REVIEW_REDESIGN_2026-11-15.md) — none built
-L148: - I. Status of J0–J6 after live run 02 (2026-11-15)
-L149: - J. P2P and the 4 pending methodology updates (2026-11-15)
-L150: - K. Gates inside the simulation loop (operator 2026-11-15; docs/GATES_IN_SIMULATION_LOOP_2026-11-15.md) — none built
-L151: - L. 2026-11-27 → 11-30 (additive; levels: PARSE-ONLY / COMPILED / UNIT-TESTED / REAL-DATA / LIVE)
-L152: - M. DECISIONS 2026-11-30 (operator: "you decide on all open")
-L153: - N. EDITS 2026-11-30 evening (operator: "leave it running … ensure all captured and all edits before restart; no omission, no work dropped")
-L154: - P. VOICE BOX: every open item carried from the voice ledgers (2026-11-30 reconciliation; levels exactly as each ledger records them)
-L155: - Q. CALL SITES DESIGNED, NOT BUILT (CALL_SITE_EXPANSION_REVIEW §A "NEEDS SITE"): 18, to BUILD (operator rule: nothing stays designed-only)
-L156: - R. Restart build window: STOPPED on the operator's instruction ("no build, no test", 2026-11-30 ~23:25 UTC); partial results, exact
-L157: - T. DECISIONS 2026-12-01 (operator: "never kill — pause and resume … keep yes for review … you decide on all other open decisions … ensure al
-L158: - U. OPERATOR RULINGS + EDIT PHASE (2026-12-01 ~15:50 UTC: "provider down … of course it's paused … pause/resume properly … path 1 and 2 are mor
-L159: - V. 2026-12-01 third pass — captured (additive)
+L145: - A. Partially built — what is left
+L146: - B. Not built — by priority (P1 first)
+L147: - C. Not built — edits that live in other documents (no row in the edit tables above)
+L148: - D. Not run / not observed (gates and tests)
+L149: - E. Not reviewed (operator-deferred) — to be done by Ozone's own graph traversal
+L150: - F. Decisions still open (each blocks the edits named)
+L151: - G. Added 2026-11-15 (after the methodology apply)
+L152: - H. Jurisdiction review redesign (operator 2026-11-15; docs/JURISDICTION_REVIEW_REDESIGN_2026-11-15.md) — none built
+L153: - I. Status of J0–J6 after live run 02 (2026-11-15)
+L154: - J. P2P and the 4 pending methodology updates (2026-11-15)
+L155: - K. Gates inside the simulation loop (operator 2026-11-15; docs/GATES_IN_SIMULATION_LOOP_2026-11-15.md) — none built
+L156: - L. 2026-11-27 → 11-30 (additive; levels: PARSE-ONLY / COMPILED / UNIT-TESTED / REAL-DATA / LIVE)
+L157: - M. DECISIONS 2026-11-30 (operator: "you decide on all open")
+L158: - N. EDITS 2026-11-30 evening (operator: "leave it running … ensure all captured and all edits before restart; no omission, no work dropped")
+L159: - P. VOICE BOX: every open item carried from the voice ledgers (2026-11-30 reconciliation; levels exactly as each ledger records them)
+L160: - Q. CALL SITES DESIGNED, NOT BUILT (CALL_SITE_EXPANSION_REVIEW §A "NEEDS SITE"): 18, to BUILD (operator rule: nothing stays designed-only)
+L161: - R. Restart build window: STOPPED on the operator's instruction ("no build, no test", 2026-11-30 ~23:25 UTC); partial results, exact
+L162: - T. DECISIONS 2026-12-01 (operator: "never kill — pause and resume … keep yes for review … you decide on all other open decisions … ensure al
+L163: - U. OPERATOR RULINGS + EDIT PHASE (2026-12-01 ~15:50 UTC: "provider down … of course it's paused … pause/resume properly … path 1 and 2 are mor
+L164: - V. 2026-12-01 third pass — captured (additive)
 
 ### 7. Soft spots to watch at the first build / run
-L163: - Uncompiled code at this volume will produce type errors; expect them first in the new readers, `pysyn`, and the code pipeline.
-L164: - Cost: the default-on switches multiply model calls; the automatic code relations grow with project size (only new or changed pairs are judged).
-L165: - `linked_graph_candidates` names a graph a text span MAY be about, not a verified per-span link.
-L166: - The silent regex fallback when `rustsyn` cannot parse a file.
+L168: - Uncompiled code at this volume will produce type errors; expect them first in the new readers, `pysyn`, and the code pipeline.
+L169: - Cost: the default-on switches multiply model calls; the automatic code relations grow with project size (only new or changed pairs are judged).
+L170: - `linked_graph_candidates` names a graph a text span MAY be about, not a verified per-span link.
+L171: - The silent regex fallback when `rustsyn` cannot parse a file.
 
 ### 9. Second capture (2026-12-02, HEAD be9cefd) — all prior states carried
-L175: - **Every earlier state / status / ledger document is carried VERBATIM** in `docs/CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (generated by `tools/state_capture/carry_open_items.py`): 28 state / ledger documents = 3952 lines, plus 133 other documents = 501 self-marked open lines. Status there is as recorded on each date, NOT re-verified; many are built since. That file is the guarantee nothing dropped; §6 above and `MASTER_OPEN_ITEMS` are the curated view.
-L176: - Totals since 2026-12-01 00:00: 168 commits; 139 files (+12,985 / −974); 34 added, 0 deleted, 0 renamed; Rust 72 files (+7,737 / −583); UI 17 files; docs 37 files; 25 modality and 3 general pipelines touched; 30 new test functions; relationships 468 emitted / 121 reserved / 7 derived / 74 to emit.
-L177: - Verification unchanged: not compiled, no tests run, no live run. Mechanical shape check COMPLETED: `tools/edit_check/shape_check.py` (struct fields incl. `Self {}`, uncovered enum variants, argument counts, undeclared modules / missing Cargo dependencies, broken `#[path]`) — 0 findings on the tree; each kind except enum variants was shown to fire on a planted defect in a throwaway copy. It is not a type checker.
-L178: - Also after the second capture: lockfiles yarn / pnpm / poetry / Pipfile / go.sum and manifests go.mod / pyproject; import aliases counted and kept; uncommitted work of 9 old agent worktrees preserved as patches in `docs/evidence/worktree-snapshots-2026-12-02/` (not merged; mostly already in main, not proven line by line).
+L180: - **Every earlier state / status / ledger document is carried VERBATIM** in `docs/CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (generated by `tools/state_capture/carry_open_items.py`): 28 state / ledger documents = 3952 lines, plus 133 other documents = 501 self-marked open lines. Status there is as recorded on each date, NOT re-verified; many are built since. That file is the guarantee nothing dropped; §6 above and `MASTER_OPEN_ITEMS` are the curated view.
+L181: - Totals since 2026-12-01 00:00: 168 commits; 139 files (+12,985 / −974); 34 added, 0 deleted, 0 renamed; Rust 72 files (+7,737 / −583); UI 17 files; docs 37 files; 25 modality and 3 general pipelines touched; 30 new test functions; relationships 468 emitted / 121 reserved / 7 derived / 74 to emit.
+L182: - Verification unchanged: not compiled, no tests run, no live run. Mechanical shape check COMPLETED: `tools/edit_check/shape_check.py` (struct fields incl. `Self {}`, uncovered enum variants, argument counts, undeclared modules / missing Cargo dependencies, broken `#[path]`) — 0 findings on the tree; each kind except enum variants was shown to fire on a planted defect in a throwaway copy. It is not a type checker.
+L183: - Also after the second capture: lockfiles yarn / pnpm / poetry / Pipfile / go.sum and manifests go.mod / pyproject; import aliases counted and kept; uncommitted work of 9 old agent worktrees preserved as patches in `docs/evidence/worktree-snapshots-2026-12-02/` (not merged; mostly already in main, not proven line by line).
+
+### 10.1 Completed since §9
+L188: | what | where |
+L190: | JavaScript / TypeScript data flow | code/jsflow.rs |
+L191: | Threshold review of the ten remaining modalities; invented values absent; BCI judged sites; no assumed 70 kg body mass; its four leftovers | audio, haptic, electromagnetic, BCI, IMU, 3D |
+L192: | Relationships: all 72 captured, 35 built (29 from stated data, 6 judged sites); 505 emitted, 37 to emit | `TO_EMIT_NEXT_ALL_2026-12-02.md` |
+L193: | Readers: FreeCAD expressions, `haproxy.cfg`, MaxQuant `proteinGroups.txt`, `bgpdump -m` tables | CAD, network, proteomics |
+L194: | Fake successes made honest: kinematics gear / cam / from-CAD; proteomics mass-spec, pathway mapping, PPI network; network routing analysis | |
+L195: | Depth plane extraction no longer repeats a plane, has no cap of 10, reports no invented area | depth |
+L196: | Checker: enum variant definitions are not struct literals | tools/edit_check/shape_check.py |
+
+### 10.2 Left (the full list stays in `MASTER_OPEN_ITEMS_2026-12-01.md`)
+L199: - Build, unit tests, live runs, parity runs: none has happened. This is the largest risk.
+L200: - 37 relationship types need a field their analysis does not carry (`TO_EMIT_NEXT_ALL` §C).
+L201: - Native producers for the other lists behind the built types (`TO_EMIT_NEXT_ALL` §E).
+L202: - Not implemented, now failing honestly (`MASTER_OPEN_ITEMS`, 2026-12-03 stub sweep).
+L203: - The six judged sites have not met a real model; each asks about one partner per subject only.
+L204: - Stub sweep limit: a fake success that calls other methods would not have been found.
+
+### 10.3 Decisions
+L207: - 2026-12-03 operator: no cap on judged volume (co-expression asks one question per protein).
 
 ### Appendix — every commit since 2026-12-01 00:00 (oldest first)
-L181: - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
-L182: - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving
-L183: - 623cb78 CC: register S4 correction (config.toml api_key IS used by chain calls — my earlier statement was wrong), S9 rejected paragraph candidates dropped without review
-L184: - 9326e91 CC: register S9 add (line 2 also rejected: transcript heading to zero paragraphs), S4 config.toml decision re-confirmed (leave)
-L185: - 7bb2f8a CC: CHECKLIST additive 2026-12-01 (built vs found-live-not-built)
-L186: - 872ed43 CC: register S10 — no I-Loop speech this run: BitNet voter never returned a usable YES; voice votes are not captured (gap)
-L187: - 5809403 CC: S11 — BitNet CLI prompt in the model's own chat template (EOS ends the turn: 13 tokens/30 s vs ~2k tokens/4.5 min); vote parser reads every answer object (host test pending); register S11
-L188: - 6a9d378 CC: S11 fix 2 tested (k_validation 7/7); S5 add karate.gml routed as Text
-L189: - 8a7c12d CC: S11b — BitNet CLI stops at its own end-of-turn marker <|im_sep|> and trims end markers; real voice vote 6 min/2047 tokens -> 11 s/11 tokens, clean YES (verified, live)
-L190: - da00273 CC: S11c — BitNet keep-warm server route gets the same end-of-turn stop + trim (both optional routes verified with the real vote); voice spoken 13:04 UTC; S12 privacy review (keep-warm URL not classified; no per-call …
-L191: - 5328e25 CC: S13 captured — P2P connection and PRIVACY (Local only) are two separate indicators (operator ruling); design + build order, not built
-L192: - c6f7059 CC: REMAINING_2026-12-01 consolidated list (A blocking presentation … H decisions) + pointer in ALL_REMAINING
-L193: - e588e42 CC: S5 fixed — file_link writes the coarse container modality (fine name in keywords), loud CreateContainer failures, re-link repairs a missing container; 6 real files now have containers (live)
-L194: - 77fa8af CC: register S14 (.gml routed text though network has a native GML reader — stale table, operator decision; IMU csv correct per table), S15 (text 1800 s ceiling kills line transcripts; retries restart from zero)
-L195: - cc0e95c CC: register T — decisions 2026-12-01 (T1 never kill: pause/resume; T2 rejected candidates kept for review; T3 .gml to native network reader; T4 3-way vote; T5 vote site/exclusion on all paths; T6 voice votes captured…
-L196: - 7e0f863 CC: T1 no time-based kill (executor ceiling, progress_bounded, adapter backstop, I-Loop wait) — stalls are warned, never killed; T2 rejected text candidates kept for review; T3 .gml -> graph tool network (native ReadE…
-L197: - caf3be5 CC: T6 voice confirmation votes captured (voice_profile_confirm); T7 task executor never walks amt-loop lifecycle records (breaks the InitialBuild self-feeding AMT loop, S6). EDITED
-L198: - 0c9fa02 CC: T5/S7 root cause — /model/call exclusion compared chain ids to reported model_used labels (never matched); excluded_chain_id matches every reported label + unit test. EDITED
-L199: - 5721239 CC: CHECKLIST additive — S5/S11 live, T1–T11 status
-L200: - 74db34a CC: capture all 2026-12-01 edits in every ledger — TEST_ROWS_PER_EDIT rows, ZERO_SHOT_CALL_REGISTRY §41, CALL_SITE_EXPANSION_REVIEW §A 70–79, FULL_STATE §16, GRAPH_PATH_DIVERGENCE §15, PIPELINE_TESTS_NEEDED update, VO…
-L201: - 89914f4 CC: test guides fully updated — MASTER_TEST_GUIDE §29 (all pipelines on real files, all flows, monitoring) + LIVE_SURGERY plan §12 (run log, protocol additions); call graph asset regenerated (+voice_profile_confirm)
-L202: - 0753f1f CC: regenerate system call graph asset (2026-11-17 → 12-01: + site voice_profile_confirm)
-L203: - 5b7f95e CC: register S16 — doctrines vs methodologies (present / missing; new checkpoint methodology from the meta loop)
-L204: - 23fbc3c CC: register S17 (keyword_validate: 28,636 failed calls today on the missing env key, never pauses) + S18 (493 calls held as card_number, likely utterance-ID false positive, unverified)
-L205: - 0435dc8 CC: W4 live checks — T6 voice votes captured (LIVE-OK); S19 T5 exclusion not effective live (vote reached the proposer via a fallback entry claude-code not in [models.fallback]) — open, evidence recorded
-L206: - 3ce62c3 CC: S19/T5b — PromptInput carries exclude_models (serde dropped it on every nested call); prompt rebuilt
-L207: - 0cf8b38 CC: S19 live note — last self-answered vote came from a pre-rebuild prompt process (dropped exclude_models)
-L208: - b0200a4 CC: capture audit — T5b + S16–S19 + W4 in every ledger (TEST_ROWS, ZERO_SHOT §41, CALL_SITE §A 80–82, FULL_STATE §16, PIPELINE_TESTS, REMAINING, CHECKLIST); prompt unit tests 3/3
-L209: - 9a7e42b CC: CALL_SITE §A 83 — T6 voice_profile_confirm capture
-L210: - 22421f4 CC: T5/T5b LIVE-OK (votes skip the proposer); S20 BitNet concurrent votes 219–334 s each (local voter on the concurrent route)
-L211: - 2c257a3 CC: register S21 — text votes failing on OpenRouter: 429 per-minute on the free pool + router served a tool-call-only model (HTTP 400); T4 urgency
-L212: - 9643c92 CC: T2 LIVE-OK (first rejected paragraph kept for review); its votes had failed (S21+S2) — T4 urgent
-L213: - d8b2e61 CC: T4 — a failed/unparseable vote is re-asked with backoff (5 s doubling, held 60 s), never counted as no; fail-closed unchanged; test added. EDITED, building
-L214: - 7428342 CC: T4 unit-tested (text crate 45/0/1); host build running
-L215: - e5c42ab CC: T4 host tests 395/0; release building
-L216: - 43e5278 CC: capture audit 2 — T4, T2/T5 live results, S20, S21 in every ledger (ZERO_SHOT §41, CALL_SITE 84–86, FULL_STATE §16, PIPELINE_TESTS, REMAINING B4–B6/C11–C13, MASTER_TEST §29)
-L217: - de7b906 CC: close last audit gaps (S20 test row; T5b / S20 in PIPELINE_TESTS)
-L218: - baa0a6d CC: W5 host restart — T4 live, verifying
-L219: - 7deec16 CC: text windows / paths / votes review (S22) — original intent vs running code: Path 1 window, rejection moves the window, rejected spans lose sentences in the mixed case, SLM→Path2 not wired, T4 holds the window; 7 …
-L220: - 0eb38a6 CC: register U — operator rulings (T4 stays: provider down = pause; paths are test options for any model; windows everywhere) + edit-phase list U1–U11 (no build, no test)
-L221: - 3d8b914 CC: U0 corrected — routing-not-wired is a real gap; paths 1/2 are for testing to derive a combined default Path 3 for all models; U1 env selector withdrawn (refused, nothing written)
-L222: - ba3c308 CC: Text Path 3 combined default — design draft from Path 1/Path 2 strengths (code + live evidence) + confirming test plan; operator review before edits
-L223: - 23ea227 CC: FULL_STATE_AND_ALL_LEFT_2026-12-01 — every ledger swept: done-live, E1–E15 to build, grafts vs forks review (merge-back live, UI shows forks not grafts), verify / decide / test / data lists; CHECKLIST additive sta…
-L224: - 2d9e53a CC: E1 Path 1 gap coverage (every chunk byte under a sentence) + E2/T1b per-chunk checkpoint resume for text (same key as the reuse store; restores chunk + carries). EDITED, not compiled
-L225: - a0052d2 CC: E5/S17 — keyword validation/settle calls carry the meta-chain model (as other loops) and PAUSE the pass on a missing key / no model (resume next pass). EDITED; agent-load consequence recorded
-L226: - bb732fe CC: E7/S18 verified (utterance IDs pass Luhn by chance: 8/82) — card detector also requires a card layout + network prefix, test added; E6/S21 no reliable edit (router-side tool-only model, unnamed) recorded. EDITED
-L227: - 50801a1 CC: E8/T8/S13 — PRIVACY indicator separate from P2P: host destination record (src/privacy.rs) fed by the jurisdiction classifier for every model + agent call, keep-warm URL classified (S12a), GET /privacy/status, Priv…
-L228: - 1cff9cb CC: E12 — AMT graft provenance (metadata on grafted branches + amt/grafts.jsonl + GET /amt/grafts) and the lineage view shows grafts beside forks; stale merge-back v2 labels corrected. EDITED
-L229: - 2418137 CC: E11 vault item (b) satisfied by existing code (env fallback + per-child vault env injection); no edit
-L230: - 15e14fc CC: E14 review store — GET /capture/rejected-candidates + Capture 'Review store' tab (rejected candidates + unparsed replies); E13 finding: UI plan E2/E4/E5 already built (stale checkboxes). EDITED
-L231: - 970d351 CC: E9 — windows/chunks reviewed per site (text windowing kept text-only): OZONE_READING_WINDOW (smallest chain window), shared window_batch.rs for independent items, established windows_for for relations, union-find …
-L232: - 3c8cad8 CC: E9 pass 2 — all-pairs window plan (geo/CAD, non-recursive), IMU/BCI time-series carry + keyed answers, sound group join, enrichment query chunking, per-field cuts removed, invented failure labels/defaults removed,…
-L233: - a2863c3 CC: E9 5.2 — consciousness gate judges the whole AMT in window spans (asymmetric merge: any Decline, else any non-Proceed, else Proceed); host trim sites reviewed per site (§8). EDITED
-L234: - 79f894d CC: E9 §8 batch 1 — compliance and simulation judged per span (asymmetric/lowest merges), request never cut (recorded when over share), rule gate per branch span (intersection); shared split_into_line_spans. EDITED
-L235: - 299c9fe CC: E9 §8 batch 2 — previous step outputs newest-first whole (older referenced, never the newest cut), blueprint drafted per branch span with merge, oversize AMT chunks re-chunked keeping provenance. EDITED
-L236: - 5d880c9 CC: E14 complete — T1 stall rows + T4 vote re-ask rows captured (stalls.jsonl / vote_retries.jsonl), GET /capture/stalls-and-retries, shown in the Review store tab. EDITED
-L237: - 5fe2643 CC: E10 — shared judge.rs (yes/no strength-N judgement site for pipeline crates via k_validation, T4 backoff); §A 57 PCB decoupling judged in CAD ReadKicadPcb (judge flag; unjudged = labelled nominations, judged NO = …
-L238: - ec06700 CC: E10 §A 60 — shared model_call.rs (pipeline-9 call + capture for crates without one); eeg SignalWindows judge flag: every |r|-nominated channel pair judged 'functionally related?' (strength-N yes/no, channel eviden…
-L239: - 93f39ca CC: E10 §A 62/64 — audio AnalyzeMusic judge flag: each template-nominated chord judged 'is this segment chord X?' with measured chroma + concentration (NO → 'N', basis records the rejection), each novelty-nominated se…
-L240: - ba14abc CC: E10 §A 63 — thermal ComputeTileZones judge flag: each detail→PartOf nomination judged with both zones' measured evidence (NO keeps the row, marked rejected; grid.py makes no edge); unjudged PartOf labelled a nomin…
-L241: - ed5fbe4 CC: E10 §A 40/41 — structure-file content sniff in the shared route table (.pdb/.ent HETATM-only → chemistry; .cif macromolecular _atom_site with standard residues → proteomics) + file_link judgement for AMBIGUOUS con…
-L242: - 7515b34 CC: E10 §A 53/59 — biology ReadRegulatoryNetwork judge flag: each distinct free-text sign label judged activation / repression (neither = unknown kept; FFL coherence recomputed), out-degree upper-quartile nominees jud…
-L243: - fc4af20 CC: E10 §A 45 — chemistry borderline bonds: infer_bonds records pairs within ±0.15 Å of the rule cutoff; AnalyzeMolecule judge flag judges each 'is there a covalent bond?' (YES adds/keeps, NO removes; bond_dir kept al…
-L244: - 03acc15 CC: E10 §A 48 — hyperspectral RX anomalies: judge flag groups nominated pixels into 8-connected regions and judges each 'genuine anomaly warranting review?' with measured evidence (size, bbox shape, max/mean RX vs thr…
-L245: - eb4a001 CC: E10 §A 47 — haptic ClassifyTexture judge flag: references judged in |ΔRa| order 'is this surface material X?' (Ra/Rz/spectral evidence) until a YES; none → 'no reference matched (judged)'; verdicts kept on the cla…
-L246: - aa40dee CC: E10 §A 51 — eeg Analyze judge flag: each distinct annotation text gets one proposal call (an EventType or none) then a strength-N yes/no confirmation; confirmed → typed events, else Custom(text) kept; proposals + …
-L247: - b03bd17 CC: E10 §A 39 — IMU CreateGraph judge flag: near-tie dominant axes (second/largest std ratio >= 0.9 nominates) judged 'meaningful dominant axis?'; NO keeps the measured nodes, provisional, verdict in content. EDITED
-L248: - 6f30507 CC: E10 §A 43 — CAD AnalyzeFile judge flag: every OPEN shell judged 'intended open surface or modelling error?' with measured topology evidence (faces by surface type, edges, vertices, bbox, the file's other bodies); …
-L249: - 7d57c53 CC: E10 §A 42/46 — awaiting_extractor now records an extractor capability gap (the established closure family: ripple, methodology gap, Marketplace wanted; necessity vote where a walk needs it); BCI EstimateCognitiveS…
-L250: - 14ea303 CC: E10 wiring + capture — host route payloads set judge (chemistry, eeg, hyperspectral AnalyzeEnvi incl. RX review in results, CAD AnalyzeFile); register E10, TEST_ROWS, CALL_SITE review §A built, ZERO_SHOT registry …
-L251: - c34e7b1 CC: full state capture — FULL_STATE_AND_ALL_LEFT §8 (done E1-E14 incl. E9/E10, findings, left E3/E4/E15 + leftovers, operator decisions, build/test list), REMAINING update, MASTER_TEST_GUIDE §30, PIPELINE_TESTS_NEEDED
-L252: - 57f7a02 CC: decisions recorded (FULL_STATE §9); S20 — one local CLI inference per model at a time (pid lock, votes queue); compliance check re-asked with T4 backoff, never given up. EDITED
-L253: - c1dd7b1 CC: E3/E4 — text Path 3 as the combined default (layout-nominated paragraphs, sentences first, no per-paragraph votes, cross-chunk carry) and host Auto → Path 3 (model-class split removed); Paths 1/2 stay selectable. …
-L254: - 6936a96 CC: E15 — doctrines without a methodology seeded once as methodology gaps for the meta loop (marker-guarded); full-state §10 (E3/E4/E15 done, left list). EDITED
-L255: - 4dfeb2d CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, corrections validated on meaning keeping the original, paragraph boundaries = layout nominate…
-L256: - 9b8c4b4 CC: tool selection — word overlap only NOMINATES (select_tools / choose_provider_tools); each nominee judged strength-N yes/no 'does this tool serve this step?' (judge installed from the orchestrator executor; dropped…
-L257: - ea2fdc0 CC: blueprint branch coverage as a judgement site (ensure_branch_coverage: strength-N per AMT branch, uncovered → Address step; the removed reconciliation pass restored properly); review of methodology/tool/blueprint/…
-L258: - df8c0c7 CC: tool search proposal call site (zero-shot nominates by meaning when word overlap + judgement leave nothing; same strength-N judgement confirms). EDITED
-L259: - f42af34 CC: methodology gather is GRAPH FIRST — span-out along the run's captured graphs (attached files, prompt modality/chunk graphs, project, workspace) reaches Methodology containers by edges; keyword search second adds w…
-L260: - 641620e CC: step-time capability identification (identify_step_capability_gaps): per step, one captured zero-shot call names capabilities nothing registered/gathered provides; they enter the established closure (necessity vot…
-L261: - de297e6 CC: text relationships review + edits — paragraph nodes and Document>Section>Paragraph>Sentence hierarchy (sections nested by level), Follows/Precedes sentence order, Coreferences edge (was SimilarTo), ModalityReferen…
-L262: - bf47aea CC: text grammar structure in the graph — GrammarVerb/GrammarModifier nodes, SubjectOf/ObjectOf/ModifiedBy edges (modifies carried through), invented 'Performs' default removed; UI renderers for Paragraph, GrammarVerb…
-L263: - 851fa59 CC: full state §12 — review round 3 (graph-first gather, step-time capability identification, text relationships review, multi-tool/methodology verified); test rows
-L264: - 76a8447 CC: per-modality relationship capture — 177 unreserved declared-but-never-emitted types (class + reach), J1-J16 re-verified, spec §8/§26 code-analysis designs captured as not built, document inventory; register / test…
-L265: - 4539a4d CC: no-caps pass — span-out score floor 0 (budget-bound), pipeline-side verdicts recorded as training hits (record_judgment_sample), geospatial/video/IMU/chemistry caps removed (+ cell-grid near contacts for any size)…
-L266: - 86eb237 CC: full capture pass — edit manifest (85 commits / 89 files, none missing), per-type decisions for all 177 relationship gaps (DERIVE 106 / JUDGE 42 / RESERVE 20 / XMOD 9), text paragraph+window mechanics + the per-mo…
-L267: - cd5c1e3 CC: gap completion — graph_derive engine (data-driven rules, POST /graph/derive, 2 tests) + 7 derived rules; reserved_edge_types.json: 71 RESERVE/XMOD/JUDGE gaps with reasons + 97 DERIVE to_emit_next with the data the…
-L268: - 47750ef CC: host CreateGraph payloads carry judge:true; 3D file bound derived from available memory (was fixed 256 MiB); master open items updated (hits consumer finding, what closed, what remains). EDITED
-L269: - a870067 CC: currency review — reserved_edge_types.json de-duplicated (every never-emitted type in exactly one bucket: 670 = 445 emitted + 121 reserved + 7 derived + 97 next; 190 stale/duplicate entries removed); dated state n…
-L270: - a6693c5 CC: text_modality_guide.md — implementation status banner (2026-12-01)
-L271: - a828ed5 CC: modality guides (expansion, per-modality fan-out, zero-shot expansion, tool affinity) carry the current rules (windows, nominate-vs-judge, relationship buckets, no invented values, hits, UI renderers, ledgers); ma…
-L272: - b35a3fa CC: relationship ledger ratchet — audit script --check-buckets (no silent / duplicate / unreasoned type; run today: clean) + Rust test; baseline refreshed to today's emission. EDITED
-L273: - 2d961aa CC: ZERO_SHOT registry §44 — host-side call sites of this phase (step capability gaps, tool search proposal, tool selection, branch coverage, per-span judgements, text relation vote, sentiment spans)
-L274: - 26584c3 CC: cross-modal link bug — the host sent one LinkToModality shape with relationship names that are not variants of text/image/audio/video/math/chemistry/dna/eeg's enums (failed to deserialize) and a shape 3D/CAD/kinem…
-L275: - 7b89dd2 CC: text — strength-N judgement of every grammar relationship before it can become an edge (rejected → review store; switch OZONE_TEXT_GRAMMAR_EDGE_VOTES), far cross-sentence pairs nominated by shared entities beyond …
-L276: - d556c40 CC: judgment rollup — GET /capture/judgment-rollup streams the whole judgment_samples.jsonl (every host + pipeline verdict) and rolls it up per kind (+ per subject on request), no sampling or limit; shown in the Revie…
-L277: - 9a210c8 CC: verification record — UI tsc --noEmit clean, 54 changed Rust files parse, ledger check passes (no build, no tests run)
-L278: - f82082f CC: FULL_STATE §16 — full snapshot of finalized / built-edited / designed-not-built / left-to-design / not-run + ledger map
-L279: - 347d9ee CC: text — ContainedBy inverse emitted for every Contains edge. EDITED
-L280: - 25f2893 CC: text — cross-chunk coreference merge (nominate by canonical form, strength-N vote decides, rejected → review store). EDITED
-L281: - d94d9f5 CC: text Phase 4 — confirm existing paragraphs against graph evidence (nominate graph-tied adjacent pairs, strength-N vote, merge or review row). EDITED
-L282: - 46085ba CC: radar LocatedAt — target → GeographicLocation node from the measured geo position (none when absent); ledger moved (96 to_emit_next). EDITED
-L283: - c17ba29 CC: to_emit_next triage — what is buildable from present data vs what needs extractor carriage; radar/sonar probes recorded
-L284: - 456e0cb CC: decision — hits learners never pre-answer a vote; rollup feeds review order + held-out-evaluated nominator (FULL_STATE §17)
-L285: - bc46090 CC: code — documentation_coverage (file) + has_doc (function), measured from doc-comment lines with the window stated on the node. EDITED
-L286: - 946e803 CC: code — first model call sites: architectural layer (per file) and design pattern (per class) as strength-N yes/no judgements, nominated by path / class name; off unless CreateGraph.judge. EDITED
-L287: - 37abae1 CC: code — manifest classification: DependsOn carries dependency_kind (direct/dev/build/peer/optional) read from the nearest Cargo.toml / package.json / requirements.txt; unlisted = null, not defaulted. EDITED
-L288: - 32b98ba CC: code — package usage: DependsOn edge lists imported items with measured call counts (basis stated). EDITED
-L289: - 2458ec2 CC: code — structural test_coverage (file) + tested_by (function) from the Tests edges, basis stated. EDITED
-L290: - 7578836 CC: code — TypeDependency: function → in-file class/type References edges by whole-identifier match on parameter/return types, with role + type text. EDITED
-L291: - 83a4c7f CC: capture — MASTER_OPEN_ITEMS §H (code, 10 open) + §I (whole-stretch open list), register §V, FULL_STATE §18, CHECKLIST
-L292: - b4ef549 CC: decisions — cross-modal truth stays on the container pair (no in-graph cross-graph edges); entities/topics by traversal = second nominator with agreement or vote (FULL_STATE §19)
-L293: - fb1641f CC: text — link_to_modality writes linked_graph_candidates (target graph id + relationship) on same-modality ModalityReference nodes; durable replace, failure reported. EDITED
-L294: - 9fdd8d9 CC: code — JudgeRelations action: strength-N yes/no judge for SimilarTo / AlternativeTo / Refactors / RelatesTo over nominated pairs. EDITED
-L295: - 58442b5 CC: code — NominateAndJudge: shingle-Jaccard nomination → per-pair strength-N judgement → confirmed edges; pairs too long for the reading window are listed as deferred_oversize, not dropped. EDITED
-L296: - 8af49e2 CC: code — chunked comparison for pairs too long for the reading window: line pieces, best-matching piece pairs judged, piece-level edges only. EDITED
-L297: - 60d4e92 CC: correction — diff-based Refactors nomination is git-mcp / the history store (ozone_history_diff), not a new pipeline nominator; caller pairs removed/added hunks into JudgeRelations
-L298: - f2e0173 CC: capture — cross-file References for Python routes through code-graph-mcp; other languages open
-L299: - 645e8e4 CC: code / call-graph redundancy ledger — what each tool really is, the one real overlap (code-graph-mcp vs the pipeline's Python path), merge target = the pipeline, capability checklist, nothing removed; withdraws th…
-L300: - 89129f4 CC: code — pysyn.rs: native tokenizer + indentation-block Python parser (counterpart of rustsyn) and ParsePython action; ledger checklist updated, parity run + Analyze wiring open, code-graph-mcp stays. EDITED
-L301: - 7f032a0 CC: code — Analyze uses pysyn for Python when OZONE_CODE_PYTHON_NATIVE=1 (default off; regex path kept for parity); exact docstring feeds has_doc. EDITED
-L302: - f965d26 CC: EDIT_MANIFEST — third pass additions (every file touched, new pysyn.rs)
-L303: - 9291963 CC: ledger — code References moved to emitted (TypeDependency); 95 to_emit_next
-L304: - 62edaf4 CC: code — cross-file type references: imported types in parameter/return annotations become external Type nodes + References edges; the xfile index carries types/type_externals and resolves them with the same module-…
-L305: - 51d308d CC: code — fix: design-pattern judgement showed an always-empty ClassDef.methods; evidence now the functions inside the class range, no invented fields; corrected the class-method doc coverage open item (methods are a…
-L306: - 07d2846 CC: code — transitive dependencies: lockfile reader (Cargo.lock, package-lock.json); lock-only packages get dependency_kind=transitive. EDITED
-L307: - 0878148 CC: code — data flow (native Python): per-function name-level flows with Assignment / Transformation / PassThrough / Conditional, stored as the function's data_flow property; test written. EDITED
-L308: - 35f0c86 CC: code — Rust data flow in rustsyn (let / assign / compound assign / return / tail; Conditional inside if/match) in ParseRust output; test written. EDITED
-L309: - c451286 CC: code — rustsyn carries exact params/return/async/pub/doc; Analyze takes Rust functions from it behind OZONE_CODE_RUST_NATIVE=1 (regex path stays default; classes/imports stay regex). EDITED
-L310: - 8fad196 CC: code — JudgeProjectRelations: project-level caller reads persisted graphs, slices real function sources, runs the shared nominate_and_judge and writes the code_semantic sidecar (own layer); trigger/readback open. …
-L311: - a066d5e CC: judged code relations readback — GET /capture/code-relations + Review store panel; trigger = existing /pipeline/execute. EDITED
-L312: - b830efe CC: file_reader — code/text CreateGraph payload carries judge:true so the code pipeline's layer/pattern judgement sites run on the host route. EDITED
-L313: - e7de817 CC: host seam (RegistryExecutorAdapter) sets judge:true for the judged modality actions unless the caller states one; kill switch OZONE_JUDGE_INJECT=0. EDITED
-L314: - 6792893 CC: geospatial — Geocode/ReverseGeocode call geospatial-mcp (no model-guessed coordinates), ExtractPlaceReferences caller; the 'missing geocoder tool' claim corrected. EDITED
-L315: - 0ecc767 CC: decisions — host recorded-trim blocks stay context (14); per-modality verdicts: image reviewed (measurement, stays static), video flagged; rest of the list continues
-L316: - c42fa40 CC: video reviewed — scene threshold is stated on the output with the measured cut_score; measurement, stays static
-L317: - fe18ae7 CC: no caps — voice loop checks every profile use; context_aggregation passes all experiences newest-first (was 3 arbitrary). EDITED
-L318: - 0107297 CC: text — entities by traversal: grammar/coreference texts nominate, strength-N vote + taxonomy type decide, agreement with the extraction adds nothing. EDITED
-L319: - 6d47e23 CC: text — topics by traversal: a subject recurring across sentences nominates, windowed strength-N vote decides; keywords by traversal stays open. EDITED
-L320: - 016a562 CC: decision — keywords by traversal is not a build (graph first, keyword second; node texts already graph-searchable)
-L321: - 8bbdfa4 CC: ui — code renderers treat the now-constructed edges (Exports, TypeOf, DependsOn, References, Tests) and nodes (Variable, Type) as real with their own visuals. EDITED (tsc 0)
-L322: - 38600dd CC: ui — image and math edge renderers brought in line with what the pipelines now emit (relationship audit). EDITED (tsc 0)
-L323: - 9f25916 CC: ui — generic edge renderer for the 23 modalities without a dedicated one, driven by a generated emittedEdgeTypes.json (real vs schema-only edges per modality) + generator with --check. EDITED (tsc 0)
-L324: - ce031f0 CC: §27 — real ZSEI container count + tree depth: ZSEIQuery::GetStats, GET /zsei/stats, status bar item. EDITED (tsc 0)
-L325: - bd9b755 CC: ui — StatusBar comment placement after the ZSEI stats hook
-L326: - 4a52d67 CC: FULL_STATE §22 snapshot, App.css note, CHECKLIST line
-L327: - 0fc913f CC: automatic judged code relations — code_relations.rs (coalesced per project, SimilarTo, k=1), fingerprint reuse of verdicts in nominate_and_judge, hook at the executor seam; decisions recorded (§23). EDITED
-L328: - fbd6f08 CC: code — OZONE_CODE_PARITY: Analyze records regex-vs-native differences per file to code_parity.jsonl so the native defaults flip on evidence. EDITED
-L329: - eac5269 CC: automatic Refactors — history-store diff → replacement pairs → code pipeline JudgeRefactors → semantic sidecar; test written. EDITED
-L330: - 4fb3f08 CC: pysyn test — the relative from-import is the third import (compile-style review fix)
-L331: - f6c8511 CC: manifest — autonomous continuation additions + the sidecar read-modify-write soft spot stated
-L332: - b126cdd CC: semantic sidecar split into one file per relation + host mutex for Refactors writers; route reads all relation files (race closed). EDITED
-L333: - 6f17024 CC: to_emit_next triage — reader inventory per modality from the honest not-implemented stubs, with the order of work
-L334: - 26fe9c2 CC: biology — native KGML pathway reader (ReadKgml): typed relationships only from stated rows, unmapped listed; 6 ledger types now emitted. EDITED
-L335: - 7684480 CC: network — native ip route / iptables-save / lldpctl readers (ReadNetworkConfig): only stated rows become edges, unread rows listed. EDITED
-L336: - bc4bcbc CC: dna — native GFF3 reader (ReadGff): gene → transcript TranscribesTo and parent/child Contains only from the file's Parent links; unread rows listed. EDITED
-L337: - 136d2cf CC: biology KGML reader uses the shared native XML reader (no duplicate XML scanner). EDITED
-L338: - a2c765f CC: kinematics — URDF transmissions: actuator nodes drive the joints the file names (DrivesJoint, reduction on the edge). EDITED
-L339: - 9b2ccd5 CC: proteomics — native interaction-list reader (ReadInteractions): the file's word decides the edge, unknown words listed. EDITED
-L340: - 3d0aece CC: 3D — glTF skins and animation channels read: BoundTo (mesh → joints) and Animates (action → target). EDITED
-L341: - 444b3ef CC: network — resolv.conf (ResolvedBy) and ip tunnel (TunneledThrough) readers. EDITED
-L342: - ac03b85 CC: 2026-12-02 capture — manifest, FULL_STATE §24, open item 6b (route the reader actions), CHECKLIST
-L343: - 951cd57 CC: specialist readers routed additively — a file keeps its ordinary graph and gains the native reader's graph, cross-referenced (shared routing table); already-processed files get it at the next trigger; shared XML d…
-L344: - f1f94ab CC: native SBML reader (stated modifier roles only) and GTF reader (gene_id/transcript_id); both routed additively. EDITED
-L345: - 00e1d4c CC: native GMT gene-set reader (ReadGmt, gene PartOf set), routed; open-list correction (the link step reports no route). EDITED
-L346: - eabfb6f CC: ui — the speaking waveform was Math.random (looked like a measured signal); now a uniform activity pulse. Checklist note on older boxes that already have edits. EDITED (tsc 0)
+L213: - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
+L214: - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving
+L215: - 623cb78 CC: register S4 correction (config.toml api_key IS used by chain calls — my earlier statement was wrong), S9 rejected paragraph candidates dropped without review
+L216: - 9326e91 CC: register S9 add (line 2 also rejected: transcript heading to zero paragraphs), S4 config.toml decision re-confirmed (leave)
+L217: - 7bb2f8a CC: CHECKLIST additive 2026-12-01 (built vs found-live-not-built)
+L218: - 872ed43 CC: register S10 — no I-Loop speech this run: BitNet voter never returned a usable YES; voice votes are not captured (gap)
+L219: - 5809403 CC: S11 — BitNet CLI prompt in the model's own chat template (EOS ends the turn: 13 tokens/30 s vs ~2k tokens/4.5 min); vote parser reads every answer object (host test pending); register S11
+L220: - 6a9d378 CC: S11 fix 2 tested (k_validation 7/7); S5 add karate.gml routed as Text
+L221: - 8a7c12d CC: S11b — BitNet CLI stops at its own end-of-turn marker <|im_sep|> and trims end markers; real voice vote 6 min/2047 tokens -> 11 s/11 tokens, clean YES (verified, live)
+L222: - da00273 CC: S11c — BitNet keep-warm server route gets the same end-of-turn stop + trim (both optional routes verified with the real vote); voice spoken 13:04 UTC; S12 privacy review (keep-warm URL not classified; no per-call …
+L223: - 5328e25 CC: S13 captured — P2P connection and PRIVACY (Local only) are two separate indicators (operator ruling); design + build order, not built
+L224: - c6f7059 CC: REMAINING_2026-12-01 consolidated list (A blocking presentation … H decisions) + pointer in ALL_REMAINING
+L225: - e588e42 CC: S5 fixed — file_link writes the coarse container modality (fine name in keywords), loud CreateContainer failures, re-link repairs a missing container; 6 real files now have containers (live)
+L226: - 77fa8af CC: register S14 (.gml routed text though network has a native GML reader — stale table, operator decision; IMU csv correct per table), S15 (text 1800 s ceiling kills line transcripts; retries restart from zero)
+L227: - cc0e95c CC: register T — decisions 2026-12-01 (T1 never kill: pause/resume; T2 rejected candidates kept for review; T3 .gml to native network reader; T4 3-way vote; T5 vote site/exclusion on all paths; T6 voice votes captured…
+L228: - 7e0f863 CC: T1 no time-based kill (executor ceiling, progress_bounded, adapter backstop, I-Loop wait) — stalls are warned, never killed; T2 rejected text candidates kept for review; T3 .gml -> graph tool network (native ReadE…
+L229: - caf3be5 CC: T6 voice confirmation votes captured (voice_profile_confirm); T7 task executor never walks amt-loop lifecycle records (breaks the InitialBuild self-feeding AMT loop, S6). EDITED
+L230: - 0c9fa02 CC: T5/S7 root cause — /model/call exclusion compared chain ids to reported model_used labels (never matched); excluded_chain_id matches every reported label + unit test. EDITED
+L231: - 5721239 CC: CHECKLIST additive — S5/S11 live, T1–T11 status
+L232: - 74db34a CC: capture all 2026-12-01 edits in every ledger — TEST_ROWS_PER_EDIT rows, ZERO_SHOT_CALL_REGISTRY §41, CALL_SITE_EXPANSION_REVIEW §A 70–79, FULL_STATE §16, GRAPH_PATH_DIVERGENCE §15, PIPELINE_TESTS_NEEDED update, VO…
+L233: - 89914f4 CC: test guides fully updated — MASTER_TEST_GUIDE §29 (all pipelines on real files, all flows, monitoring) + LIVE_SURGERY plan §12 (run log, protocol additions); call graph asset regenerated (+voice_profile_confirm)
+L234: - 0753f1f CC: regenerate system call graph asset (2026-11-17 → 12-01: + site voice_profile_confirm)
+L235: - 5b7f95e CC: register S16 — doctrines vs methodologies (present / missing; new checkpoint methodology from the meta loop)
+L236: - 23fbc3c CC: register S17 (keyword_validate: 28,636 failed calls today on the missing env key, never pauses) + S18 (493 calls held as card_number, likely utterance-ID false positive, unverified)
+L237: - 0435dc8 CC: W4 live checks — T6 voice votes captured (LIVE-OK); S19 T5 exclusion not effective live (vote reached the proposer via a fallback entry claude-code not in [models.fallback]) — open, evidence recorded
+L238: - 3ce62c3 CC: S19/T5b — PromptInput carries exclude_models (serde dropped it on every nested call); prompt rebuilt
+L239: - 0cf8b38 CC: S19 live note — last self-answered vote came from a pre-rebuild prompt process (dropped exclude_models)
+L240: - b0200a4 CC: capture audit — T5b + S16–S19 + W4 in every ledger (TEST_ROWS, ZERO_SHOT §41, CALL_SITE §A 80–82, FULL_STATE §16, PIPELINE_TESTS, REMAINING, CHECKLIST); prompt unit tests 3/3
+L241: - 9a7e42b CC: CALL_SITE §A 83 — T6 voice_profile_confirm capture
+L242: - 22421f4 CC: T5/T5b LIVE-OK (votes skip the proposer); S20 BitNet concurrent votes 219–334 s each (local voter on the concurrent route)
+L243: - 2c257a3 CC: register S21 — text votes failing on OpenRouter: 429 per-minute on the free pool + router served a tool-call-only model (HTTP 400); T4 urgency
+L244: - 9643c92 CC: T2 LIVE-OK (first rejected paragraph kept for review); its votes had failed (S21+S2) — T4 urgent
+L245: - d8b2e61 CC: T4 — a failed/unparseable vote is re-asked with backoff (5 s doubling, held 60 s), never counted as no; fail-closed unchanged; test added. EDITED, building
+L246: - 7428342 CC: T4 unit-tested (text crate 45/0/1); host build running
+L247: - e5c42ab CC: T4 host tests 395/0; release building
+L248: - 43e5278 CC: capture audit 2 — T4, T2/T5 live results, S20, S21 in every ledger (ZERO_SHOT §41, CALL_SITE 84–86, FULL_STATE §16, PIPELINE_TESTS, REMAINING B4–B6/C11–C13, MASTER_TEST §29)
+L249: - de7b906 CC: close last audit gaps (S20 test row; T5b / S20 in PIPELINE_TESTS)
+L250: - baa0a6d CC: W5 host restart — T4 live, verifying
+L251: - 7deec16 CC: text windows / paths / votes review (S22) — original intent vs running code: Path 1 window, rejection moves the window, rejected spans lose sentences in the mixed case, SLM→Path2 not wired, T4 holds the window; 7 …
+L252: - 0eb38a6 CC: register U — operator rulings (T4 stays: provider down = pause; paths are test options for any model; windows everywhere) + edit-phase list U1–U11 (no build, no test)
+L253: - 3d8b914 CC: U0 corrected — routing-not-wired is a real gap; paths 1/2 are for testing to derive a combined default Path 3 for all models; U1 env selector withdrawn (refused, nothing written)
+L254: - ba3c308 CC: Text Path 3 combined default — design draft from Path 1/Path 2 strengths (code + live evidence) + confirming test plan; operator review before edits
+L255: - 23ea227 CC: FULL_STATE_AND_ALL_LEFT_2026-12-01 — every ledger swept: done-live, E1–E15 to build, grafts vs forks review (merge-back live, UI shows forks not grafts), verify / decide / test / data lists; CHECKLIST additive sta…
+L256: - 2d9e53a CC: E1 Path 1 gap coverage (every chunk byte under a sentence) + E2/T1b per-chunk checkpoint resume for text (same key as the reuse store; restores chunk + carries). EDITED, not compiled
+L257: - a0052d2 CC: E5/S17 — keyword validation/settle calls carry the meta-chain model (as other loops) and PAUSE the pass on a missing key / no model (resume next pass). EDITED; agent-load consequence recorded
+L258: - bb732fe CC: E7/S18 verified (utterance IDs pass Luhn by chance: 8/82) — card detector also requires a card layout + network prefix, test added; E6/S21 no reliable edit (router-side tool-only model, unnamed) recorded. EDITED
+L259: - 50801a1 CC: E8/T8/S13 — PRIVACY indicator separate from P2P: host destination record (src/privacy.rs) fed by the jurisdiction classifier for every model + agent call, keep-warm URL classified (S12a), GET /privacy/status, Priv…
+L260: - 1cff9cb CC: E12 — AMT graft provenance (metadata on grafted branches + amt/grafts.jsonl + GET /amt/grafts) and the lineage view shows grafts beside forks; stale merge-back v2 labels corrected. EDITED
+L261: - 2418137 CC: E11 vault item (b) satisfied by existing code (env fallback + per-child vault env injection); no edit
+L262: - 15e14fc CC: E14 review store — GET /capture/rejected-candidates + Capture 'Review store' tab (rejected candidates + unparsed replies); E13 finding: UI plan E2/E4/E5 already built (stale checkboxes). EDITED
+L263: - 970d351 CC: E9 — windows/chunks reviewed per site (text windowing kept text-only): OZONE_READING_WINDOW (smallest chain window), shared window_batch.rs for independent items, established windows_for for relations, union-find …
+L264: - 3c8cad8 CC: E9 pass 2 — all-pairs window plan (geo/CAD, non-recursive), IMU/BCI time-series carry + keyed answers, sound group join, enrichment query chunking, per-field cuts removed, invented failure labels/defaults removed,…
+L265: - a2863c3 CC: E9 5.2 — consciousness gate judges the whole AMT in window spans (asymmetric merge: any Decline, else any non-Proceed, else Proceed); host trim sites reviewed per site (§8). EDITED
+L266: - 79f894d CC: E9 §8 batch 1 — compliance and simulation judged per span (asymmetric/lowest merges), request never cut (recorded when over share), rule gate per branch span (intersection); shared split_into_line_spans. EDITED
+L267: - 299c9fe CC: E9 §8 batch 2 — previous step outputs newest-first whole (older referenced, never the newest cut), blueprint drafted per branch span with merge, oversize AMT chunks re-chunked keeping provenance. EDITED
+L268: - 5d880c9 CC: E14 complete — T1 stall rows + T4 vote re-ask rows captured (stalls.jsonl / vote_retries.jsonl), GET /capture/stalls-and-retries, shown in the Review store tab. EDITED
+L269: - 5fe2643 CC: E10 — shared judge.rs (yes/no strength-N judgement site for pipeline crates via k_validation, T4 backoff); §A 57 PCB decoupling judged in CAD ReadKicadPcb (judge flag; unjudged = labelled nominations, judged NO = …
+L270: - ec06700 CC: E10 §A 60 — shared model_call.rs (pipeline-9 call + capture for crates without one); eeg SignalWindows judge flag: every |r|-nominated channel pair judged 'functionally related?' (strength-N yes/no, channel eviden…
+L271: - 93f39ca CC: E10 §A 62/64 — audio AnalyzeMusic judge flag: each template-nominated chord judged 'is this segment chord X?' with measured chroma + concentration (NO → 'N', basis records the rejection), each novelty-nominated se…
+L272: - ba14abc CC: E10 §A 63 — thermal ComputeTileZones judge flag: each detail→PartOf nomination judged with both zones' measured evidence (NO keeps the row, marked rejected; grid.py makes no edge); unjudged PartOf labelled a nomin…
+L273: - ed5fbe4 CC: E10 §A 40/41 — structure-file content sniff in the shared route table (.pdb/.ent HETATM-only → chemistry; .cif macromolecular _atom_site with standard residues → proteomics) + file_link judgement for AMBIGUOUS con…
+L274: - 7515b34 CC: E10 §A 53/59 — biology ReadRegulatoryNetwork judge flag: each distinct free-text sign label judged activation / repression (neither = unknown kept; FFL coherence recomputed), out-degree upper-quartile nominees jud…
+L275: - fc4af20 CC: E10 §A 45 — chemistry borderline bonds: infer_bonds records pairs within ±0.15 Å of the rule cutoff; AnalyzeMolecule judge flag judges each 'is there a covalent bond?' (YES adds/keeps, NO removes; bond_dir kept al…
+L276: - 03acc15 CC: E10 §A 48 — hyperspectral RX anomalies: judge flag groups nominated pixels into 8-connected regions and judges each 'genuine anomaly warranting review?' with measured evidence (size, bbox shape, max/mean RX vs thr…
+L277: - eb4a001 CC: E10 §A 47 — haptic ClassifyTexture judge flag: references judged in |ΔRa| order 'is this surface material X?' (Ra/Rz/spectral evidence) until a YES; none → 'no reference matched (judged)'; verdicts kept on the cla…
+L278: - aa40dee CC: E10 §A 51 — eeg Analyze judge flag: each distinct annotation text gets one proposal call (an EventType or none) then a strength-N yes/no confirmation; confirmed → typed events, else Custom(text) kept; proposals + …
+L279: - b03bd17 CC: E10 §A 39 — IMU CreateGraph judge flag: near-tie dominant axes (second/largest std ratio >= 0.9 nominates) judged 'meaningful dominant axis?'; NO keeps the measured nodes, provisional, verdict in content. EDITED
+L280: - 6f30507 CC: E10 §A 43 — CAD AnalyzeFile judge flag: every OPEN shell judged 'intended open surface or modelling error?' with measured topology evidence (faces by surface type, edges, vertices, bbox, the file's other bodies); …
+L281: - 7d57c53 CC: E10 §A 42/46 — awaiting_extractor now records an extractor capability gap (the established closure family: ripple, methodology gap, Marketplace wanted; necessity vote where a walk needs it); BCI EstimateCognitiveS…
+L282: - 14ea303 CC: E10 wiring + capture — host route payloads set judge (chemistry, eeg, hyperspectral AnalyzeEnvi incl. RX review in results, CAD AnalyzeFile); register E10, TEST_ROWS, CALL_SITE review §A built, ZERO_SHOT registry …
+L283: - c34e7b1 CC: full state capture — FULL_STATE_AND_ALL_LEFT §8 (done E1-E14 incl. E9/E10, findings, left E3/E4/E15 + leftovers, operator decisions, build/test list), REMAINING update, MASTER_TEST_GUIDE §30, PIPELINE_TESTS_NEEDED
+L284: - 57f7a02 CC: decisions recorded (FULL_STATE §9); S20 — one local CLI inference per model at a time (pid lock, votes queue); compliance check re-asked with T4 backoff, never given up. EDITED
+L285: - c1dd7b1 CC: E3/E4 — text Path 3 as the combined default (layout-nominated paragraphs, sentences first, no per-paragraph votes, cross-chunk carry) and host Auto → Path 3 (model-class split removed); Paths 1/2 stay selectable. …
+L286: - 6936a96 CC: E15 — doctrines without a methodology seeded once as methodology gaps for the meta loop (marker-guarded); full-state §10 (E3/E4/E15 done, left list). EDITED
+L287: - 4dfeb2d CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, corrections validated on meaning keeping the original, paragraph boundaries = layout nominate…
+L288: - 9b8c4b4 CC: tool selection — word overlap only NOMINATES (select_tools / choose_provider_tools); each nominee judged strength-N yes/no 'does this tool serve this step?' (judge installed from the orchestrator executor; dropped…
+L289: - ea2fdc0 CC: blueprint branch coverage as a judgement site (ensure_branch_coverage: strength-N per AMT branch, uncovered → Address step; the removed reconciliation pass restored properly); review of methodology/tool/blueprint/…
+L290: - df8c0c7 CC: tool search proposal call site (zero-shot nominates by meaning when word overlap + judgement leave nothing; same strength-N judgement confirms). EDITED
+L291: - f42af34 CC: methodology gather is GRAPH FIRST — span-out along the run's captured graphs (attached files, prompt modality/chunk graphs, project, workspace) reaches Methodology containers by edges; keyword search second adds w…
+L292: - 641620e CC: step-time capability identification (identify_step_capability_gaps): per step, one captured zero-shot call names capabilities nothing registered/gathered provides; they enter the established closure (necessity vot…
+L293: - de297e6 CC: text relationships review + edits — paragraph nodes and Document>Section>Paragraph>Sentence hierarchy (sections nested by level), Follows/Precedes sentence order, Coreferences edge (was SimilarTo), ModalityReferen…
+L294: - bf47aea CC: text grammar structure in the graph — GrammarVerb/GrammarModifier nodes, SubjectOf/ObjectOf/ModifiedBy edges (modifies carried through), invented 'Performs' default removed; UI renderers for Paragraph, GrammarVerb…
+L295: - 851fa59 CC: full state §12 — review round 3 (graph-first gather, step-time capability identification, text relationships review, multi-tool/methodology verified); test rows
+L296: - 76a8447 CC: per-modality relationship capture — 177 unreserved declared-but-never-emitted types (class + reach), J1-J16 re-verified, spec §8/§26 code-analysis designs captured as not built, document inventory; register / test…
+L297: - 4539a4d CC: no-caps pass — span-out score floor 0 (budget-bound), pipeline-side verdicts recorded as training hits (record_judgment_sample), geospatial/video/IMU/chemistry caps removed (+ cell-grid near contacts for any size)…
+L298: - 86eb237 CC: full capture pass — edit manifest (85 commits / 89 files, none missing), per-type decisions for all 177 relationship gaps (DERIVE 106 / JUDGE 42 / RESERVE 20 / XMOD 9), text paragraph+window mechanics + the per-mo…
+L299: - cd5c1e3 CC: gap completion — graph_derive engine (data-driven rules, POST /graph/derive, 2 tests) + 7 derived rules; reserved_edge_types.json: 71 RESERVE/XMOD/JUDGE gaps with reasons + 97 DERIVE to_emit_next with the data the…
+L300: - 47750ef CC: host CreateGraph payloads carry judge:true; 3D file bound derived from available memory (was fixed 256 MiB); master open items updated (hits consumer finding, what closed, what remains). EDITED
+L301: - a870067 CC: currency review — reserved_edge_types.json de-duplicated (every never-emitted type in exactly one bucket: 670 = 445 emitted + 121 reserved + 7 derived + 97 next; 190 stale/duplicate entries removed); dated state n…
+L302: - a6693c5 CC: text_modality_guide.md — implementation status banner (2026-12-01)
+L303: - a828ed5 CC: modality guides (expansion, per-modality fan-out, zero-shot expansion, tool affinity) carry the current rules (windows, nominate-vs-judge, relationship buckets, no invented values, hits, UI renderers, ledgers); ma…
+L304: - b35a3fa CC: relationship ledger ratchet — audit script --check-buckets (no silent / duplicate / unreasoned type; run today: clean) + Rust test; baseline refreshed to today's emission. EDITED
+L305: - 2d961aa CC: ZERO_SHOT registry §44 — host-side call sites of this phase (step capability gaps, tool search proposal, tool selection, branch coverage, per-span judgements, text relation vote, sentiment spans)
+L306: - 26584c3 CC: cross-modal link bug — the host sent one LinkToModality shape with relationship names that are not variants of text/image/audio/video/math/chemistry/dna/eeg's enums (failed to deserialize) and a shape 3D/CAD/kinem…
+L307: - 7b89dd2 CC: text — strength-N judgement of every grammar relationship before it can become an edge (rejected → review store; switch OZONE_TEXT_GRAMMAR_EDGE_VOTES), far cross-sentence pairs nominated by shared entities beyond …
+L308: - d556c40 CC: judgment rollup — GET /capture/judgment-rollup streams the whole judgment_samples.jsonl (every host + pipeline verdict) and rolls it up per kind (+ per subject on request), no sampling or limit; shown in the Revie…
+L309: - 9a210c8 CC: verification record — UI tsc --noEmit clean, 54 changed Rust files parse, ledger check passes (no build, no tests run)
+L310: - f82082f CC: FULL_STATE §16 — full snapshot of finalized / built-edited / designed-not-built / left-to-design / not-run + ledger map
+L311: - 347d9ee CC: text — ContainedBy inverse emitted for every Contains edge. EDITED
+L312: - 25f2893 CC: text — cross-chunk coreference merge (nominate by canonical form, strength-N vote decides, rejected → review store). EDITED
+L313: - d94d9f5 CC: text Phase 4 — confirm existing paragraphs against graph evidence (nominate graph-tied adjacent pairs, strength-N vote, merge or review row). EDITED
+L314: - 46085ba CC: radar LocatedAt — target → GeographicLocation node from the measured geo position (none when absent); ledger moved (96 to_emit_next). EDITED
+L315: - c17ba29 CC: to_emit_next triage — what is buildable from present data vs what needs extractor carriage; radar/sonar probes recorded
+L316: - 456e0cb CC: decision — hits learners never pre-answer a vote; rollup feeds review order + held-out-evaluated nominator (FULL_STATE §17)
+L317: - bc46090 CC: code — documentation_coverage (file) + has_doc (function), measured from doc-comment lines with the window stated on the node. EDITED
+L318: - 946e803 CC: code — first model call sites: architectural layer (per file) and design pattern (per class) as strength-N yes/no judgements, nominated by path / class name; off unless CreateGraph.judge. EDITED
+L319: - 37abae1 CC: code — manifest classification: DependsOn carries dependency_kind (direct/dev/build/peer/optional) read from the nearest Cargo.toml / package.json / requirements.txt; unlisted = null, not defaulted. EDITED
+L320: - 32b98ba CC: code — package usage: DependsOn edge lists imported items with measured call counts (basis stated). EDITED
+L321: - 2458ec2 CC: code — structural test_coverage (file) + tested_by (function) from the Tests edges, basis stated. EDITED
+L322: - 7578836 CC: code — TypeDependency: function → in-file class/type References edges by whole-identifier match on parameter/return types, with role + type text. EDITED
+L323: - 83a4c7f CC: capture — MASTER_OPEN_ITEMS §H (code, 10 open) + §I (whole-stretch open list), register §V, FULL_STATE §18, CHECKLIST
+L324: - b4ef549 CC: decisions — cross-modal truth stays on the container pair (no in-graph cross-graph edges); entities/topics by traversal = second nominator with agreement or vote (FULL_STATE §19)
+L325: - fb1641f CC: text — link_to_modality writes linked_graph_candidates (target graph id + relationship) on same-modality ModalityReference nodes; durable replace, failure reported. EDITED
+L326: - 9fdd8d9 CC: code — JudgeRelations action: strength-N yes/no judge for SimilarTo / AlternativeTo / Refactors / RelatesTo over nominated pairs. EDITED
+L327: - 58442b5 CC: code — NominateAndJudge: shingle-Jaccard nomination → per-pair strength-N judgement → confirmed edges; pairs too long for the reading window are listed as deferred_oversize, not dropped. EDITED
+L328: - 8af49e2 CC: code — chunked comparison for pairs too long for the reading window: line pieces, best-matching piece pairs judged, piece-level edges only. EDITED
+L329: - 60d4e92 CC: correction — diff-based Refactors nomination is git-mcp / the history store (ozone_history_diff), not a new pipeline nominator; caller pairs removed/added hunks into JudgeRelations
+L330: - f2e0173 CC: capture — cross-file References for Python routes through code-graph-mcp; other languages open
+L331: - 645e8e4 CC: code / call-graph redundancy ledger — what each tool really is, the one real overlap (code-graph-mcp vs the pipeline's Python path), merge target = the pipeline, capability checklist, nothing removed; withdraws th…
+L332: - 89129f4 CC: code — pysyn.rs: native tokenizer + indentation-block Python parser (counterpart of rustsyn) and ParsePython action; ledger checklist updated, parity run + Analyze wiring open, code-graph-mcp stays. EDITED
+L333: - 7f032a0 CC: code — Analyze uses pysyn for Python when OZONE_CODE_PYTHON_NATIVE=1 (default off; regex path kept for parity); exact docstring feeds has_doc. EDITED
+L334: - f965d26 CC: EDIT_MANIFEST — third pass additions (every file touched, new pysyn.rs)
+L335: - 9291963 CC: ledger — code References moved to emitted (TypeDependency); 95 to_emit_next
+L336: - 62edaf4 CC: code — cross-file type references: imported types in parameter/return annotations become external Type nodes + References edges; the xfile index carries types/type_externals and resolves them with the same module-…
+L337: - 51d308d CC: code — fix: design-pattern judgement showed an always-empty ClassDef.methods; evidence now the functions inside the class range, no invented fields; corrected the class-method doc coverage open item (methods are a…
+L338: - 07d2846 CC: code — transitive dependencies: lockfile reader (Cargo.lock, package-lock.json); lock-only packages get dependency_kind=transitive. EDITED
+L339: - 0878148 CC: code — data flow (native Python): per-function name-level flows with Assignment / Transformation / PassThrough / Conditional, stored as the function's data_flow property; test written. EDITED
+L340: - 35f0c86 CC: code — Rust data flow in rustsyn (let / assign / compound assign / return / tail; Conditional inside if/match) in ParseRust output; test written. EDITED
+L341: - c451286 CC: code — rustsyn carries exact params/return/async/pub/doc; Analyze takes Rust functions from it behind OZONE_CODE_RUST_NATIVE=1 (regex path stays default; classes/imports stay regex). EDITED
+L342: - 8fad196 CC: code — JudgeProjectRelations: project-level caller reads persisted graphs, slices real function sources, runs the shared nominate_and_judge and writes the code_semantic sidecar (own layer); trigger/readback open. …
+L343: - a066d5e CC: judged code relations readback — GET /capture/code-relations + Review store panel; trigger = existing /pipeline/execute. EDITED
+L344: - b830efe CC: file_reader — code/text CreateGraph payload carries judge:true so the code pipeline's layer/pattern judgement sites run on the host route. EDITED
+L345: - e7de817 CC: host seam (RegistryExecutorAdapter) sets judge:true for the judged modality actions unless the caller states one; kill switch OZONE_JUDGE_INJECT=0. EDITED
+L346: - 6792893 CC: geospatial — Geocode/ReverseGeocode call geospatial-mcp (no model-guessed coordinates), ExtractPlaceReferences caller; the 'missing geocoder tool' claim corrected. EDITED
+L347: - 0ecc767 CC: decisions — host recorded-trim blocks stay context (14); per-modality verdicts: image reviewed (measurement, stays static), video flagged; rest of the list continues
+L348: - c42fa40 CC: video reviewed — scene threshold is stated on the output with the measured cut_score; measurement, stays static
+L349: - fe18ae7 CC: no caps — voice loop checks every profile use; context_aggregation passes all experiences newest-first (was 3 arbitrary). EDITED
+L350: - 0107297 CC: text — entities by traversal: grammar/coreference texts nominate, strength-N vote + taxonomy type decide, agreement with the extraction adds nothing. EDITED
+L351: - 6d47e23 CC: text — topics by traversal: a subject recurring across sentences nominates, windowed strength-N vote decides; keywords by traversal stays open. EDITED
+L352: - 016a562 CC: decision — keywords by traversal is not a build (graph first, keyword second; node texts already graph-searchable)
+L353: - 8bbdfa4 CC: ui — code renderers treat the now-constructed edges (Exports, TypeOf, DependsOn, References, Tests) and nodes (Variable, Type) as real with their own visuals. EDITED (tsc 0)
+L354: - 38600dd CC: ui — image and math edge renderers brought in line with what the pipelines now emit (relationship audit). EDITED (tsc 0)
+L355: - 9f25916 CC: ui — generic edge renderer for the 23 modalities without a dedicated one, driven by a generated emittedEdgeTypes.json (real vs schema-only edges per modality) + generator with --check. EDITED (tsc 0)
+L356: - ce031f0 CC: §27 — real ZSEI container count + tree depth: ZSEIQuery::GetStats, GET /zsei/stats, status bar item. EDITED (tsc 0)
+L357: - bd9b755 CC: ui — StatusBar comment placement after the ZSEI stats hook
+L358: - 4a52d67 CC: FULL_STATE §22 snapshot, App.css note, CHECKLIST line
+L359: - 0fc913f CC: automatic judged code relations — code_relations.rs (coalesced per project, SimilarTo, k=1), fingerprint reuse of verdicts in nominate_and_judge, hook at the executor seam; decisions recorded (§23). EDITED
+L360: - fbd6f08 CC: code — OZONE_CODE_PARITY: Analyze records regex-vs-native differences per file to code_parity.jsonl so the native defaults flip on evidence. EDITED
+L361: - eac5269 CC: automatic Refactors — history-store diff → replacement pairs → code pipeline JudgeRefactors → semantic sidecar; test written. EDITED
+L362: - 4fb3f08 CC: pysyn test — the relative from-import is the third import (compile-style review fix)
+L363: - f6c8511 CC: manifest — autonomous continuation additions + the sidecar read-modify-write soft spot stated
+L364: - b126cdd CC: semantic sidecar split into one file per relation + host mutex for Refactors writers; route reads all relation files (race closed). EDITED
+L365: - 6f17024 CC: to_emit_next triage — reader inventory per modality from the honest not-implemented stubs, with the order of work
+L366: - 26fe9c2 CC: biology — native KGML pathway reader (ReadKgml): typed relationships only from stated rows, unmapped listed; 6 ledger types now emitted. EDITED
+L367: - 7684480 CC: network — native ip route / iptables-save / lldpctl readers (ReadNetworkConfig): only stated rows become edges, unread rows listed. EDITED
+L368: - bc4bcbc CC: dna — native GFF3 reader (ReadGff): gene → transcript TranscribesTo and parent/child Contains only from the file's Parent links; unread rows listed. EDITED
+L369: - 136d2cf CC: biology KGML reader uses the shared native XML reader (no duplicate XML scanner). EDITED
+L370: - a2c765f CC: kinematics — URDF transmissions: actuator nodes drive the joints the file names (DrivesJoint, reduction on the edge). EDITED
+L371: - 9b2ccd5 CC: proteomics — native interaction-list reader (ReadInteractions): the file's word decides the edge, unknown words listed. EDITED
+L372: - 3d0aece CC: 3D — glTF skins and animation channels read: BoundTo (mesh → joints) and Animates (action → target). EDITED
+L373: - 444b3ef CC: network — resolv.conf (ResolvedBy) and ip tunnel (TunneledThrough) readers. EDITED
+L374: - ac03b85 CC: 2026-12-02 capture — manifest, FULL_STATE §24, open item 6b (route the reader actions), CHECKLIST
+L375: - 951cd57 CC: specialist readers routed additively — a file keeps its ordinary graph and gains the native reader's graph, cross-referenced (shared routing table); already-processed files get it at the next trigger; shared XML d…
+L376: - f1f94ab CC: native SBML reader (stated modifier roles only) and GTF reader (gene_id/transcript_id); both routed additively. EDITED
+L377: - 00e1d4c CC: native GMT gene-set reader (ReadGmt, gene PartOf set), routed; open-list correction (the link step reports no route). EDITED
+L378: - eabfb6f CC: ui — the speaking waveform was Math.random (looked like a measured signal); now a uniform activity pulse. Checklist note on older boxes that already have edits. EDITED (tsc 0)
+L379: - be9cefd CC: full-state doc — additions after capture (SBML, GMT, GTF, waveform, checklist note)
+L380: - d78e4f2 CC: capture — every prior state/status/ledger document's open lines carried verbatim (generator + CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md); FULL_STATE_2026-12-02 §9 second capture
+L381: - 420d21d CC: tools/edit_check/shape_check.py — source-level check for uncompiled edits (missing struct fields incl. Self{}, uncovered enum variants, argument counts); self-tested on a throwaway copy
+L382: - b8b5f57 CC: preserve uncommitted work from the 9 old agent worktrees as patches (nothing merged or deleted)
+L383: - 1e072c0 CC: code — five more lockfile formats and go.mod / pyproject.toml manifests; Go imports match module-path prefixes. EDITED
+L384: - be004cd CC: code — import aliases: calls counted under the alias, name and alias recorded; native Python path no longer drops them. EDITED
+L385: - 23700d4 CC: shape_check also finds undeclared modules / missing Cargo dependencies and broken #[path] includes; self-tested on a throwaway copy
+L386: - f7907d4 CC: shape_check — use-root check corrected (self-test failed first: a use root was treated as declared); nested crates skipped
+L387: - a2bd9cb CC: state — shape check completed, additions after second capture; carried-open-items refreshed
+L388: - 07dd20d CC: code — DependsOn carries the manifest's version constraint and features as written (Cargo, package.json, requirements, go.mod, pyproject). EDITED
+L389: - a4184b7 CC: code — imported items count type-annotation and inheritance uses. EDITED
+L390: - f49a71b CC: native BioPAX Level 3 reader (ReadBioPax): only stated conversions, catalysis, control types and components; routed additively for .biopax and BioPAX .owl. EDITED
+L391: - 5649def CC: math — Requires from labelled statements citing earlier labelled ones (the graph tool's rule, now in the pipeline); renderer + ledger. EDITED
+L392: - 517fced CC: state — later additions (versions, uses, BioPAX, math Requires) and the colour-off syntax check note
+L393: - e612886 CC: shape_check runs the syntax check itself (colour off, new files included); strip the five trailing-whitespace lines that made rustfmt fail on math/main.rs (whitespace only)
+L394: - 839d1b6 CC: sound — PropagatesVia from an acoustic path's stated source_id (only when a vocalization / event node carries it). EDITED
+L395: - 1ee7f82 CC: code — JavaScript / TypeScript data flow (jsflow.rs) attached to extracted functions. EDITED
+L396: - d633783 CC: threshold review of ten modalities — invented values absent, BCI judged sites, stated cut-offs, no assumed 70 kg body mass. EDITED
+L397: - 1b06450 CC: relationships — biology declared facts and CAD constraint / GD&T links (8 types); kinematics fake successes now fail; ledgers; checker false positive. EDITED
+L398: - 62e406e CC: relationships — 21 more types from stated analysis data; all 72 captured (29 built, 6 need judged sites, 37 need a field the analysis lacks). EDITED
+L399: - b29e5b4 CC: relationships — six judged sites (CollidesWith, OnRoute, LocatedAt, SimilarSpectralCurve, CoexpressedWith, InterferesWith); recorded which built types have a native producer. EDITED
+L400: - c0fe9c5 CC: CAD reader — FreeCAD expression engine entries become parametric relations. EDITED
+L401: - 2793340 CC: network reader — haproxy.cfg load balancing (content-routed .cfg). EDITED
+L402: - d4b4493 CC: depth — plane extraction removes each plane's inliers, no cap of 10, no invented area. EDITED
+L403: - 363b055 CC: MaxQuant proteinGroups reader; five arms that returned success with nothing computed now fail. EDITED
+L404: - ee024d2 CC: state capture 2026-12-03; no-cap decision recorded
 
 ## docs/evidence/full-review/REMAINING_2026-12-01.md  (2026-12-01; 74 lines)
 
@@ -465,16 +517,16 @@ L109: | C13 | the 33 rejected transcript lines: re-judge from the review store o
 L112: - E1, E2, E5, E7, E8, E9, E10, E11, E12, E13 and E14 are EDITED (see FULL_STATE_AND_ALL_LEFT_2026-12-01 §8).
 L113: - **Left:** E3 Path 3, E4 routing, E15 methodology gaps, the E9 / E10 leftovers (§8.3), the verify list, operator decisions (§8.4), then build + tests (§8.5).
 
-## docs/MASTER_OPEN_ITEMS_2026-12-01.md  (2026-12-01; 32 lines)
+## docs/MASTER_OPEN_ITEMS_2026-12-01.md  (2026-12-01; 59 lines)
 
 ### A. Relationships per modality and cross-modality
-L5: 1. **74 types in `to_emit_next`** [2026-12-02 DNA GFF3 reader `ReadGff` → TranscribesTo] (ledger: 468 emitted; 2026-12-02: resolv.conf / ip tunnel → ResolvedBy, TunneledThrough; 2026-12-02: glTF skins / animations → BoundTo, Animates (KeyframeAt stays: glTF keyframes are in seconds, no frame numbers); 2026-12-02: proteomics interaction lists (`ReadInteractions`) → Catalyzes, Inhibits, InhibitedBy, ActivatedBy, SubstrateOf, DerivedFromGene; 2026-12-02: URDF transmissions → DrivesJoint; 2026-12-02: network config reader (`ReadNetworkConfig`: ip route / iptables-save / lldpctl keyvalue) → RoutedThrough, ConnectedViaSwitch, BlockedBy; biology KGML reader built → CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo moved to emitted). KGML open: routing `.kgml` / KGML-content `.xml` files to `ReadKgml` from the file route table is an OPERATOR DECISION (extension re-routing) — today it runs via `POST /pipeline/execute {pipeline_id: <biology>, input: {action: {type: "ReadKgml", path, project_id}}}`; SBML / BioPAX / GMT / GPML readers open.
+L5: 1. **37 types in `to_emit_next`** (every one listed with what it needs in `TO_EMIT_NEXT_ALL_2026-12-02.md`) [2026-12-02 DNA GFF3 reader `ReadGff` → TranscribesTo] (ledger: 506 emitted; 2026-12-03: 21 more from stated analysis data; 2026-12-02: biology declared facts and CAD constraint / GD&T links; 2026-12-02: sound PropagatesVia from a path's source_id; 2026-12-02: math Requires from labelled citations; 2026-12-02: resolv.conf / ip tunnel → ResolvedBy, TunneledThrough; 2026-12-02: glTF skins / animations → BoundTo, Animates (KeyframeAt stays: glTF keyframes are in seconds, no frame numbers); 2026-12-02: proteomics interaction lists (`ReadInteractions`) → Catalyzes, Inhibits, InhibitedBy, ActivatedBy, SubstrateOf, DerivedFromGene; 2026-12-02: URDF transmissions → DrivesJoint; 2026-12-02: network config reader (`ReadNetworkConfig`: ip route / iptables-save / lldpctl keyvalue) → RoutedThrough, ConnectedViaSwitch, BlockedBy; biology KGML reader built → CatalyzedBy, UpstreamOf, DownstreamOf, SubstrateOf, ProductOf, BoundTo moved to emitted). KGML open: routing `.kgml` / KGML-content `.xml` files to `ReadKgml` from the file route table is an OPERATOR DECISION (extension re-routing) — today it runs via `POST /pipeline/execute {pipeline_id: <biology>, input: {action: {type: "ReadKgml", path, project_id}}}`; SBML / BioPAX / GMT / GPML readers open.
 L6: 2. The Rust **ratchet test** (J1) that fails when a declared type is in no bucket (the audit script already reports 0 silent today).
 L7: 3. **Spec §8 code designs** not built: DataFlowGraph, TypeDependency (BUILT 2026-12-01 same-file: parameter / return type names → References edge with role; cross-file needs the project type index), DesignPattern + ArchitecturalLayer BUILT 2026-12-01 as judged sites (name / path nominates, strength-N yes/no judges; `CreateGraph.judge`; first model call in the code pipeline), QualityMetrics (documentation_coverage BUILT 2026-12-01 as a measured file+function property; test_coverage BUILT 2026-12-01 as a structural share from the Tests edges, not line coverage), PackageRelationType manifest classification BUILT 2026-12-01 (`dependency_kind` on DependsOn from Cargo.toml / package.json / requirements.txt; transitive needs a lockfile reader) + PackageUsageAnalysis BUILT 2026-12-01 as `imported_items` with measured call counts on the DependsOn edge (non-call uses / aliases not counted). (Built: `DependsOn`, `Tests`, call-graph fan-in / out / recursion.)
 L8: 4. **Typed cross-modal relations**: CONTAINER-level links are now fixed and typed (`link_action_for`; text ↔ modality `References` / `ReferencedBy`; 3D / CAD / kinematics domain-typed links) — see the register entry "CROSS-MODAL LINK BUG". DECIDED (FULL_STATE §19.1): the container relationship is the one cross-modal writer, so NO in-graph cross-graph edges; the target graph id as `linked_graph_candidates` on the text ModalityReference nodes — BUILT 2026-12-01 in `link_to_modality`. STILL OPEN: the Lexeme-hub join beyond EEG / audio / text.
 L9: 5. J-ledger leftovers: **J11** (EEG band-power Measure partly), **J12** (a real recorded graph per modality; 14 fixture dirs without one), **J16 UI**.
 L10: 6. Per-modality **UI renderers** for newly emitted types: text DONE; CODE DONE 2026-12-01 (Exports / TypeOf / DependsOn / References / Tests edges and Variable / Type nodes are real + styled; ui tsc exit 0); image + math UPDATED 2026-12-01 from the relationship audit (image: ContainedBy, AdjacentTo, PartOf, RelatesTo are now real; math: BindsVariable, UsesVariable are now real; ui tsc exit 0). The other 23 modalities now use a GENERIC EDGE RENDERER (2026-12-01) fed by `ui/src/graphRenderers/emittedEdgeTypes.json`, generated from the pipelines by `tools/relationship_audit/gen_ui_emitted_edges.py` (emitted + derived-by-rule = real, declared-never-emitted / unknown = "not real"; one dash pattern per real type in the modality hue; `--check` flags a stale file — regenerate after a pipeline edit). NODES for those modalities still use the generic circle (node-type reality is not generated yet — the node-type lists would need the same scan). (was: the generic default renderer (real data, generic circle, Contains = structural else semantic) — a dedicated renderer per modality is still the place for per-type styling; each needs the modality's emitted type list (the relationship ledger gives it).
-L12: 6b. ~~Route the new reader actions~~ BUILT 2026-12-02 (decided: ADDITIVE specialist graphs cross-referenced to the ordinary graph; `modality_ext::specialist_readers` + `src/orchestrator/specialist_readers.rs`; ledger rows carry `specialists`; already-processed files get theirs at the next trigger). STILL OPEN: live verification; dumps whose first row has none of the signatures; GTF and SBML readers BUILT 2026-12-02; biopax reader open (GMT BUILT 2026-12-02).
+L12: 6b. ~~Route the new reader actions~~ BUILT 2026-12-02 (decided: ADDITIVE specialist graphs cross-referenced to the ordinary graph; `modality_ext::specialist_readers` + `src/orchestrator/specialist_readers.rs`; ledger rows carry `specialists`; already-processed files get theirs at the next trigger). STILL OPEN: live verification; dumps whose first row has none of the signatures; GTF and SBML readers BUILT 2026-12-02; BioPAX and GMT readers BUILT 2026-12-02.
 
 ### B. Text
 L15: 7. ~~Phase 4 confirm / merge of paragraphs~~ BUILT 2026-12-01 (graph-tied adjacent paragraphs nominated, strength-N vote, merge or review row `paragraph_merge`; within a chunk).
@@ -506,12 +558,49 @@ L49: 1. **DataFlowGraph — PARTLY BUILT 2026-12-01 (EDITED):** the native Pytho
 L50: 2. **Cross-file `References` / `TypeDependency`** (identifier → definition across files): see `CODE_CALL_GRAPH_REDUNDANCY_LEDGER_2026-12-01.md` (WITHDRAWN: "route Python through code-graph-mcp" — that would have dropped the pipeline's own xfile layer). Calls across files are covered by the pipeline's xfile sidecar (rust / python / js / ts) and, for Python, also by code-graph-mcp (exact `ast`); types across files: BUILT 2026-12-01 (EDITED) by extending the xfile layer — an imported type named in a parameter / return annotation becomes an external Type node + `References` edge, the sidecar index carries `types` / `type_externals`, resolutions have `kind: "call"|"type"`, same module-path rules (extended test written). STILL OPEN: identifiers other than annotated types (variables / constants referenced across files), glob imports, re-exports. Native Python parser BUILT 2026-12-01 (`pysyn.rs`, action `ParsePython`; EDITED). Parity measurement AUTOMATIC (`OZONE_CODE_PARITY=1` → `code_parity.jsonl`, CODE_CALL_GRAPH_REDUNDANCY_LEDGER §5); the code-graph-mcp comparison on Python stays a build-time run; open: the Analyze path now uses it when `OZONE_CODE_PYTHON_NATIVE=1` (default off until parity); one-line bodies; code-graph-mcp stays until its checklist is ticked (the structural call layer already resolves cross-file calls by import name; types need the same).
 L51: 3. ~~Transitive dependencies~~ BUILT 2026-12-01 (EDITED): `read_lock` reads Cargo.lock / package-lock.json beside the manifest; a package in the lockfile but not listed by the manifest gets `dependency_kind: "transitive"` + `lockfile`; in neither = null. poetry.lock / Pipfile.lock / yarn.lock / pnpm-lock / go.sum readers BUILT 2026-12-02, with go.mod and pyproject.toml manifests (Go imports match by module-path prefix). Open: WHICH direct dependency pulls a transitive one in (the lock files carry the graph; only the name set is read). Was: needs a lockfile reader (Cargo.lock / package-lock.json / poetry.lock); `dependency_kind` today = direct / dev / build / peer / optional only.
 L52: 4. ~~Documentation coverage for class methods~~ CORRECTED 2026-12-01: methods ARE counted — the extractors put every `def` / `fn` (indented ones too) in the file's function list and never fill `ClassDef.methods` (always empty; there are no `Method` nodes). The judged design-pattern site read that empty list as evidence; fixed to take the functions inside the class's line range (and it no longer claims fields, which are not extracted). Open: real `Method` nodes + `ClassDef.methods` / `fields` extraction if the graph should model them (a design choice: today a method is a Function node; the owner is recoverable from line ranges / the native Python `owner` path) and doc detection by language beyond the `///`, `/**`, `"""` prefixes (JSDoc between decorators, Go comment blocks, Java annotations > 4 lines).
-L53: 5. **`PackageUsageAnalysis` remainder** (aliases BUILT 2026-12-02: counted under the alias, name + alias recorded, native Python path keeps them): non-call uses (types, traits, inheritance), `depends_on_features`, `version_constraints` (the manifest values are read but not recorded on the edge).
+L53: 5. **`PackageUsageAnalysis`** — aliases BUILT 2026-12-02 (counted under the alias; native Python path keeps them); `version_constraint` and `depends_on_features` BUILT 2026-12-02 (copied from the manifest as written; none stated = no property). Type-annotation and inheritance uses BUILT 2026-12-02 (`type_use_count`, `inheritance_count`). Still open: uses inside bodies other than calls (type paths, macros, values).
 L54: 6. **Judged code edges — the JUDGE is built 2026-12-01** (action `JudgeRelations {relation, pairs}`: SimilarTo / AlternativeTo / Refactors / RelatesTo, strength-N yes/no, both sources shown, one verdict record per nominated pair, `code:<relation>` hit kinds). CALLER BUILT 2026-12-01: action `NominateAndJudge {relation, items, k}` (SimilarityNeighbours nominates, each unordered pair judged, `edges` = yes verdicts, `deferred_oversize` = pairs too long for the window, listed not dropped). CALLER + WRITER BUILT 2026-12-01 (EDITED): action `JudgeProjectRelations {project_id, relation, k}` reads every persisted code graph of the project, slices each function's REAL source from its file at call time, runs the shared `nominate_and_judge` and writes `graphs/code_semantic_<project_id>__<relation>.json` (own SEMANTIC layer, per-relation section replaced wholesale, items `<graph_id>:<node_id>`, unreadable files listed; the structural xfile sidecar and per-file graphs untouched). READBACK BUILT 2026-12-01: `GET /capture/code-relations?project_id=N[&relation=…]` + Review store "Judged code relations" (ui tsc clean). TRIGGER: no new route needed — the existing `POST /pipeline/execute {pipeline_id: 101, input: {action: {type: "JudgeProjectRelations", project_id, relation, k}}}` (authenticated) runs it; AUTOMATIC TRIGGER BUILT 2026-12-01 (operator: "sure, run it automatically"): `src/orchestrator/code_relations.rs` — when the code pipeline's CreateGraph succeeds at the executor seam, the project's `SimilarTo` relations are re-judged in the background (k = 1, ties kept; one run per project at a time, a graph arriving mid-run repeats it once — no time constant; unchanged source pairs reuse their stored verdict via source fingerprints `a_fp` / `b_fp`, so re-runs judge only new / changed pairs; `OZONE_CODE_RELATIONS_AUTO=0` off). AlternativeTo / RelatesTo / Refactors and a wider k stay explicit actions. STILL OPEN (was: the TRIGGER (a host step / MCP call that runs it after a project's code graphs settle — cost = all-pairs shingle nomination + one vote set per nominated pair, so it is an operator-visible action, not automatic yet), reading the semantic sidecar back into traversal / the UI, `Refactors` from the history diff AUTOMATIC 2026-12-01 (`code_relations::note_code_file`: on a code graph creation, the file's newest two history versions are diffed by `src/history` — replacement = removed run + added run — and the pairs go to the pipeline's `JudgeRefactors`, which appends to the semantic sidecar under `Refactors`; a (file, from, to) is never judged twice; `OZONE_CODE_REFACTORS_AUTO=0` off; unit test `replacement_pairs` written; a hunk block longer than the reading window is sent whole — chunking hunks is open); ~~a diff-based `Refactors` nominator~~ NOT a new build (operator correction 2026-12-01: that is git / git-mcp): the version history + diff already exist (`tools/git-mcp`, MCP `ozone_history_diff` / `ozone_history_read`, store `src/history`); the CALLER takes the removed / added hunks of a file between two versions, pairs the removed block with the added block that replaces it (same position / same function name), and sends those pairs to `JudgeRelations {relation: "Refactors"}`. The pipeline gets no diff code; (chunked comparison of oversize pairs is BUILT 2026-12-01: line pieces, best-matching piece pairs judged, `piece_edges` only — no whole-pair verdict is derived from pieces; open: a whole-pair aggregation rule if one is wanted, which would need an operator-level decision). Was: **Judged code edges with no code path:** `RelatesTo`, `SimilarTo` (embedding / AST-shape neighbours nominate, the shared `similarity.rs` nominator exists), `AlternativeTo`, `Refactors` (diff + names nominate).
 L55: 7. **Design patterns / layers:** only the nominated candidates are asked (name word / path segment); a pattern with no telltale name is never found (a structure-based nominator is open); layer judgement is per file, not per module; the host's code payload must pass `judge` (Wrapped shape does) — verify live; cost = one vote set per nominated layer per file.
 L56: 8. **Cross-modal code links:** `ImplementedBy` (code ↔ chemistry / math / 3D / control models), `ImplementedInCode` (3D), code ↔ text `Describes*` in-graph edges (container-level links are fixed; in-graph typed edges still open — item A4).
 L57: 9. **Code metrics:** `cognitive_complexity` and Halstead are in the analysis struct but their measurement quality was never verified (the analyzer is regex-based for non-Rust languages); `QualityMetrics` is a set of properties, not one node (spec shows one struct).
 L58: 10. **Tests + build:** none of the code edits is compiled; add tests (manifest parse for each manifest kind, doc-window cases incl. python, `Tests` / `tested_by`, TypeDependency tokenisation, a judged layer with a stub model).
+
+### J. 2026-12-02 additions
+L64: - JS / TS data flow BUILT (`code/jsflow.rs`). Open: arrow functions and class methods as functions of their own (extractor); destructuring / member / loop targets; other languages; graph-level data-flow nodes; flows across calls and files.
+L65: - Item 16 (threshold review): all ten remaining modalities reviewed (`WINDOWS_PER_MODALITY…` §9.2); its four 'not finished' items are built (IMU cut-offs, texture and Poisson basis, diarization skip). Open: the scan read numeric-literal comparisons and the §4 list; thresholds held in named variables or caller parameters were read only where they surfaced.
+L66: - Kinematics: gear-train analysis, cam-follower analysis and mechanism-from-CAD are NOT implemented (they now fail and say so) — to build.
+L67: - IMU impact force needs the caller to give `body_mass_kg`.
+L68: - 2026-12-03: all 72 captured in `TO_EMIT_NEXT_ALL_2026-12-02.md`: 35 built (6 of them judged call sites), 37 need a field the analysis does not carry. Open: check which built inputs a native reader actually fills; run the six judged sites against a real model (volume: one question per nomination).
+L69: - 2026-12-03 FINDING: most lists behind the new relationship edges have no native producer (`TO_EMIT_NEXT_ALL_2026-12-02.md` §E): readers are the next work item.
+L70: - Readers built 2026-12-03: FCStd expressions, haproxy.cfg. Still needed for the other lists in `TO_EMIT_NEXT_ALL_2026-12-02.md` §E.
+L71: - 2026-12-03 stub sweep: the five arms that returned success with nothing computed are fixed. The sweep only found arms that call nothing, plus a wording search; a fake success that calls other methods would not have been found.
+L72: - Not implemented (now fail and say so), to build: mass-spec formats other than MaxQuant proteinGroups; pathway mapping; interaction-database networks; routing-table analysis (BGP / OSPF / IS-IS); gear-train, cam-follower and from-CAD mechanisms.
+L73: - Depth ExtractPlanes still works on cluster centroids, not the full cloud (stated in its code); Floor / Wall labels come from tilt cut-offs 10° / 80°.
+L74: - Linking a MaxQuant table runs judged co-expression: one question per protein at N-strength (thousands for a full table). `OZONE_JUDGE_INJECT=0` switches judging off. **Operator decision 2026-12-03: no cap holds here too.**
+L75: - Reader built 2026-12-03: `bgpdump -m` tables. Routing analysis still not built for `show ip bgp` screen output, binary MRT, OSPF and IS-IS databases.
+L76: - 2026-12-03 (later): built — data-flow graph nodes + `FlowsTo`; transitive dependency `via` and scoped npm names; geospatial `GeocodeReferences`; text entity spans; two traversal caps removed; invented literals made absent in sonar / hyperspectral / video / audio / depth.
+
+### K1. Cannot be done by editing: needs a build or a run
+L81: - Compile the host and every edited crate; run the tests written during this phase. **Nothing from 2026-12-01 onward has been compiled.**
+L82: - Parity runs: native Python and Rust code paths; text Path 1 / 2 / 3.
+L83: - Live runs: every judged site, T4 retry, privacy chip, review store, grafts, gate spans, cross-modal links, specialist readers.
+L84: - Recorded real graphs for the 14 modality fixture folders (J12). UI visual pass (App.css duplicates, unaudited views, CHECKLIST 191–198, jurisdiction L204–L209).
+L85: - Quality of the code metrics (cognitive complexity, Halstead) has never been measured.
+
+### K2. Needs data or a source that does not exist yet
+L88: - BCI labelled data. Learners over judgement hits (need live verdict volume and a held-out set). Contribution counters in the status bar (no collective statistics source).
+
+### K3. Needs an operator decision
+L91: - A whole-pair verdict rule for code pairs judged in pieces. Whether `Method` / field nodes should exist. EU sync and push.
+
+### K4. Buildable by editing, NOT built
+L94: - Relationships: the 37 types whose analysis lacks a field (`TO_EMIT_NEXT_ALL` §C); native producers for the lists behind built types (§E).
+L95: - Actions that now fail as not implemented: gear-train, cam-follower and from-CAD mechanisms; mass-spec formats other than MaxQuant; pathway mapping; interaction-database networks; routing analysis (`show ip bgp`, MRT, OSPF, IS-IS); network discovery and packet capture; mesh reconstruction and frame fusion; kinematics import / export.
+L96: - Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; a structure-based design-pattern nominator.
+L97: - Text: hub-node topics by `Contains` fan-out. Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
+L98: - 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
+L99: - UI: node-type reality for the generic renderers; J16.
+L100: - Geospatial: OSM data source through `geo_features_near`; calling `GeocodeReferences` from the text flow.
 
 ## docs/FULL_STATE_AND_ALL_LEFT_2026-12-01.md  (2026-12-01; 103 lines)
 
@@ -3514,7 +3603,7 @@ L255: 4. Decide (with the user, this is genuinely their call) on the 12-phantom-
 L257: 5. Close out the stale-but-actually-done tasks in the tracker (56/58/59/62) once
 L259: 6. Restart onto the latest binary (task 66) once you're satisfied everything above
 
-## CHECKLIST.md  (2026-09-15; 975 lines)
+## CHECKLIST.md  (2026-09-15; 977 lines)
 
 ### Model reliability
 L114: - `model_used` now reports the **real model the API actually routed to** (reads the response's own `model` field), not just the requested identifier — previously "openrouter/auto" was echoed back verbatim regardless of what really served the call, making the already-built UI "⇄ switched to X" notification silently dead. *Built and code-reviewed this session; not yet confirmed with a live call (pending — see Testing section).*
@@ -4846,8 +4935,10 @@ L8054: - **2026-12-01 (autonomous continuation):** see FULL_STATE §22 — code 
 L8056: - **2026-12-02:** native readers (KGML, network dumps, GFF3, interaction lists, URDF transmissions, glTF rig); to_emit_next 95 → 74; reader actions not yet in the file route table (FULL_STATE §24).
 L8058: - **2026-12-02:** full state of everything completed and left: `docs/FULL_STATE_2026-12-02.md`.
 L8060: - **2026-12-02 note on older boxes (additive; none ticked without a live run):** S2 (failed vote counted as no) has an edit (T4); S6 (duplicate AMTs) has an edit (T7); S7 (text votes lose exclusion) has an edit (T5: `excluded_chain_id`); S9 (rejected candidates without a review row) has an edit (T2). Line ~398 "not audited" UI views: read for placeholder / random data — one fabricated signal found (voice waveform random while speaking) and replaced with a uniform pulse; no others found in the panels searched.
+L8062: - **2026-12-03:** all 72 `to_emit_next` types captured (35 built, 37 need a missing field); three native readers; fake successes made honest. EDITED only, nothing built or run: `docs/FULL_STATE_2026-12-02.md` §10.
+L8064: - **2026-12-03:** what is left, sorted by why: `docs/MASTER_OPEN_ITEMS_2026-12-01.md` §K (nothing since 2026-12-01 has been compiled).
 
-# Other documents with self-marked open lines: 133 documents, 501 lines
+# Other documents with self-marked open lines: 134 documents, 504 lines
 
 ## docs/ACTING_LOOP_GUIDE.md  (1 lines)
 
@@ -5476,6 +5567,12 @@ L30: - **No code path feeds them to the voicebox fits.** Not verified either way
 ## docs/WALK_COMPLETION_GUIDE.md  (1 lines)
 
 L18: | 6 Blueprint Assignment | blueprint with **0 unresolved missing capabilities** | steps, missing, replans | 9 "missing" were invented needs; provider step planned for an inapplicable rule | **capability closure (L28)** — uncompiled; rule-condition check still open |
+
+## docs/WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md  (3 lines)
+
+L172: - **audio — measurement, plus 2 judged sites that already exist.** Silence / activity (10th / 95th percentile, +10 dB, floor −60 dBFS; gap 0.15 s, run 0.1 s), LUFS gates (−70, standard), SNR only when peak−floor ≥ 10 dB (reason stated when absent): measurement. Clipping (|s| ≥ 0.9995, ≥ 3 samples) and noise spike (> 15 dB over the 1 s median, > −50 dBFS): measurement; the cut-offs are now stated in the event description. Chord template r > 0.6 and section novelty > 0.25: judgements, already NOMINATE-then-judge (`judge_music`). FIXED: `QualityIssue.severity` was the clipped share clamped to 0..1 (an invented score) → absent. OPEN: the diarization energy-outlier flag skips speakers with < 6 segments without saying so (a review flag, not a relation).
+L174: - **IMU — measurement and algorithm parameters; 1 judged site exists.** Quaternion / filter tolerances; attitude convergence (drift < 0.1° for 0.5 s, reported as `convergence_time`); zero-velocity update (|a|−g < 0.3, gyro < 0.05); near-tie dominant axis (ratio ≥ 0.9) already judged. OPEN (basis not stated on output): MotionStart / MotionStop use ||a|−g| < 0.5 and gyro < 0.05 (IMUEvent has no basis field); `uniform_sampling` is dt CV < 0.1 (the CV itself is reported).
+L178: - **haptic — measurement and convention labels; FIXED invented values.** Roughness classes by Ra (0.1 / 0.4 / 1.6 / 6.3 / 25 µm: convention), contact type by area / aspect, slip at the friction limit (Fn > 0.05 N, > 2 ms). FIXED: `ModelCompliance` returned a literal stiffness 1000, damping 0.05 and R² 0.9 (or 0.0) → stiffness and R² from a real least-squares fit or absent, damping absent. OPEN: `surface_texture_signature` (peak 50–2000 Hz) is a boolean claim with no basis field; Hertz `poissons_ratio` 0.3 is an assumption (commented, not marked on the output).
 
 ## docs/WINDOWS_SPANOUT_FANOUT_SEARCH_HITS_AND_CAPS_2026-12-01.md  (2 lines)
 

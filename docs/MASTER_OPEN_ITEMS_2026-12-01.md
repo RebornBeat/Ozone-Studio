@@ -57,8 +57,8 @@ Still open:
 9. **Code metrics:** `cognitive_complexity` and Halstead are in the analysis struct but their measurement quality was never verified (the analyzer is regex-based for non-Rust languages); `QualityMetrics` is a set of properties, not one node (spec shows one struct).
 10. **Tests + build:** none of the code edits is compiled; add tests (manifest parse for each manifest kind, doc-window cases incl. python, `Tests` / `tested_by`, TypeDependency tokenisation, a judged layer with a stub model).
 
-## I. Whole-stretch open list (everything this session left open, one place)
-Relationships: 96 `to_emit_next` types (extractor carriage; `TO_EMIT_NEXT_TRIAGE_2026-12-01.md`), in-graph typed cross-modal edges, Lexeme-hub join, per-modality UI renderers. Text: entities / topics by traversal (decision + build), Path 1 / 2 / 3 comparison runs, tests for the new votes (grammar edge, coreference merge, paragraph merge, far pairs, ContainedBy). Windows / caps: 3D streaming readers, host recorded-trim blocks, `provider_graph` 8-capability cut, voice `take(60)`, context_aggregation `take(3)`, per-modality window audit. Hits: learners (decided: nominator only after held-out evaluation; needs live volume). Call sites: threshold → judged rows from 118, E10 leftovers (non-link `judge` callers, geospatial place-reference caller, geocoder tool, BCI labelled data, biology pathway membership). Code: §H above. UI: J16, §27, non-text renderers, verify list (CHECKLIST 191–198, L204–L209). Gates: host build (-j1, memory cap), every crate in EDIT_MANIFEST, Rust tests, MASTER_TEST_GUIDE §30, EU sync + push only on the operator's go.
+## I. Whole-stretch open list
+Superseded by §K below (2026-12-03): its counts and several entries were out of date.
 
 ## J. 2026-12-02 additions
 - JS / TS data flow BUILT (`code/jsflow.rs`). Open: arrow functions and class methods as functions of their own (extractor); destructuring / member / loop targets; other languages; graph-level data-flow nodes; flows across calls and files.
@@ -73,3 +73,35 @@ Relationships: 96 `to_emit_next` types (extractor carriage; `TO_EMIT_NEXT_TRIAGE
 - Depth ExtractPlanes still works on cluster centroids, not the full cloud (stated in its code); Floor / Wall labels come from tilt cut-offs 10° / 80°.
 - Linking a MaxQuant table runs judged co-expression: one question per protein at N-strength (thousands for a full table). `OZONE_JUDGE_INJECT=0` switches judging off. **Operator decision 2026-12-03: no cap holds here too.**
 - Reader built 2026-12-03: `bgpdump -m` tables. Routing analysis still not built for `show ip bgp` screen output, binary MRT, OSPF and IS-IS databases.
+- 2026-12-03 (later): built — data-flow graph nodes + `FlowsTo`; transitive dependency `via` and scoped npm names; geospatial `GeocodeReferences`; text entity spans; two traversal caps removed; invented literals made absent in sonar / hyperspectral / video / audio / depth.
+
+## K. Everything left, by WHY it is left (2026-12-03). This is the current summary; the sections above hold the detail.
+
+### K1. Cannot be done by editing: needs a build or a run
+- Compile the host and every edited crate; run the tests written during this phase. **Nothing from 2026-12-01 onward has been compiled.**
+- Parity runs: native Python and Rust code paths; text Path 1 / 2 / 3.
+- Live runs: every judged site, T4 retry, privacy chip, review store, grafts, gate spans, cross-modal links, specialist readers.
+- Recorded real graphs for the 14 modality fixture folders (J12). UI visual pass (App.css duplicates, unaudited views, CHECKLIST 191–198, jurisdiction L204–L209).
+- Quality of the code metrics (cognitive complexity, Halstead) has never been measured.
+
+### K2. Needs data or a source that does not exist yet
+- BCI labelled data. Learners over judgement hits (need live verdict volume and a held-out set). Contribution counters in the status bar (no collective statistics source).
+
+### K3. Needs an operator decision
+- A whole-pair verdict rule for code pairs judged in pieces. Whether `Method` / field nodes should exist. EU sync and push.
+
+### K4. Buildable by editing, NOT built
+- Relationships: the 37 types whose analysis lacks a field (`TO_EMIT_NEXT_ALL` §C); native producers for the lists behind built types (§E).
+- Actions that now fail as not implemented: gear-train, cam-follower and from-CAD mechanisms; mass-spec formats other than MaxQuant; pathway mapping; interaction-database networks; routing analysis (`show ip bgp`, MRT, OSPF, IS-IS); network discovery and packet capture; mesh reconstruction and frame fusion; kinematics import / export.
+- Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; a structure-based design-pattern nominator.
+- Text: hub-node topics by `Contains` fan-out. Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
+- 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
+- UI: node-type reality for the generic renderers; J16.
+- Geospatial: OSM data source through `geo_features_near`; calling `GeocodeReferences` from the text flow.
+
+### K5. Older items from earlier states
+`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` holds every open line of the earlier state documents verbatim. **They have not been re-triaged one by one**, so some are done or superseded and still read as open.
+
+### K6. Limits of the checks used here
+`tools/edit_check/shape_check.py` is not a type checker. The stub sweeps look for particular shapes; a fake success of another shape would be missed.
+

@@ -323,3 +323,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03 readers: CAD/fcstd.rs (expressions), CAD/main.rs, network/{netconf,main}.rs, shared/modality_ext.rs (`.cfg` sniffed).
 - 2026-12-03: new proteomics/maxquant.rs; edited proteomics, network, depth main.rs, modality_ext.rs, adapters.rs.
 - 2026-12-03: bgpdump reader — network/{netconf,main}.rs, modality_ext.rs.
+- 2026-12-03 later: code, geospatial, text, sonar, hyperspectral, video, audio, depth main.rs; ui codeEdges.ts; src/orchestrator/jurisdiction.rs; src/zsei/query.rs.
