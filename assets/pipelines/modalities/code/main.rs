@@ -2490,8 +2490,14 @@ impl CodeModalityPipeline {
                 let module = format!("{}{}", ".".repeat(i.level), i.module);
                 let external = i.level == 0;
                 let line = i.line;
-                if i.names.iter().all(|(n, _)| n.is_empty()) { vec![ImportDef { module, items: Vec::new(), is_external: external, line }] }
-                else { vec![ImportDef { module, items: i.names.iter().map(|(n, _)| n.clone()).collect(), is_external: external, line }] }
+                // ALIASES are kept in the same `X as y` form the regex path produced (2026-12-02: the native path dropped them)
+                if i.names.iter().all(|(n, _)| n.is_empty()) {
+                    let items: Vec<String> = i.names.iter().filter_map(|(_, a)| a.as_ref().map(|a| format!("{module} as {a}"))).collect();
+                    vec![ImportDef { module, items, is_external: external, line }]
+                } else {
+                    let items: Vec<String> = i.names.iter().map(|(n, a)| match a { Some(a) => format!("{n} as {a}"), None => n.clone() }).collect();
+                    vec![ImportDef { module, items, is_external: external, line }]
+                }
             }).collect();
             (fns, cls, imps)
         } else if language == "rust" && std::env::var("OZONE_CODE_RUST_NATIVE").map(|v| v == "1").unwrap_or(false) {
@@ -4028,12 +4034,15 @@ fn build_graph_nodes_edges(
                     // (exact callee-name matches in the extractor's call list — a count, measured; uses that are not calls — types, traits — are not counted
                     // and the edge says so). Aliases are not resolved by the extractor.
                     {
-                        let used: Vec<serde_json::Value> = import.items.iter().map(|it| {
-                            let n = analysis.function_calls.iter().filter(|c| c.callee == *it || c.callee.ends_with(&format!("::{it}")) || c.callee.ends_with(&format!(".{it}"))).count();
-                            serde_json::json!({ "name": it, "call_count": n })
+                        let used: Vec<serde_json::Value> = import.items.iter().map(|item| {
+                            // `X as y` (python / js / ts / rust): the file calls `y`, the package exports `X` — calls are counted under the ALIAS and both names are recorded
+                            let (name, alias) = match item.split_once(" as ") { Some((n, a)) => (n.trim(), Some(a.trim())), None => (item.trim(), None) };
+                            let it = alias.unwrap_or(name);
+                            let n = analysis.function_calls.iter().filter(|c| c.callee == it || c.callee.ends_with(&format!("::{it}")) || c.callee.ends_with(&format!(".{it}"))).count();
+                            serde_json::json!({ "name": name, "alias": alias, "call_count": n })
                         }).collect();
                         props.insert("imported_items".to_string(), serde_json::json!(used));
-                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches in this file; non-call uses (types, traits) and aliases are not counted"));
+                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches (under the import alias where there is one) in this file; non-call uses (types, traits) are not counted"));
                     }
                     // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).
