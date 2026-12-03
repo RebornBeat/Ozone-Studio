@@ -333,3 +333,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03: text/main.rs (hub heading topics).
 - 2026-12-03 fork E: radar/{main,real}.rs, depth/{main,pointcloud}.rs, control, haptic, electromagnetic main.rs.
 - 2026-12-03 fork G: src/orchestrator/{specialist_readers,file_reader}.rs, shared/modality_ext.rs.
+- 2026-12-03: src/orchestrator/{graphs,graph_on_link}.rs (specialist reader after a failed build).

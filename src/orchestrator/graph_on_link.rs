@@ -223,6 +223,11 @@ impl Claim {
         if self.prev["hash"].as_str() == Some(self.hash.as_str()) { self.prev["specialists"].clone() } else { Value::Null }
     }
 
+    /// True when there is no ledger row yet, or the row is for this very content (so rows written onto it describe this content).
+    pub(crate) fn row_is_for_this_content(&self) -> bool {
+        self.prev.is_null() || self.prev["hash"].as_str() == Some(self.hash.as_str())
+    }
+
     /// Add the specialist-reader rows to this file's ledger row (so the link worker does not build them again).
     pub(crate) fn record_specialists(&self, rows: Value) {
         let mut row = load_ledger().get(&self.key).cloned().unwrap_or_else(|| json!({"path": self.path, "hash": self.hash}));

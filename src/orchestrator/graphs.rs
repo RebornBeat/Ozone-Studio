@@ -842,7 +842,14 @@ impl PromptOrchestrator {
                 return Ok(Some(gid));
             }
         }
-        let built = self.graph_attached_file_build(file_spec, file_content, pipeline_id, available_modalities, project_id).await?;
+        let outcome = self.graph_attached_file_build(file_spec, file_content, pipeline_id, available_modalities, project_id).await;
+        // 2026-12-03: a binary structured file (a packet capture …) can make the ordinary build fail while its specialist reader reads it. The specialist still runs, as long as
+        // the ledger can record it against THIS content; the build's error is returned unchanged afterwards (the walk pauses and retries exactly as before).
+        let failed_but_recordable = outcome.is_err() && claim.as_ref().map_or(false, |c| c.row_is_for_this_content());
+        if outcome.is_err() && !failed_but_recordable {
+            return outcome;
+        }
+        let built = outcome.as_ref().ok().copied().flatten();
         if let (Some(c), Some(gid)) = (&claim, built) {
             let modality = crate::types::modality::ModalityType::from_path(&file_spec.file_path).path_name().to_string();
             c.record_created(gid, &modality, pipeline_id, project_id);
@@ -856,7 +863,7 @@ impl PromptOrchestrator {
                 c.record_specialists(serde_json::Value::Array(rows));
             }
         }
-        Ok(built)
+        outcome
     }
 
     /// The pipeline calls themselves (the earlier body of `graph_attached_file`, unchanged): analyse + CreateGraph for one attached file.
