@@ -30,6 +30,11 @@ This is the one summary document. Detail lives in the ledgers named at the end; 
 - UI: the speaking waveform was random data; now a uniform activity pulse.
 - Older checklist items S2 / S6 / S7 / S9 already had edits (T4 / T7 / T5 / T2); noted in CHECKLIST, not ticked (no live run).
 
+### 1.8 Later on 2026-12-02
+- Code: dependency version constraints and features from the manifest; imported items also count type-annotation and inheritance uses.
+- Readers: biology `ReadBioPax` (`.biopax`, BioPAX `.owl`). Math: `Requires` between labelled statements. Relationships now 469 emitted / 121 reserved / 7 derived / **73 to emit** (§6.2's table predates the last items; the ledger JSON is authoritative).
+- Syntax check note: run `rustfmt --color never` (a coloured internal message had not been counted). `math/main.rs` has a rustfmt "trailing whitespace" internal message that predates this phase; it is not a syntax error.
+
 ## 2. Routing (decided 2026-12-02: additive, multi-modality cross-reference)
 A file keeps its ordinary graph; a native reader adds a second, linked graph. Table and transition rule: `docs/WORKSPACE_EXTENSION_MATRIX_2026-11-26.md` (last section). Already-processed files gain the specialist graph at their next trigger.
 
