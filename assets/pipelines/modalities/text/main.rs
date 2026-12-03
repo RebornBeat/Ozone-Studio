@@ -2304,6 +2304,24 @@ struct FallbackCandidate {
 
 /// Parse the host-exported fallback chain. Order defines the walk; when
 /// free_only is set, paid candidates are filtered out.
+/// Character offsets of each entity's first exact occurrence in its chunk's cleaned text; entities that already have a position are left alone.
+fn locate_entity_spans(chunks: &mut [ProcessedChunk]) {
+    for chunk in chunks.iter_mut() {
+        fill_spans(&chunk.cleaned_text, &mut chunk.entities);
+    }
+}
+
+fn fill_spans(text: &str, entities: &mut [ExtractedEntity]) {
+    for e in entities.iter_mut() {
+        if e.start_offset.is_some() || e.text.is_empty() { continue; }
+        if let Some(byte) = text.find(e.text.as_str()) {
+            let start = text[..byte].chars().count();
+            e.start_offset = Some(start);
+            e.end_offset = Some(start + e.text.chars().count());
+        }
+    }
+}
+
 fn fallback_chain_from_env() -> Vec<FallbackCandidate> {
     let raw = match std::env::var("OZONE_FALLBACK_CHAIN") {
         Ok(s) => s,
@@ -5159,6 +5177,9 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         } else {
             all_processed_chunks
         };
+        // ENTITY SPANS (2026-12-03): every entity without a position gets its FIRST exact occurrence in the chunk's cleaned text (character offsets); a name that does not
+        // occur verbatim (a normalised or merged form) keeps no position.
+        locate_entity_spans(&mut all_processed_chunks);
 
         // ── Metrics FROM THE GRAPH ──
         let total_sentence_nodes: usize = all_processed_chunks
@@ -10012,5 +10033,18 @@ mod tests {
 
         std::env::remove_var("OZONE_ZSEI_DATA_DIR");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod entity_span_tests {
+    use super::*;
+    #[test]
+    fn first_exact_occurrence_in_characters_and_nothing_for_absent_names() {
+        let entity = |t: &str| ExtractedEntity { text: t.to_string(), entity_type: "PERSON".to_string(), start_offset: None, end_offset: None };
+        let mut e = vec![entity("Ada"), entity("Grace")];
+        fill_spans("é Ada met Ada", &mut e);
+        assert_eq!((e[0].start_offset, e[0].end_offset), (Some(2), Some(5)));
+        assert_eq!(e[1].start_offset, None);
     }
 }
