@@ -232,7 +232,8 @@ pub(crate) async fn load_rules_from_store(
                 value: crate::types::Value::String("JurisdictionRuleSet".to_string()),
             }],
             max_depth: 4,
-            max_results: 50,
+            // 2026-12-03: no cap on how many rule sets a jurisdiction reaches (was 50: baselines past it were silently not applied)
+            max_results: u32::MAX,
             ..Default::default()
         };
         if let Ok(req_value) = serde_json::to_value(&request) {

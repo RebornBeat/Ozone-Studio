@@ -982,6 +982,8 @@ impl QueryProcessor {
                 mode: crate::types::zsei::TraversalMode::Structural,
                 max_depth: 1,
                 include_external_refs: false,
+                // 2026-12-03: EVERY neighbour of a seed (the default of 100 results was still cutting here)
+                max_results: u32::MAX,
                 ..Default::default()
             };
             let Ok(result) = traversal.traverse(storage, request).await else {
