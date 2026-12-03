@@ -99,7 +99,7 @@ Original text, kept:
 - Actions that still fail as not implemented: mzML; pathway mapping; interaction-database networks; routing analysis from OSPF / IS-IS databases, MRT binary and looking glasses; network discovery; mesh reconstruction and frame fusion. (BUILT 2026-12-03: gear train, cam follower, from-CAD / CAD and 3D import, control export, `show ip bgp` / bgpdump analysis, pcap / pcapng, MGF measurement. Cam profiles other than angle / lift still fail; MGF identifies nothing.)
 - Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; (structure-based design-pattern nomination BUILT 2026-12-03).
 - Text: (hub-node topics by section fan-out BUILT 2026-12-03). Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
-- 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
+- 3D streaming readers. (Depth planes from the full cloud BUILT 2026-12-03 when a source file is given.)
 - UI: J16. (Node-type reality for the generic renderers BUILT 2026-12-03, static scan; not viewed in a browser.)
 - Geospatial: OSM data source through `geo_features_near`; calling `GeocodeReferences` from the text flow.
 
@@ -110,3 +110,4 @@ Original text, kept:
 `tools/edit_check/shape_check.py` is not a type checker. The stub sweeps look for particular shapes; a fake success of another shape would be missed.
 - 2026-12-03: all 37 remaining relationship types built by two forks + parent review (`TO_EMIT_NEXT_ALL` §F); ledger 671 = 543 emitted + 121 reserved + 7 derived + 0 to emit. Emitter present does NOT mean an edge appears today.
 - Kinematics: URDF has no gear joint type and there is no MJCF reader, so no model reader sets a Gear joint.
+- 2026-12-03 still not built (fork E): sonar vendor formats (XTF, JSF, S7K, GSF); thermal Analyze (a CSV grid states no unit); sound localisation / spectrogram images / live streams; depth mesh reconstruction and frame fusion; radar raw IQ files, pulse compression, SAR; haptic FSR calibration.

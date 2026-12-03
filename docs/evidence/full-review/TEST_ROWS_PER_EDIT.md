@@ -410,3 +410,8 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | network: native pcap / pcapng; show ip bgp / bgpdump / ip route analysis; RoutedThrough from routing entries; blank BGP metric absent (RoutingEntry.metric optional) + tests | network/{main,netconf,pcap}.rs | EDITED | — | 2026-12-03 |
 | proteomics: MGF spectra measured + test (no identification) | proteomics/{main,mgf}.rs | EDITED | — | 2026-12-03 |
 | text: section headings over several paragraphs are topic candidates (judged like recurring subjects) + test | text/main.rs | EDITED | — | 2026-12-03 |
+| radar: unmeasured target fields optional; CFAR → analysis (targets, per-chirp range profiles) + test | radar/{main,real}.rs | EDITED | — | 2026-12-03 |
+| depth: planes from the raw cloud (source_path), seeded RANSAC + test | depth/{main,pointcloud}.rs | EDITED | — | 2026-12-03 |
+| control Analyze: inline plant / state-space files, pole stability + test | control/main.rs | EDITED | — | 2026-12-03 |
+| haptic Analyze: force/torque CSV → samples, profiles + test | haptic/main.rs | EDITED | — | 2026-12-03 |
+| EM DetectSignals: FFT periodogram replaces time-sample power; median noise floor + test | electromagnetic/main.rs | EDITED | — | 2026-12-03 |

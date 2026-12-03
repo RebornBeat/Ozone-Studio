@@ -172,3 +172,8 @@ compartments, transcription factors, phenotype genes; control feedback loops; wh
 - Open producer: radar CFAR output → targets and range profiles. Blocked by the struct: `RadarTarget` requires azimuth, elevation and RCS, which the single-channel detector
   does not measure; they would have to become optional first (so would every reader of them). Range profiles alone are possible.
 
+### F.2 2026-12-03 (fork E)
+- The radar blocker in F.1 is resolved: unmeasured `RadarTarget` fields are optional and `RangeDopplerCfar` returns an analysis (targets for detections with a range; one range profile per chirp when rate, slope and PRI are given).
+- New native producers: `DerivedFromPulse` (those range profiles); `CorrelatesWithNormal` (haptic force/torque CSV profiles). Both need the returned analysis passed to `CreateGraph`.
+- Still none: radar `DetectedAtRange` (a detection integrates all chirps), sonar, thermal, sound sources (no readable format or no stated unit / layout).
+
