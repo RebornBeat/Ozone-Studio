@@ -169,5 +169,6 @@ compartments, transcription factors, phenotype genes; control feedback loops; wh
 - No honest native source found for: sonar (no echo / target detector), electromagnetic (no co-temporal envelopes), haptic (`Analyze` not implemented), sound (no vocalization detector),
   thermal (a "bridge" between adjacent zones would be a judged claim), control (`Analyze` not implemented, no model reader), CAD mates (no part list), 3D drivers / shader nodes /
   rigid bodies / fluids (no supported format states them), depth surface / mesh / registration links. Judged from the action lists and a partial read, not a full audit.
-- Open producer: radar CFAR output → targets and range profiles.
+- Open producer: radar CFAR output → targets and range profiles. Blocked by the struct: `RadarTarget` requires azimuth, elevation and RCS, which the single-channel detector
+  does not measure; they would have to become optional first (so would every reader of them). Range profiles alone are possible.
 
