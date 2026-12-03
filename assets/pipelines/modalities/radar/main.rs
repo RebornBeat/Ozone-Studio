@@ -28,6 +28,11 @@ use std::env;
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
@@ -66,6 +71,9 @@ pub enum RadarModalityAction {
     CreateGraph {
         analysis: RadarAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update an existing graph with new measurements
     UpdateGraph {
@@ -1459,6 +1467,7 @@ async fn create_graph(
     executor: &PipelineExecutor,
     analysis: RadarAnalysisResult,
     project_id: u64,
+    run_judge: bool,
 ) -> RadarModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2051,6 +2060,38 @@ async fn create_graph(
         node_id += 1;
     }
 
+    // CLUTTER REGIONS (2026-12-03): in the analysis, never graphed. `InterferesWith` is JUDGED: a target inside a region's range and azimuth interval is nominated.
+    {
+        for region in &analysis.clutter_regions {
+            let rn = node_id;
+            node_id += 1;
+            nodes.push(RadarGraphNode { node_id: rn, node_type: RadarNodeType::ClutterRegion, content: format!("Clutter {:?} range {:.0}-{:.0}m azimuth {:.1}-{:.1}deg mean RCS {:.1}dB", region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db), materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/Clutter/{}", project_id, graph_id, region.region_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["radar".into(), "clutter".into()], hotness_score: 0.0, provenance: EdgeProvenance::DerivedFromPrompt, ..Default::default() });
+            edges.push(RadarGraphEdge { edge_id, from_node: root_id, to_node: rn, edge_type: RadarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            if !run_judge { continue; }
+            for t in &analysis.targets {
+                // an interval whose minimum exceeds its maximum wraps through north
+                let in_azimuth = if region.azimuth_min_deg <= region.azimuth_max_deg { t.azimuth_deg >= region.azimuth_min_deg && t.azimuth_deg <= region.azimuth_max_deg } else { t.azimuth_deg >= region.azimuth_min_deg || t.azimuth_deg <= region.azimuth_max_deg };
+                if !in_azimuth || t.range_m < region.range_min_m || t.range_m > region.range_max_m { continue; }
+                let suffix = format!("/Target/{}", t.target_id);
+                let Some(tn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+                let q = format!(
+                    "A radar target at range {:.0} m, azimuth {:.1} deg, RCS {:.1} dBsm, SNR {:.1} dB lies inside a {:?} clutter region (range {:.0}-{:.0} m, azimuth {:.1}-{:.1} deg, \
+                     mean RCS {:.1} dB). Does this clutter interfere with the measurement of this target?",
+                    t.range_m, t.azimuth_deg, t.rcs_dbsm, t.snr_db, region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db);
+                let ex = executor;
+                let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                let record = judge::verdict_record("radar:interferes_with", "target inside the clutter region", &q, yes);
+                if yes {
+                    let mut properties = HashMap::new();
+                    properties.insert("judgement".to_string(), record);
+                    edges.push(RadarGraphEdge { edge_id, from_node: rn, to_node: tn, edge_type: RadarEdgeType::InterferesWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+        }
+    }
+
     // RANGE PROFILES (2026-12-03): in the analysis, never graphed. Each states the pulse it came from.
     {
         let mut pulse_nid: HashMap<u32, u64> = HashMap::new();
@@ -2339,7 +2380,8 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, 
         RadarModalityAction::CreateGraph {
             analysis,
             project_id,
-        } => Ok(create_graph(&executor, analysis, project_id).await),
+            judge: run_judge,
+        } => Ok(create_graph(&executor, analysis, project_id, run_judge).await),
 
         RadarModalityAction::UpdateGraph {
             graph_id,

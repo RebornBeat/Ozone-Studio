@@ -69,7 +69,7 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {
-                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && pipeline_id == 108)).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types
+                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && pipeline_id == 108) || (t == "CreateGraph" && [109, 112, 117, 124, 126].contains(&pipeline_id))).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types; 3D / proteomics / geospatial / radar / hyperspectral judge relationships at CreateGraph
                 if is_judged && a.get("judge").is_none() {
                     a["judge"] = serde_json::json!(true);
                 }

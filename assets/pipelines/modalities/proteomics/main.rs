@@ -31,6 +31,11 @@ mod seqprops;   // 2026-11-25: native protein sequence properties (port of the B
 use std::env;
 
 mod sif; // 2026-12-02: native interaction-list (SIF) reader
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -83,6 +88,9 @@ pub enum ProteomicsModalityAction {
     CreateGraph {
         analysis: ProteomicsAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new experimental data
     UpdateGraph {
@@ -1706,6 +1714,7 @@ async fn create_graph(
     executor: &PipelineExecutor,
     analysis: ProteomicsAnalysisResult,
     project_id: u64,
+    run_judge: bool,
 ) -> ProteomicsModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2240,6 +2249,46 @@ async fn create_graph(
         for c in &analysis.paralog_clusters { let ids: Vec<u64> = c.protein_ids.iter().filter_map(|p| prot_nid.get(p).copied()).collect(); for i in 0..ids.len() { for j in (i + 1)..ids.len() { let mut pr = none(); pr.insert("gene_family".into(), serde_json::json!(c.gene_family)); plink!(ids[i], ids[j], ProteomicsEdgeType::ParalogTo, pr); } } }
     }
 
+    // CoexpressedWith (2026-12-03, JUDGED): per protein, the protein whose log2 abundance correlates most strongly across the shared (sample, condition) pairs is nominated.
+    // Pearson r needs at least 3 shared pairs (with 2 it is always ±1).
+    if run_judge {
+        let mut series: std::collections::BTreeMap<u64, std::collections::BTreeMap<(String, String), f64>> = std::collections::BTreeMap::new();
+        for e in analysis.expression_data.iter().filter(|e| e.is_detected && e.log2_abundance.is_finite()) {
+            series.entry(e.protein_id).or_default().insert((e.sample_id.clone(), e.condition.clone()), e.log2_abundance);
+        }
+        let pearson = |a: &std::collections::BTreeMap<(String, String), f64>, b: &std::collections::BTreeMap<(String, String), f64>| -> Option<(f64, usize)> {
+            let pairs: Vec<(f64, f64)> = a.iter().filter_map(|(k, x)| b.get(k).map(|y| (*x, *y))).collect();
+            let n = pairs.len();
+            if n < 3 { return None; }
+            let (mx, my) = (pairs.iter().map(|p| p.0).sum::<f64>() / n as f64, pairs.iter().map(|p| p.1).sum::<f64>() / n as f64);
+            let (sxy, sxx, syy) = pairs.iter().fold((0.0, 0.0, 0.0), |acc, p| (acc.0 + (p.0 - mx) * (p.1 - my), acc.1 + (p.0 - mx).powi(2), acc.2 + (p.1 - my).powi(2)));
+            (sxx > 0.0 && syy > 0.0).then(|| (sxy / (sxx * syy).sqrt(), n))
+        };
+        let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for (&a, sa) in &series {
+            let best = series.iter().filter(|(b, _)| **b != a).filter_map(|(&b, sb)| pearson(sa, sb).map(|(r, n)| (r, n, b))).max_by(|x, y| x.0.total_cmp(&y.0));
+            let Some((r, n, b)) = best else { continue };
+            if r <= 0.0 || !asked.insert((a.min(b), a.max(b))) { continue; }
+            let (Some(&an), Some(&bn)) = (prot_nid.get(&a), prot_nid.get(&b)) else { continue };
+            let label = |id: u64| nodes.iter().find(|x| prot_nid.get(&id) == Some(&x.node_id)).map(|x| x.content.clone()).unwrap_or_default();
+            let q = format!(
+                "Protein A: {}. Protein B: {}. Across {} shared samples their log2 abundances have Pearson correlation r = {:.4} (B is the strongest positive correlate of A). \
+                 Is this evidence that the two proteins are co-expressed?",
+                label(a), label(b), n, r);
+            let ex = executor;
+            let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+            let record = judge::verdict_record("proteomics:coexpressed", "strongest positive Pearson correlate", &q, yes);
+            if yes {
+                let mut properties = HashMap::new();
+                properties.insert("pearson_r".to_string(), serde_json::json!(r));
+                properties.insert("shared_samples".to_string(), serde_json::json!(n));
+                properties.insert("judgement".to_string(), record);
+                edges.push(ProteomicsGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: ProteomicsEdgeType::CoexpressedWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&ProteomicsGraph { zero_shot_relations: vec![], zero_shot_rejected: vec![], graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
@@ -2372,8 +2421,8 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
             return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("{} — received: {}", "proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomics analysis provider (proteomics-mcp) to enable it", source_description)), ..Default::default() });
         }
 
-        ProteomicsModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        ProteomicsModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         ProteomicsModalityAction::UpdateGraph { graph_id, updates, project_id } => {

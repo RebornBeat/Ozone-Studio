@@ -83,6 +83,9 @@ pub enum HyperspectralModalityAction {
     CreateGraph {
         analysis: HyperspectralAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new spectral data
     UpdateGraph {
@@ -1476,6 +1479,7 @@ impl PipelineExecutor {
             executor: &PipelineExecutor,
             analysis: HyperspectralAnalysisResult,
             project_id: u64,
+            run_judge: bool,
         ) -> HyperspectralModalityOutput {
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
@@ -1705,6 +1709,40 @@ impl PipelineExecutor {
                 node_id += 1;
                 (sig.signature_id, sid)
             }).collect();
+            // SimilarSpectralCurve (2026-12-03, JUDGED): each signature's NEAREST other signature by spectral angle (same wavelengths only) is nominated
+            if run_judge {
+                let angle = |a: &[f32], b: &[f32]| -> Option<f64> {
+                    let dot: f64 = a.iter().zip(b).map(|(x, y)| (*x as f64) * (*y as f64)).sum();
+                    let (na, nb) = (a.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt(), b.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt());
+                    (a.len() == b.len() && na > 0.0 && nb > 0.0).then(|| (dot / (na * nb)).clamp(-1.0, 1.0).acos().to_degrees())
+                };
+                let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+                for a in &analysis.spectral_signatures {
+                    let nearest = analysis.spectral_signatures.iter()
+                        .filter(|b| b.signature_id != a.signature_id && b.wavelengths_nm == a.wavelengths_nm)
+                        .filter_map(|b| angle(&a.reflectance_values, &b.reflectance_values).map(|d| (d, b)))
+                        .min_by(|x, y| x.0.total_cmp(&y.0));
+                    let Some((d, b)) = nearest else { continue };
+                    if !asked.insert((a.signature_id.min(b.signature_id), a.signature_id.max(b.signature_id))) { continue; }
+                    let find = |id: u64| sig_node_ids.iter().find(|x| x.0 == id).map(|x| x.1);
+                    let (Some(an), Some(bn)) = (find(a.signature_id), find(b.signature_id)) else { continue };
+                    let features = |s: &SpectralSignature| format!("{:?}", s.absorption_features);
+                    let q = format!(
+                        "Two spectral reflectance curves over the same {} bands ({:?} to {:?} nm). Spectral angle between them: {:.3} degrees. Absorption features of the first: {}. \
+                         Of the second: {}. Are these two curves similar (consistent with the same kind of surface)?",
+                        a.wavelengths_nm.len(), a.wavelengths_nm.first(), a.wavelengths_nm.last(), d, features(a), features(b));
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("hyperspectral:similar_curve", "nearest signature by spectral angle", &q, yes);
+                    if yes {
+                        let mut properties = HashMap::new();
+                        properties.insert("spectral_angle_deg".to_string(), serde_json::json!(d));
+                        properties.insert("judgement".to_string(), record);
+                        edges.push(HyperspectralGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: HyperspectralEdgeType::SimilarSpectralCurve, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                        edge_id += 1;
+                    }
+                }
+            }
             // ClassifiedAs (2026-12-02): a signature's stated classification label → the material of that name, else a class node for the label
             {
                 let mut class_nid: HashMap<String, u64> = analysis.materials.iter().filter_map(|m| material_node_ids.iter().find(|x| x.0 == m.material_id).map(|x| (m.name.clone(), x.1))).collect();
@@ -2123,8 +2161,8 @@ impl PipelineExecutor {
             return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{} — received: {}", "hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hyperspectral analysis provider (MCP) to enable it", source_description)), ..Default::default() });
                 }
 
-                HyperspectralModalityAction::CreateGraph { analysis, project_id } => {
-                    Ok(create_graph(&executor, analysis, project_id).await)
+                HyperspectralModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+                    Ok(create_graph(&executor, analysis, project_id, run_judge).await)
                 }
 
                 HyperspectralModalityAction::UpdateGraph { graph_id, new_spectra, project_id } => {

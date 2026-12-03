@@ -319,3 +319,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - new: `assets/pipelines/modalities/code/jsflow.rs`
 - edited: code, audio, haptic, electromagnetic, BCI, IMU, biology, CAD, kinematics `main.rs`; `3D/mesh_study.rs`; `src/orchestrator/adapters.rs` (SortSpikes, ExtractSSVEP judged); `tools/edit_check/shape_check.py` (enum variant definitions are not struct literals)
 - 2026-12-03: new `docs/TO_EMIT_NEXT_ALL_2026-12-02.md`; edited 3D, CAD, biology, control, electromagnetic, geospatial, haptic, hyperspectral, kinematics, math, network, radar, sonar `main.rs`; `ui/src/graphRenderers/mathEdges.ts`.
+- 2026-12-03: six judged relationship sites; edited 3D, geospatial, hyperspectral, proteomics, radar `main.rs`, `src/orchestrator/adapters.rs`.

@@ -31,6 +31,11 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
     }
     &s[..end]
 }
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -85,7 +90,10 @@ pub enum GeoModalityAction {
         #[serde(default)]
         spatial: Option<SpatialParams>,
         // 2026-11-30: the `structural_only` flag (2026-11-26) is REMOVED — it gave the graph tool a hook-less SECOND graph beside this pipeline's
-        // one graph (operator ruling: one graph per file; GRAPH_PATH_DIVERGENCE_REVIEW §8). A caller still sending it is ignored by serde.
+        // one graph (operator ruling: one graph per file; GRAPH_PATH_DIVERGENCE_REVIEW §8). A caller still sending it is ignored by serde.,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new features
     UpdateGraph {
@@ -1482,10 +1490,10 @@ async fn persist_geo_graph(graph: &mut GeoGraph) -> Result<(), String> {
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64) -> GeoModalityOutput {
-    create_graph_with(executor, analysis, project_id, SpatialParams::default()).await
+    create_graph_with(executor, analysis, project_id, SpatialParams::default(), false).await
 }
 
-async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams) -> GeoModalityOutput {
+async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisResult, project_id: u64, params: SpatialParams, run_judge: bool) -> GeoModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<GeoGraphNode> = Vec::new();
@@ -1972,6 +1980,52 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         }
     }
 
+    // OnRoute / LocatedAt (2026-12-03, JUDGED). Nominations: each point of interest's NEAREST route (no distance cut-off); a location whose name equals a geocoded query.
+    if run_judge {
+        let by_path = |nodes: &Vec<GeoGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // distance in metres from a point to a segment, on a local flat projection (a nomination measure only)
+        let seg_m = |p: &GeoPoint, a: &GeoPoint, b: &GeoPoint| -> f64 {
+            let k = p.lat.to_radians().cos() * 111_320.0;
+            let (ax, ay) = ((a.lon - p.lon) * k, (a.lat - p.lat) * 110_540.0);
+            let (bx, by) = ((b.lon - p.lon) * k, (b.lat - p.lat) * 110_540.0);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 { (-(ax * dx + ay * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+            ((ax + t * dx).powi(2) + (ay + t * dy).powi(2)).sqrt()
+        };
+        let mut nominations: Vec<(u64, u64, GeoEdgeType, &'static str, &'static str, String)> = Vec::new();
+        for poi in &analysis.pois {
+            let nearest = analysis.routes.iter()
+                .filter_map(|r| r.geometry.points.windows(2).map(|w| seg_m(&poi.point, &w[0], &w[1])).min_by(|a, b| a.total_cmp(b)).map(|d| (d, r)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((d, route)) = nearest else { continue };
+            let (Some(pn), Some(rn)) = (by_path(&nodes, format!("/POI/{}", poi.poi_id)), by_path(&nodes, format!("/Route/{}", route.route_id))) else { continue };
+            nominations.push((pn, rn, GeoEdgeType::OnRoute, "geo:on_route", "nearest route to the point", format!(
+                "Point of interest \"{}\" ({}) at lat {:.6}, lon {:.6}. Its nearest route is \"{}\" ({:?}, {:.0} m long), {:.1} m away. Is this point on that route (not merely near it)?",
+                poi.name, poi.poi_type, poi.point.lat, poi.point.lon, route.name.as_deref().unwrap_or("unnamed"), route.route_type, route.length_m, d)));
+        }
+        for loc in &analysis.locations {
+            let Some(name) = loc.name.as_ref() else { continue };
+            for place in analysis.geocoded_places.iter().filter(|g| g.query.eq_ignore_ascii_case(name)) {
+                let (Some(ln), Some(gn)) = (by_path(&nodes, format!("/Location/{}", loc.location_id)), by_path(&nodes, format!("/Place/{}", place.place_id))) else { continue };
+                nominations.push((ln, gn, GeoEdgeType::LocatedAt, "geo:located_at", "the location's name equals the geocoded query", format!(
+                    "A location named \"{}\" at lat {:.6}, lon {:.6}. The geocoder's result for the same name is \"{}\" ({}) at lat {:.6}, lon {:.6}, {:.0} m away. Do they refer to the same place?",
+                    name, loc.point.lat, loc.point.lon, place.display_name, place.place_type, place.point.lat, place.point.lon, haversine_distance_m(&loc.point, &place.point))));
+            }
+        }
+        for (from, to, edge_type, site, nominated_by, q) in nominations {
+            let ex = executor;
+            let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+            let record = judge::verdict_record(site, nominated_by, &q, yes);
+            if yes {
+                let mut properties = HashMap::new();
+                properties.insert("judgement".to_string(), record);
+                edges.push(GeoGraphEdge { edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -2168,8 +2222,8 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             return Ok(GeoModalityOutput { success: false, error: Some(format!("{} — received: {}", "geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatial analysis provider (geospatial-mcp) to enable it", source_description)), ..Default::default() });
         }
 
-        GeoModalityAction::CreateGraph { analysis, project_id, spatial } => {
-            Ok(create_graph_with(&executor, analysis, project_id, spatial.unwrap_or_default()).await)
+        GeoModalityAction::CreateGraph { analysis, project_id, spatial, judge: run_judge } => {
+            Ok(create_graph_with(&executor, analysis, project_id, spatial.unwrap_or_default(), run_judge).await)
         }
 
         GeoModalityAction::UpdateGraph { graph_id, updates, project_id } => {

@@ -1,13 +1,13 @@
 # The 72 `to_emit_next` relationship types: every one, with its verdict (2026-12-02 / 03)
 
-**State:** 29 built, 43 left. Everything built is EDITED: not compiled, not tested, not run.
+**State:** 35 built, 37 left. Everything built is EDITED: not compiled, not tested, not run.
 
 **Read this about "built".** Most of these edges come from lists in the analysis structures (`routing_entries`, `shader_nodes`, `parametric_relations` …). The graph builder now turns them
 into edges, but an edge only appears when a reader, a caller or a model fills that list. Which lists a native reader fills today was **not** checked per list.
 
-Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (670 declared = 499 emitted + 121 reserved + 7 derived + 43 to emit).
+Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (670 declared = 505 emitted + 121 reserved + 7 derived + 37 to emit).
 
-## A. Built (29)
+## A. Built from stated data (29)
 
 | modality | type | from what |
 |---|---|---|
@@ -40,18 +40,21 @@ Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (670 declared = 4
 | radar | DerivedFromPulse | range profile `pulse_index` |
 | sonar | PenetratesTo | sub-bottom layers |
 
-## B. Left: the data is there to measure, but a judgement must decide (6)
+## B. Built 2026-12-03: judged call sites (6)
 
-The doctrine is that a static rule or a number only nominates. Each needs a judged call site built.
+A measurement only nominates; an edge is written only on a strength-N yes, with the verdict record on it. They run when `CreateGraph` carries `judge: true` (the host sets it;
+`OZONE_JUDGE_INJECT=0` stops that).
 
 | modality | type | what nominates |
 |---|---|---|
-| 3D | CollidesWith | bounding boxes overlap |
-| geospatial | OnRoute | distance of a point to a route line |
-| geospatial | LocatedAt | a feature's name equals a geocoded query (two places can share a name) |
-| hyperspectral | SimilarSpectralCurve | spectral angle between two signatures |
-| proteomics | CoexpressedWith | correlation of `expression_data` across samples |
-| radar | InterferesWith | a target lies inside a clutter region's range and azimuth |
+| 3D | CollidesWith | the axis-aligned boxes of two rigid-body objects overlap (rotation ignored) |
+| geospatial | OnRoute | each point of interest's nearest route (no distance cut-off) |
+| geospatial | LocatedAt | a location's name equals a geocoded query |
+| hyperspectral | SimilarSpectralCurve | each signature's nearest other signature by spectral angle, same wavelengths |
+| proteomics | CoexpressedWith | each protein's strongest positive Pearson correlate over at least 3 shared samples |
+| radar | InterferesWith | a target lies inside a clutter region's range and azimuth (clutter regions are now graphed) |
+
+Open on these: nominating only the nearest or strongest partner means other true pairs are never asked about; no run against a real model yet.
 
 ## C. Left: the analysis does not state the link (37)
 
@@ -96,7 +99,30 @@ An extractor or reader has to carry the missing field first. Nothing is guessed 
 | thermal | HeatFluxThrough | the flux map has no boundary entity |
 
 ## D. Open work that follows from this
-1. Build the 6 judged call sites in section B.
+1. Run section B against a real model; decide whether nominating one partner per subject is enough.
 2. Check, list by list, which of section A's inputs a native reader fills today; where none does, the reader is the next piece of work.
 3. Section C: each row is an extractor or reader change.
 4. UI: the math renderer knows `References`; other modalities use the generic renderer.
+
+## E. Which built types can appear today (checked 2026-12-03 by text search, not by running)
+For most of the lists behind sections A and B, **no code inside the modality pipeline constructs the list**. The edge appears only when whoever calls `CreateGraph` supplies it.
+
+| modality | lists with no native producer found | lists a pipeline does construct |
+|---|---|---|
+| biology | cell_signaling_events, organelles, tissue_compartments, organism_phenotypes' genes, transcription_factors, organelle processes | cell type marker_genes (one site) |
+| CAD | assembly_constraints, gdt_frames, parametric_relations | |
+| 3D | drivers, shape_keys, shader_nodes, fluid_domains, smoke_domains, rigid_body_id | |
+| control | feedback_loops (and their noise_channels) | stability analyses |
+| electromagnetic | propagation_paths (reflection_surface) | |
+| geospatial | | pois, routes, locations, coverage areas, geocoded places |
+| haptic | texture_descriptors | texture judgements |
+| hyperspectral | spectral_signatures (classification_label) | |
+| kinematics | | joints (URDF, BVH); whether any reader sets a Gear joint was not checked |
+| math | | proof steps |
+| network | routing_entries, flow_paths, load_balancers | |
+| proteomics | expression_data | |
+| radar | targets, clutter_regions, pulse_compressed_profiles | |
+| sonar | sub_bottom_layers | |
+
+**So the next piece of work for these is readers:** a native reader (or an existing tool) per list, one at a time, before any of these edges shows up from a linked file.
+The search looks for pushes, assignments and struct literals; a producer built some other way would be missed.

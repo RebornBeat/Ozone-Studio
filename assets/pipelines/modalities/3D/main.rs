@@ -41,6 +41,11 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
     }
     &s[..end]
 }
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
 
@@ -84,7 +89,8 @@ pub enum ThreeDModalityAction {
     AnalyzePhysics    { data: PhysicsDataSource,    extract_rigid: bool, extract_soft: bool, extract_fluid: bool, extract_particles: bool },
     AnalyzeMaterials  { data: MaterialDataSource,   extract_node_tree: bool, extract_textures: bool },
     // ── GRAPH ──
-    CreateGraph       { analysis: ThreeDAnalysisResult, project_id: u64 },
+    CreateGraph       { analysis: ThreeDAnalysisResult, project_id: u64, // 2026-12-03: judge nominated relationships; the host sets it
+        #[serde(default)] judge: bool },
     UpdateGraph       { graph_id: u64, updates: Vec<SceneUpdate>, project_id: u64 },
     QueryGraph        { graph_id: u64, query: ThreeDGraphQuery },
     GetGraph          { graph_id: u64 },
@@ -1811,6 +1817,7 @@ async fn create_graph(
     executor: &PipelineExecutor,
     analysis: ThreeDAnalysisResult,
     project_id: u64,
+    run_judge: bool,
 ) -> ThreeDModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2337,6 +2344,31 @@ async fn create_graph(
         }
     }
 
+    // CollidesWith (2026-12-03, JUDGED): two rigid-body objects whose axis-aligned boxes (location ± dimensions/2; rotation ignored) overlap are NOMINATED
+    if run_judge {
+        let bodies: Vec<&ObjectInfo> = analysis.objects.iter().filter(|o| o.rigid_body_id.is_some()).collect();
+        for (i, a) in bodies.iter().enumerate() {
+            for b in bodies.iter().skip(i + 1) {
+                let overlap: Vec<f64> = (0..3).map(|k| (a.location[k] + a.dimensions[k] / 2.0).min(b.location[k] + b.dimensions[k] / 2.0) - (a.location[k] - a.dimensions[k] / 2.0).max(b.location[k] - b.dimensions[k] / 2.0)).collect();
+                if overlap.iter().any(|&v| v <= 0.0) { continue; }
+                let (Some(&an), Some(&bn)) = (obj_id_to_nid.get(&a.object_id), obj_id_to_nid.get(&b.object_id)) else { continue };
+                let q = format!(
+                    "Two rigid bodies in a 3D scene. \"{}\" ({:?}) at {:?} with dimensions {:?}. \"{}\" ({:?}) at {:?} with dimensions {:?}. Their axis-aligned boxes \
+                     (rotation ignored) overlap by {:?} along x, y, z. Do these two bodies collide with each other (as opposed to one containing, supporting or merely sharing a box with the other)?",
+                    a.name, a.object_type, a.location, a.dimensions, b.name, b.object_type, b.location, b.dimensions, overlap);
+                let ex = executor;
+                let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                let record = judge::verdict_record("3d:collides_with", "bounding boxes of two rigid bodies overlap", &q, yes);
+                if yes {
+                    let mut properties = HashMap::new();
+                    properties.insert("judgement".to_string(), record);
+                    edges.push(ThreeDGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: ThreeDEdgeType::CollidesWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let graph_up = analysis.up_axis.clone();
     let mut save_errors: Vec<String> = Vec::new();
@@ -2581,8 +2613,8 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             _ => Err("AnalyzeMaterials not implemented for this source: only GLTF_PBR parameters are echoed; graph/texture-set materials need a reader (no placeholder material was fabricated)".to_string()),
         },
 
-        ThreeDModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        ThreeDModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         ThreeDModalityAction::UpdateGraph { graph_id, updates, project_id } => {

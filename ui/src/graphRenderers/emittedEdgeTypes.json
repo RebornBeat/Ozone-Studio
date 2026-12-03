@@ -4,6 +4,7 @@
    "Animates",
    "BoundTo",
    "CachedAs",
+   "CollidesWith",
    "Constrains",
    "ControlledBy",
    "Deforms",
@@ -30,7 +31,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "CollidesWith",
    "ExportsToMJCF",
    "KeyframeAt",
    "MaterialFrom126",
@@ -400,9 +400,11 @@
    "ElevationAffects",
    "Encloses",
    "HasElevationProfile",
+   "LocatedAt",
    "LocatedIn",
    "NavigationAreaFor",
    "NearTo",
+   "OnRoute",
    "Overlaps",
    "OverlaysEMCoverage",
    "OverlaysRadarCoverage",
@@ -421,9 +423,7 @@
    "DerivedFromTerrain",
    "GeocodedFrom",
    "Intersects",
-   "LocatedAt",
-   "NeighborOf",
-   "OnRoute"
+   "NeighborOf"
   ]
  },
  "haptic": {
@@ -470,6 +470,7 @@
    "MaterialCrossValidatedWithSonar",
    "MaterialOnSurface3D",
    "PartOf",
+   "SimilarSpectralCurve",
    "SpectralSignatureOf",
    "TissueLinkedToProteomics",
    "UnmixesTo"
@@ -477,7 +478,6 @@
   "derived_by_rule": [],
   "never_emitted": [
    "Precedes",
-   "SimilarSpectralCurve",
    "SpatiallyAdjacentTo",
    "StressIndicatorOf",
    "TemporalChangeFrom",
@@ -615,6 +615,7 @@
    "CleavedAt",
    "Cleaves",
    "CodingSequenceIn",
+   "CoexpressedWith",
    "Dephosphorylates",
    "DerivedFromGene",
    "DifferentiallyExpressed",
@@ -650,7 +651,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "CoexpressedWith",
    "ColocalizesWithProtein"
   ]
  },
@@ -663,6 +663,7 @@
    "DerivedFromPulse",
    "FeedsKinematicModel",
    "IdentifiesChemicalComposition",
+   "InterferesWith",
    "InterferesWithEM",
    "LocatedAt",
    "MaterialCrossValidatedWith",
@@ -688,7 +689,6 @@
    "FunctionalRole",
    "Implies",
    "InstanceOf",
-   "InterferesWith",
    "PartOf",
    "Performs",
    "Prevents",

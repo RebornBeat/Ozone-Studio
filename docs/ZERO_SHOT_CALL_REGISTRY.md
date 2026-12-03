@@ -1049,6 +1049,12 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 | text sentiment (`text_sentiment`, per span) | sentiment of each window-sized span | length-weighted mean; an unmeasured span = no result |
 | `bci:spike_unit_type` (SortSpikes, `judge`) | does the unit's measured ISI statistics support the type the rule nominated? | strength-N yes; NO = `Unclassified` |
 | `bci:ssvep_detection` (ExtractSSVEP, `judge`) | is there a real response at the stimulus frequency, given SNR and harmonics? | strength-N yes; NO = not detected |
+| `3d:collides_with` (CreateGraph, `judge`) | do two rigid bodies whose boxes overlap collide? | strength-N yes adds the edge |
+| `geo:on_route` (CreateGraph, `judge`) | is the point on its nearest route? | strength-N yes adds the edge |
+| `geo:located_at` (CreateGraph, `judge`) | do a location and the same-named geocoded result refer to one place? | strength-N yes adds the edge |
+| `hyperspectral:similar_curve` (CreateGraph, `judge`) | are two curves with the nearest spectral angle similar? | strength-N yes adds the edge |
+| `proteomics:coexpressed` (CreateGraph, `judge`) | does this correlation show co-expression? | strength-N yes adds the edge |
+| `radar:interferes_with` (CreateGraph, `judge`) | does this clutter interfere with the target measurement? | strength-N yes adds the edge |
 All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
 
 ### §45 (2026-12-01) — code pipeline: first model call sites

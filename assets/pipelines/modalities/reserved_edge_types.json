@@ -174,7 +174,6 @@
  "to_emit_next": {
   "3D": [
    "KeyframeAt",
-   "CollidesWith",
    "UVLayerOf"
   ],
   "CAD": [
@@ -204,29 +203,21 @@
    "TemporallyCorrelatedWith",
    "PropagationModelOf"
   ],
-  "geospatial": [
-   "LocatedAt",
-   "OnRoute"
-  ],
+  "geospatial": [],
   "haptic": [
    "CorrelatesWithNormal",
    "SlidesOn",
    "DeformsUnder"
   ],
-  "hyperspectral": [
-   "SimilarSpectralCurve"
-  ],
+  "hyperspectral": [],
   "kinematics": [
    "BioKinematicToMecha"
   ],
   "math": [],
   "network": [],
-  "proteomics": [
-   "CoexpressedWith"
-  ],
+  "proteomics": [],
   "radar": [
    "DetectedAtRange",
-   "InterferesWith",
    "DerivedFrom",
    "VersionOf",
    "RefinesTo"
@@ -253,7 +244,6 @@
  "to_emit_next_reasons": {
   "3D": {
    "KeyframeAt": "NOT YET BUILT — derivation: keyframe time on a channel (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "CollidesWith": "NOT YET BUILT — derivation: bounding-box overlap measured (spatial.rs) NOMINATES; a yes/no judges real contact vs spatial overlap (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "UVLayerOf": "NOT YET BUILT — derivation: UV set → mesh from the reader (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "CAD": {
@@ -283,29 +273,21 @@
    "TemporallyCorrelatedWith": "NOT YET BUILT — derivation: cross-correlation of two signal envelopes (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "PropagationModelOf": "NOT YET BUILT — derivation: model parameters → link (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
-  "geospatial": {
-   "LocatedAt": "NOT YET BUILT — derivation: feature → geocoded point (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "OnRoute": "NOT YET BUILT — derivation: point within tolerance of a route line (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "geospatial": {},
   "haptic": {
    "CorrelatesWithNormal": "NOT YET BUILT — derivation: force-vs-normal correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "SlidesOn": "NOT YET BUILT — derivation: tangential motion with sustained contact (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DeformsUnder": "NOT YET BUILT — derivation: compliance measured from force-displacement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
-  "hyperspectral": {
-   "SimilarSpectralCurve": "NOT YET BUILT — derivation: spectral angle between two signatures (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "hyperspectral": {},
   "kinematics": {
    "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "math": {},
   "network": {},
-  "proteomics": {
-   "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "proteomics": {},
   "radar": {
    "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "InterferesWith": "NOT YET BUILT — derivation: overlapping frequency / time of two detections (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DerivedFrom": "NOT YET BUILT — derivation: provenance between derived products (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "VersionOf": "NOT YET BUILT — derivation: version lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "RefinesTo": "NOT YET BUILT — derivation: refinement lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
@@ -455,13 +437,29 @@
   ],
   "sonar_stated2_2026_12_03": [
    "PenetratesTo (sub-bottom layers)"
+  ],
+  "3D_judged_2026_12_03": [
+   "CollidesWith (judged: rigid-body boxes overlap)"
+  ],
+  "geospatial_judged_2026_12_03": [
+   "LocatedAt (judged: nearest route; name equals geocoded query)",
+   "OnRoute (judged: nearest route; name equals geocoded query)"
+  ],
+  "hyperspectral_judged_2026_12_03": [
+   "SimilarSpectralCurve (judged: nearest spectral angle)"
+  ],
+  "proteomics_judged_2026_12_03": [
+   "CoexpressedWith (judged: strongest correlate)"
+  ],
+  "radar_judged_2026_12_03": [
+   "InterferesWith (judged: target inside clutter region)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 499,
+  "emitted": 505,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 43
+  "to_emit_next": 37
  }
 }
