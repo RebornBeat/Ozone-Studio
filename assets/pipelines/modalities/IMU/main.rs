@@ -2846,6 +2846,18 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
         }
 
         IMUModalityAction::ExportProduct { graph_id, format } => {
+            // 2026-12-03: JSON = the STORED graph written out; the sample formats still fail below (the graph holds no samples)
+            if matches!(format, IMUExportFormat::JSON) {
+                let graph = executor.load_graph(graph_id)?;
+                let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("exports");
+                let path = dir.join(format!("imu_{}_{}.json", graph_id, executor.generate_id()));
+                let written = serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())
+                    .and_then(|text| std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)).map_err(|e| e.to_string()));
+                return Ok(match written {
+                    Ok(()) => IMUModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path.to_string_lossy().to_string()), ..Default::default() },
+                    Err(e) => IMUModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
             #[allow(unreachable_code, unused_variables)]
             { return Ok(IMUModalityOutput { success: false, error: Some("IMU export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }

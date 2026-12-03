@@ -31,6 +31,7 @@ mod xml; // the shared native XML reader (also URDF / GPX / KML)
 mod biopax; // 2026-12-02: native BioPAX Level 3 reader
 mod gmt; // 2026-12-02: native GMT gene-set reader
 mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
+mod export;   // 2026-12-03: GraphML / Cytoscape / TSV views of a stored graph
 mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
@@ -2878,6 +2879,23 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         }
 
         BiologyModalityAction::ExportProduct { graph_id, format } => {
+            // 2026-12-03: formats that are a plain view of the STORED graph are written; the others still fail below
+            if matches!(format, BiologyExportFormat::GraphML | BiologyExportFormat::Cytoscape_JSON | BiologyExportFormat::TSV_Network) {
+                let graph = executor.load_graph(graph_id)?;
+                let nodes: Vec<export::XNode> = graph.nodes.iter().map(|n| export::XNode { id: n.node_id, kind: format!("{:?}", n.node_type), label: n.content.clone() }).collect();
+                let edges: Vec<export::XEdge> = graph.edges.iter().map(|e| export::XEdge { from: e.from_node, to: e.to_node, kind: format!("{:?}", e.edge_type), weight: e.weight }).collect();
+                let (extension, text) = match format {
+                    BiologyExportFormat::GraphML => ("graphml", export::graphml(&nodes, &edges)),
+                    BiologyExportFormat::Cytoscape_JSON => ("json", export::cytoscape_json(&nodes, &edges)),
+                    _ => ("tsv", export::tsv(&nodes, &edges)),
+                };
+                let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("exports");
+                let path = dir.join(format!("biology_{}_{}.{}", graph_id, executor.generate_id(), extension));
+                return Ok(match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)) {
+                    Ok(()) => BiologyModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path.to_string_lossy().to_string()), ..Default::default() },
+                    Err(e) => BiologyModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
             #[allow(unreachable_code, unused_variables)]
             { return Ok(BiologyModalityOutput { success: false, error: Some("biology export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
