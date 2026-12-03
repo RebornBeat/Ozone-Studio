@@ -60,6 +60,7 @@ mod geometry;
 mod osm;   // 2026-11-27: native OSM XML reader
 mod crs;   // 2026-11-27: native inverse projections (TM / UTM, Web Mercator, LCC) on WGS 84 / GRS 1980
 mod shp;   // 2026-11-27: native ESRI Shapefile reader (.shp / .dbf / .prj)
+mod dem;   // 2026-12-03: native ESRI ASCII elevation grid + 3x3 terrain derivatives
 use geometry::SpatialParams;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -667,6 +668,9 @@ pub struct TerrainAnalysisParams {
     pub sun_azimuth_deg: f32,
     pub sun_altitude_deg: f32,
     pub max_distance_m: Option<f32>,
+    /// 2026-12-03: the elevation grid to analyse (ESRI ASCII grid, projected, horizontal unit = vertical unit)
+    #[serde(default)]
+    pub dem_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2070,6 +2074,39 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One terrain derivative of an ESRI ASCII grid. Positions stay in the grid's own units (no coordinates are converted or invented).
+fn terrain_analysis(kind: &TerrainAnalysisType, params: &TerrainAnalysisParams) -> Result<serde_json::Value, String> {
+    let Some(path) = params.dem_path.as_deref() else { return Err("no elevation grid was given (params.dem_path: an ESRI ASCII grid): no raster is returned".to_string()) };
+    let projection = std::path::Path::new(path).with_extension("prj");
+    let projection = std::fs::read_to_string(&projection).ok();
+    if projection.as_deref().map_or(false, |p| p.contains("GEOGCS") && !p.contains("PROJCS")) { return Err("the grid is geographic (degrees): a projected grid in the elevation's unit is needed".to_string()); }
+    let grid = dem::parse_ascii_grid(&std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?)?;
+    let measure = match kind {
+        TerrainAnalysisType::Slope => dem::Measure::Slope,
+        TerrainAnalysisType::Aspect => dem::Measure::Aspect,
+        TerrainAnalysisType::Hillshade => {
+            if !(params.sun_altitude_deg > 0.0) { return Err("hillshade needs the sun position (sun_azimuth_deg, sun_altitude_deg > 0)".to_string()); }
+            dem::Measure::Hillshade { sun_azimuth_deg: params.sun_azimuth_deg as f64, sun_altitude_deg: params.sun_altitude_deg as f64 }
+        }
+        TerrainAnalysisType::TRI => dem::Measure::Tri,
+        TerrainAnalysisType::TPI => dem::Measure::Tpi,
+        TerrainAnalysisType::Roughness => dem::Measure::Roughness,
+        _ => return Err("not native (viewshed, hydrologic fill, watershed and curvature are not computed here)".to_string()),
+    };
+    let z_factor = if params.z_factor > 0.0 { params.z_factor as f64 } else { 1.0 };
+    let values = dem::terrain_values(&grid, measure, z_factor);
+    let known: Vec<f64> = values.iter().flatten().copied().collect();
+    if known.is_empty() { return Err("no cell has a complete 3x3 neighbourhood of values".to_string()); }
+    Ok(serde_json::json!({
+        "engine": "native ESRI ASCII grid, 3x3 window", "source": path, "z_factor": z_factor,
+        "ncols": grid.ncols, "nrows": grid.nrows, "cellsize": grid.cell, "x_corner": grid.x_corner, "y_corner": grid.y_corner,
+        "units": if projection.is_some() { "grid units of the .prj beside the file" } else { "no .prj: the horizontal unit is taken to be the elevation unit" },
+        "min": known.iter().copied().fold(f64::INFINITY, f64::min), "max": known.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        "mean": known.iter().sum::<f64>() / known.len() as f64, "cells_with_value": known.len(), "cells_without_value": values.len() - known.len(),
+        "values_north_row_first": values
+    }))
+}
+
 /// One call to a registered tool through the host's metered `/mcp/call` (internal token; the same pattern the audio / text pipelines use). Returns the tool's `output` object, or
 /// the reason it could not be had (host unreachable, tool not registered / not running, tool-side failure) — never a substitute.
 async fn geo_tool(tool: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -2491,11 +2528,14 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             Ok(GeoModalityOutput { success: true, transformed_points: Some(transformed), ..Default::default() })
         }
 
+        // 2026-12-03: computed from a stated elevation grid (`params.dem_path`). Without one it still fails — nothing is invented (the 2026-11-27 refusal's rule).
         GeoModalityAction::TerrainAnalysis { graph_id, analysis_type, params } => {
-            // 2026-11-27: this arm was a FABRICATED SUCCESS — a 100x100 raster at 1 m with min 0 / max 90 / mean 15 and an invented CRS, computed from nothing.
-            // No DEM is read and no slope / aspect / hillshade is computed here, so nothing is returned.
-            let _ = (graph_id, params);
-            Ok(GeoModalityOutput { success: false, error: Some(format!("TerrainAnalysis {:?}: terrain analysis is not built (no DEM reader, no slope / aspect computation) — no raster is returned (the old arm invented one)", analysis_type)), ..Default::default() })
+            let _ = graph_id;
+            let result = terrain_analysis(&analysis_type, &params);
+            Ok(match result {
+                Ok(v) => GeoModalityOutput { success: true, query_result: Some(v), ..Default::default() },
+                Err(e) => GeoModalityOutput { success: false, error: Some(format!("TerrainAnalysis {analysis_type:?}: {e}")), ..Default::default() },
+            })
         }
 
         GeoModalityAction::CoverageAnalysis { graph_id, origin, mode, time_minutes, distance_m } => {
