@@ -415,3 +415,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | control Analyze: inline plant / state-space files, pole stability + test | control/main.rs | EDITED | — | 2026-12-03 |
 | haptic Analyze: force/torque CSV → samples, profiles + test | haptic/main.rs | EDITED | — | 2026-12-03 |
 | EM DetectSignals: FFT periodogram replaces time-sample power; median noise floor + test | electromagnetic/main.rs | EDITED | — | 2026-12-03 |
+| host wiring: analysis-returning specialist readers go on to CreateGraph; .pcap/.pcapng → AnalyzeCapture, show ip bgp → AnalyzeRoutingTopology; routing tests | specialist_readers.rs, modality_ext.rs, file_reader.rs | EDITED | — | 2026-12-03 |

@@ -346,6 +346,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "orthoxml" {
         return one("dna", "ReadOrthoXml", None);
     }
+    // packet captures are binary, so they are named by extension (the reader checks the magic number and reports a file that is neither format)
+    if ext == "pcap" || ext == "pcapng" {
+        return one("network_topology", "AnalyzeCapture", None);
+    }
     if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "cfg" | "rules" | "out" | "log") {
         return Vec::new();
     }
@@ -395,6 +399,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     }
     if (first.starts_with("TABLE_DUMP") || first.starts_with("BGP4MP")) && first.split('|').count() >= 6 {
         return net("bgpdump");
+    }
+    // `show ip bgp` screen output: the router's own first line, or its column header
+    if first.starts_with("BGP table version is") || lines.iter().any(|l| l.starts_with("Network ") && l.contains("Next Hop") && l.contains("LocPrf") && l.ends_with("Path")) {
+        return one("network_topology", "AnalyzeRoutingTopology", None);
     }
     if first.starts_with("default via ") {
         return net("ip_route");

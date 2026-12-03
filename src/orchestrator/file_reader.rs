@@ -429,6 +429,12 @@ mod tests {
         assert_eq!(one(&put("resolv.conf", b"nameserver 10.0.0.1\n")), Some(("network_topology", "ReadNetworkConfig", Some("resolv_conf"))));
         assert_eq!(one(&put("r.out", b"default via 10.0.0.1 dev eth0\n")), Some(("network_topology", "ReadNetworkConfig", Some("ip_route"))));
         assert_eq!(one(&put("notes.txt", b"just some notes\n")), None);
+        // 2026-12-03: readers that return an analysis (the host then sends it to CreateGraph)
+        assert_eq!(one(&put("c.pcap", b"\xd4\xc3\xb2\xa1\0\0")), Some(("network_topology", "AnalyzeCapture", None)));
+        assert_eq!(one(&put("c.pcapng", b"\x0a\x0d\x0d\x0a")), Some(("network_topology", "AnalyzeCapture", None)));
+        assert_eq!(one(&put("bgp.txt", b"BGP table version is 5\n   Network          Next Hop            Metric LocPrf Weight Path\n")), Some(("network_topology", "AnalyzeRoutingTopology", None)));
+        assert_eq!(one(&put("bgp2.log", b"   Network          Next Hop            Metric LocPrf Weight Path\n")), Some(("network_topology", "AnalyzeRoutingTopology", None)));
+        assert_eq!(one(&put("o.orthoxml", b"<orthoXML/>")), Some(("dna", "ReadOrthoXml", None)));
         assert_eq!(one(&put("p.owl", b"<rdf:RDF xmlns:bp=\"http://www.biopax.org/release/biopax-level3.owl#\"/>")), Some(("biology", "ReadBioPax", None)));
         assert_eq!(one(&put("o.owl", b"<rdf:RDF/>")), None, "an ontology that is not BioPAX gets no pathway reader");
         let _ = std::fs::remove_dir_all(&dir);
