@@ -1047,6 +1047,8 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 | consciousness gate / compliance / simulation / rule gate / blueprint **per span** (existing sites, now one call per span) | the same questions over an AMT / output / branch list too large for one window | gate: any Decline → Decline, else any non-Proceed, else Proceed · compliance: any non-compliant → non-compliant · simulation: lowest feasibility, predictions unioned · rule gate: intersection · blueprint: steps concatenated |
 | text cross-sentence relation vote (`text_vote`) | "does relationship X hold from sentence A to B?" after the type / target / verbatim-evidence guards | strength-N yes |
 | text sentiment (`text_sentiment`, per span) | sentiment of each window-sized span | length-weighted mean; an unmeasured span = no result |
+| `bci:spike_unit_type` (SortSpikes, `judge`) | does the unit's measured ISI statistics support the type the rule nominated? | strength-N yes; NO = `Unclassified` |
+| `bci:ssvep_detection` (ExtractSSVEP, `judge`) | is there a real response at the stimulus frequency, given SNR and harmonics? | strength-N yes; NO = not detected |
 All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
 
 ### §45 (2026-12-01) — code pipeline: first model call sites

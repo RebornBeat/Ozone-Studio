@@ -314,3 +314,7 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 ## 2026-12-02 additions (after the restart) — native readers
 - NEW FILES: `biology/kgml.rs` (on `shared/xml.rs`), `network/netconf.rs`, `dna/gff.rs`, `proteomics/sif.rs`; each with unit tests.
 - `biology/main.rs` (`ReadKgml`, `GeneNode`), `network/main.rs` (`ReadNetworkConfig`), `dna/main.rs` (`ReadGff`), `proteomics/main.rs` (`ReadInteractions`), `kinematics/{main.rs,urdf.rs}` (URDF transmissions), `3D/{main.rs,glue.rs,readers.rs}` (glTF skins / animations); ledger + generated UI edge file.
+
+## 2026-12-02 (later)
+- new: `assets/pipelines/modalities/code/jsflow.rs`
+- edited: code, audio, haptic, electromagnetic, BCI, IMU, biology, CAD, kinematics `main.rs`; `3D/mesh_study.rs`; `src/orchestrator/adapters.rs` (SortSpikes, ExtractSSVEP judged); `tools/edit_check/shape_check.py` (enum variant definitions are not struct literals)

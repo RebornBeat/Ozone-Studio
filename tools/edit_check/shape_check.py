@@ -93,7 +93,10 @@ def scope(u):
 for (u,name),(new,allf) in added_f.items():
     for f in scope(u):
         s=code[f]
+        # a variant DEFINITION inside an `enum` body may share a struct's name; it is not a struct literal
+        enum_bodies=[(m.end()-1,block(s,m.end()-1)) for m in re.finditer(r'\benum\s+\w+[^{;]*\{',s)]
         for m in re.finditer(r'(?<![\w:])(?:\w+::)?'+name+r'\s*\{',s):
+            if any(a<m.start()<b for a,b in enum_bodies): continue
             pre=s[max(0,m.start()-30):m.start()]
             if re.search(r'(struct|enum|impl|for|trait|->|dyn)\s*(\w+::)?$',pre): continue
             o=s.index('{',m.start()); c=block(s,o); body=s[o+1:c]

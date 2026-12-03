@@ -183,22 +183,14 @@
   ],
   "CAD": [
    "ParametricDrivesFeature",
-   "ConstrainsComponent",
    "ToleranceChain",
-   "GDTAppliesTo",
    "DatumOf",
    "RequiresMaterial",
    "MatesWidth"
   ],
   "biology": [
    "Transcribes",
-   "ExpressedIn",
-   "OccursIn",
-   "CommunicatesWith",
-   "LigandReceptorOf",
-   "LocatedIn",
-   "CorrelatesWith",
-   "PhenotypeOf"
+   "CorrelatesWith"
   ],
   "control": [
    "Stabilizes",
@@ -293,22 +285,14 @@
   },
   "CAD": {
    "ParametricDrivesFeature": "NOT YET BUILT — derivation: parameter → feature from the feature tree (kicad / step / FCStd parametrics) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ConstrainsComponent": "NOT YET BUILT — derivation: assembly mates → component pairs (STEP assembly / FCStd constraints) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ToleranceChain": "NOT YET BUILT — derivation: ordered tolerance stack from GD&T + mates; needs the GD&T entities (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "GDTAppliesTo": "NOT YET BUILT — derivation: GD&T annotation → its face / feature (STEP AP242 PMI) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DatumOf": "NOT YET BUILT — derivation: datum feature → the feature it references (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "RequiresMaterial": "NOT YET BUILT — derivation: feature → material assignment where the file states it; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "MatesWidth": "NOT YET BUILT — derivation: mate distance / width measured from the two faces (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "biology": {
    "Transcribes": "NOT YET BUILT — derivation: gene → transcript from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ExpressedIn": "NOT YET BUILT — derivation: gene → tissue / cell type from the expression matrix (measured level above a stated threshold nominates; judged) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "OccursIn": "NOT YET BUILT — derivation: process → compartment from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "CommunicatesWith": "NOT YET BUILT — derivation: ligand-receptor pair expressed in two cell types (database rows + expression) nominates; judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "LigandReceptorOf": "NOT YET BUILT — derivation: ligand-receptor database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "LocatedIn": "NOT YET BUILT — derivation: annotation compartment / organ (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "PhenotypeOf": "NOT YET BUILT — derivation: gene → phenotype from the annotation database rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "control": {
    "Stabilizes": "NOT YET BUILT — derivation: controller → plant where a stable closed loop is MEASURED (pole locations); else judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -458,13 +442,25 @@
   ],
   "sound_2026_12_02": [
    "PropagatesVia (path source_id → vocalization / event)"
+  ],
+  "biology_analysis_2026_12_02": [
+   "ExpressedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+   "OccursIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+   "CommunicatesWith (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+   "LigandReceptorOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+   "LocatedIn (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))",
+   "PhenotypeOf (declared analysis facts (signalling events, marker genes, phenotype genes, organelles, compartments))"
+  ],
+  "CAD_analysis_2026_12_02": [
+   "ConstrainsComponent (assembly constraint component ids, GD&T applies_to_face_ids)",
+   "GDTAppliesTo (assembly constraint component ids, GD&T applies_to_face_ids)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 470,
+  "emitted": 478,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 72
+  "to_emit_next": 64
  }
 }

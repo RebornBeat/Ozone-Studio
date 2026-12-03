@@ -2370,6 +2370,63 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         }
     }
 
+    // DECLARED FACTS THAT WERE NEVER GRAPHED (2026-12-02, relationship ledger): signalling events, organelles and tissue compartments were in the analysis and dropped. Each edge is a
+    // statement the analysis carries; names are matched exactly, an unmatched name gives no edge (genes get a node on first mention). ──
+    {
+        let by_path = |nodes: &Vec<BiologyGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        let mut gene_nid: HashMap<String, u64> = HashMap::new();
+        let new_node = |nodes: &mut Vec<BiologyGraphNode>, node_id: &mut u64, node_type: BiologyNodeType, content: String, keyword: String, path: String| -> u64 {
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(BiologyGraphNode { node_id: id, node_type, content, materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/{}", project_id, graph_id, path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), keyword], hotness_score: 0.0, ..Default::default() });
+            id
+        };
+        let link = |edges: &mut Vec<BiologyGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: BiologyEdgeType, basis: &str| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(basis));
+            edges.push(BiologyGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let mut gene = |nodes: &mut Vec<BiologyGraphNode>, node_id: &mut u64, edges: &mut Vec<BiologyGraphEdge>, edge_id: &mut u64, name: &str| -> u64 {
+            if let Some(&id) = gene_nid.get(name) { return id; }
+            let id = new_node(nodes, node_id, BiologyNodeType::GeneNode, format!("Gene {name}"), name.to_lowercase(), format!("Gene/{name}"));
+            link(edges, edge_id, root_id, id, BiologyEdgeType::Contains, "gene named by the analysis");
+            gene_nid.insert(name.to_string(), id);
+            id
+        };
+        let cell_by_name: HashMap<String, u64> = analysis.cell_types.iter().filter_map(|c| celltype_id_to_nid.get(&c.cell_type_id).map(|&n| (c.name.clone(), n))).collect();
+        for ct in &analysis.cell_types {
+            let Some(&cn) = celltype_id_to_nid.get(&ct.cell_type_id) else { continue };
+            for g in &ct.marker_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, cn, BiologyEdgeType::ExpressedIn, "listed as a marker gene of the cell type"); }
+        }
+        for ph in &analysis.organism_phenotypes {
+            let Some(pn) = by_path(&nodes, format!("/Phenotype/{}", ph.phenotype_id)) else { continue };
+            for g in &ph.associated_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, pn, BiologyEdgeType::PhenotypeOf, "listed among the phenotype's associated genes"); }
+        }
+        let mut communicates: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for ev in &analysis.cell_signaling_events {
+            if ev.ligand.is_empty() || ev.receptor.is_empty() { continue; }
+            let l = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, &ev.ligand);
+            let r = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, &ev.receptor);
+            link(&mut edges, &mut edge_id, l, r, BiologyEdgeType::LigandReceptorOf, "signalling event's ligand and receptor");
+            let sender = ev.cell_type_sender.as_ref().and_then(|n| cell_by_name.get(n)).copied();
+            let receiver = ev.cell_type_receiver.as_ref().and_then(|n| cell_by_name.get(n)).copied();
+            if let (Some(a), Some(b)) = (sender, receiver) { if communicates.insert((a, b)) { link(&mut edges, &mut edge_id, a, b, BiologyEdgeType::CommunicatesWith, "signalling event's sender and receiver cell types"); } }
+        }
+        for o in &analysis.organelles {
+            let on = new_node(&mut nodes, &mut node_id, BiologyNodeType::OrganelleNode, format!("Organelle {} go={:?}", o.name, o.go_component_id), o.name.to_lowercase(), format!("Organelle/{}", o.organelle_id));
+            link(&mut edges, &mut edge_id, root_id, on, BiologyEdgeType::Contains, "organelle of the analysis");
+            for p in analysis.cellular_processes.iter().filter(|p| o.associated_processes.iter().any(|a| *a == p.name || Some(a) == p.go_id.as_ref())) {
+                if let Some(&pn) = proc_id_to_nid.get(&p.process_id) { link(&mut edges, &mut edge_id, pn, on, BiologyEdgeType::OccursIn, "listed among the organelle's associated processes"); }
+            }
+        }
+        for c in &analysis.tissue_compartments {
+            let cn = new_node(&mut nodes, &mut node_id, BiologyNodeType::TissueCompartmentNode, format!("Compartment {} vascularity={:?}", c.name, c.vascularity), c.name.to_lowercase(), format!("Compartment/{}", c.compartment_id));
+            link(&mut edges, &mut edge_id, root_id, cn, BiologyEdgeType::Contains, "tissue compartment of the analysis");
+            for name in &c.cell_types { if let Some(&ct) = cell_by_name.get(name) { link(&mut edges, &mut edge_id, ct, cn, BiologyEdgeType::LocatedIn, "listed among the compartment's cell types"); } }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&BiologyGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

@@ -2294,17 +2294,14 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     }).collect();
                     (desc, ml, mj)
                 }
-                MechanismDataSource::GearTrainSpec { gears } => {
-                    let desc = format!("Gear train: {} gears", gears.len());
-                    (desc, vec![], vec![])
-                }
-                MechanismDataSource::CamFollowerSpec { cam, follower } => {
-                    let desc = format!("Cam-follower: {} {:.0}rpm", cam.name, cam.rpm);
-                    (desc, vec![], vec![])
-                }
-                MechanismDataSource::FromCAD { cad_graph_id } => {
-                    (format!("From CAD graph {}", cad_graph_id), vec![], vec![])
-                }
+                // 2026-12-02: these three returned `success: true` with NO links and NO joints (a fake empty success). A stub fails and says so ("not implemented" is the
+                // missing-capability signal). Which gear meshes with which is not stated by a flat gear list, so none is assumed.
+                MechanismDataSource::GearTrainSpec { gears } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("gear-train analysis is not implemented: {} gears were given but nothing was computed (which gears mesh is not stated by the list)", gears.len())), ..Default::default() }),
+                MechanismDataSource::CamFollowerSpec { cam, follower: _ } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("cam-follower analysis is not implemented: nothing was computed for cam {} at {:.0} rpm", cam.name, cam.rpm)), ..Default::default() }),
+                MechanismDataSource::FromCAD { cad_graph_id } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("building a mechanism from a CAD graph is not implemented: CAD graph {cad_graph_id} was not read")), ..Default::default() }),
             };
             Ok(KinematicsModalityOutput {
                 success: true,

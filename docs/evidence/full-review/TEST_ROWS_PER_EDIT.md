@@ -373,3 +373,10 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | biology ReadBioPax (biopax.rs + test): conversions / catalysis / control / components; .biopax and BioPAX .owl routed additively | biology/{main,biopax}.rs, shared/modality_ext.rs, file_reader.rs | EDITED | — | this commit |
 | math Requires from labelled statement citations (+ test) + UI renderer | math/main.rs, ledger, ui mathEdges.ts | EDITED (tsc exit 0) | — | this commit |
 | sound PropagatesVia (path source_id → vocalization / event) | sound/main.rs, ledger | EDITED | — | this commit |
+| code: JS / TS data flow (jsflow.rs, 2 tests) attached to extracted functions' data_flow | code/{jsflow,main}.rs | EDITED | — | 2026-12-02 |
+| threshold review: haptic compliance fit or absent; EM antenna absent values + pattern_basis; BCI unit-type / SSVEP judged sites, Unclassified, no phase_lag; audio severity absent | audio, haptic, electromagnetic, BCI, 3D, adapters.rs | EDITED | — | 2026-12-02 |
+| test to write: linear compliance fit with a flat displacement gives stiffness and R² as None | haptic/main.rs | TO WRITE | — | 2026-12-02 |
+| IMU impact force only with a given body_mass_kg (was assumed 70 kg); events state detection_basis; MotionStop magnitude measured | IMU/main.rs | EDITED | — | 2026-12-02 |
+| haptic surface_texture_basis, poissons_ratio_basis; audio diarization_review_not_run on short speakers | haptic, audio main.rs | EDITED | — | 2026-12-02 |
+| biology declared facts (6 edge types) and CAD ConstrainsComponent / GDTAppliesTo | biology, CAD main.rs, ledger | EDITED | — | 2026-12-02 |
+| kinematics gear / cam / from-CAD mechanisms fail honestly (returned empty success) | kinematics/main.rs | EDITED | — | 2026-12-02 |

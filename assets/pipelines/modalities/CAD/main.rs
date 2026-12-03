@@ -1686,6 +1686,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             edge_id += 1;
         }
 
+        // ConstrainsComponent (2026-12-02): the constraint → each of the two components it names (the inverse of ConstrainedBy above, stated by the same two ids)
+        for component in [constr.component_a_id, constr.component_b_id] {
+            if let Some(&c_nid) = part_id_to_nid.get(&component).or_else(|| asm_id_to_nid.get(&component)) {
+                edges.push(CADGraphEdge { edge_id, from_node: cid, to_node: c_nid, edge_type: CADEdgeType::ConstrainsComponent, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+
         // MatesWidth cross-modal note for gear/screw mates → kinematics
         if matches!(constr.constraint_type, AssemblyConstraintType::GearMate { .. } | AssemblyConstraintType::RackPinion { .. } | AssemblyConstraintType::ScrewMate { .. }) {
             edges.push(CADGraphEdge {
@@ -1859,6 +1867,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             for fid in &e.adjacent_face_ids { if let Some(&fnid) = face_nid.get(fid) { if seen_bound.insert((e.edge_id, *fid)) { link!(en, fnid, CADEdgeType::BoundsFace); } } }
             for vid in [e.start_vertex_id, e.end_vertex_id] { if let Some(&vn) = vert_nid.get(&vid) { link!(en, vn, CADEdgeType::ConnectsVertex); } }
         } }
+        // GDTAppliesTo (2026-12-02): each GD&T frame → every face it states it applies to (frame node found by its path; unknown face ids give no edge)
+        for gdt in &analysis.gdt_frames {
+            let suffix = format!("/GDT/{}", gdt.frame_id);
+            let Some(gn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+            for fid in &gdt.applies_to_face_ids { if let Some(&fnid) = face_nid.get(fid) { link!(gn, fnid, CADEdgeType::GDTAppliesTo); } }
+        }
         let face_body: HashMap<u64, u64> = analysis.faces.iter().map(|f| (f.face_id, f.body_id)).collect();
         for feat in &analysis.features { if let Some(&fnode) = feat_id_to_nid.get(&feat.feature_id) {
             let mut bodies_c: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new(); let mut bodies_x: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
