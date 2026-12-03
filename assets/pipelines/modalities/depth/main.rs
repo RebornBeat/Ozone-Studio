@@ -465,7 +465,9 @@ pub struct ExtractedPlane {
     pub d: f64,                      // plane equation: ax+by+cz+d=0
     pub centroid: [f64; 3],
     pub inlier_count: u32,
-    pub area_m2: f32,
+    /// 2026-12-03: absent unless a real extent was measured (was inlier count × distance threshold², which is not an area)
+    #[serde(default)]
+    pub area_m2: Option<f32>,
     pub bounding_box: BoundingBox3D,
     pub plane_type: PlaneType,
     pub tilt_angle_deg: f32,         // angle from horizontal
@@ -1470,9 +1472,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         let pid = node_id;
         nodes.push(DepthGraphNode {
             node_id: pid, node_type: DepthNodeType::ExtractedPlaneNode,
-            content: format!("Plane [{}]: inliers={} area={:.1}m² tilt={:.1}° normal=({:.2},{:.2},{:.2})",
+            content: format!("Plane [{}]: inliers={} area={:?}m² tilt={:.1}° normal=({:.2},{:.2},{:.2})",
                 plane_type_str, p.inlier_count, p.area_m2, p.tilt_angle_deg, p.normal[0], p.normal[1], p.normal[2]),
-            centroid: Some(p.centroid), normal: Some(p.normal), area_m2: Some(p.area_m2),
+            centroid: Some(p.centroid), normal: Some(p.normal), area_m2: p.area_m2,
             tilt_deg: Some(p.tilt_angle_deg), plane_type: Some(plane_type_str.clone()),
             bounding_box: Some(p.bounding_box.clone()),
             materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}/Plane/{}", project_id, graph_id, p.plane_id)),
@@ -1917,11 +1919,12 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             let graph = executor.load_graph(graph_id)?;
             let mut planes: Vec<ExtractedPlane> = Vec::new();
             // Use RANSAC on centroid-level proxy points (full point cloud from ZSEI in production)
-            let proxy_pts: Vec<[f32; 3]> = graph.nodes.iter()
+            let mut proxy_pts: Vec<[f32; 3]> = graph.nodes.iter()
                 .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
                 .collect();
 
-            for plane_idx in 0..max_planes.min(10) {
+            // 2026-12-03: each plane's inliers are REMOVED before the next search (the same plane could be reported again and again), and the silent cap of 10 is gone
+            while planes.len() < max_planes as usize {
                 if proxy_pts.len() < 3 { break; }
                 if let Some((normal, d, inliers)) = PipelineExecutor::ransac_plane(&proxy_pts, 100, max_distance_m) {
                     if inliers.len() >= min_inlier_count as usize {
@@ -1934,14 +1937,16 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
                             plane_id: executor.generate_id(),
                             normal, d, centroid: [cx, cy, cz],
                             inlier_count: inliers.len() as u32,
-                            area_m2: (inliers.len() as f32) * max_distance_m * max_distance_m,
+                            area_m2: None,
                             tilt_angle_deg: tilt_deg,
                             bounding_box: BoundingBox3D::default(),
                             plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
                         });
-                    }
-                }
-                if planes.len() >= max_planes as usize { break; }
+                        let taken: std::collections::HashSet<usize> = inliers.into_iter().collect();
+                        let mut at = 0;
+                        proxy_pts.retain(|_| { let keep = !taken.contains(&at); at += 1; keep });
+                    } else { break; }
+                } else { break; }
             }
             Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), planes: Some(planes), ..Default::default() })
         }
