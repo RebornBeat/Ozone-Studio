@@ -116,6 +116,9 @@ pub enum IMUModalityAction {
         samples: Vec<IMUSample>,
         sample_rate_hz: f32,
         event_types: Vec<EventType>,
+        /// 2026-12-02: the moving mass, when the caller knows it. Impact force is reported only with it (it was computed with an assumed 70 kg).
+        #[serde(default)]
+        body_mass_kg: Option<f32>,
     },
     /// Compute vibration spectrum from accelerometer
     ComputeVibration {
@@ -524,6 +527,9 @@ pub struct IMUEvent {
     pub axis: Option<[f32; 3]>,        // principal axis of event
     pub impact_force_estimate_n: Option<f32>,
     pub height_estimate_m: Option<f32>,  // for jumps/falls
+    /// 2026-12-02: the rule and cut-offs that detected this event
+    #[serde(default)]
+    pub detection_basis: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2351,7 +2357,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
             })
         }
 
-        IMUModalityAction::DetectEvents { samples, sample_rate_hz, event_types } => {
+        IMUModalityAction::DetectEvents { samples, sample_rate_hz, event_types, body_mass_kg } => {
             let mut events = Vec::new();
             let gravity = 9.81f32;
             let threshold_g = 1.5f32;  // 1.5×g = significant acceleration event
@@ -2368,6 +2374,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                         for i in 1..(mags.len().saturating_sub(1)) {
                             if mags[i] > peak_thresh && mags[i] > mags[i-1] && mags[i] >= mags[i+1] && i - last_peak > min_interval {
                                 events.push(IMUEvent {
+                                    detection_basis: String::new(),
                                     event_id: executor.generate_id(),
                                     event_type: EventType::Step,
                                     timestamp_sec: samples[i].timestamp_sec,
@@ -2392,12 +2399,13 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                                 let freefall_dur = (i - freefall_start) as f32 / sample_rate_hz;
                                 let height_est = 0.5 * 9.81 * freefall_dur.powi(2);
                                 events.push(IMUEvent {
+                                    detection_basis: String::new(),
                                     event_id: executor.generate_id(), event_type: EventType::Fall,
                                     timestamp_sec: samples[freefall_start].timestamp_sec,
                                     duration_sec: Some(freefall_dur),
                                     magnitude: mags[i] / gravity,
                                     axis: None,
-                                    impact_force_estimate_n: Some(mags[i] * 70.0), // ~70kg body
+                                    impact_force_estimate_n: body_mass_kg.map(|kg| mags[i] * kg),
                                     height_estimate_m: Some(height_est),
                                 });
                                 in_freefall = false;
@@ -2409,10 +2417,11 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                         let shocks = executor.detect_shock_events(&samples, sample_rate_hz, shock_thresh_g);
                         for shock in &shocks {
                             events.push(IMUEvent {
+                                detection_basis: String::new(),
                                 event_id: executor.generate_id(), event_type: event_type.clone(),
                                 timestamp_sec: shock.timestamp_sec, duration_sec: Some(shock.duration_ms / 1000.0),
                                 magnitude: shock.peak_g, axis: Some(shock.axis),
-                                impact_force_estimate_n: Some(shock.peak_g * gravity * 70.0),
+                                impact_force_estimate_n: body_mass_kg.map(|kg| shock.peak_g * gravity * kg),
                                 height_estimate_m: None,
                             });
                         }
@@ -2426,6 +2435,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                             let is_stationary = (mags[i] - gravity).abs() < 0.5 && gyro_mags[i] < 0.05;
                             if was_stationary && !is_stationary {
                                 events.push(IMUEvent {
+                                    detection_basis: String::new(),
                                     event_id: executor.generate_id(), event_type: EventType::MotionStart,
                                     timestamp_sec: samples[i].timestamp_sec, duration_sec: None,
                                     magnitude: mags[i] / gravity, axis: None,
@@ -2443,9 +2453,10 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                             let is_stationary = (mags[i] - gravity).abs() < 0.5 && gyro_mags[i] < 0.05;
                             if was_moving && is_stationary {
                                 events.push(IMUEvent {
+                                    detection_basis: String::new(),
                                     event_id: executor.generate_id(), event_type: EventType::MotionStop,
                                     timestamp_sec: samples[i].timestamp_sec, duration_sec: None,
-                                    magnitude: 0.0, axis: None,
+                                    magnitude: mags[i] / gravity, axis: None,
                                     impact_force_estimate_n: None, height_estimate_m: None,
                                 });
                             }
@@ -2463,6 +2474,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                             accumulated_angle += gyro_mag * dt;
                             if accumulated_angle >= angle_threshold {
                                 events.push(IMUEvent {
+                                    detection_basis: String::new(),
                                     event_id: executor.generate_id(), event_type: event_type.clone(),
                                     timestamp_sec: samples[seg_start].timestamp_sec,
                                     duration_sec: Some((i - seg_start) as f32 / sample_rate_hz),
@@ -2490,10 +2502,11 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                                     let flight_sec = samples[i].timestamp_sec - launch_time;
                                     let height = 0.5 * gravity as f64 * (flight_sec / 2.0).powi(2);
                                     events.push(IMUEvent {
+                                        detection_basis: String::new(),
                                         event_id: executor.generate_id(), event_type: EventType::Jump,
                                         timestamp_sec: launch_time, duration_sec: Some(flight_sec as f32),
                                         magnitude: mags[i] / gravity, axis: None,
-                                        impact_force_estimate_n: Some(mags[i] * 70.0),
+                                        impact_force_estimate_n: body_mass_kg.map(|kg| mags[i] * kg),
                                         height_estimate_m: Some(height as f32),
                                     });
                                     state = 0;
@@ -2516,6 +2529,7 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                                 if mags[i] <= thresh {
                                     in_event = false;
                                     events.push(IMUEvent {
+                                        detection_basis: String::new(),
                                         event_id: executor.generate_id(), event_type: event_type.clone(),
                                         timestamp_sec: samples[ev_start].timestamp_sec,
                                         duration_sec: Some((i - ev_start) as f32 / sample_rate_hz),
@@ -2527,6 +2541,19 @@ pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, Stri
                         }
                     }
                 }
+            }
+
+            // every event states the rule that found it
+            for e in events.iter_mut() {
+                e.detection_basis = match e.event_type {
+                    EventType::Step => "|a| peak above g + 1.5 m/s2, at least 0.3 s after the previous one",
+                    EventType::Fall => "|a| below 0.5 g, then above 3 g",
+                    EventType::Jump => "|a| above 2 g, then below 0.5 g, then above 3 g",
+                    EventType::Impact | EventType::ShockEvent => "shock detector, threshold 3 g",
+                    EventType::MotionStart | EventType::MotionStop => "stationary = |a| within 0.5 m/s2 of 9.81 and |gyro| below 0.05 rad/s; the event is the change of that state",
+                    EventType::Rotation90 | EventType::Rotation180 => "integrated gyroscope angle passed the 90 / 180 degree threshold",
+                    _ => "|a| above 1.5 g",
+                }.to_string();
             }
 
             Ok(IMUModalityOutput { success: true, imu_events: Some(events), ..Default::default() })
@@ -3024,5 +3051,5 @@ fn measure_imu(samples: &[IMUSample], items: &[MeasureSpan]) -> serde_json::Valu
         }
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "n": s.len(), "duration_s": s[s.len() - 1].timestamp_sec - s[0].timestamp_sec, "sample_rate_hz": rate, "dt_cv": dt_cv, "uniform_sampling": uniform, "accel_mean_ms2": am, "accel_dynamic_rms_ms2": rms(&dynv), "accel_dynamic_peak_ms2": peak(&dynv), "gyro_rms_rads": rms(&g), "gyro_peak_rads": peak(&g), "jerk_rms_ms3": rms(&jerk), "dominant_freq_hz": dom, "spectral_centroid_hz": cen }));
     }
-    serde_json::json!({ "spans": out, "method": "magnitude of the 3-axis vectors; spectrum = Hann-windowed radix-2 FFT of the dynamic accel magnitude (largest power-of-two prefix of the span); frequencies need uniform sampling and are otherwise null" })
+    serde_json::json!({ "spans": out, "method": "magnitude of the 3-axis vectors; spectrum = Hann-windowed radix-2 FFT of the dynamic accel magnitude (largest power-of-two prefix of the span); frequencies need uniform sampling (dt CV below 0.1) and are otherwise null" })
 }

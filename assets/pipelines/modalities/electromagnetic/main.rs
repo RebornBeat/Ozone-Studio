@@ -509,10 +509,19 @@ pub struct AntennaPattern {
     pub frequency_hz: f64,
     pub gain_dbi: f32,
     pub beamwidth_e_deg: f32,
-    pub beamwidth_h_deg: f32,
-    pub sidelobe_level_db: f32,
-    pub front_to_back_db: f32,
-    pub polarization: EMPolarization,
+    /// 2026-12-02: H beamwidth / sidelobe level / front-to-back are absent when the pattern holds no sample to measure them from (were copied from E, or fell back to
+    /// the max / min gain); polarisation is not stated by the input, so it is absent (was a literal Vertical).
+    #[serde(default)]
+    pub beamwidth_h_deg: Option<f32>,
+    #[serde(default)]
+    pub sidelobe_level_db: Option<f32>,
+    #[serde(default)]
+    pub front_to_back_db: Option<f32>,
+    #[serde(default)]
+    pub polarization: Option<EMPolarization>,
+    /// "measured E-plane samples" or "SYNTHESISED from the declared gain and beamwidth (not a measurement)"
+    #[serde(default)]
+    pub pattern_basis: String,
     pub gain_pattern_e_plane: Vec<(f32, f32)>,  // (angle_deg, gain_db)
     pub gain_pattern_h_plane: Vec<(f32, f32)>,
     pub is_steerable: bool,
@@ -1414,8 +1423,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let aid = node_id;
         nodes.push(EMGraphNode {
             node_id: aid, node_type: EMNodeType::AntennaPatternNode,
-            content: format!("Antenna {:?}: gain={:.1}dBi E-bw={:.0}° H-bw={:.0}° steer={:?}",
-                ant.antenna_type, ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle),
+            content: format!("Antenna {:?}: gain={:.1}dBi E-bw={:.0}° H-bw={:?}° steer={:?} ({})",
+                ant.antenna_type, ant.gain_dbi, ant.beamwidth_e_deg, ant.beamwidth_h_deg, ant.steering_angle, ant.pattern_basis),
             freq_hz: Some(ant.frequency_hz),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Antenna/{}", project_id, graph_id, ant.pattern_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -1796,32 +1805,29 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                 }).collect()
             };
 
-            let h_plane = if n_h > 0 {
-                pattern_data.h_plane_data.clone()
-            } else {
-                e_plane.clone() // assume symmetric for unknown antennas
-            };
+            // no H-plane data = no H plane (was a copy of the E plane, "assume symmetric")
+            let h_plane = if n_h > 0 { pattern_data.h_plane_data.clone() } else { Vec::new() };
 
             // Compute derived metrics from pattern
             let max_gain = e_plane.iter().map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max);
-            let min_gain = e_plane.iter().map(|(_, g)| *g).fold(f32::INFINITY, f32::min);
+            // front-to-back: samples within 5 deg of 0 and within 10 deg of 180; absent when either is missing
             let front_to_back = {
-                let front = e_plane.iter().find(|(a, _)| *a < 5.0 || *a > 355.0).map(|(_, g)| *g).unwrap_or(max_gain);
-                let back = e_plane.iter().find(|(a, _)| (a - 180.0).abs() < 10.0).map(|(_, g)| *g).unwrap_or(min_gain);
-                (front - back).abs()
+                let front = e_plane.iter().find(|(a, _)| *a < 5.0 || *a > 355.0).map(|(_, g)| *g);
+                let back = e_plane.iter().find(|(a, _)| (a - 180.0).abs() < 10.0).map(|(_, g)| *g);
+                front.zip(back).map(|(f, b)| (f - b).abs())
             };
+            let beamwidth_of = |plane: &[(f32, f32)]| -> Option<f32> {
+                let peak = plane.iter().map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max);
+                let above: Vec<f32> = plane.iter().filter(|(_, g)| *g >= peak - 3.0).map(|(a, _)| *a).collect();
+                (above.len() >= 2).then(|| (above[above.len() - 1] - above[0]).min(360.0))
+            };
+            // the 30–150 deg sidelobe window (a stated convention of this measure), absent when no sample falls in it
+            let sidelobe = e_plane.iter().filter(|(a, _)| *a > 30.0 && *a < 150.0).map(|(_, g)| *g).reduce(f32::max).map(|s| max_gain - s);
+            let pattern_basis = if pattern_data.e_plane_data.is_empty() { "SYNTHESISED from the declared gain and beamwidth (not a measurement)" } else { "measured E-plane samples" };
 
-            // Compute beamwidth from E-plane (3dB points)
-            let bw_e = {
-                let half_power = max_gain - 3.0;
-                let above_hp: Vec<f32> = e_plane.iter().filter(|(_, g)| *g >= half_power).map(|(a, _)| *a).collect();
-                if above_hp.len() >= 2 {
-                    let span = above_hp.last().copied().unwrap_or(180.0) - above_hp.first().copied().unwrap_or(0.0);
-                    span.min(360.0)
-                } else {
-                    pattern_data.beamwidth_deg
-                }
-            };
+            // E-plane beamwidth (3 dB points); too few samples above half power = the caller's declared beamwidth
+            let bw_e = beamwidth_of(&e_plane).unwrap_or(pattern_data.beamwidth_deg);
+            let bw_h = beamwidth_of(&h_plane);
 
             Ok(EMModalityOutput {
                 success: true,
@@ -1831,10 +1837,11 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
                     frequency_hz,
                     gain_dbi: max_gain.max(pattern_data.gain_dbi),
                     beamwidth_e_deg: bw_e,
-                    beamwidth_h_deg: bw_e, // symmetric assumption if H not provided
-                    sidelobe_level_db: max_gain - (e_plane.iter().filter(|(a, _)| *a > 30.0 && *a < 150.0).map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max)),
+                    beamwidth_h_deg: bw_h,
+                    pattern_basis: pattern_basis.to_string(),
+                    sidelobe_level_db: sidelobe,
                     front_to_back_db: front_to_back,
-                    polarization: EMPolarization::Vertical,
+                    polarization: None,
                     gain_pattern_e_plane: e_plane,
                     gain_pattern_h_plane: h_plane,
                     is_steerable: pattern_data.element_count > 1,

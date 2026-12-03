@@ -84,6 +84,10 @@ pub enum BCIModalityAction {
         electrode_geometry: ElectrodeGeometry,
         method: SpikeSortingMethod,
         detect_threshold_std: f32,
+        /// 2026-12-02: judge each unit type the ISI rule NOMINATES (strength-N yes/no on the unit's measured statistics). Default false: the rule's nomination is
+        /// reported as a nomination (`unit_type_basis`).
+        #[serde(default)]
+        judge: bool,
     },
     /// Decode motor imagery from EEG/ECoG features
     DecodeMotorImagery {
@@ -104,6 +108,9 @@ pub enum BCIModalityAction {
         sample_rate_hz: u32,
         stimulus_frequencies_hz: Vec<f32>,
         channel_indices: Vec<usize>,
+        /// 2026-12-02: judge the detection the SNR > 1.5 rule NOMINATES (strength-N yes/no on the measured powers). Default false.
+        #[serde(default)]
+        judge: bool,
     },
     /// Run closed-loop neurostimulation update
     ClosedLoopUpdate {
@@ -543,6 +550,11 @@ pub struct SpikeUnit {
     pub unit_id: u64,
     pub channel_id: String,
     pub unit_type: SpikeUnitType,
+    /// 2026-12-02: how `unit_type` was reached (the ISI rule's nomination, or the judged verdict)
+    #[serde(default)]
+    pub unit_type_basis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_type_judgement: Option<serde_json::Value>,
     pub mean_firing_rate_hz: f32,
     pub interspike_interval_mean_ms: f32,
     pub interspike_interval_cv: f32,        // coefficient of variation
@@ -561,6 +573,8 @@ pub enum SpikeUnitType {
     BurstSpiking,
     MultiUnit,
     Noise,
+    /// 2026-12-02: no rule nominated a type, or the nomination was judged NO (the old fallback asserted `Regular` for every other unit)
+    Unclassified,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -661,7 +675,14 @@ pub struct SSVEPResponse {
     pub harmonics: Vec<(f32, f32)>,    // (freq_hz, power_db)
     pub channel_weights: Vec<f32>,
     pub detected: bool,
-    pub phase_lag_ms: f32,
+    /// 2026-12-02: absent — there is no stimulus onset reference to measure a phase lag against (the old value was `atan2(autocorrelation, 1)`, not a phase)
+    #[serde(default)]
+    pub phase_lag_ms: Option<f32>,
+    /// how `detected` was reached
+    #[serde(default)]
+    pub detection_basis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection_judgement: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1980,7 +2001,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
             Ok(BCIModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
-        BCIModalityAction::SortSpikes { raw_data, electrode_geometry, method, detect_threshold_std } => {
+        BCIModalityAction::SortSpikes { raw_data, electrode_geometry, method, detect_threshold_std, judge: run_judge } => {
             let mut spike_units = Vec::new();
             let sample_rate_hz = raw_data.sample_rate_hz;
 
@@ -2023,15 +2044,29 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                     },
                 ).into_iter().map(|v| (v / spike_times.len().max(1) as f32).sqrt()).collect();
 
-                // Classify unit type based on ISI statistics
-                let unit_type = if isi_cv < 0.3 && isi_mean < 5.0 {
-                    SpikeUnitType::FastSpiking
+                // Unit type: the ISI rule only NOMINATES (CV < 0.3 and mean ISI < 5 ms → fast spiking; CV > 1.5 → bursting; anything else nominates nothing — it used to be
+                // asserted `Regular`). With `judge`, a strength-N yes/no on the measured statistics decides the nomination.
+                let nominated = if isi_cv < 0.3 && isi_mean < 5.0 {
+                    Some(SpikeUnitType::FastSpiking)
                 } else if isi_cv > 1.5 {
-                    SpikeUnitType::BurstSpiking
-                } else if firing_rate < 0.5 {
-                    SpikeUnitType::Regular
+                    Some(SpikeUnitType::BurstSpiking)
                 } else {
-                    SpikeUnitType::Regular
+                    None
+                };
+                let (mut unit_type_judgement, mut unit_type_basis) = (None, "no rule nominated a type".to_string());
+                let unit_type = match nominated {
+                    None => SpikeUnitType::Unclassified,
+                    Some(t) if !run_judge => { unit_type_basis = "ISI rule NOMINATION, not judged (CV < 0.3 and ISI < 5 ms: fast spiking; CV > 1.5: bursting)".to_string(); t }
+                    Some(t) => {
+                        let q = format!(
+                            "A sorted spike unit on channel {}: firing rate {:.2} Hz, mean inter-spike interval {:.2} ms, ISI coefficient of variation {:.3}, {} spikes. \
+                             Do these measurements support that this unit is {:?}?", ch_id, firing_rate, isi_mean, isi_cv, spike_times.len(), t);
+                        let ex = &executor;
+                        let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                        unit_type_judgement = Some(judge::verdict_record("bci:spike_unit_type", "ISI statistics rule", &q, yes));
+                        unit_type_basis = if yes { "JUDGED: the rule's nomination, confirmed strength-N".to_string() } else { format!("judged NOT {t:?} (the ISI rule had nominated it)") };
+                        if yes { t } else { SpikeUnitType::Unclassified }
+                    }
                 };
 
                 // Isolation quality from SNR of waveform
@@ -2047,6 +2082,8 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                     unit_id: executor.generate_id(),
                     channel_id: ch_id.clone(),
                     unit_type,
+                    unit_type_basis,
+                    unit_type_judgement,
                     mean_firing_rate_hz: firing_rate,
                     interspike_interval_mean_ms: isi_mean,
                     interspike_interval_cv: isi_cv,
@@ -2236,7 +2273,7 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
             Ok(BCIModalityOutput { success: true, p300_detection: responses.into_iter().last(), ..Default::default() })
         }
 
-        BCIModalityAction::ExtractSSVEP { epoch, sample_rate_hz, stimulus_frequencies_hz, channel_indices } => {
+        BCIModalityAction::ExtractSSVEP { epoch, sample_rate_hz, stimulus_frequencies_hz, channel_indices, judge: run_judge } => {
             let n = epoch.len();
             if n == 0 {
                 return Ok(BCIModalityOutput { success: false, error: Some("Empty epoch".into()), ..Default::default() });
@@ -2295,15 +2332,6 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                 let response_freq = stim_freq; // fundamental; could also be strongest harmonic
                 let detected = snr_ratio > 1.5; // SNR > 1.5 = SSVEP detected
 
-                // Phase lag: simplified estimate from signal autocorrelation
-                let period_samples = (sample_rate_hz as f32 / stim_freq) as usize;
-                let phase_lag_ms = if period_samples > 0 {
-                    let corr: f32 = epoch.iter().take(n - period_samples)
-                        .zip(epoch.iter().skip(period_samples))
-                        .map(|(a, b)| a * b).sum::<f32>();
-                    if corr.abs() > 1e-6 { (corr.atan2(1.0) / (2.0 * std::f32::consts::PI) * (1000.0 / stim_freq)) } else { 0.0 }
-                } else { 0.0 };
-
                 let channel_weights: Vec<f32> = if channel_indices.is_empty() {
                     vec![1.0]
                 } else {
@@ -2320,8 +2348,24 @@ pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, Stri
                         harmonics,
                         channel_weights,
                         detected,
-                        phase_lag_ms,
+                        phase_lag_ms: None,
+                        detection_basis: "SNR > 1.5 rule NOMINATION, not judged".to_string(),
+                        detection_judgement: None,
                     });
+                }
+            }
+
+            // the strongest response only is judged (it is the one reported): the SNR rule nominates, a strength-N yes/no decides
+            if run_judge {
+                if let Some(r) = best_response.as_mut().filter(|r| r.detected) {
+                    let q = format!(
+                        "An EEG epoch of {} samples at {} Hz, stimulus {:.2} Hz: power at the stimulus frequency over the neighbouring-frequency noise = {:.3}; harmonic powers \
+                         (Hz, dB) = {:?}. Is there a real steady-state visual evoked response at {:.2} Hz?", n, sample_rate_hz, r.stimulus_freq_hz, r.snr_ratio, r.harmonics, r.stimulus_freq_hz);
+                    let ex = &executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    r.detection_judgement = Some(judge::verdict_record("bci:ssvep_detection", "SNR > 1.5", &q, yes));
+                    r.detection_basis = if yes { "JUDGED: the SNR nomination, confirmed strength-N" } else { "judged NO (the SNR rule had nominated it)" }.to_string();
+                    r.detected = yes;
                 }
             }
 

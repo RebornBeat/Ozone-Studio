@@ -588,6 +588,9 @@ pub struct VibrationSpectrum {
     pub contact_force_n: Option<f32>,
     pub scan_velocity_mm_per_sec: Option<f32>,
     pub surface_texture_signature: bool,
+    /// 2026-12-02: the rule behind the flag
+    #[serde(default)]
+    pub surface_texture_basis: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -637,11 +640,20 @@ pub struct ComplianceModelResult {
     pub contact_model: ContactModel,
     pub youngs_modulus_pa: Option<f64>,
     pub poissons_ratio: Option<f32>,
+    /// 2026-12-02: says when the ratio above is assumed rather than measured
+    #[serde(default)]
+    pub poissons_ratio_basis: String,
     pub hardness_mpa: Option<f32>,
-    pub stiffness_n_per_m: f32,
-    pub damping_coefficient: f32,
+    /// 2026-12-02: absent when no fit was possible (was a literal 1000 N/m).
+    #[serde(default)]
+    pub stiffness_n_per_m: Option<f32>,
+    /// Not measured from quasi-static force / displacement data: always absent (was a literal 0.05).
+    #[serde(default)]
+    pub damping_coefficient: Option<f32>,
     pub contact_radius_mm: Option<f32>,
-    pub goodness_of_fit_r2: f32,
+    /// R² of the fit actually made; absent when there is none (was a literal 0.9 / 0.0).
+    #[serde(default)]
+    pub goodness_of_fit_r2: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1359,6 +1371,7 @@ Return ONLY valid JSON array:
             bandwidth_hz: bandwidth,
             contact_force_n: None, scan_velocity_mm_per_sec: None,
             surface_texture_signature: peak_freq > 50.0 && peak_freq < 2000.0,
+            surface_texture_basis: "spectral peak between 50 and 2000 Hz (a frequency-band rule, not an identification)".to_string(),
         }
     }
 
@@ -1380,7 +1393,7 @@ Return ONLY valid JSON array:
         // E* = effective modulus; linearize: F^(2/3) = (4/3)^(2/3) * (E*)^(2/3) * R^(1/3) * d
         let n = force_n.len().min(displacement_mm.len());
         if n < 3 {
-            return ComplianceModelResult { model_id: self.generate_id(), contact_model: ContactModel::Hertz, stiffness_n_per_m: 1000.0, damping_coefficient: 0.0, goodness_of_fit_r2: 0.0, ..Default::default() };
+            return ComplianceModelResult { model_id: self.generate_id(), contact_model: ContactModel::Hertz, ..Default::default() };
         }
 
         // Least-squares fit: F = k * d^(3/2) → log(F) = log(k) + 1.5 * log(d)
@@ -1390,7 +1403,7 @@ Return ONLY valid JSON array:
             .collect();
 
         if log_pairs.len() < 3 {
-            return ComplianceModelResult { model_id: self.generate_id(), contact_model: ContactModel::Hertz, stiffness_n_per_m: 1000.0, damping_coefficient: 0.0, goodness_of_fit_r2: 0.0, ..Default::default() };
+            return ComplianceModelResult { model_id: self.generate_id(), contact_model: ContactModel::Hertz, ..Default::default() };
         }
 
         let n_fit = log_pairs.len() as f32;
@@ -1420,11 +1433,12 @@ Return ONLY valid JSON array:
             model_id: self.generate_id(),
             contact_model: ContactModel::Hertz,
             youngs_modulus_pa: Some(e_star_pa),
-            poissons_ratio: Some(0.3), // assumed
-            stiffness_n_per_m: linear_stiffness_n_per_mm * 1000.0,
-            damping_coefficient: 0.05,
+            poissons_ratio: Some(0.3),
+            poissons_ratio_basis: "ASSUMED 0.3 (not measured by indentation)".to_string(),
+            stiffness_n_per_m: Some(linear_stiffness_n_per_mm * 1000.0),
+            damping_coefficient: None,
             contact_radius_mm: Some((3.0 * force_n.last().copied().unwrap_or(1.0) as f64 * r_m / (4.0 * e_star_pa)).cbrt() as f32 * 1000.0),
-            goodness_of_fit_r2: r2.clamp(-1.0, 1.0),
+            goodness_of_fit_r2: Some(r2.clamp(-1.0, 1.0)),
             hardness_mpa: None,
         }
     }
@@ -1922,9 +1936,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         let cmid = node_id;
         nodes.push(HapticGraphNode {
             node_id: cmid, node_type: HapticNodeType::ComplianceModelNode,
-            content: format!("Compliance [{:?}]: E={:?}Pa k={:.1}N/m r2={:.3}",
+            content: format!("Compliance [{:?}]: E={:?}Pa k={:?}N/m r2={:?}",
                 cm.contact_model, cm.youngs_modulus_pa, cm.stiffness_n_per_m, cm.goodness_of_fit_r2),
-            stiffness_n_per_mm: Some(cm.stiffness_n_per_m / 1000.0),
+            stiffness_n_per_mm: cm.stiffness_n_per_m.map(|k| k / 1000.0),
             materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Compliance", project_id, graph_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["compliance".into(), "stiffness".into()], hotness_score: 0.0, ..Default::default()
@@ -2316,16 +2330,25 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
             let result = match contact_model {
                 ContactModel::Hertz => executor.fit_hertz_compliance(&force_n, &displacement_mm, indenter_radius_mm),
                 _ => {
-                    // Linear approximation for other models
-                    let k_n_per_mm = if displacement_mm.len() > 1 {
-                        let df = force_n.last().unwrap_or(&0.0) - force_n.first().unwrap_or(&0.0);
-                        let dd = displacement_mm.last().unwrap_or(&0.0) - displacement_mm.first().unwrap_or(&0.0);
-                        if dd.abs() > 1e-6 { df / dd } else { 1000.0 }
-                    } else { 1000.0 };
+                    // Linear model: an ordinary least-squares line F = k·d + c over ALL the pairs; k and R² are what that fit gives. Fewer than two distinct displacements
+                    // = no fit: both absent (was: the end points only, 1000 when flat, with a literal R² 0.9 and damping 0.05).
+                    let n = force_n.len().min(displacement_mm.len());
+                    let (mut stiffness, mut r2): (Option<f32>, Option<f32>) = (None, None);
+                    if n >= 2 {
+                        let md = displacement_mm[..n].iter().sum::<f32>() / n as f32;
+                        let mf = force_n[..n].iter().sum::<f32>() / n as f32;
+                        let sdd: f32 = displacement_mm[..n].iter().map(|d| (d - md) * (d - md)).sum();
+                        if sdd > 0.0 {
+                            let k = displacement_mm[..n].iter().zip(&force_n[..n]).map(|(d, f)| (d - md) * (f - mf)).sum::<f32>() / sdd;
+                            let ss_tot: f32 = force_n[..n].iter().map(|f| (f - mf) * (f - mf)).sum();
+                            let ss_res: f32 = displacement_mm[..n].iter().zip(&force_n[..n]).map(|(d, f)| { let e = f - (mf + k * (d - md)); e * e }).sum();
+                            stiffness = Some(k * 1000.0);
+                            r2 = (ss_tot > 0.0).then(|| 1.0 - ss_res / ss_tot);
+                        }
+                    }
                     ComplianceModelResult {
                         model_id: executor.generate_id(), contact_model,
-                        stiffness_n_per_m: k_n_per_mm * 1000.0, damping_coefficient: 0.05,
-                        goodness_of_fit_r2: 0.9, ..Default::default()
+                        stiffness_n_per_m: stiffness, goodness_of_fit_r2: r2, ..Default::default()
                     }
                 }
             };

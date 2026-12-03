@@ -104,6 +104,7 @@ pub struct MeshStudyResult {
     pub edge_length_mean: f64,
     pub edge_length_cv: f64,
     pub tri_min_angle_mean_deg: Option<f64>,
+    /// share of triangles whose SMALLEST angle is under 15 degrees (the cut-off of this measure)
     pub tri_skinny_share: Option<f64>,
     pub quad_angle_dev_mean_deg: Option<f64>,
     /// symmetry share about the bounding-box centre plane for x, y, z

@@ -739,7 +739,9 @@ pub struct AudioQuality {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct QualityIssue {
     pub issue_type: String,
-    pub severity: f32,
+    /// 2026-12-02: was `clipping_percent` clamped to 0..1 and called a severity — an invented score. Absent; the measured share is in `description`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<f32>,
     pub start_time: Option<f32>,
     pub end_time: Option<f32>,
     pub description: String,
@@ -2241,7 +2243,7 @@ fn detect_signal_events(pcm: &Pcm, f: &Features, types: &[AudioEventType]) -> (V
                                 event_type: AudioEventType::Clipping,
                                 start_time: (a as f64 / sr) as f32,
                                 end_time: (i as f64 / sr) as f32,
-                                description: Some("run of full-scale samples (measured)".to_string()),
+                                description: Some("run of >= 3 samples at full scale, |s| >= 0.9995 (measured)".to_string()),
                                 properties: props,
                             });
                         }
@@ -2296,7 +2298,7 @@ fn detect_signal_events(pcm: &Pcm, f: &Features, types: &[AudioEventType]) -> (V
                             event_type: AudioEventType::NoiseSpike,
                             start_time: (a as f64 * hop_s) as f32,
                             end_time: ((i as f64) * hop_s).min(pcm.duration() as f64) as f32,
-                            description: Some("frame level > 15 dB above the previous 1 s median (measured)".to_string()),
+                            description: Some("frame level > 15 dB above the previous 1 s median and above -50 dBFS (measured)".to_string()),
                             properties: props,
                         });
                     } else {
@@ -2436,10 +2438,10 @@ async fn analyze_audio(
     if clipping_percent > 0.01 {
         issues.push(QualityIssue {
             issue_type: "clipping".to_string(),
-            severity: (clipping_percent / 1.0).clamp(0.0, 1.0) as f32,
+            severity: None,
             start_time: None,
             end_time: None,
-            description: format!("{:.3}% of samples are at full scale", clipping_percent),
+            description: format!("{:.3}% of samples are at full scale (|s| >= 0.9995; reported above 0.01%)", clipping_percent),
         });
     }
     absent.insert("quality.overall_score".to_string(), "no calibrated quality model; use the individual measurements".to_string());
@@ -2993,7 +2995,11 @@ async fn create_graph(
         let mut by_spk: HashMap<String, Vec<(u64, f32)>> = HashMap::new();
         for n in &nodes { if n.node_type == AudioNodeType::Segment { if let (Some(sp), Some(en)) = (n.properties.get("speaker_id").and_then(|v| v.as_str()), n.properties.get("energy").and_then(|v| v.as_f64())) { by_spk.entry(sp.to_string()).or_default().push((n.node_id, en as f32)); } } }
         let mut flags: HashMap<u64, String> = HashMap::new();
-        for (sp, v) in &by_spk { if v.len() < 6 { continue; } for (id, en) in v {
+        for (sp, v) in &by_spk { if v.len() < 6 {
+            // 2026-12-02: said on each node, not skipped silently
+            for (id, _) in v { if let Some(n) = nodes.iter_mut().find(|n| n.node_id == *id) { n.properties.insert("diarization_review_not_run".to_string(), Value::from(format!("speaker {sp} has {} measured segments; the reference needs at least 5 others", v.len()))); } }
+            continue;
+        } for (id, en) in v {
             let mut o: Vec<f32> = v.iter().filter(|x| x.0 != *id).map(|x| x.1).collect(); o.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let q = |p: f32| o[((o.len() - 1) as f32 * p) as usize]; let (p10, p90) = (q(0.1), q(0.9)); let iqr = q(0.75) - q(0.25);
             if *en < p10 - 1.5 * iqr || *en > p90 + 1.5 * iqr { flags.insert(*id, format!("energy {en:.4} outside speaker {sp}'s other segments [{:.4}, {:.4}]", p10 - 1.5 * iqr, p90 + 1.5 * iqr)); }
