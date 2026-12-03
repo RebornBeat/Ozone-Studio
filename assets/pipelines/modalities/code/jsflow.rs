@@ -1,0 +1,389 @@
+//! NATIVE JavaScript / TypeScript DATA FLOW (written 2026-12-02; EDITED, not compiled, not tested). The counterpart of `pysyn`'s `scan_flow` (spec §8 `DataFlowGraph`): a real
+//! tokenizer (comments, `'` / `"` strings, template literals with their `${…}` expressions, regex literals told apart from division by the preceding token) and, per
+//! `function name(…)` declaration, name-level flows: parameters / earlier assigned locals → locals / `<return>`.
+//!   * statements: `let|const|var x = rhs` (each declarator), `x = rhs`, `x op= rhs` and `x++ / x--` (the target is a source too), `return rhs`;
+//!   * flow type: `Conditional` under an `if` / `else` / `switch` block or braceless branch, or a `?` in the rhs; else `PassThrough` (the rhs is one tracked name); else
+//!     `Transformation` (a call, an operator or a template); else `Assignment` (member / index reads);
+//!   * NOT tracked (stated, nothing guessed): destructuring and member targets (`this.x =`), loop-header variables, destructured parameters, the bodies of nested functions
+//!     and arrow functions (their names shadow), object keys, and — because the existing extractor only finds `function` declarations — arrow functions and class methods
+//!     as functions of their own. Statement ends without `;` follow a simplified automatic-semicolon rule.
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JFlow { pub from: String, pub to: String, pub flow_type: String, pub line: usize }
+#[derive(Debug, Clone)]
+pub struct JFn { pub name: String, pub line: usize, pub flows: Vec<JFlow> }
+
+#[derive(Debug, Clone)]
+enum K { Name(String), Num, Str, Regex, Tmpl(Vec<Tok>), P(&'static str) }
+#[derive(Debug, Clone)]
+struct Tok { k: K, line: usize, nl_before: bool }
+
+impl Tok {
+    fn is(&self, p: &str) -> bool { matches!(&self.k, K::P(x) if *x == p) }
+    fn name(&self) -> Option<&str> { match &self.k { K::Name(n) => Some(n.as_str()), _ => None } }
+}
+
+/// Longest first.
+const PUNCT: &[&str] = &[
+    ">>>=", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "...",
+    "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>",
+    "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "#",
+];
+const COMPOUND: &[&str] = &["+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="];
+
+fn regex_may_start(prev: Option<&Tok>) -> bool {
+    match prev.map(|t| &t.k) {
+        None => true,
+        Some(K::P(p)) => !matches!(*p, ")" | "]" | "}" | "++" | "--"),
+        Some(K::Name(n)) => matches!(n.as_str(), "return" | "typeof" | "case" | "delete" | "void" | "throw" | "in" | "of" | "new" | "instanceof" | "yield" | "await" | "else" | "do"),
+        _ => false,
+    }
+}
+
+/// Tokenise from `i`; with `in_interpolation` stop at the `}` that closes a `${`. Returns the tokens and the index after the last consumed character.
+fn lex(c: &[char], mut i: usize, line: &mut usize, in_interpolation: bool) -> (Vec<Tok>, usize) {
+    let mut out: Vec<Tok> = Vec::new();
+    let mut nl = false;
+    let mut depth = 0usize;
+    while i < c.len() {
+        let ch = c[i];
+        if ch == '\n' { *line += 1; nl = true; i += 1; continue; }
+        if ch.is_whitespace() { i += 1; continue; }
+        if ch == '/' && c.get(i + 1) == Some(&'/') { while i < c.len() && c[i] != '\n' { i += 1; } continue; }
+        if ch == '/' && c.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) { if c[i] == '\n' { *line += 1; nl = true; } i += 1; }
+            i += 2;
+            continue;
+        }
+        let at = *line;
+        let k = if ch == '"' || ch == '\'' {
+            i += 1;
+            while i < c.len() && c[i] != ch && c[i] != '\n' { if c[i] == '\\' { if c.get(i + 1) == Some(&'\n') { *line += 1; } i += 1; } i += 1; }
+            i += 1;
+            K::Str
+        } else if ch == '`' {
+            i += 1;
+            let mut inner: Vec<Tok> = Vec::new();
+            while i < c.len() && c[i] != '`' {
+                if c[i] == '\\' { i += 2; continue; }
+                if c[i] == '$' && c.get(i + 1) == Some(&'{') {
+                    let (mut toks, next) = lex(c, i + 2, line, true);
+                    if !inner.is_empty() { inner.push(Tok { k: K::P(","), line: *line, nl_before: false }); }
+                    inner.append(&mut toks);
+                    i = next;
+                    continue;
+                }
+                if c[i] == '\n' { *line += 1; }
+                i += 1;
+            }
+            i += 1;
+            K::Tmpl(inner)
+        } else if ch.is_alphabetic() || ch == '_' || ch == '$' {
+            let s = i;
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '$') { i += 1; }
+            K::Name(c[s..i].iter().collect())
+        } else if ch.is_ascii_digit() {
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '.' || c[i] == '_') { i += 1; }
+            K::Num
+        } else {
+            // a regex literal, when the position allows one and it closes on this line
+            let mut regex_end = None;
+            if ch == '/' && regex_may_start(out.last()) {
+                let (mut j, mut in_class) = (i + 1, false);
+                while j < c.len() && c[j] != '\n' {
+                    match c[j] { '\\' => j += 1, '[' => in_class = true, ']' => in_class = false, '/' if !in_class => { regex_end = Some(j + 1); break; } _ => {} }
+                    j += 1;
+                }
+            }
+            if let Some(mut e) = regex_end {
+                while e < c.len() && c[e].is_alphabetic() { e += 1; }
+                i = e;
+                K::Regex
+            } else {
+                let found = PUNCT.iter().find(|p| p.chars().enumerate().all(|(n, pc)| c.get(i + n) == Some(&pc))).copied();
+                match found {
+                    Some(p) => {
+                        if in_interpolation && p == "}" && depth == 0 { return (out, i + 1); }
+                        if p == "{" { depth += 1; } else if p == "}" { depth = depth.saturating_sub(1); }
+                        i += p.len();
+                        K::P(p)
+                    }
+                    None => { i += 1; continue; }
+                }
+            }
+        };
+        out.push(Tok { k, line: at, nl_before: nl });
+        nl = false;
+    }
+    (out, i)
+}
+
+/// Index of the bracket closing the one at `open` (any of `(`, `[`, `{`), or the end of the list.
+fn matching(t: &[Tok], open: usize) -> usize {
+    let mut d = 0i32;
+    for (k, x) in t.iter().enumerate().skip(open) {
+        if x.is("(") || x.is("[") || x.is("{") { d += 1; } else if x.is(")") || x.is("]") || x.is("}") { d -= 1; if d == 0 { return k; } }
+    }
+    t.len()
+}
+
+/// Does the expression run on across a line break between `prev` and `next`?
+fn continues(prev: &Tok, next: &Tok) -> bool {
+    let prev_open = match &prev.k { K::P(p) => !matches!(*p, ")" | "]" | "}" | "++" | "--"), K::Name(n) => matches!(n.as_str(), "await" | "new" | "typeof" | "in" | "of" | "instanceof"), _ => false };
+    let next_joins = match &next.k { K::P(p) => !matches!(*p, "{" | "}" | "(" | "[" | "++" | "--" | "!" | "~" | ";" | "@" | "#"), K::Name(n) => matches!(n.as_str(), "in" | "instanceof"), _ => false };
+    prev_open || next_joins
+}
+
+/// End (exclusive) of the expression starting at `from`, within `end`.
+fn expr_end(t: &[Tok], from: usize, end: usize) -> usize {
+    let mut d = 0i32;
+    let mut k = from;
+    while k < end {
+        let x = &t[k];
+        if d == 0 && k > from && x.nl_before && !continues(&t[k - 1], x) { break; }
+        if x.is("(") || x.is("[") || x.is("{") { d += 1; }
+        else if x.is(")") || x.is("]") || x.is("}") { if d == 0 { break; } d -= 1; }
+        else if d == 0 && (x.is(";") || x.is(",")) { break; }
+        k += 1;
+    }
+    k
+}
+
+/// Tracked names read by `rhs` (call names, member names and object keys are not reads; arrow functions are skipped whole).
+fn reads(rhs: &[Tok], tracked: &std::collections::BTreeSet<String>, out: &mut Vec<String>) {
+    let mut skip = vec![false; rhs.len()];
+    for a in 0..rhs.len() {
+        if !rhs[a].is("=>") { continue; }
+        // parameters before the arrow: `x =>` or `(…) =>`
+        let mut start = a.saturating_sub(1);
+        if a > 0 && rhs[a - 1].is(")") {
+            let mut d = 0i32;
+            for k in (0..a).rev() {
+                if rhs[k].is(")") { d += 1; } else if rhs[k].is("(") { d -= 1; if d == 0 { start = k; break; } }
+            }
+        }
+        let stop = match rhs.get(a + 1) {
+            Some(x) if x.is("{") => matching(rhs, a + 1).saturating_add(1),
+            _ => expr_end(rhs, a + 1, rhs.len()),
+        };
+        for s in skip.iter_mut().take(stop.min(rhs.len())).skip(start) { *s = true; }
+    }
+    for (k, x) in rhs.iter().enumerate() {
+        if skip[k] { continue; }
+        match &x.k {
+            K::Name(n) => {
+                let prev = k.checked_sub(1).map(|p| &rhs[p]);
+                let next = rhs.get(k + 1);
+                let member = prev.map(|p| p.is(".") || p.is("?.")).unwrap_or(false);
+                let call = next.map(|q| q.is("(")).unwrap_or(false);
+                let key = next.map(|q| q.is(":")).unwrap_or(false) && prev.map(|p| p.is("{") || p.is(",")).unwrap_or(false);
+                if !member && !call && !key && tracked.contains(n) && !out.contains(n) { out.push(n.clone()); }
+            }
+            K::Tmpl(inner) => reads(inner, tracked, out),
+            _ => {}
+        }
+    }
+}
+
+fn record(target: &str, rhs: &[Tok], also_self: bool, conditional: bool, line: usize, tracked: &mut std::collections::BTreeSet<String>, flows: &mut Vec<JFlow>) {
+    let mut sources = Vec::new();
+    reads(rhs, tracked, &mut sources);
+    if also_self && tracked.contains(target) && !sources.iter().any(|s| s == target) { sources.push(target.to_string()); }
+    let ternary = rhs.iter().any(|x| x.is("?"));
+    let single = rhs.len() == 1 && rhs[0].name().is_some();
+    let call = rhs.windows(2).any(|w| w[0].name().is_some() && w[1].is("("));
+    let operator = rhs.iter().any(|x| match &x.k { K::P(p) => !matches!(*p, "." | "?." | "(" | ")" | "[" | "]" | "," | "{" | "}" | ":"), K::Tmpl(_) => true, _ => false });
+    let kind = if conditional || ternary { "Conditional" } else if single && !also_self { "PassThrough" } else if call || operator || also_self { "Transformation" } else { "Assignment" };
+    for from in sources { flows.push(JFlow { from, to: target.to_string(), flow_type: kind.to_string(), line }); }
+    if target != "<return>" { tracked.insert(target.to_string()); }
+}
+
+const KEYWORDS: &[&str] = &["if", "else", "for", "while", "switch", "case", "default", "break", "continue", "return", "function", "let", "const", "var", "new", "delete", "typeof", "throw", "try", "catch", "finally", "do", "this", "super", "class", "import", "export", "await", "yield", "type", "interface"];
+
+/// Flows of one function body: tokens strictly between `open` (its `{`) and `close`.
+fn body_flows(t: &[Tok], open: usize, close: usize, params: Vec<String>) -> Vec<JFlow> {
+    let mut tracked: std::collections::BTreeSet<String> = params.into_iter().collect();
+    let mut flows = Vec::new();
+    let mut blocks: Vec<bool> = Vec::new(); // is each open block a branch?
+    let (mut next_block_is_branch, mut braceless_branch, mut at_start) = (false, false, true);
+    let mut i = open + 1;
+    while i < close {
+        let x = &t[i];
+        if x.name() == Some("function") {
+            // a nested function is its own scope: skip its whole body
+            let mut j = i + 1;
+            while j < close && !t[j].is("(") { j += 1; }
+            let mut b = matching(t, j).saturating_add(1);
+            while b < close && !t[b].is("{") { b += 1; }
+            i = matching(t, b).saturating_add(1);
+            at_start = true;
+            continue;
+        }
+        if x.is("=>") {
+            i = if t.get(i + 1).map(|n| n.is("{")).unwrap_or(false) { matching(t, i + 1).saturating_add(1) } else { i + 1 };
+            continue;
+        }
+        if matches!(x.name(), Some("if" | "switch" | "while" | "for" | "catch")) && t.get(i + 1).map(|n| n.is("(")).unwrap_or(false) {
+            let branch = matches!(x.name(), Some("if" | "switch"));
+            let after = matching(t, i + 1).saturating_add(1);
+            if t.get(after).map(|n| n.is("{")).unwrap_or(false) { next_block_is_branch = branch; } else if branch { braceless_branch = true; }
+            i = after;
+            at_start = true;
+            continue;
+        }
+        if x.name() == Some("else") {
+            match t.get(i + 1) {
+                Some(n) if n.is("{") => next_block_is_branch = true,
+                Some(n) if n.name() == Some("if") => {}
+                _ => braceless_branch = true,
+            }
+            i += 1;
+            at_start = true;
+            continue;
+        }
+        if x.is("{") { blocks.push(next_block_is_branch); next_block_is_branch = false; i += 1; at_start = true; continue; }
+        if x.is("}") { blocks.pop(); i += 1; at_start = true; continue; }
+        if x.is(";") { braceless_branch = false; i += 1; at_start = true; continue; }
+        if !(at_start || x.nl_before) { i += 1; continue; }
+        at_start = false;
+        let conditional = braceless_branch || blocks.iter().any(|&b| b);
+        let line = x.line;
+        match x.name() {
+            Some("let" | "const" | "var") => {
+                let mut j = i + 1;
+                while j < close {
+                    let target = t[j].name().map(String::from);
+                    // skip the pattern (`{…}` / `[…]`) or the name, then a TypeScript annotation, up to `=`, `,` or `;`
+                    let mut k = if target.is_some() { j + 1 } else if t[j].is("{") || t[j].is("[") { matching(t, j).saturating_add(1) } else { break };
+                    let mut d = 0i32;
+                    while k < close && !(d == 0 && (t[k].is("=") || t[k].is(",") || t[k].is(";"))) {
+                        if d == 0 && t[k].nl_before && !continues(&t[k - 1], &t[k]) { break; }
+                        if t[k].is("(") || t[k].is("[") || t[k].is("{") || t[k].is("<") { d += 1; }
+                        else if t[k].is(")") || t[k].is("]") || t[k].is("}") || t[k].is(">") { d -= 1; }
+                        k += 1;
+                    }
+                    if k < close && t[k].is("=") {
+                        let end = expr_end(t, k + 1, close);
+                        if let Some(name) = &target { record(name, &t[k + 1..end], false, conditional, t[j].line, &mut tracked, &mut flows); }
+                        k = end;
+                    }
+                    if k < close && t[k].is(",") { j = k + 1; continue; }
+                    j = k;
+                    break;
+                }
+                i = j.max(i + 1);
+            }
+            Some("return") => {
+                let has_value = t.get(i + 1).map(|n| !n.nl_before && !n.is(";") && !n.is("}")).unwrap_or(false) && i + 1 < close;
+                if has_value {
+                    let end = expr_end(t, i + 1, close);
+                    record("<return>", &t[i + 1..end], false, conditional, line, &mut tracked, &mut flows);
+                    i = end.max(i + 1);
+                } else {
+                    i += 1;
+                }
+            }
+            Some(name) if !KEYWORDS.contains(&name) && i + 1 < close => {
+                let op = &t[i + 1];
+                if op.is("=") || COMPOUND.iter().any(|c| op.is(c)) {
+                    let end = expr_end(t, i + 2, close);
+                    record(name, &t[i + 2..end], !op.is("="), conditional, line, &mut tracked, &mut flows);
+                    i = end.max(i + 2);
+                } else if op.is("++") || op.is("--") {
+                    record(name, &[], true, conditional, line, &mut tracked, &mut flows);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+        braceless_branch = false; // a braceless branch is exactly that one statement, with or without `;`
+    }
+    flows
+}
+
+/// Simple identifier parameters of the list between `open` `(` and `close` `)` (a leading `...` is dropped; destructured parameters are not tracked).
+fn parameters(t: &[Tok], open: usize, close: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut d = 0i32;
+    let mut at_param = true;
+    for x in t.iter().take(close).skip(open + 1) {
+        if x.is("(") || x.is("[") || x.is("{") || x.is("<") { d += 1; at_param = false; continue; }
+        if x.is(")") || x.is("]") || x.is("}") || x.is(">") { d -= 1; continue; }
+        if d == 0 && x.is(",") { at_param = true; continue; }
+        if d == 0 && at_param {
+            if x.is("...") { continue; }
+            if let Some(n) = x.name() { out.push(n.to_string()); }
+            at_param = false;
+        }
+    }
+    out
+}
+
+/// Every `function name(…) {…}` declaration of a file (nested ones too) with its data flows. `line` is the line of the `function` keyword.
+pub fn function_flows(code: &str) -> Vec<JFn> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    let mut out = Vec::new();
+    for i in 0..t.len() {
+        if t[i].name() != Some("function") { continue; }
+        let mut j = i + 1;
+        if t.get(j).map(|x| x.is("*")).unwrap_or(false) { j += 1; }
+        let Some(name) = t.get(j).and_then(|x| x.name()).map(String::from) else { continue };
+        let mut open = j + 1;
+        while open < t.len() && !t[open].is("(") { open += 1; }
+        if open >= t.len() { continue; }
+        let close = matching(&t, open);
+        // a TypeScript return type may itself be an object type `{…}`: skip it before looking for the body
+        let mut b = close.saturating_add(1);
+        if t.get(b).map(|x| x.is(":")).unwrap_or(false) && t.get(b + 1).map(|x| x.is("{")).unwrap_or(false) { b = matching(&t, b + 1).saturating_add(1); }
+        while b < t.len() && !t[b].is("{") && !t[b].is(";") { b += 1; }
+        if b >= t.len() || !t[b].is("{") { continue; } // an overload / ambient declaration has no body
+        let end = matching(&t, b);
+        let flows = body_flows(&t, b, end.min(t.len()), parameters(&t, open, close.min(t.len())));
+        out.push(JFn { name, line: t[i].line, flows });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has(f: &JFn, from: &str, to: &str, kind: &str) -> bool { f.flows.iter().any(|x| x.from == from && x.to == to && x.flow_type == kind) }
+
+    #[test]
+    fn flow_kinds_strings_templates_regex_and_branches() {
+        let src = "export function f(a: number, b = 2, ...rest): string {\n  const x = a;\n  let y: number = x + b\n  if (y > 0) {\n    y = x;\n  }\n  y += b;\n  const w = g(y);\n  const s = `n=${w} // not a comment`;\n  const re = /a\\/b = c/g;\n  const m = rest.length;\n  if (a) b = x;\n  return s;\n}\n";
+        let r = function_flows(src);
+        assert_eq!(r.len(), 1);
+        let f = &r[0];
+        assert_eq!((f.name.as_str(), f.line), ("f", 1));
+        assert!(has(f, "a", "x", "PassThrough"));
+        assert!(has(f, "x", "y", "Transformation") && has(f, "b", "y", "Transformation"), "a line without `;` ends the statement");
+        assert!(has(f, "x", "y", "Conditional"));
+        assert!(has(f, "y", "y", "Transformation"), "compound assignment reads its target");
+        assert!(has(f, "y", "w", "Transformation") && !f.flows.iter().any(|x| x.from == "g"), "the call name is not a source");
+        assert!(has(f, "w", "s", "Transformation"), "template expressions are read");
+        assert!(!f.flows.iter().any(|x| x.to == "re"), "a regex literal reads nothing");
+        assert!(has(f, "rest", "m", "Assignment"));
+        assert!(has(f, "x", "b", "Conditional"), "braceless branch");
+        assert!(has(f, "s", "<return>", "PassThrough"));
+    }
+
+    #[test]
+    fn arrows_nested_functions_keys_and_destructuring_are_not_guessed() {
+        let src = "function outer(items, k) {\n  const m = items.map(k => k + 1);\n  function inner(z) { const q = z; return q; }\n  const o = { k: items };\n  const { p } = items;\n  this.v = k;\n  return m;\n}\n";
+        let r = function_flows(src);
+        let outer = r.iter().find(|f| f.name == "outer").unwrap();
+        assert!(has(outer, "items", "m", "Transformation"));
+        assert!(!outer.flows.iter().any(|x| x.from == "k"), "the arrow parameter shadows and an object key is not a read");
+        assert!(!outer.flows.iter().any(|x| x.to == "q" || x.to == "p" || x.to == "v"));
+        assert!(has(outer, "m", "<return>", "PassThrough"));
+        let inner = r.iter().find(|f| f.name == "inner").unwrap();
+        assert!(has(inner, "z", "q", "PassThrough") && has(inner, "q", "<return>", "PassThrough"));
+    }
+}

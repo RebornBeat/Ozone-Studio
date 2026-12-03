@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 mod build_log; // 2026-11-26: build-log diagnostics (ported from general pipeline 18)
+mod jsflow;    // 2026-12-02: native JS / TS tokenizer + data flow (the counterpart of pysyn's scan_flow)
 mod pysyn;     // 2026-12-01: native tokenizer + block scanner for Python (counterpart of rustsyn; parity target = tools/code-graph-mcp/code_worker.py)
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
 use regex::Regex;
@@ -1901,7 +1902,7 @@ pub struct FunctionDef {
     /// reached from any entry point (unreachable/utility-only).
     #[serde(default)]
     pub call_order: Option<u32>,
-    /// 2026-12-01 (spec §8 DataFlowGraph): name-level flows inside the function (native Python path only; empty elsewhere) — `{from, to, flow_type, line}`.
+    /// 2026-12-01 (spec §8 DataFlowGraph): name-level flows inside the function (native Python / Rust paths, and JS / TS via `jsflow`; empty elsewhere) — `{from, to, flow_type, line}`.
     #[serde(default)]
     pub data_flow: Vec<Value>,
     /// True when this function is a detected entry point (main-like name,
@@ -2612,6 +2613,17 @@ impl CodeModalityPipeline {
         } else {
             (self.extract_functions(code, &language), self.extract_classes(code, &language), self.extract_imports(code, &language))
         };
+        // DATA FLOW for JavaScript / TypeScript (2026-12-02, spec §8): attached to the functions the extractor already found (same name, same first line) — nothing is replaced,
+        // so there is no switch; a function the extractor does not find (arrow function, class method) gets none.
+        let mut functions = functions;
+        if language == "javascript" || language == "typescript" {
+            let flows = jsflow::function_flows(code);
+            for f in functions.iter_mut() {
+                if let Some(j) = flows.iter().find(|j| j.name == f.name && j.line == f.start_line) {
+                    f.data_flow = j.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect();
+                }
+            }
+        }
         let exports = self.extract_exports(code, &language);
         let variables = self.extract_variables(code, &language);
         let type_definitions = self.extract_types(code, &language);
