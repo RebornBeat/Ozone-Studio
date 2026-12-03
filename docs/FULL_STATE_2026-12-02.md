@@ -133,7 +133,7 @@ Reasons per type: `reserved_edge_types.json` (`to_emit_next_reasons`); reader in
 - Call sites: threshold → judged rows from 118; the 18 "NEEDS SITE" register rows not covered by this phase; BCI labelled data; biology pathway membership.
 - Hits: learners (decided: never pre-answer a vote; needs live verdict volume and a held-out evaluation).
 - UI: J16; contribution counters (no real source yet); node styling for modalities without a renderer; App.css duplicate selectors (needs a visual pass); verify list (CHECKLIST 191–198, L204–L209).
-- Routing: BioPAX reader (GTF, SBML and GMT built after this capture); network dumps without a recognised first row. (Corrected: the link step reports no route at all, only rejections.)
+- Routing: (GTF, SBML, GMT and BioPAX readers built after this capture); network dumps without a recognised first row. (Corrected: the link step reports no route at all, only rejections.)
 
 ### 6.4 Older open work (NOT re-audited in this phase — carried as recorded)
 `docs/evidence/full-review/NOT_BUILT_REGISTER.md`:

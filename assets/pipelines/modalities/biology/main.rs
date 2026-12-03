@@ -28,6 +28,7 @@
 
 #[path = "../../shared/xml.rs"]
 mod xml; // the shared native XML reader (also URDF / GPX / KML)
+mod biopax; // 2026-12-02: native BioPAX Level 3 reader
 mod gmt; // 2026-12-02: native GMT gene-set reader
 mod sbml; // 2026-12-02: native SBML reader — species / reactions / stated modifier roles
 mod kgml; // 2026-12-02: native KGML (KEGG pathway) reader — gene / compound / reaction rows → typed relationships
@@ -127,6 +128,10 @@ pub enum BiologyModalityAction {
     ReadSbml { path: String, project_id: u64 },
     /// 2026-12-02: NATIVE GMT gene sets → one PathwayNode per set, one GeneNode per distinct gene, gene —PartOf→ set (the file's membership; unread lines listed).
     ReadGmt { path: String, project_id: u64 },
+    /// 2026-12-02: NATIVE BioPAX Level 3 → pathway graph: substrate —SubstrateOf→ conversion, product —ProductOf→ conversion (RIGHT-TO-LEFT swaps the sides), conversion —CatalyzedBy→
+    /// a Catalysis controller, controller —Activates / Inhibits→ controlled per `controlType`, component —PartOf→ complex / pathway. Unresolved references and controls without a
+    /// stated type are listed in `query_result`.
+    ReadBioPax { path: String, project_id: u64 },
     GetGraph { graph_id: u64 },
     TriggerSemanticHook { graph_id: u64, hook: BiologySemanticHook },
     ExportProduct { graph_id: u64, format: BiologyExportFormat },
@@ -1731,6 +1736,81 @@ async fn gmt_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> 
     BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
 }
 
+/// Build + persist the graph of one BioPAX file (2026-12-02). See the action's doc.
+async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    let items = match biopax::parse(&text) { Ok(i) => i, Err(e) => return fail(format!("{path}: {e}")) };
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = Vec::new();
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    let node = |nodes: &mut Vec<BiologyGraphNode>, node_type: BiologyNodeType, content: String, bio_id: String, keyword: String| -> u64 {
+        let id = nodes.len() as u64 + 1;
+        nodes.push(BiologyGraphNode {
+            node_id: id, node_type, content, biological_id: Some(bio_id),
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/BioPax/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["biology".into(), keyword], hotness_score: 0.0, ..Default::default()
+        });
+        id
+    };
+    let edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: &str| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("biopax"));
+        properties.insert("basis".to_string(), serde_json::json!(basis));
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    };
+    let root = node(&mut nodes, BiologyNodeType::BiologyScene, format!("BioPAX {path}"), "biopax".to_string(), "pathway".to_string());
+    let mut by_id: HashMap<String, u64> = HashMap::new();
+    for it in items.iter().filter(|i| !biopax::CONTROLS.contains(&i.class.as_str())) {
+        let name = if it.name.is_empty() { it.id.clone() } else { it.name.clone() };
+        let node_type = if it.class == "Pathway" { BiologyNodeType::PathwayNode }
+            else if biopax::CONVERSIONS.contains(&it.class.as_str()) { BiologyNodeType::MetabolicReactionNode }
+            else if it.class == "SmallMolecule" { BiologyNodeType::MetaboliteNode }
+            else if it.class == "Complex" { BiologyNodeType::ProteinInteractionNode }
+            else { BiologyNodeType::GeneNode };
+        let id = node(&mut nodes, node_type, format!("{} {name} [{}]", it.class, it.id), it.id.clone(), name.to_lowercase());
+        by_id.insert(it.id.clone(), id);
+        edge(&mut edges, root, id, BiologyEdgeType::Contains, "element of the file");
+    }
+    let mut unresolved: Vec<serde_json::Value> = Vec::new();
+    let mut find = |id: &str, from: &str, why: &str, by_id: &HashMap<String, u64>| -> Option<u64> {
+        let n = by_id.get(id).copied();
+        if n.is_none() { unresolved.push(serde_json::json!({ "element": from, "reference": id, "role": why })); }
+        n
+    };
+    for it in &items {
+        if biopax::CONVERSIONS.contains(&it.class.as_str()) {
+            let Some(&rn) = by_id.get(&it.id) else { continue };
+            let (substrates, products) = if it.direction == "RIGHT-TO-LEFT" { (&it.right, &it.left) } else { (&it.left, &it.right) };
+            for r in substrates { if let Some(n) = find(r, &it.id, "substrate", &by_id) { edge(&mut edges, n, rn, BiologyEdgeType::SubstrateOf, &it.direction); } }
+            for r in products { if let Some(n) = find(r, &it.id, "product", &by_id) { edge(&mut edges, n, rn, BiologyEdgeType::ProductOf, &it.direction); } }
+        }
+        if !it.components.is_empty() {
+            let Some(&whole) = by_id.get(&it.id) else { continue };
+            for c in &it.components { if let Some(n) = by_id.get(c) { edge(&mut edges, *n, whole, BiologyEdgeType::PartOf, "component"); } }
+        }
+    }
+    let mut untyped_controls: Vec<String> = Vec::new();
+    for it in items.iter().filter(|i| biopax::CONTROLS.contains(&i.class.as_str())) {
+        for target in &it.controlled {
+            let Some(t) = find(target, &it.id, "controlled", &by_id) else { continue };
+            for c in &it.controller {
+                let Some(c) = find(c, &it.id, "controller", &by_id) else { continue };
+                if it.class == "Catalysis" { edge(&mut edges, t, c, BiologyEdgeType::CatalyzedBy, "Catalysis"); }
+                else if it.control_type.starts_with("INHIBITION") { edge(&mut edges, c, t, BiologyEdgeType::Inhibits, &it.control_type); }
+                else if it.control_type.starts_with("ACTIVATION") { edge(&mut edges, c, t, BiologyEdgeType::Activates, &it.control_type); }
+                else { untyped_controls.push(it.id.clone()); }
+            }
+        }
+    }
+    let counts = serde_json::json!({ "elements": items.len(), "nodes": nodes.len(), "edges": edges.len(), "unresolved_references": unresolved, "controls_without_a_stated_type": untyped_controls });
+    let mut graph = BiologyGraph { graph_id, project_id, source_description: format!("BioPAX {path}"), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
 async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
     let keywords: Vec<String> = {
         let mut k: Vec<String> = graph.nodes.iter()
@@ -2654,6 +2734,7 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         BiologyModalityAction::ReadKgml { path, project_id } => Ok(kgml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadSbml { path, project_id } => Ok(sbml_graph(&executor, &path, project_id).await),
         BiologyModalityAction::ReadGmt { path, project_id } => Ok(gmt_graph(&executor, &path, project_id).await),
+        BiologyModalityAction::ReadBioPax { path, project_id } => Ok(biopax_graph(&executor, &path, project_id).await),
 
         BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
             let mut r = grn::read_grn(&path)?;

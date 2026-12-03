@@ -104,6 +104,7 @@ Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its or
 | `.gff` / `.gff3` | text | dna `ReadGff` |
 | `.gtf` | text | dna `ReadGff` (GTF attribute reader) |
 | `.gmt` | none (was: no extractor) | biology `ReadGmt` |
+| `.biopax`, or `.owl` declaring the BioPAX namespace | text | biology `ReadBioPax` |
 | `.sbml`, or `.xml` with an `<sbml` root | text / code | biology `ReadSbml` |
 | `.kgml` | none (was: no extractor) | biology `ReadKgml` |
 | `.xml` with a KGML signature | code | biology `ReadKgml` |
@@ -114,5 +115,5 @@ Decision (operator: "you decide"; multi-modality cross-ref): a file KEEPS its or
 | first row `default via …` | same | network ip_route |
 | first row `…: x/ip remote …` | same | network ip_tunnel |
 
-Not changed: `.urdf` (kinematics, which now also reads transmissions), `.gltf` / `.glb` (3d, which now also reads skins and animations), `.biopax` / `.owl` / `.graphml` / `.dot` (text; no native reader).
+Not changed: `.urdf` (kinematics, which now also reads transmissions), `.gltf` / `.glb` (3d, which now also reads skins and animations), other `.owl` / `.graphml` / `.dot` (text; no native reader).
 Transition: a file already processed gets its specialist graph at its next trigger (change or boot sweep); its existing graph and ledger row are kept (`specialists` is added to the row and carried over). A route dump with other first rows is not detected — run the action explicitly (`/pipeline/execute`).

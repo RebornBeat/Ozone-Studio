@@ -429,6 +429,8 @@ mod tests {
         assert_eq!(one(&put("resolv.conf", b"nameserver 10.0.0.1\n")), Some(("network_topology", "ReadNetworkConfig", Some("resolv_conf"))));
         assert_eq!(one(&put("r.out", b"default via 10.0.0.1 dev eth0\n")), Some(("network_topology", "ReadNetworkConfig", Some("ip_route"))));
         assert_eq!(one(&put("notes.txt", b"just some notes\n")), None);
+        assert_eq!(one(&put("p.owl", b"<rdf:RDF xmlns:bp=\"http://www.biopax.org/release/biopax-level3.owl#\"/>")), Some(("biology", "ReadBioPax", None)));
+        assert_eq!(one(&put("o.owl", b"<rdf:RDF/>")), None, "an ontology that is not BioPAX gets no pathway reader");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

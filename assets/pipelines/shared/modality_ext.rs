@@ -319,8 +319,8 @@ pub struct Specialist {
     pub format: Option<&'static str>,
 }
 
-/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3` / `.gtf`, `.kgml`, `.sbml`, `.gmt`); otherwise the file's own SIGNATURE does (a
-/// measurement of its first 4 KiB — a KGML doctype, an `<sbml` root in an `.xml`, the `iptables-save` header, `lldpctl` keys, a `default via` route line, a tunnel line, the `resolv.conf` name). A `.sif`
+/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3` / `.gtf`, `.kgml`, `.sbml`, `.gmt`, `.biopax`); otherwise the file's own SIGNATURE does (a
+/// measurement of its first 4 KiB — a KGML doctype, an `<sbml` root in an `.xml`, the BioPAX namespace in an `.owl`, the `iptables-save` header, `lldpctl` keys, a `default via` route line, a tunnel line, the `resolv.conf` name). A `.sif`
 /// must be text (a Singularity image of the same extension is binary and gets none). The reader itself still reports what it cannot read.
 pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     use std::io::Read;
@@ -337,10 +337,13 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "gmt" {
         return one("biology", "ReadGmt", None);
     }
+    if ext == "biopax" {
+        return one("biology", "ReadBioPax", None);
+    }
     if ext == "kgml" {
         return one("biology", "ReadKgml", None);
     }
-    if !matches!(ext.as_str(), "" | "xml" | "sif" | "txt" | "conf" | "rules" | "out" | "log") {
+    if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "rules" | "out" | "log") {
         return Vec::new();
     }
     let mut head = vec![0u8; 4096];
@@ -357,6 +360,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
             return one("biology", "ReadKgml", None);
         }
         return if text.contains("<sbml") { one("biology", "ReadSbml", None) } else { Vec::new() };
+    }
+    // `.owl` is any ontology; only one that declares the BioPAX namespace is a pathway file
+    if ext == "owl" {
+        return if text.contains("biopax.org/release") { one("biology", "ReadBioPax", None) } else { Vec::new() };
     }
     if ext == "sif" {
         let rows = lines.iter().filter(|l| !l.starts_with('#')).any(|l| l.split_whitespace().count() >= 3);
