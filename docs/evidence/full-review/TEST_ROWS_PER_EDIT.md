@@ -366,3 +366,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | biology ReadSbml (sbml.rs + test); dna GTF reader behind ReadGff (parse_gtf + test); routed additively | biology/{main,sbml}.rs, dna/{main,gff}.rs, shared/modality_ext.rs, file_reader.rs | EDITED | — | this commit |
 | biology ReadGmt (gmt.rs + test): gene PartOf set; .gmt routed | biology/{main,gmt}.rs, shared/modality_ext.rs | EDITED | — | this commit |
 | ui: speaking waveform no longer random (uniform pulse) | ui/src/components/MetaPortion.tsx | EDITED (tsc exit 0) | — | this commit |
+| code: lockfiles yarn / pnpm / poetry / Pipfile / go.sum, manifests go.mod / pyproject (+ 2 tests) | code/main.rs | EDITED | — | this commit |

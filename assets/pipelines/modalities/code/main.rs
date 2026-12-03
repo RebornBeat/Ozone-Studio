@@ -47,7 +47,7 @@ mod judge;
 fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static str>)> {
     let mut dir = std::path::Path::new(file_path).parent()?.to_path_buf();
     loop {
-        for name in ["Cargo.toml", "package.json", "requirements.txt"] {
+        for name in ["Cargo.toml", "package.json", "requirements.txt", "go.mod", "pyproject.toml"] {
             let m = dir.join(name);
             if let Ok(text) = std::fs::read_to_string(&m) {
                 let mut out: HashMap<String, &'static str> = HashMap::new();
@@ -73,6 +73,54 @@ fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static st
                             }
                         }
                     }
+                    // go.mod: `require path vX` (single or block); `// indirect` rows are TRANSITIVE by Go's own marking. Keys are the full module paths.
+                    "go.mod" => {
+                        let mut in_block = false;
+                        for line in text.lines() {
+                            let t = line.trim();
+                            if t.starts_with("require (") || t == "require(" { in_block = true; continue; }
+                            if in_block && t == ")" { in_block = false; continue; }
+                            let row = if in_block { Some(t) } else { t.strip_prefix("require ") };
+                            let Some(row) = row else { continue };
+                            if row.starts_with("//") { continue; }
+                            if let Some(module) = row.split_whitespace().next() { out.insert(module.to_string(), if row.contains("// indirect") { "transitive" } else { "direct" }); }
+                        }
+                    }
+                    // pyproject.toml: `[project] dependencies = [ "pkg>=1", … ]` = direct; `[project.optional-dependencies]` = optional; Poetry tables
+                    // `[tool.poetry.dependencies]` = direct, `[tool.poetry.group.<g>.dependencies]` / `[tool.poetry.dev-dependencies]` = dev
+                    "pyproject.toml" => {
+                        let mut section = String::new();
+                        let mut array: Option<&'static str> = None;
+                        let req_name = |q: &str| -> Option<String> {
+                            let n: String = q.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.').collect();
+                            (!n.is_empty()).then(|| n.to_lowercase().replace('-', "_"))
+                        };
+                        for line in text.lines() {
+                            let t = line.trim();
+                            if t.starts_with('#') { continue; }
+                            if array.is_none() && t.starts_with('[') && t.ends_with(']') { section = t.trim_matches(|c| c == '[' || c == ']').to_string(); continue; }
+                            if array.is_none() {
+                                let opens = (section == "project" && t.starts_with("dependencies") && t.contains('[')).then_some("direct")
+                                    .or_else(|| (section == "project.optional-dependencies" && t.contains('[')).then_some("optional"));
+                                array = opens;
+                                if array.is_none() && section.starts_with("tool.poetry") && section.ends_with("dependencies") {
+                                    if let Some((n, _)) = t.split_once('=') {
+                                        let n = n.trim().to_lowercase().replace('-', "_");
+                                        if !n.is_empty() && n != "python" { out.insert(n, if section == "tool.poetry.dependencies" { "direct" } else { "dev" }); }
+                                    }
+                                    continue;
+                                }
+                            }
+                            if let Some(kind) = array {
+                                let items = match t.split_once('[') { Some((head, rest)) if head.contains('=') => rest, _ => t };
+                                for q in items.split(['"', '\'']).skip(1).step_by(2) {
+                                    if let Some(n) = req_name(q) { out.entry(n).or_insert(kind); }
+                                }
+                                // the array closes on a `]` outside the quoted strings
+                                if items.split(['"', '\'']).step_by(2).any(|outside| outside.contains(']')) { array = None; }
+                            }
+                        }
+                    }
                     _ => {
                         for line in text.lines() {
                             let t = line.trim();
@@ -89,27 +137,71 @@ fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static st
     }
 }
 
+/// The package names one lockfile resolves (2026-12-02: yarn / pnpm / poetry / Pipfile / go.sum added). Python names are lower-cased with `-` → `_`; Go keeps the full module path.
+fn lock_names(lock: &str, text: &str, names: &mut std::collections::HashSet<String>) {
+    match lock {
+        // TOML `[[package]]` tables with `name = "…"` (Cargo.lock and poetry.lock share the shape)
+        // (Cargo names keep their case, as before; Python names are normalised)
+        "Cargo.lock" | "poetry.lock" => {
+            let mut in_pkg = false;
+            for line in text.lines() {
+                let t = line.trim();
+                if t == "[[package]]" { in_pkg = true; continue; }
+                if t.starts_with('[') { in_pkg = false; }
+                if in_pkg { if let Some(n) = t.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) { let n = if lock == "poetry.lock" { n.to_lowercase() } else { n.to_string() }; names.insert(n.replace('-', "_")); } }
+            }
+        }
+        // v2+: `packages` keys `…node_modules/<name>`; v1: `dependencies` keys
+        "package-lock.json" => {
+            if let Ok(v) = serde_json::from_str::<Value>(text) {
+                if let Some(o) = v.get("packages").and_then(|x| x.as_object()) { for k in o.keys() { if k.contains("node_modules/") { if let Some(n) = k.rsplit("node_modules/").next().filter(|n| !n.is_empty()) { names.insert(n.to_string()); } } } }
+                if let Some(o) = v.get("dependencies").and_then(|x| x.as_object()) { for k in o.keys() { names.insert(k.clone()); } }
+            }
+        }
+        // header lines `"@scope/name@^1", name@~2:` (classic and berry): the part before the LAST `@` of each selector
+        "yarn.lock" => {
+            for line in text.lines() {
+                if line.starts_with(' ') || line.starts_with('#') || !line.ends_with(':') { continue; }
+                for sel in line.trim_end_matches(':').split(',') {
+                    let sel = sel.trim().trim_matches('"');
+                    if let Some(at) = sel.rfind('@').filter(|a| *a > 0) { names.insert(sel[..at].to_string()); }
+                }
+            }
+        }
+        // `packages:` keys `/name@1.0.0:` or `name@1.0.0:` (also `/name/1.0.0:` in old versions)
+        "pnpm-lock.yaml" => {
+            let mut in_packages = false;
+            for line in text.lines() {
+                if !line.starts_with(' ') { in_packages = line.trim_end() == "packages:" || line.trim_end() == "snapshots:"; continue; }
+                if !in_packages || !line.starts_with("  ") || line.starts_with("   ") || !line.trim_end().ends_with(':') { continue; }
+                let key = line.trim().trim_end_matches(':').trim_matches(['\'', '"']).trim_start_matches('/');
+                let key = key.split('(').next().unwrap_or(key);
+                match key.rfind('@').filter(|a| *a > 0) {
+                    Some(at) => { names.insert(key[..at].to_string()); }
+                    None => { if let Some((n, _)) = key.rsplit_once('/') { names.insert(n.to_string()); } }
+                }
+            }
+        }
+        "Pipfile.lock" => {
+            if let Ok(v) = serde_json::from_str::<Value>(text) {
+                for sec in ["default", "develop"] { if let Some(o) = v.get(sec).and_then(|x| x.as_object()) { for k in o.keys() { names.insert(k.to_lowercase().replace('-', "_")); } } }
+            }
+        }
+        "go.sum" => { for line in text.lines() { if let Some(m) = line.split_whitespace().next() { names.insert(m.to_string()); } } }
+        _ => {}
+    }
+}
+
 /// LOCKFILE READER (2026-12-01, for TRANSITIVE dependencies): the lockfile beside the manifest — Cargo.lock (`[[package]]` `name = "…"`), package-lock.json (`packages`
 /// keys `…node_modules/<name>`, v1 `dependencies` keys) — gives the full resolved package set. A package that is in the lockfile but NOT listed by the manifest is
 /// `transitive` (pulled in by something that is). Returns (lockfile path, normalised names). None when there is no lockfile (then nothing is called transitive).
 fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<String>)> {
     let dir = std::path::Path::new(manifest_path).parent()?;
     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for lock in ["Cargo.lock", "package-lock.json"] {
+    for lock in ["Cargo.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "go.sum"] {
         let lp = dir.join(lock);
         let Ok(text) = std::fs::read_to_string(&lp) else { continue };
-        if lock == "Cargo.lock" {
-            let mut in_pkg = false;
-            for line in text.lines() {
-                let t = line.trim();
-                if t == "[[package]]" { in_pkg = true; continue; }
-                if t.starts_with('[') { in_pkg = false; }
-                if in_pkg { if let Some(rest) = t.strip_prefix("name = \"") { if let Some(n) = rest.strip_suffix('"') { names.insert(n.replace('-', "_")); } } }
-            }
-        } else if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            if let Some(o) = v.get("packages").and_then(|x| x.as_object()) { for k in o.keys() { if let Some(n) = k.rsplit("node_modules/").next().filter(|n| !n.is_empty() && *n != k.as_str() || k.contains("node_modules/")) { names.insert(n.to_string()); } } }
-            if let Some(o) = v.get("dependencies").and_then(|x| x.as_object()) { for k in o.keys() { names.insert(k.clone()); } }
-        }
+        lock_names(lock, &text, &mut names);
         return Some((lp.to_string_lossy().to_string(), names));
     }
     None
@@ -3945,10 +4037,13 @@ fn build_graph_nodes_edges(
                     }
                     // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).
-                    match manifest.as_ref().and_then(|(mp, m)| m.get(&package.replace('-', "_")).or_else(|| m.get(&package)).map(|k| (mp, *k))) {
+                    // Go imports are paths under a module (`github.com/x/y/sub`): the longest manifest / lock module path that prefixes the import names the package
+                    let go_module = |keys: &mut dyn Iterator<Item = &String>| keys.filter(|k| k.contains('/') && (import.module == **k || import.module.starts_with(&format!("{k}/")))).max_by_key(|k| k.len()).cloned();
+                    let go_listed = manifest.as_ref().filter(|(mp, _)| mp.ends_with("go.mod")).and_then(|(mp, m)| go_module(&mut m.keys()).and_then(|k| m.get(&k).map(|kind| (mp, *kind))));
+                    match go_listed.or_else(|| manifest.as_ref().and_then(|(mp, m)| m.get(&package.replace('-', "_")).or_else(|| m.get(&package)).map(|k| (mp, *k)))) {
                         Some((mp, kind)) => { props.insert("dependency_kind".to_string(), serde_json::json!(kind)); props.insert("manifest".to_string(), serde_json::json!(mp)); }
                         // not listed by the manifest: in the lockfile = TRANSITIVE (stated with the lockfile path); in neither = unclassified (null)
-                        None => match lock.as_ref().filter(|(_, names)| names.contains(&package.replace('-', "_")) || names.contains(&package)) {
+                        None => match lock.as_ref().filter(|(_, names)| names.contains(&package.replace('-', "_")) || names.contains(&package) || go_module(&mut names.iter()).is_some()) {
                             Some((lp, _)) => { props.insert("dependency_kind".to_string(), serde_json::json!("transitive")); props.insert("lockfile".to_string(), serde_json::json!(lp)); }
                             None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
                         },
@@ -4638,4 +4733,34 @@ fn code_tokens(src: &str) -> Vec<String> {
         else { out.push(x.to_string()); i += 1; }
     }
     out
+}
+
+#[cfg(test)]
+mod lockfile_tests {
+    use super::*;
+    fn names(lock: &str, text: &str) -> std::collections::HashSet<String> { let mut n = Default::default(); lock_names(lock, text, &mut n); n }
+    #[test]
+    fn each_lockfile_shape_names_its_packages() {
+        assert!(names("poetry.lock", "[[package]]\nname = \"Typing-Extensions\"\nversion = \"4\"\n").contains("typing_extensions"));
+        let y = names("yarn.lock", "# yarn\n\"@types/node@^20\", \"@types/node@*\":\n  version \"20\"\nreact@18.3.1:\n  version \"18\"\n");
+        assert!(y.contains("@types/node") && y.contains("react") && y.len() == 2);
+        let p = names("pnpm-lock.yaml", "lockfileVersion: '9'\npackages:\n  '@types/node@20.1.0':\n    resolution: {}\n  /left-pad/1.3.0:\n    dev: false\n");
+        assert!(p.contains("@types/node") && p.contains("left-pad"));
+        assert!(names("Pipfile.lock", r#"{"default":{"requests":{}},"develop":{"pytest":{}}}"#).len() == 2);
+        assert!(names("go.sum", "github.com/pkg/errors v0.9.1 h1:abc\n").contains("github.com/pkg/errors"));
+    }
+    #[test]
+    fn go_mod_and_pyproject_kinds() {
+        let dir = std::env::temp_dir().join(format!("oz_mf_{}", std::process::id()));
+        let (g, py) = (dir.join("g"), dir.join("p"));
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::create_dir_all(&py).unwrap();
+        std::fs::write(g.join("go.mod"), "module x\nrequire (\n\tgithub.com/a/b v1\n\tgithub.com/c/d v2 // indirect\n)\n").unwrap();
+        std::fs::write(py.join("pyproject.toml"), "[project]\nname = \"x\"\ndependencies = [\n  \"requests>=2\",\n  \"rich[all]\",\n]\n[project.optional-dependencies]\ndocs = [\"sphinx\"]\n").unwrap();
+        let (_, m) = read_manifest(g.join("main.go").to_str().unwrap()).unwrap();
+        assert_eq!((m.get("github.com/a/b"), m.get("github.com/c/d")), (Some(&"direct"), Some(&"transitive")));
+        let (_, m) = read_manifest(py.join("a.py").to_str().unwrap()).unwrap();
+        assert_eq!((m.get("requests"), m.get("rich"), m.get("sphinx")), (Some(&"direct"), Some(&"direct"), Some(&"optional")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
