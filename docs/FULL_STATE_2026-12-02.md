@@ -182,6 +182,30 @@ MASTER_OPEN_ITEMS_2026-12-01.md (current list) · FULL_STATE_AND_ALL_LEFT_2026-1
 - Verification unchanged: not compiled, no tests run, no live run. Mechanical shape check COMPLETED: `tools/edit_check/shape_check.py` (struct fields incl. `Self {}`, uncovered enum variants, argument counts, undeclared modules / missing Cargo dependencies, broken `#[path]`) — 0 findings on the tree; each kind except enum variants was shown to fire on a planted defect in a throwaway copy. It is not a type checker.
 - Also after the second capture: lockfiles yarn / pnpm / poetry / Pipfile / go.sum and manifests go.mod / pyproject; import aliases counted and kept; uncommitted work of 9 old agent worktrees preserved as patches in `docs/evidence/worktree-snapshots-2026-12-02/` (not merged; mostly already in main, not proven line by line).
 
+## 10. 2026-12-03 capture (all EDITED: not compiled, not tested, not run)
+
+### 10.1 Completed since §9
+| what | where |
+|---|---|
+| JavaScript / TypeScript data flow | code/jsflow.rs |
+| Threshold review of the ten remaining modalities; invented values absent; BCI judged sites; no assumed 70 kg body mass; its four leftovers | audio, haptic, electromagnetic, BCI, IMU, 3D |
+| Relationships: all 72 captured, 35 built (29 from stated data, 6 judged sites); 505 emitted, 37 to emit | `TO_EMIT_NEXT_ALL_2026-12-02.md` |
+| Readers: FreeCAD expressions, `haproxy.cfg`, MaxQuant `proteinGroups.txt` | CAD, network, proteomics |
+| Fake successes made honest: kinematics gear / cam / from-CAD; proteomics mass-spec, pathway mapping, PPI network; network routing analysis | |
+| Depth plane extraction no longer repeats a plane, has no cap of 10, reports no invented area | depth |
+| Checker: enum variant definitions are not struct literals | tools/edit_check/shape_check.py |
+
+### 10.2 Left (the full list stays in `MASTER_OPEN_ITEMS_2026-12-01.md`)
+- Build, unit tests, live runs, parity runs: none has happened. This is the largest risk.
+- 37 relationship types need a field their analysis does not carry (`TO_EMIT_NEXT_ALL` §C).
+- Native producers for the other lists behind the built types (`TO_EMIT_NEXT_ALL` §E).
+- Not implemented, now failing honestly (`MASTER_OPEN_ITEMS`, 2026-12-03 stub sweep).
+- The six judged sites have not met a real model; each asks about one partner per subject only.
+- Stub sweep limit: a fake success that calls other methods would not have been found.
+
+### 10.3 Decisions
+- 2026-12-03 operator: no cap on judged volume (co-expression asks one question per protein).
+
 ## Appendix — every commit since 2026-12-01 00:00 (oldest first)
 - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
 - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving

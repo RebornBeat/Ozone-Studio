@@ -120,7 +120,7 @@ For most of the lists behind sections A and B, **no code inside the modality pip
 | kinematics | | joints (URDF, BVH); whether any reader sets a Gear joint was not checked |
 | math | | proof steps |
 | network | routing_entries, flow_paths, load_balancers (in `CreateGraph`) | `LoadBalancedBy` also from `haproxy.cfg` through `ReadNetworkConfig` (built 2026-12-03) |
-| proteomics | expression_data | |
+| proteomics | expression_data (in `CreateGraph`) | expression_data from MaxQuant `proteinGroups.txt` (built 2026-12-03) |
 | radar | targets, clutter_regions, pulse_compressed_profiles | |
 | sonar | sub_bottom_layers | |
 

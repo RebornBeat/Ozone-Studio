@@ -321,3 +321,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03: new `docs/TO_EMIT_NEXT_ALL_2026-12-02.md`; edited 3D, CAD, biology, control, electromagnetic, geospatial, haptic, hyperspectral, kinematics, math, network, radar, sonar `main.rs`; `ui/src/graphRenderers/mathEdges.ts`.
 - 2026-12-03: six judged relationship sites; edited 3D, geospatial, hyperspectral, proteomics, radar `main.rs`, `src/orchestrator/adapters.rs`.
 - 2026-12-03 readers: CAD/fcstd.rs (expressions), CAD/main.rs, network/{netconf,main}.rs, shared/modality_ext.rs (`.cfg` sniffed).
+- 2026-12-03: new proteomics/maxquant.rs; edited proteomics, network, depth main.rs, modality_ext.rs, adapters.rs.

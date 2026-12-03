@@ -8058,3 +8058,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-12-02:** full state of everything completed and left: `docs/FULL_STATE_2026-12-02.md`.
 
 - **2026-12-02 note on older boxes (additive; none ticked without a live run):** S2 (failed vote counted as no) has an edit (T4); S6 (duplicate AMTs) has an edit (T7); S7 (text votes lose exclusion) has an edit (T5: `excluded_chain_id`); S9 (rejected candidates without a review row) has an edit (T2). Line ~398 "not audited" UI views: read for placeholder / random data — one fabricated signal found (voice waveform random while speaking) and replaced with a uniform pulse; no others found in the panels searched.
+
+- **2026-12-03:** all 72 `to_emit_next` types captured (35 built, 37 need a missing field); three native readers; fake successes made honest. EDITED only, nothing built or run: `docs/FULL_STATE_2026-12-02.md` §10.

@@ -68,3 +68,7 @@ Relationships: 96 `to_emit_next` types (extractor carriage; `TO_EMIT_NEXT_TRIAGE
 - 2026-12-03: all 72 captured in `TO_EMIT_NEXT_ALL_2026-12-02.md`: 35 built (6 of them judged call sites), 37 need a field the analysis does not carry. Open: check which built inputs a native reader actually fills; run the six judged sites against a real model (volume: one question per nomination).
 - 2026-12-03 FINDING: most lists behind the new relationship edges have no native producer (`TO_EMIT_NEXT_ALL_2026-12-02.md` §E): readers are the next work item.
 - Readers built 2026-12-03: FCStd expressions, haproxy.cfg. Still needed for the other lists in `TO_EMIT_NEXT_ALL_2026-12-02.md` §E.
+- 2026-12-03 stub sweep: the five arms that returned success with nothing computed are fixed. The sweep only found arms that call nothing, plus a wording search; a fake success that calls other methods would not have been found.
+- Not implemented (now fail and say so), to build: mass-spec formats other than MaxQuant proteinGroups; pathway mapping; interaction-database networks; routing-table analysis (BGP / OSPF / IS-IS); gear-train, cam-follower and from-CAD mechanisms.
+- Depth ExtractPlanes still works on cluster centroids, not the full cloud (stated in its code); Floor / Wall labels come from tilt cut-offs 10° / 80°.
+- Linking a MaxQuant table runs judged co-expression: one question per protein at N-strength (thousands for a full table). `OZONE_JUDGE_INJECT=0` switches judging off. **Operator decision 2026-12-03: no cap holds here too.**
