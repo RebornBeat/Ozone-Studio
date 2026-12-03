@@ -1,0 +1,833 @@
+diff --git a/src/orchestrator/amt.rs b/src/orchestrator/amt.rs
+index 03fcba6..3961c8f 100644
+--- a/src/orchestrator/amt.rs
++++ b/src/orchestrator/amt.rs
+@@ -692,7 +692,7 @@ impl PromptOrchestrator {
+                                     )
+                                 })
+                                 .unwrap_or_else(|| {
+-                                    format!("  - {}", &s.content[..s.content.len().min(80)])
++                                    format!("  - {}", crate::orchestrator::prefix_at_char_boundary(&s.content, 80))
+                                 })
+                         })
+                         .collect::<Vec<_>>()
+@@ -953,6 +953,9 @@ Return ONLY valid JSON with a single one-word answer:
+             // per batch — full coverage at a fraction of the calls.
+             // METHODOLOGY BRANCH DISCOVERY — batch (coverage) + parallel
+             // 1×1 lanes (depth); capture applies serially afterwards.
++            let avail_models = state.request.available_models.clone();
++            let fallback_chain = state.request.fallback_order.clone();
++            let fallback_free = state.request.fallback_free_only;
+             self.methodology_branch_discovery_parallel(
+                 state,
+                 &intents_summary,
+@@ -963,6 +966,9 @@ Return ONLY valid JSON with a single one-word answer:
+                 "amt_branch_graph_native",
+                 "Build AMT — branch discovery",
+                 &mut node_id_counter,
++                &avail_models,
++                &fallback_chain,
++                fallback_free,
+             )
+             .await;
+ 
+@@ -1185,7 +1191,7 @@ Return ONLY valid JSON with a single one-word answer:
+                     serde_json::to_string(&known_intents_json).unwrap_or_default(),
+                     chunk.index + 1,
+                     state.processed_chunks.len(),
+-                    &chunk.cleaned_text[..chunk.cleaned_text.len().min(1500)],
++                    crate::orchestrator::prefix_at_char_boundary(&chunk.cleaned_text, 1500),
+                     detected_modality_names.join(", "),
+                     cross_modal_block = cross_modal_block,
+                     methodology_summaries_block = methodology_summaries_block,
+@@ -1198,7 +1204,11 @@ Return ONLY valid JSON with a single one-word answer:
+                     "system_context": "Extract new intents not already listed. Return only valid JSON. No explanation."
+                 });
+ 
+-                if let Ok(result) = self.metered_execute_resilient(state, intent_input, "amt_intent_extraction").await {
++                let intent_input_result = self.metered_execute_resilient(state, intent_input, "amt_intent_extraction").await;
++                if let Err(e) = &intent_input_result {
++                    tracing::warn!(site = "amt_intent_extraction", error = %e, "AMT sub-call failed loudly — no silent skips");
++                }
++                if let Ok(result) = intent_input_result {
+                     self.record_thinking(state, "Build AMT — intent extraction", &result);
+                     let response = result
+                         .get("response")
+@@ -1298,6 +1308,9 @@ Return ONLY valid JSON with a single one-word answer:
+                 .iter()
+                 .map(|ic| ic.intent.clone())
+                 .collect();
++            let avail_models = state.request.available_models.clone();
++            let fallback_chain = state.request.fallback_order.clone();
++            let fallback_free = state.request.fallback_free_only;
+             self.methodology_branch_discovery_parallel(
+                 state,
+                 &intents_summary,
+@@ -1308,6 +1321,9 @@ Return ONLY valid JSON with a single one-word answer:
+                 "amt_branch_generation",
+                 "Build AMT — branch refinement",
+                 &mut node_id_counter,
++                &avail_models,
++                &fallback_chain,
++                fallback_free,
+             )
+             .await;
+ ;
+@@ -1388,7 +1404,7 @@ Return ONLY valid JSON with a single one-word answer:
+                     serde_json::to_string(&known_details_json).unwrap_or_default(),
+                     chunk.index + 1,
+                     state.processed_chunks.len(),
+-                    &chunk.cleaned_text[..chunk.cleaned_text.len().min(1500)]
++                    crate::orchestrator::prefix_at_char_boundary(&chunk.cleaned_text, 1500)
+                 );
+ 
+                 let detail_input = serde_json::json!({
+@@ -1398,7 +1414,11 @@ Return ONLY valid JSON with a single one-word answer:
+                     "system_context": "Extract details per branch. Return only valid JSON. No explanation."
+                 });
+ 
+-                if let Ok(result) = self.metered_execute_resilient(state, detail_input, "amt_detail_extraction").await {
++                let detail_input_result = self.metered_execute_resilient(state, detail_input, "amt_detail_extraction").await;
++                if let Err(e) = &detail_input_result {
++                    tracing::warn!(site = "amt_detail_extraction", error = %e, "AMT sub-call failed loudly — no silent skips");
++                }
++                if let Ok(result) = detail_input_result {
+                     self.record_thinking(state, "Build AMT — detail extraction", &result);
+                     let response = result
+                         .get("response")
+@@ -1677,7 +1697,11 @@ Return ONLY valid JSON with a single one-word answer:
+                     "system_context": "Identify cross-branch relationships. Return only valid JSON."
+                 });
+ 
+-                if let Ok(result) = self.metered_execute_resilient(state, crossref_input, "amt_cross_ref").await {
++                let crossref_input_result = self.metered_execute_resilient(state, crossref_input, "amt_cross_ref").await;
++                if let Err(e) = &crossref_input_result {
++                    tracing::warn!(site = "amt_cross_ref", error = %e, "AMT sub-call failed loudly — no silent skips");
++                }
++                if let Ok(result) = crossref_input_result {
+                     self.record_thinking(state, "Build AMT — cross-reference", &result);
+                     let response = result
+                         .get("response")
+@@ -2198,6 +2222,9 @@ Return ONLY valid JSON with a single one-word answer:
+         call_site: &'static str,
+         record_label: &'static str,
+         node_id_counter: &mut u64,
++        available_models: &[crate::config::AvailableModel],
++        fallback_order: &[String],
++        fallback_free_only: bool,
+     ) -> bool {
+         let policy = crate::k_registry::KAlgorithms::global().current_selection_policy();
+         let ranked = self
+@@ -2224,7 +2251,9 @@ Return ONLY valid JSON with a single one-word answer:
+         // context budget; `batch_size` stays the member-count ceiling.
+         // No coverage loss: every member lands in exactly one batch.
+         let approx_tokens = |s: &str| s.len() / 4 + 1;
+-        let lane_budget_tokens = 20_000usize; // 32k-context free models: content + scaffold + output fit comfortably
++        // Derived from the window of the model this request runs on, never a fixed
++        // size: three quarters of the window, the rest left for scaffold and output.
++        let lane_budget_tokens = (state.model_context_limit as usize).saturating_mul(3) / 4;
+         let member_cap = policy.batch_size.max(1);
+         let mut batches: Vec<Vec<(u64, String, String)>> = Vec::new();
+         let mut cur: Vec<(u64, String, String)> = Vec::new();
+@@ -2243,6 +2272,7 @@ Return ONLY valid JSON with a single one-word answer:
+         }
+ 
+         // ── Lane composition (serial, needs &state for known-branches) ──
++        let window_chars = (state.model_context_limit as usize).saturating_mul(4);
+         let known_branches_json: Vec<serde_json::Value> = {
+             // BUDGET GUARD: the known-list grows with every capture — feed
+             // the NEWEST half when it would dominate the lane's context.
+@@ -2252,7 +2282,7 @@ Return ONLY valid JSON with a single one-word answer:
+                 .map(|bc| serde_json::json!({"branch": bc.branch, "intent": bc.parent_intent}))
+                 .collect();
+             let serialized = serde_json::to_string(&all).unwrap_or_default();
+-            if serialized.len() > 24_000 {
++            if serialized.len() > window_chars / 4 {
+                 all[all.len() / 2..].to_vec()
+             } else {
+                 all
+@@ -2261,8 +2291,8 @@ Return ONLY valid JSON with a single one-word answer:
+         let known_json = serde_json::to_string(&known_branches_json).unwrap_or_default();
+         let methodology_summaries_block = {
+             let block = methodology_summaries_block.to_string();
+-            if block.len() > 8_000 {
+-                let cut = block.len() - 8_000;
++            if block.len() > window_chars / 12 {
++                let cut = block.len() - window_chars / 12;
+                 match block[cut..].find("\n") {
+                     Some(p) => format!("[earlier summaries trimmed for context budget] {}", &block[cut + p + 1..]),
+                     None => block[cut..].to_string(),
+@@ -2271,54 +2301,26 @@ Return ONLY valid JSON with a single one-word answer:
+                 block
+             }
+         };
+-        let mut lanes: Vec<(Vec<u64>, String, serde_json::Value, Vec<(u64, String, String)>)> = Vec::new();
++        let lane_shared = std::sync::Arc::new(crate::orchestrator::lane_split::LaneShared {
++            intents: intents_summary.join("\n"),
++            jurisdiction_ctx: jurisdiction_ctx.to_string(),
++            standing_ctx: standing_ctx.to_string(),
++            file_relationships: file_relationships.to_string(),
++            methodology_summaries_block: methodology_summaries_block.clone(),
++            known_json: known_json.clone(),
++        });
++        let mut lanes: Vec<(
++            Vec<u64>,
++            String,
++            serde_json::Value,
++            Vec<(u64, String, String)>,
++            crate::orchestrator::lane_split::LaneSpec,
++        )> = Vec::new();
+         for batch in &batches {
+             if batch.is_empty() {
+                 continue;
+             }
+-            let batch_listing = batch
+-                .iter()
+-                .map(|(id, name, desc)| {
+-                    format!("- {} (container {}): {}", name, id, &desc[..desc.len().min(200)])
+-                })
+-                .collect::<Vec<_>>()
+-                .join("\n");
+-            let branch_prompt = format!(
+-                r#"You are applying the following methodologies to a set of user intents.
+-
+-METHODOLOGIES (apply ALL of them; attribute each suggested branch to the methodology that requires it via "methodology"):
+-{batch_listing}
+-
+-USER INTENTS:
+-{}
+-
+-{methodology_summaries_block}
+-
+-ALREADY IDENTIFIED BRANCHES (do NOT repeat these):
+-{known_json}
+-
+-JURISDICTION CONTEXT: {jurisdiction_ctx}
+-{standing_ctx}
+-{file_relationships}
+-
+-Based on these methodologies, what additional branches (sub-components, requirements, or considerations) should be addressed for each intent?
+-Only suggest branches NOT already in the known list.
+-
+-Return ONLY valid JSON:
+-{{
+-    "branches": [
+-        {{
+-            "branch": "specific branch description",
+-            "parent_intent": "the intent this branch belongs to",
+-            "methodology": "the EXACT methodology name (from METHODOLOGIES) requiring this branch",
+-            "rationale": "why this methodology requires this branch"
+-        }}
+-    ]
+-}}
+-If no new branches apply, return: {{"branches": []}}"#,
+-                intents_summary.join("\n"),
+-                methodology_summaries_block = methodology_summaries_block,
+-            );
++            let branch_prompt = crate::orchestrator::lane_split::render_branch_lane_prompt(batch, &lane_shared);
+             let input = serde_json::json!({
+                 "prompt": branch_prompt,
+                 "max_tokens": 900,
+@@ -2326,7 +2328,11 @@ If no new branches apply, return: {{"branches": []}}"#,
+                 "system_context": "Suggest branches per methodology batch. Return only valid JSON. No explanation."
+             });
+             let ids: Vec<u64> = batch.iter().map(|(id, _, _)| *id).collect();
+-            lanes.push((ids, branch_prompt, input, batch.clone()));
++            let spec = crate::orchestrator::lane_split::LaneSpec {
++                members: batch.clone(),
++                shared: lane_shared.clone(),
++            };
++            lanes.push((ids, branch_prompt, input, batch.clone(), spec));
+         }
+         if lanes.is_empty() {
+             return false;
+@@ -2336,7 +2342,7 @@ If no new branches apply, return: {{"branches": []}}"#,
+         // FULL LANE IDENTIFICATION (operator: "identify fully all 3"): every
+         // lane logs its exact methodology membership upfront, and its result
+         // line carries model/tokens/outcome — no anonymous losses.
+-        for (li, (ids, _, _, members)) in lanes.iter().enumerate() {
++        for (li, (ids, _, _, members, _)) in lanes.iter().enumerate() {
+             tracing::info!(
+                 call_site,
+                 lane = li,
+@@ -2345,10 +2351,30 @@ If no new branches apply, return: {{"branches": []}}"#,
+             );
+         }
+         let mut set = tokio::task::JoinSet::new();
+-        for (_, _, input, _) in &lanes {
++        for (_, _, input, _, spec) in &lanes {
+             let executor = self.executor.clone();
+             let input = input.clone();
+-            set.spawn(async move { executor.execute(9, input).await });
++            let spec = spec.clone();
++            let models = available_models.to_vec();
++            let order = fallback_order.to_vec();
++            let free_only = fallback_free_only;
++            // FULL CHAIN per lane (operator: "never skipping"): each lane
++            // walks the health-reordered fallback chain — an empty response
++            // from one free model moves the lane to the next model instead
++            // of ending it. BitNet remains the final chain entry only.
++            set.spawn(crate::pipeline::gate::with_priority(crate::pipeline::gate::CallPriority::Lane, crate::orchestrator::lane_split::LANE_SPEC.scope(spec, async move {
++                let last_error = "lane starting".to_string();
++                crate::orchestrator::PromptOrchestrator::walk_fallback_chain_standalone(
++                    &executor,
++                    9,
++                    input,
++                    last_error,
++                    &models,
++                    &order,
++                    free_only,
++                )
++                .await
++            })));
+         }
+         let mut results: Vec<Result<serde_json::Value, String>> = Vec::new();
+         while let Some(res) = set.join_next().await {
+@@ -2386,7 +2412,7 @@ If no new branches apply, return: {{"branches": []}}"#,
+         let retry_inputs: Vec<Option<serde_json::Value>> = lanes
+             .iter()
+             .zip(results.iter())
+-            .map(|((_, _, input, _), r)| match r {
++            .map(|((_, _, input, _, _), r)| match r {
+                 Err(_) => Some(input.clone()),
+                 Ok(v) => {
+                     if v.get("response").and_then(|r| r.as_str()).map(|s| s.trim().is_empty()).unwrap_or(true) {
+@@ -2404,7 +2430,7 @@ If no new branches apply, return: {{"branches": []}}"#,
+             for input in retry_inputs.iter().flatten() {
+                 let executor = self.executor.clone();
+                 let input = input.clone();
+-                set2.spawn(async move { executor.execute(9, input).await });
++                set2.spawn(crate::pipeline::gate::with_priority(crate::pipeline::gate::CallPriority::Lane, async move { executor.execute(9, input).await }));
+             }
+             let mut retried: Vec<Result<serde_json::Value, String>> = Vec::new();
+             while let Some(res) = set2.join_next().await {
+@@ -2432,7 +2458,7 @@ If no new branches apply, return: {{"branches": []}}"#,
+ 
+         // ── SERIAL application (state mutation never concurrent) ──
+         let mut captured_any = false;
+-        for ((ids, prompt, _, batch_members), result) in lanes.iter().zip(results.into_iter()) {
++        for ((ids, prompt, _, batch_members, _), result) in lanes.iter().zip(results.into_iter()) {
+             match &result {
+                 Ok(v) if v.get("response").and_then(|r| r.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) => {
+                     let tokens = v.get("tokens_used").and_then(|t| t.as_u64()).unwrap_or(0);
+diff --git a/src/orchestrator/mod.rs b/src/orchestrator/mod.rs
+index 896db4c..9ccc6a0 100644
+--- a/src/orchestrator/mod.rs
++++ b/src/orchestrator/mod.rs
+@@ -43,6 +43,7 @@ mod stages;
+ mod graphs;
+ pub mod meta_loop;
+ pub mod amt_loop;
++pub mod lane_split;
+ pub mod actors;
+ pub mod i_loop;
+ 
+@@ -1411,6 +1412,16 @@ pub trait StoreAccess: Send + Sync {
+ // Orchestrator Implementation
+ // ============================================================================
+ 
++/// Byte-bounded prefix that never splits a UTF-8 character. A raw byte slice
++/// panics when the cut lands inside a multi-byte character.
++pub(crate) fn prefix_at_char_boundary(s: &str, max_bytes: usize) -> &str {
++    let mut end = max_bytes.min(s.len());
++    while !s.is_char_boundary(end) {
++        end -= 1;
++    }
++    &s[..end]
++}
++
+ pub struct PromptOrchestrator {
+     executor: Arc<dyn PipelineExecutor>,
+     store: Arc<dyn StoreAccess>,
+@@ -1438,6 +1449,19 @@ pub struct PromptOrchestrator {
+     data_dir: String,
+ }
+ 
++/// Progress of the fallback walk in flight. Held outside the walk's future, so a
++/// watchdog cancellation still leaves the planned-but-untried list readable.
++#[derive(Default)]
++pub(crate) struct WalkProgress {
++    planned: Vec<String>,
++    started: Vec<String>,
++    finished: Vec<String>,
++}
++
++tokio::task_local! {
++    static WALK_PROGRESS: std::sync::Arc<std::sync::Mutex<WalkProgress>>;
++}
++
+ impl PromptOrchestrator {
+     pub fn new(
+         executor: Arc<dyn PipelineExecutor>,
+@@ -1652,7 +1676,7 @@ impl PromptOrchestrator {
+             gate_result: None,
+             voice_identity: None,
+             available_pipelines,
+-            capability_summary: None,
++            capability_summary,
+             applicable_tools: Vec::new(),
+         };
+ 
+@@ -2718,25 +2742,62 @@ impl PromptOrchestrator {
+         input: serde_json::Value,
+         call_site: &str,
+     ) -> Result<serde_json::Value, String> {
+-        let secs = crate::k_registry::KAlgorithms::global().current_watchdog_secs();
+-        if secs == u64::MAX {
++        let per_attempt_secs = crate::k_registry::KAlgorithms::global().current_watchdog_secs();
++        if per_attempt_secs == u64::MAX {
+             return self.metered_execute_resilient_inner(state, input, call_site).await;
+         }
+-        match tokio::time::timeout(
+-            std::time::Duration::from_secs(secs),
++        // Each candidate invocation is already bounded at the adapter by the same preset
++        // (adapters.rs ~95-125), so a walk of N candidates cannot legitimately take longer
++        // than (1 + N) attempts. The primary attempt keeps its current budget exactly.
++        let walk_candidates = {
++            let req = &state.request;
++            Self::chain_candidates(&req.available_models, &req.fallback_order, req.fallback_free_only)
++                .len()
++                .max(
++                    Self::chain_candidates(
++                        &req.available_models,
++                        &req.meta_fallback_order,
++                        req.meta_fallback_free_only,
++                    )
++                    .len(),
++                )
++        };
++        let secs = per_attempt_secs * (1 + walk_candidates as u64);
++        let progress = std::sync::Arc::new(std::sync::Mutex::new(WalkProgress::default()));
++        let guarded = WALK_PROGRESS.scope(
++            progress.clone(),
+             self.metered_execute_resilient_inner(state, input, call_site),
+-        )
+-        .await
+-        {
++        );
++        match tokio::time::timeout(std::time::Duration::from_secs(secs), guarded).await {
+             Ok(r) => r,
+             Err(_) => {
++                let (untried, in_flight) = {
++                    let g = progress.lock().unwrap();
++                    let untried: Vec<String> = g
++                        .planned
++                        .iter()
++                        .filter(|id| !g.started.contains(id))
++                        .cloned()
++                        .collect();
++                    let in_flight: Vec<String> = g
++                        .started
++                        .iter()
++                        .filter(|id| !g.finished.contains(id))
++                        .cloned()
++                        .collect();
++                    (untried, in_flight)
++                };
+                 tracing::error!(
+                     call_site,
+                     secs,
+-                    "WATCHDOG: model call exceeded its budget — failing loudly (a hung call must never freeze its caller)"
++                    untried = ?untried,
++                    in_flight = ?in_flight,
++                    "WATCHDOG: model call exceeded its budget — failing loudly (a hung call must never freeze its caller); fallback candidates not attempted are listed"
+                 );
+                 Err(format!(
+-                    "watchdog timeout after {secs}s — model call hung (call_site: {call_site})"
++                    "watchdog timeout after {secs}s — model call hung (call_site: {call_site}); in flight: [{}]; fallback candidates never attempted: [{}]",
++                    in_flight.join(", "),
++                    untried.join(", ")
+                 ))
+             }
+         }
+@@ -2986,6 +3047,24 @@ impl PromptOrchestrator {
+     /// pipeline-9 response the same as a hard error (see
+     /// `is_unusable_pipeline9_result`) rather than stopping the walk on a
+     /// technically-`Ok`-but-empty first candidate.
++    /// Per-model health: consecutive failures seen by the fallback walk.
++    /// Decays to zero on any success. Used to REORDER candidates (failed
++    /// models move to the back of the chain — still attempted, never
++    /// skipped). Static because the walk is a static fn.
++    fn model_health_map() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, u32>> {
++        static HEALTH: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> =
++            std::sync::OnceLock::new();
++        HEALTH.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock().unwrap()
++    }
++
++    pub(crate) fn record_model_failure(identifier: &str) {
++        *Self::model_health_map().entry(identifier.to_string()).or_insert(0) += 1;
++    }
++
++    pub(crate) fn record_model_success(identifier: &str) {
++        Self::model_health_map().remove(identifier);
++    }
++
+     pub(crate) async fn walk_fallback_chain_standalone(
+         executor: &Arc<dyn PipelineExecutor>,
+         pipeline_id: u64,
+@@ -2995,14 +3074,83 @@ impl PromptOrchestrator {
+         order: &[String],
+         free_only: bool,
+     ) -> Result<serde_json::Value, String> {
+-        let candidates: Vec<crate::config::AvailableModel> = order
+-            .iter()
+-            .filter_map(|id| available_models.iter().find(|m| &m.identifier == id).cloned())
+-            .filter(|m| !free_only || m.is_free)
+-            .collect();
++        // HEALTH-REORDER (operator: "we should never be skipping — properly
++        // ordered"): models with recent consecutive failures move to the
++        // BACK of the remaining chain — still attempted in full, just last,
++        // so user calls stop burning timeouts on known-dead models. The map
++        // is process-global and decays on success.
++        let candidates: Vec<crate::config::AvailableModel> = {
++            // CONTEXT-FIT PRE-ORDER (prevention, not reaction — operator:
++            // "ensure that it doesn't fail"): estimate this call's input
++            // size and sort models whose context can't hold input + output
++            // to the very back. They are NOT removed — for a smaller call
++            // they rank normally — but for this one they would fail on
++            // context length, so a capable model is tried first.
++            let input_tokens = {
++                let p = input.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
++                let sys = input.get("system_context").and_then(|v| v.as_str()).unwrap_or("");
++                (p.len() + sys.len()) / 4 + 1
++            };
++            let want_output = input
++                .get("max_tokens")
++                .and_then(|t| t.as_u64())
++                .unwrap_or(512) as usize;
++            let base: Vec<crate::config::AvailableModel> = order
++                .iter()
++                .filter_map(|id| available_models.iter().find(|m| &m.identifier == id).cloned())
++                .filter(|m| !free_only || m.is_free)
++                .collect();
++            let health = Self::model_health_map();
++            let mut scored: Vec<(bool, usize, usize, crate::config::AvailableModel)> = base
++                .into_iter()
++                .enumerate()
++                .map(|(i, m)| {
++                    let fails = health
++                        .get(&m.identifier)
++                        .map(|c| *c as usize)
++                        .unwrap_or(0);
++                    // CONTEXT-FIT: true when input + output cannot fit the
++                    // model's context window.
++                    let too_small = m.context_length > 0
++                        && (input_tokens + want_output) > m.context_length as usize;
++                    // Sort key: (would-overflow, failure count, original order)
++                    (too_small, fails.min(999), i, m)
++                })
++                .collect();
++            scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
++            let reordered = scored.into_iter().map(|(_, _, _, m)| m).collect::<Vec<_>>();
++            let deferred = reordered
++                .iter()
++                .filter(|m| {
++                    m.context_length > 0
++                        && (input_tokens + want_output) > m.context_length as usize
++                })
++                .count();
++            if deferred > 0 {
++                tracing::info!(
++                    input_tokens,
++                    want_output,
++                    deferred,
++                    total = reordered.len(),
++                    "fallback chain: context-overflow models deferred to the back (prevention, not skip)"
++                );
++            }
++            reordered
++        };
++
++        let _ = WALK_PROGRESS.try_with(|p| {
++            p.lock().unwrap().planned = candidates.iter().map(|m| m.identifier.clone()).collect();
++        });
+ 
+         let mut result: Result<serde_json::Value, String> = Err(last_error);
++        // C8 (LATENCY_AUDIT.md): each iteration used to overwrite `result`,
++        // so if the LAST candidate failed, an earlier non-empty response was
++        // lost. Keep the first usable response and only advance on failure.
++        let mut best: Option<serde_json::Value> = None;
+         for profile in &candidates {
++            let _ = WALK_PROGRESS.try_with(|p| {
++                p.lock().unwrap().started.push(profile.identifier.clone());
++            });
+             tracing::warn!(
+                 pipeline_id,
+                 fallback_model = %profile.identifier,
+@@ -3067,14 +3215,69 @@ impl PromptOrchestrator {
+                     );
+                 }
+             }
+-            result = executor.execute(pipeline_id, input.clone()).await;
++            result = match crate::orchestrator::lane_split::current_lane_spec() {
++                Some(spec) => {
++                    crate::orchestrator::lane_split::run_candidate(executor, pipeline_id, &input, &spec, profile.context_length as u64)
++                        .await
++                }
++                None => executor.execute(pipeline_id, input.clone()).await,
++            };
++            let _ = WALK_PROGRESS.try_with(|p| {
++                p.lock().unwrap().finished.push(profile.identifier.clone());
++            });
++            // C8: stash the first usable response so later candidates can't
++            // destroy it (they still get their full attempts — no skips).
++            if !Self::is_unusable_pipeline9_result(pipeline_id, &result) && best.is_none() {
++                best = result.clone().ok();
++            }
++            // HEALTH DECAY/ACCUMULATE (health-reorder contract): a usable
++            // response decays the model's failure count to zero; an unusable
++            // one accumulates — failed models sink to the back of the NEXT
++            // walk, still attempted, never skipped.
++            match &result {
++                Ok(v)
++                    if v.get("response")
++                        .and_then(|r| r.as_str())
++                        .map(|r| !r.trim().is_empty())
++                        .unwrap_or(false) =>
++                {
++                    Self::record_model_success(&profile.identifier);
++                }
++                _ => Self::record_model_failure(&profile.identifier),
++            }
+             if !Self::is_unusable_pipeline9_result(pipeline_id, &result) {
+                 break;
+             }
+         }
++        // C8: if the walk ended on an unusable response but an earlier
++        // candidate produced a usable one, return THAT — quality preserved,
++        // no attempts dropped. Annotate which model won.
++        if Self::is_unusable_pipeline9_result(pipeline_id, &result) {
++            if let Some(best) = best {
++                let mut out = best;
++                if let Some(obj) = out.as_object_mut() {
++                    obj.insert("_recovered_from_earlier_candidate".to_string(), serde_json::json!(true));
++                }
++                return Ok(out);
++            }
++        }
+         result
+     }
+ 
++    /// The candidates a walk will try, in chain order. Shared by the walk and by the
++    /// watchdog budget so both always agree on how many attempts a chain can make.
++    pub(crate) fn chain_candidates(
++        available_models: &[crate::config::AvailableModel],
++        order: &[String],
++        free_only: bool,
++    ) -> Vec<crate::config::AvailableModel> {
++        order
++            .iter()
++            .filter_map(|id| available_models.iter().find(|m| &m.identifier == id).cloned())
++            .filter(|m| !free_only || m.is_free)
++            .collect()
++    }
++
+     /// Orchestrator-side YES/NO confirmation — delegates to the shared
+     /// K-ALGORITHM contract (k_validation); the metered oracle is the only
+     /// contextual part. Strength comes from the policy (default 5). Tokens
+diff --git a/src/orchestrator/lane_split.rs b/src/orchestrator/lane_split.rs
+new file mode 100644
+index 0000000..f0b0921
+--- /dev/null
++++ b/src/orchestrator/lane_split.rs
+@@ -0,0 +1,200 @@
++//! Per-call lane splitting for branch-discovery lanes.
++//!
++//! A lane carries its member batch and shared prompt blocks. The fallback walk
++//! renders the lane prompt for each candidate's window. Only when a candidate
++//! cannot hold the full prompt are the members halved into parts; each part runs
++//! as its own call for that candidate, and the part responses are merged in member
++//! order. A member that cannot fit even alone is reported, never dropped: that
++//! candidate fails and the walk continues with the next one.
++
++use std::sync::Arc;
++
++use serde_json::{json, Value};
++
++use crate::orchestrator::PipelineExecutor;
++
++pub(crate) type Member = (u64, String, String);
++
++pub(crate) struct LaneShared {
++    pub intents: String,
++    pub jurisdiction_ctx: String,
++    pub standing_ctx: String,
++    pub file_relationships: String,
++    pub methodology_summaries_block: String,
++    pub known_json: String,
++}
++
++#[derive(Clone)]
++pub(crate) struct LaneSpec {
++    pub members: Vec<Member>,
++    pub shared: Arc<LaneShared>,
++}
++
++tokio::task_local! {
++    pub(crate) static LANE_SPEC: LaneSpec;
++}
++
++pub(crate) fn current_lane_spec() -> Option<LaneSpec> {
++    LANE_SPEC.try_with(|s| s.clone()).ok()
++}
++
++pub(crate) fn render_branch_lane_prompt(batch: &[Member], shared: &LaneShared) -> String {
++    let batch_listing = batch
++        .iter()
++        .map(|(id, name, desc)| {
++            format!("- {} (container {}): {}", name, id, crate::orchestrator::prefix_at_char_boundary(&desc, 200))
++        })
++        .collect::<Vec<_>>()
++        .join("\n");
++    let known_json = shared.known_json.as_str();
++    let jurisdiction_ctx = shared.jurisdiction_ctx.as_str();
++    let standing_ctx = shared.standing_ctx.as_str();
++    let file_relationships = shared.file_relationships.as_str();
++    let methodology_summaries_block = shared.methodology_summaries_block.as_str();
++    format!(
++        r#"You are applying the following methodologies to a set of user intents.
++
++METHODOLOGIES (apply ALL of them; attribute each suggested branch to the methodology that requires it via "methodology"):
++{batch_listing}
++
++USER INTENTS:
++{}
++
++{methodology_summaries_block}
++
++ALREADY IDENTIFIED BRANCHES (do NOT repeat these):
++{known_json}
++
++JURISDICTION CONTEXT: {jurisdiction_ctx}
++{standing_ctx}
++{file_relationships}
++
++Based on these methodologies, what additional branches (sub-components, requirements, or considerations) should be addressed for each intent?
++Only suggest branches NOT already in the known list.
++
++Return ONLY valid JSON:
++{{
++    "branches": [
++        {{
++            "branch": "specific branch description",
++            "parent_intent": "the intent this branch belongs to",
++            "methodology": "the EXACT methodology name (from METHODOLOGIES) requiring this branch",
++            "rationale": "why this methodology requires this branch"
++        }}
++    ]
++}}
++If no new branches apply, return: {{"branches": []}}"#,
++        shared.intents,
++        methodology_summaries_block = methodology_summaries_block,
++    )
++}
++
++fn approx_tokens(text: &str) -> u64 {
++    (text.len() / 4 + 1) as u64
++}
++
++fn fits(prompt: &str, max_tokens: u64, window: u64) -> bool {
++    approx_tokens(prompt) + max_tokens <= window
++}
++
++fn parse_object(text: &str) -> Value {
++    if let Ok(v) = serde_json::from_str::<Value>(text.trim()) {
++        return v;
++    }
++    match (text.find('{'), text.rfind('}')) {
++        (Some(a), Some(b)) if b > a => serde_json::from_str(&text[a..=b]).unwrap_or_else(|_| json!({})),
++        _ => json!({}),
++    }
++}
++
++fn place(
++    spec: &LaneSpec,
++    members: &[Member],
++    window: u64,
++    max_tokens: u64,
++    out: &mut Vec<Vec<Member>>,
++    lost: &mut Vec<u64>,
++) {
++    if members.is_empty() {
++        return;
++    }
++    let prompt = render_branch_lane_prompt(members, &spec.shared);
++    if fits(&prompt, max_tokens, window) {
++        out.push(members.to_vec());
++        return;
++    }
++    if members.len() == 1 {
++        lost.push(members[0].0);
++        return;
++    }
++    let mid = members.len() / 2;
++    place(spec, &members[..mid], window, max_tokens, out, lost);
++    place(spec, &members[mid..], window, max_tokens, out, lost);
++}
++
++/// Runs one lane for one fallback candidate. When the full prompt fits the candidate's
++/// window this is exactly the executor call the walk makes today.
++pub(crate) async fn run_candidate(
++    executor: &Arc<dyn PipelineExecutor>,
++    pipeline_id: u64,
++    input: &Value,
++    spec: &LaneSpec,
++    window: u64,
++) -> Result<Value, String> {
++    let max_tokens = input.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
++    let full = input.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
++    if window == 0 || fits(full, max_tokens, window) {
++        return executor.execute(pipeline_id, input.clone()).await;
++    }
++
++    let mut parts: Vec<Vec<Member>> = Vec::new();
++    let mut lost: Vec<u64> = Vec::new();
++    place(spec, &spec.members, window, max_tokens, &mut parts, &mut lost);
++    if !lost.is_empty() {
++        return Err(format!(
++            "lane members {lost:?} cannot fit a {window}-token window even alone; this candidate fails and the walk continues"
++        ));
++    }
++
++    let mut responses: Vec<Value> = Vec::with_capacity(parts.len());
++    for part in &parts {
++        let mut sub = input.clone();
++        if let Some(obj) = sub.as_object_mut() {
++            obj.insert("prompt".to_string(), json!(render_branch_lane_prompt(part, &spec.shared)));
++        }
++        match executor.execute(pipeline_id, sub).await {
++            Ok(v) => responses.push(v),
++            Err(e) => return Err(format!("lane split part of {} members failed: {e}", part.len())),
++        }
++    }
++
++    let mut branches: Vec<Value> = Vec::new();
++    let mut tokens = 0u64;
++    let mut model = String::new();
++    for v in &responses {
++        let text = v.get("response").and_then(|r| r.as_str()).unwrap_or("");
++        if text.trim().is_empty() {
++            return Err("lane split part returned an empty response".to_string());
++        }
++        if let Some(arr) = parse_object(text).get("branches").and_then(|b| b.as_array()) {
++            branches.extend(arr.iter().cloned());
++        }
++        tokens += v.get("tokens_used").and_then(|t| t.as_u64()).unwrap_or(0);
++        if let Some(m) = v.get("model_used").and_then(|m| m.as_str()) {
++            model = m.to_string();
++        }
++    }
++    tracing::info!(
++        pipeline_id,
++        window,
++        members = spec.members.len(),
++        parts = parts.len(),
++        "LANE SPLIT: lane members split across calls so each part fits this candidate's window"
++    );
++    Ok(json!({
++        "response": json!({"branches": branches}).to_string(),
++        "model_used": model,
++        "tokens_used": tokens,
++        "lane_split": {"members": spec.members.len(), "parts": parts.len(), "window_tokens": window},
++    }))
++}

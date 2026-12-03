@@ -1,0 +1,149 @@
+diff --git a/src/orchestrator/mod.rs b/src/orchestrator/mod.rs
+index 896db4c..11ec9dd 100644
+--- a/src/orchestrator/mod.rs
++++ b/src/orchestrator/mod.rs
+@@ -1438,6 +1438,19 @@ pub struct PromptOrchestrator {
+     data_dir: String,
+ }
+ 
++/// Progress of the fallback walk in flight. Held outside the walk's future, so a
++/// watchdog cancellation still leaves the planned-but-untried list readable.
++#[derive(Default)]
++pub(crate) struct WalkProgress {
++    planned: Vec<String>,
++    started: Vec<String>,
++    finished: Vec<String>,
++}
++
++tokio::task_local! {
++    static WALK_PROGRESS: std::sync::Arc<std::sync::Mutex<WalkProgress>>;
++}
++
+ impl PromptOrchestrator {
+     pub fn new(
+         executor: Arc<dyn PipelineExecutor>,
+@@ -2718,25 +2731,62 @@ impl PromptOrchestrator {
+         input: serde_json::Value,
+         call_site: &str,
+     ) -> Result<serde_json::Value, String> {
+-        let secs = crate::k_registry::KAlgorithms::global().current_watchdog_secs();
+-        if secs == u64::MAX {
++        let per_attempt_secs = crate::k_registry::KAlgorithms::global().current_watchdog_secs();
++        if per_attempt_secs == u64::MAX {
+             return self.metered_execute_resilient_inner(state, input, call_site).await;
+         }
+-        match tokio::time::timeout(
+-            std::time::Duration::from_secs(secs),
++        // Each candidate invocation is already bounded at the adapter by the same preset
++        // (adapters.rs ~95-125), so a walk of N candidates cannot legitimately take longer
++        // than (1 + N) attempts. The primary attempt keeps its current budget exactly.
++        let walk_candidates = {
++            let req = &state.request;
++            Self::chain_candidates(&req.available_models, &req.fallback_order, req.fallback_free_only)
++                .len()
++                .max(
++                    Self::chain_candidates(
++                        &req.available_models,
++                        &req.meta_fallback_order,
++                        req.meta_fallback_free_only,
++                    )
++                    .len(),
++                )
++        };
++        let secs = per_attempt_secs * (1 + walk_candidates as u64);
++        let progress = std::sync::Arc::new(std::sync::Mutex::new(WalkProgress::default()));
++        let guarded = WALK_PROGRESS.scope(
++            progress.clone(),
+             self.metered_execute_resilient_inner(state, input, call_site),
+-        )
+-        .await
+-        {
++        );
++        match tokio::time::timeout(std::time::Duration::from_secs(secs), guarded).await {
+             Ok(r) => r,
+             Err(_) => {
++                let (untried, in_flight) = {
++                    let g = progress.lock().unwrap();
++                    let untried: Vec<String> = g
++                        .planned
++                        .iter()
++                        .filter(|id| !g.started.contains(id))
++                        .cloned()
++                        .collect();
++                    let in_flight: Vec<String> = g
++                        .started
++                        .iter()
++                        .filter(|id| !g.finished.contains(id))
++                        .cloned()
++                        .collect();
++                    (untried, in_flight)
++                };
+                 tracing::error!(
+                     call_site,
+                     secs,
+-                    "WATCHDOG: model call exceeded its budget — failing loudly (a hung call must never freeze its caller)"
++                    untried = ?untried,
++                    in_flight = ?in_flight,
++                    "WATCHDOG: model call exceeded its budget — failing loudly (a hung call must never freeze its caller); fallback candidates not attempted are listed"
+                 );
+                 Err(format!(
+-                    "watchdog timeout after {secs}s — model call hung (call_site: {call_site})"
++                    "watchdog timeout after {secs}s — model call hung (call_site: {call_site}); in flight: [{}]; fallback candidates never attempted: [{}]",
++                    in_flight.join(", "),
++                    untried.join(", ")
+                 ))
+             }
+         }
+@@ -2995,14 +3045,16 @@ impl PromptOrchestrator {
+         order: &[String],
+         free_only: bool,
+     ) -> Result<serde_json::Value, String> {
+-        let candidates: Vec<crate::config::AvailableModel> = order
+-            .iter()
+-            .filter_map(|id| available_models.iter().find(|m| &m.identifier == id).cloned())
+-            .filter(|m| !free_only || m.is_free)
+-            .collect();
++        let candidates = Self::chain_candidates(available_models, order, free_only);
++        let _ = WALK_PROGRESS.try_with(|p| {
++            p.lock().unwrap().planned = candidates.iter().map(|m| m.identifier.clone()).collect();
++        });
+ 
+         let mut result: Result<serde_json::Value, String> = Err(last_error);
+         for profile in &candidates {
++            let _ = WALK_PROGRESS.try_with(|p| {
++                p.lock().unwrap().started.push(profile.identifier.clone());
++            });
+             tracing::warn!(
+                 pipeline_id,
+                 fallback_model = %profile.identifier,
+@@ -3068,6 +3120,9 @@ impl PromptOrchestrator {
+                 }
+             }
+             result = executor.execute(pipeline_id, input.clone()).await;
++            let _ = WALK_PROGRESS.try_with(|p| {
++                p.lock().unwrap().finished.push(profile.identifier.clone());
++            });
+             if !Self::is_unusable_pipeline9_result(pipeline_id, &result) {
+                 break;
+             }
+@@ -3075,6 +3130,20 @@ impl PromptOrchestrator {
+         result
+     }
+ 
++    /// The candidates a walk will try, in chain order. Shared by the walk and by the
++    /// watchdog budget so both always agree on how many attempts a chain can make.
++    pub(crate) fn chain_candidates(
++        available_models: &[crate::config::AvailableModel],
++        order: &[String],
++        free_only: bool,
++    ) -> Vec<crate::config::AvailableModel> {
++        order
++            .iter()
++            .filter_map(|id| available_models.iter().find(|m| &m.identifier == id).cloned())
++            .filter(|m| !free_only || m.is_free)
++            .collect()
++    }
++
+     /// Orchestrator-side YES/NO confirmation — delegates to the shared
+     /// K-ALGORITHM contract (k_validation); the metered oracle is the only
+     /// contextual part. Strength comes from the policy (default 5). Tokens

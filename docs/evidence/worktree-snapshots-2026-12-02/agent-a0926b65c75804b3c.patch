@@ -1,0 +1,169 @@
+diff --git a/assets/pipelines/shared/semantic_relations.rs b/assets/pipelines/shared/semantic_relations.rs
+new file mode 100644
+index 0000000..331024f
+--- /dev/null
++++ b/assets/pipelines/shared/semantic_relations.rs
+@@ -0,0 +1,163 @@
++//! Zero-shot relation validation shared by modality pipelines.
++//!
++//! A zero-shot model proposes semantic relations between entities it extracted
++//! from a source. A proposal is accepted only when every part can be checked
++//! against that source: both endpoints are extracted entities, the relation is a
++//! real ZSEI relation name, the endpoints differ, and the evidence appears
++//! verbatim in the source. Everything else is rejected with a stated reason.
++//! The model supplies no probability, so an accepted relation's confidence is
++//! 1.0 meaning "evidence verified", not a semantic likelihood.
++
++#![allow(dead_code)]
++
++use serde_json::{json, Value};
++
++pub const ZSEI_RELATIONS: &[&str] = &[
++    "Contains",
++    "PartOf",
++    "RelatedTo",
++    "References",
++    "Above",
++    "Below",
++    "NearTo",
++    "InFrontOf",
++    "Overlaps",
++    "Precedes",
++    "Follows",
++    "Contradicts",
++    "Supersedes",
++    "SimilarTo",
++];
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct AcceptedRelation {
++    pub from: String,
++    pub to: String,
++    pub relation: String,
++    pub evidence: String,
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct RejectedRelation {
++    pub raw: String,
++    pub reason: String,
++}
++
++#[derive(Debug, Default)]
++pub struct Validated {
++    pub accepted: Vec<AcceptedRelation>,
++    pub rejected: Vec<RejectedRelation>,
++}
++
++pub fn validate(proposal: &Value, entities: &[String], source_text: &str) -> Validated {
++    let mut out = Validated::default();
++    let Some(items) = proposal.get("relations").and_then(|r| r.as_array()) else {
++        out.rejected.push(RejectedRelation {
++            raw: proposal.to_string(),
++            reason: "model output has no 'relations' array".into(),
++        });
++        return out;
++    };
++    for item in items {
++        let raw = item.to_string();
++        let field = |k: &str| {
++            item.get(k)
++                .and_then(|v| v.as_str())
++                .map(str::trim)
++                .unwrap_or("")
++                .to_string()
++        };
++        let (from, to, relation, evidence) = (
++            field("from"),
++            field("to"),
++            field("relation"),
++            field("evidence"),
++        );
++        let reject = |reason: &str| RejectedRelation {
++            raw: raw.clone(),
++            reason: reason.to_string(),
++        };
++        if from.is_empty() || to.is_empty() || relation.is_empty() || evidence.is_empty() {
++            out.rejected.push(reject("missing from, to, relation or evidence"));
++        } else if !ZSEI_RELATIONS.contains(&relation.as_str()) {
++            out.rejected.push(reject("relation is not a ZSEI relation name"));
++        } else if from == to {
++            out.rejected.push(reject("relation endpoints are the same entity"));
++        } else if !entities.contains(&from) || !entities.contains(&to) {
++            out.rejected.push(reject("endpoint is not an extracted entity"));
++        } else if !source_text.contains(&evidence) {
++            out.rejected.push(reject("evidence is not verbatim in the source"));
++        } else {
++            out.accepted.push(AcceptedRelation {
++                from,
++                to,
++                relation,
++                evidence,
++            });
++        }
++    }
++    out
++}
++
++/// The ZSEI `Relation` JSON for `context.relationships`, marked as zero-shot discovered.
++pub fn zsei_relation_json(target_id: u64, relation: &str) -> Value {
++    json!({
++        "target_id": target_id,
++        "relation_type": relation,
++        "confidence": 1.0,
++        "discovered_via": "ZeroShot",
++        "graph_hops": null,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn entities() -> Vec<String> {
++        vec!["Ada".into(), "Babbage".into()]
++    }
++
++    #[test]
++    fn accepts_verbatim_evidence_between_extracted_entities() {
++        let src = "Ada worked with Babbage on the engine.";
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "RelatedTo", "evidence": "Ada worked with Babbage"}]});
++        let v = validate(&p, &entities(), src);
++        assert_eq!(v.accepted.len(), 1);
++        assert!(v.rejected.is_empty());
++    }
++
++    #[test]
++    fn rejects_evidence_not_in_source() {
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "RelatedTo", "evidence": "invented sentence"}]});
++        let v = validate(&p, &entities(), "Ada worked with Babbage.");
++        assert!(v.accepted.is_empty());
++        assert_eq!(v.rejected[0].reason, "evidence is not verbatim in the source");
++    }
++
++    #[test]
++    fn rejects_unknown_entity_unknown_relation_and_self_relation() {
++        let src = "Ada and Babbage.";
++        let p = json!({"relations": [
++            {"from": "Ada", "to": "Turing", "relation": "RelatedTo", "evidence": "Ada"},
++            {"from": "Ada", "to": "Babbage", "relation": "Loves", "evidence": "Ada"},
++            {"from": "Ada", "to": "Ada", "relation": "SimilarTo", "evidence": "Ada"}
++        ]});
++        let v = validate(&p, &entities(), src);
++        assert!(v.accepted.is_empty());
++        assert_eq!(v.rejected.len(), 3);
++    }
++
++    #[test]
++    fn missing_relations_array_is_reported() {
++        let v = validate(&json!({"text": "no structure"}), &entities(), "x");
++        assert_eq!(v.rejected.len(), 1);
++    }
++
++    #[test]
++    fn relation_json_is_marked_zero_shot() {
++        let r = zsei_relation_json(7, "Above");
++        assert_eq!(r["discovered_via"], "ZeroShot");
++        assert_eq!(r["relation_type"], "Above");
++    }
++}

@@ -1,0 +1,1026 @@
+diff --git a/assets/pipelines/modalities/network/main.rs b/assets/pipelines/modalities/network/main.rs
+index a78963d..02aaec4 100644
+--- a/assets/pipelines/modalities/network/main.rs
++++ b/assets/pipelines/modalities/network/main.rs
+@@ -27,6 +27,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -822,6 +825,10 @@ pub struct NetworkGraph {
+     pub state_history: Vec<GraphStateTransition>,
+     pub created_at: String, pub updated_at: String,
+     pub version: u32, pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -1064,7 +1071,11 @@ Return ONLY valid JSON array:
+     }
+ 
+     async fn infer_semantic_relationships(&self, nodes: &[NetworkGraphNode]) -> Vec<(u64, u64, NetworkEdgeType, String)> {
+-        if nodes.len() < 2 { return vec![]; }
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(&self, nodes: &[NetworkGraphNode]) -> (Vec<(u64, u64, NetworkEdgeType, String)>, semantic_relations::Validated) {
++        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+         let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
+             "content": n.content.chars().take(80).collect::<String>(),
+@@ -1080,23 +1091,31 @@ Types: TopologicallyConnected, TransmitsTo, RoutedThrough, FirewalledBy, Depends
+ ResolvedBy, AuthenticatedBy, BGPPeersWith, InSubnet, ForwardedBy, TunneledThrough,
+ Affects, CausedBy, Enables, DerivedFrom, SimilarTo
+ 
++Also give each item "relation" (one of the Types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_list).unwrap_or_default());
+ 
+         match self.llm_zero_shot(&prompt, 600).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+-                    .filter_map(|v| {
+-                        let from = v["from_node_id"].as_u64()?;
+-                        let to = v["to_node_id"].as_u64()?;
+-                        let etype = map_net_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
+-                        Some((from, to, etype, reason))
+-                    }).collect()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, NetworkEdgeType, String)> = items.iter().filter_map(|v| {
++                    let from = v["from_node_id"].as_u64()?;
++                    let to = v["to_node_id"].as_u64()?;
++                    let etype = map_net_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
++                    let reason = v["reason"].as_str().unwrap_or("").to_string();
++                    Some((from, to, etype, reason))
++                }).collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -1614,10 +1633,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
+     }
+ 
+     // ── HOOK 1: OnGraphCreated ──
+-    let _ = executor.save_graph(&NetworkGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
++    let _ = executor.save_graph(&NetworkGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
+ 
+     // ── HOOK 2: OnInferRelationships ──
+-    let inferred = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+     for (from, to, etype, reason) in inferred {
+         if valid.contains(&from) && valid.contains(&to) && from != to {
+@@ -1647,6 +1667,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
+         state: GraphStateType::SemanticEnriched,
+         state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+         created_at: now.clone(), updated_at: now.clone(), version: 1,
++        zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
+         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
+     };
+     let _ = executor.save_graph(&final_graph);
+@@ -2298,7 +2319,9 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
+                     graph.state = GraphStateType::SemanticEnriched;
+                 }
+                 NetworkSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     let mut added = 0;
+diff --git a/assets/pipelines/modalities/proteomics/main.rs b/assets/pipelines/modalities/proteomics/main.rs
+index f3c1276..c17fb79 100644
+--- a/assets/pipelines/modalities/proteomics/main.rs
++++ b/assets/pipelines/modalities/proteomics/main.rs
+@@ -28,6 +28,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -1089,6 +1092,10 @@ pub struct ProteomicsGraph {
+     pub state_history: Vec<GraphStateTransition>,
+     pub created_at: String, pub updated_at: String,
+     pub version: u32, pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -1306,7 +1313,11 @@ Return ONLY valid JSON array:
+     }
+ 
+     async fn infer_semantic_relationships(&self, nodes: &[ProteomicsGraphNode]) -> Vec<(u64, u64, ProteomicsEdgeType, String)> {
+-        if nodes.len() < 2 { return vec![]; }
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(&self, nodes: &[ProteomicsGraphNode]) -> (Vec<(u64, u64, ProteomicsEdgeType, String)>, semantic_relations::Validated) {
++        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+         let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+             "node_id": n.node_id,
+             "type": format!("{:?}", n.node_type),
+@@ -1326,23 +1337,31 @@ Available types: InteractsWith, Activates, Inhibits, Phosphorylates, Cleaves,
+ PartOfComplex, CoexpressedWith, ParticipatesIn, CausedBy, Enables, Prevents,
+ DerivedFrom, FunctionalRole, InstanceOf, SimilarTo, OrthologTo
+ 
++Also give each item "relation" (one of the types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_list).unwrap_or_default());
+ 
+         match self.llm_zero_shot(&prompt, 800).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+-                    .filter_map(|v| {
+-                        let from = v["from_node_id"].as_u64()?;
+-                        let to = v["to_node_id"].as_u64()?;
+-                        let etype = map_prot_edge_str(v["edge_type"].as_str().unwrap_or("InteractsWith"));
+-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
+-                        Some((from, to, etype, reason))
+-                    }).collect()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, ProteomicsEdgeType, String)> = items.iter().filter_map(|v| {
++                    let from = v["from_node_id"].as_u64()?;
++                    let to = v["to_node_id"].as_u64()?;
++                    let etype = map_prot_edge_str(v["edge_type"].as_str().unwrap_or("InteractsWith"));
++                    let reason = v["reason"].as_str().unwrap_or("").to_string();
++                    Some((from, to, etype, reason))
++                }).collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -2009,10 +2028,11 @@ async fn create_graph(
+     }
+ 
+     // ── HOOK 1: OnGraphCreated ──
+-    let _ = executor.save_graph(&ProteomicsGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
++    let _ = executor.save_graph(&ProteomicsGraph { zero_shot_relations: vec![], zero_shot_rejected: vec![], graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
+ 
+     // ── HOOK 2: OnInferRelationships ──
+-    let inferred = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+     for (from, to, etype, reason) in inferred {
+         if valid.contains(&from) && valid.contains(&to) && from != to {
+@@ -2030,7 +2050,7 @@ async fn create_graph(
+     // Remove self-loop cross-modal placeholders from the real edge list — only keep ones with target_modality property
+     // (they are intentional cross-modal markers, not errors)
+ 
+-    let mut final_graph = ProteomicsGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
++    let mut final_graph = ProteomicsGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
+     let _ = executor.save_graph(&final_graph);
+     if let Err(e) = persist_proteomics_graph(&mut final_graph).await {
+         eprintln!("proteomics persist: graph built but ZSEI persistence failed: {e}");
+@@ -2344,7 +2364,9 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
+             match hook {
+                 ProteomicsSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
+                 ProteomicsSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     for (from, to, etype, reason) in new_edges {
+diff --git a/assets/pipelines/modalities/radar/main.rs b/assets/pipelines/modalities/radar/main.rs
+index 9ab152e..e8db484 100644
+--- a/assets/pipelines/modalities/radar/main.rs
++++ b/assets/pipelines/modalities/radar/main.rs
+@@ -25,6 +25,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -771,6 +774,10 @@ pub struct RadarGraph {
+     pub updated_at: String,
+     pub version: u32,
+     pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -1110,8 +1117,15 @@ Return ONLY valid JSON array:
+         &self,
+         nodes: &[RadarGraphNode],
+     ) -> Vec<(u64, u64, RadarEdgeType, String)> {
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(
++        &self,
++        nodes: &[RadarGraphNode],
++    ) -> (Vec<(u64, u64, RadarEdgeType, String)>, semantic_relations::Validated) {
+         if nodes.len() < 2 {
+-            return vec![];
++            return (vec![], semantic_relations::Validated::default());
+         }
+ 
+         let node_summaries: Vec<serde_json::Value> = nodes
+@@ -1139,17 +1153,19 @@ Available relationship types: Affects, Implies, CausedBy, Enables, Prevents, Per
+ TemporalPrecedes, PartOf, FunctionalRole, InstanceOf, DerivedFrom, InterferesWith,
+ DetectedAtRange, MovingWithVelocity, ReflectsWithMaterialSignature, TracksTarget
+ 
++Also give each item "relation" (one of the relationship types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_summaries).unwrap_or_default()
+         );
+ 
+         match self.llm_zero_shot(&prompt, 800).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
+-                    .unwrap_or_default()
+-                    .into_iter()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, RadarEdgeType, String)> = items
++                    .iter()
+                     .filter_map(|v| {
+                         let from = v["from_node_id"].as_u64()?;
+                         let to = v["to_node_id"].as_u64()?;
+@@ -1158,9 +1174,15 @@ Return ONLY valid JSON array:
+                         let edge = map_edge_type_str(edge_str);
+                         Some((from, to, edge, reason))
+                     })
+-                    .collect()
++                    .collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -1876,6 +1898,8 @@ async fn create_graph(
+     // (In production: call ZSEI API to register graph container)
+     // Register in /Modalities/Radar root container
+     let _ = executor.save_graph(&RadarGraph {
++        zero_shot_relations: vec![],
++        zero_shot_rejected: vec![],
+         graph_id,
+         project_id,
+         source_description: analysis.source_description.clone(),
+@@ -1908,7 +1932,8 @@ async fn create_graph(
+ 
+     // ── ZSEI HOOK 2: OnInferRelationships ──
+     // LLM zero-shot: discover additional semantic relationships
+-    let inferred_edges = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred_edges, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     for (from_id, to_id, edge_type, reason) in inferred_edges {
+         if nodes.iter().any(|n| n.node_id == from_id) && nodes.iter().any(|n| n.node_id == to_id) {
+             edges.push(RadarGraphEdge {
+@@ -1946,6 +1971,8 @@ async fn create_graph(
+ 
+     // Save final graph
+     let mut final_graph = RadarGraph {
++        zero_shot_relations: zs_accepted,
++        zero_shot_rejected: zs_rejected,
+         graph_id,
+         project_id,
+         source_description: analysis.source_description.clone(),
+@@ -2556,7 +2583,9 @@ pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput,
+                     graph.state = GraphStateType::SemanticEnriched;
+                 }
+                 RadarSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     for (from, to, etype, reason) in new_edges {
+                         if graph.nodes.iter().any(|n| n.node_id == from)
+diff --git a/assets/pipelines/modalities/sonar/main.rs b/assets/pipelines/modalities/sonar/main.rs
+index bf1dc60..2edd311 100644
+--- a/assets/pipelines/modalities/sonar/main.rs
++++ b/assets/pipelines/modalities/sonar/main.rs
+@@ -24,6 +24,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -674,6 +677,10 @@ pub struct SonarGraph {
+     pub updated_at: String,
+     pub version: u32,
+     pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -966,7 +973,11 @@ Return ONLY valid JSON array:
+     }
+ 
+     async fn infer_semantic_relationships(&self, nodes: &[SonarGraphNode]) -> Vec<(u64, u64, SonarEdgeType, String)> {
+-        if nodes.len() < 2 { return vec![]; }
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(&self, nodes: &[SonarGraphNode]) -> (Vec<(u64, u64, SonarEdgeType, String)>, semantic_relations::Validated) {
++        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+         let node_list: Vec<serde_json::Value> = nodes.iter().take(30).map(|n| serde_json::json!({
+             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
+             "content": n.content.chars().take(80).collect::<String>(),
+@@ -983,24 +994,31 @@ Relationship types: DetectedAtRange, ReflectsWithAcousticSignature, SpeciesSigna
+ MovingWithVelocity, BathymetryOf, LayeredAbove, ShadowedBy, AssociatedBiology,
+ Affects, CausedBy, Enables, TemporalPrecedes, DerivedFrom
+ 
++Also give each item "relation" (one of the relationship types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_list).unwrap_or_default());
+ 
+         match self.llm_zero_shot(&prompt, 800).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
+-                    .unwrap_or_default().into_iter()
+-                    .filter_map(|v| {
+-                        let from = v["from_node_id"].as_u64()?;
+-                        let to = v["to_node_id"].as_u64()?;
+-                        let etype = map_sonar_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
+-                        Some((from, to, etype, reason))
+-                    }).collect()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, SonarEdgeType, String)> = items.iter().filter_map(|v| {
++                    let from = v["from_node_id"].as_u64()?;
++                    let to = v["to_node_id"].as_u64()?;
++                    let etype = map_sonar_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
++                    let reason = v["reason"].as_str().unwrap_or("").to_string();
++                    Some((from, to, etype, reason))
++                }).collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -1468,6 +1486,8 @@ async fn create_graph(
+ 
+     // ── HOOK 1: OnGraphCreated → save initial graph ──
+     let _ = executor.save_graph(&SonarGraph {
++        zero_shot_relations: vec![],
++        zero_shot_rejected: vec![],
+         graph_id, project_id, source_description: analysis.source_description.clone(),
+         nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id,
+         state: GraphStateType::Created,
+@@ -1477,7 +1497,8 @@ async fn create_graph(
+     });
+ 
+     // ── HOOK 2: OnInferRelationships ──
+-    let inferred = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+     for (from, to, etype, reason) in inferred {
+         if valid_ids.contains(&from) && valid_ids.contains(&to) {
+@@ -1502,6 +1523,8 @@ async fn create_graph(
+     }
+ 
+     let mut final_graph = SonarGraph {
++        zero_shot_relations: zs_accepted,
++        zero_shot_rejected: zs_rejected,
+         graph_id, project_id, source_description: analysis.source_description,
+         nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
+         state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+@@ -1781,7 +1804,9 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput,
+             match hook {
+                 SonarSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
+                 SonarSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     for (from, to, etype, reason) in new_edges {
+diff --git a/assets/pipelines/modalities/sound/main.rs b/assets/pipelines/modalities/sound/main.rs
+index 32c00f3..e0a7a4f 100644
+--- a/assets/pipelines/modalities/sound/main.rs
++++ b/assets/pipelines/modalities/sound/main.rs
+@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -780,6 +783,10 @@ pub struct SoundGraph {
+     pub state_history: Vec<GraphStateTransition>,
+     pub created_at: String, pub updated_at: String,
+     pub version: u32, pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -1068,7 +1075,14 @@ Return ONLY valid JSON array:
+         &self,
+         nodes: &[SoundGraphNode],
+     ) -> Vec<(u64, u64, SoundEdgeType, String)> {
+-        if nodes.len() < 2 { return vec![]; }
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(
++        &self,
++        nodes: &[SoundGraphNode],
++    ) -> (Vec<(u64, u64, SoundEdgeType, String)>, semantic_relations::Validated) {
++        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+ 
+         let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+             "node_id": n.node_id,
+@@ -1092,24 +1106,31 @@ MaskingOf (noise masks signal), MatchesSignature (matches reference),
+ PrecedesInSequence (sequential calls), ExpressesState (behavioral state),
+ Affects, CausedBy, Enables, TemporalPrecedes, DerivedFrom, SimilarTo
+ 
++Also give each item "relation" (one of the relationship types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_list).unwrap_or_default());
+ 
+         match self.llm_zero_shot(&prompt, 700).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
+-                    .unwrap_or_default().into_iter()
+-                    .filter_map(|v| {
+-                        let from = v["from_node_id"].as_u64()?;
+-                        let to = v["to_node_id"].as_u64()?;
+-                        let etype = map_sound_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
+-                        Some((from, to, etype, reason))
+-                    }).collect()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, SoundEdgeType, String)> = items.iter().filter_map(|v| {
++                    let from = v["from_node_id"].as_u64()?;
++                    let to = v["to_node_id"].as_u64()?;
++                    let etype = map_sound_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
++                    let reason = v["reason"].as_str().unwrap_or("").to_string();
++                    Some((from, to, etype, reason))
++                }).collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -1852,6 +1873,8 @@ async fn create_graph(
+ 
+     // ── HOOK 1: OnGraphCreated ──
+     let _ = executor.save_graph(&SoundGraph {
++        zero_shot_relations: vec![],
++        zero_shot_rejected: vec![],
+         graph_id, project_id, source_description: analysis.source_description.clone(),
+         nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id,
+         state: GraphStateType::Created,
+@@ -1861,7 +1884,8 @@ async fn create_graph(
+     });
+ 
+     // ── HOOK 2: OnInferRelationships ──
+-    let inferred = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     let valid_ids: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+     for (from, to, etype, reason) in inferred {
+         if valid_ids.contains(&from) && valid_ids.contains(&to) && from != to {
+@@ -1890,6 +1914,8 @@ async fn create_graph(
+     );
+ 
+     let mut final_graph = SoundGraph {
++        zero_shot_relations: zs_accepted,
++        zero_shot_rejected: zs_rejected,
+         graph_id, project_id, source_description: analysis.source_description,
+         nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
+         state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
+@@ -2294,7 +2320,9 @@ Return ONLY valid JSON:
+             match hook {
+                 SoundSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
+                 SoundSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     for (from, to, etype, reason) in new_edges {
+diff --git a/assets/pipelines/modalities/thermal/main.rs b/assets/pipelines/modalities/thermal/main.rs
+index 0237071..c02b433 100644
+--- a/assets/pipelines/modalities/thermal/main.rs
++++ b/assets/pipelines/modalities/thermal/main.rs
+@@ -30,6 +30,9 @@ use serde::{Deserialize, Serialize};
+ use std::collections::HashMap;
+ use std::env;
+ 
++#[path = "../../shared/semantic_relations.rs"]
++mod semantic_relations;
++
+ #[path = "../../shared/ozone_serve.rs"]
+ mod ozone_serve;
+ 
+@@ -702,6 +705,10 @@ pub struct ThermalGraph {
+     pub state_history: Vec<GraphStateTransition>,
+     pub created_at: String, pub updated_at: String,
+     pub version: u32, pub version_notes: Vec<VersionNote>,
++    #[serde(default)]
++    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
++    #[serde(default)]
++    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
+ }
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -925,7 +932,11 @@ Return ONLY valid JSON array:
+     }
+ 
+     async fn infer_semantic_relationships(&self, nodes: &[ThermalGraphNode]) -> Vec<(u64, u64, ThermalEdgeType, String)> {
+-        if nodes.len() < 2 { return vec![]; }
++        self.infer_semantic_relationships_validated(nodes).await.0
++    }
++
++    async fn infer_semantic_relationships_validated(&self, nodes: &[ThermalGraphNode]) -> (Vec<(u64, u64, ThermalEdgeType, String)>, semantic_relations::Validated) {
++        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
+         let node_list: Vec<serde_json::Value> = nodes.iter().take(25).map(|n| serde_json::json!({
+             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
+             "content": n.content.chars().take(80).collect::<String>(),
+@@ -941,23 +952,31 @@ Types: EmitsHeat, ThermallyCoupledTo, IndicatesMaterialState, AffectsBiologicalP
+ CausesExpansion, ThermalBridgeTo, GradientBetween, IsothermEncloses, AnomalyRelativeTo,
+ HeatFluxThrough, TemporallyPrecedes, Affects, CausedBy, Enables, DerivedFrom
+ 
++Also give each item "relation" (one of the Types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
++
+ Return ONLY valid JSON array:
+-[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
++[{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
+             serde_json::to_string_pretty(&node_list).unwrap_or_default());
+ 
+         match self.llm_zero_shot(&prompt, 700).await {
+             Ok(raw) => {
+                 let json_str = Self::extract_json_array(&raw);
+-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+-                    .into_iter().filter_map(|v| {
+-                        let from = v["from_node_id"].as_u64()?;
+-                        let to = v["to_node_id"].as_u64()?;
+-                        let etype = map_thermal_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
+-                        Some((from, to, etype, reason))
+-                    }).collect()
++                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
++                let legacy: Vec<(u64, u64, ThermalEdgeType, String)> = items.iter().filter_map(|v| {
++                    let from = v["from_node_id"].as_u64()?;
++                    let to = v["to_node_id"].as_u64()?;
++                    let etype = map_thermal_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
++                    let reason = v["reason"].as_str().unwrap_or("").to_string();
++                    Some((from, to, etype, reason))
++                }).collect();
++                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
++                    "from": v["from_node_id"], "to": v["to_node_id"],
++                    "relation": v["relation"], "evidence": v["evidence"],
++                })).collect::<Vec<_>>()});
++                let ids: Vec<String> = nodes.iter().map(|n| n.node_id.to_string()).collect();
++                (legacy, semantic_relations::validate_structural(&proposal, &ids))
+             }
+-            Err(_) => vec![],
++            Err(_) => (vec![], semantic_relations::Validated::default()),
+         }
+     }
+ 
+@@ -1441,10 +1460,11 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
+     }
+ 
+     // ── HOOK 1: OnGraphCreated ──
+-    let _ = executor.save_graph(&ThermalGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
++    let _ = executor.save_graph(&ThermalGraph { zero_shot_relations: vec![], zero_shot_rejected: vec![], graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
+ 
+     // ── HOOK 2: OnInferRelationships ──
+-    let inferred = executor.infer_semantic_relationships(&nodes).await;
++    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
++    let (zs_accepted, zs_rejected) = (zs.accepted, zs.rejected);
+     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+     for (from, to, etype, reason) in inferred {
+         if valid.contains(&from) && valid.contains(&to) && from != to {
+@@ -1462,7 +1482,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
+     // Remove cross-modal self-loops that served as placeholders — replace with metadata in properties
+     edges.retain(|e| e.from_node != e.to_node || matches!(e.edge_type, ThermalEdgeType::EmissivityCorrelatesWithHSI | ThermalEdgeType::LinkedToBiology | ThermalEdgeType::PlottedOnGeoMap | ThermalEdgeType::ThermalSurface3D | ThermalEdgeType::FusedWithVisible | ThermalEdgeType::GeneratedByFriction | ThermalEdgeType::FeedbackToControl | ThermalEdgeType::CrossFusedWithRadar));
+ 
+-    let mut final_graph = ThermalGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
++    let mut final_graph = ThermalGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
+     let _ = executor.save_graph(&final_graph);
+     if let Err(e) = persist_thermal_graph(&mut final_graph).await {
+         eprintln!("thermal persist: graph built but ZSEI persistence failed: {e}");
+@@ -1721,7 +1741,9 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
+             match hook {
+                 ThermalSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
+                 ThermalSemanticHook::OnInferRelationships => {
+-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
++                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
++                    graph.zero_shot_relations.extend(zs.accepted);
++                    graph.zero_shot_rejected.extend(zs.rejected);
+                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+                     for (from, to, etype, reason) in new_edges {
+diff --git a/assets/pipelines/shared/semantic_relations.rs b/assets/pipelines/shared/semantic_relations.rs
+new file mode 100644
+index 0000000..e5a888e
+--- /dev/null
++++ b/assets/pipelines/shared/semantic_relations.rs
+@@ -0,0 +1,313 @@
++//! Zero-shot relation validation shared by modality pipelines.
++//!
++//! Three checks, each recorded on the accepted relation so the verification
++//! level is always visible:
++//! - `validate`: text sources. Endpoints are extracted entity labels, the
++//!   relation is a ZSEI name, and the evidence appears verbatim in the source.
++//!   Verification "verbatim".
++//! - `validate_mapped`: as `validate`, but a domain vocabulary label is accepted
++//!   when `map_domain_relation` maps it to a ZSEI name. The original label is kept
++//!   in `domain_relation`. Verification "verbatim".
++//! - `validate_structural`: sources whose entities are numeric graph node IDs.
++//!   Endpoints must be IDs from the node list the model saw, and the reason must
++//!   be present, but there is no verbatim text to check. Verification
++//!   "structural": the relation is checked, not evidence-verified.
++//!
++//! Every rejection carries the raw proposal and a stated reason. Nothing is dropped
++//! silently. Confidence is a convention for storage: 1.0 for verbatim evidence,
++//! 0.5 for structural-only checks. The model supplies no probability.
++
++#![allow(dead_code)]
++
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++
++pub const ZSEI_RELATIONS: &[&str] = &[
++    "Contains",
++    "PartOf",
++    "RelatedTo",
++    "References",
++    "Above",
++    "Below",
++    "NearTo",
++    "InFrontOf",
++    "Overlaps",
++    "Precedes",
++    "Follows",
++    "Contradicts",
++    "Supersedes",
++    "SimilarTo",
++];
++
++pub const VERIFIED_VERBATIM: &str = "verbatim";
++pub const VERIFIED_STRUCTURAL: &str = "structural";
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct AcceptedRelation {
++    pub from: String,
++    pub to: String,
++    pub relation: String,
++    pub evidence: String,
++    #[serde(default)]
++    pub verification: String,
++    #[serde(default)]
++    pub domain_relation: Option<String>,
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct RejectedRelation {
++    pub raw: String,
++    pub reason: String,
++}
++
++#[derive(Debug, Default)]
++pub struct Validated {
++    pub accepted: Vec<AcceptedRelation>,
++    pub rejected: Vec<RejectedRelation>,
++}
++
++/// Domain vocabulary label → nearest ZSEI relation. Labels not listed here are
++/// rejected with their original text, so a new domain label is visible, not lost.
++pub fn map_domain_relation(label: &str) -> Option<&'static str> {
++    Some(match label {
++        "TopologicallyConnected" | "TransmitsTo" | "RoutedThrough" | "FirewalledBy"
++        | "DependsOnService" | "BGPPeersWith" | "ForwardedBy" | "TunneledThrough"
++        | "Affects" | "CausedBy" | "Enables" | "Implies" | "Prevents" | "Performs"
++        | "FunctionalRole" | "InterferesWith" | "DetectedAtRange"
++        | "ReflectsWithAcousticSignature" | "MovingWithVelocity" | "BathymetryOf"
++        | "ShadowedBy" | "AssociatedBiology" | "EmitsHeat" | "IndicatesMaterialState"
++        | "AffectsBiologicalProcess" | "CausesExpansion" | "GradientBetween"
++        | "AnomalyRelativeTo" => "RelatedTo",
++        "ResolvedBy" | "AuthenticatedBy" | "SpeciesSignature" | "InstanceOf"
++        | "DerivedFrom" => "References",
++        "InSubnet" => "PartOf",
++        "TemporalPrecedes" => "Precedes",
++        "LayeredAbove" => "Above",
++        "ThermallyCoupledTo" | "ThermalBridgeTo" => "NearTo",
++        "IsothermEncloses" => "Contains",
++        _ => return None,
++    })
++}
++
++fn resolve_zsei(label: &str) -> Option<&'static str> {
++    ZSEI_RELATIONS.iter().find(|r| **r == label).copied()
++}
++
++fn resolve_mapped(label: &str) -> Option<&'static str> {
++    resolve_zsei(label).or_else(|| map_domain_relation(label))
++}
++
++fn field_text(item: &Value, key: &str) -> String {
++    match item.get(key) {
++        Some(Value::String(s)) => s.trim().to_string(),
++        Some(Value::Number(n)) => n.to_string(),
++        _ => String::new(),
++    }
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Check {
++    Verbatim,
++    Structural,
++}
++
++fn check(
++    proposal: &Value,
++    entities: &[String],
++    source_text: &str,
++    resolve: fn(&str) -> Option<&'static str>,
++    mode: Check,
++    unmapped_reason: &str,
++) -> Validated {
++    let mut out = Validated::default();
++    let Some(items) = proposal.get("relations").and_then(|r| r.as_array()) else {
++        out.rejected.push(RejectedRelation {
++            raw: proposal.to_string(),
++            reason: "model output has no 'relations' array".into(),
++        });
++        return out;
++    };
++    for item in items {
++        let raw = item.to_string();
++        let reject = |reason: &str| RejectedRelation {
++            raw: raw.clone(),
++            reason: reason.to_string(),
++        };
++        let from = field_text(item, "from");
++        let to = field_text(item, "to");
++        let label = field_text(item, "relation");
++        let evidence = field_text(item, "evidence");
++        if from.is_empty() || to.is_empty() || label.is_empty() || evidence.is_empty() {
++            out.rejected.push(reject("missing from, to, relation or evidence"));
++            continue;
++        }
++        let Some(relation) = resolve(&label) else {
++            out.rejected.push(reject(unmapped_reason));
++            continue;
++        };
++        if from == to {
++            out.rejected.push(reject("relation endpoints are the same entity"));
++            continue;
++        }
++        if !entities.contains(&from) || !entities.contains(&to) {
++            out.rejected.push(reject("endpoint is not an extracted entity"));
++            continue;
++        }
++        if mode == Check::Verbatim && !source_text.contains(&evidence) {
++            out.rejected.push(reject("evidence is not verbatim in the source"));
++            continue;
++        }
++        out.accepted.push(AcceptedRelation {
++            from,
++            to,
++            relation: relation.to_string(),
++            evidence,
++            verification: match mode {
++                Check::Verbatim => VERIFIED_VERBATIM,
++                Check::Structural => VERIFIED_STRUCTURAL,
++            }
++            .to_string(),
++            domain_relation: (label != relation).then_some(label),
++        });
++    }
++    out
++}
++
++pub fn validate(proposal: &Value, entities: &[String], source_text: &str) -> Validated {
++    check(
++        proposal,
++        entities,
++        source_text,
++        resolve_zsei,
++        Check::Verbatim,
++        "relation is not a ZSEI relation name",
++    )
++}
++
++pub fn validate_mapped(proposal: &Value, entities: &[String], source_text: &str) -> Validated {
++    check(
++        proposal,
++        entities,
++        source_text,
++        resolve_mapped,
++        Check::Verbatim,
++        "relation has no ZSEI mapping (domain label kept in the rejected record)",
++    )
++}
++
++pub fn validate_structural(proposal: &Value, node_ids: &[String]) -> Validated {
++    check(
++        proposal,
++        node_ids,
++        "",
++        resolve_mapped,
++        Check::Structural,
++        "relation has no ZSEI mapping (domain label kept in the rejected record)",
++    )
++}
++
++/// The ZSEI `Relation` JSON for `context.relationships`, marked as zero-shot discovered.
++pub fn zsei_relation_json(target_id: u64, relation: &str) -> Value {
++    zsei_relation_json_for(target_id, relation, VERIFIED_VERBATIM)
++}
++
++pub fn zsei_relation_json_for(target_id: u64, relation: &str, verification: &str) -> Value {
++    let confidence = if verification == VERIFIED_STRUCTURAL { 0.5 } else { 1.0 };
++    json!({
++        "target_id": target_id,
++        "relation_type": relation,
++        "confidence": confidence,
++        "discovered_via": "ZeroShot",
++        "graph_hops": null,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn entities() -> Vec<String> {
++        vec!["Ada".into(), "Babbage".into()]
++    }
++
++    #[test]
++    fn accepts_verbatim_evidence_between_extracted_entities() {
++        let src = "Ada worked with Babbage on the engine.";
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "RelatedTo", "evidence": "Ada worked with Babbage"}]});
++        let v = validate(&p, &entities(), src);
++        assert_eq!(v.accepted.len(), 1);
++        assert_eq!(v.accepted[0].verification, VERIFIED_VERBATIM);
++        assert!(v.rejected.is_empty());
++    }
++
++    #[test]
++    fn rejects_evidence_not_in_source() {
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "RelatedTo", "evidence": "invented sentence"}]});
++        let v = validate(&p, &entities(), "Ada worked with Babbage.");
++        assert!(v.accepted.is_empty());
++        assert_eq!(v.rejected[0].reason, "evidence is not verbatim in the source");
++    }
++
++    #[test]
++    fn rejects_unknown_entity_unknown_relation_and_self_relation() {
++        let src = "Ada and Babbage.";
++        let p = json!({"relations": [
++            {"from": "Ada", "to": "Turing", "relation": "RelatedTo", "evidence": "Ada"},
++            {"from": "Ada", "to": "Babbage", "relation": "Loves", "evidence": "Ada"},
++            {"from": "Ada", "to": "Ada", "relation": "SimilarTo", "evidence": "Ada"}
++        ]});
++        let v = validate(&p, &entities(), src);
++        assert!(v.accepted.is_empty());
++        assert_eq!(v.rejected.len(), 3);
++    }
++
++    #[test]
++    fn missing_relations_array_is_reported() {
++        let v = validate(&json!({"text": "no structure"}), &entities(), "x");
++        assert_eq!(v.rejected.len(), 1);
++    }
++
++    #[test]
++    fn relation_json_is_marked_zero_shot() {
++        let r = zsei_relation_json(7, "Above");
++        assert_eq!(r["discovered_via"], "ZeroShot");
++        assert_eq!(r["relation_type"], "Above");
++        assert_eq!(r["confidence"], 1.0);
++    }
++
++    #[test]
++    fn mapped_domain_label_is_kept_and_translated() {
++        let src = "Ada and Babbage.";
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "CausedBy", "evidence": "Ada and Babbage"}]});
++        let v = validate_mapped(&p, &entities(), src);
++        assert_eq!(v.accepted[0].relation, "RelatedTo");
++        assert_eq!(v.accepted[0].domain_relation.as_deref(), Some("CausedBy"));
++    }
++
++    #[test]
++    fn unmapped_domain_label_is_rejected_with_reason() {
++        let p = json!({"relations": [{"from": "Ada", "to": "Babbage", "relation": "Invented", "evidence": "Ada"}]});
++        let v = validate_mapped(&p, &entities(), "Ada");
++        assert!(v.accepted.is_empty());
++        assert!(v.rejected[0].reason.starts_with("relation has no ZSEI mapping"));
++    }
++
++    #[test]
++    fn structural_accepts_numeric_ids_without_verbatim_evidence() {
++        let ids: Vec<String> = vec!["3".into(), "7".into()];
++        let p = json!({"relations": [{"from": 3, "to": 7, "relation": "TransmitsTo", "evidence": "model reason text"}]});
++        let v = validate_structural(&p, &ids);
++        assert_eq!(v.accepted.len(), 1);
++        assert_eq!(v.accepted[0].verification, VERIFIED_STRUCTURAL);
++        assert_eq!(v.accepted[0].relation, "RelatedTo");
++        assert_eq!(zsei_relation_json_for(1, "RelatedTo", VERIFIED_STRUCTURAL)["confidence"], 0.5);
++    }
++
++    #[test]
++    fn structural_rejects_ids_not_in_node_list() {
++        let ids: Vec<String> = vec!["3".into()];
++        let p = json!({"relations": [{"from": 3, "to": 9, "relation": "RelatedTo", "evidence": "reason"}]});
++        let v = validate_structural(&p, &ids);
++        assert!(v.accepted.is_empty());
++    }
++}
