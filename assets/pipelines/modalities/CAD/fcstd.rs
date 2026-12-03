@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct FObj { pub name: String, pub type_: String, pub label: Option<String>, pub scalars: BTreeMap<String, String>, pub links: Vec<(String, String)>, pub sketch_geometry: usize, pub sketch_constraints: Vec<(String, String)> }
+pub struct FObj { pub name: String, pub type_: String, pub label: Option<String>, pub scalars: BTreeMap<String, String>, pub links: Vec<(String, String)>, /// 2026-12-03: the expression engine's (property path, expression) pairs, as written
+    pub expressions: Vec<(String, String)>, pub sketch_geometry: usize, pub sketch_constraints: Vec<(String, String)> }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct FDoc { pub objects: Vec<FObj>, pub brp_files: Vec<String>, pub notes: Vec<String>, /// C2b (2026-11-25): the .brp members' text, read for the native BRep reader
     pub brp_texts: Vec<(String, String)> }
@@ -27,13 +28,9 @@ fn tags(xml: &str) -> Vec<(String, BTreeMap<String, String>, bool, bool)> {
     out
 }
 
-pub fn read(path: &str) -> Result<FDoc, String> {
-    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("{path}: not a zip (.FCStd): {e}"))?;
-    let mut doc = FDoc::default();
-    for k in 0..z.len() { if let Ok(e) = z.by_index(k) { let n = e.name().to_string(); if n.to_lowercase().ends_with(".brp") || n.to_lowercase().ends_with(".brep") { doc.brp_files.push(n); } } }
-    let mut xml = String::new(); z.by_name("Document.xml").map_err(|e| format!("{path}: no Document.xml: {e}"))?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
-    let ts = tags(&xml);
+/// The document's objects with their properties, from `Document.xml`.
+fn objects(xml: &str) -> Vec<FObj> {
+    let ts = tags(xml);
     let mut by_name: BTreeMap<String, FObj> = BTreeMap::new(); let mut order: Vec<String> = Vec::new();
     let mut in_data = false; let mut cur_obj: Option<String> = None; let mut cur_prop: Option<(String, String)> = None;
     for (name, a, closing, selfc) in &ts {
@@ -51,6 +48,7 @@ pub fn read(path: &str) -> Result<FDoc, String> {
                     "Link" | "LinkSub" => if let Some(v) = a.get("value").or_else(|| a.get("obj")) { if !v.is_empty() { obj.links.push((pn.clone(), v.clone())); } },
                     "LinkList" | "LinkSubList" => {}
                     "Geom" | "GeoExtension" => if pt.contains("GeometryList") && name == "Geom" { obj.sketch_geometry += 1; },
+                    "Expression" => if let (Some(path), Some(expr)) = (a.get("path"), a.get("expression")) { obj.expressions.push((path.clone(), expr.clone())); },
                     "Constrain" => obj.sketch_constraints.push((a.get("Type").cloned().unwrap_or_default(), a.get("Name").cloned().unwrap_or_default())),
                     _ => {}
                 }
@@ -59,8 +57,30 @@ pub fn read(path: &str) -> Result<FDoc, String> {
         }
     }
     // LinkList items are <Link obj="X"/> children of a LinkList element — handled above as "Link" with attribute `obj`
-    doc.objects = order.into_iter().filter_map(|n| by_name.remove(&n)).collect();
+    order.into_iter().filter_map(|n| by_name.remove(&n)).collect()
+}
+
+pub fn read(path: &str) -> Result<FDoc, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("{path}: not a zip (.FCStd): {e}"))?;
+    let mut doc = FDoc::default();
+    for k in 0..z.len() { if let Ok(e) = z.by_index(k) { let n = e.name().to_string(); if n.to_lowercase().ends_with(".brp") || n.to_lowercase().ends_with(".brep") { doc.brp_files.push(n); } } }
+    let mut xml = String::new(); z.by_name("Document.xml").map_err(|e| format!("{path}: no Document.xml: {e}"))?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+    doc.objects = objects(&xml);
     // C2b (EDITED 2026-11-25): every .brp member read as text for the native BRep reader (brep.rs); a member that is binary BRep (not text) is reported, not guessed
     for n in doc.brp_files.clone() { let mut t = String::new(); match z.by_name(&n).map_err(|e| e.to_string()).and_then(|mut e| e.read_to_string(&mut t).map_err(|e| e.to_string())) { Ok(_) => doc.brp_texts.push((n, t)), Err(e) => doc.notes.push(format!("{n}: not readable as text BRep ({e}) — binary BRep is not read yet")) } }
     Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn expression_engine_entries_are_read_per_object() {
+        let xml = r#"<Document><Objects><Object type="PartDesign::Pad" name="Pad"/></Objects><ObjectData><Object name="Pad">
+<Properties><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1">
+<Expression path="Length" expression="Spreadsheet.width * 0.5"/></ExpressionEngine></Property></Properties></Object></ObjectData></Document>"#;
+        let o = super::objects(xml);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].expressions, vec![("Length".to_string(), "Spreadsheet.width * 0.5".to_string())]);
+    }
 }

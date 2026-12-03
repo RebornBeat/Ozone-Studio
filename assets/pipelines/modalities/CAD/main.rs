@@ -2561,7 +2561,11 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
     // C2b (EDITED 2026-11-25, uncompiled/untested): faces from the .brp shapes — surface type per face, area from the STORED triangulation (tessellated, stated)
     let mut faces: Vec<FaceInfo> = Vec::new(); let mut bodies: Vec<SolidBodyInfo> = Vec::new();
     for (k, (name, text)) in d.brp_texts.iter().enumerate() { brep_into(name, text, k, &mut faces, &mut bodies, &mut notes); }
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, bodies, processing_notes: notes, ..Default::default() };
+    // 2026-12-03: parametric relations from the expression engine — each names the object (feature) whose property it computes
+    let parametric_relations: Vec<ParametricRelation> = d.objects.iter().flat_map(|o| o.expressions.iter().map(move |(path, expr)| (o, path, expr))).enumerate().map(|(i, (o, path, expr))| {
+        ParametricRelation { relation_id: i as u64 + 1, name: format!("{}.{}", o.name, path), expression: format!("{path} = {expr}"), lhs_variable: path.clone(), rhs_expression: expr.clone(), lhs_feature_id: idx.get(&o.name).copied(), referenced_variables: Vec::new(), is_global: false }
+    }).collect();
+    let analysis = CADAnalysisResult { parametric_relations, analysis_id: executor.generate_id(), source_format: "FCStd".into(), source_path: Some(file_path.to_string()), is_assembly: false, features, faces, bodies, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 
