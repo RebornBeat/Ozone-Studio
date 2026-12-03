@@ -551,6 +551,7 @@
    "Defines",
    "DischargesIn",
    "FollowsStep",
+   "Requires",
    "Uses",
    "UsesVariable"
   ],
@@ -563,7 +564,6 @@
    "Implies",
    "References",
    "RepresentedBy",
-   "Requires",
    "SimilarTo",
    "Specializes"
   ]

@@ -1641,6 +1641,48 @@ fn extract_content_keywords(raw: &str) -> Vec<String> {
 ///    shown above") — these genuinely claim a reference to the immediately
 ///    preceding step in the step's own words, unlike the old unconditional
 ///    default, so mapping them to step (current-1) is grounded, not guessed.
+/// (statement node, (cited statement node, its label)) pairs. A statement's own label is the one it STARTS with (`Theorem 2.` / `Lemma 1:`); citations are `<Kind> <number>` anywhere in a
+/// later statement. Same kinds as the graph tool: Definition, Lemma, Theorem, Proposition, Corollary, Axiom. A label stated twice keeps its first statement.
+fn labelled_requirements(steps: &[(u64, String)]) -> Vec<(u64, (u64, String))> {
+    let (Ok(own), Ok(any)) = (
+        Regex::new(r"(?i)^\W*(Definition|Lemma|Theorem|Proposition|Corollary|Axiom)\s+(\d+)\b"),
+        Regex::new(r"(?i)\b(Definition|Lemma|Theorem|Proposition|Corollary|Axiom)\s+(\d+)\b"),
+    ) else { return Vec::new() };
+    let key = |c: &regex::Captures| format!("{} {}", c[1].to_lowercase(), &c[2]);
+    let mut labels: HashMap<String, (u64, String)> = HashMap::new();
+    let mut out: Vec<(u64, (u64, String))> = Vec::new();
+    for (id, text) in steps {
+        let mine = own.captures(text).map(|c| key(&c));
+        for c in any.captures_iter(text) {
+            let k = key(&c);
+            if Some(&k) == mine.as_ref() { continue; }
+            if let Some(target) = labels.get(&k) {
+                if !out.iter().any(|o| o.0 == *id && (o.1).0 == target.0) { out.push((*id, target.clone())); }
+            }
+        }
+        if let (Some(k), Some(c)) = (mine, own.captures(text)) {
+            labels.entry(k).or_insert((*id, format!("{} {}", &c[1], &c[2])));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod requires_tests {
+    use super::*;
+    #[test]
+    fn a_labelled_statement_requires_the_earlier_ones_it_cites() {
+        let steps = vec![
+            (1, "Definition 1. A group is a set with an operation.".to_string()),
+            (2, "Lemma 1: the identity is unique, by Definition 1.".to_string()),
+            (3, "Theorem 2. By Lemma 1 and lemma 1 and Theorem 9, inverses are unique.".to_string()),
+        ];
+        let r = labelled_requirements(&steps);
+        assert_eq!(r.iter().map(|x| (x.0, (x.1).0)).collect::<Vec<_>>(), vec![(2, 1), (3, 2)], "once per pair; an absent Theorem 9 gives nothing");
+        assert_eq!((r[1].1).1, "Lemma 1");
+    }
+}
+
 fn push_unique_earlier_ref(n: usize, current_step_number: usize, found: &mut Vec<usize>) {
     if n >= 1 && n < current_step_number && !found.contains(&n) {
         found.push(n);
@@ -3086,6 +3128,17 @@ async fn create_graph(
             if Some(*k) == *def_step { continue; }
             if toks.contains(name) { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: *sid, to_node: *vid, edge_type: MathEdgeType::UsesVariable, weight: 1.0, properties: HashMap::new() }); }
         } }
+    }
+
+    // `Requires` (2026-12-02; the rule the graph tool's math extractor applies to documents, now in the pipeline): a statement labelled "Theorem 2" / "Lemma 1" … Requires each EARLIER
+    // labelled statement it cites by kind and number. The cited label must exist among the steps — a citation of something not in the text gives no edge.
+    {
+        let steps: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).map(|n| (n.node_id, n.content.clone())).collect();
+        for (from, cited) in labelled_requirements(&steps) {
+            let mut properties = HashMap::new();
+            properties.insert("cited".to_string(), serde_json::json!(cited.1));
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::Requires, weight: 1.0, properties });
+        }
     }
 
     let scope_tree = analysis.proof_analysis.as_ref().and_then(|p| p.scope_tree.clone());

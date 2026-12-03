@@ -243,7 +243,6 @@
    "BioKinematicToMecha"
   ],
   "math": [
-   "Requires",
    "References"
   ],
   "network": [
@@ -355,7 +354,6 @@
    "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "math": {
-   "Requires": "NOT YET BUILT — derivation: cited label → earlier statement (the extractor does this for graph-tool documents; the pipeline does not) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "References": "NOT YET BUILT — derivation: cited label (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "network": {
@@ -456,13 +454,16 @@
   "3D_gltf_2026_12_02": [
    "BoundTo (glTF skins / animation channels)",
    "Animates (glTF skins / animation channels)"
+  ],
+  "math_requires_2026_12_02": [
+   "Requires (labelled statement cites an earlier labelled statement)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 468,
+  "emitted": 469,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 74
+  "to_emit_next": 73
  }
 }

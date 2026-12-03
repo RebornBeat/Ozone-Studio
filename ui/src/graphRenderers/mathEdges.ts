@@ -7,11 +7,11 @@
 // Contradicts, SimilarTo, ImplementedBy, RepresentedBy) are declared but never
 // constructed, so they are reported isReal=false and drawn dashed/dimmed.
 // UPDATED 2026-12-01 (relationship audit: math emits AssumesIn, BindsVariable, Contains, Defines, DischargesIn, FollowsStep, Uses, UsesVariable): BindsVariable and
-// UsesVariable are now constructed → REAL.
+// UsesVariable are now constructed → REAL. Requires too (2026-12-02: labelled-statement citations).
 import type { RawGraphEdge } from "../graphViewTypes";
 import type { EdgeClassification, EdgeVisual, ModalityEdgeRenderer } from "./types";
 
-type RealMathEdge = "Contains" | "FollowsStep" | "Uses" | "Defines" | "AssumesIn" | "DischargesIn" | "BindsVariable" | "UsesVariable";
+type RealMathEdge = "Contains" | "FollowsStep" | "Uses" | "Defines" | "AssumesIn" | "DischargesIn" | "BindsVariable" | "UsesVariable" | "Requires";
 
 const REAL_EDGE_TYPES: ReadonlySet<string> = new Set<RealMathEdge>([
   "Contains",
@@ -22,6 +22,7 @@ const REAL_EDGE_TYPES: ReadonlySet<string> = new Set<RealMathEdge>([
   "DischargesIn",
   "BindsVariable",
   "UsesVariable",
+  "Requires",
 ]);
 
 function classify(raw: RawGraphEdge): EdgeClassification {
@@ -50,6 +51,8 @@ const VISUALS: Record<RealMathEdge, EdgeVisual> = {
   // A quantifier / binder binds a variable: dash-dot lilac; a statement uses a bound variable: fine dots, sky blue.
   BindsVariable: { stroke: "#c8a2ff", strokeWidth: 1.5, strokeDasharray: "5 2 1 2", arrow: true },
   UsesVariable: { stroke: "#7fc8ff", strokeWidth: 1.2, strokeDasharray: "1 2", arrow: true },
+  // A labelled statement cites an earlier labelled one (Theorem → Lemma): long dashes, gold.
+  Requires: { stroke: "#ffd479", strokeWidth: 1.8, strokeDasharray: "12 3", arrow: true },
 };
 
 // Declared-but-unconstructed (or unknown) type: visibly "not real", never
