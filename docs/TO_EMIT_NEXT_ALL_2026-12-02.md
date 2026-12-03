@@ -1,4 +1,4 @@
-# The 72 `to_emit_next` relationship types: every one, with its verdict (2026-12-02 / 03)
+# The 72 `to_emit_next` relationship types (all now have an emitter: see §F): every one, with its verdict (2026-12-02 / 03)
 
 **State:** 35 built, 37 left. Everything built is EDITED: not compiled, not tested, not run.
 
@@ -126,3 +126,39 @@ For most of the lists behind sections A and B, **no code inside the modality pip
 
 **So the next piece of work for these is readers:** a native reader (or an existing tool) per list, one at a time, before any of these edges shows up from a linked file.
 The search looks for pushes, assignments and struct literals; a producer built some other way would be missed.
+
+## F. Second pass 2026-12-03: the 37 of section C are built (section C is kept as the record of what each one was missing)
+
+Ledger now: 671 declared = **543 emitted** + 121 reserved + 7 derived + **0 to emit**. EDITED only.
+
+**Read "built" narrowly.** Each type has a field that states the link and a builder that emits the edge from it. Where the last column says "caller only", no edge appears until a
+caller of `CreateGraph` fills the field.
+
+| modality | type | field | who fills it |
+|---|---|---|---|
+| sonar | ReconstructsTo | `BathymetryData.source_ping_ids` | native (`BuildBathymetry`); the caller still puts that bathymetry in the analysis |
+| sonar | DetectedAtRange, MovingWithVelocity, BeamformedFrom, ShadowedBy, ScatteredBy | `stated_links.*` | caller only |
+| sonar | PropagatesThrough, RefractedBy | `stated_links.ray_paths` | caller only (needs a ray model) |
+| radar | DetectedAtRange, DerivedFrom, VersionOf, RefinesTo | `stated_links.detections` / `lineage` | caller only |
+| depth | SurfaceGeometryOf, FillsVolume, ReconstructedFrom, RegisteredTo | `stated_links.*` | caller only |
+| electromagnetic | ObstructedBy, AntennaPatternOf, PropagationModelOf | `stated_links.*` | caller only |
+| electromagnetic | TemporallyCorrelatedWith (judged) | `stated_links.envelopes` | caller supplies envelopes |
+| haptic | SlidesOn, DeformsUnder | `stated_links.*` | caller only |
+| haptic | CorrelatesWithNormal (judged) | force profiles on equal timestamps | whatever fills `force_profiles` (not checked) |
+| sound | DerivedFromRawWaveform | `analysis.recording` | native file analysis |
+| sound | ReconstructsTo | `recording` + vocalizations | recording native; no native vocalization detector |
+| thermal | ThermalBridgeTo, HeatFluxThrough | `stated_links.*` | caller only |
+| 3D | KeyframeAt | glTF sampler key times | **native** |
+| 3D | UVLayerOf | glTF `TEXCOORD_n` | **native** |
+| CAD | DatumOf | STEP datum features (`step::pmi`; also fills `gdt_frames`) | **native** (test file hand-written: check against a real AP242 export) |
+| CAD | ToleranceChain, RequiresMaterial, MatesWidth | new stated fields | caller only |
+| dna | HomologousTo | OrthoXML groups (`ReadOrthoXml`) | **native** |
+| control | OutputsTrajectory | `SimulationResult.plant_id` | partly (set when the simulated plant came from a stored plant node) |
+| biology | CorrelatesWith | `stated_correlations` | caller only |
+| kinematics | BioKinematicToMecha | `bio_mech_mappings` | caller only |
+
+Producers that were also added: 3D `shape_keys` from glTF morph targets; CAD `gdt_frames` from STEP PMI.
+
+Still no producer behind earlier-built types: 3D drivers, shader nodes, rigid bodies, fluid and smoke domains; CAD assembly constraints; biology signalling events, organelles,
+compartments, transcription factors, phenotype genes; control feedback loops; whether any reader sets a Gear joint (not checked).
+

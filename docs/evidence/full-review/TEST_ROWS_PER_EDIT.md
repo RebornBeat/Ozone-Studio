@@ -397,3 +397,8 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | code: JS / TS arrow functions, bound function expressions and class methods become functions (with data flows) + test | code/{jsflow,main}.rs | EDITED | — | 2026-12-03 |
 | code: Go doc comments (any comment directly above a func) count in documentation coverage | code/main.rs | EDITED | — | 2026-12-03 |
 | reader: ENVI spectral library .hdr (+ .sli) → named signatures with classification_label (was read as a one-band cube) + test | hyperspectral/{real,main}.rs | EDITED | — | 2026-12-03 |
+| relationships: stated_links fields + edges for sonar, radar, depth, EM, haptic, sound, thermal; sonar bathymetry ping ids and sound recording filled natively; EM / haptic judged sites; own node kinds for velocity, ping, clutter echo, boundary | 7 modality main.rs, adapters.rs | EDITED | — | 2026-12-03 |
+| STEP PMI: datums and geometric tolerances → gdt_frames, DatumOf, GDTAppliesTo + test | CAD/{step,main}.rs | EDITED | — | 2026-12-03 |
+| glTF UV sets, morph targets, key times → UVLayerOf, shape keys, KeyframeAt (tests to write) | 3D/{readers,glue,main}.rs | EDITED | — | 2026-12-03 |
+| OrthoXML reader → HomologousTo + test; routed (.orthoxml, <orthoXML> .xml) | dna/{orthoxml,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |
+| stated fields: tolerance chains, feature material, width mate, correlations, bio-mech mappings, simulated plant | CAD, biology, kinematics, control | EDITED | — | 2026-12-03 |

@@ -209,6 +209,9 @@ MASTER_OPEN_ITEMS_2026-12-01.md (current list) · FULL_STATE_AND_ALL_LEFT_2026-1
 ## 11. 2026-12-03 later additions
 Data-flow graph nodes and `FlowsTo` (ledger 671 / 506 / 37); transitive dependency sources; `GeocodeReferences`; entity character spans; jurisdiction and methodology traversals uncapped; five invented literals removed; `bgpdump` reader. **What is left, sorted by why: `MASTER_OPEN_ITEMS_2026-12-01.md` §K.**
 
+## 12. 2026-12-03: all relationship types have an emitter
+671 = 543 emitted + 121 reserved + 7 derived + 0 to emit (`TO_EMIT_NEXT_ALL` §F). What is left for relationships is producers and a build.
+
 ## Appendix — every commit since 2026-12-01 00:00 (oldest first)
 - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
 - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving

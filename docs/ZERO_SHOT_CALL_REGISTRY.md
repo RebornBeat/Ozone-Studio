@@ -1055,6 +1055,8 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 | `hyperspectral:similar_curve` (CreateGraph, `judge`) | are two curves with the nearest spectral angle similar? | strength-N yes adds the edge |
 | `proteomics:coexpressed` (CreateGraph, `judge`) | does this correlation show co-expression? | strength-N yes adds the edge |
 | `radar:interferes_with` (CreateGraph, `judge`) | does this clutter interfere with the target measurement? | strength-N yes adds the edge |
+| `em:temporally_correlated` (CreateGraph, `judge`) | are two signals with the strongest envelope correlation temporally correlated? | strength-N yes adds the edge |
+| `haptic:correlates_with_normal` (CreateGraph, `judge`) | does a force vary with the normal force? | strength-N yes adds the edge |
 All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
 
 ### §45 (2026-12-01) — code pipeline: first model call sites

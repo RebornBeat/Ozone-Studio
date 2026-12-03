@@ -21,25 +21,25 @@
    "HasModifier",
    "ImplementedInCode",
    "InfluencedByForce",
+   "KeyframeAt",
    "KinematicChainOf",
    "ParametricGeneratesMesh",
    "ShaderConnectsTo",
    "ShapeKeyAffects",
    "Simulates",
    "ThermalSurface",
+   "UVLayerOf",
    "VisualizedAsImage"
   ],
   "derived_by_rule": [],
   "never_emitted": [
    "ExportsToMJCF",
-   "KeyframeAt",
    "MaterialFrom126",
    "ModifiesAnimation",
    "NLABlends",
    "SimilarTo",
    "SoundDescribes",
    "TextureUses",
-   "UVLayerOf",
    "VertexGroupWeights"
   ]
  },
@@ -81,6 +81,7 @@
    "ConnectsVertex",
    "ConstrainedBy",
    "ConstrainsComponent",
+   "DatumOf",
    "DimensionsFeature",
    "DrivenBySketch",
    "FeatureConsumesBody",
@@ -91,22 +92,21 @@
    "MadeOf",
    "MaterialComposedOf",
    "MaterialIdentifiedBy",
+   "MatesWidth",
    "MatesWith",
    "ParametricDrivesFeature",
    "ParametricGeneratesMesh",
    "ParentFeature",
    "ProvidesActuatorSpec",
    "ProvidesJointGeometry",
+   "RequiresMaterial",
+   "ToleranceChain",
    "ToleratesFeature"
   ],
   "derived_by_rule": [],
   "never_emitted": [
    "ConstraintLimitsDeformation",
-   "DatumOf",
-   "MatesWidth",
-   "RequiresMaterial",
-   "ToleranceAffectsAssemblyFit",
-   "ToleranceChain"
+   "ToleranceAffectsAssemblyFit"
   ]
  },
  "IMU": {
@@ -169,6 +169,7 @@
    "CommunicatesWith",
    "Competes",
    "ComposedOf",
+   "CorrelatesWith",
    "DownstreamOf",
    "DrugTargetedBy",
    "ExpressedIn",
@@ -198,7 +199,6 @@
   "derived_by_rule": [],
   "never_emitted": [
    "CausesDisease",
-   "CorrelatesWith",
    "Differentiates",
    "DrivesProcess",
    "InhibitsProcess",
@@ -269,6 +269,7 @@
    "NoisyFrom",
    "OptimalGainFor",
    "OutputToPole",
+   "OutputsTrajectory",
    "PlantIsKinematicChain",
    "ProvenInMath",
    "SetPointFor",
@@ -283,8 +284,7 @@
   ],
   "never_emitted": [
    "GainScheduledBy",
-   "OutputToZero",
-   "OutputsTrajectory"
+   "OutputToZero"
   ]
  },
  "depth": {
@@ -295,14 +295,18 @@
    "ContributesTo3DScene",
    "DetectedChange",
    "DistanceTo",
+   "FillsVolume",
    "FusedWithRadar",
    "FusedWithSonar",
    "FusedWithThermal",
    "NavigableSpaceForRobot",
    "Occludes",
    "PlottedOnGeoMap",
+   "ReconstructedFrom",
+   "RegisteredTo",
    "SegmentedFrom",
-   "SupportedBy"
+   "SupportedBy",
+   "SurfaceGeometryOf"
   ],
   "derived_by_rule": [
    "DistanceTo"
@@ -310,12 +314,8 @@
   "never_emitted": [
    "AbovePlane",
    "BelowPlane",
-   "FillsVolume",
    "NormalField",
-   "ReconstructedFrom",
-   "RegisteredTo",
-   "ScanCoverage",
-   "SurfaceGeometryOf"
+   "ScanCoverage"
   ]
  },
  "dna": {
@@ -324,6 +324,7 @@
    "ContainedBy",
    "Contains",
    "DownstreamOf",
+   "HomologousTo",
    "Overlaps",
    "SplicedTo",
    "TranscribesTo",
@@ -333,7 +334,6 @@
   "derived_by_rule": [],
   "never_emitted": [
    "DescribedBy",
-   "HomologousTo",
    "ImplementedBy",
    "RegulatedBy",
    "Regulates",
@@ -359,6 +359,7 @@
  },
  "electromagnetic": {
   "emitted": [
+   "AntennaPatternOf",
    "CoverageOf",
    "DetectedIn",
    "DoAPointsTo",
@@ -367,24 +368,23 @@
    "InterferesWith",
    "InterferesWithRadar",
    "LinkQualityToControl",
+   "ObstructedBy",
    "OccupiesBand",
    "PhysicalLayerOf",
    "PlottedOnGeoMap",
    "PropagatesThrough",
+   "PropagationModelOf",
    "PropagationThrough3D",
    "ReflectsFrom",
    "SameEmitterAs",
+   "TemporallyCorrelatedWith",
    "TransmitsTo",
    "VictimOf"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "AntennaPatternOf",
    "DiffractsAround",
-   "ObstructedBy",
-   "PropagationModelOf",
-   "TDOALocalizes",
-   "TemporallyCorrelatedWith"
+   "TDOALocalizes"
   ]
  },
  "geospatial": {
@@ -434,9 +434,11 @@
    "CharacterizesMaterial",
    "ContactLocatedAt",
    "CorrelatesSoundEvent",
+   "CorrelatesWithNormal",
    "CorrelatesWithSurface3D",
    "CorrelatesWithThermal",
    "DeformationFusedWithDepth",
+   "DeformsUnder",
    "EmitsTexture",
    "FeedsControlSystem",
    "FeelsForce",
@@ -445,17 +447,14 @@
    "IndicatesCompliance",
    "LinksToKinematicChain",
    "MaterialCrossValidatedWithSpectral",
-   "PhaseFollows"
+   "PhaseFollows",
+   "SlidesOn"
   ],
   "derived_by_rule": [
    "CausesVibration",
    "ContactLocatedAt"
   ],
-  "never_emitted": [
-   "CorrelatesWithNormal",
-   "DeformsUnder",
-   "SlidesOn"
-  ]
+  "never_emitted": []
  },
  "hyperspectral": {
   "emitted": [
@@ -510,6 +509,7 @@
  "kinematics": {
   "emitted": [
    "AnimatesViaBone",
+   "BioKinematicToMecha",
    "BiomechanicalContext",
    "ChainContainsJoint",
    "ChainContainsLink",
@@ -539,7 +539,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "BioKinematicToMecha",
    "GRFAppliesAt",
    "TransmittedThrough"
   ]
@@ -661,7 +660,9 @@
    "ComposedOf",
    "Contains",
    "ContributesTo3DGeometry",
+   "DerivedFrom",
    "DerivedFromPulse",
+   "DetectedAtRange",
    "FeedsKinematicModel",
    "IdentifiesChemicalComposition",
    "InterferesWith",
@@ -672,17 +673,17 @@
    "PlottedOnGeoMap",
    "Precedes",
    "ProvidesToControlSystem",
+   "RefinesTo",
    "ReflectsWithMaterialSignature",
    "TemporalFollows",
-   "TracksTarget"
+   "TracksTarget",
+   "VersionOf"
   ],
   "derived_by_rule": [],
   "never_emitted": [
    "AssociatedWeather",
    "CausedBy",
    "Contradicts",
-   "DerivedFrom",
-   "DetectedAtRange",
    "Elaborates",
    "Enables",
    "ForkedFrom",
@@ -693,11 +694,9 @@
    "PartOf",
    "Performs",
    "Prevents",
-   "RefinesTo",
    "Summarizes",
    "Supports",
-   "TemporalPrecedes",
-   "VersionOf"
+   "TemporalPrecedes"
   ]
  },
  "sonar": {
@@ -705,30 +704,30 @@
    "AffectedByThermalLayer",
    "AssociatedBiology",
    "BathymetryOf",
+   "BeamformedFrom",
    "ContributesTo3DGeometry",
    "CrossFusedWithRadar",
+   "DetectedAtRange",
    "FeedsAUVKinematics",
    "LayeredAbove",
    "LinksToMarineBiology",
+   "MovingWithVelocity",
    "PenetratesTo",
    "PlottedOnGeoMap",
    "Precedes",
+   "PropagatesThrough",
+   "ReconstructsTo",
    "ReflectsWithAcousticSignature",
+   "RefractedBy",
+   "ScatteredBy",
+   "ShadowedBy",
    "VocalizationLinksToSound"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "BeamformedFrom",
-   "DetectedAtRange",
    "FormsImageOf",
    "GeoreferencedAt",
-   "MovingWithVelocity",
    "PartOf",
-   "PropagatesThrough",
-   "ReconstructsTo",
-   "RefractedBy",
-   "ScatteredBy",
-   "ShadowedBy",
    "SpeciesSignature"
   ]
  },
@@ -736,6 +735,7 @@
   "emitted": [
    "ConsistsOf",
    "CorrelatesWithThermal",
+   "DerivedFromRawWaveform",
    "FedByAudioPipeline",
    "HarmonicOf",
    "LinksToSpeciesBiology",
@@ -749,6 +749,7 @@
    "PrecedesInSequence",
    "ProducedBy",
    "PropagatesVia",
+   "ReconstructsTo",
    "ResponseTo",
    "SpeciesSpecific"
   ],
@@ -758,9 +759,7 @@
   ],
   "never_emitted": [
    "AmplitudeModulatedBy",
-   "DerivedFromRawWaveform",
    "ExpressesState",
-   "ReconstructsTo",
    "SameIndividualAs"
   ]
  },
@@ -830,10 +829,12 @@
    "FeedbackToControl",
    "FusedWithVisible",
    "GeneratedByFriction",
+   "HeatFluxThrough",
    "IndicatesMaterialState",
    "LinkedToBiology",
    "PlottedOnGeoMap",
    "TemporallyPrecedes",
+   "ThermalBridgeTo",
    "ThermalSurface3D",
    "ThermallyCoupledTo"
   ],
@@ -845,9 +846,7 @@
    "CausesExpansion",
    "EvolutionOf",
    "GradientBetween",
-   "HeatFluxThrough",
-   "IsothermEncloses",
-   "ThermalBridgeTo"
+   "IsothermEncloses"
   ]
  },
  "video": {

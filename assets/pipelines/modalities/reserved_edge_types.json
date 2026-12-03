@@ -172,144 +172,44 @@
   }
  },
  "to_emit_next": {
-  "3D": [
-   "KeyframeAt",
-   "UVLayerOf"
-  ],
-  "CAD": [
-   "ToleranceChain",
-   "DatumOf",
-   "RequiresMaterial",
-   "MatesWidth"
-  ],
-  "biology": [
-   "CorrelatesWith"
-  ],
-  "control": [
-   "OutputsTrajectory"
-  ],
-  "depth": [
-   "SurfaceGeometryOf",
-   "FillsVolume",
-   "ReconstructedFrom",
-   "RegisteredTo"
-  ],
-  "dna": [
-   "HomologousTo"
-  ],
-  "electromagnetic": [
-   "ObstructedBy",
-   "AntennaPatternOf",
-   "TemporallyCorrelatedWith",
-   "PropagationModelOf"
-  ],
+  "3D": [],
+  "CAD": [],
+  "biology": [],
+  "control": [],
+  "depth": [],
+  "dna": [],
+  "electromagnetic": [],
   "geospatial": [],
-  "haptic": [
-   "CorrelatesWithNormal",
-   "SlidesOn",
-   "DeformsUnder"
-  ],
+  "haptic": [],
   "hyperspectral": [],
-  "kinematics": [
-   "BioKinematicToMecha"
-  ],
+  "kinematics": [],
   "math": [],
   "network": [],
   "proteomics": [],
-  "radar": [
-   "DetectedAtRange",
-   "DerivedFrom",
-   "VersionOf",
-   "RefinesTo"
-  ],
-  "sonar": [
-   "DetectedAtRange",
-   "ReconstructsTo",
-   "MovingWithVelocity",
-   "BeamformedFrom",
-   "ShadowedBy",
-   "PropagatesThrough",
-   "ScatteredBy",
-   "RefractedBy"
-  ],
-  "sound": [
-   "ReconstructsTo",
-   "DerivedFromRawWaveform"
-  ],
-  "thermal": [
-   "ThermalBridgeTo",
-   "HeatFluxThrough"
-  ]
+  "radar": [],
+  "sonar": [],
+  "sound": [],
+  "thermal": []
  },
  "to_emit_next_reasons": {
-  "3D": {
-   "KeyframeAt": "NOT YET BUILT — derivation: keyframe time on a channel (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "UVLayerOf": "NOT YET BUILT — derivation: UV set → mesh from the reader (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "CAD": {
-   "ToleranceChain": "NOT YET BUILT — derivation: ordered tolerance stack from GD&T + mates; needs the GD&T entities (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DatumOf": "NOT YET BUILT — derivation: datum feature → the feature it references (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "RequiresMaterial": "NOT YET BUILT — derivation: feature → material assignment where the file states it; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "MatesWidth": "NOT YET BUILT — derivation: mate distance / width measured from the two faces (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "biology": {
-   "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "control": {
-   "OutputsTrajectory": "NOT YET BUILT — derivation: block → signal it outputs (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "depth": {
-   "SurfaceGeometryOf": "NOT YET BUILT — derivation: plane / mesh → the cluster it was fitted to (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "FillsVolume": "NOT YET BUILT — derivation: voxel occupancy of a cluster (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "RegisteredTo": "NOT YET BUILT — derivation: ICP result between two scans (the registration transform is measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ReconstructedFrom": "NOT YET BUILT — derivation: mesh → its source points (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "dna": {
-   "HomologousTo": "NOT YET BUILT — derivation: alignment score measured nominates; judged against a stated identity / coverage rule (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "electromagnetic": {
-   "ObstructedBy": "NOT YET BUILT — derivation: line-of-sight blocked by a geometry object (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "AntennaPatternOf": "NOT YET BUILT — derivation: pattern file → antenna node (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "TemporallyCorrelatedWith": "NOT YET BUILT — derivation: cross-correlation of two signal envelopes (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "PropagationModelOf": "NOT YET BUILT — derivation: model parameters → link (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "3D": {},
+  "CAD": {},
+  "biology": {},
+  "control": {},
+  "depth": {},
+  "dna": {},
+  "electromagnetic": {},
   "geospatial": {},
-  "haptic": {
-   "CorrelatesWithNormal": "NOT YET BUILT — derivation: force-vs-normal correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "SlidesOn": "NOT YET BUILT — derivation: tangential motion with sustained contact (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DeformsUnder": "NOT YET BUILT — derivation: compliance measured from force-displacement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "haptic": {},
   "hyperspectral": {},
-  "kinematics": {
-   "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "kinematics": {},
   "math": {},
   "network": {},
   "proteomics": {},
-  "radar": {
-   "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DerivedFrom": "NOT YET BUILT — derivation: provenance between derived products (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "VersionOf": "NOT YET BUILT — derivation: version lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "RefinesTo": "NOT YET BUILT — derivation: refinement lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "sonar": {
-   "DetectedAtRange": "NOT YET BUILT — derivation: range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ReconstructsTo": "NOT YET BUILT — derivation: ping → reconstructed surface (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "MovingWithVelocity": "NOT YET BUILT — derivation: Doppler / track velocity (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "BeamformedFrom": "NOT YET BUILT — derivation: beam → element set (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ShadowedBy": "NOT YET BUILT — derivation: acoustic shadow behind an object (geometry measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "PropagatesThrough": "NOT YET BUILT — derivation: sound-speed profile segment (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ScatteredBy": "NOT YET BUILT — derivation: scatterer → returns (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "RefractedBy": "NOT YET BUILT — derivation: sound-speed gradient crossing (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "sound": {
-   "ReconstructsTo": "NOT YET BUILT — derivation: spectral frame → waveform reconstruction (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DerivedFromRawWaveform": "NOT YET BUILT — derivation: feature → source samples (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "thermal": {
-   "ThermalBridgeTo": "NOT YET BUILT — derivation: adjacent hot zone across a cold boundary (measured geometry) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "HeatFluxThrough": "NOT YET BUILT — derivation: gradient × area from the field (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  }
+  "radar": {},
+  "sonar": {},
+  "sound": {},
+  "thermal": {}
  },
  "derived_by_rule": {
   "IMU": [
@@ -456,13 +356,76 @@
   ],
   "code_flows_2026_12_03": [
    "FlowsTo (new type 2026-12-03: name-level data flow inside a function)"
+  ],
+  "3D_stated_fields_2026_12_03": [
+   "KeyframeAt (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "UVLayerOf (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "CAD_stated_fields_2026_12_03": [
+   "ToleranceChain (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "DatumOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "RequiresMaterial (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "MatesWidth (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "biology_stated_fields_2026_12_03": [
+   "CorrelatesWith (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "control_stated_fields_2026_12_03": [
+   "OutputsTrajectory (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "depth_stated_fields_2026_12_03": [
+   "SurfaceGeometryOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "FillsVolume (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "ReconstructedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "RegisteredTo (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "dna_stated_fields_2026_12_03": [
+   "HomologousTo (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "electromagnetic_stated_fields_2026_12_03": [
+   "ObstructedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "AntennaPatternOf (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "TemporallyCorrelatedWith (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "PropagationModelOf (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "haptic_stated_fields_2026_12_03": [
+   "CorrelatesWithNormal (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "SlidesOn (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "DeformsUnder (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "kinematics_stated_fields_2026_12_03": [
+   "BioKinematicToMecha (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "radar_stated_fields_2026_12_03": [
+   "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "DerivedFrom (stated lineage)",
+   "VersionOf (stated lineage)",
+   "RefinesTo (stated lineage)"
+  ],
+  "sonar_stated_fields_2026_12_03": [
+   "DetectedAtRange (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "MovingWithVelocity (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "BeamformedFrom (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "ShadowedBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "PropagatesThrough (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "ScatteredBy (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "RefractedBy (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "sound_stated_fields_2026_12_03": [
+   "ReconstructsTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "DerivedFromRawWaveform (stated field; producer per TO_EMIT_NEXT_ALL)"
+  ],
+  "thermal_stated_fields_2026_12_03": [
+   "ThermalBridgeTo (stated field; producer per TO_EMIT_NEXT_ALL)",
+   "HeatFluxThrough (stated field; producer per TO_EMIT_NEXT_ALL)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 671,
-  "emitted": 506,
+  "emitted": 543,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 37
+  "to_emit_next": 0
  }
 }
