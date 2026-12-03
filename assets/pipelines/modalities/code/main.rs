@@ -4136,10 +4136,14 @@ fn build_graph_nodes_edges(
                             let (name, alias) = match item.split_once(" as ") { Some((n, a)) => (n.trim(), Some(a.trim())), None => (item.trim(), None) };
                             let it = alias.unwrap_or(name);
                             let n = analysis.function_calls.iter().filter(|c| c.callee == it || c.callee.ends_with(&format!("::{it}")) || c.callee.ends_with(&format!(".{it}"))).count();
-                            serde_json::json!({ "name": name, "alias": alias, "call_count": n })
+                            // NON-CALL uses (2026-12-02): the name as a whole identifier in a declared parameter / return type, and as a class's parent (extends / implements)
+                            let names_it = |t: &str| t.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|x| x == it);
+                            let type_uses = analysis.functions.iter().map(|f| f.parameters.iter().filter(|p| p.param_type.as_deref().map(&names_it).unwrap_or(false)).count() + f.return_type.as_deref().map(&names_it).unwrap_or(false) as usize).sum::<usize>();
+                            let inherited = analysis.classes.iter().filter(|c| c.extends.as_deref().map(&names_it).unwrap_or(false) || c.implements.iter().any(|i| names_it(i))).count();
+                            serde_json::json!({ "name": name, "alias": alias, "call_count": n, "type_use_count": type_uses, "inheritance_count": inherited })
                         }).collect();
                         props.insert("imported_items".to_string(), serde_json::json!(used));
-                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches (under the import alias where there is one) in this file; non-call uses (types, traits) are not counted"));
+                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches (under the import alias where there is one) in this file; type_use_count = the name in declared parameter / return types, inheritance_count = classes naming it as a parent; uses inside function bodies other than calls are not counted"));
                     }
                     // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).

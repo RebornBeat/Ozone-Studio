@@ -369,3 +369,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | code: lockfiles yarn / pnpm / poetry / Pipfile / go.sum, manifests go.mod / pyproject (+ 2 tests) | code/main.rs | EDITED | — | this commit |
 | code: import aliases counted + kept (regex + native python) | code/main.rs | EDITED | — | this commit |
 | code DependsOn version_constraint + depends_on_features from the manifest (+ 1 test) | code/main.rs | EDITED | — | this commit |
+| code imported_items type_use_count + inheritance_count | code/main.rs | EDITED | — | this commit |
