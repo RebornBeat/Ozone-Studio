@@ -304,6 +304,32 @@ fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<S
     None
 }
 
+/// STRUCTURAL nominations of a design pattern for one class (2026-12-03): a pattern whose name never appears is still asked about when the code has its shape. Each entry is
+/// (pattern, what was observed). These only nominate — nothing here decides. "Methods" are the file's functions whose first line lies inside the class's line range.
+fn structural_pattern_nominations(class: &ClassDef, classes: &[ClassDef], functions: &[FunctionDef], calls: &[FunctionCall]) -> Vec<(&'static str, String)> {
+    let inside = |line: usize| line >= class.start_line && line <= class.end_line;
+    let methods: Vec<&FunctionDef> = functions.iter().filter(|f| inside(f.start_line)).collect();
+    let local: std::collections::HashSet<&str> = classes.iter().map(|c| c.name.as_str()).collect();
+    let constructed: std::collections::BTreeSet<&str> = calls.iter().filter(|c| inside(c.line)).map(|c| c.callee.trim_end_matches("::new").trim_end_matches(".new")).filter(|n| local.contains(n)).collect();
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    let others: Vec<&&str> = constructed.iter().filter(|n| **n != class.name).collect();
+    if others.len() >= 2 { out.push(("Factory", format!("its methods construct several local classes: {others:?}"))); }
+    let returns_self = methods.iter().filter(|m| m.return_type.as_deref().map_or(false, |t| t.trim() == "Self" || t.trim() == "&mut Self" || t.trim() == class.name)).count();
+    if returns_self >= 2 { out.push(("Factory", format!("{returns_self} methods return the class itself (builder shape)"))); }
+    if constructed.contains(class.name.as_str()) { out.push(("Singleton", "a method constructs the class's own instance".to_string())); }
+    let has = |prefixes: &[&str]| methods.iter().any(|m| { let n = m.name.to_lowercase(); prefixes.iter().any(|p| n.starts_with(p)) });
+    if has(&["subscribe", "attach", "add_listener", "addlistener", "register"]) && has(&["notify", "emit", "publish", "dispatch"]) { out.push(("Observer", "it has both a registration method and a notification method".to_string())); }
+    let subclasses = classes.iter().filter(|c| c.extends.as_deref() == Some(class.name.as_str()) || c.implements.iter().any(|i| i == &class.name)).count();
+    if subclasses >= 2 { out.push(("Strategy", format!("{subclasses} classes in this file extend or implement it"))); }
+    let bases: Vec<&str> = class.extends.iter().map(String::as_str).chain(class.implements.iter().map(String::as_str)).collect();
+    let takes = |ty: &str| methods.iter().any(|m| m.parameters.iter().any(|p| p.param_type.as_deref().map_or(false, |t| t.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|x| x == ty))));
+    if let Some(base) = bases.iter().find(|b| takes(b)) { out.push(("Decorator", format!("it is a {base} and takes a {base}"))); }
+    if !bases.is_empty() {
+        if let Some(other) = local.iter().filter(|c| **c != class.name && !bases.contains(c)).find(|c| takes(c)) { out.push(("Adapter", format!("it implements another type and takes a {other}"))); }
+    }
+    out
+}
+
 /// The package an external import names: its first path segment, or `@scope/name` for a scoped npm package (2026-12-03: it was cut to `scope`, which no manifest lists).
 fn import_package(module: &str) -> String {
     if let Some(rest) = module.strip_prefix('@') {
@@ -4455,14 +4481,19 @@ fn build_graph_nodes_edges(
             for class in &analysis.classes {
                 let lname = class.name.to_lowercase();
                 let mut recs: Vec<serde_json::Value> = Vec::new();
+                let structural = structural_pattern_nominations(class, &analysis.classes, &analysis.functions, &analysis.function_calls);
                 for (pat, words) in patterns.iter() {
-                    if !words.iter().any(|w| lname.contains(w)) { continue; }
+                    // nominated by a name word OR by structure; both only NOMINATE, the yes/no below decides
+                    let by_name = words.iter().any(|w| lname.contains(w));
+                    let by_structure: Vec<&str> = structural.iter().filter(|(p, _)| p == pat).map(|(_, why)| why.as_str()).collect();
+                    if !by_name && by_structure.is_empty() { continue; }
                     // methods = the file's functions whose first line lies inside the class's line range (`ClassDef.methods` is not filled by the extractors, so
                     // reading it would show an EMPTY list as if the class had no methods); fields are not extracted either, so none are claimed.
                     let methods: Vec<&str> = analysis.functions.iter().filter(|m| m.start_line >= class.start_line && m.start_line <= class.end_line).map(|m| m.name.as_str()).collect();
-                    let q = format!("Class `{}` (extends {:?}, implements {:?}) has methods {:?}.\n\nQUESTION: does this class implement the {} design pattern?", class.name, class.extends, class.implements, methods, pat);
+                    let q = format!("Class `{}` (extends {:?}, implements {:?}) has methods {:?}. Observed in the code: {:?}.\n\nQUESTION: does this class implement the {} design pattern?", class.name, class.extends, class.implements, methods, by_structure, pat);
                     let yes = judge::confirm(|p: String| async move { llm_zero_shot(&p, 20).await }, &q, true).await;
-                    let rec = judge::verdict_record("code:design_pattern", "the class name contains a pattern word (static nomination)", &q, yes);
+                    let nominated_by = match (by_name, by_structure.is_empty()) { (true, true) => "the class name contains a pattern word (static nomination)".to_string(), (false, _) => format!("structure: {}", by_structure.join("; ")), (true, false) => format!("name word and structure: {}", by_structure.join("; ")) };
+                    let rec = judge::verdict_record("code:design_pattern", &nominated_by, &q, yes);
                     recs.push(serde_json::json!({ "pattern": pat, "record": rec }));
                 }
                 if recs.is_empty() { continue; }
@@ -5063,5 +5094,22 @@ mod lockfile_tests {
         let (_, m) = read_manifest(py.join("a.py").to_str().unwrap()).unwrap();
         assert_eq!((m.get("requests"), m.get("rich"), m.get("sphinx")), (Some(&"direct"), Some(&"direct"), Some(&"optional")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod structural_pattern_tests {
+    use super::*;
+    fn class(name: &str, start: usize, end: usize, extends: Option<&str>) -> ClassDef {
+        ClassDef { name: name.into(), start_line: start, end_line: end, methods: vec![], fields: vec![], extends: extends.map(String::from), implements: vec![], is_public: true, doc_comment: None }
+    }
+    #[test]
+    fn shape_nominates_without_any_pattern_word_in_the_name() {
+        let classes = vec![class("Maker", 1, 10, None), class("A", 11, 12, Some("Maker")), class("B", 13, 14, Some("Maker"))];
+        let call = |callee: &str, line| FunctionCall { caller: "make".into(), callee: callee.into(), line, is_method: false, module: None };
+        let got = structural_pattern_nominations(&classes[0], &classes, &[], &[call("A", 3), call("B::new", 4), call("Maker", 5), call("print", 6)]);
+        let patterns: Vec<&str> = got.iter().map(|g| g.0).collect();
+        assert_eq!(patterns, vec!["Factory", "Singleton", "Strategy"]);
+        assert!(structural_pattern_nominations(&classes[1], &classes, &[], &[]).is_empty());
     }
 }

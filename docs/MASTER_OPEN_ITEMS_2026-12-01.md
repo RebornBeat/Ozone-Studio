@@ -97,7 +97,7 @@ Original text, kept:
 ### K4. Buildable by editing, NOT built
 - Relationships: every type now has an emitter (2026-12-03). **What is left is producers**: most of the new stated fields and many older lists are filled by no native code (`TO_EMIT_NEXT_ALL` §E, §F).
 - Actions that now fail as not implemented: gear-train, cam-follower and from-CAD mechanisms; mass-spec formats other than MaxQuant; pathway mapping; interaction-database networks; routing analysis (`show ip bgp`, MRT, OSPF, IS-IS); network discovery and packet capture; mesh reconstruction and frame fusion; kinematics import / export.
-- Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; a structure-based design-pattern nominator.
+- Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; (structure-based design-pattern nomination BUILT 2026-12-03).
 - Text: hub-node topics by `Contains` fan-out. Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
 - 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
 - UI: J16. (Node-type reality for the generic renderers BUILT 2026-12-03, static scan; not viewed in a browser.)
