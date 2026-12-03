@@ -212,6 +212,10 @@ Data-flow graph nodes and `FlowsTo` (ledger 671 / 506 / 37); transitive dependen
 ## 12. 2026-12-03: all relationship types have an emitter
 671 = 543 emitted + 121 reserved + 7 derived + 0 to emit (`TO_EMIT_NEXT_ALL` §F). What is left for relationships is producers and a build.
 
+## 13. FULL STATE at the end of 2026-12-03 (HEAD d0e9b9b)
+**Completed (EDITED only):** relationships all have an emitter (543 of 671; none left to emit). Native readers: KGML, SBML, GMT, BioPAX, OrthoXML, GFF3, SIF, MaxQuant, MGF, mzML, network dumps, haproxy, bgpdump, `show ip bgp`, pcap / pcapng, ENVI cube and spectral library, STEP PMI, FreeCAD expressions, glTF rig / UV / morph / key times, ESRI grid, point clouds. Built where actions only failed: gear train, cam motion, CAD / 3D import, control export, haptic and control analysis, depth planes, DNA alignment, terrain, exports, radar analysis from CFAR. Fabrications removed (including the EM spectrum bug and several empty successes). Host: specialist routing, analysis → CreateGraph, walk binary-file fix, two traversal caps removed. Code: data flow for Python / Rust / JS-TS with graph nodes, structural patterns, dependency sources. UI: edge and node reality.
+**Left, with reasons:** `MASTER_OPEN_ITEMS_2026-12-01.md` §L.
+
 ## Appendix — every commit since 2026-12-01 00:00 (oldest first)
 - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
 - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving
@@ -405,3 +409,35 @@ Data-flow graph nodes and `FlowsTo` (ledger 671 / 506 / 37); transitive dependen
 - d4b4493 CC: depth — plane extraction removes each plane's inliers, no cap of 10, no invented area. EDITED
 - 363b055 CC: MaxQuant proteinGroups reader; five arms that returned success with nothing computed now fail. EDITED
 - ee024d2 CC: state capture 2026-12-03; no-cap decision recorded
+- 861847c CC: network reader — bgpdump -m tables; commit appendix. EDITED
+- 4c84f51 CC: geospatial — GeocodeReferences: text place references through the real geocoder into GeocodedPlace nodes. EDITED
+- ceb3fe5 CC: code — data-flow graph nodes and FlowsTo edges; transitive dependencies name what pulls them in; scoped npm names kept whole. EDITED
+- 1ed75e7 CC: text — entities get their character span. EDITED
+- 00e002b CC: no cap — jurisdiction ruleset traversal and methodology neighbour hop return everything. EDITED
+- a5c3fa0 CC: invented literal values are absent (sonar, hyperspectral, video, audio, depth). EDITED
+- bb6c63c CC: capture — everything left sorted by why (MASTER_OPEN_ITEMS §K); carried items refreshed
+- 2446330 CC: code — JS / TS arrow functions and class methods are functions; Go doc comments count. EDITED
+- 2055c35 CC: ENVI spectral library reader (was read as a one-band cube). EDITED
+- fcfc50b CC: relationships — stated-link fields and edges for the 27 sensing-modality types; two judged sites. EDITED
+- 5f860c6 CC: relationships — the last 10 types; STEP PMI, glTF UV / morph / key times, OrthoXML readers. EDITED
+- 168ef55 CC: ledger 671 = 543 emitted + 121 reserved + 7 derived + 0 to emit; capture; removed section text restored
+- 8791733 CC: ui — generic node renderer shows which node types are real. EDITED (tsc exit 0)
+- 9f19b6d CC: code — JS destructuring declarations carry data flow. EDITED
+- d828b7b CC: producers — depth cluster volumes, biology regulators from a regulatory network. EDITED
+- a6007ff CC: record why radar detections cannot yet become targets
+- 39f7e02 CC: code — design patterns nominated by structure as well as name. EDITED
+- 5a7fe6a CC: kinematics — gear train from stated meshes, cam motion, mechanisms from CAD / 3D graphs, export, mechanism graphing. EDITED
+- 75c9025 CC: network — pcap / pcapng reader, routing analysis; a blank BGP metric stays absent. EDITED
+- ef67f3d CC: proteomics — MGF spectra measured. EDITED
+- ccbaa2c CC: capture — fork D results and what still fails as not implemented
+- 311f215 CC: text — section headings with several paragraphs are topic candidates. EDITED
+- 48dbe76 CC: EM — signal detection uses a real spectrum (reported a sample index as a frequency). EDITED
+- 72f8ca1 CC: radar unmeasured fields optional + CFAR analysis; depth planes from the raw cloud; control and haptic analysis from files. EDITED
+- 5a9017f CC: capture — fork E results
+- fe0b3dc CC: host — analysis-returning readers reach CreateGraph; captures and BGP tables routed. EDITED
+- 23d74a7 CC: walk — a failed ordinary build no longer stops a file's specialist reader. EDITED
+- adab1b2 CC: dna — native pairwise alignment. EDITED
+- 246f162 CC: geospatial — terrain measures from an ESRI ASCII grid. EDITED
+- bd31514 CC: proteomics — mzML declared spectra; interaction export. EDITED
+- e95093d CC: exports — biology graph formats, IMU JSON. EDITED
+- d0e9b9b CC: chemistry — remove a false 'ring enumeration not implemented' note. EDITED

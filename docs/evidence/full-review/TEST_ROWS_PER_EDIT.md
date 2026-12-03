@@ -417,3 +417,7 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | EM DetectSignals: FFT periodogram replaces time-sample power; median noise floor + test | electromagnetic/main.rs | EDITED | — | 2026-12-03 |
 | host wiring: analysis-returning specialist readers go on to CreateGraph; .pcap/.pcapng → AnalyzeCapture, show ip bgp → AnalyzeRoutingTopology; routing tests | specialist_readers.rs, modality_ext.rs, file_reader.rs | EDITED | — | 2026-12-03 |
 | walk: a failed ordinary build still runs the file's specialist reader when the ledger can record it against this content; the build error is returned unchanged (test to write) | graphs.rs, graph_on_link.rs | EDITED | — | 2026-12-03 |
+| dna: native pairwise global / local alignment, affine gaps + 2 tests | dna/{align,main}.rs | EDITED | — | 2026-12-03 |
+| geospatial: ESRI ASCII grid reader; slope / aspect / hillshade / TRI / TPI / roughness + test (action-level test to write) | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
+| proteomics: mzML declared spectra + test; SIF / TSV interaction export | proteomics/{mzml,main}.rs | EDITED | — | 2026-12-03 |
+| exports: biology GraphML / Cytoscape / TSV + test; IMU JSON (action-level tests to write) | biology/{export,main}.rs, IMU/main.rs | EDITED | — | 2026-12-03 |

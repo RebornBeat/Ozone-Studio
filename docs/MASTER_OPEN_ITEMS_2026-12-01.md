@@ -112,3 +112,51 @@ Original text, kept:
 - Kinematics: URDF has no gear joint type and there is no MJCF reader, so no model reader sets a Gear joint.
 - 2026-12-03 still not built (fork E): sonar vendor formats (XTF, JSF, S7K, GSF); thermal Analyze (a CSV grid states no unit); sound localisation / spectrogram images / live streams; depth mesh reconstruction and frame fusion; radar raw IQ files, pulse compression, SAR; haptic FSR calibration.
 - 2026-12-03 host wiring: NOT wired — depth Segment / ExtractPlanes (parameters no file states), haptic Analyze (sample rate, sensor model), control Analyze (no single-file route), biology regulatory network (no signature to route on), radar CFAR (inline IQ), MGF (measurements only); analyses returned to methodology steps are not passed to CreateGraph by any step found (walk code not fully audited); text flow cannot request geospatial GeocodeReferences. (The walk-attachment case is FIXED 2026-12-03: the specialist reader runs even when the ordinary build fails, if the file's row is new or for the same content.)
+
+## L. CURRENT: everything left, after all forks (2026-12-03, HEAD d0e9b9b). Supersedes §K, which is kept above as the record.
+
+**Nothing written since 2026-12-01 has been compiled, tested or run.** "Built" below means edited, parsed and checked by `tools/edit_check/shape_check.py` (0 findings on 94 files; it is not a type checker).
+
+### L1. To make it WORK (needs a build and runs; no editing can replace this)
+1. Compile the host and every modality crate; fix what fails. Order: `shared/` users first (judge, k_validation, xml, modality_ext), then host `cargo check`, then each crate with -j1 and a memory cap.
+2. Run the unit tests written in this phase.
+3. UI: build and look (type check passes; nothing has been viewed).
+4. Live: link one real file per new reader; run each judged site against a real model (co-expression asks one question per protein, uncapped by decision); walk with an attached binary file; privacy chip, T4 retry, review store, grafts, gate spans, cross-modal links.
+5. Parity: native Python / Rust code paths; text Path 1 / 2 / 3.
+6. Check against real exports: STEP PMI (its test file is hand-written), MaxQuant, haproxy, bgpdump, pcapng, OrthoXML, MGF / mzML, ENVI library.
+
+### L2. Relationships
+671 declared = 543 emitted + 121 reserved with a reason + 7 derived + **0 to emit**. What is open is PRODUCERS: many types appear only when a caller of `CreateGraph` fills the stating field (`TO_EMIT_NEXT_ALL` §E, §F, F.1, F.2).
+
+### L3. Still not built (each fails and says so)
+| area | left | why |
+|---|---|---|
+| depth | mesh reconstruction, frame fusion | need normals / poses and a surface algorithm; not attempted |
+| radar | raw IQ files, pulse compression, SAR | file format / parameters unstated |
+| sonar | vendor formats XTF, JSF, S7K, GSF; echo / target detector | binary readers not written |
+| thermal | Analyze | a CSV grid states no temperature unit |
+| sound | vocalization detector, localisation, spectrogram images, live streams | not attempted; a judge cannot hear audio |
+| haptic | FSR calibration | coefficient order unstated |
+| network | OSPF / IS-IS databases, MRT binary, looking glass, discovery | summaries lack masks / adjacencies; no tool path looked for |
+| proteomics | pathway mapping, interaction databases, docking, structure; identification from spectra | need databases / engines |
+| dna | annotation, variant calling, structure prediction, multiple alignment | need external tools |
+| geospatial | viewshed, hydrology, curvature; OSM near-query | not written; tool output not checked |
+| 3D | streaming mesh readers | readers would need rewriting |
+| chemistry, math | SMARTS, MACCS; multi-symbol / general roots | need a query or algebra engine |
+| exports | BCI native, hyperspectral | the graph does not hold the needed data |
+| kinematics | cam profiles other than angle / lift; Gear joints from model files | URDF has no gear joint type; no MJCF reader |
+
+### L4. Host wiring not done
+depth Segment / ExtractPlanes, haptic Analyze, control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain: their parameters or signatures are not stated by a file. Analyses returned to methodology steps are not passed to `CreateGraph` by any step found (walk code not fully audited). The text flow cannot request `GeocodeReferences`.
+
+### L5. Other editable items not built
+Code: flows across calls and files; data flow in other languages; destructuring assignments without `let` and member targets; cross-file identifiers other than types, glob imports, re-exports; Rust classes / imports from the native parser; non-call uses inside bodies. Text: none of the listed items remain. Lexeme-hub join beyond EEG / audio / text. UI J16.
+
+### L6. Needs data or a source
+BCI labelled data; learners over judgement hits; status-bar contribution counters.
+
+### L7. Needs your decision
+Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; `Method` / field nodes.
+
+### L8. Not re-verified
+`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (older open lines, not triaged one by one). Stub sweeps look for particular shapes, so a fake success of another shape could remain. J11 (EEG band power) is marked built from the ledger and an action that exists, not from a run.
