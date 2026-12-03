@@ -330,3 +330,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03 fork C: depth/{main,pointcloud}.rs, biology/{main,grn}.rs.
 - 2026-12-03: code/main.rs (structural pattern nomination).
 - 2026-12-03 fork D: new kinematics/{mechanism,import}.rs, network/pcap.rs, proteomics/mgf.rs; kinematics, network (main, netconf), proteomics main.rs.
+- 2026-12-03: text/main.rs (hub heading topics).

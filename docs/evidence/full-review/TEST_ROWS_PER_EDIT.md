@@ -409,3 +409,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | kinematics: gear train (stated meshes), cam follower, from-CAD / ImportFromCAD / ImportFrom3D / ExportToControl; mechanism links and joints graphed; linkage joints tied to links + tests (action-level tests to write) | kinematics/{main,mechanism,import}.rs | EDITED | — | 2026-12-03 |
 | network: native pcap / pcapng; show ip bgp / bgpdump / ip route analysis; RoutedThrough from routing entries; blank BGP metric absent (RoutingEntry.metric optional) + tests | network/{main,netconf,pcap}.rs | EDITED | — | 2026-12-03 |
 | proteomics: MGF spectra measured + test (no identification) | proteomics/{main,mgf}.rs | EDITED | — | 2026-12-03 |
+| text: section headings over several paragraphs are topic candidates (judged like recurring subjects) + test | text/main.rs | EDITED | — | 2026-12-03 |

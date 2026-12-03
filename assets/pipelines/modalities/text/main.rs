@@ -2304,6 +2304,15 @@ struct FallbackCandidate {
 
 /// Parse the host-exported fallback chain. Order defines the walk; when
 /// free_only is set, paid candidates are filtered out.
+/// Section headings (heading marks stripped) whose section holds more than one paragraph, with the paragraph count.
+fn hub_headings(sections: &[SectionNode], paragraphs: &[ParagraphNode]) -> Vec<(String, usize)> {
+    sections.iter().filter_map(|s| {
+        let n = paragraphs.iter().filter(|p| p.parent_section == Some(s.node_id)).count();
+        let heading = s.content.trim().trim_start_matches('#').trim().to_string();
+        (n > 1 && !heading.is_empty()).then(|| (heading, n))
+    }).collect()
+}
+
 /// Character offsets of each entity's first exact occurrence in its chunk's cleaned text; entities that already have a position are left alone.
 fn locate_entity_spans(chunks: &mut [ProcessedChunk]) {
     for chunk in chunks.iter_mut() {
@@ -5551,6 +5560,36 @@ Return ONLY valid JSON with a single one-word answer:
                     chunks[ci].topics.push(display);
                 } else {
                     catch_rejected_candidate("topic_by_traversal", "topic_vote", chunks[sents[0].0].index, &serde_json::json!({ "candidate": display, "sentences": sents.len() }), shown.first().copied().unwrap_or(""));
+                }
+            }
+        }
+
+        // HUB-NODE TOPICS (2026-12-03): a section heading whose section `Contains` more than one paragraph is a topic CANDIDATE too (the fan-out nominates; the same strength-N
+        // yes/no decides, shown the heading and as many of that chunk's sentences as fit a quarter of the reading window). Same switch as above.
+        if std::env::var("OZONE_TEXT_TOPIC_TRAVERSAL").map(|v| v != "0").unwrap_or(true) {
+            let mut have: std::collections::HashSet<String> = chunks.iter().flat_map(|c| c.topics.iter().map(|t| t.trim().to_lowercase())).collect();
+            let candidates: Vec<(usize, String, usize)> = chunks.iter().enumerate().flat_map(|(ci, c)| hub_headings(&c.section_nodes, &c.paragraph_nodes).into_iter().map(move |(h, n)| (ci, h, n))).collect();
+            let budget = active_window_tokens().map(|w| (w / 4).max(256));
+            for (ci, heading, paragraphs) in candidates {
+                if !have.insert(heading.to_lowercase()) { continue; }
+                let (mut shown, mut used): (Vec<String>, usize) = (Vec::new(), 0);
+                for sn in &chunks[ci].sentence_nodes {
+                    let c = context_assemble::estimate_tokens(&sn.content) + 8;
+                    if budget.map(|b| !shown.is_empty() && used + c > b).unwrap_or(false) { break; }
+                    used += c; shown.push(sn.content.clone());
+                }
+                let q = format!(r#"A section titled "{heading}" holds {paragraphs} paragraphs. Sentences of the surrounding text (in order):
+
+{list}
+
+QUESTION: is "{heading}" one of the topics this text is about (not a generic structural title such as an introduction, summary or appendix)?
+
+Return ONLY valid JSON with a single one-word answer:
+{{"answer": "YES"}} or {{"answer": "NO"}}"#, list = shown.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"));
+                if self.confirm_times_yes(q, k_validation::configured_strength()).await {
+                    chunks[ci].topics.push(heading);
+                } else {
+                    catch_rejected_candidate("topic_by_traversal", "hub_heading_vote", chunks[ci].index, &serde_json::json!({ "candidate": heading, "paragraphs": paragraphs }), shown.first().map(String::as_str).unwrap_or(""));
                 }
             }
         }
@@ -10039,6 +10078,14 @@ mod tests {
 #[cfg(test)]
 mod entity_span_tests {
     use super::*;
+    #[test]
+    fn only_headings_over_several_paragraphs_are_hubs() {
+        let pos = TextPosition::default();
+        let section = |id: u64, t: &str| SectionNode { node_id: id, node_type: GrammarNodeType::default(), content: t.to_string(), level: 1, formatting_pattern: None, parent_section: None, position: pos.clone() };
+        let para = |id: u64, s: u64| ParagraphNode { node_id: id, node_type: GrammarNodeType::default(), sentence_count: 1, parent_section: Some(s), position: pos.clone() };
+        let got = hub_headings(&[section(1, "## Pumps"), section(2, "Notes")], &[para(10, 1), para(11, 1), para(12, 2)]);
+        assert_eq!(got, vec![("Pumps".to_string(), 2)]);
+    }
     #[test]
     fn first_exact_occurrence_in_characters_and_nothing_for_absent_names() {
         let entity = |t: &str| ExtractedEntity { text: t.to_string(), entity_type: "PERSON".to_string(), start_offset: None, end_offset: None };
