@@ -427,7 +427,9 @@ pub struct MaterialComponent {
     pub material_id: u64,
     pub name: String,
     pub material_class: MaterialClass,
-    pub abundance_fraction: f32,            // 0.0–1.0 scene-wide
+    /// 2026-12-03: absent when no unmixing measured it
+    #[serde(default)]
+    pub abundance_fraction: Option<f32>,            // 0.0–1.0 scene-wide
     pub pixel_count: u32,
     pub dominant_wavelength_nm: Option<f32>,
     pub key_absorption_features: Vec<AbsorptionFeature>,
@@ -1551,10 +1553,10 @@ impl PipelineExecutor {
                 nodes.push(HyperspectralGraphNode {
                     node_id: mid,
                     node_type: HyperspectralNodeType::MaterialComponentNode,
-                    content: format!("Material: {} ({:?}) abundance={:.2} pixels={}",
+                    content: format!("Material: {} ({:?}) abundance={:?} pixels={}",
                         mat.name, mat.material_class, mat.abundance_fraction, mat.pixel_count),
                     material_name: Some(mat.name.clone()),
-                    abundance_fraction: Some(mat.abundance_fraction),
+                    abundance_fraction: mat.abundance_fraction,
                     dominant_wavelength_nm: mat.dominant_wavelength_nm,
                     geo_location: mat.geo_locations.first().copied(),
                     materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Material/{}", project_id, graph_id, mat.material_id)),
@@ -2284,7 +2286,7 @@ impl PipelineExecutor {
                             material_id: executor.generate_id(),
                             name: material_name,
                             material_class: MaterialClass::Unknown,
-                            abundance_fraction: 1.0, pixel_count: 1,
+                            abundance_fraction: None, pixel_count: 1,
                             key_absorption_features: features,
                             ..Default::default()
                         }),

@@ -731,7 +731,9 @@ pub struct AudioQuality {
     /// Music quality score (for music content)
     pub music_quality: Option<f32>,
     /// Overall quality score
-    pub overall_score: f32,
+    /// 2026-12-03: absent — there is no calibrated quality model (was 0.0, which reads as "worst")
+    #[serde(default)]
+    pub overall_score: Option<f32>,
     /// Quality issues
     pub issues: Vec<QualityIssue>,
 }
@@ -2485,7 +2487,7 @@ async fn analyze_audio(
             noise_floor_db: noise_floor_db as f32,
             speech_clarity: None,
             music_quality: None,
-            overall_score: 0.0,
+            overall_score: None,
             issues,
         },
         loudness_lufs: loudness as f32,

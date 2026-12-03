@@ -371,8 +371,9 @@ pub struct Keyframe {
     pub timestamp: f32,
     /// Why this frame is significant
     pub significance: KeyframeSignificance,
-    /// Significance score
-    pub score: f32,
+    /// Significance score. 2026-12-03: absent — keyframes read from the container carry none (was a literal 1.0)
+    #[serde(default)]
+    pub score: Option<f32>,
     /// Objects detected in frame
     pub objects: Vec<DetectedObject>,
     /// Scene ID this keyframe belongs to
@@ -1316,7 +1317,7 @@ fn analyze_video_blocking(
                         frame_number: (t * fps).round() as u64,
                         timestamp: t as f32,
                         significance: if at_start { KeyframeSignificance::SceneStart } else { KeyframeSignificance::Periodic },
-                        score: 1.0,
+                        score: None,
                         objects: Vec::new(),
                         scene_id: scene.map(|s| s.scene_id.clone()),
                         shot_id: None,
@@ -1668,7 +1669,7 @@ async fn create_graph(
                     from_node: scene_node_id,
                     to_node: kf_node_id,
                     edge_type: VideoEdgeType::Contains,
-                    weight: keyframe.score,
+                    weight: keyframe.score.unwrap_or(1.0), // structural edge weight when the keyframe has no score
                     properties: HashMap::new(),
                 });
             }

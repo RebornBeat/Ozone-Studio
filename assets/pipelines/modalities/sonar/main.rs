@@ -346,8 +346,12 @@ pub enum SonarClutterType {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BathymetryData {
     pub data_id: u64,
-    pub grid_resolution_m: f32,
-    pub coverage_area_km2: f32,
+    /// 2026-12-03: absent when nothing measured it (was a literal)
+    #[serde(default)]
+    pub grid_resolution_m: Option<f32>,
+    /// 2026-12-03: absent when nothing measured it (was a literal)
+    #[serde(default)]
+    pub coverage_area_km2: Option<f32>,
     pub min_depth_m: f32,
     pub max_depth_m: f32,
     pub mean_depth_m: f32,
@@ -1449,7 +1453,7 @@ async fn create_graph(
         nodes.push(SonarGraphNode {
             node_id: bathy_root_id,
             node_type: SonarNodeType::BathymetricNode,
-            content: format!("Bathymetry: {:.1}km² res={:.1}m depth={:.0}–{:.0}m",
+            content: format!("Bathymetry: {:?}km² res={:?}m depth={:.0}–{:.0}m",
                 bathy.coverage_area_km2, bathy.grid_resolution_m, bathy.min_depth_m, bathy.max_depth_m),
             depth_m: Some(bathy.mean_depth_m),
             materialized_path: Some(format!("/Modalities/Sonar/Project_{}/Graph_{}/Bathymetry", project_id, graph_id)),
@@ -1875,7 +1879,7 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
                 success: true,
                 bathymetry: Some(BathymetryData {
                     data_id: executor.generate_id(),
-                    grid_resolution_m: 1.0, coverage_area_km2: 0.01,
+                    grid_resolution_m: None, coverage_area_km2: None,
                     min_depth_m: min_d, max_depth_m: max_d, mean_depth_m: mean_d,
                     depth_grid: Vec::new(), geo_extent: None,
                     coordinate_reference, features: Vec::new(),

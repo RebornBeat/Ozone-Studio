@@ -391,3 +391,6 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | code: transitive dependency names the listed dependencies that pull it in (`via`; Cargo.lock, package-lock.json); scoped npm package names kept whole; test | code/main.rs | EDITED | — | 2026-12-03 |
 | geospatial: GeocodeReferences — text place references → real geocoder → GeocodedPlace nodes (every result kept, unplaced names noted) | geospatial/main.rs | EDITED | — | 2026-12-03 |
 | code: data-flow graph — Parameter / Variable nodes and FlowsTo edges from measured flows; UI renderer; ledger 671 | code/main.rs, ui codeEdges.ts, ledger | EDITED (tsc exit 0) | — | 2026-12-03 |
+| text: entities without a position get their first exact occurrence (character offsets) + test | text/main.rs | EDITED | — | 2026-12-03 |
+| no-cap: jurisdiction ruleset traversal (was 50) and methodology neighbour hop (default 100) return everything | jurisdiction.rs, zsei/query.rs | EDITED | — | 2026-12-03 |
+| invented literals absent: sonar bathymetry resolution / area, hyperspectral abundance 1.0, video keyframe score 1.0, audio overall quality 0.0, depth change point count 1 (now the node's own) | sonar, hyperspectral, video, audio, depth main.rs | EDITED | — | 2026-12-03 |

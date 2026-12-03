@@ -519,7 +519,9 @@ pub struct ChangeRegion {
     pub change_id: u64,
     pub centroid: [f64; 3],
     pub bounding_box: BoundingBox3D,
-    pub point_count: u32,
+    /// 2026-12-03: the points of the changed node, absent when it states none (was always 1)
+    #[serde(default)]
+    pub point_count: Option<u32>,
     pub change_type: ChangeType3D,
     pub magnitude_m: f32,           // mean distance between reference and current
 }
@@ -1628,7 +1630,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         let cid = node_id;
         nodes.push(DepthGraphNode {
             node_id: cid, node_type: DepthNodeType::ChangeDetectionNode,
-            content: format!("Change [{:?}]: pts={} magnitude={:.3}m",
+            content: format!("Change [{:?}]: pts={:?} magnitude={:.3}m",
                 chg.change_type, chg.point_count, chg.magnitude_m),
             centroid: Some(chg.centroid), bounding_box: Some(chg.bounding_box.clone()),
             materialized_path: Some(format!("/Modalities/Depth/Project_{}/Graph_{}/Change/{}", project_id, graph_id, chg.change_id)),
@@ -1971,16 +1973,16 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             let cur_graph = executor.load_graph(current_graph_id)?;
             // Compare cluster centroids between reference and current
             let ref_centroids: Vec<[f64; 3]> = ref_graph.nodes.iter().filter_map(|n| n.centroid).collect();
-            let cur_centroids: Vec<[f64; 3]> = cur_graph.nodes.iter().filter_map(|n| n.centroid).collect();
+            let cur_centroids: Vec<([f64; 3], Option<u32>)> = cur_graph.nodes.iter().filter_map(|n| n.centroid.map(|c| (c, n.point_count.map(|p| p as u32)))).collect();
             let mut changes: Vec<ChangeRegion> = Vec::new();
-            for cur in &cur_centroids {
+            for (cur, cur_points) in &cur_centroids {
                 let min_dist = ref_centroids.iter().map(|r| {
                     ((cur[0]-r[0]).powi(2)+(cur[1]-r[1]).powi(2)+(cur[2]-r[2]).powi(2)).sqrt() as f32
                 }).fold(f32::INFINITY, f32::min);
                 if min_dist > change_threshold_m {
                     changes.push(ChangeRegion {
                         change_id: executor.generate_id(),
-                        centroid: *cur, point_count: 1,
+                        centroid: *cur, point_count: *cur_points,
                         change_type: ChangeType3D::Added,
                         magnitude_m: min_dist,
                         bounding_box: BoundingBox3D { center: *cur, ..Default::default() },
