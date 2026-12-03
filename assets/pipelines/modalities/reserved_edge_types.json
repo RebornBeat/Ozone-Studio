@@ -453,11 +453,14 @@
   ],
   "radar_judged_2026_12_03": [
    "InterferesWith (judged: target inside clutter region)"
+  ],
+  "code_flows_2026_12_03": [
+   "FlowsTo (new type 2026-12-03: name-level data flow inside a function)"
   ]
  },
  "summary_2026_12_01": {
-  "declared": 670,
-  "emitted": 505,
+  "declared": 671,
+  "emitted": 506,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
   "to_emit_next": 37

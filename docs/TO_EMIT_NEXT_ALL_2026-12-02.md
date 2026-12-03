@@ -5,7 +5,7 @@
 **Read this about "built".** Most of these edges come from lists in the analysis structures (`routing_entries`, `shader_nodes`, `parametric_relations` …). The graph builder now turns them
 into edges, but an edge only appears when a reader, a caller or a model fills that list. Which lists a native reader fills today was **not** checked per list.
 
-Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (670 declared = 505 emitted + 121 reserved + 7 derived + 37 to emit).
+Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (671 declared = 506 emitted + 121 reserved + 7 derived + 37 to emit (671: `FlowsTo` added 2026-12-03)).
 
 ## A. Built from stated data (29)
 

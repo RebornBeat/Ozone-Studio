@@ -232,6 +232,7 @@
    "DependsOn",
    "Exports",
    "Extends",
+   "FlowsTo",
    "Implements",
    "Imports",
    "References",

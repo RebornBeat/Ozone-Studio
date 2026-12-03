@@ -388,3 +388,6 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | reader: MaxQuant proteinGroups.txt → proteins + per-sample expression (ReadProteinGroups, AnalyzeMassSpec MaxQuant_TXT; excluded rows listed, zeros counted) + test; content-routed | proteomics/{maxquant,main}.rs, modality_ext.rs, adapters.rs | EDITED | — | 2026-12-03 |
 | depth ExtractPlanes removes each plane's inliers (could repeat a plane), no cap of 10, plane area absent (was not an area) | depth/main.rs | EDITED | — | 2026-12-03 |
 | reader: `bgpdump -m` BGP tables → AdvertisesPrefix (last state per peer and prefix, later withdrawal marked, other rows listed) + test; content-routed | network/{netconf,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |
+| code: transitive dependency names the listed dependencies that pull it in (`via`; Cargo.lock, package-lock.json); scoped npm package names kept whole; test | code/main.rs | EDITED | — | 2026-12-03 |
+| geospatial: GeocodeReferences — text place references → real geocoder → GeocodedPlace nodes (every result kept, unplaced names noted) | geospatial/main.rs | EDITED | — | 2026-12-03 |
+| code: data-flow graph — Parameter / Variable nodes and FlowsTo edges from measured flows; UI renderer; ledger 671 | code/main.rs, ui codeEdges.ts, ledger | EDITED (tsc exit 0) | — | 2026-12-03 |

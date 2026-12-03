@@ -304,6 +304,77 @@ fn read_lock(manifest_path: &str) -> Option<(String, std::collections::HashSet<S
     None
 }
 
+/// The package an external import names: its first path segment, or `@scope/name` for a scoped npm package (2026-12-03: it was cut to `scope`, which no manifest lists).
+fn import_package(module: &str) -> String {
+    if let Some(rest) = module.strip_prefix('@') {
+        let mut parts = rest.splitn(3, '/');
+        if let (Some(scope), Some(name)) = (parts.next(), parts.next()) {
+            if !scope.is_empty() && !name.is_empty() { return format!("@{scope}/{name}"); }
+        }
+    }
+    module.trim_start_matches(|c: char| c == '@' || c == '/').split(|c: char| c == '/' || c == '.' || c == ':').find(|p| !p.is_empty()).unwrap_or(module).to_string()
+}
+
+/// Who depends on whom, as the lockfile states it (2026-12-03): package → the packages it depends on, names normalised (`-` → `_`). Cargo.lock and package-lock.json (v2+ and v1);
+/// other lockfiles give an empty map (no `via` is claimed for them).
+fn lock_graph(lock_path: &str, text: &str) -> HashMap<String, Vec<String>> {
+    let norm = |n: &str| n.replace('-', "_");
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let file = std::path::Path::new(lock_path).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    match file {
+        "Cargo.lock" => {
+            let (mut name, mut in_deps): (Option<String>, bool) = (None, false);
+            for line in text.lines() {
+                let t = line.trim();
+                if t == "[[package]]" { name = None; in_deps = false; continue; }
+                if let Some(n) = t.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) { name = Some(norm(n)); continue; }
+                let mut items = if let Some(rest) = t.strip_prefix("dependencies = [") { in_deps = true; rest } else if in_deps { t } else { continue };
+                if let Some(end) = items.find(']') { items = &items[..end]; in_deps = false; }
+                let Some(owner) = name.as_ref() else { continue };
+                // each quoted entry is `name` or `name version`
+                for dep in items.split('"').skip(1).step_by(2) {
+                    if let Some(d) = dep.split_whitespace().next() { out.entry(owner.clone()).or_default().push(norm(d)); }
+                }
+            }
+        }
+        "package-lock.json" => {
+            let Ok(v) = serde_json::from_str::<Value>(text) else { return out };
+            if let Some(o) = v.get("packages").and_then(|x| x.as_object()) {
+                for (key, entry) in o {
+                    let Some(owner) = key.rsplit("node_modules/").next().filter(|_| key.contains("node_modules/")) else { continue };
+                    for section in ["dependencies", "peerDependencies", "optionalDependencies"] {
+                        if let Some(d) = entry.get(section).and_then(|x| x.as_object()) { out.entry(norm(owner)).or_default().extend(d.keys().map(|k| norm(k))); }
+                    }
+                }
+            }
+            if let Some(o) = v.get("dependencies").and_then(|x| x.as_object()) {
+                for (owner, entry) in o {
+                    if let Some(d) = entry.get("requires").and_then(|x| x.as_object()) { out.entry(norm(owner)).or_default().extend(d.keys().map(|k| norm(k))); }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The listed (direct / dev …) dependencies from which the lockfile reaches `target`, sorted. Empty when the lockfile's graph does not say.
+fn pulled_in_by(graph: &HashMap<String, Vec<String>>, listed: &std::collections::HashSet<String>, target: &str) -> Vec<String> {
+    let mut parents: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (owner, deps) in graph { for d in deps { parents.entry(d.as_str()).or_default().push(owner.as_str()); } }
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut queue: Vec<&str> = vec![target];
+    let mut found: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    while let Some(x) = queue.pop() {
+        for &p in parents.get(x).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if !seen.insert(p) { continue; }
+            if listed.contains(p) { found.insert(p.to_string()); }
+            queue.push(p);
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// Nominate (token 3-shingle Jaccard neighbours) and JUDGE (strength-N yes/no) one relation over `(id, source)` items; pairs too long for the reading window are cut into line
 /// pieces and judged piece-level. Shared by the `NominateAndJudge` action and the project-level caller `JudgeProjectRelations`.
 async fn nominate_and_judge(relation: &str, items: Vec<(String, String)>, k: usize, prior: &[Value]) -> Result<Value, String> {
@@ -2097,6 +2168,8 @@ pub enum CodeEdgeType {
     AlternativeTo,
     Refactors,
     Tests,
+    /// 2026-12-03: a name-level data flow inside a function (spec §8)
+    FlowsTo,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -3936,7 +4009,7 @@ fn build_graph_nodes_edges(
                 // CALL-GRAPH ORDERING (2026-09-29): entry-point flag + call
                 // sequence position ride as node attributes — UI/order
                 // consumers sort and filter on these without schema changes.
-                // DATA FLOW (spec §8, 2026-12-01): the function's name-level flows (native Python path) ride as one property; graph-level DataFlow nodes are not modelled.
+                // DATA FLOW (spec §8, 2026-12-01): the function's name-level flows (native Python path) ride as one property; graph-level nodes and `FlowsTo` edges are built below.
                 if !func.data_flow.is_empty() {
                     props.insert("data_flow".to_string(), serde_json::json!(func.data_flow));
                 }
@@ -3960,6 +4033,39 @@ fn build_graph_nodes_edges(
 
         function_name_to_id.insert(func.name.clone(), func_node_id);
         node_id += 1;
+
+        // DATA-FLOW GRAPH (spec §8, 2026-12-03): the function's measured name-level flows become `Parameter` / `Variable` nodes it Contains, joined by `FlowsTo`
+        // (properties: flow_type, line). `<return>` is a node with role "return". Names are scoped to this function; one edge per (from, to, flow_type), first line.
+        let mut flow_nodes: HashMap<String, u64> = HashMap::new();
+        let mut seen_flows: std::collections::HashSet<(u64, u64, String)> = std::collections::HashSet::new();
+        for flow in &func.data_flow {
+            let (Some(from), Some(to), Some(flow_type)) = (flow["from"].as_str(), flow["to"].as_str(), flow["flow_type"].as_str()) else { continue };
+            let mut ends = [0u64; 2];
+            for (slot, name) in [from, to].into_iter().enumerate() {
+                ends[slot] = match flow_nodes.get(name) {
+                    Some(&id) => id,
+                    None => {
+                        let id = node_id;
+                        node_id += 1;
+                        let is_parameter = func.parameters.iter().any(|p| p.name == name);
+                        let mut properties = HashMap::new();
+                        properties.insert("scope".to_string(), serde_json::json!("local"));
+                        properties.insert("function".to_string(), serde_json::json!(func.name));
+                        if name == "<return>" { properties.insert("role".to_string(), serde_json::json!("return")); }
+                        nodes.push(CodeGraphNode { node_id: id, node_type: if is_parameter { CodeNodeType::Parameter } else { CodeNodeType::Variable }, name: name.to_string(), position: None, properties });
+                        edges.push(CodeGraphEdge { from_node: func_node_id, to_node: id, edge_type: CodeEdgeType::Contains, weight: 1.0, properties: HashMap::new() });
+                        flow_nodes.insert(name.to_string(), id);
+                        id
+                    }
+                };
+            }
+            if seen_flows.insert((ends[0], ends[1], flow_type.to_string())) {
+                let mut properties = HashMap::new();
+                properties.insert("flow_type".to_string(), serde_json::json!(flow_type));
+                properties.insert("line".to_string(), flow["line"].clone());
+                edges.push(CodeGraphEdge { from_node: ends[0], to_node: ends[1], edge_type: CodeEdgeType::FlowsTo, weight: 1.0, properties });
+            }
+        }
     }
 
     // Class nodes
@@ -4098,6 +4204,8 @@ fn build_graph_nodes_edges(
     let manifest = analysis.file_path.as_deref().and_then(read_manifest);
     let lock = manifest.as_ref().and_then(|(mp, _)| read_lock(mp));
     let requirements = manifest.as_ref().map(|(mp, _)| manifest_requirements(mp)).unwrap_or_default();
+    let dependency_graph = lock.as_ref().and_then(|(lp, _)| std::fs::read_to_string(lp).ok().map(|t| lock_graph(lp, &t))).unwrap_or_default();
+    let listed: std::collections::HashSet<String> = manifest.as_ref().map(|(_, m)| m.keys().map(|k| k.replace('-', "_")).collect()).unwrap_or_default();
     for import in &analysis.imports {
         let import_node_id = node_id;
         nodes.push(CodeGraphNode {
@@ -4130,7 +4238,7 @@ fn build_graph_nodes_edges(
         // flag decides (a static, stated on the edge); the package is the first path segment of the module. Direct / dev / peer / transitive
         // classification (direct / dev / build / peer / optional) is read from the nearest manifest (`read_manifest`); transitive needs the lockfile (not read).
         if import.is_external {
-            let package: String = import.module.trim_start_matches(|c: char| c == '@' || c == '/').split(|c: char| c == '/' || c == '.' || c == ':').find(|p| !p.is_empty()).unwrap_or(&import.module).to_string();
+            let package: String = import_package(&import.module);
             edges.push(CodeGraphEdge {
                 from_node: file_node_id,
                 to_node: import_node_id,
@@ -4166,7 +4274,12 @@ fn build_graph_nodes_edges(
                         Some((mp, kind)) => { props.insert("dependency_kind".to_string(), serde_json::json!(kind)); props.insert("manifest".to_string(), serde_json::json!(mp)); }
                         // not listed by the manifest: in the lockfile = TRANSITIVE (stated with the lockfile path); in neither = unclassified (null)
                         None => match lock.as_ref().filter(|(_, names)| names.contains(&package.replace('-', "_")) || names.contains(&package) || go_module(&mut names.iter()).is_some()) {
-                            Some((lp, _)) => { props.insert("dependency_kind".to_string(), serde_json::json!("transitive")); props.insert("lockfile".to_string(), serde_json::json!(lp)); }
+                            Some((lp, _)) => {
+                                props.insert("dependency_kind".to_string(), serde_json::json!("transitive"));
+                                props.insert("lockfile".to_string(), serde_json::json!(lp));
+                                let via = pulled_in_by(&dependency_graph, &listed, &package.replace('-', "_"));
+                                if !via.is_empty() { props.insert("via".to_string(), serde_json::json!(via)); }
+                            }
                             None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
                         },
                     }
@@ -4860,6 +4973,26 @@ fn code_tokens(src: &str) -> Vec<String> {
         else { out.push(x.to_string()); i += 1; }
     }
     out
+}
+
+#[cfg(test)]
+mod dependency_via_tests {
+    use super::*;
+
+    #[test]
+    fn scoped_names_and_the_listed_dependency_that_pulls_in_a_transitive_one() {
+        assert_eq!(import_package("@scope/name/sub/path"), "@scope/name");
+        assert_eq!(import_package("serde::de"), "serde");
+        assert_eq!(import_package("lodash/fp"), "lodash");
+        let lock = "[[package]]\nname = \"app\"\ndependencies = [\n \"tokio\",\n]\n[[package]]\nname = \"tokio\"\ndependencies = [\"mio 0.8\"]\n[[package]]\nname = \"mio\"\ndependencies = [\n \"libc-x\",\n]\n";
+        let g = lock_graph("/p/Cargo.lock", lock);
+        let listed: std::collections::HashSet<String> = ["tokio".to_string()].into_iter().collect();
+        assert_eq!(pulled_in_by(&g, &listed, "libc_x"), vec!["tokio".to_string()]);
+        assert!(pulled_in_by(&g, &listed, "absent").is_empty());
+        let npm = r#"{"packages":{"node_modules/a":{"dependencies":{"b-c":"1"}},"node_modules/b-c":{}}}"#;
+        let g = lock_graph("/p/package-lock.json", npm);
+        assert_eq!(pulled_in_by(&g, &["a".to_string()].into_iter().collect(), "b_c"), vec!["a".to_string()]);
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 //
 // UPDATED 2026-12-01: construction sites now exist for Exports (file → exported symbol), TypeOf (variable → type), DependsOn (file → external import: package,
 // `dependency_kind`, `imported_items`), References (function → class / type named in a parameter / return type, `role`; external type nodes resolved cross-file),
-// Tests (test function → the function it calls). They are REAL. Still schema-only (no construction in the pipeline; the judged `JudgeRelations` results live in the
+// Tests (test function → the function it calls), FlowsTo (2026-12-03: name-level data flow inside a function). They are REAL. Still schema-only (no construction in the pipeline; the judged `JudgeRelations` results live in the
 // semantic sidecar, not in the graph): RelatesTo, SimilarTo, AlternativeTo, Refactors — classified by declared semantics, isReal=false, "not real" style.
 // Unknown strings get the same treatment.
 import type { EdgeClass } from "../graphViewTypes";
@@ -26,6 +26,7 @@ const REAL_EDGE_CLASS: Record<string, EdgeClass> = {
   DependsOn: "dependency",
   References: "dependency",
   Tests: "semantic",
+  FlowsTo: "semantic",
 };
 
 // Declared-only variants, grouped as the CodeEdgeType enum comments group them.
@@ -47,6 +48,8 @@ const REAL_VISUAL: Record<string, EdgeVisual> = {
   DependsOn: { stroke: "#ffcb6b", strokeWidth: 1.6, strokeDasharray: "8 2", arrow: true },
   References: { stroke: "#89ddff", strokeWidth: 1.2, strokeDasharray: "4 2", arrow: true },
   Tests: { stroke: "#c3e88d", strokeWidth: 1.4, strokeDasharray: "1 3", arrow: true },
+  // a data flow between a function's parameters / variables / return: thin pink, long-short dashes
+  FlowsTo: { stroke: "#f07fb0", strokeWidth: 1.1, strokeDasharray: "10 2 2 2", arrow: true },
 };
 
 const NOT_REAL_VISUAL: EdgeVisual = {
