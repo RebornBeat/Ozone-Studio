@@ -116,7 +116,7 @@ For most of the lists behind sections A and B, **no code inside the modality pip
 | electromagnetic | propagation_paths (reflection_surface) | |
 | geospatial | | pois, routes, locations, coverage areas, geocoded places |
 | haptic | texture_descriptors | texture judgements |
-| hyperspectral | spectral_signatures (classification_label) | |
+| hyperspectral | spectral_signatures from image cubes | named signatures from ENVI spectral libraries (built 2026-12-03) |
 | kinematics | | joints (URDF, BVH); whether any reader sets a Gear joint was not checked |
 | math | | proof steps |
 | network | routing_entries, flow_paths, load_balancers (in `CreateGraph`) | `LoadBalancedBy` also from `haproxy.cfg` through `ReadNetworkConfig` (built 2026-12-03) |

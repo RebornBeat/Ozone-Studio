@@ -50,6 +50,30 @@ pub struct Header {
     pub wavelength_units: String,
     pub data_ignore: Option<f64>,
     pub reflectance_scale: Option<f64>,
+    /// 2026-12-03: `file type` and `spectra names` (a spectral library is not an image cube)
+    pub file_type: String,
+    pub spectra_names: Vec<String>,
+}
+
+impl Header {
+    pub fn is_spectral_library(&self) -> bool { self.file_type.to_ascii_lowercase().contains("spectral library") }
+}
+
+/// An ENVI spectral library's spectra: `samples` values per spectrum, `lines` spectra, one band. Each spectrum keeps the library's own name; values are divided by the stated
+/// `reflectance scale factor`. A spectrum containing the ignore value or a non-finite number is listed, not repaired.
+pub fn library_spectra(h: &Header, bytes: &[u8]) -> Result<(Vec<(String, Vec<f64>)>, Vec<String>), String> {
+    if h.bands != 1 { return Err(format!("a spectral library has bands = 1, this header states {}", h.bands)); }
+    if h.spectra_names.len() != h.lines { return Err(format!("the header names {} spectra but states {} lines", h.spectra_names.len(), h.lines)); }
+    if h.samples == 0 || h.lines == 0 { return Err("the library has no values".to_string()); }
+    let values = decode_cube(h, bytes)?;
+    let scale = h.reflectance_scale.filter(|s| *s != 0.0).unwrap_or(1.0);
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    for (name, row) in h.spectra_names.iter().zip(values.chunks(h.samples)) {
+        if row.iter().any(|v| !v.is_finite() || Some(*v) == h.data_ignore) { notes.push(format!("spectrum `{name}` contains ignored or non-finite values: not taken")); continue; }
+        out.push((name.clone(), row.iter().map(|v| v / scale).collect()));
+    }
+    Ok((out, notes))
 }
 
 /// Parses ENVI header text: `key = value`, braces may span lines.
@@ -115,6 +139,8 @@ pub fn parse_header(text: &str) -> Result<Header, String> {
         wavelength_units: map.get("wavelength units").cloned().unwrap_or_default().trim().to_string(),
         data_ignore: map.get("data ignore value").and_then(|s| s.trim().parse().ok()),
         reflectance_scale: map.get("reflectance scale factor").and_then(|s| s.trim().parse().ok()),
+        file_type: map.get("file type").cloned().unwrap_or_default(),
+        spectra_names: map.get("spectra names").map(|s| s.trim_matches(|c| c == '{' || c == '}' || c == ' ').split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect()).unwrap_or_default(),
     })
 }
 
@@ -487,5 +513,19 @@ mod tests {
         let id = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
         assert_eq!(solve_inverse(&id).unwrap(), id);
         assert!(solve_inverse(&[vec![1.0, 2.0], vec![2.0, 4.0]]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    #[test]
+    fn a_spectral_library_keeps_its_names_and_scale() {
+        let h = parse_header("ENVI\nfile type = ENVI Spectral Library\nsamples = 2\nlines = 2\nbands = 1\ndata type = 4\ninterleave = bsq\nbyte order = 0\nreflectance scale factor = 2\nspectra names = {\n grass, dry soil}\n").unwrap();
+        assert!(h.is_spectral_library());
+        let bytes: Vec<u8> = [0.5f32, 1.0, f32::NAN, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let (spectra, notes) = library_spectra(&h, &bytes).unwrap();
+        assert_eq!(spectra, vec![("grass".to_string(), vec![0.25, 0.5])]);
+        assert_eq!(notes.len(), 1);
     }
 }

@@ -1477,6 +1477,26 @@ impl PipelineExecutor {
             Ok(())
         }
 
+        /// An ENVI spectral library as an analysis: one signature per named spectrum, its name as the classification label the library states.
+        fn spectral_library_analysis(executor: &PipelineExecutor, hdr_path: &str, h: &real::Header) -> Result<HyperspectralAnalysisResult, String> {
+            let stem = hdr_path.trim_end_matches(".hdr").trim_end_matches(".HDR").to_string();
+            let data_path = ["", ".sli", ".dat"].iter().map(|e| format!("{stem}{e}")).find(|p| p != hdr_path && std::path::Path::new(p).is_file()).ok_or("the library's data file (.sli) is not next to the header")?;
+            let bytes = std::fs::read(&data_path).map_err(|e| format!("cannot read {data_path}: {e}"))?;
+            let (spectra, notes) = real::library_spectra(h, &bytes)?;
+            if spectra.is_empty() { return Err(format!("no spectrum could be taken: {}", notes.join("; "))); }
+            let unit = h.wavelength_units.to_lowercase();
+            let to_nm = if unit.starts_with("micro") || unit == "um" || unit == "µm" { 1000.0 } else { 1.0 };
+            let wavelengths: Vec<f32> = h.wavelengths.iter().map(|w| (w * to_nm) as f32).collect();
+            let spectral_signatures: Vec<SpectralSignature> = spectra.into_iter().enumerate().map(|(i, (name, values))| SpectralSignature {
+                signature_id: i as u64 + 1, pixel_location: None, geo_location: None, wavelengths_nm: wavelengths.clone(), reflectance_values: values.into_iter().map(|v| v as f32).collect(),
+                radiance_values: None, absorption_features: Vec::new(), identified_materials: Vec::new(), identified_chemicals: Vec::new(), classification_label: Some(name), library_match: None,
+            }).collect();
+            let mut analysis = HyperspectralAnalysisResult { analysis_id: executor.generate_id(), band_count: h.samples as u32, wavelengths_nm: wavelengths.clone(), spectral_signatures, source_description: format!("ENVI spectral library {hdr_path}"), ..Default::default() };
+            analysis.spectral_range_nm = (wavelengths.iter().cloned().fold(f32::INFINITY, f32::min), wavelengths.iter().cloned().fold(f32::NEG_INFINITY, f32::max));
+            if !notes.is_empty() { analysis.source_description.push_str(&format!(" ({})", notes.join("; "))); }
+            Ok(analysis)
+        }
+
         async fn create_graph(
             executor: &PipelineExecutor,
             analysis: HyperspectralAnalysisResult,
@@ -2117,6 +2137,13 @@ impl PipelineExecutor {
                 HyperspectralModalityAction::AnalyzeEnvi { path, judge: run_judge } => {
                     let text = match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
                     let h = match real::parse_header(&text) { Ok(h) => h, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() }) };
+                    // 2026-12-03: a SPECTRAL LIBRARY is a list of named spectra, not an image cube (it was read as a one-band cube)
+                    if h.is_spectral_library() {
+                        return Ok(match spectral_library_analysis(&executor, &path, &h) {
+                            Ok(res) => HyperspectralModalityOutput { success: true, analysis: Some(res), ..Default::default() },
+                            Err(e) => HyperspectralModalityOutput { success: false, error: Some(format!("{path}: {e}")), ..Default::default() },
+                        });
+                    }
                     // the data itself is decoded by the same handler (proves the cube is readable; its per-band statistics are reported, nothing invented)
                     let probe_raw = real::try_handle(&serde_json::json!({"type": "ReadEnviCube", "hdr_path": path}).to_string());
                     let probe_raw = match (probe_raw, run_judge) { (Some(s), true) => Some(judge_rx_anomalies(s).await), (p, _) => p };
