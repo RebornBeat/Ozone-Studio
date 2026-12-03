@@ -24,6 +24,7 @@ mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo
 #[path = "../../shared/xml.rs"]
 mod xml;       // the shared native XML reader
 mod orthoxml;  // 2026-12-03: native OrthoXML reader — stated homology
+mod align;     // 2026-12-03: native pairwise global / local alignment
 mod gff;       // 2026-12-02: native GFF3 reader — the file's Parent links give gene → transcript (TranscribesTo)
 mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
@@ -590,8 +591,9 @@ pub struct AlignmentResult {
     pub length: usize,
     /// Identity percentage
     pub identity: f64,
-    /// Similarity percentage
-    pub similarity: f64,
+    /// Similarity percentage. 2026-12-03: absent without a substitution matrix
+    #[serde(default)]
+    pub similarity: Option<f64>,
     /// Gap percentage
     pub gaps: f64,
     /// Consensus sequence
@@ -1400,14 +1402,42 @@ async fn annotate_sequence(
     Err("sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider".to_string())
 }
 
+/// 2026-12-03: NATIVE pairwise alignment of exactly two sequences. NeedlemanWunsch = global, SmithWaterman = local; match +2, mismatch −1 (fixed, stated in the id);
+/// `gap_open` / `gap_extend` are the caller's penalties for an affine gap — when neither is stated, a linear gap of 2 is used (stated in the id). BLAST and the multiple
+/// aligners are not native and are refused by name.
 async fn align_sequences(
-    _sequences: &[SequenceData],
-    _algorithm: AlignmentAlgorithm,
-    _gap_open: f32,
-    _gap_extend: f32,
+    sequences: &[SequenceData],
+    algorithm: AlignmentAlgorithm,
+    gap_open: f32,
+    gap_extend: f32,
 ) -> Result<AlignmentResult, String> {
-    // HONESTY (audit D4): used to return a canned alignment "ATGC--ATGC" with score 85 / identity 80 for any input.
-    Err("sequence alignment is not implemented: no aligner is wired (the previous output was a canned alignment); use the dna-mcp provider".to_string())
+    let local = match algorithm {
+        AlignmentAlgorithm::NeedlemanWunsch => false,
+        AlignmentAlgorithm::SmithWaterman => true,
+        other => return Err(format!("{other:?} is not native: only NeedlemanWunsch and SmithWaterman are run here (use the dna-mcp provider)")),
+    };
+    if sequences.len() != 2 { return Err(format!("pairwise alignment needs exactly 2 sequences, {} were given (multiple alignment is not native)", sequences.len())); }
+    if gap_open < 0.0 || gap_extend < 0.0 { return Err("gap penalties are given as positive numbers".to_string()); }
+    let (a, b) = (sequence_text(&sequences[0])?, sequence_text(&sequences[1])?);
+    let stated = gap_open > 0.0 || gap_extend > 0.0;
+    let scoring = align::Scoring { matched: 2.0, mismatch: 1.0, open: if stated { gap_open as f64 } else { 0.0 }, extend: if stated { gap_extend as f64 } else { 2.0 } };
+    let r = align::align(&a, &b, scoring, local)?;
+    let length = r.a.chars().count();
+    let percent = |n: usize| if length > 0 { 100.0 * n as f64 / length as f64 } else { 0.0 };
+    Ok(AlignmentResult {
+        alignment_id: format!("{} (+2/-1, gap open {} extend {})", if local { "smith-waterman" } else { "needleman-wunsch" }, scoring.open, scoring.extend),
+        score: r.score,
+        length,
+        identity: percent(r.identities),
+        similarity: None,
+        gaps: percent(r.gap_columns),
+        consensus: None,
+        conservation: Vec::new(),
+        aligned_sequences: vec![
+            AlignedSequence { sequence_id: "1".to_string(), name: "sequence 1".to_string(), aligned_sequence: r.a, start: r.a_span.0, end: r.a_span.1 },
+            AlignedSequence { sequence_id: "2".to_string(), name: "sequence 2".to_string(), aligned_sequence: r.b, start: r.b_span.0, end: r.b_span.1 },
+        ],
+    })
 }
 
 async fn find_motifs(
