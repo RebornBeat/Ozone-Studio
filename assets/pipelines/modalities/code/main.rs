@@ -137,6 +137,102 @@ fn read_manifest(file_path: &str) -> Option<(String, HashMap<String, &'static st
     }
 }
 
+/// What the manifest STATES about each package beyond its section (spec §26 `version_constraints`, `depends_on_features`; 2026-12-02): name → (version constraint, features),
+/// copied as written. Keys are normalised like `read_manifest`'s. A row that states no version has none (a path / git dependency, a bare `name` line) — never defaulted.
+fn manifest_requirements(manifest_path: &str) -> HashMap<String, (Option<String>, Vec<String>)> {
+    let mut out: HashMap<String, (Option<String>, Vec<String>)> = HashMap::new();
+    let Ok(text) = std::fs::read_to_string(manifest_path) else { return out };
+    let file = std::path::Path::new(manifest_path).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let quoted = |s: &str| -> Option<String> { let mut it = s.split('"'); it.next()?; it.next().map(String::from) };
+    // a PEP 508 requirement: the name, then whatever constraint follows it (extras in [..] are the features)
+    let pep508 = |req: &str, out: &mut HashMap<String, (Option<String>, Vec<String>)>| {
+        let name: String = req.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.').collect();
+        if name.is_empty() { return; }
+        let mut rest = req[name.len()..].trim_start();
+        let mut features = Vec::new();
+        if let Some(after) = rest.strip_prefix('[') {
+            if let Some((inner, tail)) = after.split_once(']') { features = inner.split(',').map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect(); rest = tail.trim_start(); }
+        }
+        let constraint = rest.split([';', '#']).next().unwrap_or("").trim().trim_end_matches(',').to_string();
+        out.insert(name.to_lowercase().replace('-', "_"), ((!constraint.is_empty()).then_some(constraint), features));
+    };
+    match file {
+        "Cargo.toml" => {
+            let mut in_deps = false;
+            let mut table: Option<String> = None; // `[dependencies.NAME]`
+            for line in text.lines() {
+                let t = line.trim();
+                if t.starts_with('[') {
+                    let h = t.trim_matches(|c| c == '[' || c == ']');
+                    let (sec, tbl) = match h.split_once('.') { Some((a, b)) => (a, Some(b)), None => (h, None) };
+                    let dep_section = matches!(sec, "dependencies" | "dev-dependencies" | "build-dependencies");
+                    in_deps = dep_section && tbl.is_none();
+                    table = if dep_section { tbl.map(|n| n.trim().replace('-', "_")) } else { None };
+                    continue;
+                }
+                if t.starts_with('#') { continue; }
+                let Some((key, value)) = t.split_once('=') else { continue };
+                let (key, value) = (key.trim(), value.trim());
+                let features = |v: &str| -> Vec<String> { v.split_once('[').and_then(|(_, r)| r.split_once(']')).map(|(inner, _)| inner.split(',').map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty()).collect()).unwrap_or_default() };
+                if let Some(name) = &table {
+                    let e = out.entry(name.clone()).or_default();
+                    if key == "version" { e.0 = quoted(value); } else if key == "features" { e.1 = features(value); }
+                } else if in_deps {
+                    let name = key.replace('-', "_");
+                    if value.starts_with('"') { out.insert(name, (quoted(value), Vec::new())); }
+                    else if value.starts_with('{') {
+                        let version = value.split_once("version").and_then(|(_, r)| quoted(r));
+                        let feats = value.split_once("features").map(|(_, r)| features(r)).unwrap_or_default();
+                        out.insert(name, (version, feats));
+                    }
+                }
+            }
+        }
+        "package.json" => {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                for key in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+                    if let Some(o) = v.get(key).and_then(|x| x.as_object()) { for (n, c) in o { out.insert(n.clone(), (c.as_str().map(String::from), Vec::new())); } }
+                }
+            }
+        }
+        "requirements.txt" => { for line in text.lines() { let t = line.trim(); if !t.is_empty() && !t.starts_with('#') && !t.starts_with('-') { pep508(t, &mut out); } } }
+        "go.mod" => {
+            for line in text.lines() {
+                let row = line.trim().strip_prefix("require ").unwrap_or(line.trim());
+                let mut w = row.split_whitespace();
+                if let (Some(module), Some(version)) = (w.next(), w.next()) {
+                    if module.contains('/') && version.starts_with('v') { out.insert(module.to_string(), (Some(version.to_string()), Vec::new())); }
+                }
+            }
+        }
+        "pyproject.toml" => {
+            // quoted PEP 508 strings of the dependency arrays, and Poetry's `name = "constraint"` rows
+            let mut section = String::new();
+            let mut in_array = false;
+            for line in text.lines() {
+                let t = line.trim();
+                if t.starts_with('#') { continue; }
+                if !in_array && t.starts_with('[') && t.ends_with(']') { section = t.trim_matches(|c| c == '[' || c == ']').to_string(); continue; }
+                if !in_array && section.starts_with("tool.poetry") && section.ends_with("dependencies") {
+                    if let Some((n, v)) = t.split_once('=') {
+                        let name = n.trim().to_lowercase().replace('-', "_");
+                        if !name.is_empty() && name != "python" { out.insert(name, (quoted(v), Vec::new())); }
+                    }
+                    continue;
+                }
+                if !in_array && ((section == "project" && t.starts_with("dependencies")) || section == "project.optional-dependencies") && t.contains('[') { in_array = true; }
+                if in_array {
+                    let items = match t.split_once('[') { Some((head, rest)) if head.contains('=') => rest, _ => t };
+                    for (i, part) in items.split('"').enumerate() { if i % 2 == 1 { pep508(part, &mut out); } }
+                    if items.split('"').step_by(2).any(|outside| outside.contains(']')) { in_array = false; }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The package names one lockfile resolves (2026-12-02: yarn / pnpm / poetry / Pipfile / go.sum added). Python names are lower-cased with `-` → `_`; Go keeps the full module path.
 fn lock_names(lock: &str, text: &str, names: &mut std::collections::HashSet<String>) {
     match lock {
@@ -3989,6 +4085,7 @@ fn build_graph_nodes_edges(
     // Import nodes + edges
     let manifest = analysis.file_path.as_deref().and_then(read_manifest);
     let lock = manifest.as_ref().and_then(|(mp, _)| read_lock(mp));
+    let requirements = manifest.as_ref().map(|(mp, _)| manifest_requirements(mp)).unwrap_or_default();
     for import in &analysis.imports {
         let import_node_id = node_id;
         nodes.push(CodeGraphNode {
@@ -4056,6 +4153,11 @@ fn build_graph_nodes_edges(
                             Some((lp, _)) => { props.insert("dependency_kind".to_string(), serde_json::json!("transitive")); props.insert("lockfile".to_string(), serde_json::json!(lp)); }
                             None => { props.insert("dependency_kind".to_string(), serde_json::Value::Null); }
                         },
+                    }
+                    // what the manifest states for this package (as written); nothing stated = no property
+                    if let Some((version, features)) = requirements.get(&package.replace('-', "_")).or_else(|| requirements.get(&package)).or_else(|| go_module(&mut requirements.keys()).and_then(|k| requirements.get(&k))) {
+                        if let Some(v) = version { props.insert("version_constraint".to_string(), serde_json::json!(v)); }
+                        if !features.is_empty() { props.insert("depends_on_features".to_string(), serde_json::json!(features)); }
                     }
                     props.insert("basis".to_string(), serde_json::json!("import flagged external by the extractor (a nomination for 'package dependency'; dependency_kind from the nearest manifest where it lists the package)"));
                     props
@@ -4758,6 +4860,25 @@ mod lockfile_tests {
         assert!(names("Pipfile.lock", r#"{"default":{"requests":{}},"develop":{"pytest":{}}}"#).len() == 2);
         assert!(names("go.sum", "github.com/pkg/errors v0.9.1 h1:abc\n").contains("github.com/pkg/errors"));
     }
+    #[test]
+    fn version_constraints_and_features_are_copied_as_written() {
+        let dir = std::env::temp_dir().join(format!("oz_rq_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = dir.join("Cargo.toml");
+        std::fs::write(&c, "[dependencies]\nserde = { version = \"1.0\", features = [\"derive\", \"rc\"] }\nregex = \"1.10\"\nlocal = { path = \"../x\" }\n[dependencies.tokio]\nversion = \"1.35\"\nfeatures = [\"full\"]\n").unwrap();
+        let r = manifest_requirements(c.to_str().unwrap());
+        assert_eq!(r["serde"], (Some("1.0".to_string()), vec!["derive".to_string(), "rc".to_string()]));
+        assert_eq!(r["regex"].0.as_deref(), Some("1.10"));
+        assert_eq!(r["local"].0, None, "a path dependency states no version");
+        assert_eq!(r["tokio"], (Some("1.35".to_string()), vec!["full".to_string()]));
+        let q = dir.join("requirements.txt");
+        std::fs::write(&q, "requests[socks]>=2.31,<3  # http\nrich\n").unwrap();
+        let r = manifest_requirements(q.to_str().unwrap());
+        assert_eq!(r["requests"], (Some(">=2.31,<3".to_string()), vec!["socks".to_string()]));
+        assert_eq!(r["rich"].0, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn go_mod_and_pyproject_kinds() {
         let dir = std::env::temp_dir().join(format!("oz_mf_{}", std::process::id()));
