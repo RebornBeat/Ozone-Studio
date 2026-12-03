@@ -379,6 +379,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if name == "resolv.conf" {
         return net("resolv_conf");
     }
+    // MaxQuant's fixed output name, with its header's id column
+    if name == "proteingroups.txt" && first.split('\t').any(|c| c.trim() == "Protein IDs" || c.trim() == "Majority protein IDs") {
+        return one("proteomics", "ReadProteinGroups", None);
+    }
     // HAProxy: a `.cfg` with a front end (or `listen` section) and at least one `server` row
     if ext == "cfg" && lines.iter().any(|l| l.starts_with("frontend ") || l.starts_with("listen ")) && lines.iter().any(|l| l.starts_with("server ")) {
         return net("haproxy");

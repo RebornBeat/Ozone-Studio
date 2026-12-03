@@ -2351,20 +2351,16 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             Ok(NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
-        NetworkModalityAction::AnalyzeRoutingTopology { routing_data, include_as_paths } => {
+        // 2026-12-03: returned `success: true` with an empty analysis — the named file was never read
+        NetworkModalityAction::AnalyzeRoutingTopology { routing_data, include_as_paths: _ } => {
             let source = match &routing_data {
-                RoutingDataSource::BGP_Table { file_path, .. } => format!("BGP: {}", file_path),
-                RoutingDataSource::OSPF_LSDB { file_path } => format!("OSPF: {}", file_path),
-                RoutingDataSource::ISIS_LSDB { file_path } => format!("ISIS: {}", file_path),
-                RoutingDataSource::StaticRoutes { file_path } => format!("Static: {}", file_path),
-                RoutingDataSource::LookingGlass { endpoint } => format!("LookingGlass: {}", endpoint),
+                RoutingDataSource::BGP_Table { file_path, .. } => format!("a BGP table ({file_path})"),
+                RoutingDataSource::OSPF_LSDB { file_path } => format!("an OSPF database ({file_path})"),
+                RoutingDataSource::ISIS_LSDB { file_path } => format!("an IS-IS database ({file_path})"),
+                RoutingDataSource::StaticRoutes { file_path } => format!("static routes ({file_path})"),
+                RoutingDataSource::LookingGlass { endpoint } => format!("a looking glass ({endpoint})"),
             };
-            let analysis = NetworkAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: source,
-                ..Default::default()
-            };
-            Ok(NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
+            Ok(NetworkModalityOutput { success: false, error: Some(format!("routing topology analysis of {source} is not implemented: nothing was read. `ip route` output can be read with ReadNetworkConfig")), ..Default::default() })
         }
 
         NetworkModalityAction::ComputeResilience { graph_id, metrics } => {

@@ -31,6 +31,7 @@ mod seqprops;   // 2026-11-25: native protein sequence properties (port of the B
 use std::env;
 
 mod sif; // 2026-12-02: native interaction-list (SIF) reader
+mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
@@ -65,6 +66,14 @@ pub enum ProteomicsModalityAction {
     /// activates → Activates + ActivatedBy, catalyzes → Catalyzes, substrate_of → SubstrateOf, pp / binding → InteractsWith, encoded_by → DerivedFromGene (to a gene reference node).
     /// Unknown words and unreadable lines are listed in `query_result`, never mapped by guess.
     ReadInteractions { path: String, project_id: u64 },
+    /// 2026-12-03: NATIVE MaxQuant `proteinGroups.txt` → protein and per-sample expression graph. MaxQuant has already applied its FDR, so no Q-value cut is added here.
+    ReadProteinGroups {
+        path: String,
+        project_id: u64,
+        /// judge co-expression nominations (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
+    },
     /// 2026-11-25 (EDITED, uncompiled/untested): NATIVE FASTA sequence properties — every record of the file (no cap): length, molecular weight (average masses),
     /// isoelectric point (charge bisection, Bjellqvist-type pK set as used by EMBOSS/Biopython), GRAVY (Kyte–Doolittle), aromaticity, and Biopython's composition
     /// proxy for helix/turn/sheet fractions (labelled as a composition proxy, NOT a structure prediction). `not_native_yet` lists the instability index (DIWV table).
@@ -1593,6 +1602,27 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
 /// Graph of one interaction list (2026-12-02). See the action's doc.
+/// A MaxQuant proteinGroups table as an analysis: one protein per group, one expression row per quantified sample.
+fn protein_groups_analysis(executor: &PipelineExecutor, path: &str, max_q_value: f64) -> Result<ProteomicsAnalysisResult, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let table = maxquant::protein_groups(&text, max_q_value).map_err(|e| format!("{path}: {e}"))?;
+    let mut proteins = Vec::new();
+    let mut expression_data = Vec::new();
+    for (i, g) in table.groups.iter().enumerate() {
+        let protein_id = i as u64 + 1;
+        proteins.push(Protein { protein_id, accession: g.accession.clone(), gene_name: g.gene.clone(), full_name: g.name.clone().unwrap_or_default(), sequence_length: g.length.unwrap_or(0), molecular_weight_da: g.mol_weight_kda.map_or(0.0, |k| k * 1000.0), ..Default::default() });
+        for (sample, abundance) in &g.abundances {
+            expression_data.push(ProteinExpression { expression_id: expression_data.len() as u64 + 1, protein_id, sample_id: sample.clone(), tissue: None, cell_type: None, condition: String::new(), abundance: *abundance, abundance_unit: table.unit.clone(), log2_abundance: abundance.log2(), is_detected: true, ms_run_id: None });
+        }
+    }
+    let mut processing_notes = vec![
+        format!("engine: native MaxQuant proteinGroups reader; {} protein groups, {} samples, {} expression values ({})", proteins.len(), table.samples.len(), expression_data.len(), table.unit),
+        format!("{} (protein, sample) values were 0 or unreadable (not quantified): no expression row", table.not_quantified),
+    ];
+    processing_notes.extend(table.excluded.iter().map(|(line, id, why)| format!("excluded line {line} {id}: {why}")));
+    Ok(ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("MaxQuant proteinGroups {path}"), proteins, expression_data, processing_notes, ..Default::default() })
+}
+
 async fn interaction_graph(executor: &PipelineExecutor, path: &str, project_id: u64) -> ProteomicsModalityOutput {
     let fail = |e: String| ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() };
     let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
@@ -2339,6 +2369,13 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
     match input {
         ProteomicsModalityAction::ReadInteractions { path, project_id } => Ok(interaction_graph(&executor, &path, project_id).await),
 
+        ProteomicsModalityAction::ReadProteinGroups { path, project_id, judge: run_judge } => {
+            match protein_groups_analysis(&executor, &path, f64::INFINITY) {
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id, run_judge).await),
+                Err(e) => Ok(ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
+        }
+
         ProteomicsModalityAction::LinkToModality { source_graph_id, target_graph_id, target_modality, relationship } => {
             match link_handler::link_bidirectional(&zsei_query, source_graph_id, target_graph_id).await {
                 Ok(outcome) => Ok(ProteomicsModalityOutput {
@@ -2487,44 +2524,26 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
             })
         }
 
-        ProteomicsModalityAction::ComputePPINetwork { protein_ids, interaction_db, confidence_threshold, expand_neighbors } => {
-            Ok(ProteomicsModalityOutput {
-                success: true,
-                ppi_network_stats: Some(serde_json::json!({
-                    "protein_count": protein_ids.len(),
-                    "database": format!("{:?}", interaction_db),
-                    "confidence_threshold": confidence_threshold,
-                    "expanded": expand_neighbors,
-                    "interactions_found": 0,  // real impl queries database
-                })),
-                ..Default::default()
-            })
+        // 2026-12-03: reported "interactions_found: 0" with success although no database was queried
+        ProteomicsModalityAction::ComputePPINetwork { protein_ids, interaction_db, confidence_threshold: _, expand_neighbors: _ } => {
+            Ok(ProteomicsModalityOutput { success: false, error: Some(format!("a protein interaction network is not computed: {interaction_db:?} is not queried ({} proteins given). A SIF interaction list can be read with ReadInteractions", protein_ids.len())), ..Default::default() })
         }
 
+        // 2026-12-03: these returned `success: true` with nothing computed (an empty mass-spec analysis; made-up `PATH_0001` pathway ids). Only a MaxQuant proteinGroups table is
+        // read; everything else fails and says so. `fdr_threshold` is the largest Q-value kept.
         ProteomicsModalityAction::AnalyzeMassSpec { data, quantification_method, fdr_threshold } => {
-            Ok(ProteomicsModalityOutput {
-                success: true,
-                analysis: Some(ProteomicsAnalysisResult {
-                    analysis_id: executor.generate_id(),
-                    source_description: format!("MassSpec: {} {:?} fdr={}", data.file_path, quantification_method, fdr_threshold),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
+            if !matches!(data.format, MassSpecFormat::MaxQuant_TXT) {
+                return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt is read", data.format, quantification_method)), ..Default::default() });
+            }
+            match protein_groups_analysis(&executor, &data.file_path, fdr_threshold as f64) {
+                Ok(analysis) => Ok(ProteomicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }),
+                Err(e) => Ok(ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
         }
 
         ProteomicsModalityAction::MapPathways { protein_id, databases } => {
-            let pathways: Vec<PathwayMembership> = databases.into_iter().enumerate().map(|(i, db)| {
-                PathwayMembership {
-                    membership_id: executor.generate_id(),
-                    protein_id: 0,
-                    pathway_id: format!("PATH_{:04}", i + 1),
-                    pathway_name: format!("Pathway from {:?}", db),
-                    database: db,
-                    role_in_pathway: None,
-                }
-            }).collect();
-            Ok(ProteomicsModalityOutput { success: true, pathway_enrichment: Some(pathways), ..Default::default() })
+            let _ = protein_id;
+            Ok(ProteomicsModalityOutput { success: false, error: Some(format!("pathway mapping is not implemented: none of {databases:?} is queried")), ..Default::default() })
         }
 
         ProteomicsModalityAction::AlignSequences { sequences, method } => {
