@@ -1,4 +1,4 @@
-//! NATIVE READERS for three plain-text network configuration dumps (written 2026-12-02; EDITED, not compiled, not tested):
+//! NATIVE READERS for plain-text network configuration dumps (written 2026-12-02; `haproxy.cfg` 2026-12-03; EDITED, not compiled, not tested):
 //!   * `ip route` (Linux): `default via 10.0.0.1 dev eth0`, `10.1.0.0/16 via 10.0.0.2 dev eth0`, `192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.5`
 //!   * `iptables-save`: `*filter` tables and `-A CHAIN … -j TARGET` rules
 //!   * `lldpctl -f keyvalue`: `lldp.<iface>.chassis.name=…`, `lldp.<iface>.port.ifname=…`
@@ -103,8 +103,91 @@ pub fn ip_tunnel(text: &str) -> (Vec<Tunnel>, Unread) {
     (out, un)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Balanced { pub balancer: String, pub binds: Vec<String>, pub algorithm: Option<String>, pub backend: String, pub server: String, pub address: String, pub conditional: bool, pub line: usize }
+
+/// `haproxy.cfg`: which servers each front end balances over. A `frontend` reaches the backends its `default_backend` / `use_backend` rows name (a `use_backend … if …` row is
+/// marked conditional); a `listen` section is its own backend. A backend name built at run time (`%[…]`), a named backend that is not defined, and a defined backend no front
+/// end names are listed, never guessed.
+pub fn haproxy(text: &str) -> (Vec<Balanced>, Unread) {
+    #[derive(Default)]
+    struct Section { binds: Vec<String>, algorithm: Option<String>, uses: Vec<(String, bool, usize)>, servers: Vec<(String, String, usize)> }
+    fn close(cur: &mut Option<(String, String, Section)>, fronts: &mut Vec<(String, Section)>, backs: &mut std::collections::BTreeMap<String, Section>) {
+        match cur.take() {
+            Some((kind, name, s)) if kind == "frontend" => fronts.push((name, s)),
+            Some((kind, name, mut s)) if kind == "listen" => {
+                s.uses.push((name.clone(), false, 0));
+                backs.insert(name.clone(), Section { algorithm: s.algorithm.clone(), servers: std::mem::take(&mut s.servers), ..Default::default() });
+                fronts.push((name, s));
+            }
+            Some((_, name, s)) => { backs.insert(name, s); }
+            None => {}
+        }
+    }
+    let mut fronts: Vec<(String, Section)> = Vec::new();
+    let mut backs: std::collections::BTreeMap<String, Section> = Default::default();
+    let mut un = Unread::default();
+    let mut cur: Option<(String, String, Section)> = None; // (kind, name, rows)
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.split('#').next().unwrap_or("").trim();
+        if l.is_empty() { continue; }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if matches!(t[0], "frontend" | "backend" | "listen" | "global" | "defaults") {
+            close(&mut cur, &mut fronts, &mut backs);
+            if matches!(t[0], "frontend" | "backend" | "listen") {
+                match t.get(1) {
+                    Some(name) => {
+                        let mut s = Section::default();
+                        if t[0] == "listen" { if let Some(a) = t.get(2) { s.binds.push(a.to_string()); } }
+                        cur = Some((t[0].to_string(), name.to_string(), s));
+                    }
+                    None => un.rows.push((i + 1, l.to_string(), "section without a name".to_string())),
+                }
+            }
+            continue;
+        }
+        let Some((_, _, s)) = cur.as_mut() else { continue };
+        match (t[0], t.get(1), t.get(2)) {
+            ("bind", Some(a), _) => s.binds.push(a.to_string()),
+            ("balance", Some(a), _) => s.algorithm = Some(a.to_string()),
+            ("default_backend", Some(b), _) => s.uses.push((b.to_string(), false, i + 1)),
+            ("use_backend", Some(b), _) => {
+                if b.contains("%[") { un.rows.push((i + 1, l.to_string(), "backend name is built at run time".to_string())); }
+                else { s.uses.push((b.to_string(), t.iter().any(|x| *x == "if" || *x == "unless"), i + 1)); }
+            }
+            ("server", Some(name), Some(addr)) => s.servers.push((name.to_string(), addr.to_string(), i + 1)),
+            ("server", _, _) => un.rows.push((i + 1, l.to_string(), "server row without an address".to_string())),
+            _ => {} // other directives (timeouts, checks, headers …) say nothing about who balances whom
+        }
+    }
+    close(&mut cur, &mut fronts, &mut backs);
+    let mut out = Vec::new();
+    let mut used: std::collections::BTreeSet<String> = Default::default();
+    for (name, front) in &fronts {
+        for (backend, conditional, line) in &front.uses {
+            let Some(b) = backs.get(backend) else { un.rows.push((*line, backend.clone(), "named backend is not defined".to_string())); continue };
+            used.insert(backend.clone());
+            for (server, address, at) in &b.servers {
+                out.push(Balanced { balancer: name.clone(), binds: front.binds.clone(), algorithm: b.algorithm.clone(), backend: backend.clone(), server: server.clone(), address: address.clone(), conditional: *conditional, line: *at });
+            }
+        }
+    }
+    for name in backs.keys().filter(|n| !used.contains(*n)) { un.rows.push((0, name.clone(), "backend no front end names".to_string())); }
+    (out, un)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn haproxy_front_ends_backends_and_listen_sections() {
+        let cfg = "global\n  maxconn 10\nfrontend web\n  bind *:80\n  default_backend app\n  use_backend api if is_api\n  use_backend %[req.hdr(x)]\nbackend app\n  balance roundrobin\n  server a1 10.0.0.1:8080 check\nbackend api\n  server p1 10.0.0.2:9000\nbackend orphan\n  server o 10.0.0.9:1\nlisten db 0.0.0.0:5432\n  server d1 10.0.0.3:5432\n";
+        let (r, u) = super::haproxy(cfg);
+        let got: Vec<(&str, &str, &str, bool)> = r.iter().map(|x| (x.balancer.as_str(), x.backend.as_str(), x.address.as_str(), x.conditional)).collect();
+        assert_eq!(got, vec![("web", "app", "10.0.0.1:8080", false), ("web", "api", "10.0.0.2:9000", true), ("db", "db", "10.0.0.3:5432", false)]);
+        assert_eq!(r[0].algorithm.as_deref(), Some("roundrobin"));
+        assert_eq!(r[2].binds, vec!["0.0.0.0:5432".to_string()]);
+        assert_eq!(u.rows.len(), 2, "the run-time backend name and the unused backend are listed");
+    }
     #[test]
     fn resolvers_and_tunnels() {
         let (r, u) = super::resolv_conf("# c

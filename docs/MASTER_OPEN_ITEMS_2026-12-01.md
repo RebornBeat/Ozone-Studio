@@ -67,3 +67,4 @@ Relationships: 96 `to_emit_next` types (extractor carriage; `TO_EMIT_NEXT_TRIAGE
 - IMU impact force needs the caller to give `body_mass_kg`.
 - 2026-12-03: all 72 captured in `TO_EMIT_NEXT_ALL_2026-12-02.md`: 35 built (6 of them judged call sites), 37 need a field the analysis does not carry. Open: check which built inputs a native reader actually fills; run the six judged sites against a real model (volume: one question per nomination).
 - 2026-12-03 FINDING: most lists behind the new relationship edges have no native producer (`TO_EMIT_NEXT_ALL_2026-12-02.md` §E): readers are the next work item.
+- Readers built 2026-12-03: FCStd expressions, haproxy.cfg. Still needed for the other lists in `TO_EMIT_NEXT_ALL_2026-12-02.md` §E.

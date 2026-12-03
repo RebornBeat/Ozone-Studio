@@ -2069,7 +2069,18 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel)")),
+        "haproxy" => {
+            let (rows, un) = netconf::haproxy(&text);
+            for r in rows {
+                let lb = node(&mut nodes, NetworkNodeType::LoadBalancerNode, r.balancer.clone(), format!("Load balancer {} bind={}", r.balancer, r.binds.join(",")));
+                edge(&mut edges, root, lb, NetworkEdgeType::Contains, serde_json::json!({ "section": r.balancer }));
+                let server = node(&mut nodes, NetworkNodeType::ServiceNode, r.address.clone(), format!("Server {} at {}", r.server, r.address));
+                edge(&mut edges, root, server, NetworkEdgeType::Contains, serde_json::json!({ "line": r.line }));
+                edge(&mut edges, server, lb, NetworkEdgeType::LoadBalancedBy, serde_json::json!({ "line": r.line, "backend": r.backend, "algorithm": r.algorithm, "conditional": r.conditional }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }

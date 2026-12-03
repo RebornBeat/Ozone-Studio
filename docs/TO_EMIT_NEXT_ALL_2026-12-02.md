@@ -110,7 +110,7 @@ For most of the lists behind sections A and B, **no code inside the modality pip
 | modality | lists with no native producer found | lists a pipeline does construct |
 |---|---|---|
 | biology | cell_signaling_events, organelles, tissue_compartments, organism_phenotypes' genes, transcription_factors, organelle processes | cell type marker_genes (one site) |
-| CAD | assembly_constraints, gdt_frames, parametric_relations | |
+| CAD | assembly_constraints, gdt_frames | parametric_relations (built 2026-12-03: FreeCAD `.FCStd` expression engine) |
 | 3D | drivers, shape_keys, shader_nodes, fluid_domains, smoke_domains, rigid_body_id | |
 | control | feedback_loops (and their noise_channels) | stability analyses |
 | electromagnetic | propagation_paths (reflection_surface) | |
@@ -119,7 +119,7 @@ For most of the lists behind sections A and B, **no code inside the modality pip
 | hyperspectral | spectral_signatures (classification_label) | |
 | kinematics | | joints (URDF, BVH); whether any reader sets a Gear joint was not checked |
 | math | | proof steps |
-| network | routing_entries, flow_paths, load_balancers | |
+| network | routing_entries, flow_paths, load_balancers (in `CreateGraph`) | `LoadBalancedBy` also from `haproxy.cfg` through `ReadNetworkConfig` (built 2026-12-03) |
 | proteomics | expression_data | |
 | radar | targets, clutter_regions, pulse_compressed_profiles | |
 | sonar | sub_bottom_layers | |

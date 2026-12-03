@@ -343,7 +343,7 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "kgml" {
         return one("biology", "ReadKgml", None);
     }
-    if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "rules" | "out" | "log") {
+    if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "cfg" | "rules" | "out" | "log") {
         return Vec::new();
     }
     let mut head = vec![0u8; 4096];
@@ -378,6 +378,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     }
     if name == "resolv.conf" {
         return net("resolv_conf");
+    }
+    // HAProxy: a `.cfg` with a front end (or `listen` section) and at least one `server` row
+    if ext == "cfg" && lines.iter().any(|l| l.starts_with("frontend ") || l.starts_with("listen ")) && lines.iter().any(|l| l.starts_with("server ")) {
+        return net("haproxy");
     }
     if first.starts_with("default via ") {
         return net("ip_route");
