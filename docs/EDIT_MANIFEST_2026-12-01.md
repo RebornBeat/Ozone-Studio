@@ -326,3 +326,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03 later: code, geospatial, text, sonar, hyperspectral, video, audio, depth main.rs; ui codeEdges.ts; src/orchestrator/jurisdiction.rs; src/zsei/query.rs.
 - 2026-12-03: ENVI spectral library reader — hyperspectral/{real,main}.rs.
 - 2026-12-03 forks: sonar, radar, depth, electromagnetic, haptic, sound, thermal, 3D (main, readers, glue), CAD (main, step), control, dna (main, new orthoxml.rs), biology, kinematics; modality_ext.rs, adapters.rs.
+- 2026-12-03: tools/relationship_audit/gen_ui_emitted_edges.py, ui/src/graphRenderers/{index.ts,emittedEdgeTypes.json}.

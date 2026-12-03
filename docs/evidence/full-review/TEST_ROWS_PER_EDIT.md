@@ -402,3 +402,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | glTF UV sets, morph targets, key times → UVLayerOf, shape keys, KeyframeAt (tests to write) | 3D/{readers,glue,main}.rs | EDITED | — | 2026-12-03 |
 | OrthoXML reader → HomologousTo + test; routed (.orthoxml, <orthoXML> .xml) | dna/{orthoxml,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |
 | stated fields: tolerance chains, feature material, width mate, correlations, bio-mech mappings, simulated plant | CAD, biology, kinematics, control | EDITED | — | 2026-12-03 |
+| UI: generic node renderer dims node types no code constructs (generator writes nodes_emitted / nodes_never_emitted) | gen_ui_emitted_edges.py, graphRenderers/index.ts, emittedEdgeTypes.json | EDITED (tsc exit 0; not viewed) | — | 2026-12-03 |

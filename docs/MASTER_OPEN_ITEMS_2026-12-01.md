@@ -100,7 +100,7 @@ Original text, kept:
 - Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; a structure-based design-pattern nominator.
 - Text: hub-node topics by `Contains` fan-out. Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
 - 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
-- UI: node-type reality for the generic renderers; J16.
+- UI: J16. (Node-type reality for the generic renderers BUILT 2026-12-03, static scan; not viewed in a browser.)
 - Geospatial: OSM data source through `geo_features_near`; calling `GeocodeReferences` from the text flow.
 
 ### K5. Older items from earlier states

@@ -41,6 +41,73 @@
    "SoundDescribes",
    "TextureUses",
    "VertexGroupWeights"
+  ],
+  "nodes_emitted": [
+   "Action",
+   "Armature",
+   "Bone",
+   "Camera",
+   "Cloth",
+   "Collection",
+   "Constraint",
+   "CrossModalRef",
+   "Driver",
+   "FluidDomain",
+   "ForceField",
+   "Keyframe",
+   "Light",
+   "Material",
+   "Mesh",
+   "Modifier",
+   "Object",
+   "ParticleSystem",
+   "PhysicsCache",
+   "RigidBody",
+   "Scene",
+   "ShaderNode",
+   "ShapeKey",
+   "SoftBody",
+   "Texture",
+   "UVMap",
+   "VSEStrip",
+   "World"
+  ],
+  "nodes_never_emitted": [
+   "BoundingBoxNode",
+   "CompositorNode",
+   "CompositorNodeTree",
+   "Curve",
+   "CustomAttribute",
+   "DynamicPaint",
+   "Edge",
+   "FCurve",
+   "Face",
+   "FreestyleLineStyle",
+   "GeometryNodes",
+   "GreasePencilLayer",
+   "Hair",
+   "IDProperty",
+   "Image",
+   "Lattice",
+   "Library",
+   "Loop",
+   "Metaball",
+   "MotionTrack",
+   "NLAStrip",
+   "NLATrack",
+   "RenderLayer",
+   "RenderPass",
+   "SmokeDomain",
+   "SolvedCamera",
+   "Sound",
+   "SpatialRelationshipNode",
+   "Speaker",
+   "Spline",
+   "Surface",
+   "TrackingMarker",
+   "Vertex",
+   "VertexGroup",
+   "Volume"
   ]
  },
  "BCI": {
@@ -70,6 +137,28 @@
    "PhysiologicallyConnects",
    "SSVEPDetectedAt",
    "SpatialFilterOf"
+  ],
+  "nodes_emitted": [
+   "BCICommandNode",
+   "BCISession",
+   "CognitiveStateNode",
+   "DecodedMotorOutputNode",
+   "DecoderCalibrationNode",
+   "FeedbackEventNode",
+   "LFPBandNode",
+   "MotorImageryEpochNode",
+   "NeuralSignalNode",
+   "P300ResponseNode",
+   "SSVEPResponseNode",
+   "SpikeTrainNode",
+   "SpikeUnitNode"
+  ],
+  "nodes_never_emitted": [
+   "BrainRegionNode",
+   "CSPComponentNode",
+   "CrossModalCommandRef",
+   "ERPComponentNode",
+   "ElectrodeNode"
   ]
  },
  "CAD": {
@@ -107,6 +196,33 @@
   "never_emitted": [
    "ConstraintLimitsDeformation",
    "ToleranceAffectsAssemblyFit"
+  ],
+  "nodes_emitted": [
+   "AssemblyConstraintNode",
+   "AssemblyNode",
+   "BOMEntryNode",
+   "CADDocument",
+   "ComponentInstanceNode",
+   "CrossModalRef",
+   "DimensionNode",
+   "DrawingViewNode",
+   "EdgeNode",
+   "FaceNode",
+   "FeatureNode",
+   "GDTFrameNode",
+   "MassPropertiesNode",
+   "MaterialNode",
+   "ParametricRelationNode",
+   "PartNode",
+   "SketchNode",
+   "SolidBodyNode",
+   "ToleranceNode",
+   "VertexNode"
+  ],
+  "nodes_never_emitted": [
+   "DrawingAnnotationNode",
+   "JointGeometryNode",
+   "SketchConstraintNode"
   ]
  },
  "IMU": {
@@ -134,7 +250,29 @@
   "derived_by_rule": [
    "ExperiencesForce"
   ],
-  "never_emitted": []
+  "never_emitted": [],
+  "nodes_emitted": [
+   "AccelerationEventNode",
+   "AttitudeEstimateNode",
+   "CalibrationNode",
+   "IMUEventNode",
+   "IMUScene",
+   "JointAngleNode",
+   "MotionWindowNode",
+   "PlatformStateNode",
+   "RawSampleWindow",
+   "RotationEventNode",
+   "SensorNode",
+   "ShockEventNode",
+   "TrajectorySegmentNode",
+   "TrajectoryWaypointNode",
+   "VibrationSpectrumNode",
+   "ZuptEventNode"
+  ],
+  "nodes_never_emitted": [
+   "BodySegmentNode",
+   "MagneticFieldNode"
+  ]
  },
  "audio": {
   "emitted": [
@@ -154,6 +292,21 @@
    "SimilarTo",
    "SynchronizedWith",
    "TranscribedTo"
+  ],
+  "nodes_emitted": [
+   "Audio",
+   "MusicSection",
+   "Segment",
+   "Sentence",
+   "Speaker",
+   "Spectrogram"
+  ],
+  "nodes_never_emitted": [
+   "Beat",
+   "Chord",
+   "Event",
+   "Note",
+   "Word"
   ]
  },
  "biology": {
@@ -204,6 +357,40 @@
    "InhibitsProcess",
    "PathologyOf",
    "RegulatesOrgan"
+  ],
+  "nodes_emitted": [
+   "BiodiversityNode",
+   "BiologyScene",
+   "CellClusterNode",
+   "CellTypeNode",
+   "CellularProcessNode",
+   "CrossModalRef",
+   "DiseaseNode",
+   "DrugNode",
+   "DrugTargetNode",
+   "EcologicalInteractionNode",
+   "GeneNode",
+   "HabitatNode",
+   "MetabolicReactionNode",
+   "MetaboliteNode",
+   "OrganNode",
+   "OrganSystemNode",
+   "OrganelleNode",
+   "PathwayNode",
+   "PhenotypeNode",
+   "PhysiologicalStateNode",
+   "ProteinInteractionNode",
+   "RegulatoryEdgeNode",
+   "SpeciesNode",
+   "TissueCompartmentNode",
+   "TissueNode",
+   "TranscriptionFactorNode"
+  ],
+  "nodes_never_emitted": [
+   "HistologyFeatureNode",
+   "RegulatoryElementNode",
+   "SignalingEventNode",
+   "SpatialDomainNode"
   ]
  },
  "chemistry": {
@@ -223,6 +410,18 @@
    "DescribedBy",
    "ImplementedBy",
    "SimilarTo"
+  ],
+  "nodes_emitted": [
+   "Atom",
+   "FunctionalGroup",
+   "Molecule",
+   "Pathway",
+   "Reaction"
+  ],
+  "nodes_never_emitted": [
+   "Bond",
+   "Property",
+   "Ring"
   ]
  },
  "code": {
@@ -245,6 +444,21 @@
    "Refactors",
    "RelatesTo",
    "SimilarTo"
+  ],
+  "nodes_emitted": [
+   "Class",
+   "File",
+   "Function",
+   "Import",
+   "Parameter",
+   "Type",
+   "Variable"
+  ],
+  "nodes_never_emitted": [
+   "Block",
+   "Export",
+   "Method",
+   "Module"
   ]
  },
  "control": {
@@ -285,6 +499,30 @@
   "never_emitted": [
    "GainScheduledBy",
    "OutputToZero"
+  ],
+  "nodes_emitted": [
+   "ActuatorNode",
+   "ControlSystem",
+   "ControllerNode",
+   "DisturbanceNode",
+   "FeedbackLoopNode",
+   "FrequencyResponseNode",
+   "LQRSolutionNode",
+   "MPCProblemNode",
+   "NoiseSourceNode",
+   "PlantNode",
+   "PoleNode",
+   "SensorNode",
+   "SimulationResultNode",
+   "StabilityAnalysisNode",
+   "TransferFunctionNode",
+   "VerificationResultNode"
+  ],
+  "nodes_never_emitted": [
+   "CrossModalRef",
+   "IdentifiedModelNode",
+   "SetPointNode",
+   "ZeroNode"
   ]
  },
  "depth": {
@@ -316,6 +554,25 @@
    "BelowPlane",
    "NormalField",
    "ScanCoverage"
+  ],
+  "nodes_emitted": [
+   "ChangeDetectionNode",
+   "ClassifiedObjectNode",
+   "CrossModalFusionNode",
+   "DepthMapNode",
+   "DepthScene",
+   "ExtractedPlaneNode",
+   "OcclusionRegionNode",
+   "OccupancyGridNode",
+   "PointClusterNode",
+   "ReconstructedMeshNode",
+   "ScanPositionNode",
+   "SurfacePatchNode"
+  ],
+  "nodes_never_emitted": [
+   "NormalVectorField",
+   "PointCloudNode",
+   "RegistrationResultNode"
   ]
  },
  "dna": {
@@ -338,6 +595,22 @@
    "RegulatedBy",
    "Regulates",
    "SimilarTo"
+  ],
+  "nodes_emitted": [
+   "Exon",
+   "Feature",
+   "Gene",
+   "Intron",
+   "ORF",
+   "Protein",
+   "Sequence",
+   "UTR",
+   "Variant"
+  ],
+  "nodes_never_emitted": [
+   "CDS",
+   "Domain",
+   "Motif"
   ]
  },
  "eeg": {
@@ -355,6 +628,19 @@
    "ConnectedTo",
    "DescribedBy",
    "RecordedBy"
+  ],
+  "nodes_emitted": [
+   "Artifact",
+   "Channel",
+   "Event",
+   "Recording",
+   "SleepStage"
+  ],
+  "nodes_never_emitted": [
+   "Band",
+   "Connectivity",
+   "ERP",
+   "Epoch"
   ]
  },
  "electromagnetic": {
@@ -385,6 +671,27 @@
   "never_emitted": [
    "DiffractsAround",
    "TDOALocalizes"
+  ],
+  "nodes_emitted": [
+   "AntennaPatternNode",
+   "CoverageMapNode",
+   "DetectedSignalNode",
+   "DoAEstimateNode",
+   "EMScene",
+   "FrequencyBandNode",
+   "GeographicLocationNode",
+   "InterferenceEventNode",
+   "PropagationModelNode",
+   "PropagationPathNode",
+   "SignalEmitterNode",
+   "SpectrumSnapshotNode"
+  ],
+  "nodes_never_emitted": [
+   "FrequencyAllocationNode",
+   "InterferenceSourceNode",
+   "MultipathComponentNode",
+   "TDOALocalizationNode",
+   "UnclassifiedSignalNode"
   ]
  },
  "geospatial": {
@@ -425,6 +732,30 @@
    "GeocodedFrom",
    "Intersects",
    "NeighborOf"
+  ],
+  "nodes_emitted": [
+   "ChangeRegionNode",
+   "CoverageAreaNode",
+   "CrossModalOverlayNode",
+   "ElevationProfileNode",
+   "FloodZoneNode",
+   "GeoScene",
+   "GeocodedPlaceNode",
+   "LocationNode",
+   "POINode",
+   "RegionNode",
+   "RouteNode",
+   "TerrainModelNode",
+   "TrajectoryNode",
+   "ViewshedNode"
+  ],
+  "nodes_never_emitted": [
+   "BoundaryNode",
+   "NetworkEdgeGeo",
+   "NetworkNodeGeo",
+   "RasterLayerNode",
+   "TopologyNode",
+   "TrajectoryPointNode"
   ]
  },
  "haptic": {
@@ -454,7 +785,30 @@
    "CausesVibration",
    "ContactLocatedAt"
   ],
-  "never_emitted": []
+  "never_emitted": [],
+  "nodes_emitted": [
+   "ComplianceModelNode",
+   "ContactEventNode",
+   "ContactGeometryNode",
+   "ContactPhaseNode",
+   "ContactPointNode",
+   "DeformationMapNode",
+   "ForceProfileNode",
+   "GripAnalysisNode",
+   "HapticScene",
+   "MaterialCandidateNode",
+   "PressureMapNode",
+   "ShearVectorNode",
+   "SlipEventNode",
+   "TextureClassificationNode",
+   "TextureDescriptorNode",
+   "VibrationEventNode",
+   "VibrationSpectrumNode"
+  ],
+  "nodes_never_emitted": [
+   "SensorGeometryNode",
+   "TorqueProfileNode"
+  ]
  },
  "hyperspectral": {
   "emitted": [
@@ -482,6 +836,28 @@
    "StressIndicatorOf",
    "TemporalChangeFrom",
    "VegetationIndexOf"
+  ],
+  "nodes_emitted": [
+   "AbsorptionFeatureNode",
+   "AnomalyNode",
+   "ChemicalComponentNode",
+   "EndmemberNode",
+   "HyperspectralScene",
+   "LandCoverClassNode",
+   "MaterialComponentNode",
+   "PlantStressNode",
+   "SpectralSignatureNode",
+   "UnmixedPixelNode",
+   "VegetationHealthNode",
+   "VegetationIndexNode"
+  ],
+  "nodes_never_emitted": [
+   "BandStatisticsNode",
+   "ChemicalMapNode",
+   "CrossModalMaterialRef",
+   "GeographicRegionNode",
+   "SpectralLibraryEntry",
+   "TemporalObservationNode"
   ]
  },
  "image": {
@@ -504,6 +880,18 @@
    "ImplementedBy",
    "Represents",
    "SimilarTo"
+  ],
+  "nodes_emitted": [
+   "Color",
+   "Composition",
+   "Face",
+   "Image",
+   "Object",
+   "Region",
+   "Text"
+  ],
+  "nodes_never_emitted": [
+   "Quality"
   ]
  },
  "kinematics": {
@@ -541,6 +929,29 @@
   "never_emitted": [
    "GRFAppliesAt",
    "TransmittedThrough"
+  ],
+  "nodes_emitted": [
+   "BodySegmentNode",
+   "CrossModalRef",
+   "EndEffectorNode",
+   "GaitCycleNode",
+   "GaitPhaseNode",
+   "JointNode",
+   "KinematicChainNode",
+   "KinematicsSystem",
+   "LinkNode",
+   "MechanismLinkNode",
+   "MuscleGroupNode",
+   "PlannedTrajectoryNode",
+   "SingularityNode",
+   "StepEventNode",
+   "TransmissionNode",
+   "WorkspaceVolumeNode"
+  ],
+  "nodes_never_emitted": [
+   "COMTrajectoryNode",
+   "JointMomentNode",
+   "MechanismJointNode"
   ]
  },
  "math": {
@@ -566,6 +977,45 @@
    "RepresentedBy",
    "SimilarTo",
    "Specializes"
+  ],
+  "nodes_emitted": [
+   "Assumption",
+   "BinaryOp",
+   "Constant",
+   "Function",
+   "Number",
+   "Power",
+   "ProofStep",
+   "Root",
+   "Symbol",
+   "UnaryOp",
+   "Variable"
+  ],
+  "nodes_never_emitted": [
+   "Axiom",
+   "Connective",
+   "Definition",
+   "Derivative",
+   "Determinant",
+   "Expression",
+   "Fraction",
+   "Integral",
+   "Limit",
+   "Matrix",
+   "Parenthesis",
+   "Piecewise",
+   "Product",
+   "Quantifier",
+   "Relation",
+   "Scope",
+   "SetBuilder",
+   "SetOp",
+   "Subscript",
+   "Sum",
+   "Superscript",
+   "Theorem",
+   "Undefined",
+   "Vector"
   ]
  },
  "network": {
@@ -600,6 +1050,33 @@
    "EncapsulatedIn",
    "MirroredBy",
    "NAT_ted_To"
+  ],
+  "nodes_emitted": [
+   "AnomalyNode",
+   "CloudVPCNode",
+   "CrossModalRef",
+   "FirewallNode",
+   "FlowPathNode",
+   "HostNode",
+   "K8sServiceNode",
+   "LoadBalancerNode",
+   "NetworkScene",
+   "RouterNode",
+   "RoutingEntryNode",
+   "SecurityZoneNode",
+   "ServiceNode",
+   "SubnetNode",
+   "SwitchNode",
+   "VLANNode"
+  ],
+  "nodes_never_emitted": [
+   "ASPathNode",
+   "BGPPeerNode",
+   "NetworkSegmentNode",
+   "OverlayNetworkNode",
+   "ServiceDependencyNode",
+   "TopTalkerNode",
+   "WirelessAPNode"
   ]
  },
  "proteomics": {
@@ -652,6 +1129,38 @@
   "derived_by_rule": [],
   "never_emitted": [
    "ColocalizesWithProtein"
+  ],
+  "nodes_emitted": [
+   "ActiveSiteNode",
+   "BindingSiteNode",
+   "CleavageSiteNode",
+   "ComplexNode",
+   "CrossModalRef",
+   "DifferentialExpressionNode",
+   "DisulfideBondNode",
+   "DomainNode",
+   "EnzymeNode",
+   "ExpressionNode",
+   "GOTermNode",
+   "LigandNode",
+   "MSIdentificationNode",
+   "PPINode",
+   "PTMNode",
+   "PathwayNode",
+   "ProteinNode",
+   "ProteomeRoot",
+   "SecondaryStructureNode",
+   "StructuralMotifNode",
+   "StructureNode",
+   "SubcellularLocationNode"
+  ],
+  "nodes_never_emitted": [
+   "AlignmentNode",
+   "GlycosylationNode",
+   "OrthologNode",
+   "PeptideNode",
+   "ProteinIsoformNode",
+   "UbiquitinationNode"
   ]
  },
  "radar": {
@@ -697,6 +1206,30 @@
    "Summarizes",
    "Supports",
    "TemporalPrecedes"
+  ],
+  "nodes_emitted": [
+   "ClutterRegion",
+   "GeographicLocation",
+   "MaterialSignature",
+   "PlatformNode",
+   "PulseSequence",
+   "RadarPoint3D",
+   "RadarScene",
+   "RadarTarget",
+   "RangeDopplerMap",
+   "RangeProfile",
+   "SARFeatureNode",
+   "SARScene",
+   "TargetTrack",
+   "VelocityVector",
+   "WeatherCell"
+  ],
+  "nodes_never_emitted": [
+   "BeamPattern",
+   "InterferenceSource",
+   "PolarimetricDecompositionNode",
+   "RangeDopplerCell",
+   "SARImagePatch"
   ]
  },
  "sonar": {
@@ -729,6 +1262,33 @@
    "GeoreferencedAt",
    "PartOf",
    "SpeciesSignature"
+  ],
+  "nodes_emitted": [
+   "AcousticPoint3D",
+   "AcousticSignature",
+   "BathymetricNode",
+   "BeamformedTarget",
+   "BiologicalNode",
+   "ClutterEchoNode",
+   "ConvergenceZoneNode",
+   "CurrentVectorNode",
+   "FishSchoolNode",
+   "PingNode",
+   "PlatformNode",
+   "PropagationModelNode",
+   "ShadowZoneNode",
+   "SonarEcho",
+   "SonarScene",
+   "SonarTarget",
+   "SubsurfaceLayer",
+   "TargetVelocityNode"
+  ],
+  "nodes_never_emitted": [
+   "GeographicLocation",
+   "SASImagePatch",
+   "SideScanStripe",
+   "SonarTrack",
+   "SubsurfaceFeatureNode"
   ]
  },
  "sound": {
@@ -761,6 +1321,28 @@
    "AmplitudeModulatedBy",
    "ExpressesState",
    "SameIndividualAs"
+  ],
+  "nodes_emitted": [
+   "AcousticSceneNode",
+   "AcousticSignatureNode",
+   "AmbientNoiseNode",
+   "EcholocationPulseNode",
+   "EcholocationSequenceNode",
+   "IndividualNode",
+   "PropagationPathNode",
+   "RecordingMetadataNode",
+   "SoundEventNode",
+   "SoundScene",
+   "SoundscapeIndexNode",
+   "SourceLocalizationNode",
+   "SpeciesNode",
+   "VocalizationNode",
+   "VocalizationUnitNode"
+  ],
+  "nodes_never_emitted": [
+   "BackgroundEventNode",
+   "GeographicLocationNode",
+   "TemporalContextNode"
   ]
  },
  "text": {
@@ -818,7 +1400,184 @@
    "Visualizes"
   ],
   "derived_by_rule": [],
-  "never_emitted": []
+  "never_emitted": [],
+  "nodes_emitted": [
+   "Adjective",
+   "Adverb",
+   "AdverbOfTime",
+   "DirectObject",
+   "Document",
+   "Entity",
+   "GrammarModifier",
+   "GrammarObject",
+   "GrammarSubject",
+   "GrammarVerb",
+   "HelpingVerb",
+   "Keyword",
+   "LinkingVerb",
+   "MainVerb",
+   "ModalityReference",
+   "Paragraph",
+   "PrepositionalPhrase",
+   "Section",
+   "Sentence",
+   "Subject",
+   "Topic"
+  ],
+  "nodes_never_emitted": [
+   "AbsolutePhrase",
+   "AbstractNoun",
+   "AdjectivalModifier",
+   "AdjectivePhrase",
+   "AdverbOfDegree",
+   "AdverbOfFrequency",
+   "AdverbOfManner",
+   "AdverbOfPlace",
+   "AdverbPhrase",
+   "AdverbialClause",
+   "AdverbialModifier",
+   "AgreementMarker",
+   "Apostrophe",
+   "Apposition",
+   "AppositivePhrase",
+   "Article",
+   "AttributiveAdjective",
+   "AuxiliaryVerb",
+   "CaseMarker",
+   "Chunk",
+   "ChunkReference",
+   "ClauseComplement",
+   "ClauseModifier",
+   "ClauseObject",
+   "ClausePredicate",
+   "ClauseSubject",
+   "CollectiveNoun",
+   "Colon",
+   "Comma",
+   "CommonNoun",
+   "ComparativeAdjective",
+   "ComparativeClause",
+   "ComparativeMarker",
+   "Comparison",
+   "Complement",
+   "ComplementClause",
+   "ComplementOfPreposition",
+   "CompoundNoun",
+   "CompoundPreposition",
+   "ConcreteNoun",
+   "ConditionalClause",
+   "Conjunction",
+   "CoordinateClause",
+   "CoordinatePhrase",
+   "CoordinatedElement",
+   "CoordinatingConjunction",
+   "Coordination",
+   "Coordinator",
+   "Copula",
+   "CorrelativeConjunction",
+   "CountNoun",
+   "Dash",
+   "Demonstrative",
+   "DemonstrativePronoun",
+   "Determiner",
+   "DeterminerModifier",
+   "DistributiveDeterminer",
+   "Ellipsis",
+   "EllipticalClause",
+   "EqualityMarker",
+   "Exclamation",
+   "ExpletiveSubject",
+   "FileReference",
+   "GenderMarker",
+   "Gerund",
+   "GerundPhrase",
+   "Hyphen",
+   "ImpliedSubject",
+   "IndefinitePronoun",
+   "IndirectObject",
+   "InferredConcept",
+   "Infinitive",
+   "InfinitiveMarker",
+   "InfinitivePhrase",
+   "InterrogativePronoun",
+   "InterrogativeWord",
+   "Letter",
+   "MainClause",
+   "MassNoun",
+   "ModalVerb",
+   "Modifier",
+   "Negation",
+   "NegativeDeterminer",
+   "NegativeMarker",
+   "NegativePronoun",
+   "NominalModifier",
+   "Noun",
+   "NounPhrase",
+   "Number",
+   "NumberMarker",
+   "Numeral",
+   "NumericModifier",
+   "ObjectComplement",
+   "ObjectOfPreposition",
+   "Parenthesis",
+   "Parenthetical",
+   "ParentheticalClause",
+   "ParentheticalPhrase",
+   "ParticipialPhrase",
+   "PastParticiple",
+   "Period",
+   "PersonMarker",
+   "PersonalPronoun",
+   "PhrasalPreposition",
+   "PhrasalVerb",
+   "Phrase",
+   "PossessiveDeterminer",
+   "PossessiveModifier",
+   "PossessivePronoun",
+   "Predicate",
+   "PredicateAdjective",
+   "PredicateComplement",
+   "PredicateNominative",
+   "PredicativeAdjective",
+   "Preposition",
+   "PrepositionalObject",
+   "PresentParticiple",
+   "Pronoun",
+   "ProperNoun",
+   "Punctuation",
+   "Quantifier",
+   "QuantifierModifier",
+   "QuestionMark",
+   "QuestionMarker",
+   "Quotation",
+   "QuotedClause",
+   "ReciprocalPronoun",
+   "Reference",
+   "ReflexivePronoun",
+   "RelativeClause",
+   "RelativeModifier",
+   "RelativePronoun",
+   "RelativePronounClause",
+   "Semicolon",
+   "SentenceAdverb",
+   "SimplePreposition",
+   "SubjectComplement",
+   "SubordinateClause",
+   "SubordinatingConjunction",
+   "SuperlativeAdjective",
+   "SuperlativeMarker",
+   "SupplementarySection",
+   "Symbol",
+   "TagQuestion",
+   "Token",
+   "TrueTextSpan",
+   "Unknown",
+   "Verb",
+   "VerbPhrase",
+   "Vocative",
+   "WhPhrase",
+   "Word"
+  ]
  },
  "thermal": {
   "emitted": [
@@ -847,6 +1606,27 @@
    "EvolutionOf",
    "GradientBetween",
    "IsothermEncloses"
+  ],
+  "nodes_emitted": [
+   "BiologicalSignatureNode",
+   "BoundaryNode",
+   "ColdspotNode",
+   "CrossModalRef",
+   "HeatFluxNode",
+   "HeatSourceNode",
+   "HotspotNode",
+   "IsothermalContourNode",
+   "LandSurfaceTempNode",
+   "MaterialZoneNode",
+   "TemporalTrendNode",
+   "ThermalAnomalyNode",
+   "ThermalGradientNode",
+   "ThermalImageNode",
+   "ThermalScene"
+  ],
+  "nodes_never_emitted": [
+   "EmissivityZoneNode",
+   "GeographicLocationNode"
   ]
  },
  "video": {
@@ -866,6 +1646,17 @@
    "SimilarTo",
    "SynchronizedWith",
    "TranscribedAs"
-  ]
+  ],
+  "nodes_emitted": [
+   "AudioSegment",
+   "AudioTrack",
+   "Keyframe",
+   "ObjectAppearance",
+   "ObjectTrack",
+   "Scene",
+   "Shot",
+   "Video"
+  ],
+  "nodes_never_emitted": []
  }
 }

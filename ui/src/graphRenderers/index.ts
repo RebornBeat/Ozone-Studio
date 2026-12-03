@@ -45,7 +45,8 @@ const EDGE_RENDERERS: Partial<Record<Modality, ModalityEdgeRenderer>> = {
 // `emittedEdgeTypes.json` (generated from the pipelines by tools/relationship_audit/gen_ui_emitted_edges.py — types some code path constructs, plus the derived-by-rule ones):
 // a type in that list is real; a declared-but-never-constructed or unknown type is drawn as "not real" (dashed, dimmed). Contains stays structural. Each real type gets its
 // own dash pattern + the modality hue (position in the sorted list), so types stay distinguishable without colour.
-const EMITTED: Record<string, { emitted: string[]; never_emitted: string[] }> = emittedEdgeTypes as Record<string, { emitted: string[]; never_emitted: string[] }>;
+type EmittedTypes = { emitted: string[]; never_emitted: string[]; nodes_emitted?: string[]; nodes_never_emitted?: string[] };
+const EMITTED: Record<string, EmittedTypes> = emittedEdgeTypes as Record<string, EmittedTypes>;
 const DASHES: (string | undefined)[] = [undefined, "6 3", "2 2", "8 2 2 2", "1 3", "4 2", "10 3", "3 1 1 1"];
 function genericEdgeRenderer(modality: Modality): ModalityEdgeRenderer | null {
   const info = EMITTED[modality];
@@ -62,12 +63,18 @@ function genericEdgeRenderer(modality: Modality): ModalityEdgeRenderer | null {
     },
   };
 }
+// GENERIC NODE REALITY (2026-12-03): the same file lists which node types some code path of the pipeline constructs. A node of a declared-but-never-constructed or unknown type
+// keeps the generic circle but is drawn dashed and dimmed; a modality without a node list is left as before.
+function genericNodeIsReal(modality: Modality, nodeType: string): boolean {
+  const made = EMITTED[modality]?.nodes_emitted;
+  return !made || made.length === 0 || made.includes(nodeType);
+}
 function edgeRendererFor(modality: Modality): ModalityEdgeRenderer | undefined {
   return EDGE_RENDERERS[modality] ?? genericEdgeRenderer(modality) ?? undefined;
 }
 
 export function classifyNode(modality: Modality, raw: RawGraphNode): NodeClassification {
-  return NODE_RENDERERS[modality]?.classify(raw) ?? defaultNodeClassification();
+  return NODE_RENDERERS[modality]?.classify(raw) ?? { ...defaultNodeClassification(), isReal: genericNodeIsReal(modality, raw.node_type) };
 }
 export function classifyEdge(modality: Modality, raw: RawGraphEdge): EdgeClassification {
   return edgeRendererFor(modality)?.classify(raw) ?? defaultEdgeClassification(raw);
@@ -78,7 +85,10 @@ export function nodeVisual(node: GraphViewNode): NodeVisual {
   if (node.hub || node.modality === "container") {
     return overlayForNode(node)?.nodeVisual(node) ?? HUB_FALLBACK;
   }
-  return NODE_RENDERERS[node.modality]?.visual(node) ?? defaultNodeVisual(node.modality);
+  const dedicated = NODE_RENDERERS[node.modality]?.visual(node);
+  if (dedicated) return dedicated;
+  const base = defaultNodeVisual(node.modality);
+  return genericNodeIsReal(node.modality, node.nodeType) ? base : { ...base, strokeDasharray: "3 2", stroke: "#7a8699", strokeWidth: 1, opacity: 0.5 };
 }
 /** Container-level edges (raw is a ContainerRelation) are drawn by the
  * overlay that owns their edgeClass (C8-C10); in-graph edges by the
