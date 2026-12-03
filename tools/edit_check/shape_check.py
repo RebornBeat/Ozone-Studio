@@ -214,5 +214,39 @@ for u,name in sorted({(unit(f),m.group(1)) for f in changed for m in fnre.findit
             checked+=1
             if got!=n: bad+=1; print(f'ARITY {f}:{s.count(chr(10),0,m.start())+1} {name} expects {n}, got {got}')
 print('calls checked:',checked)
+# MODULES AND CRATES: per pipeline crate, every `name::` path root must be a declared `mod`, a `use`d name, a Cargo dependency, a std root, or a type / variable
+import tomllib
+declared_everywhere={m.group(1) for s in code.values() for m in re.finditer(r'\bmod\s+(\w+)\b',s)}
+dep_names=set()
+for u,fs in units.items():
+    if not u.startswith('assets/pipelines/'): continue
+    manifest=_os.path.join(u,'Cargo.toml')
+    if not _os.path.exists(manifest): continue
+    with open(manifest,'rb') as fh: toml=tomllib.load(fh)
+    deps={k.replace('-','_') for k in toml.get('dependencies',{})}
+    dep_names|=deps
+    # files that make up the crate: its own sources plus every #[path] include
+    own=[f for f in fs]
+    seen=set(own); todo=list(own); mods=set()
+    while todo:
+        f=todo.pop(); raw=open(f,errors='ignore').read()
+        mods|={m.group(1) for m in re.finditer(r'\bmod\s+(\w+)\b',code.get(f,''))}
+        for m in re.finditer(r'^[ \t]*#\[path\s*=\s*"([^"]+)"\]',raw,re.M):   # at line start: a `//!` usage note is not an include
+            q=_os.path.normpath(_os.path.join(_os.path.dirname(f),m.group(1)))
+            if q in code and q not in seen: seen.add(q); todo.append(q)
+            elif not _os.path.exists(q): bad+=1; print(f'MISSING FILE {f}: #[path = "{m.group(1)}"]')
+    for f in seen:
+        s=code[f]
+        used=set()
+        for m in re.finditer(r'\buse\s+(?:crate::|self::|super::)?([a-z_]\w*)',s): used.add(m.group(1))
+        for m in re.finditer(r'(?<![\w:.])([a-z_]\w*)::',s):
+            r=m.group(1)
+            if r in ('std','core','alloc','crate','self','super','Self') or r in mods or r in deps or r in used: continue
+            if re.search(r'\b(let|for|fn)\s+(mut\s+)?'+r+r'\b|\b'+r+r'\s*:\s*[^:]',s): continue
+            if r in ('str','u8','u16','u32','u64','u128','usize','i8','i16','i32','i64','isize','f32','f64','char','bool'): continue
+            # only flag names that are a module or an external crate SOMEWHERE in the repository (otherwise it is likely a local path we cannot judge)
+            if r in declared_everywhere or r in ('reqwest','chrono','tokio','serde','serde_json','regex','quote','syn','proc_macro2','anyhow','tracing','async_trait'):
+                bad+=1; print(f'UNDECLARED {f}:{s.count(chr(10),0,m.start())+1} `{r}::` in crate {u} (no mod, use or dependency)')
+                mods.add(r)
 print('findings:',bad)
 _sys.exit(1 if bad else 0)
