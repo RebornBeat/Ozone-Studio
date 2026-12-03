@@ -274,8 +274,7 @@
   ],
   "sound": [
    "ReconstructsTo",
-   "DerivedFromRawWaveform",
-   "PropagatesVia"
+   "DerivedFromRawWaveform"
   ],
   "thermal": [
    "ThermalBridgeTo",
@@ -385,8 +384,7 @@
   },
   "sound": {
    "ReconstructsTo": "NOT YET BUILT — derivation: spectral frame → waveform reconstruction (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DerivedFromRawWaveform": "NOT YET BUILT — derivation: feature → source samples (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "PropagatesVia": "NOT YET BUILT — derivation: propagation path / environment (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "DerivedFromRawWaveform": "NOT YET BUILT — derivation: feature → source samples (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "thermal": {
    "ThermalBridgeTo": "NOT YET BUILT — derivation: adjacent hot zone across a cold boundary (measured geometry) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -457,13 +455,16 @@
   ],
   "math_requires_2026_12_02": [
    "Requires (labelled statement cites an earlier labelled statement)"
+  ],
+  "sound_2026_12_02": [
+   "PropagatesVia (path source_id → vocalization / event)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 469,
+  "emitted": 470,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 73
+  "to_emit_next": 72
  }
 }

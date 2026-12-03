@@ -2002,6 +2002,23 @@ async fn create_graph(
         edge_id += 1; node_id += 1;
     }
 
+    // ── PROPAGATES VIA (2026-12-02, relationship ledger): a path states its `source_id`; where that id is a vocalization or a sound event of THIS analysis,
+    // `source —PropagatesVia→ path` (distance / delay / loss on the edge). No source id, or an id no node carries → no edge. ──
+    {
+        let by_suffix = |nodes: &Vec<SoundGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        for path in &analysis.propagation_paths {
+            let Some(src) = path.source_id else { continue };
+            let Some(pn) = by_suffix(&nodes, format!("/PropPath/{}", path.path_id)) else { continue };
+            let Some(sn) = voc_node_ids.get(&src).copied().or_else(|| by_suffix(&nodes, format!("/Event/{}", src))) else { continue };
+            let mut properties = HashMap::new();
+            properties.insert("distance_m".to_string(), serde_json::json!(path.distance_m));
+            properties.insert("delay_ms".to_string(), serde_json::json!(path.delay_ms));
+            properties.insert("propagation_loss_db".to_string(), serde_json::json!(path.propagation_loss_db));
+            edges.push(SoundGraphEdge { edge_id, from_node: sn, to_node: pn, edge_type: SoundEdgeType::PropagatesVia, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&SoundGraph {

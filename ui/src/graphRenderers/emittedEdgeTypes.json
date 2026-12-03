@@ -747,6 +747,7 @@
    "PlottedOnGeoMap",
    "PrecedesInSequence",
    "ProducedBy",
+   "PropagatesVia",
    "ResponseTo",
    "SpeciesSpecific"
   ],
@@ -758,7 +759,6 @@
    "AmplitudeModulatedBy",
    "DerivedFromRawWaveform",
    "ExpressesState",
-   "PropagatesVia",
    "ReconstructsTo",
    "SameIndividualAs"
   ]
