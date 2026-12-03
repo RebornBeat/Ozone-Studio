@@ -1282,6 +1282,77 @@ async fn persist_em_graph(graph: &mut EMGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// Power per frequency bin (dB) of an IQ block: Hann window, zero-padded to a power of two, radix-2 FFT, bins reordered from −rate/2 to +rate/2.
+fn periodogram_db(iq: &[(f32, f32)]) -> Vec<f32> {
+    let len = iq.len();
+    let n = len.next_power_of_two().max(2);
+    let mut re = vec![0.0f64; n];
+    let mut im = vec![0.0f64; n];
+    let mut window_sum = 0.0f64;
+    for (k, &(i, q)) in iq.iter().enumerate() {
+        let w = if len > 1 { 0.5 - 0.5 * (2.0 * std::f64::consts::PI * k as f64 / (len - 1) as f64).cos() } else { 1.0 };
+        re[k] = i as f64 * w;
+        im[k] = q as f64 * w;
+        window_sum += w;
+    }
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 { j ^= bit; bit >>= 1; }
+        j |= bit;
+        if i < j { re.swap(i, j); im.swap(i, j); }
+    }
+    let mut size = 2;
+    while size <= n {
+        let angle = -2.0 * std::f64::consts::PI / size as f64;
+        for start in (0..n).step_by(size) {
+            for k in 0..size / 2 {
+                let (c, s) = ((angle * k as f64).cos(), (angle * k as f64).sin());
+                let (a, b) = (start + k, start + k + size / 2);
+                let (tr, ti) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+            }
+        }
+        size <<= 1;
+    }
+    let norm = window_sum.max(1e-12).powi(2);
+    (0..n).map(|k| { let x = (k + n / 2) % n; (10.0 * ((re[x] * re[x] + im[x] * im[x]) / norm).max(1e-30).log10()) as f32 }).collect()
+}
+
+/// (median of the values, half-open index runs whose values exceed median + threshold)
+fn runs_above_median(values: &[f32], threshold_db: f32) -> (f32, Vec<(usize, usize)>) {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    let mut runs = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, &v) in values.iter().enumerate() {
+        if v > median + threshold_db { start.get_or_insert(i); } else if let Some(s) = start.take() { runs.push((s, i)); }
+    }
+    if let Some(s) = start { runs.push((s, values.len())); }
+    (median, runs)
+}
+
+#[cfg(test)]
+mod periodogram_tests {
+    use super::*;
+    #[test]
+    fn a_complex_tone_appears_at_its_own_frequency() {
+        let n = 256;
+        // a tone at +rate/8: bin n/2 + n/8 after reordering
+        let iq: Vec<(f32, f32)> = (0..n).map(|k| { let p = 2.0 * std::f32::consts::PI * k as f32 / 8.0; (p.cos(), p.sin()) }).collect();
+        let psd = periodogram_db(&iq);
+        let peak = (0..psd.len()).max_by(|&a, &b| psd[a].total_cmp(&psd[b])).unwrap();
+        assert_eq!(peak, n / 2 + n / 8);
+        let (_, runs) = runs_above_median(&psd, 40.0);
+        assert!(runs.iter().any(|&(a, b)| a <= peak && peak < b));
+        assert_eq!(runs_above_median(&[0.0, 0.0, 9.0, 9.0, 0.0, 9.0, 0.0, 0.0, 0.0], 3.0).1, vec![(2, 4), (5, 6)]);
+    }
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -1788,38 +1859,31 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
             Ok(EMModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
+        // 2026-12-03 CORRECTNESS: the "periodogram" here was the power of each TIME sample, and the sample index was reported as a frequency. Now a real Hann-windowed FFT
+        // periodogram of the whole block (zero-padded to a power of two), bins ordered from −rate/2 to +rate/2. Noise floor = MEDIAN bin power (the old minimum of a spectrum
+        // is arbitrarily low); a signal is a run of bins above floor + the caller's threshold. Levels are relative dB (uncalibrated).
         EMModalityAction::DetectSignals { iq_data, sample_rate_hz, center_freq_hz, detector_type, threshold_db } => {
-            // Energy detection: compute PSD via periodogram, find peaks above threshold
-            let n = iq_data.len();
-            let psd: Vec<f32> = iq_data.iter().map(|(i, q)| 10.0 * (i*i + q*q).log10().max(-999.0)).collect();
-            let noise_floor = psd.iter().copied().fold(f32::INFINITY, f32::min);
-            let threshold = noise_floor + threshold_db;
-
-            let mut signals = Vec::new();
-            let mut in_signal = false;
-            let mut sig_start = 0usize;
-
-            for (idx, &p) in psd.iter().enumerate() {
-                if p > threshold && !in_signal { in_signal = true; sig_start = idx; }
-                else if p <= threshold && in_signal {
-                    in_signal = false;
-                    let bw_bins = idx - sig_start;
-                    let center_bin = (sig_start + idx) / 2;
-                    let freq_per_bin = sample_rate_hz / n as f64;
-                    let sig_center = center_freq_hz - sample_rate_hz / 2.0 + center_bin as f64 * freq_per_bin;
-                    let sig_bw = bw_bins as f64 * freq_per_bin;
-                    let peak_power = psd[sig_start..idx].iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                    signals.push(DetectedSignal {
-                        signal_id: executor.generate_id(),
-                        center_freq_hz: sig_center, bandwidth_hz: sig_bw,
-                        power_dbm: peak_power, snr_db: peak_power - noise_floor,
-                        burst_type: BurstType::Continuous, modulation: ModulationType::Unknown,
-                        occupied_bandwidth_hz: sig_bw, peak_freq_hz: sig_center,
-                        timestamp_utc: 0.0, ..Default::default()
-                    });
+            if iq_data.len() < 8 || !(sample_rate_hz > 0.0) { return Ok(EMModalityOutput { success: false, error: Some("signal detection needs at least 8 IQ samples and a positive sample rate".into()), ..Default::default() }); }
+            let psd = periodogram_db(&iq_data);
+            let n = psd.len();
+            let bin_hz = sample_rate_hz / n as f64;
+            let freq = |k: usize| center_freq_hz - sample_rate_hz / 2.0 + k as f64 * bin_hz;
+            let (noise_floor, runs) = runs_above_median(&psd, threshold_db);
+            let signals: Vec<DetectedSignal> = runs.into_iter().map(|(start, end)| {
+                let peak = (start..end).max_by(|&a, &b| psd[a].total_cmp(&psd[b])).unwrap_or(start);
+                let bandwidth = (end - start) as f64 * bin_hz;
+                DetectedSignal {
+                    signal_id: executor.generate_id(),
+                    center_freq_hz: (freq(start) + freq(end - 1)) / 2.0, bandwidth_hz: bandwidth,
+                    power_dbm: psd[peak], snr_db: psd[peak] - noise_floor,
+                    burst_type: BurstType::Continuous, modulation: ModulationType::Unknown,
+                    occupied_bandwidth_hz: bandwidth, peak_freq_hz: freq(peak),
+                    timestamp_utc: 0.0, ..Default::default()
                 }
-            }
-            Ok(EMModalityOutput { success: true, detected_signals: Some(signals), ..Default::default() })
+            }).collect();
+            let basis = serde_json::json!({ "method": "Hann-windowed FFT periodogram of the whole block", "fft_size": n, "bin_hz": bin_hz, "noise_floor_db": noise_floor, "noise_floor_rule": "median bin power",
+                "threshold_db_above_floor": threshold_db, "levels": "relative dB, uncalibrated (the field name says dBm)", "burst_type": "not measured (a single block)", "detector_requested": format!("{detector_type:?}") });
+            Ok(EMModalityOutput { success: true, detected_signals: Some(signals), query_result: Some(basis), ..Default::default() })
         }
 
         EMModalityAction::EstimateDoA { signal_id, array_data, element_positions_m, freq_hz, method } => {
