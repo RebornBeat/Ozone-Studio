@@ -204,8 +204,62 @@ pub fn bgpdump(text: &str) -> (Vec<Advert>, Unread) {
     (by_key.into_values().collect(), un)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BgpRow { pub prefix: String, pub next_hop: String, pub med: Option<u32>, pub local_pref: Option<u32>, pub weight: Option<u32>, pub as_path: Vec<u32>, pub best: bool, pub valid: bool, pub line: usize }
+
+/// `show ip bgp` (Cisco / FRR screen table). Columns are taken from the header line, the numbers are right-aligned under it; an empty Network column repeats the previous
+/// prefix and a long prefix may sit alone on its line. A row with an AS-set `{…}` or without a next hop is listed, not read.
+pub fn show_ip_bgp(text: &str) -> (Vec<BgpRow>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    let mut cols: Option<(usize, usize, usize, usize, usize, usize)> = None; // network, next hop, metric, locprf, weight, path
+    let mut prefix = String::new();
+    let mut pending_status: Option<String> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim_end();
+        if line.trim().is_empty() { continue; }
+        if let (Some(n), Some(h), Some(m), Some(l), Some(w), Some(p)) = (line.find("Network"), line.find("Next Hop"), line.find("Metric"), line.find("LocPrf"), line.find("Weight"), line.find("Path")) {
+            cols = Some((n, h, m, l, w, p));
+            continue;
+        }
+        let Some((n, h, m, l, w, p)) = cols else { continue };
+        if line.starts_with("Total ") || line.starts_with("Displayed ") { continue; }
+        if !line.is_ascii() { un.rows.push((i + 1, line.to_string(), "not an ASCII table row".to_string())); continue; }
+        let part = |a: usize, b: usize| line.get(a.min(line.len())..b.min(line.len())).unwrap_or("").trim().to_string();
+        let status = pending_status.take().unwrap_or_else(|| part(0, n));
+        if status.is_empty() && !line.starts_with(' ') { continue; }
+        let network = line.get(n..).filter(|rest| !rest.starts_with(' ')).and_then(|rest| rest.split_whitespace().next()).map(String::from);
+        if let Some(net) = network { prefix = net; }
+        if line.len() <= h { pending_status = Some(status); continue; }
+        let next_hop = line[h..].split_whitespace().next().unwrap_or("").to_string();
+        if next_hop.is_empty() || prefix.is_empty() { un.rows.push((i + 1, line.to_string(), "no prefix or next hop".to_string())); continue; }
+        let tail = line.get(p.min(line.len())..).unwrap_or("");
+        if tail.contains('{') { un.rows.push((i + 1, line.to_string(), "an AS set is not read".to_string())); continue; }
+        let number = |a: usize, b: usize| part(a, b).parse::<u32>().ok();
+        out.push(BgpRow {
+            prefix: prefix.clone(), next_hop,
+            med: number(m, m + 6), local_pref: number(l, l + 6), weight: number(w, w + 6),
+            as_path: tail.split_whitespace().filter_map(|a| a.parse().ok()).collect(),
+            best: status.contains('>'), valid: status.contains('*'), line: i + 1,
+        });
+    }
+    if cols.is_none() { un.rows.push((0, String::new(), "no `Network … Next Hop … Metric LocPrf Weight Path` header".to_string())); }
+    (out, un)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn show_ip_bgp_columns_continuations_and_wrapped_prefixes() {
+        let t = "BGP table version is 5\n   Network          Next Hop            Metric LocPrf Weight Path\n*> 10.1.0.0/16      192.0.2.1                0             0 65001 i\n*                   192.0.2.2                     100      0 65002 65001 i\n*> 203.0.113.128/25\n                    0.0.0.0                  0         32768 i\n";
+        let (r, u) = super::show_ip_bgp(t);
+        assert_eq!(u.rows.len(), 0, "{u:?}");
+        assert_eq!(r.len(), 3);
+        assert_eq!((r[0].prefix.as_str(), r[0].next_hop.as_str(), r[0].med, r[0].best), ("10.1.0.0/16", "192.0.2.1", Some(0), true));
+        assert_eq!((r[1].prefix.as_str(), r[1].local_pref, r[1].med, r[1].best), ("10.1.0.0/16", Some(100), None, false));
+        assert_eq!(r[1].as_path, vec![65002, 65001]);
+        assert_eq!((r[2].prefix.as_str(), r[2].weight, r[2].best), ("203.0.113.128/25", Some(32768), true));
+    }
     #[test]
     fn bgpdump_announcements_withdrawals_and_unread_rows() {
         let t = "TABLE_DUMP2|1|B|192.0.2.1|65001|203.0.113.0/24|65001 65002|IGP|192.0.2.1|0|0||NAG||\nBGP4MP|2|A|192.0.2.1|65001|198.51.100.0/24|65001|IGP|192.0.2.9|0|0||NAG||\nBGP4MP|3|W|192.0.2.1|65001|198.51.100.0/24\nBGP4MP|4|STATE|192.0.2.1|65001|1|2\njunk\n";

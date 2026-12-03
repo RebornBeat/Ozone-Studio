@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
@@ -527,7 +528,9 @@ pub struct RoutingEntry {
     pub entry_id: u64,
     pub prefix: String,
     pub next_hop: String,
-    pub metric: u32,
+    /// 2026-12-03: absent when the source leaves it blank (a blank is not a metric of 0)
+    #[serde(default)]
+    pub metric: Option<u32>,
     pub protocol: RoutingProtocol,
     pub origin_router_id: Option<u64>,
     pub age_sec: Option<u32>,
@@ -1882,6 +1885,33 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
                 link(&mut edges, &mut edge_id, fnode, target, NetworkEdgeType::ForwardedBy, p);
             }
         }
+        // RoutedThrough (2026-12-03): a routing entry states the next hop of its prefix
+        for re in &analysis.routing_entries {
+            if re.next_hop.is_empty() { continue; }
+            let key = canon_cidr(&re.prefix);
+            let from = match prefix_nid.get(&key) {
+                Some(&n) => n,
+                None => {
+                    let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::RoutingEntryNode, format!("Prefix {key}"), format!("Prefix/{}", re.entry_id));
+                    link(&mut edges, &mut edge_id, root_id, n, NetworkEdgeType::Contains, HashMap::new());
+                    prefix_nid.insert(key.clone(), n);
+                    n
+                }
+            };
+            let hop = match hop_nid.get(&re.next_hop) {
+                Some(&n) => n,
+                None => {
+                    let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::RouterNode, format!("Hop {}", re.next_hop), format!("Hop/{}", re.next_hop));
+                    link(&mut edges, &mut edge_id, root_id, n, NetworkEdgeType::Contains, HashMap::new());
+                    hop_nid.insert(re.next_hop.clone(), n);
+                    n
+                }
+            };
+            let mut p = HashMap::new();
+            p.insert("protocol".to_string(), serde_json::json!(format!("{:?}", re.protocol)));
+            p.insert("best".to_string(), serde_json::json!(re.is_best));
+            link(&mut edges, &mut edge_id, from, hop, NetworkEdgeType::RoutedThrough, p);
+        }
         // LoadBalancedBy: a service whose host holds one of the balancer's virtual IPs
         for lb in &analysis.load_balancers {
             let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::LoadBalancerNode, format!("Load balancer {} {:?} vips={}", lb.lb_id, lb.algorithm, lb.virtual_ips.join(",")), format!("LoadBalancer/{}", lb.lb_id));
@@ -1972,6 +2002,73 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
 /// Build + persist the graph of one network configuration dump (2026-12-02). See the action's doc for the row → edge mapping.
+fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32, layer_depth: u8) -> Result<NetworkAnalysisResult, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let cap = pcap::read(&bytes, idle_timeout_s, layer_depth >= 4).map_err(|e| format!("{path}: {e}"))?;
+    let flow_paths: Vec<FlowPath> = cap.flows.iter().enumerate().map(|(i, f)| {
+        let protocol = match f.protocol { 6 => TransportProtocol::TCP, 17 => TransportProtocol::UDP, 132 => TransportProtocol::SCTP, 33 => TransportProtocol::DCCP, _ => TransportProtocol::ICMP };
+        let flags = [(0x01, TCPFlag::FIN), (0x02, TCPFlag::SYN), (0x04, TCPFlag::RST), (0x08, TCPFlag::PSH), (0x10, TCPFlag::ACK), (0x20, TCPFlag::URG), (0x40, TCPFlag::ECE), (0x80, TCPFlag::CWR)].into_iter().filter(|(bit, _)| f.tcp_flags & bit != 0).map(|(_, flag)| flag).collect();
+        FlowPath { flow_id: i as u64 + 1, src_ip: f.src.to_string(), dst_ip: f.dst.to_string(), src_port: f.src_port, dst_port: f.dst_port, protocol, application_protocol: None, bytes: f.bytes, packets: f.packets, duration_sec: (f.end - f.start) as f32, start_time: f.start, end_time: f.end, hops: Vec::new(), flags, ..Default::default() }
+    }).collect();
+    let mut seen: std::collections::BTreeMap<std::net::IpAddr, f64> = std::collections::BTreeMap::new();
+    for f in &cap.flows { for ip in [f.src, f.dst] { let t = seen.entry(ip).or_insert(f.end); if f.end > *t { *t = f.end; } } }
+    // a private / loopback / link-local address is internal by the address plan's definition
+    let internal = |ip: &std::net::IpAddr| match ip { std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(), std::net::IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80 };
+    let hosts: Vec<NetworkHost> = seen.iter().enumerate().map(|(i, (ip, last))| NetworkHost { host_id: i as u64 + 1, ip_addresses: vec![ip.to_string()], last_seen: *last, is_internal: internal(ip), ..Default::default() }).collect();
+    let mut processing_notes = vec![
+        format!("engine: native capture reader; {} IP packets, {} flows (one direction each, idle timeout {} s)", cap.packets, cap.flows.len(), idle_timeout_s),
+        "not determined from a capture and left unset: application protocol, encryption, flow direction, anomaly score, hops, host type".to_string(),
+    ];
+    processing_notes.extend(cap.unused.iter().map(|(why, n)| format!("{n} packets not used: {why}")));
+    Ok(NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("capture {path}"), capture_timestamp: cap.first.unwrap_or(0.0), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32, capture_duration_sec: (cap.last.unwrap_or(0.0) - cap.first.unwrap_or(0.0)) as f32, total_bytes_captured: cap.bytes, hosts, flow_paths, processing_notes, ..Default::default() })
+}
+
+fn routing_analysis(executor: &PipelineExecutor, data: &RoutingDataSource, include_as_paths: bool) -> Result<NetworkAnalysisResult, String> {
+    let read = |p: &str| std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"));
+    let mut routing_entries: Vec<RoutingEntry> = Vec::new();
+    let mut as_paths: Vec<ASPath> = Vec::new();
+    let mut processing_notes: Vec<String> = Vec::new();
+    let (source, unread) = match data {
+        RoutingDataSource::BGP_Table { file_path, .. } => {
+            let text = read(file_path)?;
+            let unread = if text.lines().find(|l| !l.trim().is_empty()).map_or(false, |l| l.starts_with("TABLE_DUMP") || l.starts_with("BGP4MP")) {
+                let (rows, unread) = netconf::bgpdump(&text);
+                for r in rows.into_iter().filter(|r| !r.withdrawn_later) {
+                    let id = routing_entries.len() as u64 + 1;
+                    if include_as_paths {
+                        let seq: Vec<u32> = r.as_path.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                        if let Some(&origin) = seq.last() { as_paths.push(ASPath { path_id: id, prefix: r.prefix.clone(), origin_as: origin, as_sequence: seq, next_hop_ip: r.next_hop.clone().unwrap_or_default(), ..Default::default() }); }
+                    }
+                    routing_entries.push(RoutingEntry { entry_id: id, prefix: r.prefix, next_hop: r.next_hop.unwrap_or_default(), protocol: RoutingProtocol::BGP, ..Default::default() });
+                }
+                unread
+            } else {
+                let (rows, unread) = netconf::show_ip_bgp(&text);
+                for r in rows {
+                    let id = routing_entries.len() as u64 + 1;
+                    if include_as_paths {
+                        if let Some(&origin) = r.as_path.last() { as_paths.push(ASPath { path_id: id, prefix: r.prefix.clone(), origin_as: origin, as_sequence: r.as_path.clone(), next_hop_ip: r.next_hop.clone(), local_preference: r.local_pref, med: r.med, ..Default::default() }); }
+                    }
+                    routing_entries.push(RoutingEntry { entry_id: id, prefix: r.prefix, next_hop: r.next_hop, metric: r.med, protocol: RoutingProtocol::BGP, is_best: r.best, ..Default::default() });
+                }
+                unread
+            };
+            (format!("BGP table {file_path}"), unread)
+        }
+        RoutingDataSource::StaticRoutes { file_path } => {
+            let (rows, unread) = netconf::ip_route(&read(file_path)?);
+            for r in rows { let id = routing_entries.len() as u64 + 1; routing_entries.push(RoutingEntry { entry_id: id, prefix: r.dest, next_hop: r.via.unwrap_or_default(), protocol: RoutingProtocol::Static, ..Default::default() }); }
+            (format!("`ip route` output {file_path}"), unread)
+        }
+        RoutingDataSource::OSPF_LSDB { file_path } => return Err(format!("OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies")),
+        RoutingDataSource::ISIS_LSDB { file_path } => return Err(format!("IS-IS database analysis is not implemented ({file_path})")),
+        RoutingDataSource::LookingGlass { endpoint } => return Err(format!("looking-glass queries are not implemented: {endpoint} was not contacted")),
+    };
+    if routing_entries.is_empty() { return Err(format!("{source}: no route could be read ({} rows unread)", unread.rows.len())); }
+    processing_notes.extend(unread.rows.iter().map(|(l, t, why)| format!("line {l} not read ({why}): {t}")));
+    Ok(NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: source, routing_entries, as_paths, processing_notes, ..Default::default() })
+}
+
 async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, project_id: u64, host_name: Option<String>) -> NetworkModalityOutput {
     let fail = |e: String| NetworkModalityOutput { success: false, error: Some(e), ..Default::default() };
     let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
@@ -2308,7 +2405,7 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
                         } else {
                             graph.nodes.push(NetworkGraphNode {
                                 node_id: next_nid, node_type: NetworkNodeType::RoutingEntryNode,
-                                content: format!("Route: {} via {} metric={} {:?}", entry.prefix, entry.next_hop, entry.metric, entry.protocol),
+                                content: format!("Route: {} via {} metric={:?} {:?}", entry.prefix, entry.next_hop, entry.metric, entry.protocol),
                                 cidr: Some(entry.prefix.clone()), ip_address: Some(entry.next_hop.clone()),
                                 provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                                 keywords: vec!["route".into(), entry.prefix.clone()], hotness_score: 0.0, ..Default::default()
@@ -2349,29 +2446,20 @@ pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutp
             Ok(NetworkModalityOutput { success: true, discovered_hosts: Some(hosts), ..Default::default() })
         }
 
+        // 2026-12-03: built — native pcap / pcapng → hosts and one-direction flows. A capture states no hops, applications, encryption or direction: those stay unset.
         NetworkModalityAction::AnalyzeCapture { pcap_path, flow_timeout_sec, layer_depth } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB — docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md): this arm used to return invented numbers/records for packet-capture analysis. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(NetworkModalityOutput { success: false, error: Some("packet-capture analysis is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result)".to_string()), ..Default::default() }); }
-            // In production: use libpcap/dpkt/scapy via subprocess to reconstruct flows
-            let analysis = NetworkAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("pcap: {} layer={}", pcap_path, layer_depth),
-                ..Default::default()
-            };
-            Ok(NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
+            Ok(match capture_analysis(&executor, &pcap_path, flow_timeout_sec, layer_depth) {
+                Ok(analysis) => NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
+                Err(e) => NetworkModalityOutput { success: false, error: Some(e), ..Default::default() },
+            })
         }
 
-        // 2026-12-03: returned `success: true` with an empty analysis — the named file was never read
-        NetworkModalityAction::AnalyzeRoutingTopology { routing_data, include_as_paths: _ } => {
-            let source = match &routing_data {
-                RoutingDataSource::BGP_Table { file_path, .. } => format!("a BGP table ({file_path})"),
-                RoutingDataSource::OSPF_LSDB { file_path } => format!("an OSPF database ({file_path})"),
-                RoutingDataSource::ISIS_LSDB { file_path } => format!("an IS-IS database ({file_path})"),
-                RoutingDataSource::StaticRoutes { file_path } => format!("static routes ({file_path})"),
-                RoutingDataSource::LookingGlass { endpoint } => format!("a looking glass ({endpoint})"),
-            };
-            Ok(NetworkModalityOutput { success: false, error: Some(format!("routing topology analysis of {source} is not implemented: nothing was read. `ip route` output can be read with ReadNetworkConfig")), ..Default::default() })
+        // 2026-12-03: built for `show ip bgp`, `bgpdump -m` and `ip route` text; OSPF / IS-IS databases and looking glasses are still refused
+        NetworkModalityAction::AnalyzeRoutingTopology { routing_data, include_as_paths } => {
+            Ok(match routing_analysis(&executor, &routing_data, include_as_paths) {
+                Ok(analysis) => NetworkModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
+                Err(e) => NetworkModalityOutput { success: false, error: Some(e), ..Default::default() },
+            })
         }
 
         NetworkModalityAction::ComputeResilience { graph_id, metrics } => {
