@@ -31,6 +31,7 @@ mod seqprops;   // 2026-11-25: native protein sequence properties (port of the B
 use std::env;
 
 mod sif; // 2026-12-02: native interaction-list (SIF) reader
+mod mgf;      // 2026-12-03: native MGF spectrum reader
 mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
@@ -2532,8 +2533,16 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         // 2026-12-03: these returned `success: true` with nothing computed (an empty mass-spec analysis; made-up `PATH_0001` pathway ids). Only a MaxQuant proteinGroups table is
         // read; everything else fails and says so. `fdr_threshold` is the largest Q-value kept.
         ProteomicsModalityAction::AnalyzeMassSpec { data, quantification_method, fdr_threshold } => {
+            // MGF: the spectra are read and measured; nothing is identified (no analysis, so no graph is made from them)
+            if matches!(data.format, MassSpecFormat::MGF) {
+                let fail = |e: String| ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() };
+                let text = match std::fs::read_to_string(&data.file_path) { Ok(t) => t, Err(e) => return Ok(fail(format!("cannot read {}: {e}", data.file_path))) };
+                let (spectra, unread) = mgf::parse(&text);
+                if spectra.is_empty() { return Ok(fail(format!("{}: no MGF spectrum could be read", data.file_path))); }
+                return Ok(ProteomicsModalityOutput { success: true, query_result: Some(mgf::summary(&spectra, &unread)), ..Default::default() });
+            }
             if !matches!(data.format, MassSpecFormat::MaxQuant_TXT) {
-                return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt is read", data.format, quantification_method)), ..Default::default() });
+                return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read", data.format, quantification_method)), ..Default::default() });
             }
             match protein_groups_analysis(&executor, &data.file_path, fdr_threshold as f64) {
                 Ok(analysis) => Ok(ProteomicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }),
