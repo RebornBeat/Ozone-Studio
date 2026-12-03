@@ -343,7 +343,7 @@ pub struct MoleculeAnalysis {
     /// True when `molecular_weight` / `exact_mass` were computed (all elements known AND hydrogens resolved).
     #[serde(default)]
     pub mass_resolved: bool,
-    /// Cyclomatic number (bonds - atoms + components); ring enumeration (SSSR) is not implemented.
+    /// Cyclomatic number (bonds - atoms + components); the rings themselves are `rings` (SSSR).
     #[serde(default)]
     pub ring_count: Option<usize>,
     /// Geometry computed from supplied coordinates (absent for coordinate-free input).
@@ -1436,7 +1436,7 @@ fn analysis_from_parsed(
     let components = molparse::components(n, &mol.bonds);
     let ring_count = if n > 0 { Some((mol.bonds.len() + components).saturating_sub(n)) } else { None };
     if ring_count.unwrap_or(0) > 0 {
-        notes.push("ring membership flags are reported; ring enumeration (SSSR) is not implemented, so `rings` is empty".to_string());
+        notes.push("`rings` = the minimum cycle basis (SSSR), enumerated natively".to_string());
     }
     let smiles = match smiles_in {
         Some(s) => s,
