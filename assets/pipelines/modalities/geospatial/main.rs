@@ -106,6 +106,11 @@ pub enum GeoModalityAction {
     ExtractPlaceReferences {
         text: String,
     },
+    /// 2026-12-03: the place names a text refers to → the real geocoder (geospatial-mcp) → a graph of `GeocodedPlace` nodes, each stating the name it was looked up under.
+    GeocodeReferences {
+        text: String,
+        project_id: u64,
+    },
     /// Geocode an address or place name
     Geocode {
         query: String,
@@ -2286,6 +2291,31 @@ pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, Stri
             let refs = executor.extract_place_references_from_text_llm(&text).await;
             Ok(GeoModalityOutput { success: true, place_references: Some(refs.into_iter().map(|(n, t, _, _)| serde_json::json!({ "name": n, "type": t })).collect()), ..Default::default() })
         }
+        GeoModalityAction::GeocodeReferences { text, project_id } => {
+            let refs = executor.extract_place_references_from_text_llm(&text).await;
+            let names: std::collections::BTreeSet<String> = refs.into_iter().map(|r| r.0).filter(|n| !n.trim().is_empty()).collect();
+            if names.is_empty() { return Ok(GeoModalityOutput { success: false, error: Some("no place reference was found in the text: nothing to geocode".into()), ..Default::default() }); }
+            let mut places: Vec<GeocodedPlace> = Vec::new();
+            let mut notes: Vec<String> = Vec::new();
+            for name in &names {
+                // every result the tool returns is kept: choosing among them would be a judgement nobody has made
+                match geo_tool("geo_search", serde_json::json!({ "query": name })).await {
+                    Err(e) => return Ok(GeoModalityOutput { success: false, error: Some(format!("GeocodeReferences: the geocoder tool is unavailable ({e}); positions are never guessed by a model")), ..Default::default() }),
+                    Ok(out) => {
+                        let before = places.len();
+                        for v in out.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default() {
+                            let (Some(lat), Some(lon)) = (v["lat"].as_f64(), v["lon"].as_f64()) else { notes.push(format!("{name}: a result without coordinates was not placed")); continue };
+                            places.push(GeocodedPlace { place_id: executor.generate_id(), query: name.clone(), point: GeoPoint { lat, lon, ..Default::default() }, display_name: v["display_name"].as_str().unwrap_or("").to_string(), address: GeoAddress::default(), place_type: v["type"].as_str().map(String::from).unwrap_or_default(), importance: None, bounding_box: None });
+                        }
+                        if places.len() == before { notes.push(format!("{name}: the geocoder returned no place")); }
+                    }
+                }
+            }
+            if places.is_empty() { return Ok(GeoModalityOutput { success: false, error: Some(format!("no place was geocoded: {}", notes.join("; "))), ..Default::default() }); }
+            let analysis = GeoAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("place references geocoded: {}", names.into_iter().collect::<Vec<_>>().join(", ")), geocoded_places: places, data_sources: vec!["geospatial-mcp geo_search (Nominatim)".to_string()], processing_notes: notes, ..Default::default() };
+            Ok(create_graph(&executor, analysis, project_id).await)
+        }
+
         GeoModalityAction::Geocode { query, limit } => {
             // 2026-12-01 (doctrine: positions come from a REAL geocoder, never a model's guess): was a zero-shot prompt asking the model for coordinates. NOW the registered
             // geospatial-mcp `geo_search` (Nominatim) through the host's metered `/mcp/call`. No fallback: an unreachable / unregistered tool is reported, not guessed around.
