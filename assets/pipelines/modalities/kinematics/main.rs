@@ -52,6 +52,8 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 mod xml;    // 2026-11-26: shared native XML reader
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
+mod mechanism; // 2026-12-03: gear-train and cam-follower computation
+mod import;    // 2026-12-03: reading CAD / 3D graphs
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -124,7 +126,8 @@ pub enum BiomechanicsDataSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum MechanismDataSource {
     LinkageSpec     { links: Vec<LinkSpec>, joints: Vec<MechanismJointSpec> },
-    GearTrainSpec   { gears: Vec<GearSpec> },
+    /// 2026-12-03: `meshes` = the gear-name pairs that mesh (a gear list alone does not say)
+    GearTrainSpec   { gears: Vec<GearSpec>, #[serde(default)] meshes: Vec<[String; 2]> },
     CamFollowerSpec { cam: CamSpec, follower: FollowerSpec },
     FromCAD         { cad_graph_id: u64 },
 }
@@ -205,7 +208,9 @@ pub struct MechanismJointSpec { pub name: String, pub link_a: String, pub link_b
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GearSpec { pub name: String, pub teeth: u32, pub module_mm: f64, pub pressure_angle_deg: f64, pub is_driver: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CamSpec { pub name: String, pub profile: Vec<[f64; 2]>, pub rpm: f64 }
+pub struct CamSpec { pub name: String, pub profile: Vec<[f64; 2]>, pub rpm: f64,
+    /// 2026-12-03: what the profile pairs MEAN. Only "angle_deg_lift_mm" (a displacement diagram) is computed; a bare pair list is not interpreted.
+    #[serde(default)] pub profile_kind: String }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FollowerSpec { pub follower_type: String, pub offset_mm: f64 }
 
@@ -337,6 +342,9 @@ pub struct KinematicsAnalysisResult {
     // MECHANISMS
     pub mechanism_links: Vec<MechanismLink>,
     pub mechanism_joints: Vec<MechanismJoint>,
+    /// 2026-12-03: cam follower samples: [cam angle deg, lift mm, velocity mm/s, acceleration mm/s²]
+    #[serde(default)]
+    pub cam_motion: Vec<[f64; 4]>,
     pub transmission_ratios: Vec<TransmissionRatio>,
     /// 2026-12-02: URDF `<transmission>` rows — `{name, type, joints: [name], actuators: [{name, mechanical_reduction}]}` (the file's actuator → joint statements)
     #[serde(default)]
@@ -1431,6 +1439,72 @@ async fn persist_kinematics_graph(graph: &mut KinematicsGraph) -> Result<(), Str
     Ok(())
 }
 
+/// The graph another pipeline stored (`graphs/<prefix>_<id>.json` under the host data directory), as JSON.
+fn other_graph(prefix: &str, id: u64) -> Result<serde_json::Value, String> {
+    let dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let path = std::path::Path::new(&dir).join(format!("graphs/{prefix}_{id}.json"));
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("graph {id} is not readable at {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: not a graph: {e}", path.display()))
+}
+
+fn cad_analysis(executor: &PipelineExecutor, cad_graph_id: u64, wanted: &[u64]) -> Result<KinematicsAnalysisResult, String> {
+    let found = import::cad_mechanism(&other_graph("cad", cad_graph_id)?, wanted);
+    if found.joints.is_empty() { return Err(format!("CAD graph {cad_graph_id} states no kinematic coupling (gear / screw / rack-and-pinion mate): {}", found.not_converted.join("; "))); }
+    let mechanism_links: Vec<MechanismLink> = found.parts.iter().map(|(&id, name)| MechanismLink { link_id: id, name: name.clone(), ..Default::default() }).collect();
+    let mechanism_joints: Vec<MechanismJoint> = found.joints.iter().map(|j| {
+        let joint_type = match j.coupling { import::Coupling::Gear(ratio) => JointType::Gear { ratio }, import::Coupling::Screw(_) => JointType::Screw, import::Coupling::RackPinion(pitch) => JointType::Custom(format!("rack and pinion, pitch {pitch} mm")) };
+        let name = match j.coupling { import::Coupling::Screw(pitch) => format!("screw mate, pitch {pitch} mm per revolution"), _ => format!("CAD constraint node {}", j.constraint_node) };
+        MechanismJoint { joint_id: j.constraint_node, name, joint_type, link_a_id: j.a, link_b_id: j.b, ..Default::default() }
+    }).collect();
+    let mut processing_notes = vec!["link lengths, masses and joint positions are not read from the CAD graph".to_string()];
+    processing_notes.extend(found.not_converted);
+    Ok(KinematicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("mechanism from CAD graph {cad_graph_id}"), system_type: KinematicsSystemType::MechanicalLinkage, mechanism_links, mechanism_joints, processing_notes, ..Default::default() })
+}
+
+fn armature_analysis(executor: &PipelineExecutor, graph_id_3d: u64, armature_node_id: u64) -> Result<KinematicsAnalysisResult, String> {
+    let (bones, pairs) = import::armature(&other_graph("3d_graph", graph_id_3d)?, armature_node_id)?;
+    let links: Vec<Link> = bones.iter().map(|b| Link { link_id: b.node, name: b.name.clone(), length_mm: b.length_m.map_or(0.0, |m| m * 1000.0), ..Default::default() }).collect();
+    let name_of = |id: u64| bones.iter().find(|b| b.node == id).map(|b| b.name.clone()).unwrap_or_default();
+    let joints: Vec<Joint> = pairs.iter().enumerate().map(|(i, &(parent, child))| Joint { joint_id: i as u64 + 1, name: format!("{} → {}", name_of(parent), name_of(child)), joint_type: JointType::Custom("bone hierarchy (type not stated)".to_string()), parent_link_id: parent, child_link_id: child, ..Default::default() }).collect();
+    let mut processing_notes = vec!["an armature states bones and their hierarchy only: joint types, axes, limits, masses are not stated".to_string()];
+    processing_notes.extend(bones.iter().filter(|b| b.length_m.is_none()).map(|b| format!("bone {}: no length", b.name)));
+    Ok(KinematicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("armature {armature_node_id} of 3D graph {graph_id_3d}"), links, joints, processing_notes, ..Default::default() })
+}
+
+fn mechanism_analysis(executor: &PipelineExecutor, data: MechanismDataSource) -> Result<KinematicsAnalysisResult, String> {
+    let analysis_id = executor.generate_id();
+    match data {
+        MechanismDataSource::LinkageSpec { links, joints } => {
+            // ids are positions (a clock id could repeat), and each joint is tied to the two links it NAMES
+            let mechanism_links: Vec<MechanismLink> = links.iter().enumerate().map(|(i, l)| MechanismLink { link_id: i as u64 + 1, name: l.name.clone(), length_mm: l.length_mm, mass_kg: l.mass_kg, is_ground: false, ..Default::default() }).collect();
+            let id_of = |name: &str| mechanism_links.iter().find(|l| l.name == name).map(|l| l.link_id);
+            let mut processing_notes = Vec::new();
+            let mechanism_joints: Vec<MechanismJoint> = joints.iter().enumerate().map(|(i, j)| {
+                let (a, b) = (id_of(&j.link_a), id_of(&j.link_b));
+                if a.is_none() || b.is_none() { processing_notes.push(format!("joint {}: link `{}` or `{}` is not listed", j.name, j.link_a, j.link_b)); }
+                MechanismJoint { joint_id: i as u64 + 1, name: j.name.clone(), joint_type: j.joint_type.clone(), link_a_id: a.unwrap_or(0), link_b_id: b.unwrap_or(0), position_mm: j.position_mm, ..Default::default() }
+            }).collect();
+            Ok(KinematicsAnalysisResult { analysis_id, source_description: format!("Linkage: {} links {} joints", links.len(), joints.len()), system_type: KinematicsSystemType::MechanicalLinkage, mechanism_links, mechanism_joints, processing_notes, ..Default::default() })
+        }
+        MechanismDataSource::GearTrainSpec { gears, meshes } => {
+            let spec: Vec<mechanism::Gear<'_>> = gears.iter().map(|g| mechanism::Gear { name: &g.name, teeth: g.teeth, module_mm: g.module_mm, pressure_angle_deg: g.pressure_angle_deg, is_driver: g.is_driver }).collect();
+            let train = mechanism::gear_train(&spec, &meshes).map_err(|e| format!("gear train of {} gears: {e}", gears.len()))?;
+            let mechanism_links: Vec<MechanismLink> = gears.iter().enumerate().map(|(i, g)| MechanismLink { link_id: i as u64 + 1, name: g.name.clone(), ..Default::default() }).collect();
+            let mechanism_joints: Vec<MechanismJoint> = train.meshes.iter().enumerate().map(|(i, m)| MechanismJoint { joint_id: i as u64 + 1, name: format!("{} - {}", gears[m.a].name, gears[m.b].name), joint_type: JointType::Gear { ratio: m.ratio_a_over_b }, link_a_id: m.a as u64 + 1, link_b_id: m.b as u64 + 1, ..Default::default() }).collect();
+            let processing_notes: Vec<String> = gears.iter().zip(&train.speed_ratio).map(|(g, w)| format!("gear {}: pitch diameter {:.3} mm; {}", g.name, g.module_mm * g.teeth as f64, w.map_or("not connected to the driver by the stated meshes".to_string(), |w| format!("|speed| = {w:.6} × driver (direction not stated)")))).collect();
+            Ok(KinematicsAnalysisResult { analysis_id, source_description: format!("Gear train: {} gears, {} stated meshes", gears.len(), meshes.len()), system_type: KinematicsSystemType::GearTrain, mechanism_links, mechanism_joints, processing_notes, ..Default::default() })
+        }
+        MechanismDataSource::CamFollowerSpec { cam, follower } => {
+            if cam.profile_kind != "angle_deg_lift_mm" { return Err(format!("cam {}: the profile's meaning is not stated (`profile_kind`: only \"angle_deg_lift_mm\", a displacement diagram, is computed)", cam.name)); }
+            let cam_motion = mechanism::cam_motion(&cam.profile, cam.rpm).map_err(|e| format!("cam {}: {e}", cam.name))?;
+            let peak = |k: usize| cam_motion.iter().map(|s| s[k].abs()).fold(0.0f64, f64::max);
+            let processing_notes = vec![format!("follower {} (offset {} mm): from the stated lift diagram at {} rpm — peak |velocity| {:.3} mm/s, peak |acceleration| {:.3} mm/s² (central differences; contact geometry is not modelled)", follower.follower_type, follower.offset_mm, cam.rpm, peak(2), peak(3))];
+            Ok(KinematicsAnalysisResult { analysis_id, source_description: format!("Cam-follower: {} {} samples", cam.name, cam_motion.len()), system_type: KinematicsSystemType::CamMechanism, cam_motion, processing_notes, ..Default::default() })
+        }
+        MechanismDataSource::FromCAD { cad_graph_id } => cad_analysis(executor, cad_graph_id, &[]),
+    }
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -1507,6 +1581,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
     let mut joint_id_to_nid: HashMap<u64, u64> = HashMap::new();
     for joint in &analysis.joints {
         let jid = node_id;
+        // 2026-12-03: a joint whose type, axis and limits nobody stated (e.g. from a bone hierarchy) carries none of them
+        let unstated = matches!(joint.joint_type, JointType::Custom(_)) && joint.axis == [0.0; 3];
         nodes.push(KinematicsGraphNode {
             node_id: jid, node_type: KinematicsNodeType::JointNode,
             content: format!("Joint {:?}: {} axis=({:.2},{:.2},{:.2}) lim=[{:.2},{:.2}] passive={} act={:?}",
@@ -1514,10 +1590,10 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
                 joint.limits.lower, joint.limits.upper, joint.is_passive, joint.actuator_type),
             joint_type: Some(format!("{:?}", joint.joint_type)),
             current_position: Some(joint.current_position),
-            limit_lower: Some(joint.limits.lower), limit_upper: Some(joint.limits.upper),
+            limit_lower: (!unstated).then(|| joint.limits.lower), limit_upper: (!unstated).then(|| joint.limits.upper),
             is_passive: Some(joint.is_passive),
             actuator_type: Some(format!("{:?}", joint.actuator_type)),
-            dof: Some(match joint.joint_type { JointType::Fixed => 0, JointType::Revolute | JointType::Prismatic | JointType::Continuous => 1, JointType::Universal => 2, JointType::Spherical | JointType::Planar => 3, JointType::Floating => 6, _ => 1 }),
+            dof: (!unstated).then(|| match joint.joint_type { JointType::Fixed => 0, JointType::Revolute | JointType::Prismatic | JointType::Continuous => 1, JointType::Universal => 2, JointType::Spherical | JointType::Planar => 3, JointType::Floating => 6, _ => 1 }),
             materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Joint/{}", project_id, graph_id, joint.joint_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["joint".into(), format!("{:?}", joint.joint_type).to_lowercase(), joint.name.to_lowercase()],
@@ -1914,22 +1990,29 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
 
     // BioKinematicToMecha (2026-12-03): each STATED mapping, body segment → mechanism link (the link node is added here; mechanism links had none)
     {
+        // 2026-12-03: EVERY mechanism link and joint is graphed (they were in the analysis and never in the graph)
         let mut mech_nid: HashMap<u64, u64> = HashMap::new();
+        for link_info in &analysis.mechanism_links {
+            let n = node_id;
+            node_id += 1;
+            nodes.push(KinematicsGraphNode { node_id: n, node_type: KinematicsNodeType::MechanismLinkNode, content: format!("Mechanism link {} length={}mm", link_info.name, link_info.length_mm), materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/MechanismLink/{}", project_id, graph_id, link_info.link_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["mechanism".into(), link_info.name.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+            edges.push(KinematicsGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: KinematicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            mech_nid.insert(link_info.link_id, n);
+        }
+        for j in &analysis.mechanism_joints {
+            let (Some(&a), Some(&b)) = (mech_nid.get(&j.link_a_id), mech_nid.get(&j.link_b_id)) else { continue };
+            let mut properties = HashMap::new();
+            properties.insert("joint".to_string(), serde_json::json!(j.name));
+            properties.insert("joint_type".to_string(), serde_json::json!(format!("{:?}", j.joint_type)));
+            let edge_type = if let JointType::Gear { ratio } = &j.joint_type { properties.insert("ratio".to_string(), serde_json::json!(ratio)); KinematicsEdgeType::GearMatesTo } else { KinematicsEdgeType::JointConstrains };
+            edges.push(KinematicsGraphEdge { edge_id, from_node: a, to_node: b, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
         for m in &analysis.bio_mech_mappings {
             let Some(&segment) = seg_id_to_nid.get(&m.body_segment_id) else { continue };
             let Some(link_info) = analysis.mechanism_links.iter().find(|l| l.link_id == m.mechanism_link_id) else { continue };
-            let target = match mech_nid.get(&link_info.link_id) {
-                Some(&n) => n,
-                None => {
-                    let n = node_id;
-                    node_id += 1;
-                    nodes.push(KinematicsGraphNode { node_id: n, node_type: KinematicsNodeType::MechanismLinkNode, content: format!("Mechanism link {} length={}mm", link_info.name, link_info.length_mm), materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/MechanismLink/{}", project_id, graph_id, link_info.link_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["mechanism".into(), link_info.name.to_lowercase()], hotness_score: 0.0, ..Default::default() });
-                    edges.push(KinematicsGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: KinematicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                    edge_id += 1;
-                    mech_nid.insert(link_info.link_id, n);
-                    n
-                }
-            };
+            let Some(&target) = mech_nid.get(&link_info.link_id) else { continue };
             let mut properties = HashMap::new();
             properties.insert("stated_by".to_string(), serde_json::json!(m.stated_by));
             edges.push(KinematicsGraphEdge { edge_id, from_node: segment, to_node: target, edge_type: KinematicsEdgeType::BioKinematicToMecha, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
@@ -2318,43 +2401,11 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             })
         }
 
+        // 2026-12-03: all four sources are computed from what they state; a source that does not state enough FAILS and says what is missing.
         KinematicsModalityAction::AnalyzeMechanism { data } => {
-            let analysis_id = executor.generate_id();
-            let (source_description, mech_links, mech_joints) = match data {
-                MechanismDataSource::LinkageSpec { links, joints } => {
-                    let desc = format!("Linkage: {} links {} joints", links.len(), joints.len());
-                    let ml: Vec<MechanismLink> = links.iter().map(|l| MechanismLink {
-                        link_id: executor.generate_id(), name: l.name.clone(),
-                        length_mm: l.length_mm, mass_kg: l.mass_kg, is_ground: false,
-                        ..Default::default()
-                    }).collect();
-                    let mj: Vec<MechanismJoint> = joints.iter().map(|j| MechanismJoint {
-                        joint_id: executor.generate_id(), name: j.name.clone(),
-                        joint_type: j.joint_type.clone(),
-                        ..Default::default()
-                    }).collect();
-                    (desc, ml, mj)
-                }
-                // 2026-12-02: these three returned `success: true` with NO links and NO joints (a fake empty success). A stub fails and says so ("not implemented" is the
-                // missing-capability signal). Which gear meshes with which is not stated by a flat gear list, so none is assumed.
-                MechanismDataSource::GearTrainSpec { gears } =>
-                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("gear-train analysis is not implemented: {} gears were given but nothing was computed (which gears mesh is not stated by the list)", gears.len())), ..Default::default() }),
-                MechanismDataSource::CamFollowerSpec { cam, follower: _ } =>
-                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("cam-follower analysis is not implemented: nothing was computed for cam {} at {:.0} rpm", cam.name, cam.rpm)), ..Default::default() }),
-                MechanismDataSource::FromCAD { cad_graph_id } =>
-                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("building a mechanism from a CAD graph is not implemented: CAD graph {cad_graph_id} was not read")), ..Default::default() }),
-            };
-            Ok(KinematicsModalityOutput {
-                success: true,
-                analysis: Some(KinematicsAnalysisResult {
-                    analysis_id,
-                    source_description,
-                    system_type: KinematicsSystemType::MechanicalLinkage,
-                    mechanism_links: mech_links,
-                    mechanism_joints: mech_joints,
-                    ..Default::default()
-                }),
-                ..Default::default()
+            Ok(match mechanism_analysis(&executor, data) {
+                Ok(analysis) => KinematicsModalityOutput { success: true, analysis: Some(analysis), ..Default::default() },
+                Err(e) => KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() },
             })
         }
 
@@ -2913,46 +2964,39 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
             Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
         }
 
+        // 2026-12-03: built — reads the CAD graph the host stores; only gear / screw / rack-and-pinion mates state a joint (others are listed)
         KinematicsModalityAction::ImportFromCAD { cad_graph_id, joint_ids, project_id } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for import from a CAD graph. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("import from a CAD graph is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
-            // In production: load CAD graph and extract joint geometry
-            // Build a skeleton chain from the joint IDs
-            let analysis = KinematicsAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("Imported from CAD graph {} ({} joints)", cad_graph_id, joint_ids.len()),
-                system_type: KinematicsSystemType::SerialManipulator,
-                dof_total: joint_ids.len() as u32,
-                dof_actuated: joint_ids.len() as u32,
-                ..Default::default()
-            };
-            Ok(create_graph(&executor, analysis, project_id).await)
+            match cad_analysis(&executor, cad_graph_id, &joint_ids) {
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id).await),
+                Err(e) => Ok(KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
         }
 
+        // 2026-12-03: built — an armature's bones become links joined along the stated hierarchy (joint type / axis / limits are not stated and stay so)
         KinematicsModalityAction::ImportFrom3D { graph_id_3d, armature_node_id, project_id } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for import from a 3D armature. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("import from a 3D armature is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
-            // In production: load 3D graph, walk armature hierarchy → joints → chain
-            let analysis = KinematicsAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("Imported from 3D graph {} armature {}", graph_id_3d, armature_node_id),
-                system_type: KinematicsSystemType::SerialManipulator,
-                ..Default::default()
-            };
-            Ok(create_graph(&executor, analysis, project_id).await)
+            match armature_analysis(&executor, graph_id_3d, armature_node_id) {
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id).await),
+                Err(e) => Ok(KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
         }
 
+        // 2026-12-03: built — a JOINT-SPACE DESCRIPTION of a chain, written to a file. It carries no dynamics (no mass / inertia matrices): it is not a state-space model.
         KinematicsModalityAction::ExportToControl { graph_id, chain_node_id } => {
-            // HONESTY (doctrine audit 2026-11-04, R-FAB): this arm returned a placeholder result for export to a control system. It FAILS instead.
-            #[allow(unreachable_code, unused_variables)]
-            { return Ok(KinematicsModalityOutput { success: false, error: Some("export to a control system is not implemented: nothing was done (the previous output was a placeholder presented as a result)".to_string()), ..Default::default() }); }
             let graph = executor.load_graph(graph_id)?;
-            let export_path = format!("/tmp/kin_control_export_{}_{}.json", graph_id, chain_node_id);
-            // In production: serialize joint space description to control system format
-            // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
-            Ok(KinematicsModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
+            let fail = |e: String| Ok::<KinematicsModalityOutput, String>(KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() });
+            let Some(chain) = graph.nodes.iter().find(|n| n.node_id == chain_node_id && matches!(n.node_type, KinematicsNodeType::KinematicChainNode)) else { return fail(format!("node {chain_node_id} is not a kinematic chain of graph {graph_id}")) };
+            let joints: Vec<serde_json::Value> = graph.edges.iter()
+                .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
+                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node))
+                .map(|n| serde_json::json!({ "node_id": n.node_id, "description": n.content, "joint_type": n.joint_type, "limit_lower": n.limit_lower, "limit_upper": n.limit_upper, "current_position": n.current_position, "actuator_type": n.actuator_type, "is_passive": n.is_passive, "dof": n.dof }))
+                .collect();
+            if joints.is_empty() { return fail(format!("chain {chain_node_id} contains no joint: nothing to export")); }
+            let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("exports");
+            if let Err(e) = std::fs::create_dir_all(&dir) { return fail(format!("cannot create {}: {e}", dir.display())); }
+            let path = dir.join(format!("kinematics_joint_space_{graph_id}_{chain_node_id}.json"));
+            let body = serde_json::json!({ "format": "joint_space_description", "graph_id": graph_id, "chain_node_id": chain_node_id, "chain": chain.content, "joints": joints, "not_included": "dynamics (masses, inertia and the equations of motion): this is not a state-space model" });
+            if let Err(e) = std::fs::write(&path, body.to_string()) { return fail(format!("cannot write {}: {e}", path.display())); }
+            Ok(KinematicsModalityOutput { success: true, export_path: Some(path.to_string_lossy().to_string()), ..Default::default() })
         }
 
         KinematicsModalityAction::TriggerSemanticHook { graph_id, hook } => {
