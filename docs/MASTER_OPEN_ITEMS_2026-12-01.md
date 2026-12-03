@@ -96,7 +96,7 @@ Original text, kept:
 
 ### K4. Buildable by editing, NOT built
 - Relationships: every type now has an emitter (2026-12-03). **What is left is producers**: most of the new stated fields and many older lists are filled by no native code (`TO_EMIT_NEXT_ALL` §E, §F).
-- Actions that now fail as not implemented: gear-train, cam-follower and from-CAD mechanisms; mass-spec formats other than MaxQuant; pathway mapping; interaction-database networks; routing analysis (`show ip bgp`, MRT, OSPF, IS-IS); network discovery and packet capture; mesh reconstruction and frame fusion; kinematics import / export.
+- Actions that still fail as not implemented: mzML; pathway mapping; interaction-database networks; routing analysis from OSPF / IS-IS databases, MRT binary and looking glasses; network discovery; mesh reconstruction and frame fusion. (BUILT 2026-12-03: gear train, cam follower, from-CAD / CAD and 3D import, control export, `show ip bgp` / bgpdump analysis, pcap / pcapng, MGF measurement. Cam profiles other than angle / lift still fail; MGF identifies nothing.)
 - Code: arrow functions and class methods in JS / TS; destructuring, member and loop targets; flows across calls and files; other languages; cross-file identifiers other than types, glob imports, re-exports; Rust classes and imports from the native parser; non-call uses inside bodies; doc detection beyond the three prefixes; (structure-based design-pattern nomination BUILT 2026-12-03).
 - Text: hub-node topics by `Contains` fan-out. Lexeme-hub join beyond EEG / audio / text. J11 EEG band-power measure.
 - 3D streaming readers. Depth planes from the full cloud rather than cluster centroids.
@@ -109,3 +109,4 @@ Original text, kept:
 ### K6. Limits of the checks used here
 `tools/edit_check/shape_check.py` is not a type checker. The stub sweeps look for particular shapes; a fake success of another shape would be missed.
 - 2026-12-03: all 37 remaining relationship types built by two forks + parent review (`TO_EMIT_NEXT_ALL` §F); ledger 671 = 543 emitted + 121 reserved + 7 derived + 0 to emit. Emitter present does NOT mean an edge appears today.
+- Kinematics: URDF has no gear joint type and there is no MJCF reader, so no model reader sets a Gear joint.

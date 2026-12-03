@@ -406,3 +406,6 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | code: JS destructuring declarations give each bound name its flow + test (earlier 'not guessed' assertion updated) | code/jsflow.rs | EDITED | — | 2026-12-03 |
 | producers: depth Segment → cluster voxel volumes (FillsVolume); regulatory-network read → regulators + targets (Transcribes); 2 tests | depth/{main,pointcloud}.rs, biology/{main,grn}.rs | EDITED | — | 2026-12-03 |
 | code: design patterns also nominated by structure (constructs several classes, builder shape, constructs itself, register + notify pair, subclassed, wraps its base, implements one and takes another) + test; judgement unchanged | code/main.rs | EDITED | — | 2026-12-03 |
+| kinematics: gear train (stated meshes), cam follower, from-CAD / ImportFromCAD / ImportFrom3D / ExportToControl; mechanism links and joints graphed; linkage joints tied to links + tests (action-level tests to write) | kinematics/{main,mechanism,import}.rs | EDITED | — | 2026-12-03 |
+| network: native pcap / pcapng; show ip bgp / bgpdump / ip route analysis; RoutedThrough from routing entries; blank BGP metric absent (RoutingEntry.metric optional) + tests | network/{main,netconf,pcap}.rs | EDITED | — | 2026-12-03 |
+| proteomics: MGF spectra measured + test (no identification) | proteomics/{main,mgf}.rs | EDITED | — | 2026-12-03 |
