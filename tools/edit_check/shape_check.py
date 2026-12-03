@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MECHANICAL SHAPE CHECK for edits that have not been compiled (2026-12-02). NOT a type checker: it finds three common breakages by reading source text, comparing with a base commit:
+"""MECHANICAL SHAPE CHECK for edits that have not been compiled (2026-12-02). NOT a type checker: it runs rustfmt (colour off) on every changed file and finds common breakages by reading source text, comparing with a base commit:
 (1) a struct that gained a field while a constructor (named or `Self {}`) does not set it and has no `..`; (2) an enum that gained a variant while a `match` with no catch-all does not
 cover it; (3) a function (uniquely named in its crate) called with a different number of arguments. A clean run means only that none of these was FOUND.
 Usage: shape_check.py [--base <commit>] [--root <dir>]   (read-only; exit 1 when there are findings)"""
@@ -66,12 +66,12 @@ def defs(s):
             if mm: names.append(mm.group(1))
         (st if m.group(1)=='struct' else en)[m.group(2)]=names
     return st,en
-changed=[f for f in sh(['git','diff','--name-only',BASE,'--','*.rs']).split() if os.path.exists(f)]
+changed=sorted({f for f in sh(['git','diff','--name-only',BASE,'--','*.rs']).split()+sh(['git','ls-files','--others','--exclude-standard','--','*.rs']).split() if os.path.exists(f)})
 def unit(f):
     if f.startswith('assets/pipelines/modalities/') or f.startswith('assets/pipelines/general/'): return '/'.join(f.split('/')[:4])
     if f.startswith('assets/pipelines/shared') or f.startswith('shared/'): return 'shared'
     return 'host'
-allfiles=[f for f in sh(['git','ls-files','*.rs']).split() if os.path.exists(f)]
+allfiles=sorted({f for f in sh(['git','ls-files','*.rs']).split()+sh(['git','ls-files','--others','--exclude-standard','--','*.rs']).split() if os.path.exists(f)})
 code={f:strip(open(f,errors='ignore').read()) for f in allfiles}
 added_f,added_v={},{}
 for f in changed:
@@ -270,5 +270,13 @@ for u,fs in units.items():
             if r in declared_everywhere or r in ('reqwest','chrono','tokio','serde','serde_json','regex','quote','syn','proc_macro2','anyhow','tracing','async_trait'):
                 bad+=1; print(f'UNDECLARED {f}:{s.count(chr(10),0,m.start())+1} `{r}::` in crate {u} (no mod, use or dependency)')
                 mods.add(r)
+# SYNTAX: every changed Rust file must parse AND format cleanly (colour off — a coloured `error[internal]` once slipped past a `^error` grep, 2026-12-02)
+import subprocess as _sp
+for f in changed:
+    r=_sp.run(['rustfmt','--color','never','--edition','2021','--emit','stdout',f],capture_output=True,text=True,errors='replace')
+    msg=[l for l in r.stderr.split('\n') if l.startswith('error')]
+    if r.returncode!=0 or msg:
+        bad+=1; print(f'SYNTAX {f}: {msg[0] if msg else "rustfmt exit "+str(r.returncode)}')
+print('files syntax-checked:',len(changed))
 print('findings:',bad)
 _sys.exit(1 if bad else 0)

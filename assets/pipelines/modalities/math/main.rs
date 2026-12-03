@@ -11,7 +11,7 @@
 //! on statistical regeneration. This pipeline enables 1000+ step verification by:
 //! - Creating explicit graph nodes for each proof step
 //! - Tracking variable scopes through a scope tree
-//! - Maintaining edges to prerequisites and consequences  
+//! - Maintaining edges to prerequisites and consequences
 //! - Enabling independent verification of ANY step via graph traversal
 //!
 //! # Actions
@@ -2509,7 +2509,7 @@ async fn parse_expression(
 
     let mut variables = Vec::new();
     let mut operations = Vec::new();
-    
+
     if extract_variables {
         // Simple variable extraction (in production, parse the AST properly)
         // Heuristic only: single-letter identifiers; multi-letter runs (function names) and \\commands are skipped.
@@ -2614,7 +2614,7 @@ async fn analyze_proof(
     check_completeness: bool,
 ) -> Result<ProofAnalysis, String> {
     // Line-based step analysis with real per-step reference detection (no formal proof parser).
-    
+
     // Split proof into steps (simplified)
     let lines: Vec<&str> = proof.lines()
         .map(|l| l.trim())
@@ -2729,7 +2729,7 @@ async fn verify_step(
     _allowed_rules: Option<&[String]>,
 ) -> Result<VerificationResult, String> {
     // Structural checks only (dependency existence, scope); NOT a formal logical verification.
-    
+
     let mut details = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -3616,7 +3616,7 @@ async fn query_graph(graph_id: u64, query: MathQuery) -> Result<QueryResult, Str
                     .filter(|e| e.from_node == step_node.node_id && e.edge_type == MathEdgeType::Uses)
                     .cloned()
                     .collect();
-                
+
                 let dep_node_ids: Vec<_> = dep_edges.iter().map(|e| e.to_node).collect();
                 let dep_nodes: Vec<_> = graph.nodes.iter()
                     .filter(|n| dep_node_ids.contains(&n.node_id))
