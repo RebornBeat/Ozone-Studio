@@ -176,8 +176,45 @@ pub fn haproxy(text: &str) -> (Vec<Balanced>, Unread) {
     (out, un)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Advert { pub peer: String, pub peer_as: String, pub prefix: String, pub as_path: String, pub next_hop: Option<String>, pub withdrawn_later: bool, pub line: usize }
+
+/// `bgpdump -m` output: `TABLE_DUMP2|time|B|peer|peer_as|prefix|as_path|origin|next_hop|…` and `BGP4MP|time|A|…` announcements; `BGP4MP|time|W|peer|peer_as|prefix` withdrawals.
+/// One advertisement per (peer, prefix): the last announcement wins; a later withdrawal is marked on it (the history is in the file, the graph says the last state).
+pub fn bgpdump(text: &str) -> (Vec<Advert>, Unread) {
+    let mut by_key: std::collections::BTreeMap<(String, String), Advert> = Default::default();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() { continue; }
+        let f: Vec<&str> = l.split('|').collect();
+        if !(f.len() >= 6 && (f[0].starts_with("TABLE_DUMP") || f[0].starts_with("BGP4MP"))) { un.rows.push((i + 1, l.to_string(), "not a `bgpdump -m` row".to_string())); continue; }
+        let key = (f[3].to_string(), f[5].to_string());
+        match f[2] {
+            "A" | "B" if f.len() >= 9 => {
+                by_key.insert(key, Advert { peer: f[3].to_string(), peer_as: f[4].to_string(), prefix: f[5].to_string(), as_path: f[6].to_string(), next_hop: (!f[8].is_empty()).then(|| f[8].to_string()), withdrawn_later: false, line: i + 1 });
+            }
+            "W" => match by_key.get_mut(&key) {
+                Some(a) => a.withdrawn_later = true,
+                None => un.rows.push((i + 1, l.to_string(), "withdrawal of a prefix this file never announced".to_string())),
+            },
+            _ => un.rows.push((i + 1, l.to_string(), "row type is not an announcement or withdrawal".to_string())),
+        }
+    }
+    (by_key.into_values().collect(), un)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bgpdump_announcements_withdrawals_and_unread_rows() {
+        let t = "TABLE_DUMP2|1|B|192.0.2.1|65001|203.0.113.0/24|65001 65002|IGP|192.0.2.1|0|0||NAG||\nBGP4MP|2|A|192.0.2.1|65001|198.51.100.0/24|65001|IGP|192.0.2.9|0|0||NAG||\nBGP4MP|3|W|192.0.2.1|65001|198.51.100.0/24\nBGP4MP|4|STATE|192.0.2.1|65001|1|2\njunk\n";
+        let (a, u) = super::bgpdump(t);
+        assert_eq!(a.len(), 2);
+        assert_eq!((a[0].prefix.as_str(), a[0].withdrawn_later), ("198.51.100.0/24", true));
+        assert_eq!((a[1].as_path.as_str(), a[1].next_hop.as_deref()), ("65001 65002", Some("192.0.2.1")));
+        assert_eq!(u.rows.len(), 2);
+    }
     #[test]
     fn haproxy_front_ends_backends_and_listen_sections() {
         let cfg = "global\n  maxconn 10\nfrontend web\n  bind *:80\n  default_backend app\n  use_backend api if is_api\n  use_backend %[req.hdr(x)]\nbackend app\n  balance roundrobin\n  server a1 10.0.0.1:8080 check\nbackend api\n  server p1 10.0.0.2:9000\nbackend orphan\n  server o 10.0.0.9:1\nlisten db 0.0.0.0:5432\n  server d1 10.0.0.3:5432\n";

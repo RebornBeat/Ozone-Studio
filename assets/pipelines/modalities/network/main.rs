@@ -2080,7 +2080,18 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy)")),
+        "bgpdump" => {
+            let (adverts, un) = netconf::bgpdump(&text);
+            for a in adverts {
+                let peer = node(&mut nodes, NetworkNodeType::RouterNode, a.peer.clone(), format!("BGP peer {} AS{}", a.peer, a.peer_as));
+                let prefix = node(&mut nodes, NetworkNodeType::SubnetNode, a.prefix.clone(), format!("Prefix {}", a.prefix));
+                edge(&mut edges, root, peer, NetworkEdgeType::Contains, serde_json::json!({ "line": a.line }));
+                edge(&mut edges, root, prefix, NetworkEdgeType::Contains, serde_json::json!({ "line": a.line }));
+                edge(&mut edges, peer, prefix, NetworkEdgeType::AdvertisesPrefix, serde_json::json!({ "line": a.line, "as_path": a.as_path, "next_hop": a.next_hop, "withdrawn_later": a.withdrawn_later }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }

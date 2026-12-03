@@ -387,3 +387,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | fake successes now fail: proteomics AnalyzeMassSpec (non-MaxQuant), MapPathways, ComputePPINetwork; network AnalyzeRoutingTopology | proteomics, network main.rs | EDITED | — | 2026-12-03 |
 | reader: MaxQuant proteinGroups.txt → proteins + per-sample expression (ReadProteinGroups, AnalyzeMassSpec MaxQuant_TXT; excluded rows listed, zeros counted) + test; content-routed | proteomics/{maxquant,main}.rs, modality_ext.rs, adapters.rs | EDITED | — | 2026-12-03 |
 | depth ExtractPlanes removes each plane's inliers (could repeat a plane), no cap of 10, plane area absent (was not an area) | depth/main.rs | EDITED | — | 2026-12-03 |
+| reader: `bgpdump -m` BGP tables → AdvertisesPrefix (last state per peer and prefix, later withdrawal marked, other rows listed) + test; content-routed | network/{netconf,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |

@@ -190,7 +190,7 @@ MASTER_OPEN_ITEMS_2026-12-01.md (current list) · FULL_STATE_AND_ALL_LEFT_2026-1
 | JavaScript / TypeScript data flow | code/jsflow.rs |
 | Threshold review of the ten remaining modalities; invented values absent; BCI judged sites; no assumed 70 kg body mass; its four leftovers | audio, haptic, electromagnetic, BCI, IMU, 3D |
 | Relationships: all 72 captured, 35 built (29 from stated data, 6 judged sites); 505 emitted, 37 to emit | `TO_EMIT_NEXT_ALL_2026-12-02.md` |
-| Readers: FreeCAD expressions, `haproxy.cfg`, MaxQuant `proteinGroups.txt` | CAD, network, proteomics |
+| Readers: FreeCAD expressions, `haproxy.cfg`, MaxQuant `proteinGroups.txt`, `bgpdump -m` tables | CAD, network, proteomics |
 | Fake successes made honest: kinematics gear / cam / from-CAD; proteomics mass-spec, pathway mapping, PPI network; network routing analysis | |
 | Depth plane extraction no longer repeats a plane, has no cap of 10, reports no invented area | depth |
 | Checker: enum variant definitions are not struct literals | tools/edit_check/shape_check.py |
@@ -373,3 +373,29 @@ MASTER_OPEN_ITEMS_2026-12-01.md (current list) · FULL_STATE_AND_ALL_LEFT_2026-1
 - f1f94ab CC: native SBML reader (stated modifier roles only) and GTF reader (gene_id/transcript_id); both routed additively. EDITED
 - 00e1d4c CC: native GMT gene-set reader (ReadGmt, gene PartOf set), routed; open-list correction (the link step reports no route). EDITED
 - eabfb6f CC: ui — the speaking waveform was Math.random (looked like a measured signal); now a uniform activity pulse. Checklist note on older boxes that already have edits. EDITED (tsc 0)
+- be9cefd CC: full-state doc — additions after capture (SBML, GMT, GTF, waveform, checklist note)
+- d78e4f2 CC: capture — every prior state/status/ledger document's open lines carried verbatim (generator + CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md); FULL_STATE_2026-12-02 §9 second capture
+- 420d21d CC: tools/edit_check/shape_check.py — source-level check for uncompiled edits (missing struct fields incl. Self{}, uncovered enum variants, argument counts); self-tested on a throwaway copy
+- b8b5f57 CC: preserve uncommitted work from the 9 old agent worktrees as patches (nothing merged or deleted)
+- 1e072c0 CC: code — five more lockfile formats and go.mod / pyproject.toml manifests; Go imports match module-path prefixes. EDITED
+- be004cd CC: code — import aliases: calls counted under the alias, name and alias recorded; native Python path no longer drops them. EDITED
+- 23700d4 CC: shape_check also finds undeclared modules / missing Cargo dependencies and broken #[path] includes; self-tested on a throwaway copy
+- f7907d4 CC: shape_check — use-root check corrected (self-test failed first: a use root was treated as declared); nested crates skipped
+- a2bd9cb CC: state — shape check completed, additions after second capture; carried-open-items refreshed
+- 07dd20d CC: code — DependsOn carries the manifest's version constraint and features as written (Cargo, package.json, requirements, go.mod, pyproject). EDITED
+- a4184b7 CC: code — imported items count type-annotation and inheritance uses. EDITED
+- f49a71b CC: native BioPAX Level 3 reader (ReadBioPax): only stated conversions, catalysis, control types and components; routed additively for .biopax and BioPAX .owl. EDITED
+- 5649def CC: math — Requires from labelled statements citing earlier labelled ones (the graph tool's rule, now in the pipeline); renderer + ledger. EDITED
+- 517fced CC: state — later additions (versions, uses, BioPAX, math Requires) and the colour-off syntax check note
+- e612886 CC: shape_check runs the syntax check itself (colour off, new files included); strip the five trailing-whitespace lines that made rustfmt fail on math/main.rs (whitespace only)
+- 839d1b6 CC: sound — PropagatesVia from an acoustic path's stated source_id (only when a vocalization / event node carries it). EDITED
+- 1ee7f82 CC: code — JavaScript / TypeScript data flow (jsflow.rs) attached to extracted functions. EDITED
+- d633783 CC: threshold review of ten modalities — invented values absent, BCI judged sites, stated cut-offs, no assumed 70 kg body mass. EDITED
+- 1b06450 CC: relationships — biology declared facts and CAD constraint / GD&T links (8 types); kinematics fake successes now fail; ledgers; checker false positive. EDITED
+- 62e406e CC: relationships — 21 more types from stated analysis data; all 72 captured (29 built, 6 need judged sites, 37 need a field the analysis lacks). EDITED
+- b29e5b4 CC: relationships — six judged sites (CollidesWith, OnRoute, LocatedAt, SimilarSpectralCurve, CoexpressedWith, InterferesWith); recorded which built types have a native producer. EDITED
+- c0fe9c5 CC: CAD reader — FreeCAD expression engine entries become parametric relations. EDITED
+- 2793340 CC: network reader — haproxy.cfg load balancing (content-routed .cfg). EDITED
+- d4b4493 CC: depth — plane extraction removes each plane's inliers, no cap of 10, no invented area. EDITED
+- 363b055 CC: MaxQuant proteinGroups reader; five arms that returned success with nothing computed now fail. EDITED
+- ee024d2 CC: state capture 2026-12-03; no-cap decision recorded

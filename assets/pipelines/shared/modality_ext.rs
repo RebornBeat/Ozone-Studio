@@ -387,6 +387,9 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "cfg" && lines.iter().any(|l| l.starts_with("frontend ") || l.starts_with("listen ")) && lines.iter().any(|l| l.starts_with("server ")) {
         return net("haproxy");
     }
+    if (first.starts_with("TABLE_DUMP") || first.starts_with("BGP4MP")) && first.split('|').count() >= 6 {
+        return net("bgpdump");
+    }
     if first.starts_with("default via ") {
         return net("ip_route");
     }

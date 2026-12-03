@@ -72,3 +72,4 @@ Relationships: 96 `to_emit_next` types (extractor carriage; `TO_EMIT_NEXT_TRIAGE
 - Not implemented (now fail and say so), to build: mass-spec formats other than MaxQuant proteinGroups; pathway mapping; interaction-database networks; routing-table analysis (BGP / OSPF / IS-IS); gear-train, cam-follower and from-CAD mechanisms.
 - Depth ExtractPlanes still works on cluster centroids, not the full cloud (stated in its code); Floor / Wall labels come from tilt cut-offs 10° / 80°.
 - Linking a MaxQuant table runs judged co-expression: one question per protein at N-strength (thousands for a full table). `OZONE_JUDGE_INJECT=0` switches judging off. **Operator decision 2026-12-03: no cap holds here too.**
+- Reader built 2026-12-03: `bgpdump -m` tables. Routing analysis still not built for `show ip bgp` screen output, binary MRT, OSPF and IS-IS databases.
