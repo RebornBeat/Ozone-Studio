@@ -235,13 +235,35 @@ for u,fs in units.items():
             q=_os.path.normpath(_os.path.join(_os.path.dirname(f),m.group(1)))
             if q in code and q not in seen: seen.add(q); todo.append(q)
             elif not _os.path.exists(q): bad+=1; print(f'MISSING FILE {f}: #[path = "{m.group(1)}"]')
+    def nested_crate(f):   # a file under its own Cargo.toml below the unit (uidocument/py) belongs to that crate, not this one
+        d=_os.path.dirname(f)
+        while d.startswith(u+'/'):
+            if _os.path.exists(_os.path.join(d,'Cargo.toml')): return True
+            d=_os.path.dirname(d)
+        return False
     for f in seen:
+        if nested_crate(f): continue
         s=code[f]
+        std_roots=('std','core','alloc','crate','self','super','Self')
+        # names brought into scope by `use` (the leaf or its alias) may later start a path; the ROOT of a `use` must itself exist
         used=set()
-        for m in re.finditer(r'\buse\s+(?:crate::|self::|super::)?([a-z_]\w*)',s): used.add(m.group(1))
+        for m in re.finditer(r'\buse\s+([^;]+);',s):
+            tree=m.group(1)
+            used|=set(re.findall(r'(\w+)\s*(?=,|\}|$)',tree))
+            used|=set(re.findall(r'\bas\s+(\w+)',tree))
+            root=re.match(r'\s*(?:::)?([a-z_]\w*)',tree)
+            if not root: continue
+            r=root.group(1)
+            if r=='crate':
+                c=re.match(r'\s*crate::([a-z_]\w*)',tree)
+                if c and c.group(1) in declared_everywhere and c.group(1) not in mods:
+                    bad+=1; print(f'UNDECLARED {f}:{s.count(chr(10),0,m.start())+1} `use crate::{c.group(1)}` but crate {u} declares no such mod')
+            elif r not in std_roots and r not in mods and r not in deps:
+                bad+=1; print(f'UNDECLARED {f}:{s.count(chr(10),0,m.start())+1} `use {r}::` in crate {u} (no mod or dependency)')
+                mods.add(r)
         for m in re.finditer(r'(?<![\w:.])([a-z_]\w*)::',s):
             r=m.group(1)
-            if r in ('std','core','alloc','crate','self','super','Self') or r in mods or r in deps or r in used: continue
+            if r in std_roots or r in mods or r in deps or r in used: continue
             if re.search(r'\b(let|for|fn)\s+(mut\s+)?'+r+r'\b|\b'+r+r'\s*:\s*[^:]',s): continue
             if r in ('str','u8','u16','u32','u64','u128','usize','i8','i16','i32','i64','isize','f32','f64','char','bool'): continue
             # only flag names that are a module or an external crate SOMEWHERE in the repository (otherwise it is likely a local path we cannot judge)
