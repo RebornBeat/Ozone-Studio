@@ -227,7 +227,15 @@ fn range_doppler_cfar(v: &Value) -> String {
         }
         nodes.push(node(&format!("det{}", i), "RadarDetection", &format!("detection r{} d{}", r, d), Some("rd_map"), a));
     }
-    json!({"success": true, "action": A, "pipeline": "radar", "graph": {"nodes": nodes, "edges": []},
+    // 2026-12-03: the per-chirp range spectra (the matched processing already computed above), only when range and time are defined
+    let range_profiles = match (fs, slope, pri) {
+        (Some(fs), Some(sl), Some(pr)) => json!({
+            "bin_spacing_m": c0 * fs / (2.0 * sl * nr as f64), "pri_s": pr,
+            "power_db": rf.iter().map(|row| row.iter().take(bins).map(|c| r6(10.0 * (c.0 * c.0 + c.1 * c.1).max(1e-300).log10())).collect::<Vec<f64>>()).collect::<Vec<_>>(),
+        }),
+        _ => Value::Null,
+    };
+    json!({"success": true, "action": A, "pipeline": "radar", "range_profiles": range_profiles, "graph": {"nodes": nodes, "edges": []},
            "assumptions": ["FMCW dechirped beat signal, complex IQ", "positive beat frequencies only", "single channel: range and radial velocity only, no angle", "zero-Doppler at the centre bin after fftshift"], "notes": notes})
     .to_string()
 }

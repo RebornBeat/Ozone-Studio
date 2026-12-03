@@ -1685,6 +1685,77 @@ async fn persist_haptic_graph(graph: &mut HapticGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// A force / torque log: a header row naming `fx`, `fy`, `fz` (required), `tx`, `ty`, `tz` and `t` / `time` / `time_sec` (optional), then numeric rows; commas, semicolons or tabs.
+/// Without a time column, time is the row number over the caller's sample rate. Torques with no column are 0 samples of nothing measured and are reported as such by the analysis.
+fn force_torque_csv(text: &str, sample_rate_hz: f32) -> Result<Vec<(f64, [f32; 3], Option<[f32; 3]>)>, String> {
+    let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+    let split = |l: &str| -> Vec<String> { l.split(|c: char| c == ',' || c == ';' || c == '\t').map(|x| x.trim().trim_matches('"').to_ascii_lowercase()).collect() };
+    let header = split(lines.next().ok_or("the file is empty")?.1);
+    let col = |names: &[&str]| header.iter().position(|h| names.contains(&h.as_str()));
+    let (Some(fx), Some(fy), Some(fz)) = (col(&["fx"]), col(&["fy"]), col(&["fz"])) else { return Err(format!("the header must name fx, fy and fz; it names: {}", header.join(", "))) };
+    let torque = match (col(&["tx"]), col(&["ty"]), col(&["tz"])) { (Some(a), Some(b), Some(c)) => Some([a, b, c]), _ => None };
+    let time = col(&["t", "time", "time_sec"]);
+    if time.is_none() && !(sample_rate_hz > 0.0) { return Err("no time column and no sample rate: the samples cannot be placed in time".to_string()); }
+    let mut out = Vec::new();
+    for (row, (line, l)) in lines.enumerate() {
+        let cells = split(l);
+        let at = |c: usize| cells.get(c).and_then(|x| x.parse::<f64>().ok()).filter(|x| x.is_finite()).ok_or_else(|| format!("line {}: column {} is not a number", line + 1, c + 1));
+        let t = match time { Some(c) => at(c)?, None => row as f64 / sample_rate_hz as f64 };
+        let f = [at(fx)? as f32, at(fy)? as f32, at(fz)? as f32];
+        let tq = match torque { Some([a, b, c]) => Some([at(a)? as f32, at(b)? as f32, at(c)? as f32]), None => None };
+        out.push((t, f, tq));
+    }
+    if out.is_empty() { return Err("the file has a header and no sample".to_string()); }
+    Ok(out)
+}
+
+/// Samples → analysis. `fz` is taken as the NORMAL axis (the usual force / torque sensor convention) and the notes say so. Peaks are largest magnitudes; impulse is the
+/// trapezoidal integral over time.
+fn force_torque_analysis(samples: Vec<(f64, [f32; 3], Option<[f32; 3]>)>, profiles: bool) -> HapticAnalysisResult {
+    let norm = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let has_torque = samples.iter().all(|s| s.2.is_some());
+    let ft_sequence: Vec<FTSample> = samples.iter().enumerate().map(|(i, (t, f, tq))| {
+        let q = tq.unwrap_or([0.0; 3]);
+        FTSample { sample_id: i as u64 + 1, timestamp_sec: *t, force_x_n: f[0], force_y_n: f[1], force_z_n: f[2], torque_x_nm: q[0], torque_y_nm: q[1], torque_z_nm: q[2], total_force_n: norm(*f), total_torque_nm: norm(q), ..Default::default() }
+    }).collect();
+    let times: Vec<f32> = samples.iter().map(|s| s.0 as f32).collect();
+    let profile = |id: u64, axis: ForceAxis, k: usize| {
+        let values: Vec<f32> = samples.iter().map(|s| s.1[k]).collect();
+        let n = values.len() as f32;
+        ForceProfile {
+            profile_id: id, axis, timestamps_sec: times.clone(), peak_n: values.iter().fold(0.0f32, |a, v| a.max(v.abs())), mean_n: values.iter().sum::<f32>() / n,
+            rms_n: (values.iter().map(|v| v * v).sum::<f32>() / n).sqrt(), impulse_ns: (1..values.len()).map(|i| 0.5 * (values[i] + values[i - 1]) * (times[i] - times[i - 1])).sum(),
+            values_n: values, rise_time_sec: None, fall_time_sec: None, profile_type: ForceProfileType::Generic,
+        }
+    };
+    let n = ft_sequence.len().max(1) as f32;
+    let mut processing_notes = vec![format!("{} samples read; fz taken as the NORMAL axis (usual sensor convention), fx / fy as shear", ft_sequence.len())];
+    if !has_torque { processing_notes.push("no torque columns: torque values and the torque peak are 0 because nothing was measured".to_string()); }
+    HapticAnalysisResult {
+        peak_force_n: ft_sequence.iter().fold(0.0f32, |a, s| a.max(s.total_force_n)),
+        peak_torque_nm: ft_sequence.iter().fold(0.0f32, |a, s| a.max(s.total_torque_nm)),
+        mean_normal_force_n: ft_sequence.iter().map(|s| s.force_z_n).sum::<f32>() / n,
+        force_profiles: if profiles { vec![profile(1, ForceAxis::Normal, 2), profile(2, ForceAxis::ShearX, 0), profile(3, ForceAxis::ShearY, 1)] } else { Vec::new() },
+        ft_sequence, processing_notes, ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod force_torque_tests {
+    use super::*;
+    #[test]
+    fn header_named_columns_give_samples_profiles_and_peaks() {
+        let rows = force_torque_csv("time,Fx,Fy,Fz\n0.0,0,0,1\n0.5,0,0,3\n1.0,3,4,0\n", 0.0).unwrap();
+        let a = force_torque_analysis(rows, true);
+        assert_eq!((a.ft_sequence.len(), a.peak_force_n, a.peak_torque_nm), (3, 5.0, 0.0));
+        assert_eq!(a.force_profiles[0].values_n, vec![1.0, 3.0, 0.0]);
+        assert_eq!((a.force_profiles[0].peak_n, a.force_profiles[0].impulse_ns), (3.0, 1.75));
+        assert!(force_torque_csv("a,b\n1,2\n", 10.0).is_err());
+        assert!(force_torque_csv("fx,fy,fz\n1,2,3\n", 0.0).is_err(), "no time column and no rate");
+        assert_eq!(force_torque_csv("fx;fy;fz\n1;2;3\n1;2;3\n", 4.0).unwrap()[1].0, 0.25);
+    }
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2205,6 +2276,21 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
             }
         }
         HapticModalityAction::Analyze { data, extract_contact_events, extract_texture, extract_force_profiles, extract_vibration, classify_material } => {
+            // 2026-12-03: a CSV force / torque log with a header naming its columns IS analysed (samples, peaks, per-axis force profiles). Every other source still fails below.
+            if let HapticDataSource::ForceTorqueFile { file_path, format: FTFileFormat::CSV, sample_rate_hz, gravity_compensation, .. } = &data {
+                let read = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}")).and_then(|text| force_torque_csv(&text, *sample_rate_hz).map_err(|e| format!("{file_path}: {e}")));
+                return Ok(match read {
+                    Ok(samples) => {
+                        let not_done: Vec<&str> = [(extract_contact_events, "contact events"), (extract_texture, "texture"), (extract_vibration, "vibration"), (classify_material, "material classification"), (*gravity_compensation, "gravity compensation")].iter().filter(|x| x.0).map(|x| x.1).collect();
+                        let mut analysis = force_torque_analysis(samples, extract_force_profiles);
+                        analysis.analysis_id = executor.generate_id();
+                        analysis.source_description = format!("force / torque CSV {file_path}");
+                        if !not_done.is_empty() { analysis.processing_notes.push(format!("requested and NOT performed by this action: {}", not_done.join(", "))); }
+                        HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+                    }
+                    Err(e) => HapticModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;

@@ -119,3 +119,52 @@ mod voxel_tests {
         assert_eq!(super::occupied_voxels(pts.into_iter(), 0.0), 0);
     }
 }
+
+/// A plane `normal · p + d = 0` and the indices of the points within the distance threshold of it.
+#[derive(Debug, Clone)]
+pub struct Plane { pub normal: [f64; 3], pub d: f64, pub inliers: Vec<usize> }
+
+/// Planes of a RAW cloud (2026-12-03): RANSAC over `trials` random point triples per plane (a seeded xorshift, so a run repeats exactly), each plane's inliers removed before
+/// the next search. Stops at `max_planes`, or when the best plane has fewer than `min_inliers` points. Non-finite points are never inliers.
+pub fn fit_planes(points: &[[f64; 3]], max_dist: f64, min_inliers: usize, max_planes: usize, trials: usize) -> Vec<Plane> {
+    let mut left: Vec<usize> = (0..points.len()).filter(|&i| points[i].iter().all(|v| v.is_finite())).collect();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n as u64) as usize };
+    let mut out = Vec::new();
+    while out.len() < max_planes && left.len() >= 3 {
+        let mut best: Option<([f64; 3], f64, usize)> = None;
+        for _ in 0..trials {
+            let (a, b, c) = (points[left[next(left.len())]], points[left[next(left.len())]], points[left[next(left.len())]]);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if !(len > 1e-12) { continue; } // repeated or collinear points
+            let n = [n[0] / len, n[1] / len, n[2] / len];
+            let d = -(n[0] * a[0] + n[1] * a[1] + n[2] * a[2]);
+            let count = left.iter().filter(|&&i| (n[0] * points[i][0] + n[1] * points[i][1] + n[2] * points[i][2] + d).abs() <= max_dist).count();
+            if best.map_or(true, |x| count > x.2) { best = Some((n, d, count)); }
+        }
+        let Some((normal, d, count)) = best else { break };
+        if count < min_inliers.max(3) { break; }
+        let (inliers, rest): (Vec<usize>, Vec<usize>) = left.iter().partition(|&&i| (normal[0] * points[i][0] + normal[1] * points[i][1] + normal[2] * points[i][2] + d).abs() <= max_dist);
+        left = rest;
+        out.push(Plane { normal, d, inliers });
+    }
+    out
+}
+
+#[cfg(test)]
+mod plane_tests {
+    #[test]
+    fn a_floor_and_a_wall_are_found_once_each() {
+        let mut pts = Vec::new();
+        for i in 0..20 { for j in 0..20 { pts.push([i as f64 * 0.1, j as f64 * 0.1, 0.0]); } }
+        for i in 0..20 { for k in 1..10 { pts.push([5.0, i as f64 * 0.1, k as f64 * 0.1]); } }
+        pts.push([f64::NAN, 0.0, 0.0]);
+        let planes = super::fit_planes(&pts, 0.001, 50, 8, 500);
+        assert_eq!(planes.len(), 2);
+        assert_eq!(planes.iter().map(|p| p.inliers.len()).collect::<Vec<_>>(), vec![400, 180]);
+        assert!(planes[0].normal[2].abs() > 0.999 && planes[1].normal[0].abs() > 0.999);
+    }
+}

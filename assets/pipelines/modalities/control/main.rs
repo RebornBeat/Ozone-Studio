@@ -2349,6 +2349,21 @@ pub async fn execute(input: ControlModalityAction) -> Result<ControlModalityOutp
             }
         }
         ControlModalityAction::Analyze { data, analyze_stability, analyze_performance, analyze_robustness, identify_system } => {
+            // 2026-12-03: a source that STATES the model is analysed (an inline plant; state-space matrices as files of numbers). Every other source still fails below.
+            if let Some(stated) = stated_model(&data) {
+                return Ok(match stated {
+                    Ok((plant, source)) => {
+                        let not_done: Vec<&str> = [(analyze_performance, "performance"), (analyze_robustness, "robustness"), (identify_system, "system identification")].iter().filter(|x| x.0).map(|x| x.1).collect();
+                        let mut processing_notes = vec!["the stated model is carried as given".to_string()];
+                        if !not_done.is_empty() { processing_notes.push(format!("requested and NOT performed by this action: {}", not_done.join(", "))); }
+                        let stability_analyses = if analyze_stability {
+                            match stability_of(&plant, executor.generate_id()) { Some(st) => vec![st], None => { processing_notes.push("stability not computed: no square A matrix or denominator whose roots converge".to_string()); Vec::new() } }
+                        } else { Vec::new() };
+                        ControlModalityOutput { success: true, analysis: Some(ControlAnalysisResult { analysis_id: executor.generate_id(), source_description: source, system_name: plant.name.clone(), plants: vec![plant], stability_analyses, processing_notes, ..Default::default() }), ..Default::default() }
+                    }
+                    Err(e) => ControlModalityOutput { success: false, error: Some(e), ..Default::default() },
+                });
+            }
             // HONESTY (doctrine audit 2026-11-04, R-FAB / docs/FABRICATED_OUTPUT_AUDIT_2026-11-04.md X3): this arm used to return `success: true` with an empty,
             // description-only analysis — a fake success that file_link then turned into a root-only graph. An analysis that did not run FAILS.
             // SALVAGED 2026-11-26: the unreachable body behind this refusal held ONE real piece — this description of the received input — kept and reported in the error;
@@ -3394,6 +3409,78 @@ fn poly_roots(coeffs: &[f64]) -> Option<Vec<ComplexNumber>> {
 fn eigenvalues(a: &[Vec<f64>]) -> Option<Vec<ComplexNumber>> {
     let (cp, _) = faddeev_leverrier(a)?;
     poly_roots(&cp)
+}
+
+/// One matrix row per line, numbers separated by commas, semicolons or blanks; empty lines and lines starting with `#` or `%` are comments.
+fn parse_matrix(text: &str) -> Result<Vec<Vec<f64>>, String> {
+    let mut rows: Vec<Vec<f64>> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('%') { continue; }
+        let row: Result<Vec<f64>, _> = line.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| t.parse::<f64>()).collect();
+        let row = row.map_err(|_| format!("line {}: `{line}` is not a row of numbers", i + 1))?;
+        if rows.first().map_or(false, |r| r.len() != row.len()) { return Err(format!("line {}: {} values where the first row has {}", i + 1, row.len(), rows[0].len())); }
+        rows.push(row);
+    }
+    if rows.is_empty() { return Err("no matrix row".to_string()); }
+    Ok(rows)
+}
+
+/// The plant a data source STATES, if it is one of the kinds that state one.
+fn stated_model(data: &ControlDataSource) -> Option<Result<(PlantModel, String), String>> {
+    match data {
+        ControlDataSource::InlinePlant { plant } => Some(Ok((plant.clone(), format!("InlinePlant: {}", plant.name)))),
+        ControlDataSource::StateSpaceMatrices { a_file, b_file, c_file, d_file, dt_sec } => Some((|| -> Result<(PlantModel, String), String> {
+            let read = |path: &str| -> Result<Vec<Vec<f64>>, String> { parse_matrix(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}")) };
+            let (a, b, c, d) = (read(a_file)?, read(b_file)?, read(c_file)?, read(d_file)?);
+            let n = a.len();
+            let (m, p) = (b[0].len(), c.len());
+            if a[0].len() != n || b.len() != n || c[0].len() != n || d.len() != p || d[0].len() != m {
+                return Err(format!("matrix sizes do not fit: A {}×{}, B {}×{}, C {}×{}, D {}×{}", a.len(), a[0].len(), b.len(), b[0].len(), c.len(), c[0].len(), d.len(), d[0].len()));
+            }
+            let name = std::path::Path::new(a_file).file_stem().and_then(|x| x.to_str()).unwrap_or("state-space plant").to_string();
+            let plant = PlantModel {
+                plant_id: 1, name, model_type: if dt_sec.is_some() { PlantModelType::DiscreteLTI } else { PlantModelType::LinearTimeInvariant },
+                n_states: n as u32, n_inputs: m as u32, n_outputs: p as u32, is_discrete: dt_sec.is_some(), sample_time_sec: *dt_sec,
+                state_space: Some(StateSpaceModel { a_matrix: a, b_matrix: b, c_matrix: c, d_matrix: d, ..Default::default() }), ..Default::default()
+            };
+            Ok((plant, format!("state-space matrices {a_file}, {b_file}, {c_file}, {d_file}")))
+        })()),
+        _ => None,
+    }
+}
+
+/// Stability from the poles: eigenvalues of A, or without a state-space form the roots of every transfer-function denominator. None when no pole could be computed.
+fn stability_of(plant: &PlantModel, analysis_id: u64) -> Option<StabilityAnalysis> {
+    let discrete = plant.is_discrete;
+    let roots: Vec<ComplexNumber> = match &plant.state_space {
+        Some(ss) => eigenvalues(&ss.a_matrix)?,
+        None => {
+            let mut all = Vec::new();
+            for tf in &plant.transfer_functions { all.extend(poly_roots(&tf.denominator)?); }
+            all
+        }
+    };
+    if roots.is_empty() { return None; }
+    let mut poles: Vec<Pole> = roots.into_iter().map(|p| pole_from(p, discrete)).collect();
+    mark_dominant(&mut poles, discrete);
+    let is_stable = poles.iter().all(|p| p.is_stable);
+    let notes = vec![if discrete { "computed from the poles; discrete time: stable inside the unit circle".to_string() } else { "computed from the poles; continuous time: stable in the open left half-plane".to_string() }];
+    Some(StabilityAnalysis { analysis_id, system_name: plant.name.clone(), method: StabilityMethod::EigenvalueAnalysis, is_stable, stability_type: if is_stable { StabilityType::AsymptoticallyStable } else { StabilityType::Unstable }, poles, notes, ..Default::default() })
+}
+
+#[cfg(test)]
+mod stated_model_tests {
+    use super::*;
+    #[test]
+    fn matrices_parse_and_a_plant_is_stable_by_its_eigenvalues() {
+        assert_eq!(parse_matrix("# A\n0, 1\n-2 -3\n").unwrap(), vec![vec![0.0, 1.0], vec![-2.0, -3.0]]);
+        assert!(parse_matrix("1 2\n3").is_err() && parse_matrix("a b").is_err() && parse_matrix("").is_err());
+        let plant = |a: Vec<Vec<f64>>| PlantModel { name: "p".into(), state_space: Some(StateSpaceModel { a_matrix: a, ..Default::default() }), ..Default::default() };
+        assert!(stability_of(&plant(vec![vec![0.0, 1.0], vec![-2.0, -3.0]]), 1).unwrap().is_stable);
+        assert!(!stability_of(&plant(vec![vec![1.0, 0.0], vec![0.0, -1.0]]), 1).unwrap().is_stable);
+        assert!(stability_of(&PlantModel::default(), 1).is_none());
+    }
 }
 
 fn pole_from(p: ComplexNumber, discrete: bool) -> Pole {

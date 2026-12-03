@@ -401,16 +401,23 @@ pub struct RangeProfile {
 pub struct RadarTarget {
     pub target_id: u64,
     pub range_m: f32,
-    pub azimuth_deg: f32,
-    pub elevation_deg: f32,
-    pub rcs_dbsm: f32,           // radar cross section
-    pub radial_velocity_ms: f32, // positive = moving away
+    // 2026-12-03: what a detector did not measure is ABSENT (a single-channel CFAR measures no angle and no calibrated RCS)
+    #[serde(default)]
+    pub azimuth_deg: Option<f32>,
+    #[serde(default)]
+    pub elevation_deg: Option<f32>,
+    #[serde(default)]
+    pub rcs_dbsm: Option<f32>,           // radar cross section
+    #[serde(default)]
+    pub radial_velocity_ms: Option<f32>, // positive = moving away
     pub snr_db: f32,
     pub polarization_response: Option<PolarimetricResponse>,
     pub geo_location: Option<(f64, f64, f64)>, // lat, lon, alt
     pub track_id: Option<u64>,
     pub classification: TargetClassification,
-    pub detection_timestamp: f64,
+    /// seconds; absent when the source states no time (2026-12-03)
+    #[serde(default)]
+    pub detection_timestamp: Option<f64>,
     /// Inferred material from RCS and frequency response
     pub material_hint: Option<String>,
 }
@@ -1627,7 +1634,7 @@ async fn create_graph(
                 node_id: tid,
                 node_type: RadarNodeType::RadarTarget,
                 content: format!(
-                    "Target {:?}: range={:.0}m vel={:.1}m/s rcs={:.1}dBsm az={:.1}°",
+                    "Target {:?}: range={:.0}m vel={:?}m/s rcs={:?}dBsm az={:?}°",
                     target.classification,
                     target.range_m,
                     target.radial_velocity_ms,
@@ -1635,11 +1642,11 @@ async fn create_graph(
                     target.azimuth_deg
                 ),
                 range_m: Some(target.range_m),
-                azimuth_deg: Some(target.azimuth_deg),
-                elevation_deg: Some(target.elevation_deg),
-                rcs_dbsm: Some(target.rcs_dbsm),
-                radial_velocity_ms: Some(target.radial_velocity_ms),
-                timestamp: Some(target.detection_timestamp),
+                azimuth_deg: target.azimuth_deg,
+                elevation_deg: target.elevation_deg,
+                rcs_dbsm: target.rcs_dbsm,
+                radial_velocity_ms: target.radial_velocity_ms,
+                timestamp: target.detection_timestamp,
                 geo_location: target.geo_location,
                 classification: Some(format!("{:?}", target.classification)),
                 materialized_path: Some(format!(
@@ -2100,14 +2107,15 @@ async fn create_graph(
             if !run_judge { continue; }
             for t in &analysis.targets {
                 // an interval whose minimum exceeds its maximum wraps through north
-                let in_azimuth = if region.azimuth_min_deg <= region.azimuth_max_deg { t.azimuth_deg >= region.azimuth_min_deg && t.azimuth_deg <= region.azimuth_max_deg } else { t.azimuth_deg >= region.azimuth_min_deg || t.azimuth_deg <= region.azimuth_max_deg };
+                let Some(az) = t.azimuth_deg else { continue }; // no measured angle = cannot be placed in the region
+                let in_azimuth = if region.azimuth_min_deg <= region.azimuth_max_deg { az >= region.azimuth_min_deg && az <= region.azimuth_max_deg } else { az >= region.azimuth_min_deg || az <= region.azimuth_max_deg };
                 if !in_azimuth || t.range_m < region.range_min_m || t.range_m > region.range_max_m { continue; }
                 let suffix = format!("/Target/{}", t.target_id);
                 let Some(tn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
                 let q = format!(
-                    "A radar target at range {:.0} m, azimuth {:.1} deg, RCS {:.1} dBsm, SNR {:.1} dB lies inside a {:?} clutter region (range {:.0}-{:.0} m, azimuth {:.1}-{:.1} deg, \
+                    "A radar target at range {:.0} m, azimuth {:.1} deg, RCS {:?} dBsm (None = not measured), SNR {:.1} dB lies inside a {:?} clutter region (range {:.0}-{:.0} m, azimuth {:.1}-{:.1} deg, \
                      mean RCS {:.1} dB). Does this clutter interfere with the measurement of this target?",
-                    t.range_m, t.azimuth_deg, t.rcs_dbsm, t.snr_db, region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db);
+                    t.range_m, az, t.rcs_dbsm, t.snr_db, region.clutter_type, region.range_min_m, region.range_max_m, region.azimuth_min_deg, region.azimuth_max_deg, region.mean_rcs_db);
                 let ex = executor;
                 let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
                 let record = judge::verdict_record("radar:interferes_with", "target inside the clutter region", &q, yes);
@@ -2184,15 +2192,19 @@ async fn create_graph(
         for t in &analysis.targets { if let Some(tid) = t.track_id { tracks.entry(tid).or_default().push(t); } }
         let mut cands: HashMap<u64, Vec<serde_json::Value>> = HashMap::new();
         for (tid, mut v) in tracks {
+            v.retain(|t| t.detection_timestamp.is_some() && t.radial_velocity_ms.is_some()); // the prediction needs both measured
             v.sort_by(|a, b| a.detection_timestamp.partial_cmp(&b.detection_timestamp).unwrap_or(std::cmp::Ordering::Equal));
             if v.len() < 3 { continue; }
-            let mut res: Vec<f64> = v.windows(2).map(|w| { let dt = w[1].detection_timestamp - w[0].detection_timestamp; ((w[0].range_m as f64 + w[0].radial_velocity_ms as f64 * dt) - w[1].range_m as f64).abs() }).collect();
-            let mut dts: Vec<f64> = v.windows(2).map(|w| w[1].detection_timestamp - w[0].detection_timestamp).collect();
+            let time = |t: &RadarTarget| t.detection_timestamp.unwrap_or_default(); // present: retained above
+            let speed = |t: &RadarTarget| t.radial_velocity_ms.unwrap_or_default() as f64;
+            let mut res: Vec<f64> = v.windows(2).map(|w| { let dt = time(w[1]) - time(w[0]); ((w[0].range_m as f64 + speed(w[0]) * dt) - w[1].range_m as f64).abs() }).collect();
+            let mut dts: Vec<f64> = v.windows(2).map(|w| time(w[1]) - time(w[0])).collect();
             res.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); dts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let (gate, mdt) = (3.0 * res[res.len() / 2], dts[dts.len() / 2]); let last = v[v.len() - 1];
             for u in analysis.targets.iter().filter(|u| u.track_id.is_none()) {
-                let dt = u.detection_timestamp - last.detection_timestamp; if !(dt > 0.0 && dt <= 2.0 * mdt) { continue; }
-                let pred = last.range_m as f64 + last.radial_velocity_ms as f64 * dt; let r = (u.range_m as f64 - pred).abs();
+                let Some(ut) = u.detection_timestamp else { continue };
+                let dt = ut - time(last); if !(dt > 0.0 && dt <= 2.0 * mdt) { continue; }
+                let pred = last.range_m as f64 + speed(last) * dt; let r = (u.range_m as f64 - pred).abs();
                 if r <= gate { cands.entry(u.target_id).or_default().push(serde_json::json!({"track_id": tid, "predicted_range_m": pred, "residual_m": r, "gate_m": gate, "basis": "constant radial velocity from the last detection; gate = 3 × median track residual"})); }
             }
         }
@@ -2976,7 +2988,7 @@ fn main() {
     let input_json = match serde_json::from_str::<serde_json::Value>(&input_json) { Ok(v) if v.as_object().map_or(false, |o| o.len() == 1 && o.contains_key("action")) => v["action"].to_string(), _ => input_json };
     // 2026-11-26 (EDITED, uncompiled/untested): real.rs WIRED — its native handler (RangeDopplerCfar) was written (c5af961) but the module was never declared, so the
     // action this crate's own messages point to could not run. It answers only its own action types; everything else falls through to the typed dispatch.
-    if let Some(out) = real::try_handle(&input_json) { println!("{}", out); return; }
+    if let Some(out) = real::try_handle(&input_json) { println!("{}", cfar_with_analysis(&out)); return; }
     // RAW-DATA DESIGN LADDER (2026-10-16): `data: RadarDataSource` is a
     // required, non-Option field with no "no data" variant, so a text-only
     // mention of radar (no real attached data file) would otherwise fail
@@ -3039,6 +3051,58 @@ fn ozone_input_arg(raw: &str) -> String {
 pub struct MeasureSpan { pub id: String, pub start_s: f64, pub end_s: f64 }
 #[allow(dead_code)]
 fn mz_q(v: &mut Vec<f64>, p: f64) -> serde_json::Value { if v.is_empty() { return serde_json::Value::Null; } v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); serde_json::json!(v[(((v.len() - 1) as f64) * p) as usize]) }
+
+/// The native CFAR output also as a `CreateGraph`-ready analysis (2026-12-03). Only what was measured: a target per detection that has a RANGE (needs sample rate and chirp slope),
+/// with SNR and — when wavelength and PRI were given — radial velocity; azimuth, elevation, RCS and time are absent. Range profiles (one per chirp, power per range bin) when
+/// sample rate, slope and PRI are given; a profile's timestamp is seconds from the first chirp. A detection comes from the Doppler transform over ALL chirps, so it is linked to
+/// no single profile. The output is returned unchanged when it is not a successful CFAR result.
+fn cfar_with_analysis(out: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(out) else { return out.to_string() };
+    if v["success"] != serde_json::Value::Bool(true) { return out.to_string(); }
+    let number = |x: &serde_json::Value| x.as_f64().map(|n| n as f32);
+    let targets: Vec<RadarTarget> = v["graph"]["nodes"].as_array().cloned().unwrap_or_default().iter()
+        .filter(|n| n["kind"] == "RadarDetection" || n["type"] == "RadarDetection")
+        .filter_map(|n| {
+            let a = &n["attributes"];
+            Some((number(&a["range_m"])?, number(&a["snr_db"])?, number(&a["radial_velocity_mps"])))
+        })
+        .enumerate()
+        .map(|(i, (range_m, snr_db, velocity))| RadarTarget { target_id: i as u64 + 1, range_m, snr_db, radial_velocity_ms: velocity, ..Default::default() })
+        .collect();
+    let spacing = v["range_profiles"]["bin_spacing_m"].as_f64();
+    let pri = v["range_profiles"]["pri_s"].as_f64();
+    let mut profiles: Vec<RangeProfile> = Vec::new();
+    if let (Some(spacing), Some(pri)) = (spacing, pri) {
+        for (i, row) in v["range_profiles"]["power_db"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            let samples: Vec<f32> = row.as_array().map(|r| r.iter().filter_map(number).collect()).unwrap_or_default();
+            let peak = samples.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| (k as f64 * spacing) as f32);
+            profiles.push(RangeProfile { profile_id: i as u64 + 1, pulse_index: i as u32, range_samples: samples, range_resolution_m: spacing as f32, peak_range_m: peak, timestamp: i as f64 * pri });
+        }
+    }
+    if let Some(o) = v.as_object_mut() { o.remove("range_profiles"); }
+    if !targets.is_empty() || !profiles.is_empty() {
+        let analysis = RadarAnalysisResult { source_description: "native range-Doppler CA-CFAR (RangeDopplerCfar); azimuth, elevation, RCS and detection time not measured".to_string(), targets, pulse_compressed_profiles: profiles, ..Default::default() };
+        v["analysis"] = serde_json::to_value(analysis).unwrap_or(serde_json::Value::Null);
+    }
+    v.to_string()
+}
+
+#[cfg(test)]
+mod cfar_analysis_tests {
+    use super::*;
+    #[test]
+    fn targets_carry_only_measured_values_and_profiles_their_pulse() {
+        let out = serde_json::json!({ "success": true, "graph": { "nodes": [ { "kind": "RadarDetection", "attributes": { "range_m": 12.5, "snr_db": 20.0, "radial_velocity_mps": -1.5 } }, { "kind": "RadarDetection", "attributes": { "snr_db": 9.0 } } ] },
+            "range_profiles": { "bin_spacing_m": 2.0, "pri_s": 0.001, "power_db": [[0.0, 3.0, 1.0], [5.0, 0.0, 0.0]] } });
+        let v: serde_json::Value = serde_json::from_str(&cfar_with_analysis(&out.to_string())).unwrap();
+        let a: RadarAnalysisResult = serde_json::from_value(v["analysis"].clone()).unwrap();
+        assert_eq!(a.targets.len(), 1, "a detection without a range is not a target");
+        assert_eq!((a.targets[0].range_m, a.targets[0].radial_velocity_ms, a.targets[0].azimuth_deg, a.targets[0].rcs_dbsm), (12.5, Some(-1.5), None, None));
+        assert_eq!(a.pulse_compressed_profiles.iter().map(|p| (p.pulse_index, p.peak_range_m)).collect::<Vec<_>>(), vec![(0, Some(2.0)), (1, Some(0.0))]);
+        assert!(v.get("range_profiles").is_none());
+        assert_eq!(cfar_with_analysis("{\"success\":false}"), "{\"success\":false}");
+    }
+}
 
 /// Radar spans (detections inside [start, end) by detection timestamp): count and rate, range / radial-velocity / RCS / SNR quantiles (p10, p50, p90, min, max), azimuth extent.
 fn measure_radar(dets: &[RadarDetection], items: &[MeasureSpan]) -> serde_json::Value {

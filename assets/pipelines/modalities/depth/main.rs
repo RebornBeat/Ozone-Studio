@@ -127,6 +127,9 @@ pub enum DepthModalityAction {
         min_inlier_count: u32,
         max_distance_m: f32,
         max_planes: u32,
+        /// 2026-12-03: a .pcd / .las file — planes are fitted to its RAW points (without it, to the stored graph's cluster centroids, as before)
+        #[serde(default)]
+        source_path: Option<String>,
     },
     /// Detect objects / classify clusters
     ClassifyClusters {
@@ -2014,7 +2017,28 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             })), ..Default::default() })
         }
 
-        DepthModalityAction::ExtractPlanes { graph_id, min_inlier_count, max_distance_m, max_planes } => {
+        DepthModalityAction::ExtractPlanes { graph_id, min_inlier_count, max_distance_m, max_planes, source_path } => {
+            if let Some(path) = source_path {
+                let cloud = if path.to_lowercase().ends_with(".las") { pointcloud::read_las(&path) } else { pointcloud::read_pcd(&path) };
+                let cloud = match cloud { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
+                if !(max_distance_m > 0.0) { return Ok(DepthModalityOutput { success: false, error: Some("max_distance_m must be > 0".into()), ..Default::default() }); }
+                const TRIALS: usize = 1000;
+                let planes: Vec<ExtractedPlane> = pointcloud::fit_planes(&cloud.points, max_distance_m as f64, min_inlier_count as usize, max_planes as usize, TRIALS).into_iter().map(|p| {
+                    let (mut lo, mut hi, mut sum) = ([f64::MAX; 3], [f64::MIN; 3], [0.0f64; 3]);
+                    for &i in &p.inliers { let q = cloud.points[i]; for a in 0..3 { lo[a] = lo[a].min(q[a]); hi[a] = hi[a].max(q[a]); sum[a] += q[a]; } }
+                    let n = p.inliers.len() as f64;
+                    // the sign of a fitted normal is arbitrary: the angle from horizontal uses its absolute vertical component
+                    let tilt_deg = (p.normal[2].abs().min(1.0).acos() * 180.0 / std::f64::consts::PI) as f32;
+                    ExtractedPlane {
+                        plane_id: executor.generate_id(), normal: p.normal, d: p.d, centroid: [sum[0] / n, sum[1] / n, sum[2] / n], inlier_count: p.inliers.len() as u32, area_m2: None,
+                        bounding_box: BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] },
+                        tilt_angle_deg: tilt_deg, plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
+                    }
+                }).collect();
+                let basis = serde_json::json!({ "source": path, "points": cloud.points.len(), "method": "RANSAC on the raw points, seeded triples, inliers removed per plane", "trials_per_plane": TRIALS, "max_distance_m": max_distance_m, "min_inlier_count": min_inlier_count,
+                    "plane_type_rule": "tilt of the normal from vertical below 10 deg = Floor (a ceiling is not distinguished), above 80 deg = Wall", "notes": cloud.notes });
+                return Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), planes: Some(planes), query_result: Some(basis), ..Default::default() });
+            }
             let graph = executor.load_graph(graph_id)?;
             let mut planes: Vec<ExtractedPlane> = Vec::new();
             // Use RANSAC on centroid-level proxy points (full point cloud from ZSEI in production)
