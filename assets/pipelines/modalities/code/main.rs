@@ -2696,6 +2696,26 @@ impl CodeModalityPipeline {
                     f.data_flow = j.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect();
                 }
             }
+            // 2026-12-03: arrow functions, function expressions bound to a name, and class methods are functions too (the regex above only sees `function` declarations).
+            // Parameter names only; a definition already found (same name and first line) is not repeated.
+            for d in jsflow::definitions(code) {
+                if functions.iter().any(|f| f.name == d.name && f.start_line == d.line) { continue; }
+                functions.push(FunctionDef {
+                    name: d.name,
+                    start_line: d.line,
+                    end_line: d.end_line,
+                    parameters: d.params.into_iter().map(|name| Parameter { name, param_type: None, default_value: None }).collect(),
+                    return_type: None,
+                    is_async: d.is_async,
+                    is_public: d.exported,
+                    doc_comment: None,
+                    calls: Vec::new(),
+                    complexity: 1,
+                    call_order: None,
+                    data_flow: d.flows.iter().map(|x| serde_json::json!({ "from": x.from, "to": x.to, "flow_type": x.flow_type, "line": x.line })).collect(),
+                    is_entry_point: false,
+                });
+            }
         }
         let exports = self.extract_exports(code, &language);
         let variables = self.extract_variables(code, &language);
@@ -4468,8 +4488,10 @@ fn build_graph_nodes_edges(
             for f in &analysis.functions {
                 let above = doc_lines.iter().any(|&d| d < f.start_line && f.start_line - d <= 4 && !analysis.functions.iter().any(|g| g.end_line >= d && g.end_line < f.start_line));
                 let below = is_py && doc_lines.iter().any(|&d| d == f.start_line + 1);
+                // Go (2026-12-03): its doc comment is whatever comment sits on the line directly above the `func` — there is no doc marker
+                let go_doc = analysis.language == "go" && analysis.comments.iter().any(|c| c.line + 1 == f.start_line);
                 // the native Python path carries the exact docstring (`doc_comment`); the line-window measure is only the fallback
-                doc_by_start.insert(f.start_line, above || below || f.doc_comment.is_some());
+                doc_by_start.insert(f.start_line, above || below || go_doc || f.doc_comment.is_some());
             }
             for n in nodes.iter_mut() {
                 if matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) {
@@ -4487,7 +4509,7 @@ fn build_graph_nodes_edges(
                     fnode.properties.insert("documentation_coverage".to_string(), serde_json::json!(documented as f64 / total as f64));
                     fnode.properties.insert("documented_functions".to_string(), serde_json::json!(documented));
                     fnode.properties.insert("functions_total".to_string(), serde_json::json!(total));
-                    fnode.properties.insert("doc_basis".to_string(), serde_json::json!("doc-comment line within 4 lines above the function (no function between) or, python, directly below the def"));
+                    fnode.properties.insert("doc_basis".to_string(), serde_json::json!("doc-comment line within 4 lines above the function (no function between) or, python, directly below the def, or, go, any comment on the line directly above"));
                 }
             }
         }

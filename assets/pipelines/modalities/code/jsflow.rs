@@ -349,6 +349,102 @@ pub fn function_flows(code: &str) -> Vec<JFn> {
     out
 }
 
+/// A function the `function`-declaration regex of the extractor does not see: an arrow or function expression bound to a name, or a class method.
+#[derive(Debug, Clone)]
+pub struct JDef { pub name: String, pub line: usize, pub end_line: usize, pub params: Vec<String>, pub is_async: bool, pub exported: bool, pub owner: Option<String>, pub flows: Vec<JFlow> }
+
+/// The body at `b`: a `{` block (its flows) or, for an arrow, an expression (which is what the arrow returns). Returns (flows, index of the last body token).
+fn body_at(t: &[Tok], b: usize, params: Vec<String>) -> (Vec<JFlow>, usize) {
+    if t[b].is("{") {
+        let end = matching(t, b);
+        (body_flows(t, b, end.min(t.len()), params), end.min(t.len().saturating_sub(1)))
+    } else {
+        let end = expr_end(t, b, t.len());
+        let mut tracked: std::collections::BTreeSet<String> = params.into_iter().collect();
+        let mut flows = Vec::new();
+        record("<return>", &t[b..end], false, false, t[b].line, &mut tracked, &mut flows);
+        (flows, end.saturating_sub(1).max(b))
+    }
+}
+
+/// `const|let|var NAME [: type] = [async] (…) => …`, `… = [async] x => …`, `… = [async] function (…) {…}`, and the methods of `class NAME { … }` bodies
+/// (`[static] [async] [get|set] [*] name(…) {…}`). Anything else (object-literal methods, callbacks passed as arguments) is not a named definition and is not listed.
+pub fn definitions(code: &str) -> Vec<JDef> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    let mut out = Vec::new();
+    let name_at = |i: usize| t.get(i).and_then(|x| x.name());
+    let is_at = |i: usize, p: &str| t.get(i).map(|x| x.is(p)).unwrap_or(false);
+    for i in 0..t.len() {
+        // bound expressions
+        if matches!(name_at(i), Some("const" | "let" | "var")) {
+            let Some(name) = name_at(i + 1).map(String::from) else { continue };
+            let mut k = i + 2;
+            let mut d = 0i32;
+            while k < t.len() && !(d == 0 && (t[k].is("=") || t[k].is(";"))) {
+                if t[k].is("(") || t[k].is("{") || t[k].is("[") || t[k].is("<") { d += 1; } else if t[k].is(")") || t[k].is("}") || t[k].is("]") || t[k].is(">") { d -= 1; }
+                k += 1;
+            }
+            if !is_at(k, "=") { continue; }
+            let mut j = k + 1;
+            let is_async = name_at(j) == Some("async");
+            if is_async { j += 1; }
+            let (params, body) = if name_at(j) == Some("function") {
+                let mut open = j + 1;
+                while open < t.len() && !t[open].is("(") { open += 1; }
+                let close = matching(&t, open);
+                let mut b = close.saturating_add(1);
+                while b < t.len() && !t[b].is("{") { b += 1; }
+                (parameters(&t, open, close.min(t.len())), b)
+            } else if is_at(j, "(") {
+                let close = matching(&t, j);
+                let mut a = close.saturating_add(1);
+                // a TypeScript return annotation may sit between `)` and `=>`
+                if is_at(a, ":") { while a < t.len() && !t[a].is("=>") && !t[a].is(";") { a += 1; } }
+                if !is_at(a, "=>") { continue; }
+                (parameters(&t, j, close.min(t.len())), a + 1)
+            } else if name_at(j).is_some() && is_at(j + 1, "=>") {
+                (vec![name_at(j).unwrap_or_default().to_string()], j + 2)
+            } else {
+                continue;
+            };
+            if body >= t.len() { continue; }
+            let (flows, last) = body_at(&t, body, params.clone());
+            let exported = i > 0 && name_at(i - 1) == Some("export");
+            out.push(JDef { name, line: t[i].line, end_line: t[last].line, params, is_async, exported, owner: None, flows });
+        }
+        // class methods
+        if name_at(i) == Some("class") {
+            let Some(owner) = name_at(i + 1).map(String::from) else { continue };
+            let mut open = i + 2;
+            while open < t.len() && !t[open].is("{") { open += 1; }
+            if open >= t.len() { continue; }
+            let end = matching(&t, open).min(t.len());
+            let exported = i > 0 && name_at(i - 1) == Some("export");
+            let mut k = open + 1;
+            while k < end {
+                // a member that is a block or a call-like initialiser is skipped whole
+                if t[k].is("{") || t[k].is("[") { k = matching(&t, k).saturating_add(1); continue; }
+                if t[k].is("=") { k = expr_end(&t, k + 1, end).max(k + 1); continue; }
+                let Some(name) = name_at(k).map(String::from) else { k += 1; continue };
+                if !is_at(k + 1, "(") { k += 1; continue; }
+                let close = matching(&t, k + 1);
+                let mut b = close.saturating_add(1);
+                if is_at(b, ":") && is_at(b + 1, "{") { b = matching(&t, b + 1).saturating_add(1); }
+                while b < end && !t[b].is("{") && !t[b].is(";") { b += 1; }
+                if b >= end || !t[b].is("{") { k = b.max(k + 1); continue; } // an abstract / overload signature has no body
+                let params = parameters(&t, k + 1, close.min(t.len()));
+                let (flows, last) = body_at(&t, b, params.clone());
+                let is_async = k > 0 && name_at(k - 1) == Some("async");
+                out.push(JDef { name, line: t[k].line, end_line: t[last].line, params, is_async, exported, owner: Some(owner.clone()), flows });
+                k = last + 1;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +481,16 @@ mod tests {
         assert!(has(outer, "m", "<return>", "PassThrough"));
         let inner = r.iter().find(|f| f.name == "inner").unwrap();
         assert!(has(inner, "z", "q", "PassThrough") && has(inner, "q", "<return>", "PassThrough"));
+    }
+
+    #[test]
+    fn arrows_expressions_and_class_methods_are_definitions() {
+        let src = "export const double = (n: number): number => n * 2;\nconst id = x => x\nconst later = async function (a) {\n  return a;\n};\nclass Box {\n  size = 1;\n  static of(v) { return v; }\n  async load(url: string): Promise<void> {\n    const r = get(url);\n  }\n}\nconst n = 3;\n";
+        let d = super::definitions(src);
+        let got: Vec<(&str, usize, Option<&str>, bool)> = d.iter().map(|x| (x.name.as_str(), x.line, x.owner.as_deref(), x.is_async)).collect();
+        assert_eq!(got, vec![("double", 1, None, false), ("id", 2, None, false), ("later", 3, None, true), ("of", 8, Some("Box"), false), ("load", 9, Some("Box"), true)]);
+        assert!(d[0].exported && d[0].flows.iter().any(|f| f.from == "n" && f.to == "<return>"));
+        assert_eq!((d[2].end_line, d[4].end_line), (5, 11));
+        assert!(d[4].flows.iter().any(|f| f.from == "url" && f.to == "r"));
     }
 }

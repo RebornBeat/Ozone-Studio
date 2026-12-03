@@ -394,3 +394,5 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | text: entities without a position get their first exact occurrence (character offsets) + test | text/main.rs | EDITED | — | 2026-12-03 |
 | no-cap: jurisdiction ruleset traversal (was 50) and methodology neighbour hop (default 100) return everything | jurisdiction.rs, zsei/query.rs | EDITED | — | 2026-12-03 |
 | invented literals absent: sonar bathymetry resolution / area, hyperspectral abundance 1.0, video keyframe score 1.0, audio overall quality 0.0, depth change point count 1 (now the node's own) | sonar, hyperspectral, video, audio, depth main.rs | EDITED | — | 2026-12-03 |
+| code: JS / TS arrow functions, bound function expressions and class methods become functions (with data flows) + test | code/{jsflow,main}.rs | EDITED | — | 2026-12-03 |
+| code: Go doc comments (any comment directly above a func) count in documentation coverage | code/main.rs | EDITED | — | 2026-12-03 |
