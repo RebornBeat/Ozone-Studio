@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
+#[path = "../../shared/xml.rs"]
+mod xml;       // the shared native XML reader
+mod orthoxml;  // 2026-12-03: native OrthoXML reader — stated homology
 mod gff;       // 2026-12-02: native GFF3 reader — the file's Parent links give gene → transcript (TranscribesTo)
 mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
@@ -62,6 +65,8 @@ pub enum DNAAction {
     /// 2026-12-02: NATIVE GFF3 → annotation graph. Per sequence id a Sequence node; gene / transcript / exon / CDS / other features as nodes with their spans and strand; the FILE'S
     /// `Parent` links give gene —TranscribesTo→ transcript and Contains (parent → child); nothing is derived from overlaps. Unreadable rows and unknown parents are listed on the root.
     ReadGff { path: String, project_id: u64 },
+    /// 2026-12-03: NATIVE OrthoXML → gene graph. `HomologousTo` between two genes of one stated group (property relation: orthologs | paralogs, from the lowest group holding both).
+    ReadOrthoXml { path: String, project_id: u64 },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
@@ -1042,6 +1047,14 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("FindVariants", DNAResult::Variants(result))
         }
 
+        DNAAction::ReadOrthoXml { path, project_id } => {
+            let mut graph = orthoxml_graph(&path, project_id)?;
+            if let Err(e) = persist_dna_graph(&mut graph).await {
+                eprintln!("dna ReadOrthoXml: ZSEI persistence failed: {e}");
+            }
+            ("ReadOrthoXml", DNAResult::Graph(graph))
+        }
+
         DNAAction::ReadGff { path, project_id } => {
             let mut graph = gff_graph(&path, project_id)?;
             if let Err(e) = persist_dna_graph(&mut graph).await {
@@ -1531,6 +1544,40 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 }
 
 /// The annotation graph of one GFF3 file (2026-12-02). See the action's doc.
+fn orthoxml_graph(path: &str, project_id: u64) -> Result<DNAGraph, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let parsed = orthoxml::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let mut nodes: Vec<DNAGraphNode> = Vec::new();
+    let mut edges: Vec<DNAGraphEdge> = Vec::new();
+    let mut by_id: HashMap<String, u64> = HashMap::new();
+    for g in &parsed.genes {
+        let id = nodes.len() as u64 + 1;
+        let mut properties = HashMap::new();
+        properties.insert("species".to_string(), Value::from(g.species.clone()));
+        properties.insert("orthoxml_id".to_string(), Value::from(g.id.clone()));
+        nodes.push(DNAGraphNode { node_id: id, node_type: DNANodeType::Gene, label: g.label.clone(), content: format!("Gene {} ({})", g.label, g.species), position: None, strand: None, properties, annotations: Vec::new() });
+        by_id.insert(g.id.clone(), id);
+    }
+    for pair in &parsed.pairs {
+        let (Some(&a), Some(&b)) = (by_id.get(&pair.a), by_id.get(&pair.b)) else { continue };
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), Value::from("orthoxml"));
+        properties.insert("relation".to_string(), Value::from(pair.relation));
+        properties.insert("group".to_string(), Value::from(pair.group.clone()));
+        edges.push(DNAGraphEdge { edge_id: edges.len() as u64 + 1, from_node: a, to_node: b, edge_type: DNAEdgeType::HomologousTo, weight: 1.0, properties });
+    }
+    if let Some(first) = nodes.first_mut() { first.properties.insert("unknown_gene_refs".to_string(), serde_json::json!(parsed.unknown_refs)); }
+    let now = chrono::Utc::now().to_rfc3339();
+    let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("orthologs").to_string();
+    let gene_count = nodes.len();
+    Ok(DNAGraph {
+        graph_id: generate_graph_id(), name: name.clone(), modality: "dna".to_string(), project_id,
+        sequence_info: SequenceInfo { sequence_id: name, length: 0, sequence_type: SequenceType::DNA, organism: None, assembly: None },
+        metadata: GraphMetadata { node_count: nodes.len(), edge_count: edges.len(), gene_count, ..Default::default() },
+        nodes, edges, created_at: now.clone(), updated_at: now,
+    })
+}
+
 fn gff_graph(path: &str, project_id: u64) -> Result<DNAGraph, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     // `.gtf` is the GFF2 dialect (`gene_id "…"; transcript_id "…";`): same graph, its own attribute reader

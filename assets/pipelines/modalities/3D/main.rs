@@ -2086,6 +2086,24 @@ async fn create_graph(
             keywords: vec!["action".into(), "animation".into(), name.to_lowercase()],
             hotness_score: 0.0, ..Default::default()
         });
+        // KeyframeAt (2026-12-03): the animation → one Keyframe node per distinct key TIME the file states (seconds), with the channels keyed there
+        let mut keys: std::collections::BTreeMap<u64, Vec<serde_json::Value>> = std::collections::BTreeMap::new();
+        for ch in an["channels"].as_array().cloned().unwrap_or_default() {
+            for t in ch["key_times_s"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_f64()) {
+                if t >= 0.0 { keys.entry(t.to_bits()).or_default().push(serde_json::json!({ "object_id": ch["object_id"], "path": ch["path"] })); }
+            }
+        }
+        for (bits, channels) in keys {
+            let time = f64::from_bits(bits); // non-negative floats order the same as their bit patterns
+            let kid = node_id;
+            node_id += 1;
+            nodes.push(ThreeDGraphNode { node_id: kid, node_type: ThreeDNodeType::Keyframe, content: format!("Keyframe t={time}s of {name}"), materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/Animation/{}/Key/{}", project_id, graph_id, aid, kid)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1, keywords: vec!["keyframe".into()], hotness_score: 0.0, ..Default::default() });
+            let mut properties = HashMap::new();
+            properties.insert("time_s".to_string(), serde_json::json!(time));
+            properties.insert("channels".to_string(), serde_json::json!(channels));
+            edges.push(ThreeDGraphEdge { edge_id, from_node: aid, to_node: kid, edge_type: ThreeDEdgeType::KeyframeAt, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
         let mut by_target: Vec<(u64, Vec<String>)> = Vec::new();
         for ch in an["channels"].as_array().cloned().unwrap_or_default() {
             let (Some(o), Some(path)) = (ch["object_id"].as_u64(), ch["path"].as_str()) else { continue };
@@ -2335,6 +2353,12 @@ async fn create_graph(
         for d in &analysis.drivers { let id = tnode!(ThreeDNodeType::Driver, format!("Driver {} {:?} {}", d.driver_id, d.driver_type, d.data_path), format!("Driver/{}", d.driver_id), "driver"); tlink!(root_id, id, ThreeDEdgeType::Contains); drv_nid.insert(d.driver_id, id); }
         for k in &analysis.shape_keys {
             if let (Some(&kn), Some(&dn)) = (sk_nid.get(&k.shapekey_id), k.driver_id.as_ref().and_then(|d| drv_nid.get(d))) { tlink!(kn, dn, ThreeDEdgeType::DrivenBy); tlink!(dn, kn, ThreeDEdgeType::Drives); }
+        }
+        // UVLayerOf (2026-12-03): each UV set the analysis lists → the mesh it names (the sets were never graphed)
+        for uv in &analysis.uv_maps {
+            let Some(&mesh) = mesh_id_to_nid.get(&uv.mesh_id) else { continue };
+            let id = tnode!(ThreeDNodeType::UVMap, format!("UV map {} layer={}", uv.name, uv.layer_index), format!("UVMap/{}", uv.uv_id), "uv");
+            tlink!(id, mesh, ThreeDEdgeType::UVLayerOf);
         }
         for t in &analysis.textures { let id = tnode!(ThreeDNodeType::Texture, format!("Texture {} {:?} {}x{}", t.name, t.texture_type, t.width, t.height), format!("Texture/{}", t.texture_id), "texture"); tlink!(root_id, id, ThreeDEdgeType::Contains); }
         for o in &analysis.objects { let Some(&on) = obj_id_to_nid.get(&o.object_id) else { continue };

@@ -205,6 +205,9 @@ pub struct CADAnalysisResult {
     // DIMENSIONS & TOLERANCES
     pub dimensions: Vec<DimensionInfo>,
     pub tolerances: Vec<ToleranceInfo>,
+    /// 2026-12-03: tolerance stacks the source states, in order
+    #[serde(default)]
+    pub tolerance_chains: Vec<StatedToleranceChain>,
     pub gdt_frames: Vec<GDTFrame>,
 
     // DRAWINGS
@@ -308,6 +311,9 @@ pub struct CADBoundingBox {
 pub struct FeatureInfo {
     pub feature_id: u64,
     pub name: String,
+    /// 2026-12-03: a material this feature itself requires, where the source states one
+    #[serde(default)]
+    pub required_material: Option<String>,
     pub feature_type: FeatureType,
     pub part_id: u64,
     pub is_suppressed: bool,
@@ -508,6 +514,8 @@ pub enum AssemblyConstraintType {
     Symmetric, MidPoint, RigidGroup,
     GearMate { ratio: f64 }, RackPinion { pitch_mm: f64 },
     ScrewMate { pitch_mm_per_rev: f64 },
+    /// 2026-12-03: a width mate (one component centred in a width of another); the width where the source states it
+    Width { width_mm: Option<f64> },
     Custom(String),
 }
 
@@ -621,10 +629,16 @@ pub enum GDTCharacteristic {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StatedToleranceChain { pub chain_id: u64, pub name: String, pub tolerance_ids: Vec<u64> }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DatumReference {
     pub datum_label: String,           // "A", "B", "C"
     pub material_condition: MaterialCondition,
     pub is_primary: bool,
+    /// 2026-12-03: the faces that make up this datum, where the source states them (STEP datum features)
+    #[serde(default)]
+    pub face_ids: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1609,6 +1623,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             ..Default::default()
         });
 
+        // RequiresMaterial (2026-12-03): a material the source states for THIS feature
+        if let Some(&mat_nid) = feat.required_material.as_ref().and_then(|m| mat_name_to_nid.get(m)) {
+            edges.push(CADGraphEdge { edge_id, from_node: fid, to_node: mat_nid, edge_type: CADEdgeType::RequiresMaterial, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+        }
+
         // Feature → parent part
         if let Some(&part_nid) = part_id_to_nid.get(&feat.part_id) {
             edges.push(CADGraphEdge { edge_id, from_node: part_nid, to_node: fid, edge_type: CADEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
@@ -1694,6 +1714,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             }
         }
 
+        // MatesWidth (2026-12-03): a stated WIDTH mate joins its two components
+        if let AssemblyConstraintType::Width { width_mm } = &constr.constraint_type {
+            if let (Some(&a), Some(&b)) = (part_id_to_nid.get(&constr.component_a_id).or_else(|| asm_id_to_nid.get(&constr.component_a_id)), part_id_to_nid.get(&constr.component_b_id).or_else(|| asm_id_to_nid.get(&constr.component_b_id))) {
+                let mut properties = HashMap::new();
+                properties.insert("width_mm".to_string(), serde_json::json!(width_mm));
+                edges.push(CADGraphEdge { edge_id, from_node: a, to_node: b, edge_type: CADEdgeType::MatesWidth, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+
         // MatesWidth cross-modal note for gear/screw mates → kinematics
         if matches!(constr.constraint_type, AssemblyConstraintType::GearMate { .. } | AssemblyConstraintType::RackPinion { .. } | AssemblyConstraintType::ScrewMate { .. }) {
             edges.push(CADGraphEdge {
@@ -1765,6 +1795,17 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         }
         tol_id_to_nid.insert(tol.tolerance_id, tid);
         node_id += 1;
+    }
+
+    // ToleranceChain (2026-12-03): consecutive members of each STATED stack, in its order
+    for chain in &analysis.tolerance_chains {
+        for pair in chain.tolerance_ids.windows(2) {
+            let (Some(&a), Some(&b)) = (tol_id_to_nid.get(&pair[0]), tol_id_to_nid.get(&pair[1])) else { continue };
+            let mut properties = HashMap::new();
+            properties.insert("chain".to_string(), serde_json::json!(chain.name));
+            edges.push(CADGraphEdge { edge_id, from_node: a, to_node: b, edge_type: CADEdgeType::ToleranceChain, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
     }
 
     // ── GD&T FRAMES ──
@@ -1879,6 +1920,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             let suffix = format!("/GDT/{}", gdt.frame_id);
             let Some(gn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
             for fid in &gdt.applies_to_face_ids { if let Some(&fnid) = face_nid.get(fid) { link!(gn, fnid, CADEdgeType::GDTAppliesTo); } }
+            // DatumOf (2026-12-03): each face of a datum this frame references → the frame
+            for d in &gdt.datum_references { for fid in &d.face_ids { if let Some(&fnid) = face_nid.get(fid) { link!(fnid, gn, CADEdgeType::DatumOf); } } }
         }
         let face_body: HashMap<u64, u64> = analysis.faces.iter().map(|f| (f.face_id, f.body_id)).collect();
         for feat in &analysis.features { if let Some(&fnode) = feat_id_to_nid.get(&feat.feature_id) {
@@ -2535,7 +2578,25 @@ fn native_step_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     notes.push(if bad.is_empty() { "topology check: every edge of the closed solids is shared by exactly two faces".to_string() } else { format!("topology check: {} edges of closed solids are open or non-manifold (evidence, not repaired): {}", bad.len(), bad.join("; ")) });
     if !unrec.is_empty() { notes.push(format!("{} faces on surface entities the reader does not map (kept as Unrecognised): {}", unrec.len(), unrec.join("; "))); }
     if !b.parse_errors.is_empty() { notes.push(format!("{} instances could not be parsed (kept out of the topology, listed): {}", b.parse_errors.len(), b.parse_errors.join(" | "))); }
-    let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
+    // PMI (2026-12-03): the file's geometric tolerances and datums, with the faces it identifies
+    let (tolerances, pmi_unread) = step::pmi(&text);
+    let mut gdt_frames: Vec<GDTFrame> = Vec::new();
+    for t in &tolerances {
+        let characteristic = match t.kind.as_str() {
+            "STRAIGHTNESS_TOLERANCE" => GDTCharacteristic::Straightness, "FLATNESS_TOLERANCE" => GDTCharacteristic::Flatness, "ROUNDNESS_TOLERANCE" => GDTCharacteristic::Circularity,
+            "CYLINDRICITY_TOLERANCE" => GDTCharacteristic::Cylindricity, "LINE_PROFILE_TOLERANCE" => GDTCharacteristic::ProfileOfLine, "SURFACE_PROFILE_TOLERANCE" => GDTCharacteristic::ProfileOfSurface,
+            "PARALLELISM_TOLERANCE" => GDTCharacteristic::Parallelism, "PERPENDICULARITY_TOLERANCE" => GDTCharacteristic::Perpendicularity, "ANGULARITY_TOLERANCE" => GDTCharacteristic::Angularity,
+            "POSITION_TOLERANCE" => GDTCharacteristic::Position, "CONCENTRICITY_TOLERANCE" | "COAXIALITY_TOLERANCE" => GDTCharacteristic::Concentricity, "SYMMETRY_TOLERANCE" => GDTCharacteristic::Symmetry,
+            "CIRCULAR_RUNOUT_TOLERANCE" => GDTCharacteristic::CircularRunout, "TOTAL_RUNOUT_TOLERANCE" => GDTCharacteristic::TotalRunout,
+            other => { notes.push(format!("PMI #{}: tolerance type {other} has no CAD-vocabulary mapping (not graphed)", t.id)); continue; }
+        };
+        // no modifier stated = regardless of feature size (the standard's default)
+        let material_condition = match t.modifier.as_deref() { Some("MAXIMUM_MATERIAL_REQUIREMENT") => MaterialCondition::MMC, Some("LEAST_MATERIAL_REQUIREMENT") => MaterialCondition::LMC, _ => MaterialCondition::RFS };
+        let datum_references = t.datums.iter().enumerate().map(|(i, d)| DatumReference { datum_label: d.label.clone(), material_condition: MaterialCondition::RFS, is_primary: i == 0, face_ids: d.faces.clone() }).collect();
+        gdt_frames.push(GDTFrame { frame_id: t.id, characteristic, tolerance_value_mm: t.value_mm, datum_references, applies_to_face_ids: t.faces.clone(), material_condition, projected_tolerance_zone: false, ..Default::default() });
+    }
+    notes.extend(pmi_unread.into_iter().map(|u| format!("PMI not read: {u}")));
+    let analysis = CADAnalysisResult { gdt_frames, analysis_id: executor.generate_id(), source_format: "STEP".into(), source_path: Some(file_path.to_string()), is_assembly: false, bodies, faces, edges, vertices, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
 }
 
@@ -2552,7 +2613,7 @@ fn native_fcstd_analysis(executor: &PipelineExecutor, file_path: &str) -> CADMod
         let parameters: HashMap<String, f64> = o.scalars.iter().filter_map(|(k, v)| v.parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
         let parents: Vec<u64> = o.links.iter().filter_map(|(_, l)| idx.get(l).copied()).collect();
         let sketch = o.links.iter().find(|(p, _)| p == "Profile").and_then(|(_, l)| idx.get(l).copied());
-        FeatureInfo { feature_id: me, name: format!("{} [{}]", o.label.clone().unwrap_or_else(|| o.name.clone()), o.type_), feature_type: ft(&o.type_), part_id: 0, is_suppressed: o.scalars.get("Suppressed").map_or(false, |v| v == "true"), is_parametric: o.type_.starts_with("PartDesign::") || o.type_.starts_with("Sketcher::"), parent_feature_ids: parents, child_feature_ids: children.get(&me).cloned().unwrap_or_default(), sketch_id: sketch, parameters, ..Default::default() } }).collect();
+        FeatureInfo { required_material: None, feature_id: me, name: format!("{} [{}]", o.label.clone().unwrap_or_else(|| o.name.clone()), o.type_), feature_type: ft(&o.type_), part_id: 0, is_suppressed: o.scalars.get("Suppressed").map_or(false, |v| v == "true"), is_parametric: o.type_.starts_with("PartDesign::") || o.type_.starts_with("Sketcher::"), parent_feature_ids: parents, child_feature_ids: children.get(&me).cloned().unwrap_or_default(), sketch_id: sketch, parameters, ..Default::default() } }).collect();
     let mut notes = d.notes.clone();
     notes.push(format!("engine: native .FCStd reader (zip + Document.xml); {} objects; dependency edges from every link property", d.objects.len()));
     for o in d.objects.iter().filter(|o| o.type_.starts_with("Sketcher::")) { let mut ct: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new(); for (t, _) in &o.sketch_constraints { *ct.entry(t.as_str()).or_insert(0) += 1; } notes.push(format!("sketch {}: {} geometry elements, {} constraints {:?}", o.name, o.sketch_geometry, o.sketch_constraints.len(), ct)); }

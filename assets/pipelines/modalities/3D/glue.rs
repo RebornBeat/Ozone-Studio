@@ -190,8 +190,8 @@ pub fn analyze_scene(
             }
             // object ids are node index + 1 (see above)
             if extract_animation && sc.animation_count > 0 {
-                res.gltf_animations = sc.animations.iter().map(|(name, ch)| serde_json::json!({ "name": name, "channels": ch.iter().map(|(n, path)| serde_json::json!({ "object_id": *n as u64 + 1, "path": path })).collect::<Vec<_>>() })).collect();
-                res.processing_notes.push(format!("{} animation(s): their target channels are read; keyframe curves are not extracted by this reader", sc.animation_count));
+                res.gltf_animations = sc.animations.iter().enumerate().map(|(a, (name, ch))| serde_json::json!({ "name": name, "channels": ch.iter().enumerate().map(|(c, (n, path))| serde_json::json!({ "object_id": *n as u64 + 1, "path": path, "key_times_s": sc.animation_key_times.get(a).and_then(|x| x.get(c)).cloned().unwrap_or_default() })).collect::<Vec<_>>() })).collect();
+                res.processing_notes.push(format!("{} animation(s): target channels and key TIMES (seconds) are read; key values and interpolation are not", sc.animation_count));
             }
             if sc.skin_count > 0 {
                 res.gltf_skins = sc.skinned.iter().map(|&(mesh_node, s)| serde_json::json!({ "object_id": mesh_node as u64 + 1, "skin": sc.skins[s].0, "joint_object_ids": sc.skins[s].1.iter().map(|j| *j as u64 + 1).collect::<Vec<_>>() })).collect();
@@ -199,6 +199,21 @@ pub fn analyze_scene(
             }
             if sc.camera_count > 0 {
                 res.processing_notes.push(format!("{} camera definition(s) declared; camera parameters not extracted", sc.camera_count));
+            }
+            // UV sets and morph targets (2026-12-03): one UVMapInfo per declared set of a mesh; one shape key per morph target, listed on every object that uses the mesh
+            let mut keys_of_mesh: Vec<Vec<u64>> = vec![Vec::new(); sc.meshes.len()];
+            for (mi, mesh) in sc.meshes.iter().enumerate() {
+                for (layer, set) in mesh.uv_sets.iter().enumerate() {
+                    res.uv_maps.push(UVMapInfo { uv_id: res.uv_maps.len() as u64 + 1, name: set.clone(), mesh_id: (mi + 1) as u64, layer_index: layer as u32, is_active_render: false, is_active: false });
+                }
+                for (name, weight, vertices) in &mesh.morph_targets {
+                    let id = res.shape_keys.len() as u64 + 1;
+                    res.shape_keys.push(ShapeKeyInfo { shapekey_id: id, name: name.clone(), value: *weight as f32, vertex_count: *vertices as u32, ..Default::default() });
+                    keys_of_mesh[mi].push(id);
+                }
+            }
+            for (ni, n) in sc.nodes.iter().enumerate() {
+                if let (Some(mi), Some(o)) = (n.mesh, objs.get_mut(ni)) { o.shape_key_ids = keys_of_mesh.get(mi).cloned().unwrap_or_default(); }
             }
             res.objects = objs.clone();
             Ok(finish(res, &objs))

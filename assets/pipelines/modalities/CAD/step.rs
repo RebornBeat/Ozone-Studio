@@ -188,3 +188,126 @@ pub fn brep(text: &str) -> Brep {
     b.notes.push("Tier 1 (read + topology): face areas beyond the C4/C5 exact cases, surface centroids, solid volume and arc/spline edge lengths are NOT measured here — left absent".into());
     b
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PMI: datums and geometric tolerances (AP242 / AP214), 2026-12-03 — EDITED, not compiled, not tested.
+// Only what the file states: a datum's faces are those its shape aspects identify (GEOMETRIC_ITEM_SPECIFIC_USAGE / ITEM_IDENTIFIED_REPRESENTATION_USAGE, followed through
+// SHAPE_ASPECT_RELATIONSHIP); a tolerance's faces and datum letters are those it references. A tolerance whose magnitude or length unit cannot be read is LISTED, not given a value.
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepDatumRef { pub label: String, pub faces: Vec<u64> }
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepTolerance { pub id: u64, pub kind: String, pub value_mm: f64, pub faces: Vec<u64>, pub datums: Vec<StepDatumRef>, pub modifier: Option<String> }
+
+fn part<'a>(e: &'a Ent, name: &str) -> Option<&'a [Val]> {
+    if e.name == name { return Some(&e.args); }
+    e.parts.iter().find(|p| p.0 == name).map(|p| p.1.as_slice())
+}
+fn all_names(e: &Ent) -> Vec<&str> { if e.parts.is_empty() { vec![e.name.as_str()] } else { e.parts.iter().map(|p| p.0.as_str()).collect() } }
+fn deep_refs(v: &Val, out: &mut Vec<u64>) {
+    match v { Val::Ref(x) => out.push(*x), Val::List(l) => for x in l { deep_refs(x, out) }, Val::Typed(_, l) => for x in l { deep_refs(x, out) }, _ => {} }
+}
+fn deep_num(v: &Val) -> Option<f64> {
+    match v { Val::Num(n) => Some(*n), Val::List(l) | Val::Typed(_, l) => l.iter().find_map(deep_num), _ => None }
+}
+
+/// Millimetres per unit of a length unit entity; None when it is not a unit this reader knows.
+fn mm_per_unit(ents: &BTreeMap<u64, Ent>, unit: u64) -> Option<f64> {
+    let e = ents.get(&unit)?;
+    if let Some(si) = part(e, "SI_UNIT") {
+        let enums: Vec<&str> = si.iter().filter_map(|v| if let Val::Enum(x) = v { Some(x.as_str()) } else { None }).collect();
+        if !enums.contains(&"METRE") { return None; }
+        return match si.iter().find_map(|v| if let Val::Enum(x) = v { (x != "METRE").then_some(x.as_str()) } else { None }) { None => Some(1000.0), Some("MILLI") => Some(1.0), Some("CENTI") => Some(10.0), Some("MICRO") => Some(0.001), _ => None };
+    }
+    if let Some(c) = part(e, "CONVERSION_BASED_UNIT") {
+        if let Some(Val::Str(n)) = c.first() { if n.eq_ignore_ascii_case("INCH") { return Some(25.4); } }
+    }
+    None
+}
+
+/// The value in millimetres of a (length) measure-with-unit entity.
+fn measure_mm(ents: &BTreeMap<u64, Ent>, id: u64) -> Option<f64> {
+    let e = ents.get(&id)?;
+    let args = part(e, "MEASURE_WITH_UNIT").or_else(|| part(e, "LENGTH_MEASURE_WITH_UNIT").filter(|a| !a.is_empty())).unwrap_or(&e.args);
+    let value = args.first().and_then(deep_num)?;
+    let unit = args.get(1).and_then(r)?;
+    Some(value * mm_per_unit(ents, unit)?)
+}
+
+pub fn pmi(text: &str) -> (Vec<StepTolerance>, Vec<String>) {
+    let (ents, _) = parse(text);
+    // shape aspect → faces it identifies; aspect → related aspects
+    let mut faces_of: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut related: HashMap<u64, Vec<u64>> = HashMap::new();
+    for e in ents.values() {
+        if let Some(a) = part(e, "GEOMETRIC_ITEM_SPECIFIC_USAGE").or_else(|| part(e, "ITEM_IDENTIFIED_REPRESENTATION_USAGE")) {
+            if let (Some(aspect), Some(item)) = (a.get(2).and_then(r), a.get(4)) {
+                let mut items = Vec::new();
+                deep_refs(item, &mut items);
+                faces_of.entry(aspect).or_default().extend(items.into_iter().filter(|i| ents.get(i).map_or(false, |f| f.name.ends_with("FACE") || part(f, "ADVANCED_FACE").is_some())));
+            }
+        }
+        if let Some(a) = part(e, "SHAPE_ASPECT_RELATIONSHIP") {
+            if let (Some(x), Some(y)) = (a.get(2).and_then(r), a.get(3).and_then(r)) { related.entry(x).or_default().push(y); related.entry(y).or_default().push(x); }
+        }
+    }
+    let is_datum = |id: u64| ents.get(&id).map_or(false, |e| part(e, "DATUM").is_some());
+    // faces of an aspect: its own, plus those of related aspects (composite members, datum features of a datum); never through another datum
+    let faces = |start: u64| -> Vec<u64> {
+        let mut seen = std::collections::BTreeSet::from([start]);
+        let mut queue = vec![start];
+        let mut out = std::collections::BTreeSet::new();
+        while let Some(x) = queue.pop() {
+            out.extend(faces_of.get(&x).cloned().unwrap_or_default());
+            for &y in related.get(&x).map(|v| v.as_slice()).unwrap_or(&[]) { if !is_datum(y) && seen.insert(y) { queue.push(y); } }
+        }
+        out.into_iter().collect()
+    };
+    // the datum letter: the last string of the DATUM entity's own attributes
+    let datum_label = |e: &Ent| -> Option<String> { part(e, "DATUM").and_then(|a| a.iter().rev().find_map(|v| if let Val::Str(s) = v { (!s.is_empty()).then(|| s.clone()) } else { None })) };
+    let mut out = Vec::new();
+    let mut unread = Vec::new();
+    for (&id, e) in &ents {
+        let names = all_names(e);
+        let Some(kind) = names.iter().find(|n| n.ends_with("_TOLERANCE") && **n != "GEOMETRIC_TOLERANCE" && **n != "PLUS_MINUS_TOLERANCE") else { continue };
+        let kind = kind.to_string();
+        let base: &[Val] = part(e, "GEOMETRIC_TOLERANCE").filter(|a| a.len() >= 4).unwrap_or(&e.args);
+        let (Some(magnitude), Some(aspect)) = (base.get(2).and_then(r), base.get(3).and_then(r)) else { unread.push(format!("#{id} {kind}: no magnitude / toleranced aspect")); continue };
+        let Some(value_mm) = measure_mm(&ents, magnitude) else { unread.push(format!("#{id} {kind}: magnitude or its length unit could not be read")); continue };
+        // datum references, in the stated precedence order
+        let mut roots = Vec::new();
+        if let Some(a) = part(e, "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE") { for v in a { deep_refs(v, &mut roots); } }
+        if e.parts.is_empty() { if let Some(v) = e.args.get(4) { deep_refs(v, &mut roots); } }
+        let mut datums = Vec::new();
+        let mut visited = std::collections::BTreeSet::new();
+        let mut stack: Vec<u64> = roots.into_iter().rev().collect();
+        while let Some(x) = stack.pop() {
+            if !visited.insert(x) { continue; }
+            let Some(d) = ents.get(&x) else { continue };
+            if is_datum(x) {
+                match datum_label(d) { Some(label) => datums.push(StepDatumRef { label, faces: faces(x) }), None => unread.push(format!("#{x} DATUM: no identification letter")) }
+            } else if all_names(d).iter().any(|n| *n == "DATUM_SYSTEM" || n.starts_with("DATUM_REFERENCE") || *n == "GENERAL_DATUM_REFERENCE") {
+                let mut next = Vec::new();
+                if d.parts.is_empty() { for v in d.args.iter() { deep_refs(v, &mut next); } } else { for p in &d.parts { for v in &p.1 { deep_refs(v, &mut next); } } }
+                stack.extend(next.into_iter().rev());
+            }
+        }
+        let modifier = part(e, "GEOMETRIC_TOLERANCE_WITH_MODIFIERS").and_then(|a| a.iter().find_map(|v| match v { Val::List(l) => l.iter().find_map(|x| if let Val::Enum(s) = x { Some(s.clone()) } else { None }), Val::Enum(s) => Some(s.clone()), _ => None }));
+        out.push(StepTolerance { id, kind, value_mm, faces: faces(aspect), datums, modifier });
+    }
+    (out, unread)
+}
+
+#[cfg(test)]
+mod pmi_tests {
+    #[test]
+    fn a_flatness_and_a_perpendicularity_to_datum_a_with_their_faces() {
+        let step = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=ADVANCED_FACE('',(),$,.T.);\n#2=ADVANCED_FACE('',(),$,.T.);\n#3=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#4=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.05),#3);\n#10=SHAPE_ASPECT('','',$,.T.);\n#11=DATUM_FEATURE('','',$,.T.);\n#12=DATUM('','',$,.F.,'A');\n#13=SHAPE_ASPECT_RELATIONSHIP('','',#11,#12);\n#14=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#10,$,#1);\n#15=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#11,$,#2);\n#20=FLATNESS_TOLERANCE('','',#4,#10);\n#21=DATUM_SYSTEM('','',$,.F.,(#22));\n#22=DATUM_REFERENCE_COMPARTMENT('','',$,.F.,#12,$);\n#23=PERPENDICULARITY_TOLERANCE('','',#4,#10,(#21));\nENDSEC;\nEND-ISO-10303-21;\n";
+        let (t, unread) = super::pmi(step);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].kind.as_str(), t[0].value_mm, t[0].faces.clone(), t[0].datums.len()), ("FLATNESS_TOLERANCE", 0.05, vec![1], 0));
+        assert_eq!(t[1].datums, vec![super::StepDatumRef { label: "A".to_string(), faces: vec![2] }]);
+    }
+}

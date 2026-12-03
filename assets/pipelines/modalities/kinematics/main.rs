@@ -341,6 +341,9 @@ pub struct KinematicsAnalysisResult {
     /// 2026-12-02: URDF `<transmission>` rows — `{name, type, joints: [name], actuators: [{name, mechanical_reduction}]}` (the file's actuator → joint statements)
     #[serde(default)]
     pub urdf_transmissions: Vec<serde_json::Value>,
+    /// 2026-12-03: mappings the source STATES from a body segment to a mechanism link that stands for it
+    #[serde(default)]
+    pub bio_mech_mappings: Vec<BioMechMapping>,
 
     // TRAJECTORIES (if computed)
     pub planned_trajectories: Vec<PlannedTrajectory>,
@@ -673,6 +676,9 @@ pub struct COMPoint {
 }
 
 // ── MECHANISMS ────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BioMechMapping { pub body_segment_id: u64, pub mechanism_link_id: u64, pub stated_by: String }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MechanismLink {
@@ -1904,6 +1910,31 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         for ch in &analysis.kinematic_chains { for w in ch.joint_ids.windows(2) { if let (Some(&a), Some(&b)) = (joint_id_to_nid.get(&w[0]), joint_id_to_nid.get(&w[1])) {
             edges.push(KinematicsGraphEdge { edge_id, from_node: a, to_node: b, edge_type: KinematicsEdgeType::KinematicallyLinked, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
         } } }
+    }
+
+    // BioKinematicToMecha (2026-12-03): each STATED mapping, body segment → mechanism link (the link node is added here; mechanism links had none)
+    {
+        let mut mech_nid: HashMap<u64, u64> = HashMap::new();
+        for m in &analysis.bio_mech_mappings {
+            let Some(&segment) = seg_id_to_nid.get(&m.body_segment_id) else { continue };
+            let Some(link_info) = analysis.mechanism_links.iter().find(|l| l.link_id == m.mechanism_link_id) else { continue };
+            let target = match mech_nid.get(&link_info.link_id) {
+                Some(&n) => n,
+                None => {
+                    let n = node_id;
+                    node_id += 1;
+                    nodes.push(KinematicsGraphNode { node_id: n, node_type: KinematicsNodeType::MechanismLinkNode, content: format!("Mechanism link {} length={}mm", link_info.name, link_info.length_mm), materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/MechanismLink/{}", project_id, graph_id, link_info.link_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["mechanism".into(), link_info.name.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                    edges.push(KinematicsGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: KinematicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    edge_id += 1;
+                    mech_nid.insert(link_info.link_id, n);
+                    n
+                }
+            };
+            let mut properties = HashMap::new();
+            properties.insert("stated_by".to_string(), serde_json::json!(m.stated_by));
+            edges.push(KinematicsGraphEdge { edge_id, from_node: segment, to_node: target, edge_type: KinematicsEdgeType::BioKinematicToMecha, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──

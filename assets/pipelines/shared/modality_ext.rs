@@ -49,7 +49,7 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         | "cif" | "mol2" | "cml" | "cdxml" | "rxn" | "ct"
         | "gff" | "gff3" | "gtf" | "vcf" | "sam" | "bed" | "wig" | "nex" | "nexus" | "phy" | "phylip" | "aln"
         | "graphml" | "gexf" | "dot" | "net" | "pajek" | "cyjs"   // .gml → graph tool `network` (T3 2026-12-01, below)
-        | "sbml" | "owl" | "obo" | "biopax" | "rxnml" | "hmdb" | "kegg" => "text",
+        | "sbml" | "owl" | "obo" | "biopax" | "rxnml" | "hmdb" | "kegg" | "orthoxml" => "text",
 
         // ── code (incl. structured text the host treats as code, and ui documents read as source text)
         "rs" | "py" | "js" | "mjs" | "cjs" | "ts" | "jsx" | "tsx" | "go" | "java" | "c" | "cpp"
@@ -343,6 +343,9 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "kgml" {
         return one("biology", "ReadKgml", None);
     }
+    if ext == "orthoxml" {
+        return one("dna", "ReadOrthoXml", None);
+    }
     if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "cfg" | "rules" | "out" | "log") {
         return Vec::new();
     }
@@ -358,6 +361,9 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "xml" {
         if text.contains("<!DOCTYPE pathway") || text.contains("<pathway name=\"path:") {
             return one("biology", "ReadKgml", None);
+        }
+        if text.contains("<orthoXML") {
+            return one("dna", "ReadOrthoXml", None);
         }
         return if text.contains("<sbml") { one("biology", "ReadSbml", None) } else { Vec::new() };
     }

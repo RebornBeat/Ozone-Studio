@@ -171,6 +171,10 @@ pub struct Mesh {
     pub aabb_hint: Option<(V3, V3)>,
     pub vertex_count_hint: Option<usize>,
     pub absent: Vec<String>,
+    /// 2026-12-03: the UV sets the file declares (glTF `TEXCOORD_n` attribute names)
+    pub uv_sets: std::collections::BTreeSet<String>,
+    /// glTF morph targets: names (`mesh.extras.targetNames`, else the target's index), the mesh's default weights, vertex count of each target's POSITION accessor
+    pub morph_targets: Vec<(String, f64, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -747,6 +751,8 @@ pub struct GScene {
     pub skinned: Vec<(usize, usize)>,
     /// 2026-12-02: glTF `animations` — (name, channels (target node index, target path: translation | rotation | scale | weights))
     pub animations: Vec<(String, Vec<(usize, String)>)>,
+    /// 2026-12-03: per animation, per channel (same order as `animations`): the sampler's input key times in SECONDS; empty when the buffer cannot be read
+    pub animation_key_times: Vec<Vec<Vec<f64>>>,
     pub camera_count: usize,
     pub generator: Option<String>,
     pub notes: Vec<String>,
@@ -937,6 +943,20 @@ pub fn parse_gltf(bytes: &[u8], base_dir: Option<&std::path::Path>) -> Result<GS
                 mesh.has_uvs = true;
                 mesh.uv_count += 1;
             }
+            if let Some(attributes) = prim["attributes"].as_object() {
+                mesh.uv_sets.extend(attributes.keys().filter(|k| k.starts_with("TEXCOORD_")).cloned());
+            }
+            // morph targets are per primitive but share one list of weights / names across the mesh (glTF 2.0)
+            if mesh.morph_targets.is_empty() {
+                if let Some(targets) = prim["targets"].as_array() {
+                    mesh.morph_targets = targets.iter().enumerate().map(|(t, target)| {
+                        let name = m["extras"]["targetNames"][t].as_str().map(String::from).unwrap_or_else(|| format!("target {t}"));
+                        let weight = m["weights"][t].as_f64().unwrap_or(0.0); // 0 is the specification's default weight
+                        let vertices = target["POSITION"].as_u64().and_then(|a| j["accessors"][a as usize]["count"].as_u64()).unwrap_or(0) as usize;
+                        (name, weight, vertices)
+                    }).collect();
+                }
+            }
             if prim["attributes"].get("NORMAL").is_some() {
                 mesh.has_normals = true;
             }
@@ -1102,7 +1122,15 @@ pub fn parse_gltf(bytes: &[u8], base_dir: Option<&std::path::Path>) -> Result<GS
         a["name"].as_str().map(String::from).unwrap_or_else(|| format!("animation{i}")),
         a["channels"].as_array().map(|c| c.iter().filter_map(|ch| Some((ch["target"]["node"].as_u64()? as usize, ch["target"]["path"].as_str()?.to_string()))).filter(|(n, _)| *n < node_count).collect()).unwrap_or_default(),
     )).collect();
+    let animation_key_times: Vec<Vec<Vec<f64>>> = j["animations"].as_array().unwrap_or(&empty).iter().map(|a| {
+        a["channels"].as_array().unwrap_or(&empty).iter().filter(|ch| ch["target"]["node"].as_u64().map_or(false, |n| (n as usize) < node_count) && ch["target"]["path"].is_string()).map(|ch| {
+            let sampler = ch["sampler"].as_u64().map(|s| s as usize);
+            let input = sampler.and_then(|s| a["samplers"][s]["input"].as_u64());
+            input.and_then(|acc| read_accessor(&j, &buffers, acc as usize).ok()).map(|(times, _)| times).unwrap_or_default()
+        }).collect()
+    }).collect();
     Ok(GScene {
+        animation_key_times,
         skins,
         skinned,
         animations,

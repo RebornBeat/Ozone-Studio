@@ -730,6 +730,9 @@ impl Default for SimulationInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SimulationResult {
+    /// 2026-12-03: the plant that was simulated, when the simulation took it from a stored plant node (or the caller states it)
+    #[serde(default)]
+    pub plant_id: Option<u64>,
     pub sim_id: u64,
     pub time: Vec<f64>,
     pub state_trajectory: Vec<Vec<f64>>,    // [time_step][state_index]
@@ -1463,6 +1466,7 @@ Return ONLY valid JSON array:
         let control_effort_rms = if u1v.is_empty() { None } else { Some((u1v.iter().map(|v| v * v).sum::<f64>() / u1v.len() as f64).sqrt()) };
 
         SimulationResult {
+            plant_id: None,
             sim_id: 0,
             time,
             state_trajectory: x_traj,
@@ -2021,6 +2025,15 @@ async fn create_graph(
             ..Default::default()
         });
         sim_nid.insert(sim.sim_id, sim_node_id);
+        // OutputsTrajectory (2026-12-03): the simulated plant → this result's output trajectory
+        if let Some(&p) = sim.plant_id.as_ref().and_then(|id| plant_nid.get(id)) {
+            if !sim.output_trajectory.is_empty() {
+                let mut properties = HashMap::new();
+                properties.insert("samples".to_string(), serde_json::json!(sim.output_trajectory.len()));
+                edges.push(ControlGraphEdge { edge_id, from_node: p, to_node: sim_node_id, edge_type: ControlEdgeType::OutputsTrajectory, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
         edges.push(ControlGraphEdge { edge_id, from_node: root_id, to_node: sim_node_id, edge_type: ControlEdgeType::SimulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
     }
@@ -2791,10 +2804,14 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
 
         ControlModalityAction::SimulateResponse { graph_id, input_type, duration_sec, dt_sec, initial_state, state_space } => {
             let graph = executor.load_graph(graph_id)?;
+            let mut simulated_plant: Option<u64> = None;
             let ss: Option<StateSpaceModel> = state_space.or_else(|| {
                 graph.nodes.iter()
                     .filter(|n| matches!(n.node_type, ControlNodeType::PlantNode))
-                    .find_map(|n| serde_json::from_str::<StateSpaceModel>(&n.content).ok())
+                    .find_map(|n| serde_json::from_str::<StateSpaceModel>(&n.content).ok().map(|m| {
+                        simulated_plant = n.materialized_path.as_deref().and_then(|p| p.rsplit("/Plant/").next()).and_then(|id| id.parse().ok());
+                        m
+                    }))
             });
             let ss = match ss {
                 Some(m) => m,
@@ -2805,6 +2822,7 @@ Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallySt
             }
             let mut result = PipelineExecutor::simulate_lti(&ss, &input_type, duration_sec, dt_sec, initial_state.as_deref());
             result.sim_id = executor.generate_id();
+            result.plant_id = simulated_plant;
             Ok(ControlModalityOutput { success: true, simulation_result: Some(result), ..Default::default() })
         }
 

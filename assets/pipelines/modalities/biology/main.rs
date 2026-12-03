@@ -263,6 +263,9 @@ pub enum RegulatoryEvidenceType { ChIP_Seq, ATAC_Seq, eQTL, TF_Binding, Hi_C, Li
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StatedCorrelation { pub a: String, pub b: String, pub coefficient: Option<f64>, pub method: Option<String>, pub stated_by: String }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BiologyAnalysisResult {
     pub analysis_id: u64,
     pub source_description: String,
@@ -297,6 +300,9 @@ pub struct BiologyAnalysisResult {
 
     // ORGANISM LEVEL
     pub organism_phenotypes: Vec<Phenotype>,
+    /// 2026-12-03: correlations the source STATES between two named physiological states or processes
+    #[serde(default)]
+    pub stated_correlations: Vec<StatedCorrelation>,
     pub disease_associations: Vec<DiseaseAssociation>,
     pub drug_targets: Vec<DrugTarget>,
 
@@ -2402,6 +2408,26 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         for ph in &analysis.organism_phenotypes {
             let Some(pn) = by_path(&nodes, format!("/Phenotype/{}", ph.phenotype_id)) else { continue };
             for g in &ph.associated_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, pn, BiologyEdgeType::PhenotypeOf, "listed among the phenotype's associated genes"); }
+        }
+        // CorrelatesWith (2026-12-03): a correlation the source states, between physiological states (graphed here on first mention) or cellular processes, matched by exact name
+        {
+            let mut state_nid: HashMap<String, u64> = HashMap::new();
+            let process_nid: HashMap<&str, u64> = analysis.cellular_processes.iter().filter_map(|p| proc_id_to_nid.get(&p.process_id).map(|&n| (p.name.as_str(), n))).collect();
+            for c in &analysis.stated_correlations {
+                let mut ends = Vec::new();
+                for name in [&c.a, &c.b] {
+                    if let Some(&n) = state_nid.get(name).or_else(|| process_nid.get(name.as_str())) { ends.push(n); continue; }
+                    let Some(state) = analysis.physiological_states.iter().find(|s| &s.name == name) else { continue };
+                    let n = new_node(&mut nodes, &mut node_id, BiologyNodeType::PhysiologicalStateNode, format!("State {} pathological={}", state.name, state.is_pathological), state.name.to_lowercase(), format!("State/{}", state.state_id));
+                    link(&mut edges, &mut edge_id, root_id, n, BiologyEdgeType::Contains, "physiological state of the analysis");
+                    state_nid.insert(name.clone(), n);
+                    ends.push(n);
+                }
+                if let [a, b] = ends[..] {
+                    let basis = format!("stated by {}: coefficient {:?}, method {:?}", c.stated_by, c.coefficient, c.method);
+                    link(&mut edges, &mut edge_id, a, b, BiologyEdgeType::CorrelatesWith, &basis);
+                }
+            }
         }
         // Transcribes: a transcription factor → each target gene it lists (the factors were never graphed)
         for tf in &analysis.transcription_factors {
