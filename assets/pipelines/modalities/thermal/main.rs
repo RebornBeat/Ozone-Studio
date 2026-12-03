@@ -262,6 +262,34 @@ pub struct TempSensorPosition {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A thermal bridge between two material zones
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThermalBridge {
+    pub zone_a: u64,
+    pub zone_b: u64,
+    pub delta_k: Option<f32>,
+    pub basis: String,
+}
+
+/// Heat flowing from a zone through a named boundary
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThermalFluxThrough {
+    pub zone_id: u64,
+    pub boundary: String,
+    pub flux_w_per_m2: Option<f32>,
+    pub basis: String,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThermalStatedLinks {
+    pub bridges: Vec<ThermalBridge>,
+    pub flux_through: Vec<ThermalFluxThrough>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ThermalAnalysisResult {
     pub analysis_id: u64,
@@ -313,6 +341,9 @@ pub struct ThermalAnalysisResult {
     pub atmospheric_correction_applied: bool,
     pub emissivity_correction_applied: bool,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `ThermalStatedLinks`)
+    #[serde(default)]
+    pub stated_links: ThermalStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -612,6 +643,8 @@ pub enum ThermalNodeType {
     HeatFluxNode,                        // heat flux measurement
     GeographicLocationNode,              // geo-referenced region
     CrossModalRef,                       // cross-modal placeholder
+    /// 2026-12-03: a named boundary heat flows through
+    BoundaryNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1635,6 +1668,41 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         for (_, mut v) in by_kind { v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); for w in v.windows(2) {
             edges.push(ThermalGraphEdge { edge_id, from_node: w[0].1, to_node: w[1].1, edge_type: ThermalEdgeType::TemporallyPrecedes, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
         } }
+    }
+
+    // STATED LINKS (2026-12-03)
+    {
+        let by = |nodes: &Vec<ThermalGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<ThermalGraphNode>, edges: &mut Vec<ThermalGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: ThermalNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Thermal/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(ThermalGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(ThermalGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: ThermalEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<ThermalGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ThermalEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(ThermalGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let prop = |k: &str, v: serde_json::Value| -> HashMap<String, serde_json::Value> { [(k.to_string(), v)].into_iter().collect() };
+        for b in &analysis.stated_links.bridges {
+            let (Some(x), Some(y)) = (by(&nodes, format!("/MaterialZone/{}", b.zone_a)), by(&nodes, format!("/MaterialZone/{}", b.zone_b))) else { continue };
+            let mut properties = prop("basis", serde_json::json!(b.basis));
+            properties.insert("delta_k".to_string(), serde_json::json!(b.delta_k));
+            link(&mut edges, &mut edge_id, x, y, ThermalEdgeType::ThermalBridgeTo, properties);
+        }
+        for f in &analysis.stated_links.flux_through {
+            let Some(z) = by(&nodes, format!("/MaterialZone/{}", f.zone_id)) else { continue };
+            if f.boundary.is_empty() { continue; }
+            let bn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThermalNodeType::BoundaryNode, format!("Boundary/{}", f.boundary), format!("Boundary {}", f.boundary));
+            let mut properties = prop("basis", serde_json::json!(f.basis));
+            properties.insert("flux_w_per_m2".to_string(), serde_json::json!(f.flux_w_per_m2));
+            link(&mut edges, &mut edge_id, z, bn, ThermalEdgeType::HeatFluxThrough, properties);
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──

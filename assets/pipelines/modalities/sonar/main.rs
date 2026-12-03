@@ -244,6 +244,82 @@ pub enum SeaState {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A target and an echo that detected it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarEchoLink {
+    pub target_id: u64,
+    pub echo_id: u64,
+}
+
+/// A Doppler / track velocity measured for a target
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarVelocity {
+    pub target_id: u64,
+    pub radial_velocity_ms: f32,
+    pub method: String,
+}
+
+/// The beam (and array elements) a target was formed from
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarBeamforming {
+    pub target_id: u64,
+    pub beam_id: u64,
+    pub element_ids: Vec<u32>,
+    pub steering_deg: Option<f32>,
+}
+
+/// An acoustic shadow cast by a target, and the targets inside it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarShadow {
+    pub shadow_id: u64,
+    pub caster_target_id: u64,
+    pub range_start_m: f32,
+    pub range_end_m: f32,
+    pub shadowed_target_ids: Vec<u64>,
+}
+
+/// A water-column layer
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarWaterLayer {
+    pub top_m: f32,
+    pub bottom_m: f32,
+}
+
+/// What a ray to a target passed through / bent in, as a ray model states it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarRayPath {
+    pub target_id: u64,
+    pub layers: Vec<SonarWaterLayer>,
+    pub refracting_layer: Option<usize>,
+    pub method: String,
+}
+
+/// A clutter echo and the target that scattered it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarScatterer {
+    pub clutter_id: u64,
+    pub target_id: u64,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SonarStatedLinks {
+    pub echo_detections: Vec<SonarEchoLink>,
+    pub velocities: Vec<SonarVelocity>,
+    pub beamforming: Vec<SonarBeamforming>,
+    pub shadows: Vec<SonarShadow>,
+    pub ray_paths: Vec<SonarRayPath>,
+    pub scatterers: Vec<SonarScatterer>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SonarAnalysisResult {
     pub analysis_id: u64,
@@ -288,6 +364,9 @@ pub struct SonarAnalysisResult {
     pub source_description: String,
     pub platform_data: Option<SonarPlatformData>,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `SonarStatedLinks`)
+    #[serde(default)]
+    pub stated_links: SonarStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -361,6 +440,9 @@ pub struct BathymetryData {
     pub geo_extent: Option<[f64; 4]>,
     pub coordinate_reference: String,
     pub features: Vec<BathymetricFeature>,
+    /// 2026-12-03: the multibeam pings these depths were reconstructed from
+    #[serde(default)]
+    pub source_ping_ids: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -573,6 +655,12 @@ pub enum SonarNodeType {
     AcousticPoint3D,                   // 3D reconstruction point
     PlatformNode,                      // sonar platform position
     GeographicLocation,                // geo-referenced position
+    /// 2026-12-03: a target's measured velocity (not a water current)
+    TargetVelocityNode,
+    /// 2026-12-03: a multibeam ping
+    PingNode,
+    /// 2026-12-03: a clutter echo
+    ClutterEchoNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1656,6 +1744,71 @@ async fn create_graph(
         } }
     }
 
+    // STATED LINKS (2026-12-03): each edge is a statement of `stated_links` (or the bathymetry's own ping ids)
+    {
+        let by = |nodes: &Vec<SonarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(SonarGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<SonarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: SonarEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let prop = |k: &str, v: serde_json::Value| -> HashMap<String, serde_json::Value> { [(k.to_string(), v)].into_iter().collect() };
+        let target = |nodes: &Vec<SonarGraphNode>, id: u64| by(nodes, format!("/Target/{id}"));
+        let l = &analysis.stated_links;
+        for d in &l.echo_detections {
+            let (Some(t), Some(e)) = (target(&nodes, d.target_id), analysis.echo_returns.iter().find(|e| e.echo_id == d.echo_id)) else { continue };
+            let en = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SonarEcho, format!("Echo/{}", e.echo_id), format!("Echo {} range {:.1}m bearing {:.1}deg depth {:.1}m", e.echo_id, e.range_m, e.bearing_deg, e.depth_m));
+            link(&mut edges, &mut edge_id, t, en, SonarEdgeType::DetectedAtRange, prop("range_m", serde_json::json!(e.range_m)));
+        }
+        if let Some(bathy) = analysis.bathymetry.as_ref() {
+            if let Some(bn) = by(&nodes, "/Bathymetry".to_string()) {
+                for ping in &bathy.source_ping_ids {
+                    let pn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::PingNode, format!("Ping/{ping}"), format!("Multibeam ping {ping}"));
+                    link(&mut edges, &mut edge_id, pn, bn, SonarEdgeType::ReconstructsTo, HashMap::new());
+                }
+            }
+        }
+        for v in &l.velocities {
+            let Some(t) = target(&nodes, v.target_id) else { continue };
+            let vn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::TargetVelocityNode, format!("TargetVelocity/{}", v.target_id), format!("Radial velocity {:.2} m/s ({})", v.radial_velocity_ms, v.method));
+            link(&mut edges, &mut edge_id, t, vn, SonarEdgeType::MovingWithVelocity, prop("radial_velocity_ms", serde_json::json!(v.radial_velocity_ms)));
+        }
+        for b in &l.beamforming {
+            let Some(t) = target(&nodes, b.target_id) else { continue };
+            let bn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::BeamformedTarget, format!("Beam/{}", b.beam_id), format!("Beam {} steering {:?} deg elements {}", b.beam_id, b.steering_deg, b.element_ids.len()));
+            link(&mut edges, &mut edge_id, t, bn, SonarEdgeType::BeamformedFrom, prop("element_ids", serde_json::json!(b.element_ids)));
+        }
+        for sh in &l.shadows {
+            let Some(c) = target(&nodes, sh.caster_target_id) else { continue };
+            let sn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::ShadowZoneNode, format!("Shadow/{}", sh.shadow_id), format!("Acoustic shadow {:.1}-{:.1}m", sh.range_start_m, sh.range_end_m));
+            link(&mut edges, &mut edge_id, sn, c, SonarEdgeType::ShadowedBy, HashMap::new());
+            for id in &sh.shadowed_target_ids { if let Some(t) = target(&nodes, *id) { link(&mut edges, &mut edge_id, t, c, SonarEdgeType::ShadowedBy, prop("shadow_id", serde_json::json!(sh.shadow_id))); } }
+        }
+        for ray in &l.ray_paths {
+            let Some(t) = target(&nodes, ray.target_id) else { continue };
+            for (i, layer) in ray.layers.iter().enumerate() {
+                let ln = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::PropagationModelNode, format!("WaterLayer/{:.1}_{:.1}", layer.top_m, layer.bottom_m), format!("Water layer {:.1}-{:.1}m", layer.top_m, layer.bottom_m));
+                link(&mut edges, &mut edge_id, t, ln, SonarEdgeType::PropagatesThrough, prop("method", serde_json::json!(ray.method)));
+                if ray.refracting_layer == Some(i) { link(&mut edges, &mut edge_id, t, ln, SonarEdgeType::RefractedBy, prop("method", serde_json::json!(ray.method))); }
+            }
+        }
+        for sc in &l.scatterers {
+            let (Some(t), Some(c)) = (target(&nodes, sc.target_id), analysis.clutter_echoes.iter().find(|c| c.clutter_id == sc.clutter_id)) else { continue };
+            let cn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::ClutterEchoNode, format!("Clutter/{}", c.clutter_id), format!("Clutter echo {:?} range {:.1}m", c.clutter_type, c.range_m));
+            link(&mut edges, &mut edge_id, cn, t, SonarEdgeType::ScatteredBy, HashMap::new());
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated → save initial graph ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&SonarGraph {
@@ -1882,6 +2035,8 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
                     grid_resolution_m: None, coverage_area_km2: None,
                     min_depth_m: min_d, max_depth_m: max_d, mean_depth_m: mean_d,
                     depth_grid: Vec::new(), geo_extent: None,
+                    // pings that contributed at least one valid beam
+                    source_ping_ids: multibeam_pings.iter().filter(|p| p.beams.iter().any(|b| b.valid)).map(|p| p.ping_id).collect(),
                     coordinate_reference, features: Vec::new(),
                 }),
                 ..Default::default()

@@ -22,6 +22,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -61,6 +66,9 @@ pub enum EMModalityAction {
     CreateGraph {
         analysis: EMAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new spectrum captures
     UpdateGraph {
@@ -225,6 +233,50 @@ pub struct SensorCapture {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A propagation path blocked by a named obstacle
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMObstruction {
+    pub path_id: u64,
+    pub obstacle: String,
+}
+
+/// The emitter an antenna pattern belongs to
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMPatternOf {
+    pub pattern_id: u64,
+    pub emitter_id: u64,
+}
+
+/// A signal amplitude envelope on a stated time base
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMEnvelope {
+    pub signal_id: u64,
+    pub start_utc: f64,
+    pub sample_interval_s: f64,
+    pub values: Vec<f32>,
+}
+
+/// The path a propagation model was computed for
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMModelPath {
+    pub model_id: u64,
+    pub path_id: u64,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMStatedLinks {
+    pub obstructions: Vec<EMObstruction>,
+    pub pattern_of: Vec<EMPatternOf>,
+    pub envelopes: Vec<EMEnvelope>,
+    pub model_paths: Vec<EMModelPath>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct EMAnalysisResult {
     pub analysis_id: u64,
@@ -263,6 +315,9 @@ pub struct EMAnalysisResult {
     pub capture_duration_sec: f32,
     pub platform_location: Option<[f64; 3]>,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `EMStatedLinks`)
+    #[serde(default)]
+    pub stated_links: EMStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1227,7 +1282,7 @@ async fn persist_em_graph(graph: &mut EMGraph) -> Result<(), String> {
     Ok(())
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64) -> EMModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, project_id: u64, run_judge: bool) -> EMModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<EMGraphNode> = Vec::new();
@@ -1560,6 +1615,73 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         }
     }
 
+    // STATED LINKS (2026-12-03); envelope correlation only NOMINATES and is judged
+    {
+        let by = |nodes: &Vec<EMGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<EMGraphNode>, edges: &mut Vec<EMGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: EMNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(EMGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(EMGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: EMEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<EMGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: EMEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(EMGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let prop = |k: &str, v: serde_json::Value| -> HashMap<String, serde_json::Value> { [(k.to_string(), v)].into_iter().collect() };
+        let l = &analysis.stated_links;
+        for o in &l.obstructions {
+            let Some(p) = by(&nodes, format!("/PropPath/{}", o.path_id)) else { continue };
+            if o.obstacle.is_empty() { continue; }
+            let on = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, EMNodeType::GeographicLocationNode, format!("Obstacle/{}", o.obstacle), format!("Obstacle {}", o.obstacle));
+            link(&mut edges, &mut edge_id, p, on, EMEdgeType::ObstructedBy, HashMap::new());
+        }
+        for a in &l.pattern_of {
+            let (Some(p), Some(e)) = (by(&nodes, format!("/Antenna/{}", a.pattern_id)), by(&nodes, format!("/Emitter/{}", a.emitter_id))) else { continue };
+            link(&mut edges, &mut edge_id, p, e, EMEdgeType::AntennaPatternOf, HashMap::new());
+        }
+        for mp in &l.model_paths {
+            let (Some(p), Some(m)) = (by(&nodes, format!("/PropPath/{}", mp.path_id)), analysis.propagation_models.iter().find(|m| m.model_id == mp.model_id)) else { continue };
+            let mn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, EMNodeType::PropagationModelNode, format!("Model/{}", m.model_id), format!("Propagation model {:?} at {:.1} MHz", m.model_type, m.frequency_hz / 1e6));
+            link(&mut edges, &mut edge_id, mn, p, EMEdgeType::PropagationModelOf, HashMap::new());
+        }
+        // TemporallyCorrelatedWith: per envelope, the envelope on the SAME time base and length with the strongest absolute Pearson correlation is nominated, then judged
+        if run_judge {
+            let pearson = |a: &[f32], b: &[f32]| -> Option<f64> {
+                if a.len() != b.len() || a.len() < 3 { return None; }
+                let n = a.len() as f64;
+                let (ma, mb) = (a.iter().map(|x| *x as f64).sum::<f64>() / n, b.iter().map(|x| *x as f64).sum::<f64>() / n);
+                let (sxy, sxx, syy) = a.iter().zip(b).fold((0.0f64, 0.0f64, 0.0f64), |acc, (x, y)| { let (dx, dy) = (*x as f64 - ma, *y as f64 - mb); (acc.0 + dx * dy, acc.1 + dx * dx, acc.2 + dy * dy) });
+                (sxx > 0.0 && syy > 0.0).then(|| sxy / (sxx * syy).sqrt())
+            };
+            let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+            for a in &l.envelopes {
+                let best = l.envelopes.iter()
+                    .filter(|b| b.signal_id != a.signal_id && b.start_utc == a.start_utc && b.sample_interval_s == a.sample_interval_s)
+                    .filter_map(|b| pearson(&a.values, &b.values).map(|r| (r, b.signal_id)))
+                    .max_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
+                let Some((r, other)) = best else { continue };
+                if !asked.insert((a.signal_id.min(other), a.signal_id.max(other))) { continue; }
+                let (Some(x), Some(y)) = (by(&nodes, format!("/Signal/{}", a.signal_id)), by(&nodes, format!("/Signal/{other}"))) else { continue };
+                let describe = |id: u64| analysis.detected_signals.iter().find(|s| s.signal_id == id).map(|s| format!("{:.3} MHz, bandwidth {:.1} kHz, {:.1} dBm, {:?} modulation", s.center_freq_hz / 1e6, s.bandwidth_hz / 1e3, s.power_dbm, s.modulation)).unwrap_or_default();
+                let q = format!("Two radio signals on the same time base ({} samples every {} s). Signal A: {}. Signal B: {}. Their amplitude envelopes have Pearson correlation r = {:.4}. Are these two signals temporally correlated?", a.values.len(), a.sample_interval_s, describe(a.signal_id), describe(other), r);
+                let ex = executor;
+                let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                let record = judge::verdict_record("em:temporally_correlated", "strongest envelope correlation on the same time base", &q, yes);
+                if yes {
+                    let mut properties = prop("pearson_r", serde_json::json!(r));
+                    properties.insert("judgement".to_string(), record);
+                    link(&mut edges, &mut edge_id, x, y, EMEdgeType::TemporallyCorrelatedWith, properties);
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&EMGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -1638,8 +1760,8 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
             return Ok(EMModalityOutput { success: false, error: Some(format!("{} — received: {}", "electromagnetic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a electromagnetic analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        EMModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        EMModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         EMModalityAction::UpdateGraph { graph_id, new_captures, project_id } => {

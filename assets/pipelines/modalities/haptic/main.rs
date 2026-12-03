@@ -75,6 +75,9 @@ pub enum HapticModalityAction {
     CreateGraph {
         analysis: HapticAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge the relationships a measurement only NOMINATES (strength-N yes/no). Default false; the host sets it.
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new contact measurements
     UpdateGraph {
@@ -382,6 +385,30 @@ pub struct TextureReference {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A slip and the contact (surface) it slid on
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HapticSlideOn {
+    pub slip_id: u64,
+    pub contact_event_id: u64,
+}
+
+/// A deformation map and the contact that deformed it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HapticDeformsUnder {
+    pub map_id: u64,
+    pub contact_event_id: u64,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HapticStatedLinks {
+    pub slides: Vec<HapticSlideOn>,
+    pub deformations: Vec<HapticDeformsUnder>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HapticAnalysisResult {
     pub analysis_id: u64,
@@ -439,6 +466,9 @@ pub struct HapticAnalysisResult {
     pub duration_sec: f32,
     pub sample_rate_hz: f32,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `HapticStatedLinks`)
+    #[serde(default)]
+    pub stated_links: HapticStatedLinks,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1655,7 +1685,7 @@ async fn persist_haptic_graph(graph: &mut HapticGraph) -> Result<(), String> {
     Ok(())
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64) -> HapticModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResult, project_id: u64, run_judge: bool) -> HapticModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<HapticGraphNode> = Vec::new();
@@ -2079,6 +2109,46 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         }
     }
 
+    // STATED LINKS (2026-12-03). CorrelatesWithNormal needs no stated field: two force profiles on the SAME timestamps, one the normal axis — the correlation NOMINATES, a yes/no decides
+    {
+        let by = |nodes: &Vec<HapticGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        let link = |edges: &mut Vec<HapticGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: HapticEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(HapticGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for sl in &analysis.stated_links.slides {
+            let (Some(s), Some(c)) = (by(&nodes, format!("/Slip/{}", sl.slip_id)), by(&nodes, format!("/Contact/{}", sl.contact_event_id))) else { continue };
+            link(&mut edges, &mut edge_id, s, c, HapticEdgeType::SlidesOn, HashMap::new());
+        }
+        for d in &analysis.stated_links.deformations {
+            let (Some(m), Some(c)) = (by(&nodes, format!("/Deform/{}", d.map_id)), by(&nodes, format!("/Contact/{}", d.contact_event_id))) else { continue };
+            link(&mut edges, &mut edge_id, m, c, HapticEdgeType::DeformsUnder, HashMap::new());
+        }
+        if run_judge {
+            for normal in analysis.force_profiles.iter().filter(|p| matches!(p.axis, ForceAxis::Normal)) {
+                for other in analysis.force_profiles.iter().filter(|p| !matches!(p.axis, ForceAxis::Normal) && p.timestamps_sec == normal.timestamps_sec) {
+                    let n = other.values_n.len();
+                    if n < 3 || normal.values_n.len() != n { continue; }
+                    let (ma, mb) = (other.values_n.iter().map(|x| *x as f64).sum::<f64>() / n as f64, normal.values_n.iter().map(|x| *x as f64).sum::<f64>() / n as f64);
+                    let (sxy, sxx, syy) = other.values_n.iter().zip(&normal.values_n).fold((0.0f64, 0.0f64, 0.0f64), |acc, (x, y)| { let (dx, dy) = (*x as f64 - ma, *y as f64 - mb); (acc.0 + dx * dy, acc.1 + dx * dx, acc.2 + dy * dy) });
+                    if !(sxx > 0.0 && syy > 0.0) { continue; }
+                    let r = sxy / (sxx * syy).sqrt();
+                    let (Some(a), Some(b)) = (by(&nodes, format!("/FP/{}", other.profile_id)), by(&nodes, format!("/FP/{}", normal.profile_id))) else { continue };
+                    let q = format!("A {:?} force profile (peak {:.3} N, mean {:.3} N) and the normal force profile (peak {:.3} N, mean {:.3} N) share {} timestamps; Pearson correlation r = {:.4}. Does the first force vary with the normal force?", other.axis, other.peak_n, other.mean_n, normal.peak_n, normal.mean_n, n, r);
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("haptic:correlates_with_normal", "same timestamps as the normal profile", &q, yes);
+                    if yes {
+                        let mut properties = HashMap::new();
+                        properties.insert("pearson_r".to_string(), serde_json::json!(r));
+                        properties.insert("judgement".to_string(), record);
+                        link(&mut edges, &mut edge_id, a, b, HapticEdgeType::CorrelatesWithNormal, properties);
+                    }
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&HapticGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -2162,8 +2232,8 @@ pub async fn execute(input: HapticModalityAction) -> Result<HapticModalityOutput
             return Ok(HapticModalityOutput { success: false, error: Some(format!("{} — received: {}", "haptic analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a haptic analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        HapticModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        HapticModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         HapticModalityAction::UpdateGraph { graph_id, new_contacts, project_id } => {

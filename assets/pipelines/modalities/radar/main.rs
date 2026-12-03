@@ -249,6 +249,32 @@ pub enum RadarOperatingMode {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A target and the range profile it was detected in
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RadarDetectionLink {
+    pub target_id: u64,
+    pub profile_id: u64,
+}
+
+/// Product lineage. `relation` is DerivedFrom, VersionOf or RefinesTo; `from` / `to` name products as `Target/<id>`, `Track/<id>`, `SAR/<id>`, `RangeProfile/<id>` or `RDM`
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RadarLineage {
+    pub relation: String,
+    pub from: String,
+    pub to: String,
+    pub basis: String,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RadarStatedLinks {
+    pub detections: Vec<RadarDetectionLink>,
+    pub lineage: Vec<RadarLineage>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RadarAnalysisResult {
     pub analysis_id: u64,
@@ -287,6 +313,9 @@ pub struct RadarAnalysisResult {
     pub source_description: String,
     pub platform_data: Option<PlatformData>,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `RadarStatedLinks`)
+    #[serde(default)]
+    pub stated_links: RadarStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2118,6 +2147,28 @@ async fn create_graph(
                 }
             };
             link(&mut edges, &mut edge_id, pn, pulse, RadarEdgeType::DerivedFromPulse);
+        }
+    }
+
+    // STATED LINKS (2026-12-03): target → range profile it was detected in; product lineage. A name that matches no node gives no edge.
+    {
+        let by = |nodes: &Vec<RadarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        let link = |edges: &mut Vec<RadarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: RadarEdgeType, basis: &str| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(basis));
+            edges.push(RadarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for d in &analysis.stated_links.detections {
+            let (Some(t), Some(p)) = (by(&nodes, format!("/Target/{}", d.target_id)), by(&nodes, format!("/RangeProfile/{}", d.profile_id))) else { continue };
+            link(&mut edges, &mut edge_id, t, p, RadarEdgeType::DetectedAtRange, "stated detection in this range profile");
+        }
+        for r in &analysis.stated_links.lineage {
+            let (Some(a), Some(b)) = (by(&nodes, format!("/{}", r.from)), by(&nodes, format!("/{}", r.to))) else { continue };
+            // an unknown relation name gives no edge
+            if r.relation == "DerivedFrom" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::DerivedFrom, &r.basis); }
+            if r.relation == "VersionOf" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::VersionOf, &r.basis); }
+            if r.relation == "RefinesTo" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::RefinesTo, &r.basis); }
         }
     }
 

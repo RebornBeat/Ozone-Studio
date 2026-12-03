@@ -353,6 +353,51 @@ pub enum OccupancyFieldType {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A surface patch that is the geometry of a classified object
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthSurfaceOf {
+    pub patch_id: u64,
+    pub object_id: u64,
+}
+
+/// The voxel volume a cluster occupies
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthClusterVolume {
+    pub cluster_id: u64,
+    pub voxel_size_m: f32,
+    pub occupied_voxels: u64,
+}
+
+/// A reconstructed mesh and a cluster it was reconstructed from
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthMeshSource {
+    pub mesh_id: u64,
+    pub cluster_id: u64,
+}
+
+/// One scan registered onto another
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthRegistration {
+    pub source_scan_id: u64,
+    pub target_scan_id: u64,
+    pub rmse_m: Option<f64>,
+    pub method: String,
+}
+
+/// Relationships stated by a reader / processor
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthStatedLinks {
+    pub surface_of: Vec<DepthSurfaceOf>,
+    pub cluster_volumes: Vec<DepthClusterVolume>,
+    pub mesh_sources: Vec<DepthMeshSource>,
+    pub registrations: Vec<DepthRegistration>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DepthAnalysisResult {
     pub analysis_id: u64,
@@ -402,6 +447,9 @@ pub struct DepthAnalysisResult {
 
     // PROCESSING METADATA
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: relationships the input STATES that no other field carries (see `DepthStatedLinks`)
+    #[serde(default)]
+    pub stated_links: DepthStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1669,6 +1717,49 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
                 edges.push(DepthGraphEdge { edge_id, from_node: a.0, to_node: b.0, edge_type: DepthEdgeType::AdjacentCluster, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1;
             }
         } }
+    }
+
+    // STATED LINKS (2026-12-03)
+    {
+        let by = |nodes: &Vec<DepthGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<DepthGraphNode>, edges: &mut Vec<DepthGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: DepthNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Depth/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(DepthGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(DepthGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: DepthEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<DepthGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: DepthEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(DepthGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let prop = |k: &str, v: serde_json::Value| -> HashMap<String, serde_json::Value> { [(k.to_string(), v)].into_iter().collect() };
+        let l = &analysis.stated_links;
+        for so in &l.surface_of {
+            let (Some(o), Some(p)) = (by(&nodes, format!("/Object/{}", so.object_id)), analysis.surface_patches.iter().find(|p| p.patch_id == so.patch_id)) else { continue };
+            let pn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::SurfacePatchNode, format!("Patch/{}", p.patch_id), format!("Surface patch {} area {:.2} m2 points {}", p.patch_id, p.area_m2, p.point_count));
+            link(&mut edges, &mut edge_id, pn, o, DepthEdgeType::SurfaceGeometryOf, HashMap::new());
+        }
+        for v in &l.cluster_volumes {
+            let Some(c) = by(&nodes, format!("/Cluster/{}", v.cluster_id)) else { continue };
+            let volume = v.occupied_voxels as f64 * (v.voxel_size_m as f64).powi(3);
+            let vn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::OccupancyGridNode, format!("Volume/{}", v.cluster_id), format!("Occupied volume {:.4} m3 ({} voxels of {} m)", volume, v.occupied_voxels, v.voxel_size_m));
+            link(&mut edges, &mut edge_id, c, vn, DepthEdgeType::FillsVolume, prop("occupied_voxels", serde_json::json!(v.occupied_voxels)));
+        }
+        for ms in &l.mesh_sources {
+            let (Some(m), Some(c)) = (by(&nodes, format!("/Mesh/{}", ms.mesh_id)), by(&nodes, format!("/Cluster/{}", ms.cluster_id))) else { continue };
+            link(&mut edges, &mut edge_id, m, c, DepthEdgeType::ReconstructedFrom, HashMap::new());
+        }
+        for r in &l.registrations {
+            let (Some(a), Some(b)) = (by(&nodes, format!("/ScanPos/{}", r.source_scan_id)), by(&nodes, format!("/ScanPos/{}", r.target_scan_id))) else { continue };
+            let mut properties = prop("method", serde_json::json!(r.method));
+            properties.insert("rmse_m".to_string(), serde_json::json!(r.rmse_m));
+            link(&mut edges, &mut edge_id, a, b, DepthEdgeType::RegisteredTo, properties);
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──

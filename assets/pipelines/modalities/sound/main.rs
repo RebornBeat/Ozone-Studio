@@ -287,6 +287,16 @@ pub enum RepertoireMethod { #[default] TemplateClustering, DTW, MFCC_Similarity,
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// The recording an analysis was made from
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RawWaveform {
+    pub path: String,
+    pub sample_rate_hz: u32,
+    pub channels: u32,
+    pub duration_sec: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SoundAnalysisResult {
     pub analysis_id: u64,
@@ -326,6 +336,9 @@ pub struct SoundAnalysisResult {
     // METADATA
     pub recording_metadata: RecordingMetadata,
     pub processing_notes: Vec<String>,
+    /// 2026-12-03: the recording this analysis was made from (set by the native file path)
+    #[serde(default)]
+    pub recording: Option<RawWaveform>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2019,6 +2032,38 @@ async fn create_graph(
         }
     }
 
+    // RAW WAVEFORM (2026-12-03): when the analysis names its recording, what was computed from it says so
+    if let Some(rec) = analysis.recording.as_ref() {
+        let by = |nodes: &Vec<SoundGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<SoundGraphNode>, edges: &mut Vec<SoundGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: SoundNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Sound/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(SoundGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SoundGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<SoundGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: SoundEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(SoundGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let prop = |k: &str, v: serde_json::Value| -> HashMap<String, serde_json::Value> { [(k.to_string(), v)].into_iter().collect() };
+        let wn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SoundNodeType::RecordingMetadataNode, "Waveform".to_string(), format!("Raw waveform {} ({} Hz, {} ch, {:.2} s)", rec.path, rec.sample_rate_hz, rec.channels, rec.duration_sec));
+        // vocalizations are spans of this recording: the waveform reconstructs each of them
+        for v in &analysis.vocalizations {
+            let Some(vn) = by(&nodes, format!("/Voc/{}", v.vocalization_id)) else { continue };
+            let mut properties = prop("start_sec", serde_json::json!(v.start_sec));
+            properties.insert("end_sec".to_string(), serde_json::json!(v.end_sec));
+            link(&mut edges, &mut edge_id, wn, vn, SoundEdgeType::ReconstructsTo, properties);
+        }
+        // measurements taken from the samples
+        let derived: Vec<u64> = nodes.iter().filter(|n| matches!(n.node_type, SoundNodeType::AcousticSignatureNode | SoundNodeType::SoundscapeIndexNode | SoundNodeType::AmbientNoiseNode | SoundNodeType::SoundEventNode)).map(|n| n.node_id).collect();
+        for d in derived { link(&mut edges, &mut edge_id, d, wn, SoundEdgeType::DerivedFromRawWaveform, HashMap::new()); }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&SoundGraph {
@@ -2155,7 +2200,7 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
             }
             Ok(SoundReconstructionOutput {
                 success: true,
-                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, sound_events: events, processing_notes: notes, ..Default::default() }),
+                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
                 ..Default::default()
             })
         }
