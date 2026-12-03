@@ -1867,6 +1867,13 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             for fid in &e.adjacent_face_ids { if let Some(&fnid) = face_nid.get(fid) { if seen_bound.insert((e.edge_id, *fid)) { link!(en, fnid, CADEdgeType::BoundsFace); } } }
             for vid in [e.start_vertex_id, e.end_vertex_id] { if let Some(&vn) = vert_nid.get(&vid) { link!(en, vn, CADEdgeType::ConnectsVertex); } }
         } }
+        // ParametricDrivesFeature (2026-12-02): a parametric relation that names the feature on its left-hand side
+        for rel in &analysis.parametric_relations {
+            let Some(&fnode) = rel.lhs_feature_id.as_ref().and_then(|f| feat_id_to_nid.get(f)) else { continue };
+            let rn = mk!(CADNodeType::ParametricRelationNode, format!("Relation {}: {}", rel.name, rel.expression), "parametric", format!("Relation/{}", rel.relation_id));
+            link!(root_id, rn, CADEdgeType::Contains);
+            link!(rn, fnode, CADEdgeType::ParametricDrivesFeature);
+        }
         // GDTAppliesTo (2026-12-02): each GD&T frame → every face it states it applies to (frame node found by its path; unknown face ids give no edge)
         for gdt in &analysis.gdt_frames {
             let suffix = format!("/GDT/{}", gdt.frame_id);

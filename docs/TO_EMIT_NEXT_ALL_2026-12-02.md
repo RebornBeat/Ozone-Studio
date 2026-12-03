@@ -1,0 +1,102 @@
+# The 72 `to_emit_next` relationship types: every one, with its verdict (2026-12-02 / 03)
+
+**State:** 29 built, 43 left. Everything built is EDITED: not compiled, not tested, not run.
+
+**Read this about "built".** Most of these edges come from lists in the analysis structures (`routing_entries`, `shader_nodes`, `parametric_relations` …). The graph builder now turns them
+into edges, but an edge only appears when a reader, a caller or a model fills that list. Which lists a native reader fills today was **not** checked per list.
+
+Ledger: `assets/pipelines/modalities/reserved_edge_types.json` (670 declared = 499 emitted + 121 reserved + 7 derived + 43 to emit).
+
+## A. Built (29)
+
+| modality | type | from what |
+|---|---|---|
+| biology | ExpressedIn | cell type `marker_genes` |
+| biology | OccursIn | organelle `associated_processes` |
+| biology | CommunicatesWith | signalling event sender and receiver cell types |
+| biology | LigandReceptorOf | signalling event ligand and receptor |
+| biology | LocatedIn | tissue compartment `cell_types` |
+| biology | PhenotypeOf | phenotype `associated_genes` |
+| biology | Transcribes | transcription factor `target_genes` |
+| CAD | ConstrainsComponent | assembly constraint component ids |
+| CAD | GDTAppliesTo | GD&T frame `applies_to_face_ids` |
+| CAD | ParametricDrivesFeature | parametric relation `lhs_feature_id` |
+| 3D | DrivenBy / Drives | shape key `driver_id` (the only driven object the analysis names) |
+| 3D | ShaderConnectsTo | shader node `links_from` / `links_to` |
+| 3D | CachedAs | fluid and smoke domain `cache_path` |
+| control | FeedforwardTo | loop declared `Feedforward` |
+| control | Stabilizes | stability analysis with the loop's exact name, found stable |
+| control | NoisyFrom | loop `noise_channels` |
+| electromagnetic | ReflectsFrom | multipath component `reflection_surface` |
+| geospatial | ServedBy | point of interest inside a coverage polygon (measured) |
+| haptic | IdentifiesMaterial | reference-material judgement that said yes |
+| haptic | CharacterizesMaterial | the same, only when there is exactly one texture descriptor |
+| hyperspectral | ClassifiedAs | signature `classification_label` |
+| kinematics | GearMatesTo | joint of type Gear |
+| math | References | citation of a statement labelled later in the text |
+| network | AdvertisesPrefix | dynamic-protocol routing entry with an origin router |
+| network | ForwardedBy | flow path `hops` |
+| network | LoadBalancedBy | service whose host holds a balancer virtual IP |
+| radar | DerivedFromPulse | range profile `pulse_index` |
+| sonar | PenetratesTo | sub-bottom layers |
+
+## B. Left: the data is there to measure, but a judgement must decide (6)
+
+The doctrine is that a static rule or a number only nominates. Each needs a judged call site built.
+
+| modality | type | what nominates |
+|---|---|---|
+| 3D | CollidesWith | bounding boxes overlap |
+| geospatial | OnRoute | distance of a point to a route line |
+| geospatial | LocatedAt | a feature's name equals a geocoded query (two places can share a name) |
+| hyperspectral | SimilarSpectralCurve | spectral angle between two signatures |
+| proteomics | CoexpressedWith | correlation of `expression_data` across samples |
+| radar | InterferesWith | a target lies inside a clutter region's range and azimuth |
+
+## C. Left: the analysis does not state the link (37)
+
+An extractor or reader has to carry the missing field first. Nothing is guessed meanwhile.
+
+| modality | type | what is missing |
+|---|---|---|
+| 3D | KeyframeAt | f-curves list keyframe ids; the analysis has no keyframes with times |
+| 3D | UVLayerOf | meshes carry only a UV layer count, no UV sets |
+| CAD | ToleranceChain | no stack order |
+| CAD | DatumOf | datum references are letters; no face is named as the datum |
+| CAD | RequiresMaterial | material is assigned to parts (`MadeOf`); no feature-level requirement |
+| CAD | MatesWidth | no width-mate constraint type |
+| biology | CorrelatesWith | physiological states carry no paired series to correlate |
+| control | OutputsTrajectory | simulation results name no plant or block |
+| depth | SurfaceGeometryOf | surface patches name no object |
+| depth | FillsVolume | no volume entity for a cluster to fill |
+| depth | ReconstructedFrom | meshes name no source cluster or points |
+| depth | RegisteredTo | no pairwise registration result between two scans |
+| dna | HomologousTo | the DNA analysis carries no alignments |
+| electromagnetic | ObstructedBy | paths have only a yes/no obstruction flag; no obstacle |
+| electromagnetic | AntennaPatternOf | patterns name no emitter or antenna |
+| electromagnetic | TemporallyCorrelatedWith | detected signals carry no envelope series |
+| electromagnetic | PropagationModelOf | models name no path or link |
+| haptic | CorrelatesWithNormal | shear vectors carry the numbers, but no node states what the correlation is between |
+| haptic | SlidesOn | slip events name no surface or contact |
+| haptic | DeformsUnder | deformation maps name no contact |
+| kinematics | BioKinematicToMecha | no stated mapping between a biological and a mechanical chain |
+| radar | DetectedAtRange | no range-bin entity |
+| radar | DerivedFrom, VersionOf, RefinesTo (3) | no lineage field between products |
+| sonar | DetectedAtRange | no range-bin entity |
+| sonar | ReconstructsTo | no reconstructed surface naming its pings |
+| sonar | MovingWithVelocity | the velocity is a number on the target; no second endpoint is defined |
+| sonar | BeamformedFrom | no beam or element data |
+| sonar | ShadowedBy | no shadow geometry |
+| sonar | PropagatesThrough | the sound-speed profile has no segment tied to a path |
+| sonar | ScatteredBy | clutter echoes name no scatterer |
+| sonar | RefractedBy | no layer is named as refracting |
+| sound | ReconstructsTo | no waveform node |
+| sound | DerivedFromRawWaveform | no waveform node |
+| thermal | ThermalBridgeTo | zones carry one representative pixel; adjacency is not stated or measurable from it |
+| thermal | HeatFluxThrough | the flux map has no boundary entity |
+
+## D. Open work that follows from this
+1. Build the 6 judged call sites in section B.
+2. Check, list by list, which of section A's inputs a native reader fills today; where none does, the reader is the next piece of work.
+3. Section C: each row is an extractor or reader change.
+4. UI: the math renderer knows `References`; other modalities use the generic renderer.

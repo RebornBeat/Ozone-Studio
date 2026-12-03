@@ -2403,6 +2403,12 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             let Some(pn) = by_path(&nodes, format!("/Phenotype/{}", ph.phenotype_id)) else { continue };
             for g in &ph.associated_genes { let gn = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, g); link(&mut edges, &mut edge_id, gn, pn, BiologyEdgeType::PhenotypeOf, "listed among the phenotype's associated genes"); }
         }
+        // Transcribes: a transcription factor → each target gene it lists (the factors were never graphed)
+        for tf in &analysis.transcription_factors {
+            let tn = new_node(&mut nodes, &mut node_id, BiologyNodeType::TranscriptionFactorNode, format!("Transcription factor {} [{}]", tf.gene_symbol, tf.tf_family), tf.gene_symbol.to_lowercase(), format!("TF/{}", tf.tf_id));
+            link(&mut edges, &mut edge_id, root_id, tn, BiologyEdgeType::Contains, "transcription factor of the analysis");
+            for target in &tf.target_genes { let g = gene(&mut nodes, &mut node_id, &mut edges, &mut edge_id, target); link(&mut edges, &mut edge_id, tn, g, BiologyEdgeType::Transcribes, "listed among the factor's target genes"); }
+        }
         let mut communicates: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
         for ev in &analysis.cell_signaling_events {
             if ev.ligand.is_empty() || ev.receptor.is_empty() { continue; }

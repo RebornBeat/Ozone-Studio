@@ -7,11 +7,11 @@
 // Contradicts, SimilarTo, ImplementedBy, RepresentedBy) are declared but never
 // constructed, so they are reported isReal=false and drawn dashed/dimmed.
 // UPDATED 2026-12-01 (relationship audit: math emits AssumesIn, BindsVariable, Contains, Defines, DischargesIn, FollowsStep, Uses, UsesVariable): BindsVariable and
-// UsesVariable are now constructed → REAL. Requires too (2026-12-02: labelled-statement citations).
+// UsesVariable are now constructed → REAL. Requires too (2026-12-02: labelled-statement citations), and References (2026-12-03: forward citations).
 import type { RawGraphEdge } from "../graphViewTypes";
 import type { EdgeClassification, EdgeVisual, ModalityEdgeRenderer } from "./types";
 
-type RealMathEdge = "Contains" | "FollowsStep" | "Uses" | "Defines" | "AssumesIn" | "DischargesIn" | "BindsVariable" | "UsesVariable" | "Requires";
+type RealMathEdge = "Contains" | "FollowsStep" | "Uses" | "Defines" | "AssumesIn" | "DischargesIn" | "BindsVariable" | "UsesVariable" | "Requires" | "References";
 
 const REAL_EDGE_TYPES: ReadonlySet<string> = new Set<RealMathEdge>([
   "Contains",
@@ -23,6 +23,7 @@ const REAL_EDGE_TYPES: ReadonlySet<string> = new Set<RealMathEdge>([
   "BindsVariable",
   "UsesVariable",
   "Requires",
+  "References",
 ]);
 
 function classify(raw: RawGraphEdge): EdgeClassification {
@@ -53,6 +54,8 @@ const VISUALS: Record<RealMathEdge, EdgeVisual> = {
   UsesVariable: { stroke: "#7fc8ff", strokeWidth: 1.2, strokeDasharray: "1 2", arrow: true },
   // A labelled statement cites an earlier labelled one (Theorem → Lemma): long dashes, gold.
   Requires: { stroke: "#ffd479", strokeWidth: 1.8, strokeDasharray: "12 3", arrow: true },
+  // A citation of a statement labelled later in the text: short long-short dashes, pale gold.
+  References: { stroke: "#e8d6a0", strokeWidth: 1.3, strokeDasharray: "9 3 3 3", arrow: true },
 };
 
 // Declared-but-unconstructed (or unknown) type: visibly "not real", never

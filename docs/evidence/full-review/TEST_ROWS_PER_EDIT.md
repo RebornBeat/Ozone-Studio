@@ -380,3 +380,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | haptic surface_texture_basis, poissons_ratio_basis; audio diarization_review_not_run on short speakers | haptic, audio main.rs | EDITED | — | 2026-12-02 |
 | biology declared facts (6 edge types) and CAD ConstrainsComponent / GDTAppliesTo | biology, CAD main.rs, ledger | EDITED | — | 2026-12-02 |
 | kinematics gear / cam / from-CAD mechanisms fail honestly (returned empty success) | kinematics/main.rs | EDITED | — | 2026-12-02 |
+| relationships: 21 more types from stated analysis data (3D, CAD, biology, control, electromagnetic, geospatial, haptic, hyperspectral, kinematics, math, network, radar, sonar); math forward-reference test; math UI References | modality main.rs, ledger, ui mathEdges.ts | EDITED (tsc exit 0) | — | 2026-12-03 |

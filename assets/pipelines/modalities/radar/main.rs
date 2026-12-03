@@ -2051,6 +2051,35 @@ async fn create_graph(
         node_id += 1;
     }
 
+    // RANGE PROFILES (2026-12-03): in the analysis, never graphed. Each states the pulse it came from.
+    {
+        let mut pulse_nid: HashMap<u32, u64> = HashMap::new();
+        let new_node = |nodes: &mut Vec<RadarGraphNode>, node_id: &mut u64, node_type: RadarNodeType, content: String, path: String| -> u64 {
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(RadarGraphNode { node_id: id, node_type, content, materialized_path: Some(format!("/Modalities/Radar/Project_{}/Graph_{}/{}", project_id, graph_id, path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["radar".into()], hotness_score: 0.0, provenance: EdgeProvenance::DerivedFromPrompt, ..Default::default() });
+            id
+        };
+        let link = |edges: &mut Vec<RadarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: RadarEdgeType| {
+            edges.push(RadarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+        };
+        for profile in &analysis.pulse_compressed_profiles {
+            let pn = new_node(&mut nodes, &mut node_id, RadarNodeType::RangeProfile, format!("Range profile {} resolution={:.2}m peak={:?}m", profile.profile_id, profile.range_resolution_m, profile.peak_range_m), format!("RangeProfile/{}", profile.profile_id));
+            link(&mut edges, &mut edge_id, root_id, pn, RadarEdgeType::Contains);
+            let pulse = match pulse_nid.get(&profile.pulse_index) {
+                Some(&n) => n,
+                None => {
+                    let n = new_node(&mut nodes, &mut node_id, RadarNodeType::PulseSequence, format!("Pulse {}", profile.pulse_index), format!("Pulse/{}", profile.pulse_index));
+                    link(&mut edges, &mut edge_id, root_id, n, RadarEdgeType::Contains);
+                    pulse_nid.insert(profile.pulse_index, n);
+                    n
+                }
+            };
+            link(&mut edges, &mut edge_id, pn, pulse, RadarEdgeType::DerivedFromPulse);
+        }
+    }
+
     // ── ZSEI HOOK 1: OnGraphCreated ──
     // (graph container registration happens in persist_radar_graph)
     // Register in /Modalities/Radar root container

@@ -1531,6 +1531,35 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         } } }
     }
 
+    // ReflectsFrom (2026-12-02): a multipath component that names its reflecting surface
+    {
+        let mut surface_nid: HashMap<String, u64> = HashMap::new();
+        for path in &analysis.propagation_paths {
+            let suffix = format!("/PropPath/{}", path.path_id);
+            let Some(pn) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+            for mc in &path.multipath_components {
+                let Some(surface) = mc.reflection_surface.as_ref().filter(|s| !s.is_empty()) else { continue };
+                let sn = match surface_nid.get(surface) {
+                    Some(&n) => n,
+                    None => {
+                        let n = node_id;
+                        node_id += 1;
+                        nodes.push(EMGraphNode { node_id: n, node_type: EMNodeType::GeographicLocationNode, content: format!("Reflecting surface {surface}"), materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Surface/{}", project_id, graph_id, surface)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["surface".into(), surface.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                        surface_nid.insert(surface.clone(), n);
+                        edges.push(EMGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: EMEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                        edge_id += 1;
+                        n
+                    }
+                };
+                let mut properties = HashMap::new();
+                properties.insert("relative_delay_sec".to_string(), serde_json::json!(mc.relative_delay_sec));
+                properties.insert("relative_power_db".to_string(), serde_json::json!(mc.relative_power_db));
+                edges.push(EMGraphEdge { edge_id, from_node: pn, to_node: sn, edge_type: EMEdgeType::ReflectsFrom, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&EMGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

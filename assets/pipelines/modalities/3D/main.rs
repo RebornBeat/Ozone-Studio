@@ -2103,6 +2103,38 @@ async fn create_graph(
         }
     }
 
+    // 2026-12-02: shader node links and simulation cache paths were in the analysis and never graphed
+    {
+        let new_node = |nodes: &mut Vec<ThreeDGraphNode>, node_id: &mut u64, node_type: ThreeDNodeType, content: String, path: String| -> u64 {
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(ThreeDGraphNode { node_id: id, node_type, content, materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/{}", project_id, graph_id, path)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1, ..Default::default() });
+            id
+        };
+        let link = |edges: &mut Vec<ThreeDGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ThreeDEdgeType| {
+            edges.push(ThreeDGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+        };
+        let mut shader_nid: HashMap<u64, u64> = HashMap::new();
+        for sn in &analysis.shader_nodes {
+            let n = new_node(&mut nodes, &mut node_id, ThreeDNodeType::ShaderNode, format!("Shader node {} [{}]", sn.name, sn.node_type), format!("ShaderNode/{}", sn.node_id));
+            link(&mut edges, &mut edge_id, root_id, n, ThreeDEdgeType::Contains);
+            shader_nid.insert(sn.node_id, n);
+        }
+        let mut pairs: std::collections::BTreeSet<(u64, u64)> = std::collections::BTreeSet::new();
+        for sn in &analysis.shader_nodes {
+            for to in &sn.links_to { pairs.insert((sn.node_id, *to)); }
+            for from in &sn.links_from { pairs.insert((*from, sn.node_id)); }
+        }
+        for (from, to) in pairs { if let (Some(&a), Some(&b)) = (shader_nid.get(&from), shader_nid.get(&to)) { link(&mut edges, &mut edge_id, a, b, ThreeDEdgeType::ShaderConnectsTo); } }
+        let caches = analysis.fluid_domains.iter().map(|f| (f.object_id, f.cache_path.as_ref())).chain(analysis.smoke_domains.iter().map(|s| (s.object_id, s.cache_path.as_ref())));
+        for (object_id, path) in caches {
+            let (Some(path), Some(&obj)) = (path.filter(|p| !p.is_empty()), obj_id_to_nid.get(&object_id)) else { continue };
+            let n = new_node(&mut nodes, &mut node_id, ThreeDNodeType::PhysicsCache, format!("Physics cache {path}"), format!("Cache/{object_id}"));
+            link(&mut edges, &mut edge_id, obj, n, ThreeDEdgeType::CachedAs);
+        }
+    }
+
     // ── RIGID BODIES ──
     for rb in &analysis.rigid_bodies {
         let rid = node_id;
@@ -2291,6 +2323,12 @@ async fn create_graph(
         macro_rules! tlink { ($a:expr, $b:expr, $t:expr) => {{ edges.push(ThreeDGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }}; }
         for m in &analysis.modifiers { let id = tnode!(ThreeDNodeType::Modifier, format!("Modifier {} {:?}", m.name, m.modifier_type), format!("Modifier/{}", m.modifier_id), "modifier"); mod_nid.insert(m.modifier_id, id); }
         for k in &analysis.shape_keys { let id = tnode!(ThreeDNodeType::ShapeKey, format!("ShapeKey {} value={:.3} ref={}", k.name, k.value, k.reference_key), format!("ShapeKey/{}", k.shapekey_id), "shape-key"); sk_nid.insert(k.shapekey_id, id); }
+        // 2026-12-02: drivers were never graphed. A shape key that names its driver is `DrivenBy` it, and the driver `Drives` the key (the one driven object the analysis states).
+        let mut drv_nid: HashMap<u64, u64> = HashMap::new();
+        for d in &analysis.drivers { let id = tnode!(ThreeDNodeType::Driver, format!("Driver {} {:?} {}", d.driver_id, d.driver_type, d.data_path), format!("Driver/{}", d.driver_id), "driver"); tlink!(root_id, id, ThreeDEdgeType::Contains); drv_nid.insert(d.driver_id, id); }
+        for k in &analysis.shape_keys {
+            if let (Some(&kn), Some(&dn)) = (sk_nid.get(&k.shapekey_id), k.driver_id.as_ref().and_then(|d| drv_nid.get(d))) { tlink!(kn, dn, ThreeDEdgeType::DrivenBy); tlink!(dn, kn, ThreeDEdgeType::Drives); }
+        }
         for t in &analysis.textures { let id = tnode!(ThreeDNodeType::Texture, format!("Texture {} {:?} {}x{}", t.name, t.texture_type, t.width, t.height), format!("Texture/{}", t.texture_id), "texture"); tlink!(root_id, id, ThreeDEdgeType::Contains); }
         for o in &analysis.objects { let Some(&on) = obj_id_to_nid.get(&o.object_id) else { continue };
             for mid in &o.modifier_ids { if let Some(&mn) = mod_nid.get(mid) { tlink!(on, mn, ThreeDEdgeType::HasModifier); } }

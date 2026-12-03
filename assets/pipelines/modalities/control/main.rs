@@ -2131,6 +2131,32 @@ async fn create_graph(
         }
     }
 
+    // 2026-12-02: stated loop facts that had no edge
+    {
+        let link = |edges: &mut Vec<ControlGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ControlEdgeType, basis: &str| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), serde_json::json!(basis));
+            edges.push(ControlGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for floop in &analysis.feedback_loops {
+            if let (Some(&c), Some(&p)) = (ctrl_nid.get(&floop.controller_id), plant_nid.get(&floop.plant_id)) {
+                if matches!(floop.loop_type, LoopType::Feedforward) { link(&mut edges, &mut edge_id, c, p, ControlEdgeType::FeedforwardTo, "the loop is declared a feedforward loop"); }
+                if analysis.stability_analyses.iter().any(|s| s.is_stable && s.system_name == floop.name) {
+                    link(&mut edges, &mut edge_id, c, p, ControlEdgeType::Stabilizes, "a stability analysis of this loop (same name) found it stable");
+                }
+            }
+            for noise in &floop.noise_channels {
+                let Some(&s) = sensor_nid.get(&noise.sensor_id) else { continue };
+                let nn = node_id;
+                node_id += 1;
+                nodes.push(ControlGraphNode { node_id: nn, node_type: ControlNodeType::NoiseSourceNode, content: format!("Noise {:?} variance={}", noise.noise_type, noise.variance), materialized_path: Some(format!("/Modalities/ControlSystems/Project_{}/Graph_{}/Loop/{}/Noise/{}", project_id, graph_id, floop.loop_id, noise.sensor_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["noise".into()], hotness_score: 0.0, ..Default::default() });
+                link(&mut edges, &mut edge_id, root_id, nn, ControlEdgeType::Contains, "noise channel of a loop");
+                link(&mut edges, &mut edge_id, s, nn, ControlEdgeType::NoisyFrom, "the loop's noise channel names this sensor");
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&ControlGraph {

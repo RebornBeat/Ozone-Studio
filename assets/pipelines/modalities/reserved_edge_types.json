@@ -173,30 +173,21 @@
  },
  "to_emit_next": {
   "3D": [
-   "DrivenBy",
-   "Drives",
    "KeyframeAt",
    "CollidesWith",
-   "CachedAs",
-   "ShaderConnectsTo",
    "UVLayerOf"
   ],
   "CAD": [
-   "ParametricDrivesFeature",
    "ToleranceChain",
    "DatumOf",
    "RequiresMaterial",
    "MatesWidth"
   ],
   "biology": [
-   "Transcribes",
    "CorrelatesWith"
   ],
   "control": [
-   "Stabilizes",
-   "OutputsTrajectory",
-   "FeedforwardTo",
-   "NoisyFrom"
+   "OutputsTrajectory"
   ],
   "depth": [
    "SurfaceGeometryOf",
@@ -209,46 +200,33 @@
   ],
   "electromagnetic": [
    "ObstructedBy",
-   "ReflectsFrom",
    "AntennaPatternOf",
    "TemporallyCorrelatedWith",
    "PropagationModelOf"
   ],
   "geospatial": [
    "LocatedAt",
-   "ServedBy",
    "OnRoute"
   ],
   "haptic": [
-   "CharacterizesMaterial",
    "CorrelatesWithNormal",
    "SlidesOn",
-   "IdentifiesMaterial",
    "DeformsUnder"
   ],
   "hyperspectral": [
-   "SimilarSpectralCurve",
-   "ClassifiedAs"
+   "SimilarSpectralCurve"
   ],
   "kinematics": [
-   "GearMatesTo",
    "BioKinematicToMecha"
   ],
-  "math": [
-   "References"
-  ],
-  "network": [
-   "LoadBalancedBy",
-   "AdvertisesPrefix",
-   "ForwardedBy"
-  ],
+  "math": [],
+  "network": [],
   "proteomics": [
    "CoexpressedWith"
   ],
   "radar": [
    "DetectedAtRange",
    "InterferesWith",
-   "DerivedFromPulse",
    "DerivedFrom",
    "VersionOf",
    "RefinesTo"
@@ -256,7 +234,6 @@
   "sonar": [
    "DetectedAtRange",
    "ReconstructsTo",
-   "PenetratesTo",
    "MovingWithVelocity",
    "BeamformedFrom",
    "ShadowedBy",
@@ -275,30 +252,21 @@
  },
  "to_emit_next_reasons": {
   "3D": {
-   "DrivenBy": "NOT YET BUILT — derivation: driver / constraint targets where the reader exposes them (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "Drives": "NOT YET BUILT — derivation: the inverse of DrivenBy, written with it (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "KeyframeAt": "NOT YET BUILT — derivation: keyframe time on a channel (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "CollidesWith": "NOT YET BUILT — derivation: bounding-box overlap measured (spatial.rs) NOMINATES; a yes/no judges real contact vs spatial overlap (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "CachedAs": "NOT YET BUILT — derivation: cache file reference on the object (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ShaderConnectsTo": "NOT YET BUILT — derivation: material node-graph links (reader data) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "UVLayerOf": "NOT YET BUILT — derivation: UV set → mesh from the reader (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "CAD": {
-   "ParametricDrivesFeature": "NOT YET BUILT — derivation: parameter → feature from the feature tree (kicad / step / FCStd parametrics) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ToleranceChain": "NOT YET BUILT — derivation: ordered tolerance stack from GD&T + mates; needs the GD&T entities (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DatumOf": "NOT YET BUILT — derivation: datum feature → the feature it references (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "RequiresMaterial": "NOT YET BUILT — derivation: feature → material assignment where the file states it; else RESERVE (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "MatesWidth": "NOT YET BUILT — derivation: mate distance / width measured from the two faces (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "biology": {
-   "Transcribes": "NOT YET BUILT — derivation: gene → transcript from the annotation (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "CorrelatesWith": "NOT YET BUILT — derivation: expression correlation measured (r on the edge); judged for biological meaning (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "control": {
-   "Stabilizes": "NOT YET BUILT — derivation: controller → plant where a stable closed loop is MEASURED (pole locations); else judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "OutputsTrajectory": "NOT YET BUILT — derivation: block → signal it outputs (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "FeedforwardTo": "NOT YET BUILT — derivation: feedforward block → summing junction (diagram links) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "NoisyFrom": "NOT YET BUILT — derivation: noise source block → signal (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "OutputsTrajectory": "NOT YET BUILT — derivation: block → signal it outputs (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "depth": {
    "SurfaceGeometryOf": "NOT YET BUILT — derivation: plane / mesh → the cluster it was fitted to (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -311,46 +279,33 @@
   },
   "electromagnetic": {
    "ObstructedBy": "NOT YET BUILT — derivation: line-of-sight blocked by a geometry object (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ReflectsFrom": "NOT YET BUILT — derivation: specular path via a surface (measured geometry) nominates; judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "AntennaPatternOf": "NOT YET BUILT — derivation: pattern file → antenna node (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "TemporallyCorrelatedWith": "NOT YET BUILT — derivation: cross-correlation of two signal envelopes (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "PropagationModelOf": "NOT YET BUILT — derivation: model parameters → link (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "geospatial": {
    "LocatedAt": "NOT YET BUILT — derivation: feature → geocoded point (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ServedBy": "NOT YET BUILT — derivation: POI inside a service area (point-in-polygon, measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "OnRoute": "NOT YET BUILT — derivation: point within tolerance of a route line (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "haptic": {
-   "CharacterizesMaterial": "NOT YET BUILT — derivation: texture descriptor → material class (the E10 reference-material site) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "CorrelatesWithNormal": "NOT YET BUILT — derivation: force-vs-normal correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "SlidesOn": "NOT YET BUILT — derivation: tangential motion with sustained contact (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "IdentifiesMaterial": "NOT YET BUILT — derivation: result of the reference-material judgement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DeformsUnder": "NOT YET BUILT — derivation: compliance measured from force-displacement (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "hyperspectral": {
-   "SimilarSpectralCurve": "NOT YET BUILT — derivation: spectral angle between two signatures (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ClassifiedAs": "NOT YET BUILT — derivation: the material identification result (library match / judgement) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
+   "SimilarSpectralCurve": "NOT YET BUILT — derivation: spectral angle between two signatures (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "kinematics": {
-   "GearMatesTo": "NOT YET BUILT — derivation: gear pair from the model (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "BioKinematicToMecha": "NOT YET BUILT — derivation: mapping between a biological and a mechanical chain: judged (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
-  "math": {
-   "References": "NOT YET BUILT — derivation: cited label (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
-  "network": {
-   "LoadBalancedBy": "NOT YET BUILT — derivation: VIP → backends from the config (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "AdvertisesPrefix": "NOT YET BUILT — derivation: BGP / OSPF advertisement rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "ForwardedBy": "NOT YET BUILT — derivation: forwarding rows (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
-  },
+  "math": {},
+  "network": {},
   "proteomics": {
    "CoexpressedWith": "NOT YET BUILT — derivation: expression correlation measured (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
   },
   "radar": {
    "DetectedAtRange": "NOT YET BUILT — derivation: detection → range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "InterferesWith": "NOT YET BUILT — derivation: overlapping frequency / time of two detections (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "DerivedFromPulse": "NOT YET BUILT — derivation: detection → pulse index (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "DerivedFrom": "NOT YET BUILT — derivation: provenance between derived products (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "VersionOf": "NOT YET BUILT — derivation: version lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "RefinesTo": "NOT YET BUILT — derivation: refinement lineage (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)"
@@ -358,7 +313,6 @@
   "sonar": {
    "DetectedAtRange": "NOT YET BUILT — derivation: range bin (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ReconstructsTo": "NOT YET BUILT — derivation: ping → reconstructed surface (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
-   "PenetratesTo": "NOT YET BUILT — derivation: sub-bottom layer depth (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "MovingWithVelocity": "NOT YET BUILT — derivation: Doppler / track velocity (measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "BeamformedFrom": "NOT YET BUILT — derivation: beam → element set (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
    "ShadowedBy": "NOT YET BUILT — derivation: acoustic shadow behind an object (geometry measured) (the graph builder / reader does not yet carry or expose this; build when the extractor carries it)",
@@ -454,13 +408,60 @@
   "CAD_analysis_2026_12_02": [
    "ConstrainsComponent (assembly constraint component ids, GD&T applies_to_face_ids)",
    "GDTAppliesTo (assembly constraint component ids, GD&T applies_to_face_ids)"
+  ],
+  "kinematics_stated_2026_12_03": [
+   "GearMatesTo (a Gear joint names its two links)"
+  ],
+  "math_stated_2026_12_03": [
+   "References (citation of a later labelled statement)"
+  ],
+  "network_stated_2026_12_03": [
+   "LoadBalancedBy (routing entries, flow hops, load balancer VIPs)",
+   "AdvertisesPrefix (routing entries, flow hops, load balancer VIPs)",
+   "ForwardedBy (routing entries, flow hops, load balancer VIPs)"
+  ],
+  "control_stated_2026_12_03": [
+   "Stabilizes (loop type, stability analysis of the named loop, noise channels)",
+   "FeedforwardTo (loop type, stability analysis of the named loop, noise channels)",
+   "NoisyFrom (loop type, stability analysis of the named loop, noise channels)"
+  ],
+  "geospatial_stated_2026_12_03": [
+   "ServedBy (POI inside coverage polygon (measured))"
+  ],
+  "electromagnetic_stated_2026_12_03": [
+   "ReflectsFrom (multipath component names its reflecting surface)"
+  ],
+  "haptic_stated_2026_12_03": [
+   "CharacterizesMaterial (only a judged-yes reference match)",
+   "IdentifiesMaterial (only a judged-yes reference match)"
+  ],
+  "hyperspectral_stated_2026_12_03": [
+   "ClassifiedAs (stated classification label)"
+  ],
+  "3D_stated_2026_12_03": [
+   "DrivenBy (shader node links, simulation cache paths, shape key drivers)",
+   "Drives (shader node links, simulation cache paths, shape key drivers)",
+   "CachedAs (shader node links, simulation cache paths, shape key drivers)",
+   "ShaderConnectsTo (shader node links, simulation cache paths, shape key drivers)"
+  ],
+  "CAD_stated_2026_12_03": [
+   "ParametricDrivesFeature (parametric relation names the driven feature)"
+  ],
+  "biology_stated2_2026_12_03": [
+   "Transcribes (transcription factor target genes)"
+  ],
+  "radar_stated2_2026_12_03": [
+   "DerivedFromPulse (range profile pulse index)"
+  ],
+  "sonar_stated2_2026_12_03": [
+   "PenetratesTo (sub-bottom layers)"
   ]
  },
  "summary_2026_12_01": {
   "declared": 670,
-  "emitted": 478,
+  "emitted": 499,
   "reserved_with_reason": 121,
   "derived_by_rule": 7,
-  "to_emit_next": 64
+  "to_emit_next": 43
  }
 }

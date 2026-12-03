@@ -1931,6 +1931,32 @@ async fn create_graph(executor: &PipelineExecutor, analysis: HapticAnalysisResul
         (mc.candidate_id, mcid)
     }).collect();
 
+    // IdentifiesMaterial / CharacterizesMaterial (2026-12-02): only when the reference-material judgement said YES
+    if let Some(ref tc) = analysis.texture_classification {
+        let judged_yes = tc.judgements.iter().any(|j| j.get("verdict").and_then(|v| v.as_str()) == Some("yes"));
+        let class_nid = nodes.iter().find(|n| matches!(n.node_type, HapticNodeType::TextureClassificationNode)).map(|n| n.node_id);
+        if let (true, Some(class_nid)) = (judged_yes, class_nid) {
+            let material = match analysis.material_identification.iter().find(|m| m.material_name == tc.material_name).and_then(|m| mat_node_ids.iter().find(|x| x.0 == m.candidate_id)) {
+                Some(&(_, n)) => n,
+                None => {
+                    let n = node_id;
+                    node_id += 1;
+                    nodes.push(HapticGraphNode { node_id: n, node_type: HapticNodeType::MaterialCandidateNode, content: format!("Material {} (reference matched, judged)", tc.material_name), material_name: Some(tc.material_name.clone()), materialized_path: Some(format!("/Modalities/Haptic/Project_{}/Graph_{}/Material/judged", project_id, graph_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["material".into(), tc.material_name.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                    edges.push(HapticGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: HapticEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    edge_id += 1;
+                    n
+                }
+            };
+            edges.push(HapticGraphEdge { edge_id, from_node: class_nid, to_node: material, edge_type: HapticEdgeType::IdentifiesMaterial, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            // which descriptor was judged is only unambiguous when there is exactly one
+            if let [(_, descriptor)] = texture_node_ids[..] {
+                edges.push(HapticGraphEdge { edge_id, from_node: descriptor, to_node: material, edge_type: HapticEdgeType::CharacterizesMaterial, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // ── COMPLIANCE MODEL ──
     if let Some(ref cm) = analysis.compliance_model {
         let cmid = node_id;

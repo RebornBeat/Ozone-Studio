@@ -1955,6 +1955,23 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         } }
     }
 
+    // ServedBy (2026-12-02): a point of interest that lies inside a coverage area's polygon (outer ring, not in a hole) — measured geometry, no tolerance
+    {
+        let by_path = |nodes: &Vec<GeoGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        for cov in &analysis.coverage_areas {
+            if cov.polygon.exterior.len() < 3 { continue; }
+            let Some(cn) = by_path(&nodes, format!("/Coverage/{}", cov.coverage_id)) else { continue };
+            for poi in &analysis.pois {
+                if !point_in_polygon(&poi.point, &cov.polygon.exterior) || cov.polygon.holes.iter().any(|h| h.len() >= 3 && point_in_polygon(&poi.point, h)) { continue; }
+                let Some(pn) = by_path(&nodes, format!("/POI/{}", poi.poi_id)) else { continue };
+                let mut properties = HashMap::new();
+                properties.insert("basis".to_string(), serde_json::json!("the point lies inside the coverage polygon"));
+                edges.push(GeoGraphEdge { edge_id, from_node: pn, to_node: cn, edge_type: GeoEdgeType::ServedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {

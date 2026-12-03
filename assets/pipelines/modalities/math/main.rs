@@ -1667,6 +1667,28 @@ fn labelled_requirements(steps: &[(u64, String)]) -> Vec<(u64, (u64, String))> {
     out
 }
 
+/// (statement node, (cited statement node, its label)) for citations of a statement that is labelled LATER in the text: it is referenced, not required (2026-12-02).
+fn forward_references(steps: &[(u64, String)]) -> Vec<(u64, (u64, String))> {
+    let (Ok(own), Ok(any)) = (
+        Regex::new(r"(?i)^\W*(Definition|Lemma|Theorem|Proposition|Corollary|Axiom)\s+(\d+)\b"),
+        Regex::new(r"(?i)\b(Definition|Lemma|Theorem|Proposition|Corollary|Axiom)\s+(\d+)\b"),
+    ) else { return Vec::new() };
+    let key = |c: &regex::Captures| format!("{} {}", c[1].to_lowercase(), &c[2]);
+    let mut labels: HashMap<String, (usize, u64, String)> = HashMap::new();
+    for (at, (id, text)) in steps.iter().enumerate() {
+        if let Some(c) = own.captures(text) { labels.entry(key(&c)).or_insert((at, *id, format!("{} {}", &c[1], &c[2]))); }
+    }
+    let mut out: Vec<(u64, (u64, String))> = Vec::new();
+    for (at, (id, text)) in steps.iter().enumerate() {
+        for c in any.captures_iter(text) {
+            if let Some((target_at, target, label)) = labels.get(&key(&c)) {
+                if *target_at > at && !out.iter().any(|o| o.0 == *id && (o.1).0 == *target) { out.push((*id, (*target, label.clone()))); }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod requires_tests {
     use super::*;
@@ -1680,6 +1702,15 @@ mod requires_tests {
         let r = labelled_requirements(&steps);
         assert_eq!(r.iter().map(|x| (x.0, (x.1).0)).collect::<Vec<_>>(), vec![(2, 1), (3, 2)], "once per pair; an absent Theorem 9 gives nothing");
         assert_eq!((r[1].1).1, "Lemma 1");
+    }
+    #[test]
+    fn a_citation_of_a_later_statement_is_a_reference_not_a_requirement() {
+        let steps = vec![
+            (1, "Lemma 1. See Theorem 2 below.".to_string()),
+            (2, "Theorem 2. By Lemma 1.".to_string()),
+        ];
+        assert_eq!(forward_references(&steps).iter().map(|x| (x.0, (x.1).0)).collect::<Vec<_>>(), vec![(1, 2)]);
+        assert_eq!(labelled_requirements(&steps).iter().map(|x| (x.0, (x.1).0)).collect::<Vec<_>>(), vec![(2, 1)]);
     }
 }
 
@@ -3138,6 +3169,12 @@ async fn create_graph(
             let mut properties = HashMap::new();
             properties.insert("cited".to_string(), serde_json::json!(cited.1));
             edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::Requires, weight: 1.0, properties });
+        }
+        // `References`: a citation of a statement labelled later in the text
+        for (from, cited) in forward_references(&steps) {
+            let mut properties = HashMap::new();
+            properties.insert("cited".to_string(), serde_json::json!(cited.1));
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::References, weight: 1.0, properties });
         }
     }
 

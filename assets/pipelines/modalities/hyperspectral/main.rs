@@ -1705,6 +1705,28 @@ impl PipelineExecutor {
                 node_id += 1;
                 (sig.signature_id, sid)
             }).collect();
+            // ClassifiedAs (2026-12-02): a signature's stated classification label → the material of that name, else a class node for the label
+            {
+                let mut class_nid: HashMap<String, u64> = analysis.materials.iter().filter_map(|m| material_node_ids.iter().find(|x| x.0 == m.material_id).map(|x| (m.name.clone(), x.1))).collect();
+                for sig in &analysis.spectral_signatures {
+                    let Some(label) = sig.classification_label.as_ref().filter(|l| !l.is_empty()) else { continue };
+                    let Some(&(_, sid)) = sig_node_ids.iter().find(|x| x.0 == sig.signature_id) else { continue };
+                    let target = match class_nid.get(label) {
+                        Some(&n) => n,
+                        None => {
+                            let n = node_id;
+                            node_id += 1;
+                            nodes.push(HyperspectralGraphNode { node_id: n, node_type: HyperspectralNodeType::LandCoverClassNode, content: format!("Class {label}"), materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Class/{}", project_id, graph_id, label)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["class".into(), label.to_lowercase()], hotness_score: 0.0, ..Default::default() });
+                            edges.push(HyperspectralGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: HyperspectralEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                            edge_id += 1;
+                            class_nid.insert(label.clone(), n);
+                            n
+                        }
+                    };
+                    edges.push(HyperspectralGraphEdge { edge_id, from_node: sid, to_node: target, edge_type: HyperspectralEdgeType::ClassifiedAs, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    edge_id += 1;
+                }
+            }
 
             // ── CHEMICAL COMPONENT NODES ──
             for chem in &analysis.chemical_components {

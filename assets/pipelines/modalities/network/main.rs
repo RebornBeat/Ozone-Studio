@@ -1830,6 +1830,68 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
                 edges.push(NetworkGraphEdge { edge_id, from_node: subs[i], to_node: subs[j], edge_type: NetworkEdgeType::TopologicallyConnected, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("via_router_id".into(), serde_json::json!(r.router_id)); p }, ..Default::default() }); edge_id += 1;
             } }
         }
+        // 2026-12-02: routing entries, flow hops and load balancers were in the analysis and never graphed. Each edge is a stated row.
+        let by_path = |nodes: &Vec<NetworkGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        let new_node = |nodes: &mut Vec<NetworkGraphNode>, node_id: &mut u64, node_type: NetworkNodeType, content: String, path: String| -> u64 {
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(NetworkGraphNode { node_id: id, node_type, content, materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/{}", project_id, graph_id, path)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["network".into()], hotness_score: 0.0, ..Default::default() });
+            id
+        };
+        let link = |edges: &mut Vec<NetworkGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: NetworkEdgeType, properties: HashMap<String, serde_json::Value>| {
+            edges.push(NetworkGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        // AdvertisesPrefix: a dynamic-protocol route that names its origin router
+        let mut prefix_nid: HashMap<String, u64> = cidr_nid.clone();
+        for re in &analysis.routing_entries {
+            if !matches!(re.protocol, RoutingProtocol::OSPF | RoutingProtocol::OSPFv3 | RoutingProtocol::IS_IS | RoutingProtocol::BGP | RoutingProtocol::EIGRP | RoutingProtocol::RIP | RoutingProtocol::RIPng) { continue; }
+            let Some(router) = re.origin_router_id.and_then(|id| by_path(&nodes, format!("/Router/{id}"))) else { continue };
+            let key = canon_cidr(&re.prefix);
+            let target = match prefix_nid.get(&key) {
+                Some(&n) => n,
+                None => {
+                    let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::RoutingEntryNode, format!("Prefix {key}"), format!("Prefix/{}", re.entry_id));
+                    link(&mut edges, &mut edge_id, root_id, n, NetworkEdgeType::Contains, HashMap::new());
+                    prefix_nid.insert(key.clone(), n);
+                    n
+                }
+            };
+            let mut p = HashMap::new();
+            p.insert("protocol".to_string(), serde_json::json!(format!("{:?}", re.protocol)));
+            p.insert("next_hop".to_string(), serde_json::json!(re.next_hop));
+            link(&mut edges, &mut edge_id, router, target, NetworkEdgeType::AdvertisesPrefix, p);
+        }
+        // ForwardedBy: each hop a flow path states, in order
+        let mut hop_nid: HashMap<String, u64> = HashMap::new();
+        for h in &analysis.hosts { if let Some(&n) = host_id_to_nid.get(&h.host_id) { for ip in &h.ip_addresses { hop_nid.insert(ip.clone(), n); } } }
+        for flow in &analysis.flow_paths {
+            let Some(fnode) = by_path(&nodes, format!("/Flow/{}", flow.flow_id)) else { continue };
+            for (order, hop) in flow.hops.iter().enumerate() {
+                let target = match hop_nid.get(hop) {
+                    Some(&n) => n,
+                    None => {
+                        let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::RouterNode, format!("Hop {hop}"), format!("Hop/{hop}"));
+                        link(&mut edges, &mut edge_id, root_id, n, NetworkEdgeType::Contains, HashMap::new());
+                        hop_nid.insert(hop.clone(), n);
+                        n
+                    }
+                };
+                let mut p = HashMap::new();
+                p.insert("hop_order".to_string(), serde_json::json!(order + 1));
+                link(&mut edges, &mut edge_id, fnode, target, NetworkEdgeType::ForwardedBy, p);
+            }
+        }
+        // LoadBalancedBy: a service whose host holds one of the balancer's virtual IPs
+        for lb in &analysis.load_balancers {
+            let n = new_node(&mut nodes, &mut node_id, NetworkNodeType::LoadBalancerNode, format!("Load balancer {} {:?} vips={}", lb.lb_id, lb.algorithm, lb.virtual_ips.join(",")), format!("LoadBalancer/{}", lb.lb_id));
+            link(&mut edges, &mut edge_id, root_id, n, NetworkEdgeType::Contains, HashMap::new());
+            for svc in &analysis.services {
+                let fronted = analysis.hosts.iter().any(|h| h.host_id == svc.host_id && h.ip_addresses.iter().any(|ip| lb.virtual_ips.contains(ip)));
+                if !fronted { continue; }
+                if let Some(&s) = svc_id_to_nid.get(&svc.service_id) { link(&mut edges, &mut edge_id, s, n, NetworkEdgeType::LoadBalancedBy, HashMap::new()); }
+            }
+        }
     }
 
     // ── HOOK 1: OnGraphCreated ──

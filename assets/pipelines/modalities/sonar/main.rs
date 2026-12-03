@@ -1500,6 +1500,14 @@ async fn create_graph(
         });
         edges.push(SonarGraphEdge { edge_id, from_node: root_id, to_node: lid, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
+        // PenetratesTo (2026-12-02 ledger): a sub-bottom layer in the analysis is a depth the survey penetrated to
+        {
+            let mut properties = HashMap::new();
+            properties.insert("top_depth_m".to_string(), serde_json::json!(layer.top_depth_m));
+            properties.insert("two_way_travel_time_ms".to_string(), serde_json::json!(layer.two_way_travel_time_ms));
+            edges.push(SonarGraphEdge { edge_id, from_node: root_id, to_node: lid, edge_type: SonarEdgeType::PenetratesTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
         // Layer ordering
         if let Some(prev_id) = prev_layer_nid {
             edges.push(SonarGraphEdge { edge_id, from_node: prev_id, to_node: lid, edge_type: SonarEdgeType::LayeredAbove, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });

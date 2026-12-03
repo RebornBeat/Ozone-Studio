@@ -1532,6 +1532,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
             edge_id += 1;
         }
 
+        // GearMatesTo (2026-12-02): a joint of type Gear states that its two links mesh, with the ratio
+        if let JointType::Gear { ratio } = &joint.joint_type {
+            if let (Some(&a), Some(&b)) = (link_id_to_nid.get(&joint.parent_link_id), link_id_to_nid.get(&joint.child_link_id)) {
+                let mut properties = HashMap::new();
+                properties.insert("ratio".to_string(), serde_json::json!(ratio));
+                edges.push(KinematicsGraphEdge { edge_id, from_node: a, to_node: b, edge_type: KinematicsEdgeType::GearMatesTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                edge_id += 1;
+            }
+        }
+
         // Mimic joint
         if let Some(mimic_id) = joint.mimic_source_id {
             if let Some(&src_nid) = joint_id_to_nid.get(&mimic_id) {
