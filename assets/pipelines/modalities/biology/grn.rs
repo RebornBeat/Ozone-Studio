@@ -82,3 +82,21 @@ pub fn read_grn(path: &str) -> Result<Value, String> {
         "rules": "FFL = induced X->Y, Y->Z, X->Z, no reverse edges, 3 distinct genes; coherent only when all three signs are known; sign words listed in grn.rs, anything else kept as label with unknown sign"
     }))
 }
+
+/// Each source gene of a read network with its distinct targets (both sorted by name), from `read_grn`'s `edges` rows.
+pub fn regulators(network: &Value) -> Vec<(String, Vec<String>)> {
+    let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for e in network["edges"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        if let (Some(a), Some(b)) = (e["source"].as_str(), e["target"].as_str()) { by.entry(a.to_string()).or_default().insert(b.to_string()); }
+    }
+    by.into_iter().map(|(g, t)| (g, t.into_iter().collect())).collect()
+}
+
+#[cfg(test)]
+mod regulator_tests {
+    #[test]
+    fn sources_with_their_distinct_targets() {
+        let v = serde_json::json!({ "edges": [ { "source": "b", "target": "y" }, { "source": "a", "target": "a" }, { "source": "b", "target": "x" } ] });
+        assert_eq!(super::regulators(&v), vec![("a".to_string(), vec!["a".to_string()]), ("b".to_string(), vec!["x".to_string(), "y".to_string()])]);
+    }
+}

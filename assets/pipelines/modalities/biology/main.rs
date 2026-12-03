@@ -2828,7 +2828,14 @@ pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutp
         BiologyModalityAction::ReadRegulatoryNetwork { path, judge: run_judge } => {
             let mut r = grn::read_grn(&path)?;
             if run_judge { judge_grn(&executor, &mut r).await; }
-            Ok(BiologyModalityOutput { success: true, query_result: Some(r), ..Default::default() })
+            // 2026-12-03: the network's regulators with their targets, as an analysis `CreateGraph` can graph (`Transcribes`). The file states "source regulates target";
+            // it does not state that a regulator is a transcription factor by any other measure, which the family field says.
+            let transcription_factors: Vec<TranscriptionFactor> = grn::regulators(&r).into_iter().enumerate().map(|(i, (gene, targets))| TranscriptionFactor {
+                tf_id: i as u64 + 1, gene_symbol: gene, tf_family: "not stated (a regulator in a regulatory-network file)".to_string(), binding_motif: None,
+                target_gene_count: targets.len() as u32, target_genes: targets, expression_level: None, activity_score: None, cell_type_specific: false,
+            }).collect();
+            let analysis = BiologyAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("regulatory network {path}"), transcription_factors, ..Default::default() };
+            Ok(BiologyModalityOutput { success: true, analysis: Some(analysis), query_result: Some(r), ..Default::default() })
         }
 
         BiologyModalityAction::GetGraph { graph_id } => {

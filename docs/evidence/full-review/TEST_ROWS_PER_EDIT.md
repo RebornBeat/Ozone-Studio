@@ -404,3 +404,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | stated fields: tolerance chains, feature material, width mate, correlations, bio-mech mappings, simulated plant | CAD, biology, kinematics, control | EDITED | — | 2026-12-03 |
 | UI: generic node renderer dims node types no code constructs (generator writes nodes_emitted / nodes_never_emitted) | gen_ui_emitted_edges.py, graphRenderers/index.ts, emittedEdgeTypes.json | EDITED (tsc exit 0; not viewed) | — | 2026-12-03 |
 | code: JS destructuring declarations give each bound name its flow + test (earlier 'not guessed' assertion updated) | code/jsflow.rs | EDITED | — | 2026-12-03 |
+| producers: depth Segment → cluster voxel volumes (FillsVolume); regulatory-network read → regulators + targets (Transcribes); 2 tests | depth/{main,pointcloud}.rs, biology/{main,grn}.rs | EDITED | — | 2026-12-03 |

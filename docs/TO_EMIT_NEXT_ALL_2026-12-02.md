@@ -162,3 +162,12 @@ Producers that were also added: 3D `shape_keys` from glTF morph targets; CAD `gd
 Still no producer behind earlier-built types: 3D drivers, shader nodes, rigid bodies, fluid and smoke domains; CAD assembly constraints; biology signalling events, organelles,
 compartments, transcription factors, phenotype genes; control feedback loops; whether any reader sets a Gear joint (not checked).
 
+### F.1 Producers added 2026-12-03 (fork C), and why the rest of its crates have none
+- depth `FillsVolume`: `Segment` (Euclidean clustering of a PCD / LAS file) counts each cluster's occupied voxels (edge = the caller's distance threshold) and returns an analysis.
+- biology `Transcribes`: `ReadRegulatoryNetwork` returns an analysis of each source gene with its targets.
+- In both, the edge appears once that analysis is passed to `CreateGraph`; whether a route does that automatically was not checked.
+- No honest native source found for: sonar (no echo / target detector), electromagnetic (no co-temporal envelopes), haptic (`Analyze` not implemented), sound (no vocalization detector),
+  thermal (a "bridge" between adjacent zones would be a judged claim), control (`Analyze` not implemented, no model reader), CAD mates (no part list), 3D drivers / shader nodes /
+  rigid bodies / fluids (no supported format states them), depth surface / mesh / registration links. Judged from the action lists and a partial read, not a full audit.
+- Open producer: radar CFAR output → targets and range profiles.
+

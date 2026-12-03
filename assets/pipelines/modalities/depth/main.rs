@@ -1945,7 +1945,13 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
                     bounding_box: BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] },
                     label_confidence_note: "no label: clustering is geometric only".into(), ..Default::default() });
             }
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), clusters: Some(kept), query_result: Some(serde_json::json!({
+            // 2026-12-03: the voxels each kept cluster occupies, counted on its own points with the voxel edge = the CALLER's distance threshold (no new value); the
+            // analysis carries them so `CreateGraph` can emit `FillsVolume`.
+            let cluster_volumes: Vec<DepthClusterVolume> = kept.iter().map(|k| DepthClusterVolume { cluster_id: k.cluster_id, voxel_size_m: distance_threshold_m,
+                occupied_voxels: pointcloud::occupied_voxels(comps[k.cluster_id as usize].iter().map(|&i| cloud.points[i]), distance_threshold_m as f64) }).collect();
+            let analysis = DepthAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("Euclidean clustering of {path}"), point_count: cloud.points.len() as u64, point_clusters: kept.clone(),
+                stated_links: DepthStatedLinks { cluster_volumes, ..Default::default() }, ..Default::default() };
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), analysis: Some(analysis), clusters: Some(kept), query_result: Some(serde_json::json!({
                 "points": cloud.points.len(), "components": comps.len(), "below_min_size": small, "above_max_size": large,
                 "basis": format!("connected components with edges at distance <= {distance_threshold_m} m (exact; cell-grid neighbour search); reader notes: {}", cloud.notes.join("; "))
             })), ..Default::default() })

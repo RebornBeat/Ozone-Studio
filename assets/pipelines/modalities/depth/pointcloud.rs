@@ -101,3 +101,21 @@ pub fn geometry(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3], f64)> {
         sum += best.sqrt(); }
     Some((lo, hi, sum / p.len() as f64))
 }
+
+/// How many cubic voxels of edge `size_m` hold at least one finite point (voxel index = floor(coordinate / size)). 0 for a size that is not positive.
+pub fn occupied_voxels(points: impl Iterator<Item = [f64; 3]>, size_m: f64) -> u64 {
+    if !(size_m > 0.0) { return 0; }
+    let set: std::collections::HashSet<(i64, i64, i64)> = points.filter(|p| p.iter().all(|v| v.is_finite()))
+        .map(|p| ((p[0] / size_m).floor() as i64, (p[1] / size_m).floor() as i64, (p[2] / size_m).floor() as i64)).collect();
+    set.len() as u64
+}
+
+#[cfg(test)]
+mod voxel_tests {
+    #[test]
+    fn points_in_one_voxel_count_once_and_negative_coordinates_floor() {
+        let pts = vec![[0.1, 0.1, 0.1], [0.4, 0.2, 0.3], [-0.1, 0.1, 0.1], [1.2, 0.1, 0.1], [f64::NAN, 0.0, 0.0]];
+        assert_eq!(super::occupied_voxels(pts.clone().into_iter(), 0.5), 3);
+        assert_eq!(super::occupied_voxels(pts.into_iter(), 0.0), 0);
+    }
+}
