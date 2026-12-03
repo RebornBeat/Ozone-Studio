@@ -32,6 +32,9 @@ use std::env;
 
 mod sif; // 2026-12-02: native interaction-list (SIF) reader
 mod mgf;      // 2026-12-03: native MGF spectrum reader
+#[path = "../../shared/xml.rs"]
+mod xml;      // the shared native XML reader
+mod mzml;     // 2026-12-03: native mzML reader (declared spectra; binary arrays not decoded)
 mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
@@ -2541,6 +2544,14 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
                 if spectra.is_empty() { return Ok(fail(format!("{}: no MGF spectrum could be read", data.file_path))); }
                 return Ok(ProteomicsModalityOutput { success: true, query_result: Some(mgf::summary(&spectra, &unread)), ..Default::default() });
             }
+            // mzML (2026-12-03): the declared spectra are measured; nothing is identified
+            if matches!(data.format, MassSpecFormat::mzML) {
+                let fail = |e: String| ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() };
+                let text = match std::fs::read_to_string(&data.file_path) { Ok(t) => t, Err(e) => return Ok(fail(format!("cannot read {}: {e}", data.file_path))) };
+                let spectra = match mzml::parse(&text) { Ok(s) => s, Err(e) => return Ok(fail(format!("{}: {e}", data.file_path))) };
+                if spectra.is_empty() { return Ok(fail(format!("{}: no mzML spectrum was found", data.file_path))); }
+                return Ok(ProteomicsModalityOutput { success: true, query_result: Some(mzml::summary(&spectra)), ..Default::default() });
+            }
             if !matches!(data.format, MassSpecFormat::MaxQuant_TXT) {
                 return Ok(ProteomicsModalityOutput { success: false, error: Some(format!("mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read", data.format, quantification_method)), ..Default::default() });
             }
@@ -2748,6 +2759,25 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
         }
 
         ProteomicsModalityAction::ExportProduct { graph_id, format } => {
+            // 2026-12-03: interaction lists are a plain view of the STORED graph (edges between two protein nodes); the other formats still fail below
+            if matches!(format, ProteomicsExportFormat::SIF | ProteomicsExportFormat::TSV_Interactions) {
+                let graph = executor.load_graph(graph_id)?;
+                let name: HashMap<u64, String> = graph.nodes.iter().filter(|n| matches!(n.node_type, ProteomicsNodeType::ProteinNode))
+                    .map(|n| (n.node_id, n.gene_name.clone().or_else(|| n.accession.clone()).unwrap_or_else(|| n.content.clone()).replace(['\t', '\n', '\r'], " "))).collect();
+                let sif = matches!(format, ProteomicsExportFormat::SIF);
+                let rows: Vec<String> = graph.edges.iter().filter_map(|e| {
+                    let (a, b) = (name.get(&e.from_node)?, name.get(&e.to_node)?);
+                    Some(if sif { format!("{a}\t{:?}\t{b}", e.edge_type) } else { format!("{a}\t{b}\t{:?}\t{}", e.edge_type, e.weight) })
+                }).collect();
+                if rows.is_empty() { return Ok(ProteomicsModalityOutput { success: false, error: Some("the graph holds no relationship between two proteins: nothing to export".to_string()), ..Default::default() }); }
+                let header = if sif { "" } else { "protein_a\tprotein_b\trelation\tweight\n" };
+                let dir = std::path::Path::new(&env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join("exports");
+                let path = dir.join(format!("proteomics_{}_{}.{}", graph_id, executor.generate_id(), if sif { "sif" } else { "tsv" }));
+                return Ok(match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, format!("{header}{}\n", rows.join("\n")))) {
+                    Ok(()) => ProteomicsModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path.to_string_lossy().to_string()), ..Default::default() },
+                    Err(e) => ProteomicsModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
             // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
             #[allow(unreachable_code, unused_variables)]
             { return Ok(ProteomicsModalityOutput { success: false, error: Some("proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
