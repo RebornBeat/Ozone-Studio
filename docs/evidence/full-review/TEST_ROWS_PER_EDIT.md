@@ -434,3 +434,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | code: imported names carry reference_count (python / js / ts identifier uses) + 2 tests | code/{main,jsflow,pysyn}.rs | EDITED | — | 2026-12-03 |
 | geospatial: native GeoTIFF elevation reader (uncompressed single-band strips, projected only) + test; TerrainAnalysis takes .tif | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | code: JS / TS member writes carry data flow (dotted target) + assertion | code/jsflow.rs | EDITED | — | 2026-12-03 |
+| analysis action results also placed in `analysis` (82 results, 19 crates: execute wraps execute_action) + 1 test per crate | modality main.rs ×19 | EDITED | — | 2026-12-03 |

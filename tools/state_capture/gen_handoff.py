@@ -321,11 +321,19 @@ XTF / JSF / S7K / GSF (sonar), BAM / BigWig (binary genomics), MJCF, GraphML / G
 
 # ───────────────────────────── 05 ─────────────────────────────
 def producers():
+    import collections, sys
+    sys.path.insert(0, os.path.join(ROOT, "tools/state_capture"))
+    import producer_verdicts as verdicts
+    tally = collections.Counter()
     out = ["""# Producers: graph inputs that nothing fills
 
 A builder can only emit an edge if some code (or the caller of `CreateGraph`) fills the list it reads. For each list field of each modality's analysis structure, this table says
 whether a TEXT SEARCH finds code inside that crate that fills it. "NONE FOUND" means: a reader, detector or tool is the next piece of work (or the field is meant to come from a
 caller / model). The search can miss producers built in unusual ways, and "found" does not mean it works.
+
+**"only from an analysis action result"** (2026-12-03): the list is filled in the `analysis` an analysis action returns, when that action is run and succeeds; nothing reads it from a linked file,
+and no step creates a graph from it automatically. In chemistry, `molecules` / `reactions`, and in math, `parse_result` / `proof_analysis`, are carried the same way (the scan cannot see them).
+Audio, image and video action results are NOT carried: their analysis structures require measured fields (duration, size …) that a lone result does not state.
 
 **Important:** a reader that builds a graph DIRECTLY (KGML, SBML, BioPAX, GMT, network dumps, interaction lists, OrthoXML, GFF3 …) does not fill these lists at all; its edges appear through that
 reader even where this table says NONE FOUND for the same modality.
@@ -353,12 +361,26 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
                             continue
                         if (re.search(rf"\.{field}\.(push|extend|append)\(", t) or re.search(rf"\.{field}\s*=[^=]", t) or re.search(rf"\blet (mut )?{field}\b", t) or re.search(rf"\blet \([^)=]*\b{field}\b[^)=]*\)\s*=", t)
                                 or re.search(rf"(^|[\{{,]\s*){field}\s*:\s*(?!Vec<|Option<|Vec::new|None\b|vec!\[\]|Default|String::new|&)[a-zA-Z_\[]", t)):
-                            found.append(f"{os.path.basename(f)}:{n}")
+                            # 2026-12-03: a line of `results_as_analysis` only copies an analysis action's result: not a producer of its own
+                            carried = re.match(r"if let Some\(v\) = &?out\.", t)
+                            found.append(f"{'only from an analysis action result, ' if carried else ''}{os.path.basename(f)}:{n}")
+                found.sort(key=lambda x: x.startswith("only from"))
                 rows.append((s, field, ty, found[0] if found else "**NONE FOUND**"))
         if rows:
             none = sum(1 for r in rows if "NONE" in r[3])
             out.append(f"\n## {p.split('/')[-2]} — {none} of {len(rows)} list fields have no producer found\n| structure | field | type | filled at |\n|---|---|---|---|\n")
             out += [f"| {a} | {b} | `{c}` | {d} |\n" for a, b, c, d in rows]
+            missing = [(a, b) for a, b, c, d in rows if "NONE" in d]
+            if missing:
+                mod = p.split('/')[-2]
+                out.append(f"\n### {mod}: what each unfilled list needs\n| field | kind | how to close it |\n|---|---|---|\n")
+                for a, b in missing:
+                    kind, note = verdicts.V.get((mod, b), ("**NO VERDICT**", "add one in tools/state_capture/producer_verdicts.py"))
+                    tally[kind] += 1
+                    out.append(f"| {b} | {kind} | {note} |\n")
+    summary = "\n## Verdicts for the unfilled lists\n" + " ".join(verdicts.__doc__.split("\n\n")[0].split()) + "\n\n| kind | lists |\n|---|---|\n"
+    summary += "".join(f"| {k} | {n} |\n" for k, n in tally.most_common()) + "\n```\nFORMAT" + verdicts.__doc__.split("FORMAT", 1)[1].rstrip() + "\n```\n"
+    out.insert(1, summary)
     return "".join(out)
 
 

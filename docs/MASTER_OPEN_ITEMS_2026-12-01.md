@@ -188,3 +188,4 @@ Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; 
 
 **Not re-verified:** older carried items (`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md`).
 - 2026-12-03 (after §M was written): uncompressed GeoTIFF terrain reader; JS / TS member writes in data flow.
+- 2026-12-03: analysis action results now come back in `analysis` too (19 crates), so they can be passed to `CreateGraph`; NOT done: no step passes them automatically; audio / image / video results are not carried (their analysis needs measured fields). Every unfilled graph input list (292) has a verdict in `docs/handoff/05_PRODUCERS.md` (101 format, 97 compute, 51 stated, 35 model, 8 external; assessments, not proven on sample files); 37 lists are filled only when an analysis action runs.
