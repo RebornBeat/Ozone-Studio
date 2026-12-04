@@ -1583,6 +1583,20 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         node_id += 1;
     }
 
+    // ── TRAFFIC COUNTS (2026-12-03) ── bytes on each counted host node; the protocol shares are stated on the scene node
+    for t in &analysis.top_talkers {
+        for n in nodes.iter_mut().filter(|n| matches!(n.node_type, NetworkNodeType::HostNode) && n.ip_address.as_deref() == Some(t.ip_address.as_str())) {
+            n.bytes = Some(t.total_bytes);
+            n.content.push_str(&format!(" traffic: sent={} received={} packets={} flows={} to={}", t.bytes_out, t.bytes_in, t.total_packets, t.total_flows, t.top_destinations.join(",")));
+        }
+    }
+    if !analysis.protocol_distribution.is_empty() {
+        let shares = analysis.protocol_distribution.iter().map(|p| format!("{} bytes={} flows={}", p.protocol, p.byte_count, p.flow_count)).collect::<Vec<_>>().join("; ");
+        if let Some(root) = nodes.iter_mut().find(|n| n.node_id == root_id) {
+            root.content.push_str(&format!(" protocols: {shares}"));
+        }
+    }
+
     // ── ROUTER NODES ──
     for router in &analysis.routers {
         if let Some(&host_nid) = host_id_to_nid.get(&router.host_id) {
@@ -2044,6 +2058,45 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
 /// Build + persist the graph of one network configuration dump (2026-12-02). See the action's doc for the row → edge mapping.
+/// Traffic counted from the capture's flows (2026-12-03): EVERY address (no top-N cut), ordered by bytes sent + received; per transport protocol, its share of the
+/// bytes of all flows. Counts only — nothing is ranked as unusual.
+fn traffic_counts(flows: &[pcap::Flow]) -> (Vec<TopTalker>, Vec<ProtocolStat>) {
+    use std::collections::BTreeMap;
+    let name = |p: u8| match p { 1 => "ICMP".to_string(), 6 => "TCP".to_string(), 17 => "UDP".to_string(), 33 => "DCCP".to_string(), 58 => "ICMPv6".to_string(), 132 => "SCTP".to_string(), n => format!("IP protocol {n}") };
+    #[derive(Default)]
+    struct Seen { out: u64, inn: u64, packets: u64, flows: u32, destinations: BTreeMap<String, u64>, protocols: BTreeMap<String, u64> }
+    let mut hosts: BTreeMap<std::net::IpAddr, Seen> = BTreeMap::new();
+    let mut protocols: BTreeMap<String, (u32, u64, u64)> = BTreeMap::new();
+    let total: u64 = flows.iter().map(|f| f.bytes).sum();
+    for f in flows {
+        let protocol = name(f.protocol);
+        let row = protocols.entry(protocol.clone()).or_default();
+        row.0 += 1;
+        row.1 += f.bytes;
+        row.2 += f.packets;
+        let sender = hosts.entry(f.src).or_default();
+        sender.out += f.bytes;
+        sender.packets += f.packets;
+        sender.flows += 1;
+        *sender.destinations.entry(f.dst.to_string()).or_default() += f.bytes;
+        *sender.protocols.entry(protocol.clone()).or_default() += f.bytes;
+        let receiver = hosts.entry(f.dst).or_default();
+        receiver.inn += f.bytes;
+        if f.dst != f.src {
+            receiver.packets += f.packets;
+            receiver.flows += 1;
+            *receiver.protocols.entry(protocol).or_default() += f.bytes;
+        }
+    }
+    let by_bytes = |m: BTreeMap<String, u64>| { let mut v: Vec<(String, u64)> = m.into_iter().collect(); v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))); v.into_iter().map(|(k, _)| k).collect::<Vec<_>>() };
+    let mut ordered: Vec<(std::net::IpAddr, Seen)> = hosts.into_iter().collect();
+    ordered.sort_by(|a, b| (b.1.out + b.1.inn).cmp(&(a.1.out + a.1.inn)).then_with(|| a.0.cmp(&b.0)));
+    let talkers = ordered.into_iter().enumerate().map(|(i, (ip, h))| TopTalker { talker_id: i as u64 + 1, ip_address: ip.to_string(), total_bytes: h.out + h.inn, total_packets: h.packets, total_flows: h.flows, top_destinations: by_bytes(h.destinations), top_protocols: by_bytes(h.protocols), bytes_in: h.inn, bytes_out: h.out }).collect();
+    let mut shares: Vec<ProtocolStat> = protocols.into_iter().map(|(protocol, (flow_count, byte_count, packet_count))| ProtocolStat { protocol, flow_count, byte_count, packet_count, fraction_of_total: if total == 0 { 0.0 } else { byte_count as f32 / total as f32 } }).collect();
+    shares.sort_by(|a, b| b.byte_count.cmp(&a.byte_count).then_with(|| a.protocol.cmp(&b.protocol)));
+    (talkers, shares)
+}
+
 fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32, layer_depth: u8) -> Result<NetworkAnalysisResult, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let cap = pcap::read(&bytes, idle_timeout_s, layer_depth >= 4).map_err(|e| format!("{path}: {e}"))?;
@@ -2062,7 +2115,8 @@ fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32
         "not determined from a capture and left unset: application protocol, encryption, flow direction, anomaly score, hops, host type".to_string(),
     ];
     processing_notes.extend(cap.unused.iter().map(|(why, n)| format!("{n} packets not used: {why}")));
-    Ok(NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("capture {path}"), capture_timestamp: cap.first.unwrap_or(0.0), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32, capture_duration_sec: (cap.last.unwrap_or(0.0) - cap.first.unwrap_or(0.0)) as f32, total_bytes_captured: cap.bytes, hosts, flow_paths, processing_notes,
+    let (top_talkers, protocol_distribution) = traffic_counts(&cap.flows);
+    Ok(NetworkAnalysisResult { top_talkers, protocol_distribution, analysis_id: executor.generate_id(), source_description: format!("capture {path}"), capture_timestamp: cap.first.unwrap_or(0.0), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32, capture_duration_sec: (cap.last.unwrap_or(0.0) - cap.first.unwrap_or(0.0)) as f32, total_bytes_captured: cap.bytes, hosts, flow_paths, processing_notes,
         encapsulations: cap.encapsulated.iter().map(|(&(os, od, kind, is, id), &packets)| Encapsulation { kind: kind.to_string(), outer_src: os.to_string(), outer_dst: od.to_string(), inner_src: is.to_string(), inner_dst: id.to_string(), packets }).collect(),
         ..Default::default() })
 }
@@ -3236,5 +3290,20 @@ mod carried_result_tests {
         assert_eq!(a.hosts.len(), 1);
         assert!(results_as_analysis(NetworkModalityOutput { success: false, discovered_hosts: Some(vec![NetworkHost::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(NetworkModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod traffic_count_tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_counted_per_address_and_protocol() {
+        let (a, b): (std::net::IpAddr, std::net::IpAddr) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
+        let flow = |src, dst, protocol, bytes| pcap::Flow { src, dst, src_port: None, dst_port: None, protocol, packets: 1, bytes, start: 0.0, end: 1.0, tcp_flags: 0 };
+        let (talkers, shares) = traffic_counts(&[flow(a, b, 6, 300), flow(b, a, 17, 100)]);
+        assert_eq!(talkers.iter().map(|t| (t.ip_address.as_str(), t.bytes_out, t.bytes_in, t.total_flows)).collect::<Vec<_>>(), vec![("10.0.0.1", 300, 100, 2), ("10.0.0.2", 100, 300, 2)]);
+        assert_eq!(shares.iter().map(|p| (p.protocol.as_str(), p.byte_count, p.fraction_of_total)).collect::<Vec<_>>(), vec![("TCP", 300, 0.75), ("UDP", 100, 0.25)]);
+        assert!(traffic_counts(&[]).0.is_empty());
     }
 }
