@@ -40,6 +40,7 @@ for m, v in sorted(scan.items()):
     made, not_made = node_types(m)
     out[m]["nodes_emitted"] = made
     out[m]["nodes_never_emitted"] = not_made
+    out[m]["reserved"] = ledger.get("reserved", {}).get(m, {})  # declared, deliberately not emitted: type → recorded reason
 text = json.dumps(out, indent=1, ensure_ascii=False) + "\n"
 path = os.path.join(ROOT, "ui", "src", "graphRenderers", "emittedEdgeTypes.json")
 if "--check" in sys.argv:

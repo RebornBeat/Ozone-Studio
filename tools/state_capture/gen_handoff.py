@@ -451,7 +451,7 @@ def other():
 - Native Python / Rust paths are off until parity is checked.
 
 ## Text, graphs, UI, host
-- Lexeme-hub join beyond EEG / audio / text. UI item J16. Per-modality UI renderers beyond code / math / text / image (generic ones show real vs not real).
+- Lexeme-hub join beyond EEG / audio / text. UI item J16 (spec: `docs/RELATIONSHIP_CAPTURE_AUDIT_EEG_WORD_LINKING_AND_ALL_MODALITIES_2026-11-25.md` §8): two panels built (graph query, relationship coverage); open: cell explorer, profile page, gate timeline, composition / bias dashboard, Lexicon view, EEG trial browser, span-out inspector, campaign monitor, acquisition wishlist, per-modality profiles, zero-edge graph list. Per-modality UI renderers beyond code / math / text / image (generic ones show real vs not real).
 - Status bar contribution counters need a real statistics source.
 - Host: analyses returned to methodology steps are not passed to `CreateGraph` by any step found (the walk code was not fully audited); the text flow cannot request `GeocodeReferences`.
 - Not wired from a linked file because a parameter or signature is not stated: depth Segment / ExtractPlanes, haptic Analyze, control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain.

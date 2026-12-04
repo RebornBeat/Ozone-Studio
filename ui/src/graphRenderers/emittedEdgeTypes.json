@@ -23,27 +23,28 @@
    "InfluencedByForce",
    "KeyframeAt",
    "KinematicChainOf",
+   "ModifiesAnimation",
+   "NLABlends",
    "ParametricGeneratesMesh",
    "ShaderConnectsTo",
    "ShapeKeyAffects",
+   "SimilarTo",
    "Simulates",
+   "TextureUses",
    "ThermalSurface",
    "UVLayerOf",
+   "VertexGroupWeights",
    "VisualizedAsImage"
   ],
   "derived_by_rule": [],
   "never_emitted": [
    "ExportsToMJCF",
    "MaterialFrom126",
-   "ModifiesAnimation",
-   "NLABlends",
-   "SimilarTo",
-   "SoundDescribes",
-   "TextureUses",
-   "VertexGroupWeights"
+   "SoundDescribes"
   ],
   "nodes_emitted": [
    "Action",
+   "AnimationModifier",
    "Armature",
    "Bone",
    "Camera",
@@ -52,6 +53,7 @@
    "Constraint",
    "CrossModalRef",
    "Driver",
+   "FCurve",
    "FluidDomain",
    "ForceField",
    "Keyframe",
@@ -59,6 +61,7 @@
    "Material",
    "Mesh",
    "Modifier",
+   "NLATrack",
    "Object",
    "ParticleSystem",
    "PhysicsCache",
@@ -70,6 +73,7 @@
    "Texture",
    "UVMap",
    "VSEStrip",
+   "VertexGroup",
    "World"
   ],
   "nodes_never_emitted": [
@@ -80,7 +84,6 @@
    "CustomAttribute",
    "DynamicPaint",
    "Edge",
-   "FCurve",
    "Face",
    "FreestyleLineStyle",
    "GeometryNodes",
@@ -94,7 +97,6 @@
    "Metaball",
    "MotionTrack",
    "NLAStrip",
-   "NLATrack",
    "RenderLayer",
    "RenderPass",
    "SmokeDomain",
@@ -106,52 +108,67 @@
    "Surface",
    "TrackingMarker",
    "Vertex",
-   "VertexGroup",
    "Volume"
-  ]
+  ],
+  "reserved": {
+   "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry",
+   "TextureUses": "means a shader node uses a texture; needs shader-node → texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)",
+   "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "NLABlends": "needs NLA strips; no reader exposes them",
+   "ModifiesAnimation": "needs F-curve modifiers; not exposed by the readers",
+   "SimilarTo": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. shape-descriptor neighbours nominate; yes/no judges"
+  }
  },
  "BCI": {
   "emitted": [
    "CalibratedWith",
    "ClosedLoopUpdate",
+   "CognitiveStateFrom",
    "CommandsKinematicJoint",
    "Controls3DAvatar",
    "CorrelatesWithIntent",
    "DecodedFrom",
+   "DrivesMotorAction",
+   "EncodesTuning",
+   "ErrorRelated",
    "ExtendedFromEEGGraph",
    "FeedbackProvided",
    "FeedsControlSystem",
    "FiredIn",
    "P300DetectedIn",
-   "SameTrialAs"
-  ],
-  "derived_by_rule": [],
-  "never_emitted": [
-   "CognitiveStateFrom",
-   "CommandsRobotJoint",
-   "DrivesMotorAction",
-   "EncodesTuning",
-   "ErrorRelated",
-   "ExtendedFromEEG",
    "PhaseLockedTo",
    "PhysiologicallyConnects",
    "SSVEPDetectedAt",
+   "SameTrialAs",
    "SpatialFilterOf"
+  ],
+  "derived_by_rule": [],
+  "never_emitted": [
+   "CommandsRobotJoint",
+   "ExtendedFromEEG"
   ],
   "nodes_emitted": [
    "BCICommandNode",
    "BCISession",
+   "ClassLabelNode",
    "CognitiveStateNode",
+   "CspFilterNode",
    "DecodedMotorOutputNode",
    "DecoderCalibrationNode",
+   "ErrorPotentialNode",
    "FeedbackEventNode",
    "LFPBandNode",
    "MotorImageryEpochNode",
    "NeuralSignalNode",
    "P300ResponseNode",
+   "RegionNode",
    "SSVEPResponseNode",
    "SpikeTrainNode",
-   "SpikeUnitNode"
+   "SpikeUnitNode",
+   "StimulusFrequencyNode",
+   "TuningNode"
   ],
   "nodes_never_emitted": [
    "BrainRegionNode",
@@ -159,7 +176,19 @@
    "CrossModalCommandRef",
    "ERPComponentNode",
    "ElectrodeNode"
-  ]
+  ],
+  "reserved": {
+   "PhysiologicallyConnects": "needs BrainRegion nodes",
+   "SpatialFilterOf": "needs CSP-to-class assignment in the analysis",
+   "EncodesTuning": "needs unit tuning results tied to units",
+   "PhaseLockedTo": "needs LFP phase-locking results",
+   "SSVEPDetectedAt": "needs SSVEP-to-frequency node tie",
+   "ErrorRelated": "needs ERN-to-epoch tie",
+   "CognitiveStateFrom": "needs feature provenance on the state estimate",
+   "DrivesMotorAction": "needs decoded-to-action tie",
+   "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
+   "CommandsRobotJoint": "written by the cross-modal command pass as CommandsKinematicJoint"
+  }
  },
  "CAD": {
   "emitted": [
@@ -170,6 +199,7 @@
    "ConnectsVertex",
    "ConstrainedBy",
    "ConstrainsComponent",
+   "ConstraintLimitsDeformation",
    "DatumOf",
    "DimensionsFeature",
    "DrivenBySketch",
@@ -189,14 +219,12 @@
    "ProvidesActuatorSpec",
    "ProvidesJointGeometry",
    "RequiresMaterial",
+   "ToleranceAffectsAssemblyFit",
    "ToleranceChain",
    "ToleratesFeature"
   ],
   "derived_by_rule": [],
-  "never_emitted": [
-   "ConstraintLimitsDeformation",
-   "ToleranceAffectsAssemblyFit"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "AssemblyConstraintNode",
    "AssemblyNode",
@@ -204,6 +232,7 @@
    "CADDocument",
    "ComponentInstanceNode",
    "CrossModalRef",
+   "DeformationNode",
    "DimensionNode",
    "DrawingViewNode",
    "EdgeNode",
@@ -223,7 +252,11 @@
    "DrawingAnnotationNode",
    "JointGeometryNode",
    "SketchConstraintNode"
-  ]
+  ],
+  "reserved": {
+   "ConstraintLimitsDeformation": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. a constraint and a deformation nominate; judged (engineering judgement)",
+   "ToleranceAffectsAssemblyFit": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. tolerance chain + mate nominate; judged"
+  }
  },
  "IMU": {
   "emitted": [
@@ -272,7 +305,8 @@
   "nodes_never_emitted": [
    "BodySegmentNode",
    "MagneticFieldNode"
-  ]
+  ],
+  "reserved": {}
  },
  "audio": {
   "emitted": [
@@ -307,7 +341,14 @@
    "Event",
    "Note",
    "Word"
-  ]
+  ],
+  "reserved": {
+   "TranscribedTo": "written by the speech_links / text cross-modal pass (needs a transcript graph)",
+   "SynchronizedWith": "written by the pairing pass (EEG/video) when a pairing exists",
+   "DescribedBy": "written by the text cross-modal pass",
+   "SimilarTo": "similarity is a judgment/embedding result, not a derivation from time ranges",
+   "RelatesTo": "generic; superseded by the typed relations"
+  }
  },
  "biology": {
   "emitted": [
@@ -391,7 +432,15 @@
    "RegulatoryElementNode",
    "SignalingEventNode",
    "SpatialDomainNode"
-  ]
+  ],
+  "reserved": {
+   "DrivesProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. pathway → biological process: judged",
+   "InhibitsProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "Differentiates": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. cell-type lineage: judged from the cluster markers",
+   "PathologyOf": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "RegulatesOrgan": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesDisease": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged (causal claim) with evidence"
+  }
  },
  "chemistry": {
   "emitted": [
@@ -422,7 +471,12 @@
    "Bond",
    "Property",
    "Ring"
-  ]
+  ],
+  "reserved": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for chemistry",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text / code that implements the molecule model: crosslink pass"
+  }
  },
  "code": {
   "emitted": [
@@ -459,7 +513,13 @@
    "Export",
    "Method",
    "Module"
-  ]
+  ],
+  "reserved": {
+   "RelatesTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "AlternativeTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
+   "Refactors": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code"
+  }
  },
  "control": {
   "emitted": [
@@ -474,6 +534,7 @@
    "FedByIMUSensor",
    "FeedbackFrom",
    "FeedforwardTo",
+   "GainScheduledBy",
    "IdentifiedAs",
    "ImplementedInCode",
    "LinkQualityFromEM",
@@ -483,6 +544,7 @@
    "NoisyFrom",
    "OptimalGainFor",
    "OutputToPole",
+   "OutputToZero",
    "OutputsTrajectory",
    "PlantIsKinematicChain",
    "ProvenInMath",
@@ -496,10 +558,7 @@
   "derived_by_rule": [
    "SetPointFor"
   ],
-  "never_emitted": [
-   "GainScheduledBy",
-   "OutputToZero"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "ActuatorNode",
    "ControlSystem",
@@ -512,22 +571,30 @@
    "NoiseSourceNode",
    "PlantNode",
    "PoleNode",
+   "ScheduleVariableNode",
    "SensorNode",
    "SimulationResultNode",
    "StabilityAnalysisNode",
    "TransferFunctionNode",
-   "VerificationResultNode"
+   "VerificationResultNode",
+   "ZeroTargetNode"
   ],
   "nodes_never_emitted": [
    "CrossModalRef",
    "IdentifiedModelNode",
    "SetPointNode",
    "ZeroNode"
-  ]
+  ],
+  "reserved": {
+   "OutputToZero": "needs a regulation target; not in the model files",
+   "GainScheduledBy": "needs the scheduling variable; not exposed"
+  }
  },
  "depth": {
   "emitted": [
+   "AbovePlane",
    "AdjacentCluster",
+   "BelowPlane",
    "ColorAlignedWithImage",
    "ContactSurfaceForHaptic",
    "ContributesTo3DScene",
@@ -538,10 +605,12 @@
    "FusedWithSonar",
    "FusedWithThermal",
    "NavigableSpaceForRobot",
+   "NormalField",
    "Occludes",
    "PlottedOnGeoMap",
    "ReconstructedFrom",
    "RegisteredTo",
+   "ScanCoverage",
    "SegmentedFrom",
    "SupportedBy",
    "SurfaceGeometryOf"
@@ -549,12 +618,7 @@
   "derived_by_rule": [
    "DistanceTo"
   ],
-  "never_emitted": [
-   "AbovePlane",
-   "BelowPlane",
-   "NormalField",
-   "ScanCoverage"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "ChangeDetectionNode",
    "ClassifiedObjectNode",
@@ -562,6 +626,7 @@
    "DepthMapNode",
    "DepthScene",
    "ExtractedPlaneNode",
+   "NormalFieldNode",
    "OcclusionRegionNode",
    "OccupancyGridNode",
    "PointClusterNode",
@@ -573,7 +638,13 @@
    "NormalVectorField",
    "PointCloudNode",
    "RegistrationResultNode"
-  ]
+  ],
+  "reserved": {
+   "AbovePlane": "needs the scene's up-axis convention, which the analysis does not declare (normal sign is ambiguous)",
+   "BelowPlane": "same: up-axis convention not declared",
+   "ScanCoverage": "needs sensor poses",
+   "NormalField": "needs per-point normals stored on the graph"
+  }
  },
  "dna": {
   "emitted": [
@@ -611,27 +682,35 @@
    "CDS",
    "Domain",
    "Motif"
-  ]
+  ],
+  "reserved": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "RegulatedBy": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "Regulates": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text describing the sequence: crosslink pass"
+  }
  },
  "eeg": {
   "emitted": [
+   "CausesChange",
    "Contains",
    "CorrelatesWith",
    "Follows",
    "OccursDuring",
    "Overlaps",
-   "Precedes"
+   "Precedes",
+   "RecordedBy"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "CausesChange",
    "ConnectedTo",
-   "DescribedBy",
-   "RecordedBy"
+   "DescribedBy"
   ],
   "nodes_emitted": [
    "Artifact",
    "Channel",
+   "Device",
    "Event",
    "Recording",
    "SleepStage"
@@ -641,13 +720,20 @@
    "Connectivity",
    "ERP",
    "Epoch"
-  ]
+  ],
+  "reserved": {
+   "RecordedBy": "needs a Device/Subject node the analysis does not carry",
+   "ConnectedTo": "needs electrode positions (montage), not in the analysis",
+   "CausesChange": "needs a causal/effective-connectivity result",
+   "DescribedBy": "written by the eeg_trials / text link pass"
+  }
  },
  "electromagnetic": {
   "emitted": [
    "AntennaPatternOf",
    "CoverageOf",
    "DetectedIn",
+   "DiffractsAround",
    "DoAPointsTo",
    "FrequencyAdjacentTo",
    "InterfererOf",
@@ -663,15 +749,13 @@
    "PropagationThrough3D",
    "ReflectsFrom",
    "SameEmitterAs",
+   "TDOALocalizes",
    "TemporallyCorrelatedWith",
    "TransmitsTo",
    "VictimOf"
   ],
   "derived_by_rule": [],
-  "never_emitted": [
-   "DiffractsAround",
-   "TDOALocalizes"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "AntennaPatternNode",
    "CoverageMapNode",
@@ -684,15 +768,19 @@
    "PropagationModelNode",
    "PropagationPathNode",
    "SignalEmitterNode",
-   "SpectrumSnapshotNode"
+   "SpectrumSnapshotNode",
+   "TDOALocalizationNode"
   ],
   "nodes_never_emitted": [
    "FrequencyAllocationNode",
    "InterferenceSourceNode",
    "MultipathComponentNode",
-   "TDOALocalizationNode",
    "UnclassifiedSignalNode"
-  ]
+  ],
+  "reserved": {
+   "DiffractsAround": "needs edge geometry + frequency model",
+   "TDOALocalizes": "needs ≥ 3 synchronised receivers"
+  }
  },
  "geospatial": {
   "emitted": [
@@ -701,17 +789,21 @@
    "AnchorIMUTrajectory",
    "Anchors3DScene",
    "Borders",
+   "ChangedTo",
    "ConnectsTo",
    "ContainsEmitter",
    "ContainsPOI",
+   "DerivedFromTerrain",
    "DescribedByText",
    "ElevationAffects",
    "Encloses",
    "HasElevationProfile",
+   "Intersects",
    "LocatedAt",
    "LocatedIn",
    "NavigationAreaFor",
    "NearTo",
+   "NeighborOf",
    "OnRoute",
    "Overlaps",
    "OverlaysEMCoverage",
@@ -727,11 +819,7 @@
   "derived_by_rule": [],
   "never_emitted": [
    "Adjacent",
-   "ChangedTo",
-   "DerivedFromTerrain",
-   "GeocodedFrom",
-   "Intersects",
-   "NeighborOf"
+   "GeocodedFrom"
   ],
   "nodes_emitted": [
    "ChangeRegionNode",
@@ -756,7 +844,15 @@
    "RasterLayerNode",
    "TopologyNode",
    "TrajectoryPointNode"
-  ]
+  ],
+  "reserved": {
+   "Intersects": "on bounding boxes it equals Overlaps ∪ Borders ∪ Within (not duplicated); exact polygon intersection needs geometry",
+   "Adjacent": "synonym of Borders without a distance rule",
+   "NeighborOf": "needs a distance rule not in the analysis",
+   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "ChangedTo": "needs two dated versions of a feature",
+   "DerivedFromTerrain": "needs the DEM the feature was derived from"
+  }
  },
  "haptic": {
   "emitted": [
@@ -808,7 +904,8 @@
   "nodes_never_emitted": [
    "SensorGeometryNode",
    "TorqueProfileNode"
-  ]
+  ],
+  "reserved": {}
  },
  "hyperspectral": {
   "emitted": [
@@ -824,19 +921,18 @@
    "MaterialCrossValidatedWithSonar",
    "MaterialOnSurface3D",
    "PartOf",
-   "SimilarSpectralCurve",
-   "SpectralSignatureOf",
-   "TissueLinkedToProteomics",
-   "UnmixesTo"
-  ],
-  "derived_by_rule": [],
-  "never_emitted": [
    "Precedes",
+   "SimilarSpectralCurve",
    "SpatiallyAdjacentTo",
+   "SpectralSignatureOf",
    "StressIndicatorOf",
    "TemporalChangeFrom",
+   "TissueLinkedToProteomics",
+   "UnmixesTo",
    "VegetationIndexOf"
   ],
+  "derived_by_rule": [],
+  "never_emitted": [],
   "nodes_emitted": [
    "AbsorptionFeatureNode",
    "AnomalyNode",
@@ -847,6 +943,7 @@
    "MaterialComponentNode",
    "PlantStressNode",
    "SpectralSignatureNode",
+   "TemporalObservationNode",
    "UnmixedPixelNode",
    "VegetationHealthNode",
    "VegetationIndexNode"
@@ -856,9 +953,15 @@
    "ChemicalMapNode",
    "CrossModalMaterialRef",
    "GeographicRegionNode",
-   "SpectralLibraryEntry",
-   "TemporalObservationNode"
-  ]
+   "SpectralLibraryEntry"
+  ],
+  "reserved": {
+   "Precedes": "nodes carry no time (chunk index only)",
+   "SpatiallyAdjacentTo": "nodes carry no spatial extent",
+   "VegetationIndexOf": "no explicit id from an index to the assessed region/health node",
+   "StressIndicatorOf": "no explicit id from a stress indicator to the health node",
+   "TemporalChangeFrom": "needs two dated cubes"
+  }
  },
  "image": {
   "emitted": [
@@ -892,7 +995,14 @@
   ],
   "nodes_never_emitted": [
    "Quality"
-  ]
+  ],
+  "reserved": {
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for image",
+   "Describes": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): caption text → image: crosslink",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code that renders it: crosslink",
+   "Represents": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): image ↔ entity: crosslink / judged"
+  }
  },
  "kinematics": {
   "emitted": [
@@ -906,6 +1016,7 @@
    "EndEffectorOf",
    "FeedsControlSystem",
    "FollowedByJoint",
+   "GRFAppliesAt",
    "GaitCycleHasPhase",
    "GaitPhaseContainsEvent",
    "GearMatesTo",
@@ -923,19 +1034,18 @@
    "SegmentDistal",
    "SegmentProximal",
    "StepEventOccursIn",
+   "TransmittedThrough",
    "WorkspaceOf"
   ],
   "derived_by_rule": [],
-  "never_emitted": [
-   "GRFAppliesAt",
-   "TransmittedThrough"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "BodySegmentNode",
    "CrossModalRef",
    "EndEffectorNode",
    "GaitCycleNode",
    "GaitPhaseNode",
+   "GroundReactionNode",
    "JointNode",
    "KinematicChainNode",
    "KinematicsSystem",
@@ -952,7 +1062,11 @@
    "COMTrajectoryNode",
    "JointMomentNode",
    "MechanismJointNode"
-  ]
+  ],
+  "reserved": {
+   "TransmittedThrough": "needs the transmission chain",
+   "GRFAppliesAt": "needs ground-reaction-force data"
+  }
  },
  "math": {
   "emitted": [
@@ -1016,7 +1130,17 @@
    "Theorem",
    "Undefined",
    "Vector"
-  ]
+  ],
+  "reserved": {
+   "Derives": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Implies": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Generalizes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Specializes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "Contradicts": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
+   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code implementing it: crosslink",
+   "RepresentedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): expression ↔ rendering: crosslink"
+  }
  },
  "network": {
   "emitted": [
@@ -1028,6 +1152,7 @@
    "ConnectedViaSwitch",
    "ControlPlaneOf",
    "DependsOnService",
+   "EncapsulatedIn",
    "FirewalledBy",
    "ForwardedBy",
    "GeoReferenced",
@@ -1036,6 +1161,8 @@
    "InSubnet",
    "InVLAN",
    "LoadBalancedBy",
+   "MirroredBy",
+   "NAT_ted_To",
    "PlacedIn3D",
    "ResolvedBy",
    "RoutedThrough",
@@ -1046,10 +1173,7 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "AuthenticatedBy",
-   "EncapsulatedIn",
-   "MirroredBy",
-   "NAT_ted_To"
+   "AuthenticatedBy"
   ],
   "nodes_emitted": [
    "AnomalyNode",
@@ -1061,6 +1185,7 @@
    "K8sServiceNode",
    "LoadBalancerNode",
    "NetworkScene",
+   "OverlayNetworkNode",
    "RouterNode",
    "RoutingEntryNode",
    "SecurityZoneNode",
@@ -1073,11 +1198,16 @@
    "ASPathNode",
    "BGPPeerNode",
    "NetworkSegmentNode",
-   "OverlayNetworkNode",
    "ServiceDependencyNode",
    "TopTalkerNode",
    "WirelessAPNode"
-  ]
+  ],
+  "reserved": {
+   "AuthenticatedBy": "needs an authentication product from the traffic analysis",
+   "EncapsulatedIn": "needs packet-level data",
+   "MirroredBy": "needs SPAN config",
+   "NAT_ted_To": "needs NAT table"
+  }
  },
  "proteomics": {
   "emitted": [
@@ -1093,6 +1223,7 @@
    "Cleaves",
    "CodingSequenceIn",
    "CoexpressedWith",
+   "ColocalizesWithProtein",
    "Dephosphorylates",
    "DerivedFromGene",
    "DifferentiallyExpressed",
@@ -1127,9 +1258,7 @@
    "Ubiquitinates"
   ],
   "derived_by_rule": [],
-  "never_emitted": [
-   "ColocalizesWithProtein"
-  ],
+  "never_emitted": [],
   "nodes_emitted": [
    "ActiveSiteNode",
    "BindingSiteNode",
@@ -1161,11 +1290,15 @@
    "PeptideNode",
    "ProteinIsoformNode",
    "UbiquitinationNode"
-  ]
+  ],
+  "reserved": {
+   "ColocalizesWithProtein": "needs localisation data"
+  }
  },
  "radar": {
   "emitted": [
    "Affects",
+   "AssociatedWeather",
    "ComposedOf",
    "Contains",
    "ContributesTo3DGeometry",
@@ -1173,6 +1306,7 @@
    "DerivedFromPulse",
    "DetectedAtRange",
    "FeedsKinematicModel",
+   "FormsImageOf",
    "IdentifiesChemicalComposition",
    "InterferesWith",
    "InterferesWithEM",
@@ -1190,13 +1324,11 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "AssociatedWeather",
    "CausedBy",
    "Contradicts",
    "Elaborates",
    "Enables",
    "ForkedFrom",
-   "FormsImageOf",
    "FunctionalRole",
    "Implies",
    "InstanceOf",
@@ -1230,7 +1362,25 @@
    "PolarimetricDecompositionNode",
    "RangeDopplerCell",
    "SARImagePatch"
-  ]
+  ],
+  "reserved": {
+   "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
+   "PartOf": "membership is carried by Contains/TracksTarget",
+   "AssociatedWeather": "no weather-cell ↔ target id in the analysis (VelocityVector.associated_target_id is a velocity association)",
+   "FormsImageOf": "needs SAR image → scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets",
+   "Performs": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Implies": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Contradicts": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Elaborates": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Summarizes": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Supports": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "CausedBy": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Enables": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "Prevents": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "FunctionalRole": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "InstanceOf": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
+   "ForkedFrom": "no fork concept in a radar capture"
+  }
  },
  "sonar": {
   "emitted": [
@@ -1254,14 +1404,14 @@
    "RefractedBy",
    "ScatteredBy",
    "ShadowedBy",
+   "SpeciesSignature",
    "VocalizationLinksToSound"
   ],
   "derived_by_rule": [],
   "never_emitted": [
    "FormsImageOf",
    "GeoreferencedAt",
-   "PartOf",
-   "SpeciesSignature"
+   "PartOf"
   ],
   "nodes_emitted": [
    "AcousticPoint3D",
@@ -1280,6 +1430,7 @@
    "SonarEcho",
    "SonarScene",
    "SonarTarget",
+   "SpeciesNode",
    "SubsurfaceLayer",
    "TargetVelocityNode"
   ],
@@ -1289,7 +1440,13 @@
    "SideScanStripe",
    "SonarTrack",
    "SubsurfaceFeatureNode"
-  ]
+  ],
+  "reserved": {
+   "PartOf": "membership is carried by Contains",
+   "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "SpeciesSignature": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. target spectrum → species: judged"
+  }
  },
  "sound": {
   "emitted": [
@@ -1343,7 +1500,12 @@
    "BackgroundEventNode",
    "GeographicLocationNode",
    "TemporalContextNode"
-  ]
+  ],
+  "reserved": {
+   "ExpressesState": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. call → behavioural state: judged",
+   "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges",
+   "AmplitudeModulatedBy": "needs the modulation analysis"
+  }
  },
  "text": {
   "emitted": [
@@ -1577,19 +1739,24 @@
    "Vocative",
    "WhPhrase",
    "Word"
-  ]
+  ],
+  "reserved": {}
  },
  "thermal": {
   "emitted": [
+   "AdjacentColdRegion",
    "AnomalyRelativeTo",
    "CrossFusedWithRadar",
    "EmissivityCorrelatesWithHSI",
    "EmitsHeat",
+   "EvolutionOf",
    "FeedbackToControl",
    "FusedWithVisible",
    "GeneratedByFriction",
+   "GradientBetween",
    "HeatFluxThrough",
    "IndicatesMaterialState",
+   "IsothermEncloses",
    "LinkedToBiology",
    "PlottedOnGeoMap",
    "TemporallyPrecedes",
@@ -1599,19 +1766,16 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "AdjacentColdRegion",
    "AffectsBiologicalProcess",
    "CausesContraction",
-   "CausesExpansion",
-   "EvolutionOf",
-   "GradientBetween",
-   "IsothermEncloses"
+   "CausesExpansion"
   ],
   "nodes_emitted": [
    "BiologicalSignatureNode",
    "BoundaryNode",
    "ColdspotNode",
    "CrossModalRef",
+   "FrameNode",
    "HeatFluxNode",
    "HeatSourceNode",
    "HotspotNode",
@@ -1627,7 +1791,16 @@
   "nodes_never_emitted": [
    "EmissivityZoneNode",
    "GeographicLocationNode"
-  ]
+  ],
+  "reserved": {
+   "AdjacentColdRegion": "needs region geometry",
+   "GradientBetween": "needs a gradient product between regions",
+   "IsothermEncloses": "needs isotherm contour geometry",
+   "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
+   "EvolutionOf": "needs a time series of fields"
+  }
  },
  "video": {
   "emitted": [
@@ -1657,6 +1830,13 @@
    "Shot",
    "Video"
   ],
-  "nodes_never_emitted": []
+  "nodes_never_emitted": [],
+  "reserved": {
+   "SynchronizedWith": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
+   "AppearsIn": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): entity (image / text) → video shot: crosslink",
+   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for video",
+   "TranscribedAs": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): speech transcript graph: crosslink / speech_links"
+  }
  }
 }

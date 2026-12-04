@@ -161,3 +161,4 @@ Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; 
 
 ### L8. Not re-verified
 `CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (older open lines, not triaged one by one). Stub sweeps look for particular shapes, so a fake success of another shape could remain. J11 (EEG band power) is marked built from the ledger and an action that exists, not from a run.
+- 2026-12-03 J16: built the graph query console and the relationship coverage panel. STILL OPEN from the J16 list (audit doc 2026-11-25 §8): cell explorer, profile page, gate / validation timeline, corpus / speaker composition and bias dashboard, Lexicon view, EEG trial / window browser, span-out inspector, fan-out / campaign monitor, acquisition wishlist, per-modality profile views, zero-edge graph list.

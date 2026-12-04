@@ -1,6 +1,8 @@
 import React from "react";
 import PanelShell from "../components/PanelShell";
 import ConfettiViewer from "../views/capture/ConfettiViewer";
+import GraphQueryConsole from "../views/capture/GraphQueryConsole";
+import RelationshipCoverageView from "../views/capture/RelationshipCoverageView";
 import CorrelationView from "../views/capture/CorrelationView";
 import DecisionReviewPanel from "../views/capture/DecisionReviewPanel";
 import ModelSwitchTimeline from "../views/capture/ModelSwitchTimeline";
@@ -23,6 +25,8 @@ export const CapturePanel: React.FC = () => (
     { id: "confetti", label: "Confetti bursts", render: (projectId) => (<><ConfettiViewer projectId={projectId} /></>) },
     { id: "reliability", label: "Reliability", render: (projectId) => (<><ReliabilityDashboard projectId={projectId} /></>) },
     { id: "review-store", label: "Review store", render: () => (<><ReviewStoreView /></>) },
+    { id: "graph-query", label: "Graph query", render: () => (<><GraphQueryConsole /></>) },
+    { id: "relationship-coverage", label: "Relationship coverage", render: () => (<><RelationshipCoverageView /></>) },
     ]}
   />
 );
