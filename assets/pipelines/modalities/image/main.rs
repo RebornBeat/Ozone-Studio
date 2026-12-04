@@ -1085,7 +1085,36 @@ async fn persist_image_graph(graph: &mut ImageGraph) -> Result<(), String> {
 // EXECUTION
 // ============================================================================
 
+/// Runs one action. 2026-12-03: a successful action that returns a typed result also returns `analysis`, the form `CreateGraph` reads. Its required fields are MEASURED
+/// from the same media with every optional detector off — nothing is filled in. When that measurement fails, `analysis_absent` says why and there is no `analysis`.
 pub async fn execute(input: Value) -> Result<Value, String> {
+    let request = input.clone();
+    let mut out = execute_action(input).await?;
+    if out["success"] == serde_json::json!(true) && out.get("analysis").is_none() {
+        match carried_analysis(request, &out["action"], &out["result"]).await {
+            Ok(Some(analysis)) => out["analysis"] = analysis,
+            Ok(None) => {}
+            Err(why) => out["analysis_absent"] = serde_json::json!(why),
+        }
+    }
+    Ok(out)
+}
+
+/// The `analysis` of one successful action: Analyze's result is already one; ArtStudy's goes into the analysis measured from the same image.
+async fn carried_analysis(request: Value, action: &Value, result: &Value) -> Result<Option<Value>, String> {
+    match action.as_str() {
+        Some("Analyze") => return Ok(Some(result.clone())),
+        Some("ArtStudy") => {}
+        _ => return Ok(None),
+    }
+    let request: ImageModalityInput = serde_json::from_value(request).map_err(|e| format!("cannot re-read the request: {e}"))?;
+    let ImageAction::ArtStudy { image_data } = &request.action else { return Ok(None) };
+    let mut analysis = analyze_image(image_data, AnalysisDepth::default(), false, false, false, false, false).await?;
+    analysis.art_study = Some(serde_json::from_value(result.clone()).map_err(|e| format!("the study cannot be placed in the analysis: {e}"))?);
+    serde_json::to_value(analysis).map(Some).map_err(|e| e.to_string())
+}
+
+async fn execute_action(input: Value) -> Result<Value, String> {
     let start_time = std::time::Instant::now();
 
     // Honest refusal for a text-only "mention" with no real raw image data
@@ -3158,5 +3187,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_analysis_result_is_the_analysis_and_other_actions_carry_nothing() {
+        let request = serde_json::json!({ "action": { "type": "GetGraph", "graph_id": 1 } });
+        let result = serde_json::json!({ "measured": true });
+        assert_eq!(carried_analysis(request.clone(), &serde_json::json!("Analyze"), &result).await, Ok(Some(result.clone())));
+        assert_eq!(carried_analysis(request, &serde_json::json!("GetGraph"), &result).await, Ok(None));
     }
 }

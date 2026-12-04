@@ -1017,7 +1017,50 @@ pub struct SegmentResult {
 // EXECUTION
 // ============================================================================
 
+/// Runs one action. 2026-12-03: a successful action that returns a typed result also returns `analysis`, the form `CreateGraph` reads. Its required fields are MEASURED
+/// from the same media with every optional detector off — nothing is filled in. When that measurement fails, `analysis_absent` says why and there is no `analysis`.
 pub async fn execute(input: Value) -> Result<Value, String> {
+    let request = input.clone();
+    let mut out = execute_action(input).await?;
+    if out["success"] == serde_json::json!(true) && out.get("analysis").is_none() {
+        match carried_analysis(request, &out["action"], &out["result"]).await {
+            Ok(Some(analysis)) => out["analysis"] = analysis,
+            Ok(None) => {}
+            Err(why) => out["analysis_absent"] = serde_json::json!(why),
+        }
+    }
+    Ok(out)
+}
+
+/// The `analysis` of one successful action: Analyze's result is already one; the others put their result into the analysis measured from the same audio.
+async fn carried_analysis(request: Value, action: &Value, result: &Value) -> Result<Option<Value>, String> {
+    let action = action.as_str().unwrap_or("");
+    if action == "Analyze" { return Ok(Some(result.clone())); }
+    if !matches!(action, "Transcribe" | "Diarize" | "AnalyzeMusic" | "DetectEvents") { return Ok(None); }
+    // an engine that says it produced nothing is not carried
+    if !result["absent_reason"].is_null() || result.as_array().map_or(false, |a| a.is_empty()) { return Ok(None); }
+    let request: AudioModalityInput = serde_json::from_value(request).map_err(|e| format!("cannot re-read the request: {e}"))?;
+    let data = match &request.action {
+        AudioAction::Transcribe { audio_data, .. } | AudioAction::Diarize { audio_data, .. } | AudioAction::AnalyzeMusic { audio_data, .. } | AudioAction::DetectEvents { audio_data, .. } => audio_data,
+        _ => return Ok(None),
+    };
+    let mut analysis = analyze_audio(data, AnalysisDepth::default(), false, false, false, false).await?;
+    let read = |e: serde_json::Error| format!("the {action} result cannot be placed in the analysis: {e}");
+    match action {
+        "Transcribe" => analysis.transcription = Some(serde_json::from_value(result.clone()).map_err(read)?),
+        "Diarize" => analysis.speakers = serde_json::from_value::<DiarizationResult>(result.clone()).map_err(read)?.speakers,
+        "AnalyzeMusic" => analysis.music_analysis = Some(serde_json::from_value(result.clone()).map_err(read)?),
+        _ => analysis.audio_events = serde_json::from_value(result.clone()).map_err(read)?,
+    }
+    // a reason recorded while measuring with the detectors off no longer holds for the part just supplied
+    // AnalyzeMusic keeps its own reasons inside `music_analysis`
+    if let Some(part) = match action { "Transcribe" => Some("transcription"), "Diarize" => Some("diarization"), "DetectEvents" => Some("events"), _ => None } {
+        analysis.absent.remove(part);
+    }
+    serde_json::to_value(analysis).map(Some).map_err(|e| e.to_string())
+}
+
+async fn execute_action(input: Value) -> Result<Value, String> {
     let start_time = std::time::Instant::now();
 
     // Honest refusal for a text-only "mention" with no real raw audio data
@@ -3779,5 +3822,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_analysis_result_is_the_analysis_and_other_actions_carry_nothing() {
+        let request = serde_json::json!({ "action": { "type": "GetGraph", "graph_id": 1 } });
+        let result = serde_json::json!({ "measured": true });
+        assert_eq!(carried_analysis(request.clone(), &serde_json::json!("Analyze"), &result).await, Ok(Some(result.clone())));
+        assert_eq!(carried_analysis(request, &serde_json::json!("GetGraph"), &result).await, Ok(None));
     }
 }

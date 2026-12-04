@@ -774,7 +774,38 @@ pub struct HookResult {
 // EXECUTION
 // ============================================================================
 
+/// Runs one action. 2026-12-03: a successful action that returns a typed result also returns `analysis`, the form `CreateGraph` reads. Its required fields are MEASURED
+/// from the same media with every optional detector off — nothing is filled in. When that measurement fails, `analysis_absent` says why and there is no `analysis`.
 pub async fn execute(input: Value) -> Result<Value, String> {
+    let request = input.clone();
+    let mut out = execute_action(input).await?;
+    if out["success"] == serde_json::json!(true) && out.get("analysis").is_none() {
+        match carried_analysis(request, &out["action"], &out["result"]).await {
+            Ok(Some(analysis)) => out["analysis"] = analysis,
+            Ok(None) => {}
+            Err(why) => out["analysis_absent"] = serde_json::json!(why),
+        }
+    }
+    Ok(out)
+}
+
+/// The `analysis` of one successful action: Analyze's result is already one; scenes and tracks go into the analysis probed from the same video.
+async fn carried_analysis(request: Value, action: &Value, result: &Value) -> Result<Option<Value>, String> {
+    let action = action.as_str().unwrap_or("");
+    if action == "Analyze" { return Ok(Some(result.clone())); }
+    if !matches!(action, "DetectScenes" | "TrackObjects") || result.as_array().map_or(true, |a| a.is_empty()) { return Ok(None); }
+    let request: VideoModalityInput = serde_json::from_value(request).map_err(|e| format!("cannot re-read the request: {e}"))?;
+    let data = match &request.action {
+        VideoAction::DetectScenes { video_data, .. } | VideoAction::TrackObjects { video_data, .. } => video_data,
+        _ => return Ok(None),
+    };
+    let mut analysis = analyze_video(data, AnalysisDepth::default(), 0.0, false, false, false, false).await?;
+    let read = |e: serde_json::Error| format!("the {action} result cannot be placed in the analysis: {e}");
+    if action == "DetectScenes" { analysis.scenes = serde_json::from_value(result.clone()).map_err(read)?; } else { analysis.object_tracks = serde_json::from_value(result.clone()).map_err(read)?; }
+    serde_json::to_value(analysis).map(Some).map_err(|e| e.to_string())
+}
+
+async fn execute_action(input: Value) -> Result<Value, String> {
     let start_time = std::time::Instant::now();
 
     // Honest refusal for a text-only "mention" with no real raw video data
@@ -2671,4 +2702,17 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     for i in 1..n { let mut bit = n >> 1; while j & bit != 0 { j ^= bit; bit >>= 1; } j |= bit; if i < j { re.swap(i, j); im.swap(i, j); } }
     let mut len = 2; while len <= n { let ang = -2.0 * std::f64::consts::PI / len as f64; for s in (0..n).step_by(len) { for k in 0..len / 2 { let (c, sn) = ((ang * k as f64).cos(), (ang * k as f64).sin()); let (a, b) = (s + k, s + k + len / 2);
         let (tr, ti) = (re[b] * c - im[b] * sn, re[b] * sn + im[b] * c); re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } } len <<= 1; }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_analysis_result_is_the_analysis_and_other_actions_carry_nothing() {
+        let request = serde_json::json!({ "action": { "type": "GetGraph", "graph_id": 1 } });
+        let result = serde_json::json!({ "measured": true });
+        assert_eq!(carried_analysis(request.clone(), &serde_json::json!("Analyze"), &result).await, Ok(Some(result.clone())));
+        assert_eq!(carried_analysis(request, &serde_json::json!("GetGraph"), &result).await, Ok(None));
+    }
 }
