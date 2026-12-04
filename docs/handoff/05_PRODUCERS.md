@@ -4,10 +4,33 @@ A builder can only emit an edge if some code (or the caller of `CreateGraph`) fi
 whether a TEXT SEARCH finds code inside that crate that fills it. "NONE FOUND" means: a reader, detector or tool is the next piece of work (or the field is meant to come from a
 caller / model). The search can miss producers built in unusual ways, and "found" does not mean it works.
 
+**"only from an analysis action result"** (2026-12-03): the list is filled in the `analysis` an analysis action returns, when that action is run and succeeds; nothing reads it from a linked file,
+and no step creates a graph from it automatically. In chemistry, `molecules` / `reactions`, and in math, `parse_result` / `proof_analysis`, are carried the same way (the scan cannot see them).
+Audio, image and video action results are NOT carried: their analysis structures require measured fields (duration, size …) that a lone result does not state.
+
 **Important:** a reader that builds a graph DIRECTLY (KGML, SBML, BioPAX, GMT, network dumps, interaction lists, OrthoXML, GFF3 …) does not fill these lists at all; its edges appear through that
 reader even where this table says NONE FOUND for the same modality.
 
 Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_ALL_2026-12-02.md` §E, §F, F.1, F.2.
+
+## Verdicts for the unfilled lists
+One verdict for every graph input list that has no producer (written 2026-12-03). These are ASSESSMENTS from what each field means and which readers exist; they were NOT proven against sample files. `gen_handoff.py` joins them to its scan and names any list that has none here.
+
+| kind | lists |
+|---|---|
+| FORMAT | 101 |
+| COMPUTE | 97 |
+| STATED | 51 |
+| MODEL | 35 |
+| EXTERNAL | 8 |
+
+```
+FORMAT  a file format states it: write or extend a native reader (the note names where it is stated)
+COMPUTE computable from data the crate already reads: write the algorithm; its settings must be stated by the caller, and it needs data to check it against
+MODEL   recognition or judgement: needs a trained model or a judged call site (rules only nominate)
+STATED  only the caller, a person, an experiment or an instrument log states it: pass it in `analysis`; a file reader only if a file that carries it is chosen
+EXTERNAL needs a database or engine that is the owner's decision to add
+```
 
 ## 3D — 44 of 54 list fields have no producer found
 | structure | field | type | filled at |
@@ -67,7 +90,55 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ThreeDAnalysisResult | custom_attributes | `Vec<CustomAttributeInfo>` | **NONE FOUND** |
 | ThreeDAnalysisResult | libraries | `Vec<LibraryInfo>` | **NONE FOUND** |
 
-## BCI — 22 of 24 list fields have no producer found
+### 3D: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| vertex_weights | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| shader_textures | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| nla_blends | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| collections | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| curves | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| surfaces | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| volumes | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| metaballs | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| grease_pencil_layers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| armatures | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| constraints | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| vertex_groups | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| actions | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| fcurves | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| drivers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| nla_tracks | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| modifiers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| geometry_node_trees | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| rigid_bodies | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| soft_bodies | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| cloth_sims | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| fluid_domains | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| smoke_domains | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| particle_systems | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| hair_systems | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| force_fields | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| dynamic_paint_surfaces | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| physics_caches | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| shader_nodes | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| textures | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| lights | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| cameras | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| speakers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| render_settings | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| render_layers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| compositor_trees | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| vse_strips | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| motion_tracks | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| tracking_markers | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| solved_cameras | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+| spatial_relationships | COMPUTE | from vertex positions: bounds overlap / containment / distance with a caller-stated tolerance |
+| id_properties | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| custom_attributes | FORMAT | glTF extensions / nodes (KHR_lights_punctual, cameras, skins, morph weights, extras); extend the glTF reader |
+| libraries | FORMAT | stated only by .blend: needs a native .blend reader or a stated export from Blender |
+
+## BCI — 16 of 24 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | BCIStatedLinks | regions | `Vec<BCIRegion>` | **NONE FOUND** |
@@ -79,59 +150,98 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | BCIStatedLinks | actions | `Vec<BCIAction>` | **NONE FOUND** |
 | BCIAnalysisResult | paradigm | `Option<BCIParadigm>` | main.rs:95 |
 | BCIAnalysisResult | neural_signals | `Vec<NeuralSignal>` | **NONE FOUND** |
-| BCIAnalysisResult | spike_units | `Vec<SpikeUnit>` | main.rs:2157 |
+| BCIAnalysisResult | spike_units | `Vec<SpikeUnit>` | main.rs:2179 |
 | BCIAnalysisResult | spike_trains | `Vec<SpikeTrain>` | **NONE FOUND** |
 | BCIAnalysisResult | lfp_bands | `Vec<LFPBand>` | **NONE FOUND** |
 | BCIAnalysisResult | motor_imagery_epochs | `Vec<MotorImageryEpoch>` | **NONE FOUND** |
-| BCIAnalysisResult | decoded_motor_outputs | `Vec<DecodedMotorOutput>` | **NONE FOUND** |
+| BCIAnalysisResult | decoded_motor_outputs | `Vec<DecodedMotorOutput>` | only from an analysis action result, main.rs:2099 |
 | BCIAnalysisResult | csp_components | `Vec<CSPComponent>` | **NONE FOUND** |
-| BCIAnalysisResult | p300_responses | `Vec<P300Response>` | **NONE FOUND** |
-| BCIAnalysisResult | ssvep_responses | `Vec<SSVEPResponse>` | **NONE FOUND** |
+| BCIAnalysisResult | p300_responses | `Vec<P300Response>` | only from an analysis action result, main.rs:2100 |
+| BCIAnalysisResult | ssvep_responses | `Vec<SSVEPResponse>` | only from an analysis action result, main.rs:2101 |
 | BCIAnalysisResult | erp_components | `Vec<ERPComponent>` | **NONE FOUND** |
-| BCIAnalysisResult | cognitive_states | `Vec<CognitiveStateEstimate>` | **NONE FOUND** |
-| BCIAnalysisResult | bci_commands | `Vec<BCICommand>` | **NONE FOUND** |
-| BCIAnalysisResult | decoder_calibration | `Option<DecoderCalibration>` | **NONE FOUND** |
+| BCIAnalysisResult | cognitive_states | `Vec<CognitiveStateEstimate>` | only from an analysis action result, main.rs:2102 |
+| BCIAnalysisResult | bci_commands | `Vec<BCICommand>` | only from an analysis action result, main.rs:2103 |
+| BCIAnalysisResult | decoder_calibration | `Option<DecoderCalibration>` | only from an analysis action result, main.rs:2104 |
 | BCIAnalysisResult | feedback_events | `Vec<FeedbackEvent>` | **NONE FOUND** |
 | BCIAnalysisResult | electrode_labels | `Vec<String>` | **NONE FOUND** |
 | BCIAnalysisResult | impedances_kohm | `Vec<f32>` | **NONE FOUND** |
 
-## CAD — 11 of 22 list fields have no producer found
+### BCI: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| regions | STATED | experiment design / montage / subject log |
+| region_connections | STATED | experiment design / montage / subject log |
+| tuning | COMPUTE | from epochs and labels the caller states (CSP, ERP averaging, tuning curves, phase locking, features) |
+| phase_locking | COMPUTE | from epochs and labels the caller states (CSP, ERP averaging, tuning curves, phase locking, features) |
+| error_ties | STATED | experiment design / montage / subject log |
+| state_features | COMPUTE | from epochs and labels the caller states (CSP, ERP averaging, tuning curves, phase locking, features) |
+| actions | STATED | experiment design / montage / subject log |
+| neural_signals | FORMAT | EDF+ / BDF annotations, BrainVision or NWB carry channel names, spike times and band signals |
+| spike_trains | FORMAT | EDF+ / BDF annotations, BrainVision or NWB carry channel names, spike times and band signals |
+| lfp_bands | FORMAT | EDF+ / BDF annotations, BrainVision or NWB carry channel names, spike times and band signals |
+| motor_imagery_epochs | FORMAT | EDF+ / BDF annotations, BrainVision or NWB carry channel names, spike times and band signals |
+| csp_components | COMPUTE | from epochs and labels the caller states (CSP, ERP averaging, tuning curves, phase locking, features) |
+| erp_components | COMPUTE | from epochs and labels the caller states (CSP, ERP averaging, tuning curves, phase locking, features) |
+| feedback_events | STATED | experiment design / montage / subject log |
+| electrode_labels | STATED | experiment design / montage / subject log |
+| impedances_kohm | STATED | experiment design / montage / subject log |
+
+## CAD — 10 of 22 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | CADAnalysisResult | parts | `Vec<PartInfo>` | main.rs:1988 |
 | CADAnalysisResult | assemblies | `Vec<AssemblyInfo>` | **NONE FOUND** |
 | CADAnalysisResult | components | `Vec<ComponentInstance>` | **NONE FOUND** |
-| CADAnalysisResult | features | `Vec<FeatureInfo>` | main.rs:2677 |
+| CADAnalysisResult | features | `Vec<FeatureInfo>` | main.rs:2693 |
 | CADAnalysisResult | sketches | `Vec<SketchInfo>` | **NONE FOUND** |
-| CADAnalysisResult | bodies | `Vec<SolidBodyInfo>` | main.rs:2627 |
+| CADAnalysisResult | bodies | `Vec<SolidBodyInfo>` | main.rs:2643 |
 | CADAnalysisResult | faces | `Vec<FaceInfo>` | brep.rs:98 |
 | CADAnalysisResult | edges | `Vec<CADEdgeInfo>` | iges.rs:36 |
 | CADAnalysisResult | vertices | `Vec<VertexInfo>` | iges.rs:31 |
 | CADAnalysisResult | assembly_constraints | `Vec<AssemblyConstraint>` | **NONE FOUND** |
 | CADAnalysisResult | sketch_constraints | `Vec<SketchConstraint>` | fcstd.rs:52 |
-| CADAnalysisResult | parametric_relations | `Vec<ParametricRelation>` | main.rs:2691 |
+| CADAnalysisResult | parametric_relations | `Vec<ParametricRelation>` | main.rs:2707 |
 | CADAnalysisResult | dimensions | `Vec<DimensionInfo>` | **NONE FOUND** |
-| CADAnalysisResult | tolerances | `Vec<ToleranceInfo>` | main.rs:2647 |
+| CADAnalysisResult | tolerances | `Vec<ToleranceInfo>` | main.rs:2663 |
 | CADAnalysisResult | tolerance_chains | `Vec<StatedToleranceChain>` | **NONE FOUND** |
-| CADAnalysisResult | gdt_frames | `Vec<GDTFrame>` | main.rs:2648 |
+| CADAnalysisResult | gdt_frames | `Vec<GDTFrame>` | main.rs:2664 |
 | CADAnalysisResult | drawing_views | `Vec<DrawingView>` | **NONE FOUND** |
 | CADAnalysisResult | drawing_annotations | `Vec<DrawingAnnotation>` | **NONE FOUND** |
 | CADAnalysisResult | materials | `Vec<CADMaterial>` | **NONE FOUND** |
-| CADAnalysisResult | mass_properties | `Vec<MassProperties>` | main.rs:2188 |
-| CADAnalysisResult | bom_entries | `Vec<BOMEntry>` | **NONE FOUND** |
+| CADAnalysisResult | mass_properties | `Vec<MassProperties>` | main.rs:2204 |
+| CADAnalysisResult | bom_entries | `Vec<BOMEntry>` | only from an analysis action result, main.rs:2055 |
 | CADAnalysisResult | deformations | `Vec<StatedDeformation>` | **NONE FOUND** |
 
-## IMU — 2 of 8 list fields have no producer found
+### CAD: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| assemblies | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| components | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| sketches | FORMAT | stated by native CAD / drawing files (FCStd sketches and TechDraw pages, DXF) |
+| assembly_constraints | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| dimensions | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| tolerance_chains | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| drawing_views | FORMAT | stated by native CAD / drawing files (FCStd sketches and TechDraw pages, DXF) |
+| drawing_annotations | FORMAT | stated by native CAD / drawing files (FCStd sketches and TechDraw pages, DXF) |
+| materials | FORMAT | STEP AP203 / AP214 / AP242 product structure, PMI and materials; extend the STEP reader |
+| deformations | EXTERNAL | results of a structural solver |
+
+## IMU — 1 of 8 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| IMUAnalysisResult | calibration | `Option<IMUCalibration>` | main.rs:2615 |
-| IMUAnalysisResult | ahrs_output | `Option<AHRSOutput>` | main.rs:2231 |
-| IMUAnalysisResult | trajectory | `Option<TrajectoryEstimate>` | main.rs:2238 |
-| IMUAnalysisResult | motion_classification | `Option<MotionClassificationResult>` | main.rs:2243 |
-| IMUAnalysisResult | imu_events | `Vec<IMUEvent>` | main.rs:2559 |
+| IMUAnalysisResult | calibration | `Option<IMUCalibration>` | main.rs:2637 |
+| IMUAnalysisResult | ahrs_output | `Option<AHRSOutput>` | main.rs:2253 |
+| IMUAnalysisResult | trajectory | `Option<TrajectoryEstimate>` | main.rs:2260 |
+| IMUAnalysisResult | motion_classification | `Option<MotionClassificationResult>` | main.rs:2265 |
+| IMUAnalysisResult | imu_events | `Vec<IMUEvent>` | main.rs:2581 |
 | IMUAnalysisResult | shock_events | `Vec<ShockEvent>` | **NONE FOUND** |
-| IMUAnalysisResult | vibration_spectra | `Vec<IMUVibrationSpectrum>` | **NONE FOUND** |
-| IMUAnalysisResult | joint_angle_estimates | `Vec<JointAngleEstimate>` | main.rs:2684 |
+| IMUAnalysisResult | vibration_spectra | `Vec<IMUVibrationSpectrum>` | only from an analysis action result, main.rs:2075 |
+| IMUAnalysisResult | joint_angle_estimates | `Vec<JointAngleEstimate>` | main.rs:2706 |
+
+### IMU: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| shock_events | COMPUTE | threshold crossings on acceleration; the threshold must be stated |
 
 ## audio — 6 of 15 list fields have no producer found
 | structure | field | type | filled at |
@@ -152,15 +262,25 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | MusicAnalysis | energy_curve | `Vec<(f32, f32)>` | main.rs:2113 |
 | MusicAnalysis | valence_curve | `Vec<(f32, f32)>` | **NONE FOUND** |
 
-## biology — 25 of 28 list fields have no producer found
+### audio: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| speakers | MODEL | speaker, genre, instrument and affect recognition |
+| downbeats | COMPUTE | pitch and beat tracking over the decoded samples (shared/acoustics.rs) |
+| melody | COMPUTE | pitch and beat tracking over the decoded samples (shared/acoustics.rs) |
+| genre | MODEL | speaker, genre, instrument and affect recognition |
+| instruments | MODEL | speaker, genre, instrument and affect recognition |
+| valence_curve | MODEL | speaker, genre, instrument and affect recognition |
+
+## biology — 24 of 28 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| BiologyAnalysisResult | pathways | `Vec<BiologicalPathway>` | **NONE FOUND** |
+| BiologyAnalysisResult | pathways | `Vec<BiologicalPathway>` | only from an analysis action result, main.rs:2518 |
 | BiologyAnalysisResult | pathway_interactions | `Vec<PathwayInteraction>` | **NONE FOUND** |
 | BiologyAnalysisResult | metabolites | `Vec<Metabolite>` | **NONE FOUND** |
 | BiologyAnalysisResult | metabolic_reactions | `Vec<MetabolicReaction>` | **NONE FOUND** |
 | BiologyAnalysisResult | regulatory_elements | `Vec<RegulatoryElement>` | **NONE FOUND** |
-| BiologyAnalysisResult | transcription_factors | `Vec<TranscriptionFactor>` | main.rs:2834 |
+| BiologyAnalysisResult | transcription_factors | `Vec<TranscriptionFactor>` | main.rs:2851 |
 | BiologyAnalysisResult | cell_types | `Vec<CellType>` | **NONE FOUND** |
 | BiologyAnalysisResult | cell_clusters | `Vec<CellCluster>` | **NONE FOUND** |
 | BiologyAnalysisResult | cellular_processes | `Vec<CellularProcess>` | **NONE FOUND** |
@@ -177,31 +297,70 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | BiologyAnalysisResult | stated_correlations | `Vec<StatedCorrelation>` | **NONE FOUND** |
 | BiologyAnalysisResult | disease_associations | `Vec<DiseaseAssociation>` | **NONE FOUND** |
 | BiologyAnalysisResult | drug_targets | `Vec<DrugTarget>` | **NONE FOUND** |
-| BiologyAnalysisResult | species_detected | `Vec<SpeciesRecord>` | main.rs:2749 |
+| BiologyAnalysisResult | species_detected | `Vec<SpeciesRecord>` | main.rs:2766 |
 | BiologyAnalysisResult | ecological_interactions | `Vec<EcologicalInteraction>` | **NONE FOUND** |
 | BiologyAnalysisResult | habitat_features | `Vec<HabitatFeature>` | **NONE FOUND** |
-| BiologyAnalysisResult | biodiversity_metrics | `Option<BiodiversityMetrics>` | main.rs:2750 |
+| BiologyAnalysisResult | biodiversity_metrics | `Option<BiodiversityMetrics>` | main.rs:2767 |
 | BiologyAnalysisResult | gene_regulatory_network | `Vec<RegulatoryEdge>` | **NONE FOUND** |
 | BiologyAnalysisResult | protein_interaction_network | `Vec<ProteinInteraction>` | **NONE FOUND** |
 
-## chemistry — 9 of 15 list fields have no producer found
+### biology: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| pathway_interactions | FORMAT | KGML / SBML / BioPAX state these; those readers graph directly and do not fill this list |
+| metabolites | FORMAT | KGML / SBML / BioPAX state these; those readers graph directly and do not fill this list |
+| metabolic_reactions | FORMAT | KGML / SBML / BioPAX state these; those readers graph directly and do not fill this list |
+| regulatory_elements | STATED | annotation of an experiment or study |
+| cell_types | FORMAT | h5ad / 10x / spatial transcriptomics files (no native reader) |
+| cell_clusters | FORMAT | h5ad / 10x / spatial transcriptomics files (no native reader) |
+| cellular_processes | STATED | annotation of an experiment or study |
+| cell_signaling_events | STATED | annotation of an experiment or study |
+| organelles | STATED | annotation of an experiment or study |
+| tissues | STATED | annotation of an experiment or study |
+| tissue_compartments | STATED | annotation of an experiment or study |
+| spatial_domains | FORMAT | h5ad / 10x / spatial transcriptomics files (no native reader) |
+| histology_features | MODEL | histology image recognition |
+| organs | STATED | annotation of an experiment or study |
+| organ_systems | STATED | annotation of an experiment or study |
+| physiological_states | STATED | annotation of an experiment or study |
+| organism_phenotypes | STATED | annotation of an experiment or study |
+| stated_correlations | STATED | annotation of an experiment or study |
+| disease_associations | EXTERNAL | disease / drug databases |
+| drug_targets | EXTERNAL | disease / drug databases |
+| ecological_interactions | STATED | annotation of an experiment or study |
+| habitat_features | STATED | annotation of an experiment or study |
+| gene_regulatory_network | FORMAT | KGML / SBML / BioPAX state these; those readers graph directly and do not fill this list |
+| protein_interaction_network | FORMAT | KGML / SBML / BioPAX state these; those readers graph directly and do not fill this list |
+
+## chemistry — 7 of 15 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| ChemistryAnalysisResult | molecules | `Vec<MoleculeAnalysis>` | **NONE FOUND** |
-| ChemistryAnalysisResult | reactions | `Vec<ReactionAnalysis>` | **NONE FOUND** |
+| ChemistryAnalysisResult | molecules | `Vec<MoleculeAnalysis>` | main.rs:1029 |
+| ChemistryAnalysisResult | reactions | `Vec<ReactionAnalysis>` | main.rs:1029 |
 | ChemistryAnalysisResult | pathways | `Vec<ChemicalPathway>` | **NONE FOUND** |
-| MoleculeAnalysis | atoms | `Vec<Atom>` | main.rs:1348 |
-| MoleculeAnalysis | bonds | `Vec<Bond>` | main.rs:1369 |
-| MoleculeAnalysis | rings | `Vec<Ring>` | main.rs:1494 |
-| MoleculeAnalysis | functional_groups | `Vec<FunctionalGroup>` | main.rs:1424 |
+| MoleculeAnalysis | atoms | `Vec<Atom>` | main.rs:1368 |
+| MoleculeAnalysis | bonds | `Vec<Bond>` | main.rs:1389 |
+| MoleculeAnalysis | rings | `Vec<Ring>` | main.rs:1514 |
+| MoleculeAnalysis | functional_groups | `Vec<FunctionalGroup>` | main.rs:1444 |
 | MoleculeAnalysis | stereochemistry | `Option<Stereochemistry>` | **NONE FOUND** |
-| MoleculeAnalysis | structure_3d | `Option<Structure3D>` | main.rs:1449 |
+| MoleculeAnalysis | structure_3d | `Option<Structure3D>` | main.rs:1469 |
 | MoleculeAnalysis | drug_likeness | `Option<DrugLikeness>` | **NONE FOUND** |
-| MoleculeAnalysis | geometry | `Option<MoleculeGeometry>` | main.rs:1467 |
+| MoleculeAnalysis | geometry | `Option<MoleculeGeometry>` | main.rs:1487 |
 | ReactionAnalysis | mechanism | `Option<ReactionMechanism>` | **NONE FOUND** |
 | ReactionAnalysis | thermodynamics | `Option<ReactionThermodynamics>` | **NONE FOUND** |
 | ReactionAnalysis | kinetics | `Option<ReactionKinetics>` | **NONE FOUND** |
 | ReactionAnalysis | reaction_centers | `Vec<usize>` | **NONE FOUND** |
+
+### chemistry: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| pathways | FORMAT | reaction and pathway files (RXN / RDF, KGML) |
+| stereochemistry | COMPUTE | from the molecular graph (CIP assignment, rule-based filters) |
+| drug_likeness | COMPUTE | from the molecular graph (CIP assignment, rule-based filters) |
+| mechanism | EXTERNAL | needs reference data or a quantum / kinetics engine |
+| thermodynamics | EXTERNAL | needs reference data or a quantum / kinetics engine |
+| kinetics | EXTERNAL | needs reference data or a quantum / kinetics engine |
+| reaction_centers | FORMAT | reaction and pathway files (RXN / RDF, KGML) |
 
 ## code — 0 of 10 list fields have no producer found
 | structure | field | type | filled at |
@@ -217,38 +376,47 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | CodeAnalysisResult | entry_points | `Vec<String>` | main.rs:2768 |
 | CodeAnalysisResult | call_sequence | `Vec<CallSequenceEntry>` | main.rs:2768 |
 
-## control — 11 of 16 list fields have no producer found
+## control — 5 of 16 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | StabilityAnalysis | poles | `Vec<Pole>` | main.rs:1753 |
 | ControlStatedLinks | regulation_to_zero | `Vec<RegulationTarget>` | **NONE FOUND** |
 | ControlStatedLinks | gain_schedules | `Vec<GainSchedule>` | **NONE FOUND** |
-| ControlAnalysisResult | plants | `Vec<PlantModel>` | main.rs:2425 |
-| ControlAnalysisResult | controllers | `Vec<Controller>` | **NONE FOUND** |
-| ControlAnalysisResult | sensors | `Vec<Sensor>` | main.rs:3106 |
+| ControlAnalysisResult | plants | `Vec<PlantModel>` | main.rs:2448 |
+| ControlAnalysisResult | controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2411 |
+| ControlAnalysisResult | sensors | `Vec<Sensor>` | main.rs:3129 |
 | ControlAnalysisResult | actuators | `Vec<Actuator>` | **NONE FOUND** |
 | ControlAnalysisResult | feedback_loops | `Vec<FeedbackLoop>` | **NONE FOUND** |
-| ControlAnalysisResult | identified_models | `Vec<IdentifiedModel>` | **NONE FOUND** |
-| ControlAnalysisResult | stability_analyses | `Vec<StabilityAnalysis>` | main.rs:2422 |
-| ControlAnalysisResult | frequency_responses | `Vec<FrequencyResponseData>` | **NONE FOUND** |
-| ControlAnalysisResult | simulation_results | `Vec<SimulationResult>` | **NONE FOUND** |
-| ControlAnalysisResult | verification_results | `Vec<VerificationResult>` | main.rs:3067 |
-| ControlAnalysisResult | designed_controllers | `Vec<Controller>` | **NONE FOUND** |
+| ControlAnalysisResult | identified_models | `Vec<IdentifiedModel>` | only from an analysis action result, main.rs:2417 |
+| ControlAnalysisResult | stability_analyses | `Vec<StabilityAnalysis>` | main.rs:2445 |
+| ControlAnalysisResult | frequency_responses | `Vec<FrequencyResponseData>` | only from an analysis action result, main.rs:2414 |
+| ControlAnalysisResult | simulation_results | `Vec<SimulationResult>` | only from an analysis action result, main.rs:2415 |
+| ControlAnalysisResult | verification_results | `Vec<VerificationResult>` | main.rs:3090 |
+| ControlAnalysisResult | designed_controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2412 |
 | ControlAnalysisResult | mpc_problems | `Vec<MPCProblem>` | **NONE FOUND** |
-| ControlAnalysisResult | lqr_solutions | `Vec<LQRSolution>` | **NONE FOUND** |
+| ControlAnalysisResult | lqr_solutions | `Vec<LQRSolution>` | only from an analysis action result, main.rs:2418 |
 
-## depth — 14 of 17 list fields have no producer found
+### control: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| regulation_to_zero | STATED | the system design states it |
+| gain_schedules | COMPUTE | design methods over a stated plant; weights and operating points must be stated |
+| actuators | STATED | the system design states it |
+| feedback_loops | STATED | the system design states it |
+| mpc_problems | COMPUTE | design methods over a stated plant; weights and operating points must be stated |
+
+## depth — 12 of 17 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | DepthStatedLinks | surface_of | `Vec<DepthSurfaceOf>` | **NONE FOUND** |
-| DepthStatedLinks | cluster_volumes | `Vec<DepthClusterVolume>` | main.rs:2033 |
+| DepthStatedLinks | cluster_volumes | `Vec<DepthClusterVolume>` | main.rs:2051 |
 | DepthStatedLinks | mesh_sources | `Vec<DepthMeshSource>` | **NONE FOUND** |
 | DepthStatedLinks | registrations | `Vec<DepthRegistration>` | **NONE FOUND** |
 | DepthStatedLinks | cluster_normals | `Vec<DepthClusterNormal>` | **NONE FOUND** |
 | DepthAnalysisResult | depth_maps | `Vec<DepthMap>` | **NONE FOUND** |
-| DepthAnalysisResult | point_clusters | `Vec<PointCluster>` | main.rs:2035 |
-| DepthAnalysisResult | extracted_planes | `Vec<ExtractedPlane>` | **NONE FOUND** |
-| DepthAnalysisResult | reconstructed_meshes | `Vec<ReconstructedMesh>` | **NONE FOUND** |
+| DepthAnalysisResult | point_clusters | `Vec<PointCluster>` | main.rs:2053 |
+| DepthAnalysisResult | extracted_planes | `Vec<ExtractedPlane>` | only from an analysis action result, main.rs:1901 |
+| DepthAnalysisResult | reconstructed_meshes | `Vec<ReconstructedMesh>` | only from an analysis action result, main.rs:1900 |
 | DepthAnalysisResult | surface_patches | `Vec<SurfacePatch>` | **NONE FOUND** |
 | DepthAnalysisResult | occlusion_regions | `Vec<OcclusionRegion>` | **NONE FOUND** |
 | DepthAnalysisResult | change_detections | `Vec<ChangeRegion>` | **NONE FOUND** |
@@ -257,6 +425,22 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | DepthAnalysisResult | sensor_type | `Option<DepthSensorType>` | main.rs:250 |
 | DepthAnalysisResult | scan_positions | `Vec<ScanPosition>` | **NONE FOUND** |
 | DepthAnalysisResult | classification_labels | `Vec<LiDARClassLabel>` | **NONE FOUND** |
+
+### depth: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| surface_of | STATED | capture setup: which surface, mesh source, scan position, labels |
+| mesh_sources | STATED | capture setup: which surface, mesh source, scan position, labels |
+| registrations | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| cluster_normals | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| depth_maps | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| surface_patches | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| occlusion_regions | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| change_detections | COMPUTE | registration, normals, depth maps, patches, occlusion and change between stated clouds |
+| classified_objects | MODEL | object and scene recognition |
+| scene_understanding | MODEL | object and scene recognition |
+| scan_positions | STATED | capture setup: which surface, mesh source, scan position, labels |
+| classification_labels | STATED | capture setup: which surface, mesh source, scan position, labels |
 
 ## dna — 0 of 4 list fields have no producer found
 | structure | field | type | filled at |
@@ -297,7 +481,29 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | EMAnalysisResult | interference_events | `Vec<InterferenceEvent>` | **NONE FOUND** |
 | EMAnalysisResult | interference_sources | `Vec<InterferenceSource>` | **NONE FOUND** |
 
-## geospatial — 13 of 19 list fields have no producer found
+### electromagnetic: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| obstructions | STATED | survey / link design: obstacles, pattern ownership, envelopes, modelled paths |
+| pattern_of | STATED | survey / link design: obstacles, pattern ownership, envelopes, modelled paths |
+| envelopes | STATED | survey / link design: obstacles, pattern ownership, envelopes, modelled paths |
+| model_paths | STATED | survey / link design: obstacles, pattern ownership, envelopes, modelled paths |
+| diffractions | STATED | survey / link design: obstacles, pattern ownership, envelopes, modelled paths |
+| spectrum_snapshots | COMPUTE | from IQ samples (SigMF is read): spectra, occupancy, detection; thresholds stated |
+| frequency_occupancy | COMPUTE | from IQ samples (SigMF is read): spectra, occupancy, detection; thresholds stated |
+| detected_signals | COMPUTE | from IQ samples (SigMF is read): spectra, occupancy, detection; thresholds stated |
+| unclassified_signals | COMPUTE | from IQ samples (SigMF is read): spectra, occupancy, detection; thresholds stated |
+| emitters | MODEL | emitter and interference-source identification |
+| doa_estimates | COMPUTE | from array geometry and synchronised captures, or from stated antennas and terrain |
+| tdoa_localizations | COMPUTE | from array geometry and synchronised captures, or from stated antennas and terrain |
+| propagation_paths | COMPUTE | from array geometry and synchronised captures, or from stated antennas and terrain |
+| coverage_maps | COMPUTE | from array geometry and synchronised captures, or from stated antennas and terrain |
+| propagation_models | COMPUTE | from array geometry and synchronised captures, or from stated antennas and terrain |
+| antenna_patterns | FORMAT | antenna pattern files (MSI / NSMA) |
+| interference_events | COMPUTE | from IQ samples (SigMF is read): spectra, occupancy, detection; thresholds stated |
+| interference_sources | MODEL | emitter and interference-source identification |
+
+## geospatial — 11 of 19 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | GeoStatedLinks | versions | `Vec<GeoVersionChange>` | **NONE FOUND** |
@@ -310,15 +516,30 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | GeoAnalysisResult | trajectories | `Vec<GeoTrajectory>` | **NONE FOUND** |
 | GeoAnalysisResult | terrain_models | `Vec<TerrainModel>` | **NONE FOUND** |
 | GeoAnalysisResult | elevation_profiles | `Vec<ElevationProfile>` | **NONE FOUND** |
-| GeoAnalysisResult | raster_layers | `Vec<RasterLayer>` | **NONE FOUND** |
+| GeoAnalysisResult | raster_layers | `Vec<RasterLayer>` | only from an analysis action result, main.rs:2242 |
 | GeoAnalysisResult | topology | `Option<GeoTopology>` | **NONE FOUND** |
 | GeoAnalysisResult | connectivity_graph | `Vec<RoadNetworkEdge>` | **NONE FOUND** |
-| GeoAnalysisResult | coverage_areas | `Vec<CoverageArea>` | **NONE FOUND** |
+| GeoAnalysisResult | coverage_areas | `Vec<CoverageArea>` | only from an analysis action result, main.rs:2243 |
 | GeoAnalysisResult | viewsheds | `Vec<Viewshed>` | **NONE FOUND** |
 | GeoAnalysisResult | flood_zones | `Vec<FloodZone>` | **NONE FOUND** |
 | GeoAnalysisResult | change_regions | `Vec<GeoChangeRegion>` | **NONE FOUND** |
-| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2450 |
-| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2450 |
+| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2469 |
+| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2469 |
+
+### geospatial: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| versions | FORMAT | GeoJSON / Shapefile / GPX / OSM history |
+| terrain_sources | STATED | which source a terrain came from |
+| boundaries | FORMAT | GeoJSON / Shapefile / GPX / OSM history |
+| trajectories | FORMAT | GeoJSON / Shapefile / GPX / OSM history |
+| terrain_models | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
+| elevation_profiles | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
+| topology | FORMAT | GeoJSON / Shapefile / GPX / OSM history |
+| connectivity_graph | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
+| viewsheds | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
+| flood_zones | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
+| change_regions | COMPUTE | from the elevation grid (dem.rs) and vector layers; observer, level and tolerance stated |
 
 ## haptic — 18 of 21 list fields have no producer found
 | structure | field | type | filled at |
@@ -345,26 +566,61 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | GripAnalysis | contact_points | `Vec<ContactPoint>` | **NONE FOUND** |
 | GripAnalysis | object_pose_estimate | `Option<ObjectPoseEstimate>` | **NONE FOUND** |
 
-## hyperspectral — 12 of 17 list fields have no producer found
+### haptic: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| slides | STATED | the instrument or experiment records which surfaces, contacts and objects |
+| deformations | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| contact_events | STATED | the instrument or experiment records which surfaces, contacts and objects |
+| contact_sequence | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| pressure_maps | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| torque_profiles | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| shear_force_vectors | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| vibration_events | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| vibration_spectra | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| texture_descriptors | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| texture_classification | MODEL | texture / material / pose recognition |
+| compliance_model | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| material_identification | MODEL | texture / material / pose recognition |
+| deformation_maps | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| contact_geometry | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| grip_analysis | COMPUTE | from force / pressure / vibration time series; sensor calibration and thresholds stated |
+| contact_points | STATED | the instrument or experiment records which surfaces, contacts and objects |
+| object_pose_estimate | MODEL | texture / material / pose recognition |
+
+## hyperspectral — 9 of 17 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | HyperspectralAnalysisResult | temporal_observations | `Vec<DatedObservation>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | wavelengths_nm | `Vec<f32>` | main.rs:1510 |
 | HyperspectralAnalysisResult | spectral_signatures | `Vec<SpectralSignature>` | main.rs:1509 |
 | HyperspectralAnalysisResult | endmembers | `Vec<Endmember>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2338 |
+| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2359 |
 | HyperspectralAnalysisResult | materials | `Vec<MaterialComponent>` | main.rs:1066 |
 | HyperspectralAnalysisResult | material_map | `Option<MaterialMap>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | chemical_maps | `Vec<ChemicalMap>` | **NONE FOUND** |
+| HyperspectralAnalysisResult | chemical_maps | `Vec<ChemicalMap>` | only from an analysis action result, main.rs:2210 |
 | HyperspectralAnalysisResult | chemical_components | `Vec<ChemicalComponent>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | vegetation_indices | `Vec<SpectralIndexResult>` | **NONE FOUND** |
+| HyperspectralAnalysisResult | vegetation_indices | `Vec<SpectralIndexResult>` | only from an analysis action result, main.rs:2212 |
 | HyperspectralAnalysisResult | vegetation_health | `Option<VegetationHealthMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | plant_stress_indicators | `Vec<PlantStressIndicator>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2431 |
+| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2452 |
 | HyperspectralAnalysisResult | anomaly_pixels | `Vec<AnomalyPixel>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | land_cover_map | `Option<LandCoverMap>` | **NONE FOUND** |
+| HyperspectralAnalysisResult | land_cover_map | `Option<LandCoverMap>` | only from an analysis action result, main.rs:2213 |
 | HyperspectralAnalysisResult | classified_classes | `Vec<LandCoverClass>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | bad_band_mask | `Vec<u32>` | **NONE FOUND** |
+
+### hyperspectral: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| temporal_observations | STATED | acquisition series and bad-band list (ENVI header `bbl` can state the latter) |
+| endmembers | COMPUTE | from the cube: endmember extraction, anomaly scores; counts and thresholds stated |
+| material_map | MODEL | classification against a library or trained model |
+| chemical_components | MODEL | classification against a library or trained model |
+| vegetation_health | MODEL | classification against a library or trained model |
+| plant_stress_indicators | MODEL | classification against a library or trained model |
+| anomaly_pixels | COMPUTE | from the cube: endmember extraction, anomaly scores; counts and thresholds stated |
+| classified_classes | MODEL | classification against a library or trained model |
+| bad_band_mask | STATED | acquisition series and bad-band list (ENVI header `bbl` can state the latter) |
 
 ## image — 7 of 8 list fields have no producer found
 | structure | field | type | filled at |
@@ -378,31 +634,55 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | CompositionAnalysis | leading_lines | `Vec<LeadingLine>` | **NONE FOUND** |
 | CompositionAnalysis | depth_layers | `Vec<DepthLayer>` | **NONE FOUND** |
 
-## kinematics — 11 of 22 list fields have no producer found
+### image: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| objects | MODEL | object, region, text and face recognition (or an OCR tool) |
+| regions | MODEL | object, region, text and face recognition (or an OCR tool) |
+| text_regions | MODEL | object, region, text and face recognition (or an OCR tool) |
+| faces | MODEL | object, region, text and face recognition (or an OCR tool) |
+| focal_points | COMPUTE | saliency, line detection, depth ordering |
+| leading_lines | COMPUTE | saliency, line detection, depth ordering |
+| depth_layers | COMPUTE | saliency, line detection, depth ordering |
+
+## kinematics — 9 of 22 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2324 |
+| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2341 |
 | KinematicsAnalysisResult | joints | `Vec<Joint>` | bvh.rs:14 |
 | KinematicsAnalysisResult | links | `Vec<Link>` | main.rs:1482 |
 | KinematicsAnalysisResult | end_effectors | `Vec<EndEffector>` | **NONE FOUND** |
-| KinematicsAnalysisResult | workspace_volumes | `Vec<WorkspaceVolume>` | **NONE FOUND** |
+| KinematicsAnalysisResult | workspace_volumes | `Vec<WorkspaceVolume>` | only from an analysis action result, main.rs:2159 |
 | KinematicsAnalysisResult | reachable_poses | `Vec<ReachablePose>` | **NONE FOUND** |
 | KinematicsAnalysisResult | singularities | `Vec<SingularityPoint>` | **NONE FOUND** |
-| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2394 |
-| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2395 |
-| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2381 |
+| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2411 |
+| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2412 |
+| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2398 |
 | KinematicsAnalysisResult | ground_reaction_forces | `Vec<GRFData>` | **NONE FOUND** |
-| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2434 |
-| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2449 |
+| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2451 |
+| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2466 |
 | KinematicsAnalysisResult | joint_moments | `Vec<JointMoment>` | **NONE FOUND** |
 | KinematicsAnalysisResult | center_of_mass_trajectory | `Vec<COMPoint>` | **NONE FOUND** |
 | KinematicsAnalysisResult | mechanism_links | `Vec<MechanismLink>` | main.rs:1469 |
 | KinematicsAnalysisResult | mechanism_joints | `Vec<MechanismJoint>` | main.rs:1470 |
 | KinematicsAnalysisResult | transmission_ratios | `Vec<TransmissionRatio>` | **NONE FOUND** |
-| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2177 |
+| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2194 |
 | KinematicsAnalysisResult | bio_mech_mappings | `Vec<BioMechMapping>` | **NONE FOUND** |
-| KinematicsAnalysisResult | planned_trajectories | `Vec<PlannedTrajectory>` | **NONE FOUND** |
+| KinematicsAnalysisResult | planned_trajectories | `Vec<PlannedTrajectory>` | only from an analysis action result, main.rs:2158 |
 | KinematicsAnalysisResult | grf_sites | `Vec<GrfSite>` | **NONE FOUND** |
+
+### kinematics: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| end_effectors | FORMAT | URDF / MJCF / SDF / OSIM state end links, transmissions and mappings |
+| reachable_poses | COMPUTE | from the chain, joint ranges and recorded motion / force data |
+| singularities | COMPUTE | from the chain, joint ranges and recorded motion / force data |
+| ground_reaction_forces | COMPUTE | from the chain, joint ranges and recorded motion / force data |
+| joint_moments | COMPUTE | from the chain, joint ranges and recorded motion / force data |
+| center_of_mass_trajectory | COMPUTE | from the chain, joint ranges and recorded motion / force data |
+| transmission_ratios | FORMAT | URDF / MJCF / SDF / OSIM state end links, transmissions and mappings |
+| bio_mech_mappings | FORMAT | URDF / MJCF / SDF / OSIM state end links, transmissions and mappings |
+| grf_sites | STATED | force-plate placement |
 
 ## math — 9 of 10 list fields have no producer found
 | structure | field | type | filled at |
@@ -415,10 +695,23 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ProofAnalysis | scope_tree | `Option<ScopeTree>` | **NONE FOUND** |
 | ProofAnalysis | dependencies | `Vec<StepDependency>` | **NONE FOUND** |
 | ProofAnalysis | content_keywords | `Vec<String>` | **NONE FOUND** |
-| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1475 |
+| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1493 |
 | MathAnalysisResult | proof_analysis | `Option<ProofAnalysis>` | **NONE FOUND** |
 
-## network — 17 of 24 list fields have no producer found
+### math: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| steps | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| axioms_used | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| theorems_used | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| definitions_used | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| gaps | MODEL | finding a gap in a proof is a judgement |
+| scope_tree | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| dependencies | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| content_keywords | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+| proof_analysis | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
+
+## network — 16 of 24 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2059 |
@@ -439,24 +732,44 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | NetworkAnalysisResult | bgp_peers | `Vec<BGPPeer>` | **NONE FOUND** |
 | NetworkAnalysisResult | vlans | `Vec<VLAN>` | **NONE FOUND** |
 | NetworkAnalysisResult | security_zones | `Vec<SecurityZone>` | **NONE FOUND** |
-| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | **NONE FOUND** |
-| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2548 |
-| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2608 |
+| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | only from an analysis action result, main.rs:2363 |
+| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2568 |
+| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2628 |
 | NetworkAnalysisResult | cloud_vpcs | `Vec<CloudVPC>` | **NONE FOUND** |
 | NetworkAnalysisResult | overlay_networks | `Vec<OverlayNetwork>` | **NONE FOUND** |
 | NetworkAnalysisResult | kubernetes_services | `Vec<K8sService>` | **NONE FOUND** |
 
-## proteomics — 16 of 30 list fields have no producer found
+### network: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| subnets | FORMAT | device configurations and dumps; extend netconf.rs |
+| routers | FORMAT | device configurations and dumps; extend netconf.rs |
+| switches | FORMAT | device configurations and dumps; extend netconf.rs |
+| firewalls | FORMAT | device configurations and dumps; extend netconf.rs |
+| load_balancers | FORMAT | device configurations and dumps; extend netconf.rs |
+| wireless_aps | FORMAT | device configurations and dumps; extend netconf.rs |
+| services | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
+| service_dependencies | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
+| top_talkers | COMPUTE | counted from a packet capture (pcap.rs) |
+| protocol_distribution | COMPUTE | counted from a packet capture (pcap.rs) |
+| bgp_peers | FORMAT | device configurations and dumps; extend netconf.rs |
+| vlans | FORMAT | device configurations and dumps; extend netconf.rs |
+| security_zones | FORMAT | device configurations and dumps; extend netconf.rs |
+| cloud_vpcs | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
+| overlay_networks | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
+| kubernetes_services | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
+
+## proteomics — 13 of 30 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | ProteomicsAnalysisResult | proteins | `Vec<Protein>` | main.rs:1630 |
 | ProteomicsAnalysisResult | protein_isoforms | `Vec<ProteinIsoform>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2525 |
+| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2544 |
 | ProteomicsAnalysisResult | domains | `Vec<ProteinDomain>` | main.rs:1635 |
 | ProteomicsAnalysisResult | active_sites | `Vec<ActiveSite>` | main.rs:1637 |
 | ProteomicsAnalysisResult | binding_sites | `Vec<BindingSite>` | main.rs:1638 |
 | ProteomicsAnalysisResult | structural_motifs | `Vec<StructuralMotif>` | main.rs:1636 |
-| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2529 |
+| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2548 |
 | ProteomicsAnalysisResult | ptms | `Vec<PostTranslationalModification>` | main.rs:1650 |
 | ProteomicsAnalysisResult | glycosylation_sites | `Vec<GlycosylationSite>` | main.rs:1644 |
 | ProteomicsAnalysisResult | ubiquitination_sites | `Vec<UbiquitinationSite>` | **NONE FOUND** |
@@ -465,22 +778,39 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ProteomicsAnalysisResult | signal_peptides | `Vec<SignalPeptide>` | main.rs:1640 |
 | ProteomicsAnalysisResult | protein_protein_interactions | `Vec<ProteinProteinInteraction>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | protein_dna_interactions | `Vec<ProteinDNAInteraction>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | protein_ligand_interactions | `Vec<ProteinLigandInteraction>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | protein_ligand_interactions | `Vec<ProteinLigandInteraction>` | only from an analysis action result, main.rs:2473 |
 | ProteomicsAnalysisResult | complexes | `Vec<ProteinComplex>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | expression_data | `Vec<ProteinExpression>` | main.rs:1675 |
 | ProteomicsAnalysisResult | differential_expression | `Vec<DifferentialExpression>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | go_terms | `Vec<GOTermAnnotation>` | main.rs:1658 |
-| ProteomicsAnalysisResult | pathway_memberships | `Vec<PathwayMembership>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | pathway_memberships | `Vec<PathwayMembership>` | only from an analysis action result, main.rs:2474 |
 | ProteomicsAnalysisResult | enzyme_activities | `Vec<EnzymeActivity>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | subcellular_locations | `Vec<SubcellularLocation>` | main.rs:1662 |
-| ProteomicsAnalysisResult | sequence_alignments | `Vec<SequenceAlignment>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | sequence_alignments | `Vec<SequenceAlignment>` | only from an analysis action result, main.rs:2475 |
 | ProteomicsAnalysisResult | orthologs | `Vec<OrthologRelation>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | paralog_clusters | `Vec<ParalogCluster>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | ms_identifications | `Vec<MSIdentification>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | ms_quantifications | `Vec<MSQuantification>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | peptide_evidence | `Vec<PeptideEvidence>` | **NONE FOUND** |
 
-## radar — 15 of 18 list fields have no producer found
+### proteomics: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| protein_isoforms | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| ubiquitination_sites | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| cleavage_sites | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| protein_protein_interactions | EXTERNAL | interaction databases |
+| protein_dna_interactions | EXTERNAL | interaction databases |
+| complexes | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| differential_expression | COMPUTE | statistics over stated replicates / kinetic series |
+| enzyme_activities | COMPUTE | statistics over stated replicates / kinetic series |
+| orthologs | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| paralog_clusters | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| ms_identifications | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| ms_quantifications | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+| peptide_evidence | FORMAT | UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML |
+
+## radar — 13 of 18 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | RadarStatedLinks | detections | `Vec<RadarDetectionLink>` | **NONE FOUND** |
@@ -489,12 +819,12 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | RadarAnalysisResult | operating_mode | `Option<RadarOperatingMode>` | **NONE FOUND** |
 | RadarAnalysisResult | polarizations | `Vec<Polarization>` | **NONE FOUND** |
 | RadarAnalysisResult | range_doppler_map | `Option<RangeDopplerMap>` | **NONE FOUND** |
-| RadarAnalysisResult | sar_images | `Vec<SARImageResult>` | **NONE FOUND** |
-| RadarAnalysisResult | pulse_compressed_profiles | `Vec<RangeProfile>` | main.rs:3136 |
-| RadarAnalysisResult | targets | `Vec<RadarTarget>` | main.rs:2774 |
-| RadarAnalysisResult | target_tracks | `Vec<TargetTrack>` | **NONE FOUND** |
+| RadarAnalysisResult | sar_images | `Vec<SARImageResult>` | only from an analysis action result, main.rs:2474 |
+| RadarAnalysisResult | pulse_compressed_profiles | `Vec<RangeProfile>` | main.rs:3155 |
+| RadarAnalysisResult | targets | `Vec<RadarTarget>` | main.rs:2793 |
+| RadarAnalysisResult | target_tracks | `Vec<TargetTrack>` | only from an analysis action result, main.rs:2475 |
 | RadarAnalysisResult | clutter_regions | `Vec<ClutterRegion>` | **NONE FOUND** |
-| RadarAnalysisResult | weather_patterns | `Vec<WeatherPattern>` | main.rs:2692 |
+| RadarAnalysisResult | weather_patterns | `Vec<WeatherPattern>` | main.rs:2711 |
 | RadarAnalysisResult | precipitation_cells | `Vec<PrecipitationCell>` | **NONE FOUND** |
 | RadarAnalysisResult | material_signatures | `Vec<RadarMaterialSignature>` | **NONE FOUND** |
 | RadarAnalysisResult | polarimetric_decompositions | `Vec<PolarimetricDecomposition>` | **NONE FOUND** |
@@ -502,7 +832,24 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | RadarAnalysisResult | point_cloud_3d | `Vec<RadarPoint3D>` | **NONE FOUND** |
 | RadarAnalysisResult | platform_data | `Option<PlatformData>` | **NONE FOUND** |
 
-## sonar — 18 of 21 list fields have no producer found
+### radar: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| detections | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| lineage | STATED | platform log and collection facts |
+| images_of | STATED | platform log and collection facts |
+| operating_mode | STATED | platform log and collection facts |
+| polarizations | STATED | platform log and collection facts |
+| range_doppler_map | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| clutter_regions | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| precipitation_cells | MODEL | weather and material classification |
+| material_signatures | MODEL | weather and material classification |
+| polarimetric_decompositions | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| velocity_vectors | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| point_cloud_3d | COMPUTE | from I/Q data whose layout is stated; thresholds stated |
+| platform_data | STATED | platform log and collection facts |
+
+## sonar — 17 of 21 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | SonarStatedLinks | echo_detections | `Vec<SonarEchoLink>` | **NONE FOUND** |
@@ -516,36 +863,69 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | SonarAnalysisResult | echo_returns | `Vec<SonarEcho>` | **NONE FOUND** |
 | SonarAnalysisResult | targets | `Vec<SonarTarget>` | **NONE FOUND** |
 | SonarAnalysisResult | clutter_echoes | `Vec<ClutterEcho>` | **NONE FOUND** |
-| SonarAnalysisResult | bathymetry | `Option<BathymetryData>` | main.rs:2080 |
-| SonarAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | **NONE FOUND** |
+| SonarAnalysisResult | bathymetry | `Option<BathymetryData>` | main.rs:2098 |
+| SonarAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:1938 |
 | SonarAnalysisResult | sub_bottom_layers | `Vec<SubBottomLayer>` | **NONE FOUND** |
 | SonarAnalysisResult | subsurface_features | `Vec<SubsurfaceFeature>` | **NONE FOUND** |
 | SonarAnalysisResult | biological_detections | `Vec<BiologicalDetection>` | **NONE FOUND** |
 | SonarAnalysisResult | fish_school_detections | `Vec<FishSchool>` | **NONE FOUND** |
 | SonarAnalysisResult | current_vectors | `Vec<AcousticCurrentVector>` | **NONE FOUND** |
 | SonarAnalysisResult | acoustic_point_cloud | `Vec<AcousticPoint3D>` | **NONE FOUND** |
-| SonarAnalysisResult | propagation_model | `Option<PropagationModel>` | main.rs:2135 |
+| SonarAnalysisResult | propagation_model | `Option<PropagationModel>` | main.rs:2153 |
 | SonarAnalysisResult | platform_data | `Option<SonarPlatformData>` | **NONE FOUND** |
 
-## sound — 13 of 16 list fields have no producer found
+### sonar: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| echo_detections | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| velocities | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| beamforming | FORMAT | survey formats XTF / JSF / S7K / GSF (no native reader) |
+| shadows | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| ray_paths | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| scatterers | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| sound_speed_profile | STATED | survey log, sound-speed cast, platform data |
+| echo_returns | FORMAT | survey formats XTF / JSF / S7K / GSF (no native reader) |
+| targets | MODEL | target, fish-school and biological recognition |
+| clutter_echoes | MODEL | target, fish-school and biological recognition |
+| sub_bottom_layers | FORMAT | survey formats XTF / JSF / S7K / GSF (no native reader) |
+| subsurface_features | MODEL | target, fish-school and biological recognition |
+| biological_detections | MODEL | target, fish-school and biological recognition |
+| fish_school_detections | MODEL | target, fish-school and biological recognition |
+| current_vectors | COMPUTE | echo detection, Doppler, shadows, ray tracing over stated samples and geometry |
+| acoustic_point_cloud | FORMAT | survey formats XTF / JSF / S7K / GSF (no native reader) |
+| platform_data | STATED | survey log, sound-speed cast, platform data |
+
+## sound — 8 of 16 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2259 |
+| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2281 |
 | SoundAnalysisResult | background_events | `Vec<BackgroundSoundEvent>` | **NONE FOUND** |
 | SoundAnalysisResult | vocalizations | `Vec<Vocalization>` | **NONE FOUND** |
-| SoundAnalysisResult | vocalization_units | `Vec<VocalizationUnit>` | **NONE FOUND** |
-| SoundAnalysisResult | species_detections | `Vec<SpeciesDetection>` | **NONE FOUND** |
+| SoundAnalysisResult | vocalization_units | `Vec<VocalizationUnit>` | only from an analysis action result, main.rs:2201 |
+| SoundAnalysisResult | species_detections | `Vec<SpeciesDetection>` | only from an analysis action result, main.rs:2200 |
 | SoundAnalysisResult | individual_identifications | `Vec<IndividualID>` | **NONE FOUND** |
-| SoundAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | **NONE FOUND** |
-| SoundAnalysisResult | echolocation_pulses | `Vec<EcholocationPulse>` | **NONE FOUND** |
+| SoundAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:2203 |
+| SoundAnalysisResult | echolocation_pulses | `Vec<EcholocationPulse>` | only from an analysis action result, main.rs:2204 |
 | SoundAnalysisResult | echolocation_sequences | `Vec<EcholocationSequence>` | **NONE FOUND** |
 | SoundAnalysisResult | source_localizations | `Vec<SourceLocalization>` | **NONE FOUND** |
 | SoundAnalysisResult | propagation_paths | `Vec<AcousticPropagationPath>` | **NONE FOUND** |
-| SoundAnalysisResult | acoustic_scene | `Option<AcousticScene>` | **NONE FOUND** |
+| SoundAnalysisResult | acoustic_scene | `Option<AcousticScene>` | only from an analysis action result, main.rs:2202 |
 | SoundAnalysisResult | ambient_noise_profile | `Option<AmbientNoiseProfile>` | **NONE FOUND** |
 | SoundAnalysisResult | soundscape_indices | `Vec<SoundscapeIndex>` | **NONE FOUND** |
-| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2259 |
-| SoundAnalysisResult | modulations | `Vec<EventModulation>` | main.rs:2248 |
+| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2281 |
+| SoundAnalysisResult | modulations | `Vec<EventModulation>` | main.rs:2270 |
+
+### sound: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| background_events | MODEL | source, vocalisation and individual recognition |
+| vocalizations | MODEL | source, vocalisation and individual recognition |
+| individual_identifications | MODEL | source, vocalisation and individual recognition |
+| echolocation_sequences | COMPUTE | from samples and stated microphone geometry: sequences, localisation, noise profile, indices |
+| source_localizations | COMPUTE | from samples and stated microphone geometry: sequences, localisation, noise profile, indices |
+| propagation_paths | COMPUTE | from samples and stated microphone geometry: sequences, localisation, noise profile, indices |
+| ambient_noise_profile | COMPUTE | from samples and stated microphone geometry: sequences, localisation, noise profile, indices |
+| soundscape_indices | COMPUTE | from samples and stated microphone geometry: sequences, localisation, noise profile, indices |
 
 ## text — 0 of 6 list fields have no producer found
 | structure | field | type | filled at |
@@ -557,7 +937,7 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | SentenceAnalysis | relationships | `Vec<ChunkGrammarRelationship>` | main.rs:449 |
 | SentenceAnalysis | sentiment | `Option<SentimentInfo>` | main.rs:5379 |
 
-## thermal — 16 of 19 list fields have no producer found
+## thermal — 15 of 19 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
 | ThermalStatedLinks | bridges | `Vec<ThermalBridge>` | **NONE FOUND** |
@@ -571,14 +951,33 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ThermalAnalysisResult | thermal_gradients | `Vec<ThermalGradient>` | **NONE FOUND** |
 | ThermalAnalysisResult | isothermal_contours | `Vec<IsothermalContour>` | **NONE FOUND** |
 | ThermalAnalysisResult | material_zones | `Vec<ThermalMaterialZone>` | **NONE FOUND** |
-| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1931 |
+| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1950 |
 | ThermalAnalysisResult | land_surface_temp | `Option<LandSurfaceTemp>` | **NONE FOUND** |
 | ThermalAnalysisResult | anomalies | `Vec<ThermalAnomaly>` | main.rs:1168 |
 | ThermalAnalysisResult | temporal_frames | `Vec<ThermalFrameSummary>` | **NONE FOUND** |
-| ThermalAnalysisResult | temporal_trends | `Vec<TemporalTrend>` | **NONE FOUND** |
-| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2039 |
+| ThermalAnalysisResult | temporal_trends | `Vec<TemporalTrend>` | only from an analysis action result, main.rs:1851 |
+| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2058 |
 | ThermalAnalysisResult | heat_sources | `Vec<HeatSource>` | **NONE FOUND** |
 | ThermalAnalysisResult | biological_signatures | `Vec<BiologicalThermalSignature>` | **NONE FOUND** |
+
+### thermal: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| bridges | STATED | building / scene facts and sensor information |
+| flux_through | STATED | building / scene facts and sensor information |
+| adjacent_cold | STATED | building / scene facts and sensor information |
+| geo_extent | STATED | building / scene facts and sensor information |
+| sensor_info | STATED | building / scene facts and sensor information |
+| temperature_histogram | COMPUTE | from radiometric frames whose units are stated |
+| hotspots | COMPUTE | from radiometric frames whose units are stated |
+| coldspots | COMPUTE | from radiometric frames whose units are stated |
+| thermal_gradients | COMPUTE | from radiometric frames whose units are stated |
+| isothermal_contours | COMPUTE | from radiometric frames whose units are stated |
+| material_zones | MODEL | material, heat-source and living-body recognition |
+| land_surface_temp | COMPUTE | from radiometric frames whose units are stated |
+| temporal_frames | COMPUTE | from radiometric frames whose units are stated |
+| heat_sources | MODEL | material, heat-source and living-body recognition |
+| biological_signatures | MODEL | material, heat-source and living-body recognition |
 
 ## video — 4 of 8 list fields have no producer found
 | structure | field | type | filled at |
@@ -591,3 +990,11 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | AudioAnalysis | speech_segments | `Vec<AudioSegment>` | **NONE FOUND** |
 | AudioAnalysis | music_segments | `Vec<AudioSegment>` | **NONE FOUND** |
 | AudioAnalysis | silence_segments | `Vec<AudioSegment>` | main.rs:1338 |
+
+### video: what each unfilled list needs
+| field | kind | how to close it |
+|---|---|---|
+| shots | COMPUTE | shot boundaries and tracks over decoded frames |
+| object_tracks | COMPUTE | shot boundaries and tracks over decoded frames |
+| speech_segments | COMPUTE | run the audio pipeline over the video's sound track and carry its segments |
+| music_segments | COMPUTE | run the audio pipeline over the video's sound track and carry its segments |

@@ -107,6 +107,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `tools/relationship_audit/gen_ui_emitted_edges.py`
 - `tools/state_capture/carry_open_items.py`
 - `tools/state_capture/gen_handoff.py`
+- `tools/state_capture/producer_verdicts.py`
 - `tools/voicebox-presentation/nominate_relations.py`
 - `ui/src/components/PrivacyChip.tsx`
 - `ui/src/components/VaultChip.tsx`
@@ -114,27 +115,32 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `ui/src/views/capture/RelationshipCoverageView.tsx`
 - `ui/src/views/capture/ReviewStoreView.tsx`
 
-## Unit tests in changed files (397); none has been run
+## Unit tests in changed files (416); none has been run
 - `assets/pipelines/general/prompt/main.rs`: exclude_models_survives_the_trip_to_the_host, bitnet_prompt_uses_the_models_own_chat_template, only_trailing_turn_markers_are_trimmed
 - `assets/pipelines/modalities/3D/glue.rs`: raw_arrays_metrics_are_computed_not_defaulted, unsupported_scene_source_is_an_error_not_a_canned_result, procedural_node_without_box_has_no_extent, procedural_box_is_transformed_to_world, mesh_based_spatial_methods_are_refused
 - `assets/pipelines/modalities/3D/mesh_study.rs`: world_transform_scales_the_dimensions_and_a_mirror_keeps_orientation, a_cube_is_all_quads_watertight_and_symmetric, moving_one_corner_breaks_symmetry_and_uniformity, a_triangulated_grid_has_regular_valence_six_inside, uv_density_stretch_flip_and_bounds, a_zero_area_face_is_counted_and_ngons_are_reported, a_cube_with_split_seam_vertices_is_open_as_stored_but_closed_after_welding, real_duck_gltf_is_watertight_after_welding_and_has_uvs
 - `assets/pipelines/modalities/3D/readers.rs`: obj_cube_is_closed_with_unit_volume_and_area_6, obj_open_surface_has_no_volume, obj_negative_indices_and_groups, obj_without_faces_is_an_error_not_an_empty_success, stl_ascii_welds_shared_vertices, stl_binary_roundtrip, stl_garbage_is_refused, ply_ascii_triangle, ply_binary_little_endian_triangle, ply_point_cloud_reports_absence, base64_decodes, gltf_embedded_triangle_with_node_transform, gltf_missing_external_buffer_degrades_to_declared_bounds, gltf_rejects_wrong_version, trs_matrix_and_decompose_roundtrip
+- `assets/pipelines/modalities/BCI/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/CAD/fcstd.rs`: expression_engine_entries_are_read_per_object
+- `assets/pipelines/modalities/CAD/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/CAD/step.rs`: a_flatness_and_a_perpendicularity_to_datum_a_with_their_faces
+- `assets/pipelines/modalities/IMU/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/audio/main.rs`: parse_wav_16bit_stereo, parse_wav_8bit_24bit_and_float32, non_wav_is_rejected_with_ffmpeg_hint, base64_decodes, fft_sine_peaks_at_expected_bin, loudness_of_a_full_scale_997hz_sine_is_about_minus_3_lufs, loudness_is_absent_for_audio_shorter_than_a_block, activity_segments_split_silence_and_tone, spectrogram_is_bounded_and_peaks_in_the_1khz_band, tempo_from_a_click_train, key_estimation_recovers_a_rotated_profile, clipping_and_dropout_events_are_measured, analyze_a_real_wav_file_reports_measured_values_and_absences, analyze_refuses_a_missing_or_non_wav_file, transcribe_and_diarize_are_absent_not_canned, extract_segment_returns_real_samples, test_time_range
 - `assets/pipelines/modalities/biology/biopax.rs`: entities_conversions_controls_and_references
 - `assets/pipelines/modalities/biology/export.rs`: three_formats_escape_and_keep_every_edge
 - `assets/pipelines/modalities/biology/gmt.rs`: sets_members_and_unread_lines
 - `assets/pipelines/modalities/biology/grn.rs`: sources_with_their_distinct_targets
 - `assets/pipelines/modalities/biology/kgml.rs`: entries_relations_reactions_and_entities
+- `assets/pipelines/modalities/biology/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/biology/sbml.rs`: species_reactions_and_stated_modifier_roles
-- `assets/pipelines/modalities/chemistry/main.rs`: test_analyze_molecule, test_analyze_molecule_is_real_not_methanol, test_different_inputs_give_different_answers, test_molfile_geometry_comes_from_coordinates, test_name_and_cas_are_refused_not_guessed, test_reaction_balance_is_computed_and_the_rest_is_absent, test_substructure_and_similarity_are_not_fabricated, test_predict_properties_only_returns_computable_values
+- `assets/pipelines/modalities/chemistry/main.rs`: test_analyze_molecule, test_analyze_molecule_is_real_not_methanol, test_different_inputs_give_different_answers, test_molfile_geometry_comes_from_coordinates, test_name_and_cas_are_refused_not_guessed, test_reaction_balance_is_computed_and_the_rest_is_absent, test_substructure_and_similarity_are_not_fabricated, test_predict_properties_only_returns_computable_values, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/chemistry/molparse.rs`: smiles_ethanol_formula_and_mass, smiles_benzene_and_branches_and_rings, smiles_bracket_charge_and_errors, molfile_water_geometry_is_computed_not_defaulted, flat_molfile_is_a_drawing_not_a_structure, molfile_v3000_and_truncation_are_refused, xyz_infers_bonds_and_never_assumes_hydrogens, pdb_small_reads_coordinates_columns, formula_parser_handles_groups_and_rejects_unknown, rotatable_bonds_butane_has_one, near_contacts_exclude_bonded_and_one_three
 - `assets/pipelines/modalities/code/jsflow.rs`: flow_kinds_strings_templates_regex_and_branches, arrows_nested_functions_keys_and_destructuring_are_not_guessed, arrows_expressions_and_class_methods_are_definitions, destructuring_binds_names_not_keys_or_defaults, identifier_uses_skip_imports_members_keys_strings_and_comments
 - `assets/pipelines/modalities/code/main.rs`: rust_parameters_and_return_type_are_parsed, rust_self_receiver_is_not_a_parameter, python_default_values_and_types_are_parsed, go_space_separated_params_are_parsed, no_parameters_is_a_real_empty_vec_not_a_parse_failure, test_code_suggests_the_real_test_driven_development_methodology, t_c3_cross_process_retrieval_parses_real_disk_shape, python_functions_end_where_their_body_ends_and_calls_attribute_to_the_right_caller, imported_calls_become_external_edges, js_relative_imports_resolve_to_the_exact_project_file_and_externals_stay_unresolved, python_dotted_and_relative_imports_resolve_and_ambiguity_is_reported_not_guessed, rust_crate_self_and_super_paths_resolve_by_module_file_rules, rust_use_paths_yield_module_and_name_pairs, cross_file_resolution_links_the_external_node_to_the_other_files_function_and_records_the_rest_as_unresolved, scoped_names_and_the_listed_dependency_that_pulls_in_a_transitive_one, each_lockfile_shape_names_its_packages, version_constraints_and_features_are_copied_as_written, go_mod_and_pyproject_kinds, shape_nominates_without_any_pattern_word_in_the_name
 - `assets/pipelines/modalities/code/pysyn.rs`: multiline_signature_decorator_docstring_and_nested, data_flow_kinds, uses_skip_imports_members_strings_and_comments
 - `assets/pipelines/modalities/code/rustsyn.rs`: rust_data_flow_kinds
-- `assets/pipelines/modalities/control/main.rs`: matrices_parse_and_a_plant_is_stable_by_its_eigenvalues, poly_roots_real_cubic, poly_roots_complex_pair_and_zero_root, higher_order_poles_are_no_longer_empty, routh_stable_and_unstable_cubics, faddeev_leverrier_charpoly_and_ss2tf, ss2tf_rejects_mimo_honestly, third_order_ss2tf_has_real_denominator, mat_inverse_diag, lqr_scalar_matches_closed_form, lqr_unstabilizable_fails_honestly, first_order_step_metrics_are_computed, simulation_honors_initial_state_and_arbitrary_input, white_noise_is_reproducible_for_a_seed, fopdt_fit_on_third_order_lag
+- `assets/pipelines/modalities/control/main.rs`: matrices_parse_and_a_plant_is_stable_by_its_eigenvalues, poly_roots_real_cubic, poly_roots_complex_pair_and_zero_root, higher_order_poles_are_no_longer_empty, routh_stable_and_unstable_cubics, faddeev_leverrier_charpoly_and_ss2tf, ss2tf_rejects_mimo_honestly, third_order_ss2tf_has_real_denominator, mat_inverse_diag, lqr_scalar_matches_closed_form, lqr_unstabilizable_fails_honestly, first_order_step_metrics_are_computed, simulation_honors_initial_state_and_arbitrary_input, white_noise_is_reproducible_for_a_seed, fopdt_fit_on_third_order_lag, typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/depth/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/depth/pointcloud.rs`: points_in_one_voxel_count_once_and_negative_coordinates_floor, a_floor_and_a_wall_are_found_once_each
 - `assets/pipelines/modalities/dna/align.rs`: global_places_one_affine_gap, local_keeps_only_the_matching_part
 - `assets/pipelines/modalities/dna/gff.rs`: gene_transcript_exon_rows, gtf_ids_state_gene_transcript_membership
@@ -143,32 +149,39 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/dna/vcf.rs`: alleles_kinds_and_absent_values
 - `assets/pipelines/modalities/eeg/edf.rs`: equipment_is_the_fifth_subfield_or_absent
 - `assets/pipelines/modalities/eeg/main.rs`: test_analyze_eeg, measure_recovers_a_known_alpha_sine, test_frequency_bands, names_give_grid_positions_and_other_labels_none
-- `assets/pipelines/modalities/electromagnetic/main.rs`: a_complex_tone_appears_at_its_own_frequency
+- `assets/pipelines/modalities/electromagnetic/main.rs`: a_complex_tone_appears_at_its_own_frequency, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/electromagnetic/sigmf.rs`: meta_and_integer_samples
 - `assets/pipelines/modalities/geospatial/dem.rs`: pit_filled_wall_hides_and_watershed_collects, a_plane_rising_to_the_east, a_projected_float_grid_is_placed_and_a_geographic_one_refused
 - `assets/pipelines/modalities/geospatial/geometry.rs`: point_in_polygon_respects_holes, polygon_within_vertices_edges_and_holes, overlap_adjacent_and_disjoint, region_relations_directional_within_and_one_relation_per_pair, point_gets_smallest_containing_region_only, lines_cross_touch_and_pass_through, near_relations_threshold_and_k, grid_index_is_complete_for_oversize_and_small_boxes, mercator_round_trip_and_domain, geojson_reads_all_geometry_kinds_and_crs, wkt_reads_points_lines_polygons_multi_and_srid, csv_points_reads_rows_and_counts_bad_ones, geom_attributes_round_trip_polygon_with_holes_and_detect_truncation, ring_centroid_of_square
-- `assets/pipelines/modalities/haptic/main.rs`: header_named_columns_give_samples_profiles_and_peaks
-- `assets/pipelines/modalities/hyperspectral/main.rs`: a_single_gaussian_dip_is_measured_at_its_centre_with_its_depth
+- `assets/pipelines/modalities/geospatial/main.rs`: typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/haptic/main.rs`: header_named_columns_give_samples_profiles_and_peaks, typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/hyperspectral/main.rs`: a_single_gaussian_dip_is_measured_at_its_centre_with_its_depth, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/hyperspectral/real.rs`: header_parses_multiline_wavelengths_and_interleaves_index_correctly, reads_f32_cube_and_computes_ndvi_only_with_named_bands, no_wavelengths_means_ndvi_absent_not_zero, truncated_data_file_is_refused, inverse_of_identity_and_singular_detected, a_spectral_library_keeps_its_names_and_scale
 - `assets/pipelines/modalities/image/main.rs`: test_analyze_image, test_create_graph, art_study_becomes_zone_nodes_with_spatial_relationships_in_the_graph, test_bounding_box_operations, test_color_analysis, solid_red_png_has_real_pixel_stats, checkerboard_has_edges_and_two_dominant_colors, geometry_is_an_image_px_grid_and_semantics_stay_absent, analyze_colors_false_skips_dominant_colors_with_a_reason, png_chunks_give_color_space_and_density_facts, exif_orientation_and_dimensions_are_parsed, bmp_and_webp_headers_report_dimensions, unknown_bytes_are_an_error_not_a_guess, oversized_declared_dimensions_skip_decoding_with_a_reason, region_extract_crops_real_pixels_and_clips_to_the_image, compare_identical_is_one_and_opposite_is_low_and_semantic_modes_refuse
 - `assets/pipelines/modalities/kinematics/import.rs`: only_coupling_constraints_become_joints, bones_and_their_hierarchy
+- `assets/pipelines/modalities/kinematics/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/kinematics/mechanism.rs`: a_two_stage_train_and_its_refusals, a_sinusoidal_lift_gives_its_derivatives
 - `assets/pipelines/modalities/kinematics/mjcf.rs`: bodies_joints_degrees_and_motor_gears
 - `assets/pipelines/modalities/kinematics/models.rs`: sdf_links_and_joints, osim_version_four_frames_name_the_bodies
 - `assets/pipelines/modalities/kinematics/urdf.rs`: transmissions_name_the_actuator_and_the_joint
-- `assets/pipelines/modalities/math/main.rs`: a_labelled_statement_requires_the_earlier_ones_it_cites, a_citation_of_a_later_statement_is_a_reference_not_a_requirement, mexpr_evaluates_real_arithmetic_and_rejects_the_rest, mexpr_simplifies_identities_and_folds_constants, mexpr_identifiers_exclude_functions_and_constants, test_parse_expression, test_analyze_proof, test_extract_step_references_no_fabrication, test_analyze_proof_does_not_fabricate_dependencies, test_create_graph_from_proof, t_m2_persisted_file_bakes_container_id_and_round_trips
+- `assets/pipelines/modalities/math/main.rs`: a_labelled_statement_requires_the_earlier_ones_it_cites, a_citation_of_a_later_statement_is_a_reference_not_a_requirement, mexpr_evaluates_real_arithmetic_and_rejects_the_rest, mexpr_simplifies_identities_and_folds_constants, mexpr_identifiers_exclude_functions_and_constants, test_parse_expression, test_analyze_proof, test_extract_step_references_no_fabrication, test_analyze_proof_does_not_fabricate_dependencies, test_create_graph_from_proof, t_m2_persisted_file_bakes_container_id_and_round_trips, typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/network/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/network/mrt.rs`: a_peer_table_and_one_ipv4_rib_entry
 - `assets/pipelines/modalities/network/netconf.rs`: translations_and_span_sessions, show_ip_bgp_columns_continuations_and_wrapped_prefixes, bgpdump_announcements_withdrawals_and_unread_rows, haproxy_front_ends_backends_and_listen_sections, resolvers_and_tunnels, routes_rules_neighbours_and_unread_rows
 - `assets/pipelines/modalities/network/pcap.rs`: flows_flags_and_the_idle_timeout, an_ip_in_ip_inner_pair_is_found
+- `assets/pipelines/modalities/proteomics/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/proteomics/maxquant.rs`: samples_flags_q_values_and_zeros
 - `assets/pipelines/modalities/proteomics/mgf.rs`: spectra_peaks_and_listed_problems
 - `assets/pipelines/modalities/proteomics/mzml.rs`: declared_spectra_are_read
 - `assets/pipelines/modalities/proteomics/sif.rs`: rows_and_words
 - `assets/pipelines/modalities/proteomics/uniprot.rs`: an_entry_with_features_go_and_locations
-- `assets/pipelines/modalities/radar/main.rs`: targets_carry_only_measured_values_and_profiles_their_pulse
+- `assets/pipelines/modalities/radar/main.rs`: targets_carry_only_measured_values_and_profiles_their_pulse, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/radar/real.rs`: fft_of_a_pure_tone_peaks_at_its_bin, detects_a_known_target_with_range_and_velocity, missing_radar_parameters_make_range_and_velocity_absent, bad_input_is_refused, cfar_ignores_a_flat_noise_floor
+- `assets/pipelines/modalities/sonar/main.rs`: typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/sound/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/sound/modulation.rs`: a_20_hz_modulated_tone_reports_20_hz_and_its_depth
 - `assets/pipelines/modalities/text/main.rs`: test_chunk_text, analysis_reuse_key_is_stable_and_parameter_sensitive, analysis_store_round_trips_and_never_returns_another_documents_analysis, test_analyze_text, test_reconstruct_from_chunks, t_t3_cross_process_retrieval_from_disk, only_headings_over_several_paragraphs_are_hubs, first_exact_occurrence_in_characters_and_nothing_for_absent_names
+- `assets/pipelines/modalities/thermal/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/video/main.rs`: test_analyze_video_missing_file_is_an_error_not_a_canned_result, test_time_range, probe_json_becomes_real_metadata_only, missing_stream_fields_are_absent_not_invented, frame_count_is_marked_estimated_when_not_reported, frame_rate_parsing_rejects_zero_and_garbage, scene_cuts_parse_both_ffmpeg_layouts_and_build_contiguous_scenes, silence_and_loudness_parsers, keyframe_json_is_sorted_deduped_and_capped, staged_bytes_are_removed_and_urls_are_refused, track_objects_never_fabricates, frame_dimension_sniffing, real_ffmpeg_roundtrip_when_tools_exist
 - `assets/pipelines/shared/semantic_relations.rs`: accepts_verbatim_evidence_between_extracted_entities, rejects_evidence_not_in_source, rejects_unknown_entity_unknown_relation_and_self_relation, missing_relations_array_is_reported, relation_json_is_marked_zero_shot, mapped_domain_label_is_kept_and_translated, unmapped_domain_label_is_rejected_with_reason, structural_accepts_numeric_ids_without_verbatim_evidence, structural_rejects_ids_not_in_node_list, token_windows_cover_every_item_and_respect_budget, windows_cover_every_item
 - `assets/pipelines/shared/window_batch.rs`: every_item_lands_in_exactly_one_batch_in_order, an_oversized_item_goes_alone_never_cut, all_pairs_plan_covers_every_pair
@@ -209,7 +222,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 | geospatial: ESRI ASCII grid reader; slope / aspect / hillshade / TRI / TPI / roughness + test (action-level test to write) | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | exports: biology GraphML / Cytoscape / TSV + test; IMU JSON (action-level tests to write) | biology/{export,main}.rs, IMU/main.rs | EDITED | — | 2026-12-03 |
 
-The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 410 table lines; record each result there.
+The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 411 table lines; record each result there.
 
 ## Live checks after it builds (nothing here has happened)
 1. Start the host; open the UI; link one real file for every reader in `04`; confirm a graph appears and that unreadable rows are listed, not silently dropped.

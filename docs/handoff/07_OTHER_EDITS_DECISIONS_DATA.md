@@ -45,6 +45,7 @@
 
 **Not re-verified:** older carried items (`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md`).
 - 2026-12-03 (after §M was written): uncompressed GeoTIFF terrain reader; JS / TS member writes in data flow.
+- 2026-12-03: analysis action results now come back in `analysis` too (19 crates), so they can be passed to `CreateGraph`; NOT done: no step passes them automatically; audio / image / video results are not carried (their analysis needs measured fields). Every unfilled graph input list (292) has a verdict in `docs/handoff/05_PRODUCERS.md` (101 format, 97 compute, 51 stated, 35 model, 8 external; assessments, not proven on sample files); 37 lists are filled only when an analysis action runs.
 
 
 ## Leftover cleanup: unreachable old code kept behind honest failures
@@ -76,16 +77,16 @@ Kept on purpose until replacements are built and run; then remove after reading 
 | `assets/pipelines/modalities/code/main.rs`:2876 | TODO: Parse parameters` and a hardcoded `None` for |
 | `assets/pipelines/modalities/code/main.rs`:4614 | (`// TODO: Parse parameters`). These prove real values now come |
 | `assets/pipelines/modalities/depth/main.rs`:1297 | In production: KD-tree + BFS. Here: simple distance-based grouping |
-| `assets/pipelines/modalities/depth/main.rs`:1976 | In production: collect point cloud from nodes, run Poisson/BPA/TSDF |
-| `assets/pipelines/modalities/depth/main.rs`:2004 | 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real |
+| `assets/pipelines/modalities/depth/main.rs`:1994 | In production: collect point cloud from nodes, run Poisson/BPA/TSDF |
+| `assets/pipelines/modalities/depth/main.rs`:2022 | 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real |
 | `assets/pipelines/modalities/eeg/main.rs`:1257 | In production, use MNE-Python or similar for actual analysis |
-| `assets/pipelines/modalities/electromagnetic/main.rs`:2620 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
+| `assets/pipelines/modalities/electromagnetic/main.rs`:2641 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
 | `assets/pipelines/modalities/image/main.rs`:1916 | In production, use reqwest to fetch |
 | `assets/pipelines/modalities/image/main.rs`:2315 | In production, this would load from ZSEI, apply updates, and save |
 | `assets/pipelines/modalities/math/main.rs`:56 | with a "// In production, load from ZSEI" comment). |
-| `assets/pipelines/modalities/math/main.rs`:2018 | NOT YET WIRED into `analyze_proof` — this function is real and correct |
-| `assets/pipelines/modalities/network/main.rs`:2514 | In production: invoke nmap/masscan with constructed arguments, parse output |
-| `assets/pipelines/modalities/proteomics/main.rs`:2720 | In production: run TM-align / DALI |
+| `assets/pipelines/modalities/math/main.rs`:2036 | NOT YET WIRED into `analyze_proof` — this function is real and correct |
+| `assets/pipelines/modalities/network/main.rs`:2534 | In production: invoke nmap/masscan with constructed arguments, parse output |
+| `assets/pipelines/modalities/proteomics/main.rs`:2739 | In production: run TM-align / DALI |
 | `assets/pipelines/modalities/text/main.rs`:8722 | In production, this would call ZSEI to perform semantic enrichment |
 | `src/task/mod.rs`:758 | TODO(operator-gated wiring): `config.tasks.max_queued_tasks` (config/mod.rs) |
 | `src/task/mod.rs`:2281 | TODO: Implement automatic splitting via LLM |
