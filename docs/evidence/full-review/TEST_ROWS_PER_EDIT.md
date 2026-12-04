@@ -435,3 +435,5 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | geospatial: native GeoTIFF elevation reader (uncompressed single-band strips, projected only) + test; TerrainAnalysis takes .tif | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | code: JS / TS member writes carry data flow (dotted target) + assertion | code/jsflow.rs | EDITED | — | 2026-12-03 |
 | analysis action results also placed in `analysis` (82 results, 19 crates: execute wraps execute_action) + 1 test per crate | modality main.rs ×19 | EDITED | — | 2026-12-03 |
+| audio / image / video: lone action results carried inside an analysis measured from the same media + 3 tests | audio, image, video main.rs | EDITED | — | 2026-12-03 |
+| host: returned analyses are graphed (file links; /pipeline/execute with data.create_graph; modality steps behind OZONE_MODALITY_STEPS=1) + test; CreateGraph payload prefers `analysis` | orchestrator/{specialist_readers,file_reader,stages}.rs, grpc/mod.rs | EDITED | — | 2026-12-03 |

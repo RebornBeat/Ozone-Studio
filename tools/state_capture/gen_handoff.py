@@ -333,7 +333,7 @@ caller / model). The search can miss producers built in unusual ways, and "found
 
 **"only from an analysis action result"** (2026-12-03): the list is filled in the `analysis` an analysis action returns, when that action is run and succeeds; nothing reads it from a linked file,
 and no step creates a graph from it automatically. In chemistry, `molecules` / `reactions`, and in math, `parse_result` / `proof_analysis`, are carried the same way (the scan cannot see them).
-Audio, image and video action results are NOT carried: their analysis structures require measured fields (duration, size …) that a lone result does not state.
+Audio (Transcribe, Diarize, AnalyzeMusic, DetectEvents), image (ArtStudy) and video (DetectScenes, TrackObjects) results are carried inside an analysis MEASURED from the same media.
 
 **Important:** a reader that builds a graph DIRECTLY (KGML, SBML, BioPAX, GMT, network dumps, interaction lists, OrthoXML, GFF3 …) does not fill these lists at all; its edges appear through that
 reader even where this table says NONE FOUND for the same modality.
@@ -475,7 +475,7 @@ def other():
 ## Text, graphs, UI, host
 - Lexeme-hub join beyond EEG / audio / text. UI item J16 (spec: `docs/RELATIONSHIP_CAPTURE_AUDIT_EEG_WORD_LINKING_AND_ALL_MODALITIES_2026-11-25.md` §8): two panels built (graph query, relationship coverage); open: cell explorer, profile page, gate timeline, composition / bias dashboard, Lexicon view, EEG trial browser, span-out inspector, campaign monitor, acquisition wishlist, per-modality profiles, zero-edge graph list. Per-modality UI renderers beyond code / math / text / image (generic ones show real vs not real).
 - Status bar contribution counters need a real statistics source.
-- Host: analyses returned to methodology steps are not passed to `CreateGraph` by any step found (the walk code was not fully audited); the text flow cannot request `GeocodeReferences`.
+- Host: returned analyses are graphed on file links, direct calls (`data.create_graph`) and modality steps (`OZONE_MODALITY_STEPS=1`, off); blueprint creation does not author modality steps yet (walk code not fully audited); the text flow cannot request `GeocodeReferences`.
 - Not wired from a linked file because a parameter or signature is not stated: depth Segment / ExtractPlanes, haptic Analyze, control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain.
 
 ## Decisions only the owner can make
