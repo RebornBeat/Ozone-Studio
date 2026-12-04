@@ -35,6 +35,7 @@ mod mgf;      // 2026-12-03: native MGF spectrum reader
 #[path = "../../shared/xml.rs"]
 mod xml;      // the shared native XML reader
 mod mzml;     // 2026-12-03: native mzML reader (declared spectra; binary arrays not decoded)
+mod uniprot;  // 2026-12-03: native UniProtKB flat-file reader
 mod maxquant; // 2026-12-03: native MaxQuant proteinGroups.txt reader
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
@@ -71,6 +72,13 @@ pub enum ProteomicsModalityAction {
     /// Unknown words and unreadable lines are listed in `query_result`, never mapped by guess.
     ReadInteractions { path: String, project_id: u64 },
     /// 2026-12-03: NATIVE MaxQuant `proteinGroups.txt` → protein and per-sample expression graph. MaxQuant has already applied its FDR, so no Q-value cut is added here.
+    /// 2026-12-03: NATIVE UniProtKB flat file (.txt / .dat entries) → protein graph with its stated domains, sites, bonds, signal peptides, modified residues, GO terms and locations.
+    ReadUniProt {
+        path: String,
+        project_id: u64,
+        #[serde(default)]
+        judge: bool,
+    },
     ReadProteinGroups {
         path: String,
         project_id: u64,
@@ -472,7 +480,9 @@ pub struct ProteinDomain {
     pub interpro_id: Option<String>,
     pub start_residue: u32,
     pub end_residue: u32,
-    pub e_value: f64,
+    /// 2026-12-03: absent when the source states none
+    #[serde(default)]
+    pub e_value: Option<f64>,
     pub domain_function: Option<String>,
     pub is_catalytic: bool,
     pub is_binding: bool,
@@ -543,7 +553,9 @@ pub struct PostTranslationalModification {
     pub modification_type: PTMType,
     pub residue_position: u32,
     pub amino_acid: char,
-    pub mass_shift_da: f64,
+    /// 2026-12-03: absent when the source states none
+    #[serde(default)]
+    pub mass_shift_da: Option<f64>,
     pub functional_effect: Option<String>,
     pub regulatory_role: Option<PTMRole>,
     pub kinase: Option<String>,          // for phosphorylation
@@ -1606,6 +1618,55 @@ async fn zsei_query(query: serde_json::Value) -> Result<serde_json::Value, Strin
 /// Persist the built graph as a real ModalityGraph container (parent =
 /// project) + node/edge payload file — the proven revival pattern.
 /// Graph of one interaction list (2026-12-02). See the action's doc.
+/// UniProtKB entries as an analysis: only what each entry states. Residue letters come from the entry's own sequence.
+fn uniprot_analysis(executor: &PipelineExecutor, path: &str) -> Result<ProteomicsAnalysisResult, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let (entries, unread) = uniprot::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let mut a = ProteomicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("UniProtKB flat file {path}"), ..Default::default() };
+    let mut next = 0u64;
+    for (i, e) in entries.iter().enumerate() {
+        let protein_id = i as u64 + 1;
+        let residue = |pos: u32| e.sequence.chars().nth((pos as usize).saturating_sub(1)).unwrap_or('X');
+        a.proteins.push(Protein { protein_id, accession: e.accession.clone(), entry_name: e.entry_name.clone(), gene_name: e.gene.clone(), full_name: e.full_name.clone(), sequence: e.sequence.clone(), sequence_length: e.sequence.len() as u32, organism: e.organism.clone(), taxon_id: e.taxon.unwrap_or(0), reviewed: e.reviewed, ..Default::default() });
+        for f in &e.features {
+            next += 1;
+            let evidence = f.evidence.clone().unwrap_or_else(|| "not stated".to_string());
+            match f.key.as_str() {
+                "DOMAIN" => a.domains.push(ProteinDomain { domain_id: next, protein_id, domain_name: f.note.clone().unwrap_or_default(), start_residue: f.start, end_residue: f.end, ..Default::default() }),
+                "MOTIF" => a.structural_motifs.push(StructuralMotif { motif_id: next, protein_id, motif_type: f.note.clone().unwrap_or_default(), start_residue: f.start, end_residue: f.end, function: None }),
+                "ACT_SITE" => a.active_sites.push(ActiveSite { site_id: next, protein_id, residue_positions: (f.start..=f.end).map(|p| ActiveSiteResidue { position: p, amino_acid: residue(p), role: ActiveSiteRole::Unknown }).collect(), catalytic_mechanism: f.note.clone(), evidence, ..Default::default() }),
+                "BINDING" => a.binding_sites.push(BindingSite { site_id: next, protein_id, residue_positions: (f.start..=f.end).collect(), ligand_name: f.ligand.clone(), evidence, ..Default::default() }),
+                "DISULFID" => a.disulfide_bonds.push(DisulfideBond { bond_id: next, protein_id, cys_position_a: f.start, cys_position_b: f.end, is_intermolecular: f.note.as_deref().map_or(false, |n| n.starts_with("Interchain")), partner_protein_id: None }),
+                "SIGNAL" => a.signal_peptides.push(SignalPeptide { sp_id: next, protein_id, start: f.start, end: f.end, signal_type: SignalPeptideType::Classical, cleavage_site: f.end }),
+                "CARBOHYD" => {
+                    let note = f.note.clone().unwrap_or_default();
+                    let glycan_type = if note.starts_with("N-linked") { GlycanType::N_Linked } else if note.starts_with("O-linked") { GlycanType::O_Linked } else if note.starts_with("C-linked") { GlycanType::C_Mannosylation } else { GlycanType::Unknown };
+                    a.glycosylation_sites.push(GlycosylationSite { site_id: next, protein_id, glycan_type, residue_position: f.start, amino_acid: residue(f.start), glycan_composition: (!note.is_empty()).then(|| note), sequon: None });
+                }
+                "MOD_RES" => {
+                    let note = f.note.clone().unwrap_or_default();
+                    let lower = note.to_ascii_lowercase();
+                    let modification_type = if lower.starts_with("phospho") { PTMType::Phosphorylation } else if lower.contains("acetyl") { PTMType::Acetylation } else if lower.contains("methyl") { PTMType::Methylation } else { PTMType::Unknown };
+                    a.ptms.push(PostTranslationalModification { ptm_id: next, protein_id, modification_type, residue_position: f.start, amino_acid: residue(f.start), functional_effect: Some(note), ..Default::default() });
+                }
+                _ => {}
+            }
+        }
+        for g in &e.go {
+            next += 1;
+            let namespace = match g.aspect { 'F' => GONamespace::MolecularFunction, 'C' => GONamespace::CellularComponent, 'P' => GONamespace::BiologicalProcess, _ => continue };
+            a.go_terms.push(GOTermAnnotation { annotation_id: next, protein_id, go_id: g.id.clone(), go_name: g.name.clone(), namespace, evidence_code: g.evidence.clone(), qualifier: None, source_db: "UniProtKB".to_string() });
+        }
+        for location in &e.locations {
+            next += 1;
+            a.subcellular_locations.push(SubcellularLocation { location_id: next, protein_id, location: location.clone(), topology: None, evidence: "UniProtKB subcellular location comment".to_string(), go_cc_term: None });
+        }
+    }
+    a.processing_notes = vec![format!("engine: native UniProtKB reader; {} entries", entries.len())];
+    a.processing_notes.extend(unread.into_iter().map(|(line, why)| format!("not read, line {line}: {why}")));
+    Ok(a)
+}
+
 /// A MaxQuant proteinGroups table as an analysis: one protein per group, one expression row per quantified sample.
 fn protein_groups_analysis(executor: &PipelineExecutor, path: &str, max_q_value: f64) -> Result<ProteomicsAnalysisResult, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
@@ -1941,7 +2002,7 @@ async fn create_graph(
         let effect = ptm_effects.get(&ptm.ptm_id).map(|s| s.as_str()).unwrap_or(&ptm.functional_effect.as_deref().unwrap_or("unknown"));
         nodes.push(ProteomicsGraphNode {
             node_id: pid, node_type: ProteomicsNodeType::PTMNode,
-            content: format!("PTM {:?}: pos={}{} Δmass={:.3}Da role={:?} effect={}",
+            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?} effect={}",
                 ptm.modification_type, ptm.amino_acid, ptm.residue_position,
                 ptm.mass_shift_da, ptm.regulatory_role, effect),
             residue_position: Some(ptm.residue_position),
@@ -2283,6 +2344,36 @@ async fn create_graph(
         for c in &analysis.paralog_clusters { let ids: Vec<u64> = c.protein_ids.iter().filter_map(|p| prot_nid.get(p).copied()).collect(); for i in 0..ids.len() { for j in (i + 1)..ids.len() { let mut pr = none(); pr.insert("gene_family".into(), serde_json::json!(c.gene_family)); plink!(ids[i], ids[j], ProteomicsEdgeType::ParalogTo, pr); } } }
     }
 
+    // ColocalizesWithProtein (2026-12-03, JUDGED): two proteins the analysis places in the SAME stated compartment are nominated; the yes/no sees both localisations and their evidence
+    if run_judge {
+        let mut by_place: std::collections::BTreeMap<String, Vec<&SubcellularLocation>> = std::collections::BTreeMap::new();
+        for l in &analysis.subcellular_locations { by_place.entry(l.location.trim().to_lowercase()).or_default().push(l); }
+        let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for members in by_place.values() {
+            for (i, a) in members.iter().enumerate() {
+                for b in members.iter().skip(i + 1) {
+                    if a.protein_id == b.protein_id || !asked.insert((a.protein_id.min(b.protein_id), a.protein_id.max(b.protein_id))) { continue; }
+                    let (Some(&an), Some(&bn)) = (prot_nid.get(&a.protein_id), prot_nid.get(&b.protein_id)) else { continue };
+                    let label = |id: u64| nodes.iter().find(|x| prot_nid.get(&id) == Some(&x.node_id)).map(|x| x.content.clone()).unwrap_or_default();
+                    let q = format!(
+                        "Protein A: {}. Annotated location: {} (evidence: {}, topology: {:?}). Protein B: {}. Annotated location: {} (evidence: {}, topology: {:?}). \
+                         Does this show that the two proteins colocalise (can be found in the same place in the cell), rather than merely sharing a broad compartment name?",
+                        label(a.protein_id), a.location, a.evidence, a.topology, label(b.protein_id), b.location, b.evidence, b.topology);
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("proteomics:colocalizes", "same stated compartment", &q, yes);
+                    if yes {
+                        let mut properties = HashMap::new();
+                        properties.insert("location".to_string(), serde_json::json!(a.location));
+                        properties.insert("judgement".to_string(), record);
+                        edges.push(ProteomicsGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: ProteomicsEdgeType::ColocalizesWithProtein, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                        edge_id += 1;
+                    }
+                }
+            }
+        }
+    }
+
     // CoexpressedWith (2026-12-03, JUDGED): per protein, the protein whose log2 abundance correlates most strongly across the shared (sample, condition) pairs is nominated.
     // Pearson r needs at least 3 shared pairs (with 2 it is always ±1).
     if run_judge {
@@ -2372,6 +2463,13 @@ pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModali
 
     match input {
         ProteomicsModalityAction::ReadInteractions { path, project_id } => Ok(interaction_graph(&executor, &path, project_id).await),
+
+        ProteomicsModalityAction::ReadUniProt { path, project_id, judge: run_judge } => {
+            match uniprot_analysis(&executor, &path) {
+                Ok(analysis) => Ok(create_graph(&executor, analysis, project_id, run_judge).await),
+                Err(e) => Ok(ProteomicsModalityOutput { success: false, error: Some(e), ..Default::default() }),
+            }
+        }
 
         ProteomicsModalityAction::ReadProteinGroups { path, project_id, judge: run_judge } => {
             match protein_groups_analysis(&executor, &path, f64::INFINITY) {

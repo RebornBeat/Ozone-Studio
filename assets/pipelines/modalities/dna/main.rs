@@ -23,12 +23,18 @@ use std::collections::HashMap;
 mod newick;    // 2026-11-27: native Newick reader (replaces the craft-mcp phylo parse for the graph tool)
 #[path = "../../shared/xml.rs"]
 mod xml;       // the shared native XML reader
+mod vcf;       // 2026-12-03: native VCF reader
 mod orthoxml;  // 2026-12-03: native OrthoXML reader — stated homology
 mod align;     // 2026-12-03: native pairwise global / local alignment
 mod gff;       // 2026-12-02: native GFF3 reader — the file's Parent links give gene → transcript (TranscribesTo)
 mod genbank;   // 2026-11-25: native GenBank reader + NCBI genetic-code translation (replaces Biopython in dna-mcp)
 use std::env;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 #[path = "../../shared/similarity.rs"]
@@ -68,6 +74,8 @@ pub enum DNAAction {
     ReadGff { path: String, project_id: u64 },
     /// 2026-12-03: NATIVE OrthoXML → gene graph. `HomologousTo` between two genes of one stated group (property relation: orthologs | paralogs, from the lowest group holding both).
     ReadOrthoXml { path: String, project_id: u64 },
+    /// 2026-12-03: NATIVE VCF → variant graph (one node per ALT allele; absent QUAL / DP / AF stay absent). Positions refer to the reference the file names; no sequence is invented.
+    ReadVcf { path: String, project_id: u64 },
     /// SimilarTo NOMINATOR (EDITED 2026-11-26, uncompiled/untested): for every (id, nucleotide sequence) its `k` nearest others by Jaccard of CANONICAL k-mers (the lesser
     /// of a k-mer and its reverse complement, so strand does not matter; windows with a letter other than A C G T/U are skipped and counted). `kmer` default 11. All pairs.
     SimilarityNeighbours { items: Vec<(String, String)>, k: usize, #[serde(default)] kmer: Option<usize> },
@@ -145,6 +153,9 @@ pub enum DNAAction {
         project_id: u64,
         #[serde(default)]
         graph_name: Option<String>,
+        /// 2026-12-03: judge Regulates / RegulatedBy / SimilarTo nominations (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Update existing graph
@@ -483,8 +494,9 @@ pub struct Variant {
     pub alternate: String,
     /// Variant type
     pub variant_type: VariantType,
-    /// Quality score
-    pub quality: f32,
+    /// Quality score. 2026-12-03: absent when the source states none
+    #[serde(default)]
+    pub quality: Option<f32>,
     /// Read depth
     pub depth: Option<u32>,
     /// Allele frequency
@@ -1049,6 +1061,15 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("FindVariants", DNAResult::Variants(result))
         }
 
+        DNAAction::ReadVcf { path, project_id } => {
+            let analysis = vcf_analysis(&path)?;
+            let mut graph = create_graph(analysis, project_id, None, false).await?;
+            if let Err(e) = persist_dna_graph(&mut graph).await {
+                eprintln!("dna ReadVcf: ZSEI persistence failed: {e}");
+            }
+            ("ReadVcf", DNAResult::Graph(graph))
+        }
+
         DNAAction::ReadOrthoXml { path, project_id } => {
             let mut graph = orthoxml_graph(&path, project_id)?;
             if let Err(e) = persist_dna_graph(&mut graph).await {
@@ -1069,8 +1090,9 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             analysis,
             project_id,
             graph_name,
+            judge: run_judge,
         } => {
-            let mut graph = create_graph(analysis, project_id, graph_name).await?;
+            let mut graph = create_graph(analysis, project_id, graph_name, run_judge).await?;
             if let Err(e) = persist_dna_graph(&mut graph).await {
                 eprintln!("dna CreateGraph: ZSEI persistence failed: {e}");
             }
@@ -1726,10 +1748,47 @@ async fn persist_dna_graph(graph: &mut DNAGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// VCF rows as a DNA analysis with variants only.
+fn vcf_analysis(path: &str) -> Result<DNAAnalysisResult, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let (rows, unread) = vcf::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let variants = rows.iter().map(|r| Variant {
+        variant_id: r.id.clone().unwrap_or_else(|| format!("{}:{}:{}>{}", r.chrom, r.pos, r.reference, r.alt)),
+        position: r.pos,
+        reference: r.reference.clone(),
+        alternate: r.alt.clone(),
+        variant_type: match r.kind { "SNP" => VariantType::SNP, "Insertion" => VariantType::Insertion, "Deletion" => VariantType::Deletion, "MNP" => VariantType::MNP, "Inversion" => VariantType::Inversion, "Duplication" => VariantType::Duplication, "CNV" => VariantType::CNV, "Translocation" => VariantType::Translocation, _ => VariantType::Complex },
+        quality: r.qual,
+        depth: r.depth,
+        allele_frequency: r.allele_frequency,
+        effect: None,
+        clinical_significance: None,
+        dbsnp_id: r.id.clone().filter(|i| i.starts_with("rs")),
+    }).collect();
+    let mut metadata = HashMap::new();
+    metadata.insert("engine".to_string(), Value::from("native VCF reader"));
+    metadata.insert("unread_rows".to_string(), serde_json::json!(unread.iter().map(|(l, w)| format!("line {l}: {w}")).collect::<Vec<_>>()));
+    let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("variants").to_string();
+    Ok(DNAAnalysisResult { sequence_id: name.clone(), name: Some(name), length: 0, sequence_type: SequenceType::DNA, sequence: String::new(), gc_content: None, statistics: SequenceStatistics::default(), genes: Vec::new(), features: Vec::new(), variants, orfs: Vec::new(), quality_scores: None, metadata })
+}
+
+/// One zero-shot reply from the prompt pipeline (`OZONE_PROMPT_PIPELINE_PATH`); an error is a failed vote that the judge asks again.
+async fn ask_model(prompt: String) -> Result<String, String> {
+    let path = std::env::var("OZONE_PROMPT_PIPELINE_PATH").map_err(|_| "OZONE_PROMPT_PIPELINE_PATH is not set".to_string())?;
+    let input = serde_json::json!({ "action": "Prompt", "call_site": "dna:relation_judge", "prompt": prompt, "max_tokens": 20, "temperature": 0.0 }).to_string();
+    let id = format!("dna-judge-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0));
+    let output = tokio::task::spawn_blocking(move || std::process::Command::new(&path).arg("--input").arg(&input).arg("--execution-id").arg(&id).output())
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    if !output.status.success() { return Err("the prompt pipeline failed".to_string()); }
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    value.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string())
+}
+
 async fn create_graph(
     analysis: DNAAnalysisResult,
     project_id: u64,
     graph_name: Option<String>,
+    run_judge: bool,
 ) -> Result<DNAGraph, String> {
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
@@ -1890,7 +1949,7 @@ async fn create_graph(
                 end: variant.position + variant.alternate.len() - 1,
             }),
             strand: None,
-            properties: { let mut p = HashMap::new(); p.insert("qual".to_string(), Value::from(variant.quality)); p },
+            properties: { let mut p = HashMap::new(); p.insert("qual".to_string(), serde_json::json!(variant.quality)); p },
             annotations: vec![],
         });
 
@@ -1973,6 +2032,55 @@ async fn create_graph(
 
     let nodes_len = nodes.len();
     let edge_count = edges.len();
+    // JUDGED RELATIONS (2026-12-03). Regulates (+ its inverse RegulatedBy): each promoter / enhancer feature is nominated with the nearest gene that starts downstream of it on
+    // its strand. SimilarTo: each gene with its strongest 8-mer (Jaccard) partner. Only a strength-N yes writes an edge, with the verdict record.
+    if run_judge {
+        let nid = |nodes: &Vec<DNAGraphNode>, kind: DNANodeType, start: usize, end: usize| nodes.iter().find(|n| n.node_type == kind && n.position.as_ref().map_or(false, |p| p.start == start && p.end == end)).map(|n| n.node_id);
+        let name = |g: &Gene| g.symbol.clone().unwrap_or_else(|| g.gene_id.clone());
+        let mut asks: Vec<(u64, u64, bool, &'static str, &'static str, String)> = Vec::new(); // (from, to, regulation?, site, nomination, question)
+        for f in analysis.features.iter().filter(|f| matches!(f.feature_type, FeatureType::Promoter | FeatureType::Enhancer)) {
+            let downstream = analysis.genes.iter().filter(|g| match f.strand { Strand::Reverse => g.end <= f.start, _ => g.start >= f.end })
+                .min_by_key(|g| match f.strand { Strand::Reverse => f.start - g.end, _ => g.start - f.end });
+            let Some(g) = downstream else { continue };
+            let distance = match f.strand { Strand::Reverse => f.start - g.end, _ => g.start - f.end };
+            let (Some(a), Some(b)) = (nid(&nodes, DNANodeType::Feature, f.start, f.end), nid(&nodes, DNANodeType::Gene, g.start, g.end)) else { continue };
+            asks.push((a, b, true, "dna:regulates", "nearest downstream gene on the strand", format!(
+                "A {:?} annotated at {}-{} ({:?} strand). The nearest gene downstream of it on that strand is {} ({:?}, {}-{}), {} bp away. Product: {:?}.\nDoes this element regulate that gene?",
+                f.feature_type, f.start, f.end, f.strand, name(g), g.biotype, g.start, g.end, distance, g.product)));
+        }
+        let kmers: Vec<(usize, std::collections::HashSet<&[u8]>)> = analysis.genes.iter().enumerate().filter_map(|(k, g)| {
+            let seq = analysis.sequence.as_bytes().get(g.start.checked_sub(1)?..g.end)?;
+            (seq.len() >= 8).then(|| (k, seq.windows(8).collect()))
+        }).collect();
+        let mut asked: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+        for (a, ka) in &kmers {
+            let best = kmers.iter().filter(|(b, _)| b != a).map(|(b, kb)| { let shared = ka.intersection(kb).count(); (shared as f64 / (ka.len() + kb.len() - shared).max(1) as f64, *b) }).max_by(|x, y| x.0.total_cmp(&y.0));
+            let Some((score, b)) = best else { continue };
+            if score <= 0.0 || !asked.insert(((*a).min(b), (*a).max(b))) { continue; }
+            let (x, y) = (&analysis.genes[*a], &analysis.genes[b]);
+            let (Some(an), Some(bn)) = (nid(&nodes, DNANodeType::Gene, x.start, x.end), nid(&nodes, DNANodeType::Gene, y.start, y.end)) else { continue };
+            asks.push((an, bn, false, "dna:similar", "strongest shared 8-mer fraction", format!(
+                "Gene {} (product {:?}, {} bp) and gene {} (product {:?}, {} bp) share {:.1}% of their distinct 8-mers (Jaccard).\nAre these two genes similar sequences (as opposed to sharing only short or repetitive stretches)?",
+                name(x), x.product, x.end - x.start + 1, name(y), y.product, y.end - y.start + 1, score * 100.0)));
+        }
+        let mut next_edge = edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        for (from, to, regulation, site, nominated_by, q) in asks {
+            let yes = judge::confirm(ask_model, &q, true).await;
+            let record = judge::verdict_record(site, nominated_by, &q, yes);
+            if !yes { continue; }
+            let mut properties = HashMap::new();
+            properties.insert("judgement".to_string(), record);
+            if regulation {
+                edges.push(DNAGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type: DNAEdgeType::Regulates, weight: 1.0, properties: properties.clone() });
+                edges.push(DNAGraphEdge { edge_id: next_edge + 1, from_node: to, to_node: from, edge_type: DNAEdgeType::RegulatedBy, weight: 1.0, properties });
+                next_edge += 2;
+            } else {
+                edges.push(DNAGraphEdge { edge_id: next_edge, from_node: from, to_node: to, edge_type: DNAEdgeType::SimilarTo, weight: 1.0, properties });
+                next_edge += 1;
+            }
+        }
+    }
+
     Ok(DNAGraph {
         graph_id,
         name: graph_name.unwrap_or_else(|| format!("DNA Graph {}", graph_id)),

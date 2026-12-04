@@ -10,13 +10,35 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 pub struct Flow { pub src: IpAddr, pub dst: IpAddr, pub src_port: Option<u16>, pub dst_port: Option<u16>, pub protocol: u8, pub packets: u64, pub bytes: u64, pub start: f64, pub end: f64, pub tcp_flags: u8 }
 
 #[derive(Debug, Default)]
-pub struct Capture { pub flows: Vec<Flow>, pub packets: u64, pub bytes: u64, pub first: Option<f64>, pub last: Option<f64>, pub unused: BTreeMap<String, u64> }
+pub struct Capture { /// (outer source, outer destination, tunnel kind, inner source, inner destination) → packets
+    pub encapsulated: BTreeMap<(IpAddr, IpAddr, &'static str, IpAddr, IpAddr), u64>, pub flows: Vec<Flow>, pub packets: u64, pub bytes: u64, pub first: Option<f64>, pub last: Option<f64>, pub unused: BTreeMap<String, u64> }
 
 struct Packet<'a> { time: f64, link: u32, data: &'a [u8], original: u64 }
 
 fn u16be(b: &[u8], i: usize) -> Option<u16> { Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])) }
 fn u32at(b: &[u8], i: usize, le: bool) -> Option<u32> { let a: [u8; 4] = b.get(i..i + 4)?.try_into().ok()?; Some(if le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) }) }
 fn u16at(b: &[u8], i: usize, le: bool) -> Option<u16> { let a: [u8; 2] = b.get(i..i + 2)?.try_into().ok()?; Some(if le { u16::from_le_bytes(a) } else { u16::from_be_bytes(a) }) }
+
+/// The inner frame of a tunnel: (tunnel kind, (link type for `network_layer`, bytes)). GRE carrying IPv4 / IPv6 / Ethernet, IP-in-IP (4), IPv6-in-IP (41), VXLAN (UDP 4789).
+fn inner_packet<'a>(protocol: u8, t: &'a [u8]) -> Option<(&'static str, (u32, &'a [u8]))> {
+    match protocol {
+        4 => Some(("ipip", (101, t))),
+        41 => Some(("ipv6-in-ip", (101, t))),
+        47 => {
+            let flags = *t.first()?;
+            if flags & 0x40 != 0 { return None; } // routing present: obsolete form, not read
+            let at = 4 + if flags & 0x80 != 0 { 4 } else { 0 } + if flags & 0x20 != 0 { 4 } else { 0 } + if flags & 0x10 != 0 { 4 } else { 0 };
+            let kind = u16be(t, 2)?;
+            match kind {
+                0x0800 | 0x86dd => Some(("gre", (101, t.get(at..)?))),
+                0x6558 => Some(("gre-ethernet", (1, t.get(at..)?))),
+                _ => None,
+            }
+        }
+        17 if u16be(t, 2) == Some(4789) => Some(("vxlan", (1, t.get(16..)?))),
+        _ => None,
+    }
+}
 
 /// (source, destination, protocol, transport header if this packet carries its start)
 fn network_layer<'a>(link: u32, d: &'a [u8]) -> Result<(IpAddr, IpAddr, u8, Option<&'a [u8]>), String> {
@@ -130,6 +152,12 @@ pub fn read(bytes: &[u8], idle_timeout_s: u32, ports: bool) -> Result<Capture, S
     let mut open: BTreeMap<(IpAddr, IpAddr, Option<u16>, Option<u16>, u8), usize> = BTreeMap::new();
     for p in packets {
         let (src, dst, protocol, transport) = match network_layer(p.link, p.data) { Ok(v) => v, Err(e) => { *unused.entry(e).or_insert(0) += 1; continue; } };
+        // ENCAPSULATION (2026-12-03): an inner IP packet carried by GRE, IP-in-IP, IPv6-in-IP or VXLAN is recorded against its outer address pair
+        if let Some((kind, inner)) = transport.and_then(|t| inner_packet(protocol, t)) {
+            if let Ok((inner_src, inner_dst, _, _)) = network_layer(inner.0, inner.1) {
+                *cap.encapsulated.entry((src, dst, kind, inner_src, inner_dst)).or_insert(0) += 1;
+            }
+        }
         if !matches!(protocol, 6 | 17 | 132 | 33 | 1 | 58) { *unused.entry(format!("IP protocol {protocol} is not in the flow vocabulary")).or_insert(0) += 1; continue; }
         let has_ports = ports && matches!(protocol, 6 | 17 | 132 | 33);
         let (src_port, dst_port) = match transport.filter(|_| has_ports) { Some(t) => (u16be(t, 0), u16be(t, 2)), None => (None, None) };
@@ -196,5 +224,20 @@ mod tests {
         assert_eq!(read(&file(&[100, 500]), 0, true).unwrap().flows.len(), 1);
         assert_eq!(read(&file(&[100]), 0, false).unwrap().flows[0].src_port, None);
         assert!(read(b"not a capture file at all......", 0, true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tunnel_tests {
+    use super::*;
+    #[test]
+    fn an_ip_in_ip_inner_pair_is_found() {
+        let mut inner = vec![0x45u8, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 1, 0, 1, 10, 1, 0, 2];
+        let (kind, (link, bytes)) = inner_packet(4, &inner).unwrap();
+        assert_eq!((kind, link), ("ipip", 101));
+        let (s, d, _, _) = network_layer(link, bytes).unwrap();
+        assert_eq!((s.to_string(), d.to_string()), ("10.1.0.1".to_string(), "10.1.0.2".to_string()));
+        inner.clear();
+        assert!(inner_packet(47, &inner).is_none());
     }
 }

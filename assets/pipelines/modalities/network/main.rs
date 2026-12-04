@@ -245,6 +245,9 @@ pub struct NetworkAnalysisResult {
 
     // ROUTING
     pub routing_entries: Vec<RoutingEntry>,
+    /// 2026-12-03: inner address pairs a capture saw inside a tunnel between two outer addresses
+    #[serde(default)]
+    pub encapsulations: Vec<Encapsulation>,
     pub as_paths: Vec<ASPath>,
     pub bgp_peers: Vec<BGPPeer>,
 
@@ -522,6 +525,16 @@ pub struct ProtocolStat {
 }
 
 // ── ROUTING TYPES ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Encapsulation {
+    pub kind: String,
+    pub outer_src: String,
+    pub outer_dst: String,
+    pub inner_src: String,
+    pub inner_dst: String,
+    pub packets: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RoutingEntry {
@@ -1924,6 +1937,34 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         }
     }
 
+    // EncapsulatedIn (2026-12-03): the inner address pair → the outer tunnel endpoints it was carried between
+    {
+        let mut pair_nid: HashMap<String, u64> = HashMap::new();
+        for e in &analysis.encapsulations {
+            let mut ends = [0u64; 2];
+            for (slot, (role, a, b)) in [("Inner", &e.inner_src, &e.inner_dst), ("Tunnel", &e.outer_src, &e.outer_dst)].into_iter().enumerate() {
+                let key = format!("{role}/{a}-{b}");
+                ends[slot] = match pair_nid.get(&key) {
+                    Some(&n) => n,
+                    None => {
+                        let n = node_id;
+                        node_id += 1;
+                        nodes.push(NetworkGraphNode { node_id: n, node_type: if role == "Tunnel" { NetworkNodeType::OverlayNetworkNode } else { NetworkNodeType::FlowPathNode }, content: format!("{role} pair {a} -> {b}"), materialized_path: Some(format!("/Modalities/NetworkTopology/Project_{}/Graph_{}/{key}", project_id, graph_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["network".into(), "tunnel".into()], hotness_score: 0.0, ..Default::default() });
+                        edges.push(NetworkGraphEdge { edge_id, from_node: root_id, to_node: n, edge_type: NetworkEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                        edge_id += 1;
+                        pair_nid.insert(key, n);
+                        n
+                    }
+                };
+            }
+            let mut properties = HashMap::new();
+            properties.insert("kind".to_string(), serde_json::json!(e.kind));
+            properties.insert("packets".to_string(), serde_json::json!(e.packets));
+            edges.push(NetworkGraphEdge { edge_id, from_node: ends[0], to_node: ends[1], edge_type: NetworkEdgeType::EncapsulatedIn, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&NetworkGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
@@ -2020,7 +2061,9 @@ fn capture_analysis(executor: &PipelineExecutor, path: &str, idle_timeout_s: u32
         "not determined from a capture and left unset: application protocol, encryption, flow direction, anomaly score, hops, host type".to_string(),
     ];
     processing_notes.extend(cap.unused.iter().map(|(why, n)| format!("{n} packets not used: {why}")));
-    Ok(NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("capture {path}"), capture_timestamp: cap.first.unwrap_or(0.0), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32, capture_duration_sec: (cap.last.unwrap_or(0.0) - cap.first.unwrap_or(0.0)) as f32, total_bytes_captured: cap.bytes, hosts, flow_paths, processing_notes, ..Default::default() })
+    Ok(NetworkAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("capture {path}"), capture_timestamp: cap.first.unwrap_or(0.0), total_host_count: hosts.len() as u32, total_flow_count: flow_paths.len() as u32, capture_duration_sec: (cap.last.unwrap_or(0.0) - cap.first.unwrap_or(0.0)) as f32, total_bytes_captured: cap.bytes, hosts, flow_paths, processing_notes,
+        encapsulations: cap.encapsulated.iter().map(|(&(os, od, kind, is, id), &packets)| Encapsulation { kind: kind.to_string(), outer_src: os.to_string(), outer_dst: od.to_string(), inner_src: is.to_string(), inner_dst: id.to_string(), packets }).collect(),
+        ..Default::default() })
 }
 
 fn routing_analysis(executor: &PipelineExecutor, data: &RoutingDataSource, include_as_paths: bool) -> Result<NetworkAnalysisResult, String> {
@@ -2126,6 +2169,17 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             let (rules, un) = netconf::iptables_save(&text);
             let fw = node(&mut nodes, NetworkNodeType::FirewallNode, host_label.clone(), format!("Firewall of {host_label}"));
             edge(&mut edges, host, fw, NetworkEdgeType::Contains, serde_json::json!("iptables"));
+            // NAT_ted_To (2026-12-03): each stated translation, original address → translated address
+            let (nats, nat_unread) = netconf::nat_rules(&text);
+            for n in nats {
+                let from = node(&mut nodes, NetworkNodeType::SubnetNode, n.original.clone(), format!("Endpoint {}", n.original));
+                let to = node(&mut nodes, NetworkNodeType::SubnetNode, n.translated.clone(), format!("Endpoint {}", n.translated));
+                edge(&mut edges, root, from, NetworkEdgeType::Contains, serde_json::json!({ "line": n.line }));
+                edge(&mut edges, root, to, NetworkEdgeType::Contains, serde_json::json!({ "line": n.line }));
+                edge(&mut edges, from, to, NetworkEdgeType::NAT_ted_To, serde_json::json!({ "line": n.line, "rule": n.text, "kind": n.kind }));
+            }
+            let mut un = un;
+            un.rows.extend(nat_unread.rows);
             for r in rules {
                 let etype = if r.target == "ACCEPT" { NetworkEdgeType::FirewalledBy } else { NetworkEdgeType::BlockedBy };
                 let basis = serde_json::json!({ "line": r.line, "rule": r.text, "table": r.table, "chain": r.chain, "protocol": r.protocol, "dport": r.dport, "target": r.target });
@@ -2188,7 +2242,19 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump)")),
+        // MirroredBy (2026-12-03): Cisco SPAN sessions, source port → destination port
+        "cisco_monitor" => {
+            let (mirrors, un) = netconf::cisco_monitor(&text);
+            for m in mirrors {
+                let source = node(&mut nodes, NetworkNodeType::SwitchNode, format!("port {}", m.source), format!("Mirrored source {}", m.source));
+                let destination = node(&mut nodes, NetworkNodeType::SwitchNode, format!("port {}", m.destination), format!("Mirror destination {}", m.destination));
+                edge(&mut edges, root, source, NetworkEdgeType::Contains, serde_json::json!({ "session": m.session }));
+                edge(&mut edges, root, destination, NetworkEdgeType::Contains, serde_json::json!({ "session": m.session }));
+                edge(&mut edges, source, destination, NetworkEdgeType::MirroredBy, serde_json::json!({ "session": m.session }));
+            }
+            un
+        }
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump | cisco_monitor)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }

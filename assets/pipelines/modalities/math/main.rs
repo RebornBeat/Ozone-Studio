@@ -42,6 +42,11 @@ mod ozone_serve;
 /// already in place the moment that call goes live.
 #[path = "../../shared/capture.rs"]
 mod capture;
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 
 // Same real-ZSEI-over-HTTP pattern as text modality (100) and code modality
 // (101) — this pipeline had never actually been built/exercised before (see
@@ -403,6 +408,9 @@ pub enum MathAction {
         /// callers that predate the flag keep working unchanged.
         #[serde(default)]
         link_to_existing: bool,
+        /// 2026-12-03: judge Derives / Implies / Generalizes / Specializes / Contradicts / SimilarTo between nominated steps (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
     },
 
     /// Update existing graph
@@ -1515,8 +1523,9 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             project_id,
             graph_name,
             link_to_existing,
+            judge: run_judge,
         } => {
-            let graph = create_graph(analysis, project_id, graph_name, link_to_existing).await?;
+            let graph = create_graph(analysis, project_id, graph_name, link_to_existing, run_judge).await?;
             ("CreateGraph", MathResult::Graph(graph))
         }
 
@@ -2929,6 +2938,7 @@ async fn create_graph(
     project_id: u64,
     graph_name: Option<String>,
     link_to_existing: bool,
+    run_judge: bool,
 ) -> Result<MathGraph, String> {
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
@@ -3175,6 +3185,46 @@ async fn create_graph(
             let mut properties = HashMap::new();
             properties.insert("cited".to_string(), serde_json::json!(cited.1));
             edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: cited.0, edge_type: MathEdgeType::References, weight: 1.0, properties });
+        }
+    }
+
+    // JUDGED STEP RELATIONS (2026-12-03). Nominations: consecutive proof steps (Derives / Implies); steps that use a common variable (Generalizes + its inverse Specializes,
+    // Contradicts, SimilarTo). Each is a strength-N yes/no over both statements; only a yes writes an edge, with the verdict record.
+    if run_judge {
+        let steps: Vec<(u64, String)> = nodes.iter().filter(|n| n.node_type == MathGraphNodeType::ProofStep).map(|n| (n.node_id, n.content.clone())).collect();
+        let uses: std::collections::HashSet<(u64, u64)> = edges.iter().filter(|e| matches!(e.edge_type, MathEdgeType::UsesVariable | MathEdgeType::Defines | MathEdgeType::BindsVariable)).map(|e| (e.from_node, e.to_node)).collect();
+        let shares = |a: u64, b: u64| uses.iter().any(|&(x, v)| x == a && uses.contains(&(b, v)));
+        let mut asks: Vec<(u64, u64, MathEdgeType, &'static str, &'static str, String)> = Vec::new();
+        for w in steps.windows(2) {
+            let ((a, ta), (b, tb)) = (&w[0], &w[1]);
+            asks.push((*b, *a, MathEdgeType::Derives, "math:derives", "consecutive steps", format!("Earlier step A: {ta}\nLater step B: {tb}\nIs step B derived from step A?")));
+            asks.push((*a, *b, MathEdgeType::Implies, "math:implies", "consecutive steps", format!("Step A: {ta}\nStep B: {tb}\nDoes statement A logically imply statement B?")));
+        }
+        for (i, (a, ta)) in steps.iter().enumerate() {
+            for (b, tb) in steps.iter().skip(i + 1) {
+                if !shares(*a, *b) { continue; }
+                let both = |question: &str| format!("Statement A: {ta}\nStatement B: {tb}\n{question}");
+                asks.push((*a, *b, MathEdgeType::Generalizes, "math:generalizes", "common variable", both("Is statement A a strictly more general form of statement B?")));
+                asks.push((*b, *a, MathEdgeType::Generalizes, "math:generalizes", "common variable", both("Is statement B a strictly more general form of statement A?")));
+                asks.push((*a, *b, MathEdgeType::Contradicts, "math:contradicts", "common variable", both("Do statements A and B contradict each other (both cannot hold)?")));
+                asks.push((*a, *b, MathEdgeType::SimilarTo, "math:similar", "common variable", both("Do statements A and B assert essentially the same thing?")));
+            }
+        }
+        let executor = SubprocessExecutor;
+        for (from, to, edge_type, site, nominated_by, q) in asks {
+            let ex = &executor;
+            let yes = judge::confirm(move |p: String| async move {
+                let input = serde_json::json!({ "call_site": "math:step_relation", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+                ex.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+            }, &q, true).await;
+            let record = judge::verdict_record(site, nominated_by, &q, yes);
+            if !yes { continue; }
+            // a generalisation is also written as its inverse
+            let inverse = matches!(edge_type, MathEdgeType::Generalizes);
+            let mut properties = HashMap::new();
+            properties.insert("judgement".to_string(), record);
+            edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, properties: properties.clone() });
+            if inverse { edges.push(MathGraphEdge { edge_id: edges.len() as u64 + 1, from_node: to, to_node: from, edge_type: MathEdgeType::Specializes, weight: 1.0, properties }); }
         }
     }
 
@@ -4172,7 +4222,7 @@ mod tests {
             parse_result: None,
             proof_analysis: Some(analysis),
         };
-        let graph = create_graph(graph_analysis, 1, None, false).await.unwrap();
+        let graph = create_graph(graph_analysis, 1, None, false, false).await.unwrap();
         let follows_count = graph.edges.iter().filter(|e| e.edge_type == MathEdgeType::FollowsStep).count();
         let uses_count = graph.edges.iter().filter(|e| e.edge_type == MathEdgeType::Uses).count();
         assert_eq!(follows_count, 2); // step2->step1, step3->step2 (unconditional order)
@@ -4242,7 +4292,7 @@ mod tests {
             }),
         };
 
-        let graph = create_graph(analysis, 1, Some("Test".to_string()), false).await.unwrap();
+        let graph = create_graph(analysis, 1, Some("Test".to_string()), false, false).await.unwrap();
 
         assert!(!graph.nodes.is_empty());
         assert!(!graph.edges.is_empty());

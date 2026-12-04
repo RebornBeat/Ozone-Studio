@@ -26,6 +26,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
+mod modulation; // 2026-12-03: envelope modulation measurement
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -72,6 +78,9 @@ pub enum SoundReconstructionAction {
     CreateGraph {
         analysis: SoundAnalysisResult,
         project_id: u64,
+        /// 2026-12-03: judge measured amplitude modulations (strength-N yes/no); the host sets it
+        #[serde(default)]
+        judge: bool,
     },
     /// Update graph with new detections
     UpdateGraph {
@@ -287,6 +296,15 @@ pub enum RepertoireMethod { #[default] TemplateClustering, DTW, MFCC_Similarity,
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A measured envelope modulation of one event (a measurement; whether the sound IS modulated is judged)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EventModulation {
+    pub event_id: u64,
+    /// strongest envelope frequency, true time base
+    pub rate_hz: f64,
+    pub depth: f64,
+}
+
 /// The recording an analysis was made from
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -339,6 +357,9 @@ pub struct SoundAnalysisResult {
     /// 2026-12-03: the recording this analysis was made from (set by the native file path)
     #[serde(default)]
     pub recording: Option<RawWaveform>,
+    /// 2026-12-03: envelope modulation measured per event by the native file path
+    #[serde(default)]
+    pub modulations: Vec<EventModulation>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -702,6 +723,8 @@ pub enum SoundNodeType {
     TemporalContextNode,                // dawn chorus, dusk activity, etc.
     GeographicLocationNode,             // geo-referenced sensor position
     RecordingMetadataNode,              // recorder / site metadata
+    /// 2026-12-03: a measured and judged amplitude modulation
+    ModulationNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1524,6 +1547,7 @@ async fn create_graph(
     executor: &PipelineExecutor,
     analysis: SoundAnalysisResult,
     project_id: u64,
+    run_judge: bool,
 ) -> SoundReconstructionOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -2032,6 +2056,32 @@ async fn create_graph(
         }
     }
 
+    // AmplitudeModulatedBy (2026-12-03, JUDGED): a measured modulation only nominates; the event gets the edge on a strength-N yes
+    if run_judge {
+        for md in &analysis.modulations {
+            let suffix = format!("/Event/{}", md.event_id);
+            let Some(en) = nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id) else { continue };
+            let Some(ev) = analysis.sound_events.iter().find(|e| e.event_id == md.event_id) else { continue };
+            let q = format!(
+                "A sound event of {:.0} ms, band {:.0}-{:.0} Hz, peak {:.0} Hz. Its amplitude envelope's strongest periodicity is {:.1} Hz with modulation depth {:.3} (0 = none, 1 = full). \
+                 Is this sound amplitude-modulated at that rate (a periodic modulation, not just one rise and fall of a single sound)?",
+                ev.duration_ms, ev.freq_min_hz, ev.freq_max_hz, ev.peak_freq_hz, md.rate_hz, md.depth);
+            let ex = executor;
+            let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+            let record = judge::verdict_record("sound:amplitude_modulated", "measured envelope periodicity", &q, yes);
+            if !yes { continue; }
+            let mn = node_id;
+            node_id += 1;
+            nodes.push(SoundGraphNode { node_id: mn, node_type: SoundNodeType::ModulationNode, content: format!("Amplitude modulation {:.1} Hz depth {:.3}", md.rate_hz, md.depth), materialized_path: Some(format!("/Modalities/Sound/Project_{}/Graph_{}/Modulation/{}", project_id, graph_id, md.event_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["modulation".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SoundGraphEdge { edge_id, from_node: root_id, to_node: mn, edge_type: SoundEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            edge_id += 1;
+            let mut properties = HashMap::new();
+            properties.insert("judgement".to_string(), record);
+            edges.push(SoundGraphEdge { edge_id, from_node: en, to_node: mn, edge_type: SoundEdgeType::AmplitudeModulatedBy, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            edge_id += 1;
+        }
+    }
+
     // RAW WAVEFORM (2026-12-03): when the analysis names its recording, what was computed from it says so
     if let Some(rec) = analysis.recording.as_ref() {
         let by = |nodes: &Vec<SoundGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
@@ -2194,19 +2244,25 @@ pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstruc
                 if tef > 1.0 { if let Some(s) = e.spectrum.as_mut() { s.band_lo_hz *= tef; s.band_hi_hz *= tef; s.peak_hz *= tef; s.centroid_hz *= tef; } e.start_s /= tef; e.end_s /= tef; }
                 PipelineExecutor::event_from_measured(e)
             }).collect();
+            // amplitude-modulation measurement of each event's own samples (a time-expanded file is tef× slower, so the true rate is rate × tef)
+            let modulations: Vec<EventModulation> = events.iter().filter_map(|e| {
+                let at = |t: f32| ((t as f64 * tef * m.sr as f64) as usize).min(m.x.len());
+                let (a, b) = (at(e.start_sec), at(e.end_sec));
+                modulation::envelope_modulation(&m.x[a..b.max(a)], m.sr).map(|(rate, depth)| EventModulation { event_id: e.event_id, rate_hz: rate * tef, depth })
+            }).collect();
             let mut notes = vec![format!("decoded {} ({} ch mixed to mono, {} Hz{}, {} decode errors); spec {}", m.codec, m.channels, sr, if tef > 1.0 { format!(", time-expansion ×{tef}") } else { String::new() }, m.decode_errors, acoustics::ACOUSTICS_SPEC), format!("{} events found by energy threshold (floor = 10th percentile of 10 ms frame levels, +12 dB); band edges / peak / rms measured; `biotic` is not determined", events.len())];
             for (asked, what) in [(detect_vocalizations, "vocalization detection"), (identify_species, "species identification"), (decompose_units, "unit decomposition"), (reconstruct_scene, "scene reconstruction"), (extract_signatures, "signature extraction")] {
                 if asked { notes.push(format!("{what}: requested but NOT performed — no native detector yet (absent, not guessed)")); }
             }
             Ok(SoundReconstructionOutput {
                 success: true,
-                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
+                analysis: Some(SoundAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("{kind}: {path}"), sample_rate_hz: sr, channel_count: m.channels as u32, recording_duration_sec: (m.x.len() as f64 / sr as f64) as f32, modulations, recording: Some(RawWaveform { path: path.to_string(), sample_rate_hz: sr, channels: m.channels as u32, duration_sec: (m.x.len() as f64 / sr as f64) as f32 }), sound_events: events, processing_notes: notes, ..Default::default() }),
                 ..Default::default()
             })
         }
 
-        SoundReconstructionAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        SoundReconstructionAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         SoundReconstructionAction::UpdateGraph { graph_id, new_events, project_id } => {

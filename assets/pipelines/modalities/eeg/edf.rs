@@ -9,7 +9,8 @@
 use std::io::{Read, Seek, SeekFrom};
 
 pub struct SignalInfo { pub label: String, pub unit: String, pub fs: f64, pub prefilter: String, pub transducer: String, pub spr: usize, pub is_annotation: bool, k: f64, dmin: f64, pmin: f64 }
-pub struct Edf { pub path: String, pub bdf: bool, pub plus: Option<String>, pub start: String, pub record_s: f64, pub records: usize, pub signals: Vec<SignalInfo>, pub notes: Vec<String>, hdr: usize, rec_bytes: usize, offs: Vec<usize> }
+pub struct Edf { /// the 80-byte local recording identification field
+    pub recording_field: String, pub path: String, pub bdf: bool, pub plus: Option<String>, pub start: String, pub record_s: f64, pub records: usize, pub signals: Vec<SignalInfo>, pub notes: Vec<String>, hdr: usize, rec_bytes: usize, offs: Vec<usize> }
 
 fn field(b: &[u8], a: usize, n: usize) -> String { String::from_utf8_lossy(&b[a..a + n]).trim().to_string() }
 
@@ -44,7 +45,7 @@ pub fn open(path: &str) -> Result<Edf, String> {
     if records < 0 { records = avail as i64; notes.push(format!("record count was -1 (unknown): {avail} records taken from the file size")); }
     let mut records = records as usize;
     if records > avail { notes.push(format!("header states {records} records, the file holds {avail}: {avail} readable (truncated file)")); records = avail; }
-    Ok(Edf { path: path.to_string(), bdf, plus, start: format!("{} {}", field(&b, 168, 8), field(&b, 176, 8)), record_s, records, signals, notes, hdr, rec_bytes, offs })
+    Ok(Edf { recording_field: field(&b, 88, 80), path: path.to_string(), bdf, plus, start: format!("{} {}", field(&b, 168, 8), field(&b, 176, 8)), record_s, records, signals, notes, hdr, rec_bytes, offs })
 }
 
 impl Edf {
@@ -97,5 +98,21 @@ fn parse_tal(raw: &[u8], out: &mut Vec<(f64, Option<f64>, String)>) {
         let onset = hp.next().and_then(|x| x.trim().parse::<f64>().ok());
         let dur = hp.next().and_then(|x| x.trim().parse::<f64>().ok());
         if let Some(on) = onset { for t in parts.iter().skip(1) { let s = String::from_utf8_lossy(t).trim().to_string(); if !s.is_empty() { out.push((on, dur, s)); } } }
+    }
+}
+
+/// EDF+ `local recording identification`: `Startdate dd-MMM-yyyy <admin code> <technician> <equipment>`; `X` means not stated. Only that layout is read.
+pub fn recording_equipment(field: &str) -> Option<String> {
+    let t: Vec<&str> = field.split_whitespace().collect();
+    (t.len() >= 5 && t[0] == "Startdate" && t[4] != "X").then(|| t[4].replace('_', " "))
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    #[test]
+    fn equipment_is_the_fifth_subfield_or_absent() {
+        assert_eq!(super::recording_equipment("Startdate 02-MAR-2002 PSG-1234 NN Telemetry_03"), Some("Telemetry 03".to_string()));
+        assert_eq!(super::recording_equipment("Startdate 02-MAR-2002 X X X"), None);
+        assert_eq!(super::recording_equipment("free text"), None);
     }
 }

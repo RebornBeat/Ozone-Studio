@@ -44,6 +44,7 @@ pub fn iptables_save(text: &str) -> (Vec<Rule>, Unread) {
         if t.iter().any(|x| *x == "--match-set") { un.rows.push((i + 1, l.to_string(), "set match is not modelled".to_string())); continue; }
         let after = |keys: &[&str]| t.iter().position(|x| keys.contains(x)).and_then(|p| t.get(p + 1)).map(|s| s.to_string());
         let Some(target) = after(&["-j", "--jump"]) else { un.rows.push((i + 1, l.to_string(), "rule has no -j target".to_string())); continue };
+        if matches!(target.as_str(), "DNAT" | "SNAT" | "MASQUERADE" | "REDIRECT") { continue; } // translations: read by `nat_rules`
         if !matches!(target.as_str(), "ACCEPT" | "DROP" | "REJECT") { un.rows.push((i + 1, l.to_string(), format!("jump to `{target}` is not a verdict (chains are not followed)"))); continue; }
         out.push(Rule { table: table.clone(), chain: t[1].to_string(), source: after(&["-s", "--source"]), destination: after(&["-d", "--destination"]), protocol: after(&["-p", "--protocol"]), dport: after(&["--dport", "--destination-port"]), target, line: i + 1, text: l.to_string() });
     }
@@ -245,6 +246,80 @@ pub fn show_ip_bgp(text: &str) -> (Vec<BgpRow>, Unread) {
     }
     if cols.is_none() { un.rows.push((0, String::new(), "no `Network … Next Hop … Metric LocPrf Weight Path` header".to_string())); }
     (out, un)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nat { pub kind: String, pub original: String, pub translated: String, pub line: usize, pub text: String }
+
+/// The address translations of an `iptables-save` dump: `-j DNAT --to-destination X` (original = the rule's `-d`), `-j SNAT --to-source X` (original = the rule's `-s`).
+/// A translation without a stated original or target (MASQUERADE, REDIRECT, no `-d` / `-s`, a negation) is listed.
+pub fn nat_rules(text: &str) -> (Vec<Nat>, Unread) {
+    let mut out = Vec::new();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if !l.starts_with("-A ") { continue; }
+        let t: Vec<&str> = l.split_whitespace().collect();
+        let after = |keys: &[&str]| t.iter().position(|x| keys.contains(x)).and_then(|p| t.get(p + 1)).map(|s| s.to_string());
+        let Some(target) = after(&["-j", "--jump"]) else { continue };
+        let (original, translated) = match target.as_str() {
+            "DNAT" => (after(&["-d", "--destination"]), after(&["--to-destination"])),
+            "SNAT" => (after(&["-s", "--source"]), after(&["--to-source"])),
+            "MASQUERADE" | "REDIRECT" => (None, None),
+            _ => continue,
+        };
+        if t.contains(&"!") { un.rows.push((i + 1, l.to_string(), "negated match is not modelled".to_string())); continue; }
+        match (original, translated) {
+            (Some(original), Some(translated)) => out.push(Nat { kind: target, original, translated, line: i + 1, text: l.to_string() }),
+            _ => un.rows.push((i + 1, l.to_string(), format!("{target} states no original and translated address pair"))),
+        }
+    }
+    (out, un)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mirror { pub session: String, pub source: String, pub destination: String }
+
+/// Cisco SPAN configuration: `monitor session N source interface|vlan X [rx|tx|both]` and `monitor session N destination interface Y`. Each source of a session is mirrored
+/// to each of its destinations. A session lacking either side, and rows of other shapes (remote VLANs, filters), are listed.
+pub fn cisco_monitor(text: &str) -> (Vec<Mirror>, Unread) {
+    let mut sessions: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> = Default::default();
+    let mut un = Unread::default();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        let Some(rest) = l.strip_prefix("monitor session ") else { continue };
+        let t: Vec<&str> = rest.split_whitespace().collect();
+        match t.as_slice() {
+            [n, side @ ("source" | "destination"), kind @ ("interface" | "vlan"), name, ..] => {
+                let entry = sessions.entry(n.to_string()).or_default();
+                let port = if *kind == "vlan" { format!("vlan {name}") } else { name.to_string() };
+                if *side == "source" { entry.0.push(port); } else { entry.1.push(port); }
+            }
+            _ => un.rows.push((i + 1, l.to_string(), "monitor row shape is not modelled".to_string())),
+        }
+    }
+    let mut out = Vec::new();
+    for (session, (sources, destinations)) in sessions {
+        if sources.is_empty() || destinations.is_empty() { un.rows.push((0, format!("session {session}"), "needs both a source and a destination".to_string())); continue; }
+        for s in &sources { for d in &destinations { out.push(Mirror { session: session.clone(), source: s.clone(), destination: d.clone() }); } }
+    }
+    (out, un)
+}
+
+#[cfg(test)]
+mod nat_and_mirror_tests {
+    use super::*;
+    #[test]
+    fn translations_and_span_sessions() {
+        let t = "*nat\n-A PREROUTING -d 203.0.113.5/32 -p tcp -j DNAT --to-destination 10.0.0.5:80\n-A POSTROUTING -s 10.0.0.0/24 -j SNAT --to-source 198.51.100.1\n-A POSTROUTING -o eth0 -j MASQUERADE\nCOMMIT\n";
+        let (n, u) = nat_rules(t);
+        assert_eq!(n.iter().map(|x| (x.kind.as_str(), x.original.as_str(), x.translated.as_str())).collect::<Vec<_>>(), vec![("DNAT", "203.0.113.5/32", "10.0.0.5:80"), ("SNAT", "10.0.0.0/24", "198.51.100.1")]);
+        assert_eq!(u.rows.len(), 1);
+        assert!(iptables_save(t).1.rows.is_empty(), "translations are not also listed as unread rules");
+        let (m, u) = cisco_monitor("monitor session 1 source interface Gi0/1 both\nmonitor session 1 destination interface Gi0/24\nmonitor session 2 source vlan 10\n");
+        assert_eq!(m, vec![Mirror { session: "1".into(), source: "Gi0/1".into(), destination: "Gi0/24".into() }]);
+        assert_eq!(u.rows.len(), 1);
+    }
 }
 
 #[cfg(test)]

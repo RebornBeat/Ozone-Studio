@@ -724,6 +724,8 @@ pub enum EEGNodeType {
     Artifact,
     ERP,
     Connectivity,
+    /// 2026-12-03: the recording equipment a file header states
+    Device,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1168,7 +1170,8 @@ async fn analyze_eeg(
             let rates: std::collections::BTreeSet<String> = data_sigs.iter().map(|s| format!("{}", s.fs)).collect();
             let mut metadata = HashMap::new();
             metadata.insert("engine".to_string(), Value::from(format!("native {} reader{}", if e.bdf { "BDF" } else { "EDF" }, e.plus.as_deref().map(|x| format!(" ({x})")).unwrap_or_default())));
-            metadata.insert("start".to_string(), Value::from(e.start.clone())); metadata.insert("sampling_rates_hz".to_string(), serde_json::json!(rates)); metadata.insert("reader_notes".to_string(), serde_json::json!(e.notes));
+            metadata.insert("start".to_string(), Value::from(e.start.clone()));
+            if let Some(equipment) = edf::recording_equipment(&e.recording_field) { metadata.insert("recording_equipment".to_string(), Value::from(equipment)); } metadata.insert("sampling_rates_hz".to_string(), serde_json::json!(rates)); metadata.insert("reader_notes".to_string(), serde_json::json!(e.notes));
             return Ok(EEGAnalysisResult { recording_id: std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), duration_seconds: dur as f32,
                 sample_rate: data_sigs.first().map(|s| s.fs as f32).unwrap_or(f32::NAN), num_samples: data_sigs.first().map(|s| (s.spr * e.records) as u64).unwrap_or(0),
                 channels, events, band_powers, connectivity: None, artifacts: vec![], sleep_stages: None,
@@ -1982,6 +1985,24 @@ async fn create_graph(
                 let v = cm.matrix.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
                 if v.abs() >= thr && v != 0.0 { if let (Some(a), Some(b)) = (ch_node.get(&cm.channels[i]), ch_node.get(&cm.channels[j])) { let mut p = HashMap::new(); p.insert("value".to_string(), Value::from(v as f64)); p.insert("method".to_string(), Value::from(format!("{:?}", cm.method))); push(&mut edges, *a, *b, EEGEdgeType::CorrelatesWith, p); } }
             } }
+        }
+        // RecordedBy (2026-12-03): the equipment the file header states
+        if let Some(equipment) = analysis.metadata.get("recording_equipment").and_then(|v| v.as_str()) {
+            let device = nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            nodes.push(EEGGraphNode { node_id: device, node_type: EEGNodeType::Device, label: equipment.to_string(), content: format!("Recording equipment: {equipment}"), time_range: None, channels: vec![], properties: HashMap::new(), annotations: vec![] });
+            push(&mut edges, rec_node_id, device, EEGEdgeType::RecordedBy, HashMap::new());
+        }
+        // CausesChange (2026-12-03): only a STATED effective-connectivity result — `metadata.effective_connectivity` = [{from, to, method, value}] by channel name
+        if let Some(rows) = analysis.metadata.get("effective_connectivity").and_then(|v| v.as_array()) {
+            let ch_node: HashMap<String, u64> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).map(|n| (n.label.clone(), n.node_id)).collect();
+            for r in rows {
+                let (Some(from), Some(to), Some(method)) = (r["from"].as_str(), r["to"].as_str(), r["method"].as_str()) else { continue };
+                let (Some(&a), Some(&b)) = (ch_node.get(from), ch_node.get(to)) else { continue };
+                let mut p = HashMap::new();
+                p.insert("method".to_string(), Value::from(method));
+                p.insert("value".to_string(), r["value"].clone());
+                push(&mut edges, a, b, EEGEdgeType::CausesChange, p);
+            }
         }
         // F6 (EDITED 2026-11-25): BAD-CHANNEL EVIDENCE from the connectivity graph — a channel with NO CorrelatesWith edge while connectivity was computed is flagged `suspect_channel` on its node (evidence for review; nothing is re-referenced or dropped)
         if analysis.connectivity.is_some() {

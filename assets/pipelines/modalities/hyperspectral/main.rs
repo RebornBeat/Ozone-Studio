@@ -314,6 +314,9 @@ pub enum SpectralIndex {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HyperspectralAnalysisResult {
+    /// 2026-12-03: dated observations of the same scene, where the source states them
+    #[serde(default)]
+    pub temporal_observations: Vec<DatedObservation>,
     pub analysis_id: u64,
 
     // IMAGE PARAMETERS
@@ -488,7 +491,20 @@ pub struct ChemicalComponent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DatedObservation {
+    pub observation_id: u64,
+    pub label: String,
+    /// ISO 8601 date or date-time, as stated (ordered as text)
+    pub acquired_at: String,
+    /// the observation this one is stated to be a change from
+    pub changed_from: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SpectralIndexResult {
+    /// 2026-12-03: the vegetation health map this index assesses, where the producer states it
+    #[serde(default)]
+    pub health_map_id: Option<u64>,
     pub index_id: u64,
     pub index_type: String,
     pub mean_value: f32,
@@ -512,6 +528,9 @@ pub struct VegetationHealthMap {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PlantStressIndicator {
+    /// 2026-12-03: the vegetation health map this stress sign belongs to, where stated
+    #[serde(default)]
+    pub health_map_id: Option<u64>,
     pub indicator_id: u64,
     pub stress_type: PlantStressType,
     pub wavelength_signature_nm: Vec<f32>,
@@ -2032,6 +2051,62 @@ impl PipelineExecutor {
                     ..Default::default()
                 });
                 edge_id += 1;
+            }
+
+            // 2026-12-03: stated health links, dated observations and measured adjacency of material-map classes
+            {
+                let by = |nodes: &Vec<HyperspectralGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+                let health = analysis.vegetation_health.as_ref().and_then(|vh| nodes.iter().find(|n| matches!(n.node_type, HyperspectralNodeType::VegetationHealthNode)).map(|n| (vh.map_id, n.node_id)));
+                let link = |edges: &mut Vec<HyperspectralGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: HyperspectralEdgeType| {
+                    edges.push(HyperspectralGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                    *edge_id += 1;
+                };
+                if let Some((map_id, hn)) = health {
+                    for vi in analysis.vegetation_indices.iter().filter(|v| v.health_map_id == Some(map_id)) {
+                        if let Some(vn) = by(&nodes, format!("/VegIndex/{}", vi.index_id)) { link(&mut edges, &mut edge_id, vn, hn, HyperspectralEdgeType::VegetationIndexOf); }
+                    }
+                    for st in analysis.plant_stress_indicators.iter().filter(|v| v.health_map_id == Some(map_id)) {
+                        if let Some(sn) = by(&nodes, format!("/Stress/{}", st.indicator_id)) { link(&mut edges, &mut edge_id, sn, hn, HyperspectralEdgeType::StressIndicatorOf); }
+                    }
+                }
+                // dated observations: Precedes in date order, TemporalChangeFrom where stated
+                let mut observations: Vec<&DatedObservation> = analysis.temporal_observations.iter().filter(|o| !o.acquired_at.is_empty()).collect();
+                observations.sort_by(|a, b| a.acquired_at.cmp(&b.acquired_at));
+                let mut obs_nid: HashMap<u64, u64> = HashMap::new();
+                for o in &observations {
+                    let n = node_id;
+                    node_id += 1;
+                    nodes.push(HyperspectralGraphNode { node_id: n, node_type: HyperspectralNodeType::TemporalObservationNode, content: format!("Observation {} acquired {}", o.label, o.acquired_at), materialized_path: Some(format!("/Modalities/Hyperspectral/Project_{}/Graph_{}/Observation/{}", project_id, graph_id, o.observation_id)), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["observation".into()], hotness_score: 0.0, ..Default::default() });
+                    link(&mut edges, &mut edge_id, root_id, n, HyperspectralEdgeType::Contains);
+                    obs_nid.insert(o.observation_id, n);
+                }
+                for w in observations.windows(2) {
+                    if w[0].acquired_at == w[1].acquired_at { continue; }
+                    if let (Some(&a), Some(&b)) = (obs_nid.get(&w[0].observation_id), obs_nid.get(&w[1].observation_id)) { link(&mut edges, &mut edge_id, a, b, HyperspectralEdgeType::Precedes); }
+                }
+                for o in &observations {
+                    if let (Some(&a), Some(&b)) = (obs_nid.get(&o.observation_id), o.changed_from.as_ref().and_then(|id| obs_nid.get(id))) { link(&mut edges, &mut edge_id, a, b, HyperspectralEdgeType::TemporalChangeFrom); }
+                }
+                // SpatiallyAdjacentTo: two material-map classes whose pixels share a 4-neighbour boundary (counted), joined where a class label names a material component exactly
+                if let Some(map) = analysis.material_map.as_ref() {
+                    let mut borders: std::collections::BTreeMap<(u16, u16), u64> = std::collections::BTreeMap::new();
+                    for (y, row) in map.class_map.iter().enumerate() {
+                        for (x, &c) in row.iter().enumerate() {
+                            for other in [row.get(x + 1).copied(), map.class_map.get(y + 1).and_then(|r| r.get(x)).copied()].into_iter().flatten() {
+                                if other != c { *borders.entry((c.min(other), c.max(other))).or_insert(0) += 1; }
+                            }
+                        }
+                    }
+                    let material = |nodes: &Vec<HyperspectralGraphNode>, class: u16| map.class_labels.get(class as usize).and_then(|label| analysis.materials.iter().find(|m| &m.name == label)).and_then(|m| by(nodes, format!("/Material/{}", m.material_id)));
+                    for ((a, b), pixels) in borders {
+                        if let (Some(x), Some(y)) = (material(&nodes, a), material(&nodes, b)) {
+                            let mut properties = HashMap::new();
+                            properties.insert("boundary_pixel_pairs".to_string(), serde_json::json!(pixels));
+                            edges.push(HyperspectralGraphEdge { edge_id, from_node: x, to_node: y, edge_type: HyperspectralEdgeType::SpatiallyAdjacentTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                            edge_id += 1;
+                        }
+                    }
+                }
             }
 
             // K17 (EDITED 2026-11-25, uncompiled/untested): `PartOf` = the stored inverse of every `Contains` (child → parent) so part-whole is reachable inbound. `Precedes` / `SpatiallyAdjacentTo` are NOT derivable: the nodes carry no time or spatial geometry (chunk index only) — reserved in reserved_edge_types.json until the analysis records tile/scene extents.
