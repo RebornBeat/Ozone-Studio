@@ -2345,7 +2345,27 @@ impl NetworkService {
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: NetworkModalityAction) -> Result<NetworkModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: NetworkModalityOutput) -> NetworkModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = NetworkAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.discovered_hosts.as_ref().filter(|v| !v.is_empty()) { a.hosts.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = out.flow_paths.as_ref().filter(|v| !v.is_empty()) { a.flow_paths.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.resilience_metrics { a.resilience_metrics = Some(v.clone()); any = true; }
+    if let Some(v) = out.anomalies.as_ref().filter(|v| !v.is_empty()) { a.anomalies.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = out.segments.as_ref().filter(|v| !v.is_empty()) { a.network_segments.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3203,5 +3223,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(NetworkModalityOutput { success: true, discovered_hosts: Some(vec![NetworkHost::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.hosts.len(), 1);
+        assert!(results_as_analysis(NetworkModalityOutput { success: false, discovered_hosts: Some(vec![NetworkHost::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(NetworkModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

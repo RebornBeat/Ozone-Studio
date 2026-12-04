@@ -2194,7 +2194,28 @@ impl PipelineExecutor {
         // MAIN EXECUTION
         // ─────────────────────────────────────────────────────────────────────────────
 
+        /// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
         pub async fn execute(input: HyperspectralModalityAction) -> Result<HyperspectralModalityOutput, String> {
+            execute_action(input).await.map(results_as_analysis)
+        }
+
+        /// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+        /// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+        fn results_as_analysis(mut out: HyperspectralModalityOutput) -> HyperspectralModalityOutput {
+            if !out.success || out.analysis.is_some() { return out; }
+            let mut a = HyperspectralAnalysisResult::default();
+            let mut any = false;
+            if let Some(v) = out.unmixing_result.as_ref().filter(|v| !v.is_empty()) { a.unmixed_maps.extend(v.iter().cloned()); any = true; }
+            if let Some(v) = &out.material_identification { a.materials.push(v.clone()); any = true; }
+            if let Some(v) = &out.chemical_map { a.chemical_maps.push(v.clone()); any = true; }
+            if let Some(v) = &out.anomaly_map { a.anomaly_map = Some(v.clone()); any = true; }
+            if let Some(v) = &out.spectral_index { a.vegetation_indices.push(v.clone()); any = true; }
+            if let Some(v) = &out.land_cover_map { a.land_cover_map = Some(v.clone()); any = true; }
+            if any { out.analysis = Some(a); }
+            out
+        }
+
+        async fn execute_action(input: HyperspectralModalityAction) -> Result<HyperspectralModalityOutput, String> {
             let executor = PipelineExecutor::new();
 
             match input {
@@ -2923,5 +2944,18 @@ mod absorption_tests {
         assert!((f[0].depth - 0.375).abs() < 0.02, "depth {}", f[0].depth); // 0.3 / 0.8
         assert!(f[0].width_nm > 40.0 && f[0].width_nm < 100.0, "width {}", f[0].width_nm); // FWHM of exp(-(x/40)^2) ≈ 66.6 nm
         assert!(f[0].symmetry.abs() < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(HyperspectralModalityOutput { success: true, unmixing_result: Some(vec![UnmixedMap::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.unmixed_maps.len(), 1);
+        assert!(results_as_analysis(HyperspectralModalityOutput { success: false, unmixing_result: Some(vec![UnmixedMap::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(HyperspectralModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

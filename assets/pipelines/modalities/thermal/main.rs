@@ -1834,7 +1834,26 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: ThermalModalityOutput) -> ThermalModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = ThermalAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.emissivity_map { a.emissivity_map = Some(v.clone()); any = true; }
+    if let Some(v) = out.anomaly_map.as_ref().filter(|v| !v.is_empty()) { a.anomalies.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.heat_flux_map { a.heat_flux_map = Some(v.clone()); any = true; }
+    if let Some(v) = out.temporal_trend.as_ref().filter(|v| !v.is_empty()) { a.temporal_trends.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -2311,5 +2330,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(ThermalModalityOutput { success: true, emissivity_map: Some(EmissivityMap::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.emissivity_map.is_some(), true);
+        assert!(results_as_analysis(ThermalModalityOutput { success: false, emissivity_map: Some(EmissivityMap::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(ThermalModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

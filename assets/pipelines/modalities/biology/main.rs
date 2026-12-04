@@ -2504,7 +2504,24 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: BiologyModalityAction) -> Result<BiologyModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: BiologyModalityOutput) -> BiologyModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = BiologyAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.enrichment_results.as_ref().filter(|v| !v.is_empty()) { a.pathways.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.biodiversity { a.biodiversity_metrics = Some(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3127,5 +3144,18 @@ async fn judge_grn(executor: &PipelineExecutor, r: &mut serde_json::Value) {
             let yes = judge::confirm(ask, &qh, true).await;
             g["hub_judgement"] = judge::verdict_record("biology:grn_hub", "out-degree >= upper quartile and >= 2 (nomination)", &qh, yes);
         }
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(BiologyModalityOutput { success: true, enrichment_results: Some(vec![BiologicalPathway::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.pathways.len(), 1);
+        assert!(results_as_analysis(BiologyModalityOutput { success: false, enrichment_results: Some(vec![BiologicalPathway::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(BiologyModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

@@ -2057,7 +2057,29 @@ async fn persist_imu_graph(graph: &mut IMUGraph) -> Result<(), String> {
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: IMUModalityAction) -> Result<IMUModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: IMUModalityOutput) -> IMUModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = IMUAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.ahrs_output { a.ahrs_output = Some(v.clone()); any = true; }
+    if let Some(v) = &out.trajectory { a.trajectory = Some(v.clone()); any = true; }
+    if let Some(v) = &out.motion_classification { a.motion_classification = Some(v.clone()); any = true; }
+    if let Some(v) = out.imu_events.as_ref().filter(|v| !v.is_empty()) { a.imu_events.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.vibration_spectrum { a.vibration_spectra.push(v.clone()); any = true; }
+    if let Some(v) = &out.joint_angle_estimate { a.joint_angle_estimates.push(v.clone()); any = true; }
+    if let Some(v) = &out.calibration { a.calibration = Some(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3064,4 +3086,17 @@ fn measure_imu(samples: &[IMUSample], items: &[MeasureSpan]) -> serde_json::Valu
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "n": s.len(), "duration_s": s[s.len() - 1].timestamp_sec - s[0].timestamp_sec, "sample_rate_hz": rate, "dt_cv": dt_cv, "uniform_sampling": uniform, "accel_mean_ms2": am, "accel_dynamic_rms_ms2": rms(&dynv), "accel_dynamic_peak_ms2": peak(&dynv), "gyro_rms_rads": rms(&g), "gyro_peak_rads": peak(&g), "jerk_rms_ms3": rms(&jerk), "dominant_freq_hz": dom, "spectral_centroid_hz": cen }));
     }
     serde_json::json!({ "spans": out, "method": "magnitude of the 3-axis vectors; spectrum = Hann-windowed radix-2 FFT of the dynamic accel magnitude (largest power-of-two prefix of the span); frequencies need uniform sampling (dt CV below 0.1) and are otherwise null" })
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(IMUModalityOutput { success: true, ahrs_output: Some(AHRSOutput::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.ahrs_output.is_some(), true);
+        assert!(results_as_analysis(IMUModalityOutput { success: false, ahrs_output: Some(AHRSOutput::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(IMUModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
 }

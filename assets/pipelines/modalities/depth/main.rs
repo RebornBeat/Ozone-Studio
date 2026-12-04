@@ -1886,7 +1886,25 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: DepthModalityOutput) -> DepthModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = DepthAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.mesh { a.reconstructed_meshes.push(v.clone()); any = true; }
+    if let Some(v) = out.planes.as_ref().filter(|v| !v.is_empty()) { a.extracted_planes.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = out.clusters.as_ref().filter(|v| !v.is_empty()) { a.point_clusters.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -2448,5 +2466,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(DepthModalityOutput { success: true, mesh: Some(ReconstructedMesh::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.reconstructed_meshes.len(), 1);
+        assert!(results_as_analysis(DepthModalityOutput { success: false, mesh: Some(ReconstructedMesh::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(DepthModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

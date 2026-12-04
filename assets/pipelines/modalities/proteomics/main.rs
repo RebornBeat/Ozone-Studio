@@ -2458,7 +2458,26 @@ async fn create_graph(
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: ProteomicsModalityAction) -> Result<ProteomicsModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: ProteomicsModalityOutput) -> ProteomicsModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = ProteomicsAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.predicted_structure { a.structures.push(v.clone()); any = true; }
+    if let Some(v) = &out.docking_result { a.protein_ligand_interactions.push(v.clone()); any = true; }
+    if let Some(v) = out.pathway_enrichment.as_ref().filter(|v| !v.is_empty()) { a.pathway_memberships.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = out.alignment_result.as_ref().filter(|v| !v.is_empty()) { a.sequence_alignments.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3010,5 +3029,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(ProteomicsModalityOutput { success: true, predicted_structure: Some(ProteinStructure::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.structures.len(), 1);
+        assert!(results_as_analysis(ProteomicsModalityOutput { success: false, predicted_structure: Some(ProteinStructure::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(ProteomicsModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

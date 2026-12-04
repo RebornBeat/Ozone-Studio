@@ -2459,7 +2459,26 @@ async fn analyze_radar_data(
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: RadarModalityAction) -> Result<RadarModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: RadarModalityOutput) -> RadarModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = RadarAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.pulse_result { a.pulse_compressed_profiles.push(v.clone()); any = true; }
+    if let Some(v) = &out.sar_image { a.sar_images.push(v.clone()); any = true; }
+    if let Some(v) = out.track_updates.as_ref().filter(|v| !v.is_empty()) { a.target_tracks.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = out.weather_result.as_ref().filter(|v| !v.is_empty()) { a.weather_patterns.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: RadarModalityAction) -> Result<RadarModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3168,4 +3187,17 @@ fn measure_radar(dets: &[RadarDetection], items: &[MeasureSpan]) -> serde_json::
         out.push(serde_json::json!({ "id": it.id, "status": "ok", "n": d.len(), "detections_per_s": d.len() as f64 / dur, "range_m": col(&|x| x.range_m as f64), "radial_velocity_ms": col(&|x| x.velocity_ms as f64), "rcs_dbsm": col(&|x| x.rcs_dbsm as f64), "snr_db": col(&|x| x.snr_db as f64), "azimuth_deg": { "min": az_lo, "max": az_hi } }));
     }
     serde_json::json!({ "spans": out, "method": "quantiles over the detections of each span (nearest-rank), no filtering beyond finite values" })
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(RadarModalityOutput { success: true, pulse_result: Some(RangeProfile::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.pulse_compressed_profiles.len(), 1);
+        assert!(results_as_analysis(RadarModalityOutput { success: false, pulse_result: Some(RangeProfile::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(RadarModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
 }

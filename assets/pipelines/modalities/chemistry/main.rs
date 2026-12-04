@@ -1017,7 +1017,27 @@ pub struct HookResult {
 // EXECUTION
 // ============================================================================
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in an `analysis` key (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: Value) -> Result<Value, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A successful AnalyzeMolecule / AnalyzeReaction also carries `analysis` holding that one result unchanged; the metadata counts are counted from it. No graph is created here.
+fn results_as_analysis(mut out: Value) -> Value {
+    if out["success"] != serde_json::json!(true) || out.get("analysis").is_some() { return out; }
+    let result = out["result"].clone();
+    let (molecules, reactions) = match out["action"].as_str() {
+        Some("AnalyzeMolecule") => (vec![result], Vec::new()),
+        Some("AnalyzeReaction") => (Vec::new(), vec![result]),
+        _ => return out,
+    };
+    let total = |key: &str| molecules.iter().map(|m| m[key].as_array().map_or(0, |a| a.len())).sum::<usize>();
+    let metadata = serde_json::json!({ "molecule_count": molecules.len(), "reaction_count": reactions.len(), "total_atoms": total("atoms"), "total_bonds": total("bonds") });
+    out["analysis"] = serde_json::json!({ "molecules": molecules, "reactions": reactions, "pathways": [], "metadata": metadata });
+    out
+}
+
+async fn execute_action(input: Value) -> Result<Value, String> {
     let start_time = std::time::Instant::now();
 
     // Honest refusal for a text-only "mention" with no real raw molecule/
@@ -2433,5 +2453,19 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let out = results_as_analysis(serde_json::json!({ "success": true, "action": "AnalyzeMolecule", "result": { "atoms": [1, 2], "bonds": [1] } }));
+        assert_eq!(out["analysis"]["metadata"], serde_json::json!({ "molecule_count": 1, "reaction_count": 0, "total_atoms": 2, "total_bonds": 1 }));
+        for other in [serde_json::json!({ "success": false, "action": "AnalyzeMolecule", "result": {} }), serde_json::json!({ "success": true, "action": "PredictProperties", "result": {} })] {
+            assert!(results_as_analysis(other).get("analysis").is_none());
+        }
     }
 }

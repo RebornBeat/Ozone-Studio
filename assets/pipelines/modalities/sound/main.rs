@@ -2185,7 +2185,29 @@ async fn create_graph(
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: SoundReconstructionAction) -> Result<SoundReconstructionOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: SoundReconstructionOutput) -> SoundReconstructionOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = SoundAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.detected_events.as_ref().filter(|v| !v.is_empty()) { a.sound_events.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.species_identification { a.species_detections.push(v.clone()); any = true; }
+    if let Some(v) = out.decomposed_units.as_ref().filter(|v| !v.is_empty()) { a.vocalization_units.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.scene { a.acoustic_scene = Some(v.clone()); any = true; }
+    if let Some(v) = out.signatures.as_ref().filter(|v| !v.is_empty()) { a.acoustic_signatures.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.echolocation_classification { a.echolocation_pulses.push(v.clone()); any = true; }
+    if let Some(v) = out.repertoire.as_ref().filter(|v| !v.is_empty()) { a.acoustic_signatures.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconstructionOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -2816,5 +2838,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(SoundReconstructionOutput { success: true, detected_events: Some(vec![SoundEvent::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.sound_events.len(), 1);
+        assert!(results_as_analysis(SoundReconstructionOutput { success: false, detected_events: Some(vec![SoundEvent::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(SoundReconstructionOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

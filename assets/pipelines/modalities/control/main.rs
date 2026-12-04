@@ -2397,7 +2397,30 @@ impl VerificationDisplay for VerificationResult {
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: ControlModalityAction) -> Result<ControlModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: ControlModalityOutput) -> ControlModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = ControlAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.designed_controller { a.controllers.push(v.clone()); any = true; }
+    if let Some(v) = &out.designed_controller { a.designed_controllers.push(v.clone()); any = true; }
+    if let Some(v) = &out.stability_result { a.stability_analyses.push(v.clone()); any = true; }
+    if let Some(v) = &out.frequency_response { a.frequency_responses.push(v.clone()); any = true; }
+    if let Some(v) = &out.simulation_result { a.simulation_results.push(v.clone()); any = true; }
+    if let Some(v) = out.verification_results.as_ref().filter(|v| !v.is_empty()) { a.verification_results.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.identified_model { a.identified_models.push(v.clone()); any = true; }
+    if let Some(v) = &out.lqr_solution { a.lqr_solutions.push(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: ControlModalityAction) -> Result<ControlModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3839,5 +3862,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(ControlModalityOutput { success: true, designed_controller: Some(Controller::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.controllers.len(), 1);
+        assert!(results_as_analysis(ControlModalityOutput { success: false, designed_controller: Some(Controller::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(ControlModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

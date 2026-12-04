@@ -2084,7 +2084,29 @@ async fn persist_bci_graph(graph: &mut BCIGraph) -> Result<(), String> {
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: BCIModalityAction) -> Result<BCIModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: BCIModalityOutput) -> BCIModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = BCIAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.spike_units.as_ref().filter(|v| !v.is_empty()) { a.spike_units.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.decoded_output { a.decoded_motor_outputs.push(v.clone()); any = true; }
+    if let Some(v) = &out.p300_detection { a.p300_responses.push(v.clone()); any = true; }
+    if let Some(v) = &out.ssvep_detection { a.ssvep_responses.push(v.clone()); any = true; }
+    if let Some(v) = &out.cognitive_state { a.cognitive_states.push(v.clone()); any = true; }
+    if let Some(v) = &out.bci_command { a.bci_commands.push(v.clone()); any = true; }
+    if let Some(v) = &out.calibration { a.decoder_calibration = Some(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3052,5 +3074,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(BCIModalityOutput { success: true, spike_units: Some(vec![SpikeUnit::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.spike_units.len(), 1);
+        assert!(results_as_analysis(BCIModalityOutput { success: false, spike_units: Some(vec![SpikeUnit::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(BCIModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

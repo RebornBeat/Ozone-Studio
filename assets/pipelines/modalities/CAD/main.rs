@@ -2041,7 +2041,23 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: CADModalityOutput) -> CADModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = CADAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.bom.as_ref().filter(|v| !v.is_empty()) { a.bom_entries.extend(v.iter().cloned()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -2738,4 +2754,17 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     notes.push("Tier 1: face areas / volumes / centroids absent (Tier 2 tessellation)".into());
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, processing_notes: notes, ..Default::default() };
     CADModalityOutput { success: true, analysis: Some(analysis), ..Default::default() }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(CADModalityOutput { success: true, bom: Some(vec![BOMEntry::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.bom_entries.len(), 1);
+        assert!(results_as_analysis(CADModalityOutput { success: false, bom: Some(vec![BOMEntry::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(CADModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
 }

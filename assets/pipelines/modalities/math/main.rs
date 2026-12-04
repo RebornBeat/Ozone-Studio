@@ -1438,7 +1438,25 @@ pub struct HookResult {
 // EXECUTION
 // ============================================================================
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in an `analysis` key (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: Value) -> Result<Value, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A successful ParseExpression / AnalyzeProof also carries `analysis` holding that one result unchanged, typed by the action that ran. No graph is created here.
+fn results_as_analysis(mut out: Value) -> Value {
+    if out["success"] != serde_json::json!(true) || out.get("analysis").is_some() { return out; }
+    let result = out["result"].clone();
+    let (kind, parse, proof) = match out["action"].as_str() {
+        Some("ParseExpression") => (MathAnalysisType::Expression, result, Value::Null),
+        Some("AnalyzeProof") => (MathAnalysisType::Proof, Value::Null, result),
+        _ => return out,
+    };
+    out["analysis"] = serde_json::json!({ "analysis_type": kind, "parse_result": parse, "proof_analysis": proof });
+    out
+}
+
+async fn execute_action(input: Value) -> Result<Value, String> {
     let start_time = std::time::Instant::now();
 
     let input: MathModalityInput =
@@ -4352,5 +4370,17 @@ mod tests {
 
         std::env::remove_var("OZONE_ZSEI_DATA_DIR");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let out = results_as_analysis(serde_json::json!({ "success": true, "action": "AnalyzeProof", "result": { "is_valid": true } }));
+        assert_eq!(out["analysis"], serde_json::json!({ "analysis_type": "Proof", "parse_result": null, "proof_analysis": { "is_valid": true } }));
+        assert!(results_as_analysis(serde_json::json!({ "success": true, "action": "Evaluate", "result": {} })).get("analysis").is_none());
     }
 }

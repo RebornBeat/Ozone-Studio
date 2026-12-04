@@ -2144,7 +2144,24 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: KinematicsModalityOutput) -> KinematicsModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = KinematicsAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = &out.trajectory { a.planned_trajectories.push(v.clone()); any = true; }
+    if let Some(v) = &out.workspace { a.workspace_volumes.push(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3242,5 +3259,18 @@ fn ozone_input_arg(raw: &str) -> String {
             std::process::exit(1);
         }),
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(KinematicsModalityOutput { success: true, trajectory: Some(PlannedTrajectory::default()), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.planned_trajectories.len(), 1);
+        assert!(results_as_analysis(KinematicsModalityOutput { success: false, trajectory: Some(PlannedTrajectory::default()), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(KinematicsModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
 }

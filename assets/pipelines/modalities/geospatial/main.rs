@@ -2226,7 +2226,26 @@ async fn geo_tool(tool: &str, input: serde_json::Value) -> Result<serde_json::Va
     Ok(out.clone())
 }
 
+/// Runs one action. 2026-12-03: typed results are ALSO placed in `analysis` (see `results_as_analysis`), the form `CreateGraph` reads.
 pub async fn execute(input: GeoModalityAction) -> Result<GeoModalityOutput, String> {
+    execute_action(input).await.map(results_as_analysis)
+}
+
+/// A SUCCESSFUL action that returned typed results and no `analysis` gets them copied, unchanged, into the matching analysis lists, so a caller can pass `analysis` on to
+/// `CreateGraph`. Nothing is computed or filled in, an existing `analysis` is left alone, and no graph is created here.
+fn results_as_analysis(mut out: GeoModalityOutput) -> GeoModalityOutput {
+    if !out.success || out.analysis.is_some() { return out; }
+    let mut a = GeoAnalysisResult::default();
+    let mut any = false;
+    if let Some(v) = out.geocoded.as_ref().filter(|v| !v.is_empty()) { a.geocoded_places.extend(v.iter().cloned()); any = true; }
+    if let Some(v) = &out.route { a.routes.push(v.clone()); any = true; }
+    if let Some(v) = &out.terrain_result { a.raster_layers.push(v.clone()); any = true; }
+    if let Some(v) = &out.coverage_area { a.coverage_areas.push(v.clone()); any = true; }
+    if any { out.analysis = Some(a); }
+    out
+}
+
+async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
     match input {
@@ -3079,4 +3098,17 @@ fn xml_geo_text_to_geojson(text: &str, kind: &str, path: &str) -> Result<serde_j
         }
     }
     Ok(serde_json::json!({"type": "FeatureCollection", "features": feats, "converted_from": kind, "elements_without_coordinates_skipped": skipped}))
+}
+
+#[cfg(test)]
+mod carried_result_tests {
+    use super::*;
+
+    #[test]
+    fn typed_results_reach_analysis_only_on_success() {
+        let a = results_as_analysis(GeoModalityOutput { success: true, geocoded: Some(vec![GeocodedPlace::default()]), ..Default::default() }).analysis.expect("a successful result is carried");
+        assert_eq!(a.geocoded_places.len(), 1);
+        assert!(results_as_analysis(GeoModalityOutput { success: false, geocoded: Some(vec![GeocodedPlace::default()]), ..Default::default() }).analysis.is_none());
+        assert!(results_as_analysis(GeoModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
 }
