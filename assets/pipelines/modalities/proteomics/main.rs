@@ -71,7 +71,6 @@ pub enum ProteomicsModalityAction {
     /// activates → Activates + ActivatedBy, catalyzes → Catalyzes, substrate_of → SubstrateOf, pp / binding → InteractsWith, encoded_by → DerivedFromGene (to a gene reference node).
     /// Unknown words and unreadable lines are listed in `query_result`, never mapped by guess.
     ReadInteractions { path: String, project_id: u64 },
-    /// 2026-12-03: NATIVE MaxQuant `proteinGroups.txt` → protein and per-sample expression graph. MaxQuant has already applied its FDR, so no Q-value cut is added here.
     /// 2026-12-03: NATIVE UniProtKB flat file (.txt / .dat entries) → protein graph with its stated domains, sites, bonds, signal peptides, modified residues, GO terms and locations.
     ReadUniProt {
         path: String,
@@ -79,6 +78,7 @@ pub enum ProteomicsModalityAction {
         #[serde(default)]
         judge: bool,
     },
+    /// 2026-12-03: NATIVE MaxQuant `proteinGroups.txt` → protein and per-sample expression graph. MaxQuant has already applied its FDR, so no Q-value cut is added here.
     ReadProteinGroups {
         path: String,
         project_id: u64,

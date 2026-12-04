@@ -415,6 +415,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let put = |name: &str, bytes: &[u8]| { let p = dir.join(name); std::fs::write(&p, bytes).unwrap(); p.to_string_lossy().to_string() };
         let one = |p: &str| modality_ext::specialist_readers(p).first().map(|s| (s.modality, s.action, s.format));
+        let dir = std::env::temp_dir().join(format!("ozone_route_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let at = |name: &str, body: &str| { let p = dir.join(name); let _ = std::fs::write(&p, body); p.to_string_lossy().to_string() };
+        assert_eq!(one(&at("v.vcf", "##fileformat=VCFv4.2\n")), Some(("dna", "ReadVcf", None)));
+        assert_eq!(one(&at("u.dat", "ID   TEST_HUMAN\nAC   P00001;\n")), Some(("proteomics", "ReadUniProt", None)));
+        assert_eq!(one(&at("sw.cfg", "monitor session 1 source interface Gi0/1\n")), Some(("network_topology", "ReadNetworkConfig", Some("cisco_monitor"))));
         let gff = put("a.gff3", b"##gff-version 3\n");
         assert_eq!(one(&gff), Some(("dna", "ReadGff", None)));
         assert_eq!(modality_ext::route(&gff), modality_ext::Route::Host("text"), "the ordinary route is kept");

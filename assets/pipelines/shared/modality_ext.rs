@@ -333,6 +333,9 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "gff" || ext == "gff3" || ext == "gtf" {
         return one("dna", "ReadGff", None);
     }
+    if ext == "vcf" {
+        return one("dna", "ReadVcf", None);
+    }
     if ext == "sbml" {
         return one("biology", "ReadSbml", None);
     }
@@ -352,7 +355,7 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "pcap" || ext == "pcapng" {
         return one("network_topology", "AnalyzeCapture", None);
     }
-    if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "cfg" | "rules" | "out" | "log") {
+    if !matches!(ext.as_str(), "" | "xml" | "owl" | "sif" | "txt" | "conf" | "cfg" | "rules" | "out" | "log" | "dat") {
         return Vec::new();
     }
     let mut head = vec![0u8; 4096];
@@ -405,6 +408,14 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     // `show ip bgp` screen output: the router's own first line, or its column header
     if first.starts_with("BGP table version is") || lines.iter().any(|l| l.starts_with("Network ") && l.contains("Next Hop") && l.contains("LocPrf") && l.ends_with("Path")) {
         return one("network_topology", "AnalyzeRoutingTopology", None);
+    }
+    // UniProtKB flat file: its first record line is `ID   `, and records carry `AC   ` lines
+    if first.starts_with("ID ") && lines.iter().any(|l| l.starts_with("AC ")) {
+        return one("proteomics", "ReadUniProt", None);
+    }
+    // Cisco port-mirroring configuration rows
+    if lines.iter().any(|l| l.starts_with("monitor session ")) {
+        return net("cisco_monitor");
     }
     if first.starts_with("default via ") {
         return net("ip_route");

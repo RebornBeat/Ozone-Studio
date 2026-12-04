@@ -15,6 +15,8 @@ const GENERIC = new Set(["body", "part", "mesh", "object", "node", "group", "def
 const TYPED = [
   { a: ["image", "video", "chemistry", "dna"], b: ["text", "document"], type: "DescribedBy", from: "a" },
   { a: ["video"], b: ["audio", "speech", "music"], type: "SynchronizedWith", from: "a" },
+  // 2026-12-03: audio and EEG graphs are described by text through the same exact-handle link as image / video (the reserved reasons claimed this rule; it did not exist)
+  { a: ["audio", "speech", "music", "eeg"], b: ["text", "document"], type: "DescribedBy", from: "a" },
   { a: ["geospatial"], b: ["text", "document"], type: "GeocodedFrom", from: "a" },
   { a: ["sonar", "radar"], b: ["image"], type: "FormsImageOf", from: "a" },
   { a: ["sonar"], b: ["geospatial"], type: "GeoreferencedAt", from: "a" },

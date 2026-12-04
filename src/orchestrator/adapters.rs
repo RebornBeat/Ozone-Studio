@@ -65,11 +65,11 @@ impl super::PipelineExecutor for RegistryExecutorAdapter {
         // ComputeTileZones, ReadRegulatoryNetwork, ClassifyTexture, SignalWindows, ReadKicadPcb, AnalyzeFile, AnalyzeMolecule, AnalyzeEnvi …) crosses THIS seam,
         // so the flag is set here — unless the caller states its own value. A crate whose action has no `judge` field ignores it. `OZONE_JUDGE_INJECT=0` switches it off.
         if (100..=140).contains(&pipeline_id) && std::env::var("OZONE_JUDGE_INJECT").map(|v| v != "0").unwrap_or(true) {
-            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups"];
+            const JUDGED_ACTIONS: &[&str] = &["AnalyzeMusic", "ComputeTileZones", "ReadRegulatoryNetwork", "ClassifyTexture", "SignalWindows", "ReadKicadPcb", "AnalyzeFile", "AnalyzeMolecule", "AnalyzeEnvi", "SortSpikes", "ExtractSSVEP", "ReadProteinGroups", "ReadUniProt"];
             let wrapped = input.get("action").map(|a| a.is_object()).unwrap_or(false);
             let target = if wrapped { input.get_mut("action") } else { Some(&mut input) };
             if let Some(a) = target {
-                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && pipeline_id == 108) || (t == "CreateGraph" && [109, 112, 113, 117, 118, 124, 126].contains(&pipeline_id))).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types; 3D / proteomics / haptic / geospatial / electromagnetic / radar / hyperspectral judge relationships at CreateGraph
+                let is_judged = a.get("type").and_then(|t| t.as_str()).map(|t| JUDGED_ACTIONS.contains(&t) || (t == "Analyze" && pipeline_id == 108) || (t == "CreateGraph" && [105, 107, 109, 110, 112, 113, 114, 115, 117, 118, 120, 124, 125, 126].contains(&pipeline_id))).unwrap_or(false); // 108 = EEG: its Analyze judges annotation event types; math / dna / 3D / sound / proteomics / haptic / thermal / depth / geospatial / electromagnetic / CAD / radar / sonar / hyperspectral judge relationships at CreateGraph
                 if is_judged && a.get("judge").is_none() {
                     a["judge"] = serde_json::json!(true);
                 }
