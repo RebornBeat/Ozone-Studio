@@ -299,8 +299,7 @@ def readers():
         if names:
             out.append(f"| {p.split('/')[-2]} | {', '.join(names)} |\n")
     out.append("\n## Extensions with NO reader, with the reason the program gives (copied from `rejection_reason`)\n"
-               "**Partly out of date in the program itself:** some of these now have a reader that runs when routed or when a caller supplies parameters, for example `.pcap`/`.pcapng` (routed, see above), "
-               "`.asc` ESRI grids (geospatial `TerrainAnalysis` with `params.dem_path`), `.mzML` (proteomics `AnalyzeMassSpec`: declared spectra only). Fixing these messages is an open edit.\n"
+               "Some formats also have a reader that runs only when a caller supplies parameters (the reason says so).\n"
                "| extensions | reason |\n|---|---|\n")
     rj = ext[ext.find("pub fn rejection_reason"):]
     rj = rj[: rj.find("_ => \"no reader exists")]
@@ -352,7 +351,7 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
                         t = line.strip()
                         if t.startswith("//") or t.startswith("pub "):
                             continue
-                        if (re.search(rf"\.{field}\.(push|extend|append)\(", t) or re.search(rf"\.{field}\s*=[^=]", t) or re.search(rf"\blet (mut )?{field}\b", t)
+                        if (re.search(rf"\.{field}\.(push|extend|append)\(", t) or re.search(rf"\.{field}\s*=[^=]", t) or re.search(rf"\blet (mut )?{field}\b", t) or re.search(rf"\blet \([^)=]*\b{field}\b[^)=]*\)\s*=", t)
                                 or re.search(rf"(^|[\{{,]\s*){field}\s*:\s*(?!Vec<|Option<|Vec::new|None\b|vec!\[\]|Default|String::new|&)[a-zA-Z_\[]", t)):
                             found.append(f"{os.path.basename(f)}:{n}")
                 rows.append((s, field, ty, found[0] if found else "**NONE FOUND**"))
@@ -372,11 +371,22 @@ def reserved():
         ("needs a judged site (recipe C) over a stated nomination", r"judg|causal|similar|embedding|semantic|meaning"),
         ("needs data / a node / a field the analysis lacks: add a reader or field (recipes A, B)", r"needs|no .* node|not in the analysis|does not|no |without|absent|carries"),
     ]
-    writers = {f: read(f) for f in ["tools/graph-mcp/crosslink.mjs"] + rel(glob.glob(f"{ROOT}/src/**/*.rs", recursive=True) + glob.glob(f"{ROOT}/assets/pipelines/shared/*.rs"))}
+    typed = set(re.findall(r'type: "(\w+)"', read("tools/graph-mcp/crosslink.mjs")))
+    sidecar = read("src/orchestrator/code_relations.rs") + read(f"{MODS}/code/main.rs")
 
-    def named_in(t):
-        hits = [f for f, text in writers.items() if re.search(rf"\b{t}\b", text)]
-        return ", ".join(os.path.basename(h) for h in hits[:3]) + ("…" if len(hits) > 3 else "") if hits else "**no**"
+    def routes(m, t):
+        out_ = []
+        if t in typed:
+            out_.append("cross-link rule")
+        src = "\n".join(read(f) for f in rel(glob.glob(f"{ROOT}/{MODS}/{m}/*.rs")))
+        if re.search(rf'"{t}"\s*=>\s*\w+EdgeType::{t}\b', src):
+            out_.append("model-proposed (pipeline)")
+        if m == "code" and f'"{t}"' in sidecar:
+            out_.append("judged sidecar")
+        if t == "SimilarTo" or (m == "math" and t in ("Implies", "Derives", "Generalizes", "Specializes", "Contradicts")) or (m == "dna" and t in ("Regulates", "RegulatedBy")) \
+                or t in ("Describes", "Represents", "RepresentedBy", "ImplementedBy", "AppearsIn", "TranscribedTo", "TranscribedAs"):
+            out_.append("nominate + judge script")
+        return ", ".join(out_) or "**none**"
 
     out = [f"""# Reserved relationship types: declared, deliberately not emitted
 
@@ -384,8 +394,13 @@ Ledger: `assets/pipelines/modalities/reserved_edge_types.json`. Totals: {d['summ
 To "make a reserved type work": satisfy its reason, emit it (recipe A), delete it from `reserved`, then run the audit. The "kind of work" column is sorted by keywords in the
 reason, so read the reason itself before acting.
 
-The last column says whether the type's NAME appears in the cross-link tool, the host (`src/`) or the shared pipeline files. A reason that says another pass writes the type, with **no** in
-that column, is a claim to treat as false until checked. A name appearing is not proof that it is written (it may be a list or a label).
+The last column lists the ways this type CAN be written today (checked in the code):
+* **cross-link rule**: a typed rule in `tools/graph-mcp/crosslink.mjs`, applied when the cross-link tool joins two graphs.
+* **model-proposed (pipeline)**: the modality has a name → edge row, so its model relation path (`OnInferRelationships`) can emit it.
+* **judged sidecar**: code only; written to `graphs/code_semantic_<project>__<relation>.json`, not into the graph.
+* **nominate + judge script**: `tools/voicebox-presentation/nominate_similar.py` / `nominate_relations.py` propose pairs, `judge_relationships.py` decides; accepted pairs go into a REVIEW graph, never into the modality graph. None of these scripts has been run on real graphs.
+* **none**: nothing can write it; the work is real.
+`src/orchestrator/graph_fanout*.rs` only classifies edge names; it writes nothing.
 """]
     total = 0
     counts = collections.Counter()
@@ -398,8 +413,8 @@ that column, is a claim to treat as false until checked. A name appearing is not
             kind = next((k for k, pat in kinds if re.search(pat, why, re.I)), "read the reason")
             counts[kind] += 1
             total += 1
-            rows.append(f"| {t} | {cell(why, 300)} | {kind} | {named_in(t)} |\n")
-        sections.append(f"\n## {m} ({len(types)})\n| type | recorded reason | kind of work | name appears in |\n|---|---|---|---|\n" + "".join(rows))
+            rows.append(f"| {t} | {cell(why, 300)} | {kind} | {routes(m, t)} |\n")
+        sections.append(f"\n## {m} ({len(types)})\n| type | recorded reason | kind of work | can be written by |\n|---|---|---|---|\n" + "".join(rows))
     out.append(f"\n**{total} reserved types.**\n\n| kind of work | count |\n|---|---|\n" + "".join(f"| {k} | {v} |\n" for k, v in counts.most_common()))
     out += sections
     out.append("\n## Derived by rule (not emitted by a pipeline: the graph derivation engine `src/graph_derive.rs` adds them)\nRules file: `assets/graph_derivation_rules.json`; run with `POST /graph/derive`.\n\n")

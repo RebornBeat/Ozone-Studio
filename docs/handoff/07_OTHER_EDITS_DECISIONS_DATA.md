@@ -98,21 +98,21 @@ Kept on purpose until replacements are built and run; then remove after reading 
 | where | comment |
 |---|---|
 | `assets/pipelines/general/voice/frontend.rs`:15 | ! WHAT IT DOES NOT YET DO (honest): syntactic phrasing from the sentence's grammar (the text modality already extracts subject/verb/object/modifiers and discourse |
-| `assets/pipelines/modalities/3D/main.rs`:2836 | In production: dispatch to physics backend (Bullet, MuJoCo, PhysX, Havok) |
-| `assets/pipelines/modalities/3D/main.rs`:2862 | In production: drive physics engine to bake frames to disk cache |
+| `assets/pipelines/modalities/3D/main.rs`:2941 | In production: dispatch to physics backend (Bullet, MuJoCo, PhysX, Havok) |
+| `assets/pipelines/modalities/3D/main.rs`:2967 | In production: drive physics engine to bake frames to disk cache |
 | `assets/pipelines/modalities/code/main.rs`:2876 | TODO: Parse parameters` and a hardcoded `None` for |
 | `assets/pipelines/modalities/code/main.rs`:4605 | (`// TODO: Parse parameters`). These prove real values now come |
-| `assets/pipelines/modalities/depth/main.rs`:1275 | In production: KD-tree + BFS. Here: simple distance-based grouping |
-| `assets/pipelines/modalities/depth/main.rs`:1896 | In production: collect point cloud from nodes, run Poisson/BPA/TSDF |
-| `assets/pipelines/modalities/depth/main.rs`:1924 | 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real |
-| `assets/pipelines/modalities/eeg/main.rs`:1254 | In production, use MNE-Python or similar for actual analysis |
-| `assets/pipelines/modalities/electromagnetic/main.rs`:2555 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
+| `assets/pipelines/modalities/depth/main.rs`:1297 | In production: KD-tree + BFS. Here: simple distance-based grouping |
+| `assets/pipelines/modalities/depth/main.rs`:1976 | In production: collect point cloud from nodes, run Poisson/BPA/TSDF |
+| `assets/pipelines/modalities/depth/main.rs`:2004 | 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real |
+| `assets/pipelines/modalities/eeg/main.rs`:1257 | In production, use MNE-Python or similar for actual analysis |
+| `assets/pipelines/modalities/electromagnetic/main.rs`:2597 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
 | `assets/pipelines/modalities/image/main.rs`:1916 | In production, use reqwest to fetch |
 | `assets/pipelines/modalities/image/main.rs`:2315 | In production, this would load from ZSEI, apply updates, and save |
 | `assets/pipelines/modalities/math/main.rs`:51 | with a "// In production, load from ZSEI" comment). |
 | `assets/pipelines/modalities/math/main.rs`:2009 | NOT YET WIRED into `analyze_proof` — this function is real and correct |
-| `assets/pipelines/modalities/network/main.rs`:2434 | In production: invoke nmap/masscan with constructed arguments, parse output |
-| `assets/pipelines/modalities/proteomics/main.rs`:2622 | In production: run TM-align / DALI |
+| `assets/pipelines/modalities/network/main.rs`:2500 | In production: invoke nmap/masscan with constructed arguments, parse output |
+| `assets/pipelines/modalities/proteomics/main.rs`:2652 | In production: run TM-align / DALI |
 | `assets/pipelines/modalities/text/main.rs`:8722 | In production, this would call ZSEI to perform semantic enrichment |
 | `src/task/mod.rs`:758 | TODO(operator-gated wiring): `config.tasks.max_queued_tasks` (config/mod.rs) |
 | `src/task/mod.rs`:2281 | TODO: Implement automatic splitting via LLM |

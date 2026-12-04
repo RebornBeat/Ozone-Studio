@@ -104,7 +104,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `ui/src/components/VaultChip.tsx`
 - `ui/src/views/capture/ReviewStoreView.tsx`
 
-## Unit tests in changed files (381); none has been run
+## Unit tests in changed files (383); none has been run
 - `assets/pipelines/general/prompt/main.rs`: exclude_models_survives_the_trip_to_the_host, bitnet_prompt_uses_the_models_own_chat_template, only_trailing_turn_markers_are_trimmed
 - `assets/pipelines/modalities/3D/glue.rs`: raw_arrays_metrics_are_computed_not_defaulted, unsupported_scene_source_is_an_error_not_a_canned_result, procedural_node_without_box_has_no_extent, procedural_box_is_transformed_to_world, mesh_based_spatial_methods_are_refused
 - `assets/pipelines/modalities/3D/mesh_study.rs`: world_transform_scales_the_dimensions_and_a_mirror_keeps_orientation, a_cube_is_all_quads_watertight_and_symmetric, moving_one_corner_breaks_symmetry_and_uniformity, a_triangulated_grid_has_regular_valence_six_inside, uv_density_stretch_flip_and_bounds, a_zero_area_face_is_counted_and_ngons_are_reported, a_cube_with_split_seam_vertices_is_open_as_stored_but_closed_after_welding, real_duck_gltf_is_watertight_after_welding_and_has_uvs
@@ -142,8 +142,8 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/kinematics/mechanism.rs`: a_two_stage_train_and_its_refusals, a_sinusoidal_lift_gives_its_derivatives
 - `assets/pipelines/modalities/kinematics/urdf.rs`: transmissions_name_the_actuator_and_the_joint
 - `assets/pipelines/modalities/math/main.rs`: a_labelled_statement_requires_the_earlier_ones_it_cites, a_citation_of_a_later_statement_is_a_reference_not_a_requirement, mexpr_evaluates_real_arithmetic_and_rejects_the_rest, mexpr_simplifies_identities_and_folds_constants, mexpr_identifiers_exclude_functions_and_constants, test_parse_expression, test_analyze_proof, test_extract_step_references_no_fabrication, test_analyze_proof_does_not_fabricate_dependencies, test_create_graph_from_proof, t_m2_persisted_file_bakes_container_id_and_round_trips
-- `assets/pipelines/modalities/network/netconf.rs`: show_ip_bgp_columns_continuations_and_wrapped_prefixes, bgpdump_announcements_withdrawals_and_unread_rows, haproxy_front_ends_backends_and_listen_sections, resolvers_and_tunnels, routes_rules_neighbours_and_unread_rows
-- `assets/pipelines/modalities/network/pcap.rs`: flows_flags_and_the_idle_timeout
+- `assets/pipelines/modalities/network/netconf.rs`: translations_and_span_sessions, show_ip_bgp_columns_continuations_and_wrapped_prefixes, bgpdump_announcements_withdrawals_and_unread_rows, haproxy_front_ends_backends_and_listen_sections, resolvers_and_tunnels, routes_rules_neighbours_and_unread_rows
+- `assets/pipelines/modalities/network/pcap.rs`: flows_flags_and_the_idle_timeout, an_ip_in_ip_inner_pair_is_found
 - `assets/pipelines/modalities/proteomics/maxquant.rs`: samples_flags_q_values_and_zeros
 - `assets/pipelines/modalities/proteomics/mgf.rs`: spectra_peaks_and_listed_problems
 - `assets/pipelines/modalities/proteomics/mzml.rs`: declared_spectra_are_read

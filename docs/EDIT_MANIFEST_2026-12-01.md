@@ -336,3 +336,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03: src/orchestrator/{graphs,graph_on_link}.rs (specialist reader after a failed build).
 - 2026-12-03 fork F: new dna/align.rs, geospatial/dem.rs, proteomics/mzml.rs, biology/export.rs; dna, geospatial, proteomics, biology, IMU, chemistry main.rs.
 - 2026-12-03: new tools/state_capture/gen_handoff.py, docs/handoff/00–08; README pointer.
+- 2026-12-03: new tools/voicebox-presentation/nominate_relations.py; shared/modality_ext.rs (reasons for .asc / .mzML); gen_handoff.py (writer routes, tuple producers).

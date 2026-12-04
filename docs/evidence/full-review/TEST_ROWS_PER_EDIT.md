@@ -421,3 +421,4 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | geospatial: ESRI ASCII grid reader; slope / aspect / hillshade / TRI / TPI / roughness + test (action-level test to write) | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | proteomics: mzML declared spectra + test; SIF / TSV interaction export | proteomics/{mzml,main}.rs | EDITED | — | 2026-12-03 |
 | exports: biology GraphML / Cytoscape / TSV + test; IMU JSON (action-level tests to write) | biology/{export,main}.rs, IMU/main.rs | EDITED | — | 2026-12-03 |
+| relationship nominators for math logic, DNA regulation and cross-modal names (judge_relationships.py decides; review graph) + --selftest | tools/voicebox-presentation/nominate_relations.py | EDITED (python selftest passed on synthetic graphs; not run on real graphs or a model) | — | 2026-12-03 |

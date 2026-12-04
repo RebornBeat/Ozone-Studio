@@ -3,27 +3,27 @@
 ## Specialist (additive) readers: how a file reaches them
 | line in modality_ext.rs | modality | action | format |
 |---|---|---|---|
-| 332 | dna | ReadGff | None |
-| 335 | biology | ReadSbml | None |
-| 338 | biology | ReadGmt | None |
-| 341 | biology | ReadBioPax | None |
-| 344 | biology | ReadKgml | None |
-| 347 | dna | ReadOrthoXml | None |
-| 351 | network_topology | AnalyzeCapture | None |
-| 367 | biology | ReadKgml | None |
-| 370 | dna | ReadOrthoXml | None |
-| 372 | biology | ReadSbml | None |
-| 376 | biology | ReadBioPax | None |
-| 380 | proteomics | ReadInteractions | None |
-| 384 | network_topology | ReadNetworkConfig | iptables_save |
-| 387 | network_topology | ReadNetworkConfig | lldp_keyvalue |
-| 390 | network_topology | ReadNetworkConfig | resolv_conf |
-| 394 | proteomics | ReadProteinGroups | None |
-| 398 | network_topology | ReadNetworkConfig | haproxy |
-| 401 | network_topology | ReadNetworkConfig | bgpdump |
-| 405 | network_topology | AnalyzeRoutingTopology | None |
-| 408 | network_topology | ReadNetworkConfig | ip_route |
-| 411 | network_topology | ReadNetworkConfig | ip_tunnel |
+| 334 | dna | ReadGff | None |
+| 337 | biology | ReadSbml | None |
+| 340 | biology | ReadGmt | None |
+| 343 | biology | ReadBioPax | None |
+| 346 | biology | ReadKgml | None |
+| 349 | dna | ReadOrthoXml | None |
+| 353 | network_topology | AnalyzeCapture | None |
+| 369 | biology | ReadKgml | None |
+| 372 | dna | ReadOrthoXml | None |
+| 374 | biology | ReadSbml | None |
+| 378 | biology | ReadBioPax | None |
+| 382 | proteomics | ReadInteractions | None |
+| 386 | network_topology | ReadNetworkConfig | iptables_save |
+| 389 | network_topology | ReadNetworkConfig | lldp_keyvalue |
+| 392 | network_topology | ReadNetworkConfig | resolv_conf |
+| 396 | proteomics | ReadProteinGroups | None |
+| 400 | network_topology | ReadNetworkConfig | haproxy |
+| 403 | network_topology | ReadNetworkConfig | bgpdump |
+| 407 | network_topology | AnalyzeRoutingTopology | None |
+| 410 | network_topology | ReadNetworkConfig | ip_route |
+| 413 | network_topology | ReadNetworkConfig | ip_tunnel |
 
 ## `Read…` / `Analyze…File` actions in each modality (generated)
 | modality | actions |
@@ -41,7 +41,7 @@
 | text | Readability |
 
 ## Extensions with NO reader, with the reason the program gives (copied from `rejection_reason`)
-**Partly out of date in the program itself:** some of these now have a reader that runs when routed or when a caller supplies parameters, for example `.pcap`/`.pcapng` (routed, see above), `.asc` ESRI grids (geospatial `TerrainAnalysis` with `params.dem_path`), `.mzML` (proteomics `AnalyzeMassSpec`: declared spectra only). Fixing these messages is an open edit.
+Some formats also have a reader that runs only when a caller supplies parameters (the reason says so).
 | extensions | reason |
 |---|---|
 | zip, tar, gz, rar, 7z, bz2, xz | an archive has no reader: its contents would have to be unpacked first, and nothing unpacks it |
@@ -56,8 +56,10 @@
 | seq, csq, ir2 | thermal video needs frame rate and radiometric coefficients the file does not state; only radiometric FLIR stills (rjpeg / fff) are self-describing |
 | pts, e57, zdf | depth scans need scan count, delimiter / columns or camera intrinsics the file does not state; only LAS / LAZ / PCD carry their own header |
 | dbf, shx, prj | a shapefile sidecar: link the .shp, which carries it |
-| dem, asc, grd, nc | a raster / grid needs a vertical datum, CRS or variable name the file does not state |
-| mrc, map, dx, ccp4, xplor, mzml, mzxml, wiff | proteomics data needs the mass-spec format and experiment type or the map / density metadata, which the file does not state |
+| asc | an ESRI ASCII grid states no vertical datum or measure to compute: run geospatial TerrainAnalysis with params.dem_path naming it |
+| dem, grd, nc | a raster / grid needs a vertical datum, CRS or variable name the file does not state |
+| mzml | linking does not read it: run proteomics AnalyzeMassSpec on it (its declared spectra are listed; nothing is identified) |
+| mrc, map, dx, ccp4, xplor, mzxml, wiff | proteomics data needs the mass-spec format and experiment type or the map / density metadata, which the file does not state |
 | imu, bag, mcap | IMU data needs a column map and units, the ROS topic, or the sample rate, which the file does not state |
 | iq, rf, sigmf, cf32, cs16 | electromagnetic captures need sample rate, centre frequency and gain, which the file does not state |
 | cphd, sicd, nitf, ntf, rs2 | radar data needs sample rate / carrier frequency or the SAR format, polarization and orbit, which the file does not state |

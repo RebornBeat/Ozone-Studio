@@ -150,8 +150,8 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_PROMPT_IDLE_SECS` | `assets/pipelines/general/prompt/main.rs:1081` |
 | `OZONE_PROMPT_LANGUAGE_HANDLING` | `src/config/mod.rs:1175` |
 | `OZONE_PROMPT_MAX_SECS` | `assets/pipelines/general/prompt/main.rs:1081` |
-| `OZONE_PROMPT_PIPELINE` | `assets/pipelines/modalities/3D/main.rs:1378` |
-| `OZONE_PROMPT_PIPELINE_PATH` | `assets/pipelines/modalities/3D/main.rs:1378` |
+| `OZONE_PROMPT_PIPELINE` | `assets/pipelines/modalities/3D/main.rs:1419` |
+| `OZONE_PROMPT_PIPELINE_PATH` | `assets/pipelines/modalities/3D/main.rs:1419` |
 | `OZONE_PROMPT_STREAM` | `assets/pipelines/general/prompt/main.rs:1074` |
 | `OZONE_PROMPT_TIMEOUT_SECS` | `assets/pipelines/general/prompt/main.rs:891` |
 | `OZONE_PROPOSAL_COOLDOWN_SECS` | `src/consciousness/proposals.rs:128` |
