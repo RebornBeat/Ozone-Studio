@@ -333,6 +333,10 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     if ext == "gff" || ext == "gff3" || ext == "gtf" {
         return one("dna", "ReadGff", None);
     }
+    // MRT routing-table dumps are binary and named by extension (`.mrt`); the reader reports a file that is not one
+    if ext == "mrt" {
+        return one("network_topology", "ReadNetworkConfig", Some("mrt"));
+    }
     if ext == "vcf" {
         return one("dna", "ReadVcf", None);
     }

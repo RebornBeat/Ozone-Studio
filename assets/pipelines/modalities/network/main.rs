@@ -29,6 +29,7 @@ use std::env;
 
 mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
+mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -2114,7 +2115,8 @@ fn routing_analysis(executor: &PipelineExecutor, data: &RoutingDataSource, inclu
 
 async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, project_id: u64, host_name: Option<String>) -> NetworkModalityOutput {
     let fail = |e: String| NetworkModalityOutput { success: false, error: Some(e), ..Default::default() };
-    let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+    // MRT is binary; every other format is text
+    let text = if format == "mrt" { String::new() } else { match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return fail(format!("cannot read {path}: {e}")) } };
     let graph_id = executor.generate_id();
     let mut nodes: Vec<NetworkGraphNode> = Vec::new();
     let mut edges: Vec<NetworkGraphEdge> = Vec::new();
@@ -2242,6 +2244,18 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
+        "mrt" => {
+            let data = match std::fs::read(path) { Ok(d) => d, Err(e) => return fail(format!("cannot read {path}: {e}")) };
+            let (adverts, un) = match mrt::read(&data) { Ok(v) => v, Err(e) => return fail(format!("{path}: {e}")) };
+            for a in adverts {
+                let peer = node(&mut nodes, NetworkNodeType::RouterNode, a.peer.clone(), format!("BGP peer {} AS{}", a.peer, a.peer_as));
+                let prefix = node(&mut nodes, NetworkNodeType::SubnetNode, a.prefix.clone(), format!("Prefix {}", a.prefix));
+                edge(&mut edges, root, peer, NetworkEdgeType::Contains, serde_json::json!({ "line": a.line }));
+                edge(&mut edges, root, prefix, NetworkEdgeType::Contains, serde_json::json!({ "line": a.line }));
+                edge(&mut edges, peer, prefix, NetworkEdgeType::AdvertisesPrefix, serde_json::json!({ "line": a.line, "as_path": a.as_path, "next_hop": a.next_hop, "withdrawn_later": a.withdrawn_later }));
+            }
+            un
+        }
         // MirroredBy (2026-12-03): Cisco SPAN sessions, source port → destination port
         "cisco_monitor" => {
             let (mirrors, un) = netconf::cisco_monitor(&text);
@@ -2254,7 +2268,7 @@ async fn config_graph(executor: &PipelineExecutor, path: &str, format: &str, pro
             }
             un
         }
-        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump | cisco_monitor)")),
+        other => return fail(format!("ReadNetworkConfig: unknown format `{other}` (ip_route | iptables_save | lldp_keyvalue | resolv_conf | ip_tunnel | haproxy | bgpdump | mrt | cisco_monitor)")),
     };
     let unread_rows: Vec<serde_json::Value> = unread.rows.iter().map(|(l, t, why)| serde_json::json!({ "line": l, "text": t, "reason": why })).collect();
     if edges.len() <= 1 { return fail(format!("{path}: no row of format `{format}` could be read ({} unread: {})", unread_rows.len(), serde_json::json!(unread_rows))); }
