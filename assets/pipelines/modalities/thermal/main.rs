@@ -1080,7 +1080,7 @@ Identify semantic relationships between these thermal graph nodes.
 Nodes: {}
 
 Types: EmitsHeat, ThermallyCoupledTo, IndicatesMaterialState, AffectsBiologicalProcess,
-CausesExpansion, ThermalBridgeTo, GradientBetween, IsothermEncloses, AnomalyRelativeTo,
+CausesExpansion, CausesContraction, ThermalBridgeTo, GradientBetween, IsothermEncloses, AnomalyRelativeTo,
 HeatFluxThrough, TemporallyPrecedes, Affects, CausedBy, Enables, DerivedFrom
 
 Also give each item "relation" (one of the Types above, exactly as written) and "evidence" (a short reason naming what the two nodes share).
@@ -1202,6 +1202,7 @@ fn map_thermal_edge_str(s: &str) -> ThermalEdgeType {
         "IndicatesMaterialState"     => ThermalEdgeType::IndicatesMaterialState,
         "AffectsBiologicalProcess"   => ThermalEdgeType::AffectsBiologicalProcess,
         "CausesExpansion"            => ThermalEdgeType::CausesExpansion,
+        "CausesContraction"          => ThermalEdgeType::CausesContraction,
         "ThermalBridgeTo"            => ThermalEdgeType::ThermalBridgeTo,
         "GradientBetween"            => ThermalEdgeType::GradientBetween,
         "IsothermEncloses"           => ThermalEdgeType::IsothermEncloses,

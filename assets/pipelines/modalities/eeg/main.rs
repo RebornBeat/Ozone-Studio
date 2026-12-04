@@ -1778,6 +1778,22 @@ async fn persist_eeg_graph(graph: &mut EEGGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// (row, column) of a 10-20 / 10-10 electrode label on the scalp grid: rows front → back (Fp, AF, F, FC/FT, C/T, CP/TP, P, PO, O, I), columns 0 = midline, odd = left
+/// (1 → −1, 3 → −2 …), even = right. `EEG ` prefixes and a reference suffix (`-REF`, `-LE`, `-A1` …) are ignored; the old names T3/T4/T5/T6 are T7/T8/P7/P8.
+fn electrode_position(label: &str) -> Option<(i32, i32)> {
+    let upper = label.trim().to_ascii_uppercase();
+    let name = upper.strip_prefix("EEG ").unwrap_or(&upper).split(['-', ' ']).next()?.to_string();
+    let name = match name.as_str() { "T3" => "T7", "T4" => "T8", "T5" => "P7", "T6" => "P8", other => other }.to_string();
+    let split = name.find(|c: char| c.is_ascii_digit() || c == 'Z')?;
+    let (letters, number) = name.split_at(split);
+    let row = match letters { "FP" => 0, "AF" => 1, "F" => 2, "FC" | "FT" => 3, "C" | "T" => 4, "CP" | "TP" => 5, "P" => 6, "PO" => 7, "O" => 8, "I" => 9, _ => return None };
+    let column = if number == "Z" { 0 } else {
+        let n: i32 = number.parse().ok().filter(|n| (1..=10).contains(n))?;
+        if n % 2 == 1 { -((n + 1) / 2) } else { n / 2 }
+    };
+    Some((row, column))
+}
+
 async fn create_graph(
     analysis: EEGAnalysisResult,
     project_id: u64,
@@ -1967,7 +1983,7 @@ async fn create_graph(
     // J3 (EDITED 2026-11-25, uncompiled/untested): the relationships this builder declared in `EEGEdgeType` but never wrote (audit 2026-11-25: only `Contains` was emitted). All derived from MEASURED times / the measured connectivity matrix, no judgment:
     //   Precedes / Follows (events in start order; Follows stored as the inverse so "what came before me" is reachable inbound) · Overlaps (events/artifacts that overlap in time) · OccursDuring (an event or artifact inside a sleep-stage window)
     //   · CorrelatesWith (channel pairs whose connectivity value reaches the analysis threshold; the VALUE rides on the edge as property `value`).
-    // Left to cross-modal / device passes and listed in reserved_edge_types.json: RecordedBy (needs a Device/Subject node), ConnectedTo (needs electrode positions), CausesChange, DescribedBy (prompt / text link, see eeg_trials).
+    // Left to cross-modal / device passes and listed in reserved_edge_types.json: (2026-12-03: RecordedBy, ConnectedTo and CausesChange are now written below) DescribedBy (prompt / text link, see eeg_trials).
     {
         let timed: Vec<(u64, f64, f64, EEGNodeType)> = nodes.iter().filter_map(|n| n.time_range.as_ref().map(|t| (n.node_id, t.start as f64, t.end as f64, n.node_type.clone()))).collect();
         let mut push = |edges: &mut Vec<EEGGraphEdge>, a: u64, b: u64, t: EEGEdgeType, props: HashMap<String, Value>| { let id = edges.len() as u64 + 1; edges.push(EEGGraphEdge { edge_id: id, from_node: a, to_node: b, edge_type: t, weight: 1.0, properties: props }); };
@@ -1985,6 +2001,19 @@ async fn create_graph(
                 let v = cm.matrix.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
                 if v.abs() >= thr && v != 0.0 { if let (Some(a), Some(b)) = (ch_node.get(&cm.channels[i]), ch_node.get(&cm.channels[j])) { let mut p = HashMap::new(); p.insert("value".to_string(), Value::from(v as f64)); p.insert("method".to_string(), Value::from(format!("{:?}", cm.method))); push(&mut edges, *a, *b, EEGEdgeType::CorrelatesWith, p); } }
             } }
+        }
+        // ConnectedTo (2026-12-03): electrodes that are neighbours in the standard 10-20 / 10-10 layout, read from the CHANNEL NAMES. Spatial adjacency, not measured coupling;
+        // a label that is not a layout position (a reference, EOG, a numbered intracranial contact …) takes part in no edge.
+        {
+            let placed: Vec<(u64, (i32, i32))> = nodes.iter().filter(|n| n.node_type == EEGNodeType::Channel).filter_map(|n| electrode_position(&n.label).map(|p| (n.node_id, p))).collect();
+            for (i, (a, pa)) in placed.iter().enumerate() {
+                for (b, pb) in &placed[i + 1..] {
+                    if (pa.0 - pb.0).abs() + (pa.1 - pb.1).abs() != 1 { continue; }
+                    let mut p = HashMap::new();
+                    p.insert("basis".to_string(), Value::from("adjacent positions in the 10-20 / 10-10 layout, from the channel names"));
+                    push(&mut edges, *a, *b, EEGEdgeType::ConnectedTo, p);
+                }
+            }
         }
         // RecordedBy (2026-12-03): the equipment the file header states
         if let Some(equipment) = analysis.metadata.get("recording_equipment").and_then(|v| v.as_str()) {
@@ -2505,4 +2534,19 @@ fn measure_eeglab(path: &str, items: &[MeasureSpan], bands: &[FrequencyBand], se
         spans.push(m.spans.remove(0));
     }
     Ok(MeasureResult { sample_rate: fs as f32, spans, note: format!("EEGLAB {} read natively ({} ch, {} samples, {} events); Welch per span", path, r.nbchan, r.pnts, r.events.len()) })
+}
+
+#[cfg(test)]
+mod electrode_layout_tests {
+    use super::*;
+    #[test]
+    fn names_give_grid_positions_and_other_labels_none() {
+        assert_eq!(electrode_position("EEG Fp1-REF"), Some((0, -1)));
+        assert_eq!(electrode_position("Cz"), Some((4, 0)));
+        assert_eq!(electrode_position("T3"), electrode_position("T7"));
+        assert_eq!(electrode_position("C4"), Some((4, 2)));
+        assert_eq!(electrode_position("EOG1"), None);
+        assert_eq!(electrode_position("A1"), None);
+        assert_eq!(electrode_position("GRID12"), None);
+    }
 }
