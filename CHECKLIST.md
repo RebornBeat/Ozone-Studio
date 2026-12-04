@@ -8066,3 +8066,5 @@ docs/FULL_STATE_CAPTURE_AND_ALL_GAPS_2026-11-25.md lists every open item.
 - **2026-12-03 (end):** full state `docs/FULL_STATE_2026-12-02.md` §13; everything left `docs/MASTER_OPEN_ITEMS_2026-12-01.md` §L. Next step to make it work: a build.
 
 - **2026-12-03:** handoff for a newcomer: `docs/handoff/00_START_HERE.md` (generator `tools/state_capture/gen_handoff.py`).
+
+- **2026-12-03 (later):** relationships 601 emitted / 63 reserved; current open list `docs/MASTER_OPEN_ITEMS_2026-12-01.md` §M; nothing compiled.

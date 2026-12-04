@@ -216,6 +216,9 @@ Data-flow graph nodes and `FlowsTo` (ledger 671 / 506 / 37); transitive dependen
 **Completed (EDITED only):** relationships all have an emitter (543 of 671; none left to emit). Native readers: KGML, SBML, GMT, BioPAX, OrthoXML, GFF3, SIF, MaxQuant, MGF, mzML, network dumps, haproxy, bgpdump, `show ip bgp`, pcap / pcapng, ENVI cube and spectral library, STEP PMI, FreeCAD expressions, glTF rig / UV / morph / key times, ESRI grid, point clouds. Built where actions only failed: gear train, cam motion, CAD / 3D import, control export, haptic and control analysis, depth planes, DNA alignment, terrain, exports, radar analysis from CFAR. Fabrications removed (including the EM spectrum bug and several empty successes). Host: specialist routing, analysis → CreateGraph, walk binary-file fix, two traversal caps removed. Code: data flow for Python / Rust / JS-TS with graph nodes, structural patterns, dependency sources. UI: edge and node reality.
 **Left, with reasons:** `MASTER_OPEN_ITEMS_2026-12-01.md` §L.
 
+## 14. 2026-12-03 later: current state is `MASTER_OPEN_ITEMS_2026-12-01.md` §M
+Ledger 671 = 601 emitted + 63 reserved + 7 derived. Handoff for a newcomer: `docs/handoff/00_START_HERE.md`.
+
 ## Appendix — every commit since 2026-12-01 00:00 (oldest first)
 - e7d0967 CC: O1 — MALLOC_ARENA_MAX=2 launch default (Electron + service unit); experiment B recorded (arena fragmentation = most of the growth; residual open); S5 graph-on-link single worker never finished a job in short windows
 - 6f24803 CC: register S6 (duplicate/self-referential AMTs per restart), S7 (text vote site+exclusion lost on the nested pipeline-9 path), S8 (text call cost on line transcripts); W3 live serving
@@ -441,3 +444,18 @@ Data-flow graph nodes and `FlowsTo` (ledger 671 / 506 / 37); transitive dependen
 - bd31514 CC: proteomics — mzML declared spectra; interaction export. EDITED
 - e95093d CC: exports — biology graph formats, IMU JSON. EDITED
 - d0e9b9b CC: chemistry — remove a false 'ring enumeration not implemented' note. EDITED
+- 4cf7b0d CC: full state 2026-12-03 — completed and everything left (§L)
+- 1e6d5f0 CC: handoff — everything left, with how to do it, for someone new (docs/handoff/, generated lists)
+- bf71c29 CC: handoff regenerated at the committed state
+- 7682cd1 CC: nominators for the judged relation types that had none; accurate writer routes in the handoff; clearer no-reader reasons. EDITED (python selftest passed)
+- 85c019d CC: ui — graph query console and relationship coverage panel (J16). EDITED (tsc exit 0)
+- a93fcf5 CC: reserved relationships made emittable in 11 spatial / sensing crates; terrain measures, MJCF and SigMF readers. EDITED
+- 63ce912 CC: reserved relationships in media / science crates; UniProt and VCF readers; envelope modulation. EDITED
+- 2a13315 CC: host — judged ids for the new sites; VCF, UniProt and Cisco monitor routes; cross-link rule for audio / EEG DescribedBy. EDITED
+- 239567a CC: ledger 671 = 600 emitted + 64 reserved + 7 derived; corrected reserved reasons; capture
+- e76b4c6 CC: eeg ConnectedTo from 10-20 channel names; thermal CausesContraction row. EDITED
+- 677120d CC: kinematics — native SDF and OpenSim readers. EDITED
+- 57abd18 CC: network — native MRT (RFC 6396) routing-table reader. EDITED
+- f2a3c44 CC: code — imported names carry identifier reference counts. EDITED
+- bac1b05 CC: capture — readers and ledger after the no-fork pass
+- 2c7900d CC: handoff regenerated

@@ -1735,7 +1735,7 @@
   "reserved": {
    "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
    "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged"
+   "CausesContraction": "model-proposed only: the thermal pipeline's relation path can emit it (name → edge row and prompt entry added 2026-12-03); no deterministic construction"
   }
  },
  "video": {

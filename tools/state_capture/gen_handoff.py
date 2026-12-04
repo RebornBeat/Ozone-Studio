@@ -81,7 +81,7 @@ Treat every "built" in these documents as "written and parsed". Start with the b
 | `08_SWITCHES.md` | every `OZONE_*` environment variable |
 
 ## Other records (do not delete; they hold history and older open lines)
-`docs/MASTER_OPEN_ITEMS_2026-12-01.md` (§L is the current summary) · `docs/FULL_STATE_2026-12-02.md` (§13) · `docs/TO_EMIT_NEXT_ALL_2026-12-02.md` (relationships) ·
+`docs/MASTER_OPEN_ITEMS_2026-12-01.md` (§M is the current summary) · `docs/FULL_STATE_2026-12-02.md` (§13) · `docs/TO_EMIT_NEXT_ALL_2026-12-02.md` (relationships) ·
 `docs/CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (every open line of all earlier state documents, **not re-checked one by one**) · `CHECKLIST.md` (add to it, never rewrite) ·
 `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` (one row per edit; fill in results as you test) · `AGENTS.md` (rules for coding agents).
 
@@ -425,7 +425,7 @@ The last column lists the ways this type CAN be written today (checked in the co
 # ───────────────────────────── 07 ─────────────────────────────
 def other():
     master = read("docs/MASTER_OPEN_ITEMS_2026-12-01.md")
-    current = master[master.find("## L. CURRENT"):]
+    current = master[master.rfind("## M. CURRENT"):]
     comments = []
     files = rel(glob.glob(f"{ROOT}/src/**/*.rs", recursive=True) + glob.glob(f"{ROOT}/assets/pipelines/**/*.rs", recursive=True)
                 + glob.glob(f"{ROOT}/ui/src/**/*.ts", recursive=True) + glob.glob(f"{ROOT}/ui/src/**/*.tsx", recursive=True))
