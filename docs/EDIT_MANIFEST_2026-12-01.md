@@ -339,3 +339,4 @@ Commits after this manifest was generated: the no-caps pass (4539a4d), the full 
 - 2026-12-03: new tools/voicebox-presentation/nominate_relations.py; shared/modality_ext.rs (reasons for .asc / .mzML); gen_handoff.py (writer routes, tuple producers).
 - 2026-12-03: UI GraphQueryConsole.tsx, RelationshipCoverageView.tsx, CapturePanel.tsx; gen_ui_emitted_edges.py.
 - 2026-12-03 forks H / I + host: 22 modality files, new kinematics/mjcf.rs, electromagnetic/sigmf.rs, proteomics/uniprot.rs, dna/vcf.rs, sound/modulation.rs; adapters.rs, file_reader.rs, modality_ext.rs, crosslink.mjs.
+- 2026-12-03 (no forks): new kinematics/models.rs, network/mrt.rs; kinematics, network, eeg, thermal, code main.rs; code/{jsflow,pysyn}.rs; modality_ext.rs.

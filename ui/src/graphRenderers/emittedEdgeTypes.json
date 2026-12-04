@@ -667,6 +667,7 @@
  "eeg": {
   "emitted": [
    "CausesChange",
+   "ConnectedTo",
    "Contains",
    "CorrelatesWith",
    "Follows",
@@ -677,7 +678,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "ConnectedTo",
    "DescribedBy"
   ],
   "nodes_emitted": [
@@ -695,7 +695,6 @@
    "Epoch"
   ],
   "reserved": {
-   "ConnectedTo": "needs electrode positions (montage), not in the analysis",
    "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)"
   }
  },

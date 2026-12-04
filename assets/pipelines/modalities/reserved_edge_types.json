@@ -9,7 +9,6 @@
    "RelatesTo": "generic; superseded by the typed relations"
   },
   "eeg": {
-   "ConnectedTo": "needs electrode positions (montage), not in the analysis",
    "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)"
   },
   "BCI": {
@@ -54,7 +53,7 @@
   "thermal": {
    "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
    "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged"
+   "CausesContraction": "model-proposed only: the thermal pipeline's relation path can emit it (name → edge row and prompt entry added 2026-12-03); no deterministic construction"
   },
   "depth": {},
   "chemistry": {
@@ -358,7 +357,8 @@
   ],
   "eeg_from_reserved_2026_12_03": [
    "RecordedBy (was reserved; see git history for the recorded reason)",
-   "CausesChange (was reserved; see git history for the recorded reason)"
+   "CausesChange (was reserved; see git history for the recorded reason)",
+   "ConnectedTo (was reserved)"
   ],
   "BCI_from_reserved_2026_12_03": [
    "PhysiologicallyConnects (was reserved; see git history for the recorded reason)",
@@ -452,8 +452,8 @@
  },
  "summary_2026_12_01": {
   "declared": 671,
-  "emitted": 600,
-  "reserved_with_reason": 64,
+  "emitted": 601,
+  "reserved_with_reason": 63,
   "derived_by_rule": 7,
   "to_emit_next": 0
  }

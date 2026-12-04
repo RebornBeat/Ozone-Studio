@@ -428,3 +428,7 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | MJCF reader + test; SigMF reader + AnalyzeSigMF + test | kinematics/{mjcf,main}.rs, electromagnetic/{sigmf,main}.rs | EDITED | — | 2026-12-03 |
 | reserved types in media / science crates (21), UniProt and VCF readers, envelope modulation, Cisco monitor, NAT, encapsulation; judged sites and edges have no tests yet (to write) | network, proteomics, eeg, hyperspectral, sound, math, dna | EDITED | — | 2026-12-03 |
 | host: judged ids 105/107/110/114/115/120/125 + ReadUniProt; routes .vcf, UniProt, Cisco monitor (+ routing assertions); cross-link DescribedBy rule for audio / EEG | adapters.rs, modality_ext.rs, file_reader.rs, crosslink.mjs | EDITED (node --check ok) | — | 2026-12-03 |
+| kinematics: native SDF and OpenSim readers (v3 / v4) + tests | kinematics/{models,main}.rs | EDITED | — | 2026-12-03 |
+| network: native MRT (RFC 6396) TABLE_DUMP / TABLE_DUMP_V2 reader + test; .mrt routed | network/{mrt,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |
+| eeg: ConnectedTo from 10-20 / 10-10 channel names + test; thermal: CausesContraction model-proposal row | eeg, thermal main.rs | EDITED | — | 2026-12-03 |
+| code: imported names carry reference_count (python / js / ts identifier uses) + 2 tests | code/{main,jsflow,pysyn}.rs | EDITED | — | 2026-12-03 |
