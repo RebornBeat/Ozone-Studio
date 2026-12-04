@@ -82,7 +82,6 @@ put("math", "MODEL", "finding a gap in a proof is a judgement", "gaps")
 
 put("network", "FORMAT", "device configurations and dumps; extend netconf.rs", "subnets routers switches firewalls load_balancers wireless_aps bgp_peers vlans security_zones")
 put("network", "FORMAT", "cloud / cluster / service manifests (Terraform state, Kubernetes YAML)", "services service_dependencies cloud_vpcs overlay_networks kubernetes_services")
-put("network", "COMPUTE", "counted from a packet capture (pcap.rs)", "top_talkers protocol_distribution")
 
 put("proteomics", "FORMAT", "UniProt features, PDB / mmCIF, mzIdentML / MaxQuant tables, OrthoXML", "protein_isoforms ubiquitination_sites cleavage_sites complexes ms_identifications ms_quantifications peptide_evidence orthologs paralog_clusters")
 put("proteomics", "EXTERNAL", "interaction databases", "protein_protein_interactions protein_dna_interactions")

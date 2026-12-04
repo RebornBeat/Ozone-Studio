@@ -378,6 +378,22 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
                     kind, note = verdicts.V.get((mod, b), ("**NO VERDICT**", "add one in tools/state_capture/producer_verdicts.py"))
                     tally[kind] += 1
                     out.append(f"| {b} | {kind} | {note} |\n")
+    # 2026-12-03: declared lists that no code in their crate READS: a value supplied there is not drawn (it is kept in `supplied_analyses/` beside the graph)
+    undrawn = []
+    for p2 in rel(glob.glob(f"{ROOT}/{MODS}/*/main.rs")):
+        d2 = os.path.dirname(p2)
+        code = "".join(test_free(read(f)) for f in rel(glob.glob(f"{ROOT}/{d2}/*.rs")))
+        main2 = read(p2)
+        fields = []
+        for s in re.findall(r"pub struct (\w+(?:AnalysisResult|StatedLinks|Analysis))\s*\{", main2):
+            m = re.search(r"pub struct " + s + r"\s*\{(.*?)\n\s*\}", main2, re.S)
+            for field, _ in re.findall(r"^\s*pub (\w+)\s*:\s*(Vec<[\w:<>, ()\[\]]+>|Option<[A-Z]\w+>)", m.group(1), re.M) if m else []:
+                if field not in ("processing_notes", "notes") and not re.search(rf"\.{field}\b(?!\s*=[^=]|\.push|\.extend|\.append)", code):
+                    fields.append(field)
+        if fields:
+            undrawn.append(f"| {d2.split('/')[-1]} | {len(fields)} | {' '.join(sorted(set(fields)))} |\n")
+    if undrawn:
+        out.append("\n## Lists no graph builder reads\nA value supplied in one of these is accepted and NOT drawn; the whole supplied analysis is kept in `zsei_data/supplied_analyses/` (host calls only). Closing each one means adding nodes / edges for it in that crate's `CreateGraph` (a text scan: a list read by destructuring would be named here wrongly).\n\n| modality | count | lists |\n|---|---|---|\n" + "".join(undrawn))
     summary = "\n## Verdicts for the unfilled lists\n" + " ".join(verdicts.__doc__.split("\n\n")[0].split()) + "\n\n| kind | lists |\n|---|---|\n"
     summary += "".join(f"| {k} | {n} |\n" for k, n in tally.most_common()) + "\n```\nFORMAT" + verdicts.__doc__.split("FORMAT", 1)[1].rstrip() + "\n```\n"
     out.insert(1, summary)

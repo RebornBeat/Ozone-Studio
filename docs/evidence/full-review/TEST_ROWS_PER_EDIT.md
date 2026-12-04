@@ -437,3 +437,5 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | analysis action results also placed in `analysis` (82 results, 19 crates: execute wraps execute_action) + 1 test per crate | modality main.rs ×19 | EDITED | — | 2026-12-03 |
 | audio / image / video: lone action results carried inside an analysis measured from the same media + 3 tests | audio, image, video main.rs | EDITED | — | 2026-12-03 |
 | host: returned analyses are graphed (file links; /pipeline/execute with data.create_graph; modality steps behind OZONE_MODALITY_STEPS=1) + test; CreateGraph payload prefers `analysis` | orchestrator/{specialist_readers,file_reader,stages}.rs, grpc/mod.rs | EDITED | — | 2026-12-03 |
+| network: top talkers + protocol shares counted from captures and written onto host / scene nodes + test | network/main.rs | EDITED | — | 2026-12-03 |
+| host: the analysis given to a modality CreateGraph is kept whole in supplied_analyses/ + test | pipeline/{supplied,executor,mod}.rs | EDITED | — | 2026-12-03 |
