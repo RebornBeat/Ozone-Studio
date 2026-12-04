@@ -432,3 +432,5 @@ Test: link a .gff3 (text graph + dna graph, linked both ways); link a .kgml; re-
 | network: native MRT (RFC 6396) TABLE_DUMP / TABLE_DUMP_V2 reader + test; .mrt routed | network/{mrt,main}.rs, modality_ext.rs | EDITED | — | 2026-12-03 |
 | eeg: ConnectedTo from 10-20 / 10-10 channel names + test; thermal: CausesContraction model-proposal row | eeg, thermal main.rs | EDITED | — | 2026-12-03 |
 | code: imported names carry reference_count (python / js / ts identifier uses) + 2 tests | code/{main,jsflow,pysyn}.rs | EDITED | — | 2026-12-03 |
+| geospatial: native GeoTIFF elevation reader (uncompressed single-band strips, projected only) + test; TerrainAnalysis takes .tif | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
+| code: JS / TS member writes carry data flow (dotted target) + assertion | code/jsflow.rs | EDITED | — | 2026-12-03 |

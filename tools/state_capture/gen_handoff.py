@@ -239,7 +239,7 @@ ENGINES = [
     ("dna", "Annotation, variant calling, structure prediction, multiple alignment, BLAST", "external tools (tools/dna-mcp: check first)", "pairwise alignment is already native"),
     ("chemistry", "SMARTS matching, MACCS keys", "a substructure query engine or a chemistry library through tools/chemistry-mcp", ""),
     ("math", "Multi-symbol equations, general roots, other solving", "a computer algebra engine through a tool", "never present an unverified result as proven"),
-    ("geospatial", "Viewshed, hydrology, curvature; GeoTIFF terrain", "viewshed by line of sight on the grid; D8 flow for hydrology; a GeoTIFF reader", "the ESRI grid reader exists"),
+    ("geospatial", "Compressed / tiled / BigTIFF GeoTIFF; geographic (degree) grids", "add deflate / LZW decoding and tile reading", "ESRI grids and uncompressed GeoTIFF are read; slope, curvature, fill, watershed, viewshed exist"),
     ("geospatial", "OpenStreetMap queries around a point", "tools/geospatial-mcp `geo_features_near` (check its output format first)", ""),
     ("3D", "Streaming readers for very large meshes", "rewrite STL / PLY / OBJ readers to process in chunks; today a size bound derived from memory refuses", ""),
     ("kinematics", "C3D motion capture; cam profiles other than angle/lift; gear joints from model files", "C3D: read markers and decide how they map to segments; URDF has no gear joint type", "URDF, MJCF, SDF, OpenSim and BVH are read"),
@@ -444,7 +444,7 @@ def other():
     out = ["""# Other edits, decisions, data, cleanup
 
 ## Code pipeline
-- Data flow across calls and files; other languages (Go, Java, C…); destructuring ASSIGNMENTS without `let/const/var`; member targets (`this.x =`), loop-header variables.
+- Data flow across calls and files; other languages (Go, Java, C…); destructuring ASSIGNMENTS without `let/const/var`; later READS of object members, loop-header variables.
 - Cross-file references other than annotated types (variables, constants); glob imports; re-exports.
 - Rust classes and imports from the native parser (functions only today); non-call uses of imports inside bodies.
 - Documentation detection beyond `///`, `/**`, docstrings and Go's convention. Cognitive complexity and Halstead values have never been checked for correctness.
