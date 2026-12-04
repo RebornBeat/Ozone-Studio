@@ -25,59 +25,25 @@
 - Real sample files for every reader listed as never checked against a real export.
 
 ## Current summary, copied from the open-items list
-## L. CURRENT: everything left, after all forks (2026-12-03, HEAD d0e9b9b). Supersedes §K, which is kept above as the record.
+## M. CURRENT (2026-12-03, after forks H / I and the no-fork pass; at 2c7900d). Supersedes §L's counts; §L and §K are kept as records.
 
-**Nothing written since 2026-12-01 has been compiled, tested or run.** "Built" below means edited, parsed and checked by `tools/edit_check/shape_check.py` (0 findings on 94 files; it is not a type checker).
+**Nothing written since commit `c34dee7` (2026-11-30) is known to compile; none of it is tested or run.** "Built" = written, parsed, checked by `tools/edit_check/shape_check.py` (0 findings, 102 files; not a type checker).
 
-### L1. To make it WORK (needs a build and runs; no editing can replace this)
-1. Compile the host and every modality crate; fix what fails. Order: `shared/` users first (judge, k_validation, xml, modality_ext), then host `cargo check`, then each crate with -j1 and a memory cap.
-2. Run the unit tests written in this phase.
-3. UI: build and look (type check passes; nothing has been viewed).
-4. Live: link one real file per new reader; run each judged site against a real model (co-expression asks one question per protein, uncapped by decision); walk with an attached binary file; privacy chip, T4 retry, review store, grafts, gate spans, cross-modal links.
-5. Parity: native Python / Rust code paths; text Path 1 / 2 / 3.
-6. Check against real exports: STEP PMI (its test file is hand-written), MaxQuant, haproxy, bgpdump, pcapng, OrthoXML, MGF / mzML, ENVI library.
+**Relationships:** 671 declared = **601 emitted + 63 reserved + 7 derived + 0 to emit**. Many emitted types appear only when a caller fills the stating field (about 330 analysis lists have no native producer by text scan: `docs/handoff/05_PRODUCERS.md`). The 63 reserved: retired / synonym / text-style types kept on purpose; model-proposed only; cross-link or judge-script routes (review graph); a few needing data nobody carries (`docs/handoff/06_RESERVED_RELATIONSHIPS.md`).
 
-### L2. Relationships
-671 declared = 543 emitted + 121 reserved with a reason + 7 derived + **0 to emit**. What is open is PRODUCERS: many types appear only when a caller of `CreateGraph` fills the stating field (`TO_EMIT_NEXT_ALL` §E, §F, F.1, F.2).
+**To make it work (needs a build and runs):** compile host and every crate, run the unit tests, link a real file per reader, call each judged site with a real model (several ask one question per nomination, uncapped), view the UI.
 
-### L3. Still not built (each fails and says so)
-| area | left | why |
-|---|---|---|
-| depth | mesh reconstruction, frame fusion | need normals / poses and a surface algorithm; not attempted |
-| radar | raw IQ files, pulse compression, SAR | file format / parameters unstated |
-| sonar | vendor formats XTF, JSF, S7K, GSF; echo / target detector | binary readers not written |
-| thermal | Analyze | a CSV grid states no temperature unit |
-| sound | vocalization detector, localisation, spectrogram images, live streams | not attempted; a judge cannot hear audio |
-| haptic | FSR calibration | coefficient order unstated |
-| network | OSPF / IS-IS databases, MRT binary, looking glass, discovery | summaries lack masks / adjacencies; no tool path looked for |
-| proteomics | pathway mapping, interaction databases, docking, structure; identification from spectra | need databases / engines |
-| dna | annotation, variant calling, structure prediction, multiple alignment | need external tools |
-| geospatial | viewshed, hydrology, curvature; OSM near-query | not written; tool output not checked |
-| 3D | streaming mesh readers | readers would need rewriting |
-| chemistry, math | SMARTS, MACCS; multi-symbol / general roots | need a query or algebra engine |
-| exports | BCI native, hyperspectral | the graph does not hold the needed data |
-| kinematics | cam profiles other than angle / lift; Gear joints from model files | URDF has no gear joint type; no MJCF reader |
+**Still not built:** depth mesh reconstruction / frame fusion / other segmentation; radar pulse compression (input does not say real or I/Q), SAR, raw IQ files; sonar XTF / JSF / S7K / GSF and an echo detector; C3D; GeoTIFF; BAM / BigWig; BGP4MP messages; OSPF / IS-IS databases; 3D streaming readers; thermal Analyze (no unit stated); sound localisation / spectrogram images / live streams; pathway / interaction databases, identification, docking; DNA annotation / variant calling / structure / multiple alignment; SMARTS / MACCS; general math solving; models for image / audio / video recognition.
 
-### L4. Host wiring not done
-depth Segment / ExtractPlanes, haptic Analyze, control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain: their parameters or signatures are not stated by a file. Analyses returned to methodology steps are not passed to `CreateGraph` by any step found (walk code not fully audited). The text flow cannot request `GeocodeReferences`.
+**Editable and not done:** code data flow across calls and files and in other languages; destructuring assignments / member targets; cross-file identifiers other than types, glob imports, re-exports; Rust classes / imports / reference counts from the native parser; Lexeme-hub join beyond EEG / audio / text; the rest of UI J16; tests for the new judged sites and edge emitters.
 
-### L5. Other editable items not built
-Code: flows across calls and files; data flow in other languages; destructuring assignments without `let` and member targets; cross-file identifiers other than types, glob imports, re-exports; Rust classes / imports from the native parser; non-call uses inside bodies. Text: none of the listed items remain. Lexeme-hub join beyond EEG / audio / text. UI J16.
+**Host not wired:** actions whose parameters no file states (depth segmentation, haptic / control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain, SigMF); analyses returned to methodology steps are not passed to `CreateGraph` by any step found.
 
-### L6. Needs data or a source
-BCI labelled data; learners over judgement hits; status-bar contribution counters.
+**Decisions for the owner:** build now; push / EU sync; verdict rule for piece-judged code pairs; `Method` / field nodes; whether nearest-partner nomination is enough; which databases / engines may be added.
 
-### L7. Needs your decision
-Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; `Method` / field nodes.
+**Needs data:** labelled BCI data; live verdicts for learners; real sample files for every new reader; recorded graphs per modality; contribution statistics.
 
-### L8. Not re-verified
-`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (older open lines, not triaged one by one). Stub sweeps look for particular shapes, so a fake success of another shape could remain. J11 (EEG band power) is marked built from the ledger and an action that exists, not from a run.
-- 2026-12-03 J16: built the graph query console and the relationship coverage panel. STILL OPEN from the J16 list (audit doc 2026-11-25 §8): cell explorer, profile page, gate / validation timeline, corpus / speaker composition and bias dashboard, Lexicon view, EEG trial / window browser, span-out inspector, fan-out / campaign monitor, acquisition wishlist, per-modality profile views, zero-edge graph list.
-- 2026-12-03 reserved pass: 57 reserved types now have an emitter. **671 declared = 600 emitted + 64 reserved + 7 derived + 0 to emit.** Most appear only when a caller fills the stating field. The remaining 64 reasons were corrected where they claimed a writer that does not exist.
-- Judged volume note: the math and DNA judged sites ask about every nominated pair (uncapped, per the operator).
-- New readers: UniProt flat file, VCF, MJCF, SigMF (needs a caller threshold). Terrain curvature / fill / watershed / viewshed.
-- Still open per the forks: C3D / SDF / OSIM, XTF / JSF / S7K / GSF, GeoTIFF, BAM / BigWig, MRT binary readers; sonar echo detector; 3D streaming; depth mesh reconstruction / frame fusion; radar pulse compression / SAR / raw IQ; producer lists in 05 were not individually examined by the spatial fork (no verdict per list).
-- 2026-12-03 (no forks): built SDF + OpenSim + MRT readers, eeg 10-20 ConnectedTo, thermal CausesContraction proposal row, import reference counts. Ledger 671 = 601 emitted + 63 reserved + 7 derived. Still refused on purpose: radar ProcessPulse (the input does not say real or I/Q), C3D (marker data has no joint model here), Rust reference counts (no tokenizer used there yet).
+**Not re-verified:** older carried items (`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md`).
 
 
 ## Leftover cleanup: unreachable old code kept behind honest failures

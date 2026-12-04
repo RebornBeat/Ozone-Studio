@@ -1,6 +1,6 @@
 # Start here: finishing Ozone-Studio's open work
 
-Generated at commit `bac1b05` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
+Generated at commit `720bd11` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
 
 ## The one fact that matters most
 **Nothing written after commit `c34dee7` (30 November 2026) is known to compile, and none of it has been tested or run.**
@@ -27,7 +27,7 @@ Treat every "built" in these documents as "written and parsed". Start with the b
 | `08_SWITCHES.md` | every `OZONE_*` environment variable |
 
 ## Other records (do not delete; they hold history and older open lines)
-`docs/MASTER_OPEN_ITEMS_2026-12-01.md` (§L is the current summary) · `docs/FULL_STATE_2026-12-02.md` (§13) · `docs/TO_EMIT_NEXT_ALL_2026-12-02.md` (relationships) ·
+`docs/MASTER_OPEN_ITEMS_2026-12-01.md` (§M is the current summary) · `docs/FULL_STATE_2026-12-02.md` (§13) · `docs/TO_EMIT_NEXT_ALL_2026-12-02.md` (relationships) ·
 `docs/CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (every open line of all earlier state documents, **not re-checked one by one**) · `CHECKLIST.md` (add to it, never rewrite) ·
 `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` (one row per edit; fill in results as you test) · `AGENTS.md` (rules for coding agents).
 
