@@ -1057,6 +1057,17 @@ New pipeline call sites (call_site label `pipeline:site`, captured by shared/cap
 | `radar:interferes_with` (CreateGraph, `judge`) | does this clutter interfere with the target measurement? | strength-N yes adds the edge |
 | `em:temporally_correlated` (CreateGraph, `judge`) | are two signals with the strongest envelope correlation temporally correlated? | strength-N yes adds the edge |
 | `haptic:correlates_with_normal` (CreateGraph, `judge`) | does a force vary with the normal force? | strength-N yes adds the edge |
+| `radar:associated_weather` (judge) | is a target inside a weather extent associated with it? | strength-N yes adds the edge |
+| `thermal:gradient_between` (judge) | does a gradient run between two regions? | strength-N yes adds the edge |
+| `3d:similar_mesh` (judge) | are two meshes similar? | strength-N yes adds the edge |
+| `depth:scan_coverage` (judge) | does a scan position cover a region? | strength-N yes adds the edge |
+| `sonar:species_signature` (judge) | is a signature that of a species? | strength-N yes adds the edge |
+| `cad:constraint_limits_deformation` (judge) | does a constraint limit a supplied deformation? | strength-N yes adds the edge |
+| `cad:tolerance_affects_fit` (judge) | does a tolerance affect an assembly fit? | strength-N yes adds the edge |
+| `proteomics:colocalizes` (judge) | are two proteins with the same stated location colocalised? | strength-N yes adds the edge |
+| `sound:amplitude_modulated` (judge) | is an event amplitude-modulated, given its measured envelope? | strength-N yes adds the edge |
+| `math:derives / implies / generalizes / contradicts / similar` (judge) | does the relation hold between nominated steps? | strength-N yes adds the edge |
+| `dna:regulates / similar` (judge) | does an element regulate the nearest downstream gene; are two genes similar? | strength-N yes adds the edge |
 All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipelines: `k_validation::record_judgment_sample`).
 
 ### §45 (2026-12-01) — code pipeline: first model call sites

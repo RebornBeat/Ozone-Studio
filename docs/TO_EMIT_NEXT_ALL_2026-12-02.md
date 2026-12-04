@@ -177,3 +177,6 @@ compartments, transcription factors, phenotype genes; control feedback loops; wh
 - New native producers: `DerivedFromPulse` (those range profiles); `CorrelatesWithNormal` (haptic force/torque CSV profiles). Both need the returned analysis passed to `CreateGraph`.
 - Still none: radar `DetectedAtRange` (a detection integrates all chirps), sonar, thermal, sound sources (no readable format or no stated unit / layout).
 
+## G. 2026-12-03 reserved pass
+57 formerly reserved types now emit; ledger 671 = 600 emitted + 64 reserved + 7 derived + 0 to emit. The reserved list with reasons: `docs/handoff/06_RESERVED_RELATIONSHIPS.md`.
+

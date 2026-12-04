@@ -111,14 +111,9 @@
    "Volume"
   ],
   "reserved": {
-   "VertexGroupWeights": "needs per-vertex weight data the mesh analysis does not carry",
-   "TextureUses": "means a shader node uses a texture; needs shader-node → texture ids (MaterialInfo.texture_ids is material-level, not faked into this relation)",
    "ExportsToMJCF": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
    "SoundDescribes": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "NLABlends": "needs NLA strips; no reader exposes them",
-   "ModifiesAnimation": "needs F-curve modifiers; not exposed by the readers",
-   "SimilarTo": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. shape-descriptor neighbours nominate; yes/no judges"
+   "MaterialFrom126": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   }
  },
  "BCI": {
@@ -178,14 +173,6 @@
    "ElectrodeNode"
   ],
   "reserved": {
-   "PhysiologicallyConnects": "needs BrainRegion nodes",
-   "SpatialFilterOf": "needs CSP-to-class assignment in the analysis",
-   "EncodesTuning": "needs unit tuning results tied to units",
-   "PhaseLockedTo": "needs LFP phase-locking results",
-   "SSVEPDetectedAt": "needs SSVEP-to-frequency node tie",
-   "ErrorRelated": "needs ERN-to-epoch tie",
-   "CognitiveStateFrom": "needs feature provenance on the state estimate",
-   "DrivesMotorAction": "needs decoded-to-action tie",
    "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
    "CommandsRobotJoint": "written by the cross-modal command pass as CommandsKinematicJoint"
   }
@@ -253,10 +240,7 @@
    "JointGeometryNode",
    "SketchConstraintNode"
   ],
-  "reserved": {
-   "ConstraintLimitsDeformation": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. a constraint and a deformation nominate; judged (engineering judgement)",
-   "ToleranceAffectsAssemblyFit": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. tolerance chain + mate nominate; judged"
-  }
+  "reserved": {}
  },
  "IMU": {
   "emitted": [
@@ -343,10 +327,10 @@
    "Word"
   ],
   "reserved": {
-   "TranscribedTo": "written by the speech_links / text cross-modal pass (needs a transcript graph)",
-   "SynchronizedWith": "written by the pairing pass (EEG/video) when a pairing exists",
-   "DescribedBy": "written by the text cross-modal pass",
-   "SimilarTo": "similarity is a judgment/embedding result, not a derivation from time ranges",
+   "TranscribedTo": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+   "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
    "RelatesTo": "generic; superseded by the typed relations"
   }
  },
@@ -473,9 +457,9 @@
    "Ring"
   ],
   "reserved": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for chemistry",
-   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text / code that implements the molecule model: crosslink pass"
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
   }
  },
  "code": {
@@ -515,10 +499,10 @@
    "Module"
   ],
   "reserved": {
-   "RelatesTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
-   "AlternativeTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code",
-   "Refactors": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for code"
+   "RelatesTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+   "SimilarTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+   "AlternativeTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
+   "Refactors": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph"
   }
  },
  "control": {
@@ -585,10 +569,7 @@
    "SetPointNode",
    "ZeroNode"
   ],
-  "reserved": {
-   "OutputToZero": "needs a regulation target; not in the model files",
-   "GainScheduledBy": "needs the scheduling variable; not exposed"
-  }
+  "reserved": {}
  },
  "depth": {
   "emitted": [
@@ -639,12 +620,7 @@
    "PointCloudNode",
    "RegistrationResultNode"
   ],
-  "reserved": {
-   "AbovePlane": "needs the scene's up-axis convention, which the analysis does not declare (normal sign is ambiguous)",
-   "BelowPlane": "same: up-axis convention not declared",
-   "ScanCoverage": "needs sensor poses",
-   "NormalField": "needs per-point normals stored on the graph"
-  }
+  "reserved": {}
  },
  "dna": {
   "emitted": [
@@ -654,6 +630,9 @@
    "DownstreamOf",
    "HomologousTo",
    "Overlaps",
+   "RegulatedBy",
+   "Regulates",
+   "SimilarTo",
    "SplicedTo",
    "TranscribesTo",
    "TranslatesTo",
@@ -662,10 +641,7 @@
   "derived_by_rule": [],
   "never_emitted": [
    "DescribedBy",
-   "ImplementedBy",
-   "RegulatedBy",
-   "Regulates",
-   "SimilarTo"
+   "ImplementedBy"
   ],
   "nodes_emitted": [
    "Exon",
@@ -684,11 +660,8 @@
    "Motif"
   ],
   "reserved": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "RegulatedBy": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
-   "Regulates": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for dna",
-   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): text describing the sequence: crosslink pass"
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
   }
  },
  "eeg": {
@@ -722,10 +695,8 @@
    "Epoch"
   ],
   "reserved": {
-   "RecordedBy": "needs a Device/Subject node the analysis does not carry",
    "ConnectedTo": "needs electrode positions (montage), not in the analysis",
-   "CausesChange": "needs a causal/effective-connectivity result",
-   "DescribedBy": "written by the eeg_trials / text link pass"
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)"
   }
  },
  "electromagnetic": {
@@ -777,10 +748,7 @@
    "MultipathComponentNode",
    "UnclassifiedSignalNode"
   ],
-  "reserved": {
-   "DiffractsAround": "needs edge geometry + frequency model",
-   "TDOALocalizes": "needs ≥ 3 synchronised receivers"
-  }
+  "reserved": {}
  },
  "geospatial": {
   "emitted": [
@@ -846,12 +814,8 @@
    "TrajectoryPointNode"
   ],
   "reserved": {
-   "Intersects": "on bounding boxes it equals Overlaps ∪ Borders ∪ Within (not duplicated); exact polygon intersection needs geometry",
    "Adjacent": "synonym of Borders without a distance rule",
-   "NeighborOf": "needs a distance rule not in the analysis",
-   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "ChangedTo": "needs two dated versions of a feature",
-   "DerivedFromTerrain": "needs the DEM the feature was derived from"
+   "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   }
  },
  "haptic": {
@@ -955,13 +919,7 @@
    "GeographicRegionNode",
    "SpectralLibraryEntry"
   ],
-  "reserved": {
-   "Precedes": "nodes carry no time (chunk index only)",
-   "SpatiallyAdjacentTo": "nodes carry no spatial extent",
-   "VegetationIndexOf": "no explicit id from an index to the assessed region/health node",
-   "StressIndicatorOf": "no explicit id from a stress indicator to the health node",
-   "TemporalChangeFrom": "needs two dated cubes"
-  }
+  "reserved": {}
  },
  "image": {
   "emitted": [
@@ -997,11 +955,11 @@
    "Quality"
   ],
   "reserved": {
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for image",
-   "Describes": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): caption text → image: crosslink",
-   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code that renders it: crosslink",
-   "Represents": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): image ↔ entity: crosslink / judged"
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+   "Describes": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+   "Represents": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
   }
  },
  "kinematics": {
@@ -1063,34 +1021,31 @@
    "JointMomentNode",
    "MechanismJointNode"
   ],
-  "reserved": {
-   "TransmittedThrough": "needs the transmission chain",
-   "GRFAppliesAt": "needs ground-reaction-force data"
-  }
+  "reserved": {}
  },
  "math": {
   "emitted": [
    "AssumesIn",
    "BindsVariable",
    "Contains",
+   "Contradicts",
    "Defines",
+   "Derives",
    "DischargesIn",
    "FollowsStep",
+   "Generalizes",
+   "Implies",
    "References",
    "Requires",
+   "SimilarTo",
+   "Specializes",
    "Uses",
    "UsesVariable"
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "Contradicts",
-   "Derives",
-   "Generalizes",
    "ImplementedBy",
-   "Implies",
-   "RepresentedBy",
-   "SimilarTo",
-   "Specializes"
+   "RepresentedBy"
   ],
   "nodes_emitted": [
    "Assumption",
@@ -1132,14 +1087,8 @@
    "Vector"
   ],
   "reserved": {
-   "Derives": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "Implies": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "Generalizes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "Specializes": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "Contradicts": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for math",
-   "ImplementedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): code implementing it: crosslink",
-   "RepresentedBy": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): expression ↔ rendering: crosslink"
+   "ImplementedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+   "RepresentedBy": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
   }
  },
  "network": {
@@ -1203,10 +1152,7 @@
    "WirelessAPNode"
   ],
   "reserved": {
-   "AuthenticatedBy": "needs an authentication product from the traffic analysis",
-   "EncapsulatedIn": "needs packet-level data",
-   "MirroredBy": "needs SPAN config",
-   "NAT_ted_To": "needs NAT table"
+   "AuthenticatedBy": "needs an authentication product from the traffic analysis"
   }
  },
  "proteomics": {
@@ -1291,9 +1237,7 @@
    "ProteinIsoformNode",
    "UbiquitinationNode"
   ],
-  "reserved": {
-   "ColocalizesWithProtein": "needs localisation data"
-  }
+  "reserved": {}
  },
  "radar": {
   "emitted": [
@@ -1366,8 +1310,6 @@
   "reserved": {
    "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
    "PartOf": "membership is carried by Contains/TracksTarget",
-   "AssociatedWeather": "no weather-cell ↔ target id in the analysis (VelocityVector.associated_target_id is a velocity association)",
-   "FormsImageOf": "needs SAR image → scene/target ids; RadarPoint3D.source_sar_image_id links points, not targets",
    "Performs": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
    "Implies": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
    "Contradicts": "template-inherited discourse type (copied from the text enum); radar relations are physics-typed (range, pulse, interference). Only reachable through the validated zero-shot path if a model proposes it with verbatim evidence",
@@ -1444,12 +1386,12 @@
   "reserved": {
    "PartOf": "membership is carried by Contains",
    "FormsImageOf": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "SpeciesSignature": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. target spectrum → species: judged"
+   "GeoreferencedAt": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   }
  },
  "sound": {
   "emitted": [
+   "AmplitudeModulatedBy",
    "ConsistsOf",
    "CorrelatesWithThermal",
    "DerivedFromRawWaveform",
@@ -1475,7 +1417,6 @@
    "MaskingOf"
   ],
   "never_emitted": [
-   "AmplitudeModulatedBy",
    "ExpressesState",
    "SameIndividualAs"
   ],
@@ -1486,6 +1427,7 @@
    "EcholocationPulseNode",
    "EcholocationSequenceNode",
    "IndividualNode",
+   "ModulationNode",
    "PropagationPathNode",
    "RecordingMetadataNode",
    "SoundEventNode",
@@ -1503,8 +1445,7 @@
   ],
   "reserved": {
    "ExpressesState": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. call → behavioural state: judged",
-   "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges",
-   "AmplitudeModulatedBy": "needs the modulation analysis"
+   "SameIndividualAs": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. the sound-grouping site (E9) — emit its joined groups as edges"
   }
  },
  "text": {
@@ -1793,13 +1734,9 @@
    "GeographicLocationNode"
   ],
   "reserved": {
-   "AdjacentColdRegion": "needs region geometry",
-   "GradientBetween": "needs a gradient product between regions",
-   "IsothermEncloses": "needs isotherm contour geometry",
    "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
    "CausesExpansion": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
-   "EvolutionOf": "needs a time series of fields"
+   "CausesContraction": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged"
   }
  },
  "video": {
@@ -1832,11 +1769,11 @@
   ],
   "nodes_never_emitted": [],
   "reserved": {
-   "SynchronizedWith": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "DescribedBy": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs",
-   "AppearsIn": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): entity (image / text) → video shot: crosslink",
-   "SimilarTo": "judgement, not derivation: written by the container-level relationship_judgement pass (graph_link / evidence_review, strength-N yes/no over candidates from shared/similarity.rs) — the in-crate builder has no model call site for video",
-   "TranscribedAs": "written by a cross-modal pass (crosslink / speech_links / pairing, exact handles): speech transcript graph: crosslink / speech_links"
+   "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
+   "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
+   "AppearsIn": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
+   "SimilarTo": "no automatic writer: nominate_similar.py (chemistry fingerprint, or `features` over measured node properties) proposes pairs, judge_relationships.py decides into a REVIEW graph",
+   "TranscribedAs": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph"
   }
  }
 }
