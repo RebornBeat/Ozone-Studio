@@ -219,6 +219,42 @@ pub enum MaterialDataSource {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// How a vertex group weights a mesh
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VertexWeights {
+    pub vg_id: u64,
+    pub mesh_id: u64,
+    pub weighted_vertices: u64,
+    pub mean_weight: Option<f32>,
+}
+
+/// A shader node that uses a texture
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ShaderTexture {
+    pub shader_node_id: u64,
+    pub texture_id: u64,
+}
+
+/// Two NLA tracks the source blends
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NlaBlend {
+    pub track_a: u64,
+    pub track_b: u64,
+    pub blend_mode: String,
+}
+
+/// Ties a 3D source states that no other field carries
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThreeDStatedLinks {
+    pub vertex_weights: Vec<VertexWeights>,
+    pub shader_textures: Vec<ShaderTexture>,
+    pub nla_blends: Vec<NlaBlend>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ThreeDAnalysisResult {
@@ -312,6 +348,9 @@ pub struct ThreeDAnalysisResult {
     pub fps: f32,
     pub up_axis: Axis,
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03
+    #[serde(default)]
+    pub stated_links: ThreeDStatedLinks,
 }
 
 // ── SCENE / COLLECTION / OBJECT ──────────────────────────────────────────────
@@ -1162,6 +1201,8 @@ pub enum ThreeDNodeType {
     IDProperty, Library, CustomAttribute,
     SpatialRelationshipNode, BoundingBoxNode,
     CrossModalRef,              // placeholder node for cross-modal links
+    /// fork H 2026-12-03: an F-curve modifier
+    AnimationModifier,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2389,6 +2430,70 @@ async fn create_graph(
                     edges.push(ThreeDGraphEdge { edge_id, from_node: an, to_node: bn, edge_type: ThreeDEdgeType::CollidesWith, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
                     edge_id += 1;
                 }
+            }
+        }
+    }
+
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<ThreeDGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<ThreeDGraphNode>, edges: &mut Vec<ThreeDGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: ThreeDNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/ThreeD/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(ThreeDGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, ..Default::default() });
+            edges.push(ThreeDGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<ThreeDGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ThreeDEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(ThreeDGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for w in &analysis.stated_links.vertex_weights {
+            let (Some(vg), Some(mesh)) = (analysis.vertex_groups.iter().find(|g| g.vg_id == w.vg_id), by(&nodes, format!("/Mesh/{}", w.mesh_id))) else { continue };
+            let gn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThreeDNodeType::VertexGroup, format!("VertexGroup/{}", vg.vg_id), format!("Vertex group {} ({} vertices)", vg.name, vg.vertex_count));
+            link(&mut edges, &mut edge_id, gn, mesh, ThreeDEdgeType::VertexGroupWeights, serde_json::json!({ "weighted_vertices": w.weighted_vertices, "mean_weight": w.mean_weight }));
+        }
+        for st in &analysis.stated_links.shader_textures {
+            let (Some(sn), Some(t)) = (by(&nodes, format!("/ShaderNode/{}", st.shader_node_id)), by(&nodes, format!("/Texture/{}", st.texture_id))) else { continue };
+            link(&mut edges, &mut edge_id, sn, t, ThreeDEdgeType::TextureUses, serde_json::json!("stated shader node texture"));
+        }
+        for b in &analysis.stated_links.nla_blends {
+            let track = |id: u64| analysis.nla_tracks.iter().find(|t| t.track_id == id);
+            let (Some(a), Some(z)) = (track(b.track_a), track(b.track_b)) else { continue };
+            let x = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThreeDNodeType::NLATrack, format!("NLATrack/{}", a.track_id), format!("NLA track {} ({} strips)", a.name, a.strip_count));
+            let y = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThreeDNodeType::NLATrack, format!("NLATrack/{}", z.track_id), format!("NLA track {} ({} strips)", z.name, z.strip_count));
+            link(&mut edges, &mut edge_id, x, y, ThreeDEdgeType::NLABlends, serde_json::json!(b.blend_mode));
+        }
+        // ModifiesAnimation: an F-curve lists its own modifiers
+        for fc in analysis.fcurves.iter().filter(|f| !f.modifier_types.is_empty()) {
+            let curve = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThreeDNodeType::FCurve, format!("FCurve/{}", fc.fcurve_id), format!("F-curve {}[{}]", fc.data_path, fc.array_index));
+            for (i, m) in fc.modifier_types.iter().enumerate() {
+                let mn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThreeDNodeType::AnimationModifier, format!("FCurve/{}/Modifier/{i}", fc.fcurve_id), format!("F-curve modifier {m}"));
+                link(&mut edges, &mut edge_id, mn, curve, ThreeDEdgeType::ModifiesAnimation, serde_json::json!("listed on the F-curve"));
+            }
+        }
+        // SimilarTo: each mesh's closest other mesh by vertex and face counts is NOMINATED, a yes/no decides
+        if run_judge {
+            let mut asked: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+            let gap = |a: &MeshInfo, b: &MeshInfo| {
+                let rel = |x: u32, y: u32| (x as f64 - y as f64).abs() / (x.max(y).max(1)) as f64;
+                rel(a.vertex_count, b.vertex_count) + rel(a.face_count, b.face_count)
+            };
+            for a in &analysis.meshes {
+                let Some(b) = analysis.meshes.iter().filter(|b| b.mesh_id != a.mesh_id).min_by(|x, y| gap(a, x).total_cmp(&gap(a, y))) else { continue };
+                if !asked.insert((a.mesh_id.min(b.mesh_id), a.mesh_id.max(b.mesh_id))) { continue; }
+                let (Some(x), Some(y)) = (by(&nodes, format!("/Mesh/{}", a.mesh_id)), by(&nodes, format!("/Mesh/{}", b.mesh_id))) else { continue };
+                let q = format!("Two meshes. \"{}\": {} vertices, {} edges, {} faces, manifold {}. \"{}\": {} vertices, {} edges, {} faces, manifold {}. Are these two meshes similar shapes?", a.name, a.vertex_count, a.edge_count, a.face_count, a.is_manifold, b.name, b.vertex_count, b.edge_count, b.face_count, b.is_manifold);
+                let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("3d:similar_mesh", "closest mesh by vertex and face counts", &q, yes);
+                if yes { link(&mut edges, &mut edge_id, x, y, ThreeDEdgeType::SimilarTo, record); }
             }
         }
     }

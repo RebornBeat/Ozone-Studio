@@ -50,6 +50,7 @@ mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the 
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
 #[path = "../../shared/xml.rs"]
 mod xml;    // 2026-11-26: shared native XML reader
+mod mjcf;   // 2026-12-03: native MJCF reader
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
 mod mechanism; // 2026-12-03: gear-train and cam-follower computation
@@ -361,6 +362,9 @@ pub struct KinematicsAnalysisResult {
     pub dof_actuated: u32,
     pub is_redundant: bool,
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03
+    #[serde(default)]
+    pub grf_sites: Vec<GrfSite>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -685,6 +689,15 @@ pub struct COMPoint {
 
 // ── MECHANISMS ────────────────────────────────────────────────────────────────
 
+/// The body segment a ground reaction force acts on
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GrfSite {
+    pub grf_id: u64,
+    pub segment_id: u64,
+    pub stated_by: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BioMechMapping { pub body_segment_id: u64, pub mechanism_link_id: u64, pub stated_by: String }
 
@@ -813,6 +826,8 @@ pub enum KinematicsNodeType {
     MechanismJointNode,                // mechanism joint
     TransmissionNode,                  // gear/belt/chain transmission
     CrossModalRef,                     // cross-modal link
+    /// fork H 2026-12-03: a ground reaction force record
+    GroundReactionNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2020,6 +2035,38 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<KinematicsGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<KinematicsGraphNode>, edges: &mut Vec<KinematicsGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: KinematicsNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Kinematics/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(KinematicsGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(KinematicsGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: KinematicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<KinematicsGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: KinematicsEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(KinematicsGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        // TransmittedThrough: the analysis states each transmission as input joint → output joint with its ratio
+        for t in &analysis.transmission_ratios {
+            let (Some(a), Some(b)) = (by(&nodes, format!("/Joint/{}", t.input_joint_id)), by(&nodes, format!("/Joint/{}", t.output_joint_id))) else { continue };
+            link(&mut edges, &mut edge_id, a, b, KinematicsEdgeType::TransmittedThrough, serde_json::json!({ "ratio": t.ratio, "efficiency": t.efficiency, "type": t.transmission_type }));
+        }
+        for site in &analysis.grf_sites {
+            let (Some(g), Some(seg)) = (analysis.ground_reaction_forces.iter().find(|g| g.grf_id == site.grf_id), by(&nodes, format!("/Segment/{}", site.segment_id))) else { continue };
+            let gn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, KinematicsNodeType::GroundReactionNode, format!("GRF/{}", g.grf_id), format!("Ground reaction force {:?}: peak vertical {:.1} N", g.limb, g.peak_vertical_n));
+            link(&mut edges, &mut edge_id, gn, seg, KinematicsEdgeType::GRFAppliesAt, serde_json::json!(site.stated_by));
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&KinematicsGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, zero_shot_relations: vec![], zero_shot_rejected: vec![], version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
@@ -2237,7 +2284,27 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                 // 2026-11-27: From3D / FromCAD fell into a `_ =>` arm that returned an EMPTY SUCCESS (no joints, no links). Now an explicit refusal.
                 KinematicsDataSource::From3D { .. } | KinematicsDataSource::FromCAD { .. } =>
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned")), ..Default::default() }),
-                KinematicsDataSource::MJCF { .. } | KinematicsDataSource::SDF { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
+                // 2026-12-03 (fork H): MJCF READ NATIVELY (mjcf.rs)
+                KinematicsDataSource::MJCF { file_path } => {
+                    let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
+                    let model = mjcf::read(&text).map_err(|e| format!("{file_path}: {e}"))?;
+                    urdf_transmissions = model.motors.iter().map(|a| serde_json::json!({ "name": a.name, "type": "mjcf actuator", "joints": [a.joint], "actuators": [{ "name": a.name, "mechanical_reduction": a.gear }] })).collect();
+                    let link_ids: std::collections::HashMap<String, u64> = model.links.iter().map(|l| (l.0.clone(), executor.generate_id())).collect();
+                    let joints: Vec<Joint> = model.joints.iter().map(|j| {
+                        let jt = match j.kind.as_str() { "hinge" => if j.range.is_some() { JointType::Revolute } else { JointType::Continuous }, "slide" => JointType::Prismatic, "ball" => JointType::Spherical, "free" => JointType::Floating, "fixed" => JointType::Fixed, other => JointType::Custom(other.to_string()) };
+                        Joint { joint_id: executor.generate_id(), name: j.name.clone(), joint_type: jt, parent_link_id: link_ids.get(&j.parent).copied().unwrap_or(0), child_link_id: link_ids.get(&j.child).copied().unwrap_or(0),
+                            origin_mm: [j.pos_m[0] * 1000.0, j.pos_m[1] * 1000.0, j.pos_m[2] * 1000.0], orientation_rpy_rad: [f64::NAN; 3], axis: j.axis,
+                            limits: JointLimits { lower: j.range.map(|r| r.0).unwrap_or(f64::NAN), upper: j.range.map(|r| r.1).unwrap_or(f64::NAN), ..Default::default() }, damping: j.damping.unwrap_or(f64::NAN), friction: f64::NAN, gear_ratio: f64::NAN, ..Default::default() }
+                    }).collect();
+                    let links: Vec<Link> = model.links.iter().map(|(name, mass)| Link { link_id: link_ids[name], name: name.clone(),
+                        parent_joint_id: model.joints.iter().position(|j| &j.child == name).map(|i| joints[i].joint_id),
+                        child_joint_ids: model.joints.iter().enumerate().filter(|(_, j)| &j.parent == name).map(|(i, _)| joints[i].joint_id).collect(),
+                        mass_kg: mass.unwrap_or(f64::NAN), cog_mm: [f64::NAN; 3], inertia_tensor_kg_mm2: [[f64::NAN; 3]; 3], is_base: name == "world", length_mm: f64::NAN,
+                        urdf_elements: Some(serde_json::json!({ "mjcf": { "model": model.name, "notes": model.notes } })), ..Default::default() }).collect();
+                    let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
+                    (joints, links, vec![], dof)
+                }
+                KinematicsDataSource::SDF { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: this format is not read natively yet (URDF is) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
             };
 

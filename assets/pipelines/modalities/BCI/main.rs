@@ -444,6 +444,80 @@ pub struct BCICommandUpdate {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A brain region and the channels recorded in it
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIRegion {
+    pub region: String,
+    pub channel_ids: Vec<String>,
+}
+
+/// A physiological connection between two named regions
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIRegionConnection {
+    pub region_a: String,
+    pub region_b: String,
+    pub basis: String,
+}
+
+/// A tuning result of one unit
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCITuning {
+    pub unit_id: u64,
+    pub variable: String,
+    pub preferred_value: Option<f64>,
+    pub basis: String,
+}
+
+/// A unit phase-locked to an LFP band
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIPhaseLock {
+    pub unit_id: u64,
+    pub band_id: u64,
+    pub phase_locking_value: Option<f32>,
+    pub basis: String,
+}
+
+/// An error-related potential and the epoch it followed
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIErrorTie {
+    pub erp_component_id: u64,
+    pub epoch_id: u64,
+}
+
+/// The signals a cognitive-state estimate was computed from
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIStateFeatures {
+    pub estimate_id: u64,
+    pub signal_ids: Vec<u64>,
+}
+
+/// A decoded output and the command it drove
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIAction {
+    pub output_id: u64,
+    pub command_id: u64,
+}
+
+/// Ties a decoder or a recording system states
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BCIStatedLinks {
+    pub regions: Vec<BCIRegion>,
+    pub region_connections: Vec<BCIRegionConnection>,
+    pub tuning: Vec<BCITuning>,
+    pub phase_locking: Vec<BCIPhaseLock>,
+    pub error_ties: Vec<BCIErrorTie>,
+    pub state_features: Vec<BCIStateFeatures>,
+    pub actions: Vec<BCIAction>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BCIAnalysisResult {
     pub analysis_id: u64,
@@ -490,6 +564,9 @@ pub struct BCIAnalysisResult {
     pub electrode_labels: Vec<String>,
     pub impedances_kohm: Vec<f32>,
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03: ties no other field carries
+    #[serde(default)]
+    pub stated_links: BCIStatedLinks,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -802,6 +879,18 @@ pub enum BCINodeType {
     ElectrodeNode,                     // single electrode/channel
     BrainRegionNode,                   // anatomical region
     CrossModalCommandRef,              // reference to target system node
+    /// fork H 2026-12-03: a class a spatial filter separates
+    ClassLabelNode,
+    /// fork H 2026-12-03: a variable a unit is tuned to
+    TuningNode,
+    /// fork H 2026-12-03: a stimulation frequency
+    StimulusFrequencyNode,
+    /// fork H 2026-12-03: a named brain region
+    RegionNode,
+    /// fork H 2026-12-03: a CSP spatial filter
+    CspFilterNode,
+    /// fork H 2026-12-03: an event-related component
+    ErrorPotentialNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1798,6 +1887,69 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         ..Default::default()
     });
     edge_id += 1;
+
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<BCIGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<BCIGraphNode>, edges: &mut Vec<BCIGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: BCINodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/BCI/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(BCIGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(BCIGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: BCIEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<BCIGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: BCIEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(BCIGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        let l = &analysis.stated_links;
+        for r in &l.regions { node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::RegionNode, format!("Region/{}", r.region), format!("Region {} channels={}", r.region, r.channel_ids.join(","))); }
+        for rc in &l.region_connections {
+            let a = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::RegionNode, format!("Region/{}", rc.region_a), format!("Region {}", rc.region_a));
+            let b = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::RegionNode, format!("Region/{}", rc.region_b), format!("Region {}", rc.region_b));
+            link(&mut edges, &mut edge_id, a, b, BCIEdgeType::PhysiologicallyConnects, serde_json::json!(rc.basis));
+        }
+        // SpatialFilterOf: every CSP component states the class it is associated with
+        for comp in analysis.csp_components.iter().filter(|c| !c.associated_class.is_empty()) {
+            let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::CspFilterNode, format!("CSP/{}", comp.component_id), format!("CSP filter {} explained variance {}", comp.component_index, comp.explained_variance));
+            let k = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::ClassLabelNode, format!("Class/{}", comp.associated_class), format!("Class {}", comp.associated_class));
+            link(&mut edges, &mut edge_id, f, k, BCIEdgeType::SpatialFilterOf, serde_json::json!("the component names its class"));
+        }
+        for t in &l.tuning {
+            let Some(u) = by(&nodes, format!("/Unit/{}", t.unit_id)) else { continue };
+            let v = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::TuningNode, format!("Tuning/{}", t.variable), format!("Tuning variable {}", t.variable));
+            link(&mut edges, &mut edge_id, u, v, BCIEdgeType::EncodesTuning, serde_json::json!({ "basis": t.basis, "preferred_value": t.preferred_value }));
+        }
+        for p in &l.phase_locking {
+            let (Some(u), Some(b)) = (by(&nodes, format!("/Unit/{}", p.unit_id)), by(&nodes, format!("/LFP/{}", p.band_id))) else { continue };
+            link(&mut edges, &mut edge_id, u, b, BCIEdgeType::PhaseLockedTo, serde_json::json!({ "basis": p.basis, "plv": p.phase_locking_value }));
+        }
+        // SSVEPDetectedAt: a response marked detected states its stimulus frequency
+        for r in analysis.ssvep_responses.iter().filter(|r| r.detected) {
+            let Some(rn) = by(&nodes, format!("/SSVEP/{}", r.response_id)) else { continue };
+            let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::StimulusFrequencyNode, format!("Frequency/{:.3}", r.stimulus_freq_hz), format!("Stimulus frequency {:.3} Hz", r.stimulus_freq_hz));
+            link(&mut edges, &mut edge_id, rn, f, BCIEdgeType::SSVEPDetectedAt, serde_json::json!({ "basis": r.detection_basis, "snr": r.snr_ratio }));
+        }
+        for e in &l.error_ties {
+            let (Some(comp), Some(ep)) = (analysis.erp_components.iter().find(|c| c.component_id == e.erp_component_id), by(&nodes, format!("/MI/{}", e.epoch_id))) else { continue };
+            let cn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, BCINodeType::ErrorPotentialNode, format!("ERP/{}", comp.component_id), format!("Event-related component {}", comp.component_id));
+            link(&mut edges, &mut edge_id, cn, ep, BCIEdgeType::ErrorRelated, serde_json::json!("stated tie of the component to the epoch"));
+        }
+        for sf in &l.state_features {
+            let Some(c) = by(&nodes, format!("/Cog/{}", sf.estimate_id)) else { continue };
+            for sig in &sf.signal_ids { if let Some(sn) = by(&nodes, format!("/Signal/{sig}")) { link(&mut edges, &mut edge_id, c, sn, BCIEdgeType::CognitiveStateFrom, serde_json::json!("stated feature provenance")); } }
+        }
+        for a in &l.actions {
+            let (Some(d), Some(cmd)) = (by(&nodes, format!("/Decoded/{}", a.output_id)), by(&nodes, format!("/Command/{}", a.command_id))) else { continue };
+            link(&mut edges, &mut edge_id, d, cmd, BCIEdgeType::DrivesMotorAction, serde_json::json!("stated decoded-to-command tie"));
+        }
+    }
 
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();

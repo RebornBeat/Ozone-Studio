@@ -44,6 +44,7 @@ mod ozone_serve;
 mod stream_ui;   // 2026-11-26: StreamToUI streams the stored graph through the host node-event bridge
 #[path = "../../shared/llm_review.rs"]
 mod llm_review;   // 2026-11-27: model replies that cannot be read are captured for review
+mod sigmf;        // 2026-12-03: native SigMF recording reader
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -82,6 +83,11 @@ pub enum EMModalityAction {
         sample_rate_hz: f64,
         center_freq_hz: f64,
         detector_type: SignalDetectorType,
+        threshold_db: f32,
+    },
+    /// 2026-12-03 (fork H): signal detection on a SigMF recording — the `.sigmf-meta` file states sample type, rate and centre frequency; the threshold is the caller's
+    AnalyzeSigMF {
+        meta_path: String,
         threshold_db: f32,
     },
     /// Estimate direction of arrival for a detected signal
@@ -267,6 +273,14 @@ pub struct EMModelPath {
     pub path_id: u64,
 }
 
+/// A propagation path that diffracts around a named edge
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EMDiffraction {
+    pub path_id: u64,
+    pub edge: String,
+}
+
 /// Relationships stated by a reader / processor
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -275,6 +289,7 @@ pub struct EMStatedLinks {
     pub pattern_of: Vec<EMPatternOf>,
     pub envelopes: Vec<EMEnvelope>,
     pub model_paths: Vec<EMModelPath>,
+    pub diffractions: Vec<EMDiffraction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1753,6 +1768,39 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<EMGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<EMGraphNode>, edges: &mut Vec<EMGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: EMNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(EMGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(EMGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: EMEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<EMGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: EMEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(EMGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for d in analysis.stated_links.diffractions.iter().filter(|d| !d.edge.is_empty()) {
+            let Some(p) = by(&nodes, format!("/PropPath/{}", d.path_id)) else { continue };
+            let e = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, EMNodeType::GeographicLocationNode, format!("Edge/{}", d.edge), format!("Diffracting edge {}", d.edge));
+            link(&mut edges, &mut edge_id, p, e, EMEdgeType::DiffractsAround, serde_json::json!("stated by the propagation model"));
+        }
+        // TDOALocalizes: a localization from at least three receivers locates its signal
+        for t in analysis.tdoa_localizations.iter().filter(|t| t.sensor_ids.len() >= 3) {
+            let Some(sig) = by(&nodes, format!("/Signal/{}", t.signal_id)) else { continue };
+            let n = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, EMNodeType::TDOALocalizationNode, format!("TDOA/{}", t.localization_id), format!("TDOA localization {:?} CEP {} m from {} receivers", t.estimated_location, t.cep_m, t.sensor_ids.len()));
+            link(&mut edges, &mut edge_id, n, sig, EMEdgeType::TDOALocalizes, serde_json::json!({ "method": t.method, "receivers": t.sensor_ids }));
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&EMGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -1884,6 +1932,23 @@ pub async fn execute(input: EMModalityAction) -> Result<EMModalityOutput, String
             let basis = serde_json::json!({ "method": "Hann-windowed FFT periodogram of the whole block", "fft_size": n, "bin_hz": bin_hz, "noise_floor_db": noise_floor, "noise_floor_rule": "median bin power",
                 "threshold_db_above_floor": threshold_db, "levels": "relative dB, uncalibrated (the field name says dBm)", "burst_type": "not measured (a single block)", "detector_requested": format!("{detector_type:?}") });
             Ok(EMModalityOutput { success: true, detected_signals: Some(signals), query_result: Some(basis), ..Default::default() })
+        }
+
+        EMModalityAction::AnalyzeSigMF { meta_path, threshold_db } => {
+            let fail = |e: String| EMModalityOutput { success: false, error: Some(e), ..Default::default() };
+            let meta = match std::fs::read_to_string(&meta_path).map_err(|e| format!("cannot read {meta_path}: {e}")).and_then(|t| sigmf::parse_meta(&t)) { Ok(m) => m, Err(e) => return Ok(fail(e)) };
+            let Some(stem) = meta_path.strip_suffix(".sigmf-meta") else { return Ok(fail("the metadata file must end in .sigmf-meta".into())) };
+            let data_path = format!("{stem}.sigmf-data");
+            let iq = match std::fs::read(&data_path).map_err(|e| format!("cannot read {data_path}: {e}")).and_then(|b| sigmf::samples(&meta.datatype, &b)) { Ok(s) => s, Err(e) => return Ok(fail(e)) };
+            let seconds = iq.len() as f64 / meta.sample_rate_hz;
+            // no stated centre frequency = frequencies are offsets from 0 (baseband), and the description says so
+            let detect = EMModalityAction::DetectSignals { iq_data: iq, sample_rate_hz: meta.sample_rate_hz, center_freq_hz: meta.center_freq_hz.unwrap_or(0.0), detector_type: SignalDetectorType::EnergyDetector, threshold_db };
+            let mut out = Box::pin(execute(detect)).await?;
+            if out.success {
+                let note = format!("SigMF {meta_path}: {} samples at {} Hz, {:.3} s, centre {}{}", meta.datatype, meta.sample_rate_hz, seconds, meta.center_freq_hz.map(|f| format!("{f} Hz")).unwrap_or_else(|| "not stated (frequencies are baseband offsets)".into()), meta.datetime.map(|d| format!(", recorded {d}")).unwrap_or_default());
+                out.analysis = Some(EMAnalysisResult { analysis_id: executor.generate_id(), source_description: note, detected_signals: out.detected_signals.clone().unwrap_or_default(), capture_duration_sec: seconds as f32, ..Default::default() });
+            }
+            Ok(out)
         }
 
         EMModalityAction::EstimateDoA { signal_id, array_data, element_positions_m, freq_hz, method } => {

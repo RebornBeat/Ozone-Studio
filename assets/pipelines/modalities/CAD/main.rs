@@ -66,7 +66,8 @@ pub enum CADModalityAction {
     AnalyzeAssembly   { data: CADDataSource, resolve_constraints: bool, check_interference: bool },
     AnalyzeDrawing    { data: CADDataSource, extract_dimensions: bool, extract_notes: bool },
     // ── GRAPH ──
-    CreateGraph       { analysis: CADAnalysisResult, project_id: u64 },
+    CreateGraph       { analysis: CADAnalysisResult, project_id: u64, // judge nominated relationships (the host sets it)
+        #[serde(default)] judge: bool },
     UpdateGraph       { graph_id: u64, updates: Vec<CADUpdate>, project_id: u64 },
     QueryGraph        { graph_id: u64, query: CADGraphQuery },
     /// 2026-11-27 (EDITED, uncompiled/untested): read a KiCad .kicad_pcb natively (kicad.rs: KiCad 5 `module` + 6–9 `footprint`, arcs with true
@@ -229,6 +230,9 @@ pub struct CADAnalysisResult {
     pub revision: Option<String>,
     pub author: Option<String>,
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03
+    #[serde(default)]
+    pub deformations: Vec<StatedDeformation>,
 }
 
 // ── PART / ASSEMBLY ──────────────────────────────────────────────────────────
@@ -628,6 +632,15 @@ pub enum GDTCharacteristic {
     Position, Concentricity, Symmetry, CircularRunout, TotalRunout,
 }
 
+/// A deformation the source reports where a constraint acts
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StatedDeformation {
+    pub constraint_id: u64,
+    pub description: String,
+    pub stated_by: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct StatedToleranceChain { pub chain_id: u64, pub name: String, pub tolerance_ids: Vec<u64> }
 
@@ -821,6 +834,8 @@ pub enum CADNodeType {
     ParametricRelationNode,             // equation/formula
     JointGeometryNode,                  // abstracted joint for kinematics
     CrossModalRef,                      // cross-modal link placeholder
+    /// fork H 2026-12-03: a reported deformation
+    DeformationNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1434,7 +1449,7 @@ async fn persist_cad_graph(graph: &mut CADGraph) -> Result<(), String> {
     Ok(())
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, project_id: u64) -> CADModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, project_id: u64, run_judge: bool) -> CADModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<CADGraphNode> = Vec::new();
@@ -1933,6 +1948,56 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         } }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<CADGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<CADGraphNode>, edges: &mut Vec<CADGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: CADNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(CADGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(CADGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: CADEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<CADGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: CADEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(CADGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        if run_judge {
+            // ConstraintLimitsDeformation: a constraint and a deformation reported for it are NOMINATED, an engineering yes/no decides
+            for d in &analysis.deformations {
+                let (Some(con), Some(cn)) = (analysis.assembly_constraints.iter().find(|x| x.constraint_id == d.constraint_id), by(&nodes, format!("/Constraint/{}", d.constraint_id))) else { continue };
+                let q = format!("An assembly constraint of type {:?} (offset {:?} mm, angle {:?} deg, removes {} degrees of freedom). Reported deformation there: {} (stated by {}). Does this constraint limit that deformation?", con.constraint_type, con.offset_mm, con.angle_deg, con.dof_removed, d.description, d.stated_by);
+                let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("cad:constraint_limits_deformation", "a deformation reported for the constraint", &q, yes);
+                if yes {
+                    let dn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, CADNodeType::DeformationNode, format!("Deformation/{}", d.constraint_id), d.description.clone());
+                    link(&mut edges, &mut edge_id, cn, dn, CADEdgeType::ConstraintLimitsDeformation, record);
+                }
+            }
+            // ToleranceAffectsAssemblyFit: a tolerance on a face of a part that a constraint joins is NOMINATED
+            let body_part: HashMap<u64, u64> = analysis.bodies.iter().map(|b| (b.body_id, b.part_id)).collect();
+            let face_part: HashMap<u64, u64> = analysis.faces.iter().filter_map(|f| body_part.get(&f.body_id).map(|&p| (f.face_id, p))).collect();
+            for tol in &analysis.tolerances {
+                let parts: std::collections::BTreeSet<u64> = tol.referenced_face_ids.iter().filter_map(|f| face_part.get(f).copied()).collect();
+                for con in analysis.assembly_constraints.iter().filter(|c| parts.contains(&c.component_a_id) || parts.contains(&c.component_b_id)) {
+                    let (Some(t), Some(cn)) = (by(&nodes, format!("/Tol/{}", tol.tolerance_id)), by(&nodes, format!("/Constraint/{}", con.constraint_id))) else { continue };
+                    let q = format!("A {:?} tolerance (+{} / {}, class {:?}) applies to a face of a part joined by an assembly constraint of type {:?} (offset {:?} mm). Does this tolerance affect how that assembly fits?", tol.tolerance_type, tol.upper_deviation, tol.lower_deviation, tol.tolerance_class, con.constraint_type, con.offset_mm);
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("cad:tolerance_affects_fit", "tolerance on a face of a constrained part", &q, yes);
+                    if yes { link(&mut edges, &mut edge_id, t, cn, CADEdgeType::ToleranceAffectsAssemblyFit, record); }
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&CADGraph { graph_id, project_id, source_description: format!("{} {}", analysis.source_format, analysis.source_path.as_deref().unwrap_or("")), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -2033,8 +2098,8 @@ pub async fn execute(input: CADModalityAction) -> Result<CADModalityOutput, Stri
             Ok(CADModalityOutput { success: true, analysis: Some(CADAnalysisResult { analysis_id, source_format, source_path, is_assembly, ..Default::default() }), ..Default::default() })
         }
 
-        CADModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        CADModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         CADModalityAction::UpdateGraph { graph_id, updates, project_id } => {

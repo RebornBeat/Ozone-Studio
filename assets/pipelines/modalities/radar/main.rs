@@ -267,12 +267,21 @@ pub struct RadarLineage {
     pub basis: String,
 }
 
+/// A target a SAR image forms an image of
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RadarImageOf {
+    pub image_id: u64,
+    pub target_id: u64,
+}
+
 /// Relationships stated by a reader / processor
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct RadarStatedLinks {
     pub detections: Vec<RadarDetectionLink>,
     pub lineage: Vec<RadarLineage>,
+    pub images_of: Vec<RadarImageOf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2177,6 +2186,49 @@ async fn create_graph(
             if r.relation == "DerivedFrom" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::DerivedFrom, &r.basis); }
             if r.relation == "VersionOf" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::VersionOf, &r.basis); }
             if r.relation == "RefinesTo" { link(&mut edges, &mut edge_id, a, b, RadarEdgeType::RefinesTo, &r.basis); }
+        }
+    }
+
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<RadarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<RadarGraphNode>, edges: &mut Vec<RadarGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: RadarNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Radar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(RadarGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(RadarGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: RadarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<RadarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: RadarEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(RadarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for f in &analysis.stated_links.images_of {
+            let (Some(img), Some(t)) = (by(&nodes, format!("/SAR/{}", f.image_id)), by(&nodes, format!("/Target/{}", f.target_id))) else { continue };
+            link(&mut edges, &mut edge_id, img, t, RadarEdgeType::FormsImageOf, serde_json::json!("stated by the analysis"));
+        }
+        // AssociatedWeather: a target whose position lies within a weather pattern's stated extent (centre read as latitude, longitude) is NOMINATED, a yes/no decides
+        if run_judge {
+            for w in &analysis.weather_patterns {
+                for t in &analysis.targets {
+                    let Some((lat, lon, _)) = t.geo_location else { continue };
+                    let north_km = (lat - w.center_location.0) * 110.54;
+                    let east_km = (lon - w.center_location.1) * 111.32 * w.center_location.0.to_radians().cos();
+                    if north_km.abs() > w.extent_km.1 as f64 / 2.0 || east_km.abs() > w.extent_km.0 as f64 / 2.0 { continue; }
+                    let (Some(tn), Some(wn)) = (by(&nodes, format!("/Target/{}", t.target_id)), by(&nodes, format!("/Weather/{}", w.pattern_id))) else { continue };
+                    let q = format!("A radar target at range {:.0} m lies {:.1} km north and {:.1} km east of the centre of a {:?} weather pattern ({:.1} dBZ, extent {:?} km). Is this target return associated with that weather?", t.range_m, north_km, east_km, w.precipitation_type, w.reflectivity_dbz, w.extent_km);
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("radar:associated_weather", "target inside the weather pattern extent", &q, yes);
+                    if yes { link(&mut edges, &mut edge_id, tn, wn, RadarEdgeType::AssociatedWeather, record); }
+                }
+            }
         }
     }
 

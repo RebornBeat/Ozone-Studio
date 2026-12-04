@@ -74,6 +74,9 @@ pub enum ThermalModalityAction {
     CreateGraph {
         analysis: ThermalAnalysisResult,
         project_id: u64,
+        /// judge nominated relationships (the host sets it)
+        #[serde(default)]
+        judge: bool,
     },
     UpdateGraph {
         graph_id: u64,
@@ -282,12 +285,22 @@ pub struct ThermalFluxThrough {
     pub basis: String,
 }
 
+/// Two cold regions the source states are adjacent
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThermalColdAdjacency {
+    pub coldspot_a: u64,
+    pub coldspot_b: u64,
+    pub basis: String,
+}
+
 /// Relationships stated by a reader / processor
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ThermalStatedLinks {
     pub bridges: Vec<ThermalBridge>,
     pub flux_through: Vec<ThermalFluxThrough>,
+    pub adjacent_cold: Vec<ThermalColdAdjacency>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -645,6 +658,8 @@ pub enum ThermalNodeType {
     CrossModalRef,                       // cross-modal placeholder
     /// 2026-12-03: a named boundary heat flows through
     BoundaryNode,
+    /// fork H 2026-12-03: one temporal frame of the field
+    FrameNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1339,7 +1354,7 @@ async fn persist_thermal_graph(graph: &mut ThermalGraph) -> Result<(), String> {
     Ok(())
 }
 
-async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64) -> ThermalModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThermalGraphNode> = Vec::new();
@@ -1705,6 +1720,75 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<ThermalGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<ThermalGraphNode>, edges: &mut Vec<ThermalGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: ThermalNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Thermal/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(ThermalGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(ThermalGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: ThermalEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<ThermalGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ThermalEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(ThermalGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for a in &analysis.stated_links.adjacent_cold {
+            let (Some(x), Some(y)) = (by(&nodes, format!("/Coldspot/{}", a.coldspot_a)), by(&nodes, format!("/Coldspot/{}", a.coldspot_b))) else { continue };
+            link(&mut edges, &mut edge_id, x, y, ThermalEdgeType::AdjacentColdRegion, serde_json::json!(a.basis));
+        }
+        // the regions of the field as (path, pixel, mean temperature)
+        let regions: Vec<(String, (u32, u32), f32)> = analysis.hotspots.iter().map(|h| (format!("/Hotspot/{}", h.hotspot_id), h.pixel_location, h.mean_temp_k))
+            .chain(analysis.coldspots.iter().map(|c| (format!("/Coldspot/{}", c.coldspot_id), c.pixel_location, c.mean_temp_k))).collect();
+        // IsothermEncloses: a CLOSED contour's pixel chain contains a region's pixel (ray casting, exact on the stated geometry)
+        for iso in analysis.isothermal_contours.iter().filter(|i| i.is_closed && i.pixel_chain.len() >= 3) {
+            let Some(cn) = by(&nodes, format!("/Isotherm/{}", iso.contour_id)) else { continue };
+            for (path, p, _) in &regions {
+                let (px, py) = (p.0 as f64, p.1 as f64);
+                let mut inside = false;
+                let mut j = iso.pixel_chain.len() - 1;
+                for i in 0..iso.pixel_chain.len() {
+                    let (xi, yi) = (iso.pixel_chain[i].0 as f64, iso.pixel_chain[i].1 as f64);
+                    let (xj, yj) = (iso.pixel_chain[j].0 as f64, iso.pixel_chain[j].1 as f64);
+                    if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi { inside = !inside; }
+                    j = i;
+                }
+                if !inside { continue; }
+                if let Some(rn) = by(&nodes, path.clone()) { link(&mut edges, &mut edge_id, cn, rn, ThermalEdgeType::IsothermEncloses, serde_json::json!("the region's pixel lies inside the closed contour")); }
+            }
+        }
+        // EvolutionOf: each temporal frame follows the previous one in time (the same scene observed again)
+        let mut frames: Vec<&ThermalFrameSummary> = analysis.temporal_frames.iter().collect();
+        frames.sort_by(|a, b| a.timestamp_sec.total_cmp(&b.timestamp_sec));
+        let mut previous: Option<u64> = None;
+        for f in frames {
+            let fnode = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ThermalNodeType::FrameNode, format!("Frame/{}", f.frame_index), format!("Frame {} t={}s mean={:.2}K max={:.2}K", f.frame_index, f.timestamp_sec, f.mean_temp_k, f.max_temp_k));
+            if let Some(p) = previous { link(&mut edges, &mut edge_id, fnode, p, ThermalEdgeType::EvolutionOf, serde_json::json!("the next frame in time")); }
+            previous = Some(fnode);
+        }
+        // GradientBetween: the region nearest to each end of a gradient is NOMINATED; a yes/no decides that the gradient runs between those two regions
+        if run_judge {
+            let nearest = |p: (u32, u32)| regions.iter().min_by_key(|r| { let (dx, dy) = (r.1 .0 as i64 - p.0 as i64, r.1 .1 as i64 - p.1 as i64); dx * dx + dy * dy });
+            for g in &analysis.thermal_gradients {
+                let (Some(a), Some(b)) = (nearest(g.start_pixel), nearest(g.end_pixel)) else { continue };
+                if a.0 == b.0 { continue; }
+                let (Some(x), Some(y)) = (by(&nodes, a.0.clone()), by(&nodes, b.0.clone())) else { continue };
+                let q = format!("A temperature gradient of {:.2} K/m runs from pixel {:?} ({:.2} K) to pixel {:?} ({:.2} K). The nearest region to its start is at pixel {:?} (mean {:.2} K), to its end at pixel {:?} (mean {:.2} K). Does this gradient run between these two regions?", g.gradient_magnitude_k_per_m, g.start_pixel, g.start_temp_k, g.end_pixel, g.end_temp_k, a.1, a.2, b.1, b.2);
+                let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("thermal:gradient_between", "nearest region to each end of the gradient", &q, yes);
+                if yes { link(&mut edges, &mut edge_id, x, y, ThermalEdgeType::GradientBetween, record); }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&ThermalGraph { zero_shot_relations: vec![], zero_shot_rejected: vec![], graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }] });
@@ -1791,8 +1875,8 @@ pub async fn execute(input: ThermalModalityAction) -> Result<ThermalModalityOutp
             return Ok(ThermalModalityOutput { success: false, error: Some(format!("{} — received: {}", "thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        ThermalModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        ThermalModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         ThermalModalityAction::UpdateGraph { graph_id, new_frames, project_id } => {

@@ -781,6 +781,30 @@ pub struct VerificationResult {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// An output a loop regulates to zero
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RegulationTarget {
+    pub loop_id: u64,
+    pub output: String,
+}
+
+/// The variable a controller's gains are scheduled on
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GainSchedule {
+    pub controller_id: u64,
+    pub variable: String,
+}
+
+/// Design intent the model states
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ControlStatedLinks {
+    pub regulation_to_zero: Vec<RegulationTarget>,
+    pub gain_schedules: Vec<GainSchedule>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ControlAnalysisResult {
     pub analysis_id: u64,
@@ -809,6 +833,9 @@ pub struct ControlAnalysisResult {
 
     // METADATA
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03
+    #[serde(default)]
+    pub stated_links: ControlStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -865,6 +892,10 @@ pub enum ControlNodeType {
     LQRSolutionNode,                   // LQR optimal gain
     MPCProblemNode,                    // MPC formulation
     CrossModalRef,                     // reference to another modality
+    /// fork H 2026-12-03: a gain-scheduling variable
+    ScheduleVariableNode,
+    /// fork H 2026-12-03: a regulation target of zero
+    ZeroTargetNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2167,6 +2198,38 @@ async fn create_graph(
                 link(&mut edges, &mut edge_id, root_id, nn, ControlEdgeType::Contains, "noise channel of a loop");
                 link(&mut edges, &mut edge_id, s, nn, ControlEdgeType::NoisyFrom, "the loop's noise channel names this sensor");
             }
+        }
+    }
+
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<ControlGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<ControlGraphNode>, edges: &mut Vec<ControlGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: ControlNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/ControlSystems/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(ControlGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(ControlGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: ControlEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<ControlGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: ControlEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(ControlGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        for r in &analysis.stated_links.regulation_to_zero {
+            let Some(l) = by(&nodes, format!("/Loop/{}", r.loop_id)) else { continue };
+            let z = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ControlNodeType::ZeroTargetNode, format!("Zero/{}", r.output), format!("Regulation target: {} = 0", r.output));
+            link(&mut edges, &mut edge_id, l, z, ControlEdgeType::OutputToZero, serde_json::json!("stated regulation target"));
+        }
+        for g in &analysis.stated_links.gain_schedules {
+            let Some(ctl) = by(&nodes, format!("/Controller/{}", g.controller_id)) else { continue };
+            let v = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, ControlNodeType::ScheduleVariableNode, format!("Schedule/{}", g.variable), format!("Scheduling variable {}", g.variable));
+            link(&mut edges, &mut edge_id, ctl, v, ControlEdgeType::GainScheduledBy, serde_json::json!("stated gain schedule"));
         }
     }
 

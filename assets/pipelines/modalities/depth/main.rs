@@ -22,6 +22,11 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Depth/
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -67,6 +72,9 @@ pub enum DepthModalityAction {
     CreateGraph {
         analysis: DepthAnalysisResult,
         project_id: u64,
+        /// judge nominated relationships (the host sets it)
+        #[serde(default)]
+        judge: bool,
     },
     /// Update existing graph with new frames/scans
     UpdateGraph {
@@ -391,6 +399,15 @@ pub struct DepthRegistration {
     pub method: String,
 }
 
+/// The mean of the per-point normals of a cluster
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DepthClusterNormal {
+    pub cluster_id: u64,
+    pub mean_normal: [f64; 3],
+    pub points_with_normals: u64,
+}
+
 /// Relationships stated by a reader / processor
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -399,6 +416,9 @@ pub struct DepthStatedLinks {
     pub cluster_volumes: Vec<DepthClusterVolume>,
     pub mesh_sources: Vec<DepthMeshSource>,
     pub registrations: Vec<DepthRegistration>,
+    /// the scene's up direction as the source declares it (never assumed)
+    pub up_axis: Option<[f64; 3]>,
+    pub cluster_normals: Vec<DepthClusterNormal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -663,6 +683,8 @@ pub enum DepthNodeType {
     NormalVectorField,              // computed normals
     RegistrationResultNode,         // registration between scans
     CrossModalFusionNode,           // fused with another modality
+    /// fork H 2026-12-03: the mean surface normal of a cluster
+    NormalFieldNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1450,7 +1472,7 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 // GRAPH CREATION
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64) -> DepthModalityOutput {
+async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
@@ -1765,6 +1787,64 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<DepthGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<DepthGraphNode>, edges: &mut Vec<DepthGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: DepthNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Depth/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(DepthGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(DepthGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: DepthEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<DepthGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: DepthEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(DepthGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        // AbovePlane / BelowPlane need the up direction the source declares; the side is the signed distance of a cluster centroid along the plane normal turned upward
+        if let Some(up) = analysis.stated_links.up_axis {
+            for pl in &analysis.extracted_planes {
+                let along = pl.normal[0] * up[0] + pl.normal[1] * up[1] + pl.normal[2] * up[2];
+                if along.abs() < 1e-9 { continue; } // a plane parallel to up has no above / below
+                let sign = along.signum();
+                let Some(pn) = by(&nodes, format!("/Plane/{}", pl.plane_id)) else { continue };
+                for cl in &analysis.point_clusters {
+                    let side = sign * (pl.normal[0] * cl.centroid[0] + pl.normal[1] * cl.centroid[1] + pl.normal[2] * cl.centroid[2] + pl.d);
+                    if side == 0.0 { continue; }
+                    let Some(cn) = by(&nodes, format!("/Cluster/{}", cl.cluster_id)) else { continue };
+                    let t = if side > 0.0 { DepthEdgeType::AbovePlane } else { DepthEdgeType::BelowPlane };
+                    link(&mut edges, &mut edge_id, cn, pn, t, serde_json::json!({ "signed_distance": side, "up_axis": up }));
+                }
+            }
+        }
+        for nm in &analysis.stated_links.cluster_normals {
+            let Some(cn) = by(&nodes, format!("/Cluster/{}", nm.cluster_id)) else { continue };
+            let f = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, DepthNodeType::NormalFieldNode, format!("Normals/{}", nm.cluster_id), format!("Mean normal {:?} over {} points", nm.mean_normal, nm.points_with_normals));
+            link(&mut edges, &mut edge_id, f, cn, DepthEdgeType::NormalField, serde_json::json!("per-point normals of the cluster"));
+        }
+        // ScanCoverage: a cluster within a scan position's stated range is NOMINATED (range is not visibility), a yes/no decides
+        if run_judge {
+            for sp in analysis.scan_positions.iter().filter(|s| s.scan_range_m > 0.0) {
+                for cl in &analysis.point_clusters {
+                    let d = ((cl.centroid[0] - sp.location[0]).powi(2) + (cl.centroid[1] - sp.location[1]).powi(2) + (cl.centroid[2] - sp.location[2]).powi(2)).sqrt();
+                    if d > sp.scan_range_m as f64 { continue; }
+                    let (Some(a), Some(b)) = (by(&nodes, format!("/ScanPos/{}", sp.position_id)), by(&nodes, format!("/Cluster/{}", cl.cluster_id))) else { continue };
+                    let q = format!("A scan position at {:?} with range {} m recorded {} points. A cluster of {} points is centred at {:?}, {:.2} m away. Did this scan position cover that cluster?", sp.location, sp.scan_range_m, sp.point_count_from_here, cl.point_count, cl.centroid, d);
+                    let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("depth:scan_coverage", "cluster within the scan range", &q, yes);
+                    if yes { link(&mut edges, &mut edge_id, a, b, DepthEdgeType::ScanCoverage, record); }
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&DepthGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -1858,8 +1938,8 @@ pub async fn execute(input: DepthModalityAction) -> Result<DepthModalityOutput, 
             return Ok(DepthModalityOutput { success: false, error: Some(format!("{} — received: {}", "depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        DepthModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        DepthModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         DepthModalityAction::UpdateGraph { graph_id, new_frames, project_id } => {

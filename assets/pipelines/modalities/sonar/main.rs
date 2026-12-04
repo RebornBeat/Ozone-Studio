@@ -24,6 +24,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
+mod k_validation; // the one vote primitive
+#[path = "../../shared/judge.rs"]
+mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -62,6 +67,9 @@ pub enum SonarModalityAction {
     CreateGraph {
         analysis: SonarAnalysisResult,
         project_id: u64,
+        /// judge nominated relationships (the host sets it)
+        #[serde(default)]
+        judge: bool,
     },
     /// Update an existing graph with new pings
     UpdateGraph {
@@ -661,6 +669,8 @@ pub enum SonarNodeType {
     PingNode,
     /// 2026-12-03: a clutter echo
     ClutterEchoNode,
+    /// fork H 2026-12-03: a species named for a detection
+    SpeciesNode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1370,7 +1380,7 @@ async fn persist_sonar_graph(graph: &mut SonarGraph) -> Result<(), String> {
 async fn create_graph(
     executor: &PipelineExecutor,
     analysis: SonarAnalysisResult,
-    project_id: u64,
+    project_id: u64, run_judge: bool
 ) -> SonarModalityOutput {
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
@@ -1809,6 +1819,43 @@ async fn create_graph(
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<SonarGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<SonarGraphNode>, edges: &mut Vec<SonarGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: SonarNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Sonar/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(SonarGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: SonarEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<SonarGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: SonarEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(SonarGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        // SpeciesSignature: a biological detection that names both a target and a species is NOMINATED, a yes/no decides on its stated measurements
+        if run_judge {
+            for d in &analysis.biological_detections {
+                let (Some(target), Some(species)) = (d.target_id, d.species_estimate.as_ref()) else { continue };
+                let Some(tn) = by(&nodes, format!("/Target/{target}")) else { continue };
+                let q = format!("A sonar target at range {:?} m, bearing {} deg, depth {:?} m. Call frequency {:?} Hz, duration {:?} ms, vocalization {:?}, size {:?} m, behaviour {:?}. The proposed species is \"{}\". Is this target's signature that of this species?", d.range_m, d.bearing_deg, d.depth_m, d.call_frequency_hz, d.call_duration_ms, d.vocalization_type, d.size_estimate_m, d.behavior_note, species);
+                let ex = executor;
+                    let yes = judge::confirm(move |p: String| async move { ex.llm_zero_shot(&p, 20).await }, &q, true).await;
+                    let record = judge::verdict_record("sonar:species_signature", "the detection names a species for the target", &q, yes);
+                if yes {
+                    let sn = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, SonarNodeType::SpeciesNode, format!("Species/{species}"), format!("Species {species}"));
+                    link(&mut edges, &mut edge_id, tn, sn, SonarEdgeType::SpeciesSignature, record);
+                }
+            }
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated → save initial graph ──
     let mut save_error: Option<String> = None;
     let created_save = executor.save_graph(&SonarGraph {
@@ -1916,8 +1963,8 @@ pub async fn execute(input: SonarModalityAction) -> Result<SonarModalityOutput, 
             return Ok(SonarModalityOutput { success: false, error: Some(format!("{} — received: {}", "sonar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sonar analysis provider (MCP) to enable it", source_description)), ..Default::default() });
         }
 
-        SonarModalityAction::CreateGraph { analysis, project_id } => {
-            Ok(create_graph(&executor, analysis, project_id).await)
+        SonarModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
+            Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
         SonarModalityAction::UpdateGraph { graph_id, new_pings, project_id } => {

@@ -88,6 +88,121 @@ pub fn terrain_values(grid: &Grid, measure: Measure, z_factor: f64) -> Vec<Optio
     out
 }
 
+/// Total curvature per cell: minus the sum of the second derivatives along east and north (Zevenbergen & Thorne's 3×3 terms), positive on ridges. None at edges / next to NODATA.
+pub fn curvature(grid: &Grid, z_factor: f64) -> Vec<Option<f64>> {
+    let l2 = grid.cell * grid.cell;
+    (0..grid.values.len()).map(|i| grid.window(i / grid.ncols, i % grid.ncols).map(|w| {
+        let d = ((w[3] + w[5]) / 2.0 - w[4]) / l2;
+        let e = ((w[1] + w[7]) / 2.0 - w[4]) / l2;
+        -2.0 * (d + e) * z_factor
+    })).collect()
+}
+
+fn known(grid: &Grid, i: usize) -> bool { grid.values[i].is_finite() && grid.nodata != Some(grid.values[i]) }
+fn neighbours(grid: &Grid, i: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+    let (r, c) = ((i / grid.ncols) as isize, (i % grid.ncols) as isize);
+    [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)].into_iter().filter_map(move |(dr, dc): (isize, isize)| {
+        let (y, x) = (r + dr, c + dc);
+        (y >= 0 && x >= 0 && (y as usize) < grid.nrows && (x as usize) < grid.ncols).then(|| (y as usize * grid.ncols + x as usize, if dr != 0 && dc != 0 { std::f64::consts::SQRT_2 } else { 1.0 }))
+    })
+}
+
+/// Depression filling by priority flood: every cell is raised to the lowest level at which water leaves the grid (through an edge or a NODATA neighbour). NODATA stays absent.
+pub fn fill_depressions(grid: &Grid) -> Vec<Option<f64>> {
+    use std::cmp::Reverse;
+    let n = grid.values.len();
+    let mut out: Vec<Option<f64>> = vec![None; n];
+    let mut queue = std::collections::BinaryHeap::new();
+    for i in 0..n {
+        if !known(grid, i) { continue; }
+        let (r, c) = (i / grid.ncols, i % grid.ncols);
+        let outlet = r == 0 || c == 0 || r + 1 == grid.nrows || c + 1 == grid.ncols || neighbours(grid, i).any(|(j, _)| !known(grid, j));
+        if outlet { out[i] = Some(grid.values[i]); queue.push((Reverse(grid.values[i].to_bits() ^ sign_mask(grid.values[i])), i)); }
+    }
+    while let Some((_, i)) = queue.pop() {
+        let level = out[i].unwrap_or(grid.values[i]);
+        for (j, _) in neighbours(grid, i) {
+            if out[j].is_some() || !known(grid, j) { continue; }
+            let v = grid.values[j].max(level);
+            out[j] = Some(v);
+            queue.push((Reverse(v.to_bits() ^ sign_mask(v)), j));
+        }
+    }
+    out
+}
+/// Maps a finite f64's bits to an order-preserving u64 key.
+fn sign_mask(v: f64) -> u64 { if v.to_bits() >> 63 == 1 { u64::MAX } else { 1u64 << 63 } }
+
+/// D8 watershed of the cell at `pour` on the depression-filled grid: every cell whose steepest-descent path reaches it. Flat cells with no lower neighbour drain nowhere.
+pub fn watershed(grid: &Grid, pour: usize) -> Vec<bool> {
+    let filled = fill_depressions(grid);
+    let n = grid.values.len();
+    let down: Vec<Option<usize>> = (0..n).map(|i| {
+        let z = filled[i]?;
+        neighbours(grid, i).filter_map(|(j, d)| filled[j].map(|v| (j, (z - v) / d))).filter(|(_, s)| *s > 0.0).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(j, _)| j)
+    }).collect();
+    let mut upstream: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, d) in down.iter().enumerate() { if let Some(d) = d { upstream[*d].push(i); } }
+    let mut member = vec![false; n];
+    if pour >= n || filled[pour].is_none() { return member; }
+    let mut stack = vec![pour];
+    while let Some(x) = stack.pop() {
+        if member[x] { continue; }
+        member[x] = true;
+        stack.extend(upstream[x].iter().copied());
+    }
+    member
+}
+
+impl Grid {
+    /// Index of the cell holding a position given in the grid's own units (x east, y north); None outside the grid.
+    pub fn cell_at(&self, x: f64, y: f64) -> Option<usize> {
+        let col = ((x - self.x_corner) / self.cell).floor();
+        let from_bottom = ((y - self.y_corner) / self.cell).floor();
+        if col < 0.0 || from_bottom < 0.0 || col >= self.ncols as f64 || from_bottom >= self.nrows as f64 { return None; }
+        Some((self.nrows - 1 - from_bottom as usize) * self.ncols + col as usize)
+    }
+}
+
+/// Line-of-sight visibility from a cell, `height` above its ground: a cell is visible when no cell on the straight line to it stands above the sight line (sampled at every
+/// half cell). Flat earth, no refraction. `max_distance` (grid units) limits the search when the caller gives one. NODATA cells are not visible and do not block.
+pub fn viewshed(grid: &Grid, observer: usize, height: f64, max_distance: Option<f64>) -> Vec<bool> {
+    let n = grid.values.len();
+    let mut out = vec![false; n];
+    if observer >= n || !known(grid, observer) { return out; }
+    let (or, oc) = ((observer / grid.ncols) as f64, (observer % grid.ncols) as f64);
+    let eye = grid.values[observer] + height;
+    for i in 0..n {
+        if !known(grid, i) { continue; }
+        let (r, c) = ((i / grid.ncols) as f64, (i % grid.ncols) as f64);
+        let dist = ((r - or).powi(2) + (c - oc).powi(2)).sqrt();
+        if max_distance.map_or(false, |m| dist * grid.cell > m) { continue; }
+        let steps = (dist * 2.0).ceil() as usize;
+        let blocked = (1..steps).any(|s| {
+            let t = s as f64 / steps as f64;
+            let j = (or + (r - or) * t).round() as usize * grid.ncols + (oc + (c - oc) * t).round() as usize;
+            j != i && j != observer && known(grid, j) && grid.values[j] > eye + (grid.values[i] - eye) * t
+        });
+        out[i] = !blocked;
+    }
+    out
+}
+
+#[cfg(test)]
+mod analysis_tests {
+    use super::*;
+    #[test]
+    fn pit_filled_wall_hides_and_watershed_collects() {
+        let pit = parse_ascii_grid("ncols 3\nnrows 3\nxllcorner 0\nyllcorner 0\ncellsize 1\n5 5 5\n5 1 5\n5 4 5\n").unwrap();
+        assert_eq!(fill_depressions(&pit)[4], Some(4.0), "filled to the lowest outlet");
+        let wall = parse_ascii_grid("ncols 5\nnrows 1\nxllcorner 0\nyllcorner 0\ncellsize 1\n0 0 9 0 0\n").unwrap();
+        assert_eq!(viewshed(&wall, 0, 1.0, None), vec![true, true, true, false, false]);
+        assert_eq!(wall.cell_at(2.5, 0.5), Some(2));
+        let slope = parse_ascii_grid("ncols 3\nnrows 1\nxllcorner 0\nyllcorner 0\ncellsize 1\n1 2 3\n").unwrap();
+        assert_eq!(watershed(&slope, 1), vec![false, true, true]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

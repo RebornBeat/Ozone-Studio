@@ -308,6 +308,33 @@ impl GeoBoundingBox {
 // ANALYSIS RESULT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Two dated versions of a feature, named as `Region/<id>`, `Location/<id>`, `POI/<id>`, `Route/<id>`
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GeoVersionChange {
+    pub from: String,
+    pub to: String,
+    pub from_date: String,
+    pub to_date: String,
+}
+
+/// The elevation model a feature was derived from
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GeoTerrainSource {
+    pub feature: String,
+    pub dem: String,
+}
+
+/// Statements a source makes; `neighbor_distance_m` is the caller's neighbour rule (none = no neighbours)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GeoStatedLinks {
+    pub versions: Vec<GeoVersionChange>,
+    pub terrain_sources: Vec<GeoTerrainSource>,
+    pub neighbor_distance_m: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeoAnalysisResult {
     pub analysis_id: u64,
@@ -349,6 +376,9 @@ pub struct GeoAnalysisResult {
     pub acquisition_date: Option<String>,
     pub resolution_m: Option<f32>,
     pub processing_notes: Vec<String>,
+    /// fork H 2026-12-03
+    #[serde(default)]
+    pub stated_links: GeoStatedLinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2035,6 +2065,56 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         }
     }
 
+    // RESERVED TYPES MADE EMITTABLE (fork H, 2026-12-03): each edge is a statement of the analysis, an exact measurement, or a judged yes
+    {
+        let by = |nodes: &Vec<GeoGraphNode>, suffix: String| nodes.iter().find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&suffix))).map(|n| n.node_id);
+        // one node per path: an existing one is reused, a new one hangs under the root
+        let node = |nodes: &mut Vec<GeoGraphNode>, edges: &mut Vec<GeoGraphEdge>, node_id: &mut u64, edge_id: &mut u64, node_type: GeoNodeType, path: String, content: String| -> u64 {
+            let full = format!("/Modalities/Geospatial/Project_{}/Graph_{}/{}", project_id, graph_id, path);
+            if let Some(n) = nodes.iter().find(|n| n.materialized_path.as_deref() == Some(full.as_str())) { return n.node_id; }
+            let id = *node_id;
+            *node_id += 1;
+            nodes.push(GeoGraphNode { node_id: id, node_type, content, materialized_path: Some(full), provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords: vec!["stated".into()], hotness_score: 0.0, ..Default::default() });
+            edges.push(GeoGraphEdge { edge_id: *edge_id, from_node: root_id, to_node: id, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+            *edge_id += 1;
+            id
+        };
+        let link = |edges: &mut Vec<GeoGraphEdge>, edge_id: &mut u64, from: u64, to: u64, edge_type: GeoEdgeType, basis: serde_json::Value| {
+            let mut properties = HashMap::new();
+            properties.insert("basis".to_string(), basis);
+            edges.push(GeoGraphEdge { edge_id: *edge_id, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+            *edge_id += 1;
+        };
+        // Intersects: two region outlines whose edges properly cross (exact segment test on the stated vertices; containment and shared borders are other relations)
+        let cross = |a: &GeoPoint, b: &GeoPoint, c: &GeoPoint, d: &GeoPoint| {
+            let side = |p: &GeoPoint, q: &GeoPoint, r: &GeoPoint| (q.lon - p.lon) * (r.lat - p.lat) - (q.lat - p.lat) * (r.lon - p.lon);
+            side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+        };
+        for (i, a) in analysis.regions.iter().enumerate() {
+            for b in analysis.regions.iter().skip(i + 1) {
+                let (ra, rb) = (&a.polygon.exterior, &b.polygon.exterior);
+                if ra.len() < 3 || rb.len() < 3 { continue; }
+                let (Some(x), Some(y)) = (by(&nodes, format!("/Region/{}", a.region_id)), by(&nodes, format!("/Region/{}", b.region_id))) else { continue };
+                if (0..ra.len()).any(|k| (0..rb.len()).any(|m| cross(&ra[k], &ra[(k + 1) % ra.len()], &rb[m], &rb[(m + 1) % rb.len()]))) {
+                    link(&mut edges, &mut edge_id, x, y, GeoEdgeType::Intersects, serde_json::json!("outline edges cross"));
+                }
+                if let Some(rule) = analysis.stated_links.neighbor_distance_m {
+                    let d = haversine_distance_m(&a.polygon.centroid, &b.polygon.centroid);
+                    if d <= rule { link(&mut edges, &mut edge_id, x, y, GeoEdgeType::NeighborOf, serde_json::json!({ "rule": "centroid distance at most the caller's neighbor_distance_m", "distance_m": d, "neighbor_distance_m": rule })); }
+                }
+            }
+        }
+        for v in &analysis.stated_links.versions {
+            let (Some(a), Some(b)) = (by(&nodes, format!("/{}", v.from)), by(&nodes, format!("/{}", v.to))) else { continue };
+            link(&mut edges, &mut edge_id, a, b, GeoEdgeType::ChangedTo, serde_json::json!({ "from_date": v.from_date, "to_date": v.to_date }));
+        }
+        for t in analysis.stated_links.terrain_sources.iter().filter(|t| !t.dem.is_empty()) {
+            let Some(f) = by(&nodes, format!("/{}", t.feature)) else { continue };
+            let d = node(&mut nodes, &mut edges, &mut node_id, &mut edge_id, GeoNodeType::TerrainModelNode, format!("DEM/{}", t.dem), format!("Elevation model {}", t.dem));
+            link(&mut edges, &mut edge_id, f, d, GeoEdgeType::DerivedFromTerrain, serde_json::json!("stated source of the feature"));
+        }
+    }
+
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&GeoGraph { graph_id, project_id, source_description: analysis.source_description.clone(), nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id, state: GraphStateType::Created, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::Created, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: format!("Created: {} nodes {} edges", nodes.len(), edges.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Created }], zero_shot_relations: vec![], zero_shot_rejected: vec![] }) {
@@ -2081,6 +2161,18 @@ fn terrain_analysis(kind: &TerrainAnalysisType, params: &TerrainAnalysisParams) 
     let projection = std::fs::read_to_string(&projection).ok();
     if projection.as_deref().map_or(false, |p| p.contains("GEOGCS") && !p.contains("PROJCS")) { return Err("the grid is geographic (degrees): a projected grid in the elevation's unit is needed".to_string()); }
     let grid = dem::parse_ascii_grid(&std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?)?;
+    // 2026-12-03 (fork H): curvature, depression filling, watershed and viewshed on the same grid. A watershed's pour point and a viewshed's observer are
+    // `observer_point`, read in the GRID's units (lon = x, lat = y), since the grid is projected.
+    let z = if params.z_factor > 0.0 { params.z_factor as f64 } else { 1.0 };
+    let raster = |name: &str, values: serde_json::Value| serde_json::json!({ "engine": name, "source": path, "ncols": grid.ncols, "nrows": grid.nrows, "cellsize": grid.cell, "x_corner": grid.x_corner, "y_corner": grid.y_corner, "values_north_row_first": values });
+    let observer = || params.observer_point.as_ref().and_then(|p| grid.cell_at(p.lon, p.lat)).ok_or_else(|| "this analysis needs observer_point inside the grid (lon = x, lat = y in grid units)".to_string());
+    match kind {
+        TerrainAnalysisType::Curvature => return Ok(raster("native total curvature (Zevenbergen-Thorne terms)", serde_json::json!(dem::curvature(&grid, z)))),
+        TerrainAnalysisType::HydrologicFill => return Ok(raster("native priority-flood depression fill", serde_json::json!(dem::fill_depressions(&grid)))),
+        TerrainAnalysisType::WatershedDelineation => return Ok(raster("native D8 watershed on the filled grid", serde_json::json!(dem::watershed(&grid, observer()?)))),
+        TerrainAnalysisType::Viewshed => return Ok(raster("native line-of-sight viewshed (flat earth, no refraction)", serde_json::json!(dem::viewshed(&grid, observer()?, params.observer_height_m as f64, params.max_distance_m.map(|m| m as f64))))),
+        _ => {}
+    }
     let measure = match kind {
         TerrainAnalysisType::Slope => dem::Measure::Slope,
         TerrainAnalysisType::Aspect => dem::Measure::Aspect,
@@ -2091,7 +2183,7 @@ fn terrain_analysis(kind: &TerrainAnalysisType, params: &TerrainAnalysisParams) 
         TerrainAnalysisType::TRI => dem::Measure::Tri,
         TerrainAnalysisType::TPI => dem::Measure::Tpi,
         TerrainAnalysisType::Roughness => dem::Measure::Roughness,
-        _ => return Err("not native (viewshed, hydrologic fill, watershed and curvature are not computed here)".to_string()),
+        _ => return Err("this terrain analysis is not native".to_string()),
     };
     let z_factor = if params.z_factor > 0.0 { params.z_factor as f64 } else { 1.0 };
     let values = dem::terrain_values(&grid, measure, z_factor);
