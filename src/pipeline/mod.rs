@@ -11,6 +11,7 @@
 //!
 //! Pipeline LOGIC lives in the pipelines/ directory, not here.
 
+mod supplied; // 2026-12-03: the analysis given to CreateGraph is kept beside the graph
 mod executor;
 pub(crate) mod registry;
 mod store;

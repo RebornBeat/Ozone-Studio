@@ -461,6 +461,8 @@ impl PipelineExecutor {
         // Decrements on every exit, including a dropped (cancelled) future.
         let _running = RunningGuard(&self.running_count);
 
+        let supplied_analysis = super::supplied::of_create_graph(blueprint.pipeline_id, &input.data);
+
         // Register progress early
         let pipeline_name = crate::pipeline::registry::get_pipeline_info(blueprint.pipeline_id)
             .map(|info| info.name.clone())
@@ -576,6 +578,19 @@ impl PipelineExecutor {
         // Wrap result
         match result {
             Ok(mut output) => {
+                if output.success {
+                    if let Some(analysis) = &supplied_analysis {
+                        let dir = std::path::PathBuf::from(std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string()));
+                        match super::supplied::keep(&dir, blueprint.pipeline_id, &output.data, analysis) {
+                            Some(Ok(path)) => { output.data.insert("supplied_analysis_path".to_string(), serde_json::Value::String(path)); }
+                            Some(Err(e)) => {
+                                tracing::warn!(pipeline_id = blueprint.pipeline_id, error = %e, "the supplied analysis could not be kept beside its graph");
+                                output.data.insert("supplied_analysis_error".to_string(), serde_json::Value::String(e));
+                            }
+                            None => {}
+                        }
+                    }
+                }
                 output.execution_id = execution_id;
                 output.task_id = task_id;
                 Ok(output)
