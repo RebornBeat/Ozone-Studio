@@ -5,7 +5,8 @@
 //!   * flow type: `Conditional` under an `if` / `else` / `switch` block or braceless branch, or a `?` in the rhs; else `PassThrough` (the rhs is one tracked name); else
 //!     `Transformation` (a call, an operator or a template); else `Assignment` (member / index reads);
 //!   * destructuring declarations (`const {a, b: c} = x`, `const [i, j] = y`) give each bound name a flow from the right-hand side (2026-12-03);
-//!   * NOT tracked (stated, nothing guessed): destructuring ASSIGNMENTS without `let|const|var` and member targets (`this.x =`), loop-header variables, destructured parameters, the bodies of nested functions
+//!   * writes to members (`this.x = …`, `a.b += …`) have the dotted chain as their target (2026-12-03); later READS of a member are not tracked;
+//!   * NOT tracked (stated, nothing guessed): destructuring ASSIGNMENTS without `let|const|var` , loop-header variables, destructured parameters, the bodies of nested functions
 //!     and arrow functions (their names shadow), object keys, and — because the existing extractor only finds `function` declarations — arrow functions and class methods
 //!     as functions of their own. Statement ends without `;` follow a simplified automatic-semicolon rule.
 
@@ -346,6 +347,24 @@ fn body_flows(t: &[Tok], open: usize, close: usize, params: Vec<String>) -> Vec<
                     i += 1;
                 }
             }
+            // writes to a member (`this.x = rhs`, `o.a.b += rhs`): the target is the dotted chain as written (2026-12-03)
+            Some(name) if (name == "this" || !KEYWORDS.contains(&name)) && t.get(i + 1).map(|n| n.is(".")).unwrap_or(false) => {
+                let mut chain = name.to_string();
+                let mut k = i + 1;
+                while k + 1 < close && t[k].is(".") {
+                    let Some(member) = t[k + 1].name() else { break };
+                    chain.push('.');
+                    chain.push_str(member);
+                    k += 2;
+                }
+                if k < close && (t[k].is("=") || COMPOUND.iter().any(|c| t[k].is(c))) {
+                    let end = expr_end(t, k + 1, close);
+                    record(&chain, &t[k + 1..end], !t[k].is("="), conditional, line, &mut tracked, &mut flows);
+                    i = end.max(k + 1);
+                } else {
+                    i += 1;
+                }
+            }
             Some(name) if !KEYWORDS.contains(&name) && i + 1 < close => {
                 let op = &t[i + 1];
                 if op.is("=") || COMPOUND.iter().any(|c| op.is(c)) {
@@ -540,6 +559,7 @@ mod tests {
         assert!(has(outer, "items", "m", "Transformation"));
         assert!(!outer.flows.iter().any(|x| x.from == "k"), "the arrow parameter shadows and an object key is not a read");
         assert!(!outer.flows.iter().any(|x| x.to == "q" || x.to == "v"));
+        assert!(has(outer, "k", "this.v", "PassThrough"), "a member write targets the dotted chain");
         assert!(has(outer, "items", "p", "PassThrough"), "a destructured binding receives from the right-hand side");
         assert!(has(outer, "m", "<return>", "PassThrough"));
         let inner = r.iter().find(|f| f.name == "inner").unwrap();
