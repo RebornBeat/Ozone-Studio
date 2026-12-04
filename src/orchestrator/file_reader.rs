@@ -116,6 +116,9 @@ pub fn is_missing_capability(err: &str) -> bool {
 
 pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id: u64) -> Value {
     match shape_of(pipeline_id) {
+        // 2026-12-03: an output that carries `analysis` (an analysis action's result, typed by the action) is graphed from it; `result` is the older shape
+        Shape::Math if analysis_output.get("analysis").map_or(false, |a| !a.is_null()) => json!({"action": {"type": "CreateGraph",
+            "analysis": analysis_output["analysis"], "project_id": project_id, "link_to_existing": true}}),
         Shape::Math => {
             let parse_result = analysis_output.get("result").cloned();
             // 2026-11-27: MathAnalysisResult no longer declares `confidence` (removed crate-wide), so none is sent
@@ -129,7 +132,7 @@ pub fn create_graph_input(pipeline_id: u64, analysis_output: &Value, project_id:
             // pipeline's CreateGraph has no such field and ignores it (no deny_unknown_fields).
             "project_id": project_id, "link_to_existing": true, "judge": true}}),
         Shape::Wrapped => json!({"action": {"type": "CreateGraph",
-            "analysis": analysis_output.get("result").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
+            "analysis": analysis_output.get("analysis").filter(|a| !a.is_null()).or_else(|| analysis_output.get("result")).cloned().unwrap_or_default(), "project_id": project_id, "judge": true}}),
         Shape::Bare => json!({"type": "CreateGraph",
             "analysis": analysis_output.get("analysis").cloned().unwrap_or_default(), "project_id": project_id, "judge": true}),
     }

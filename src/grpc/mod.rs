@@ -1610,7 +1610,13 @@ async fn execute_pipeline(
         });
     }
 
-    let input: crate::types::pipeline::PipelineInput = match serde_json::from_value(req.input) {
+    // GRAPH THE RESULT (2026-12-03): `data.create_graph: true` also graphs a modality call's returned analysis. Opt-in, because existing callers send `CreateGraph` themselves.
+    let mut raw_input = req.input;
+    let wants_graph = raw_input.get_mut("data").and_then(|d| d.as_object_mut()).and_then(|d| d.remove("create_graph")).and_then(|v| v.as_bool()) == Some(true)
+        && (100..=140).contains(&req.pipeline_id);
+    let graph_project = ["/data/project_id", "/data/action/project_id", "/context/project_id"].iter().find_map(|p| raw_input.pointer(p).and_then(|v| v.as_u64()));
+
+    let input: crate::types::pipeline::PipelineInput = match serde_json::from_value(raw_input) {
         Ok(i) => i,
         Err(e) => {
             return Json(PipelineResponse {
@@ -1623,12 +1629,14 @@ async fn execute_pipeline(
     };
 
     match runtime.execute_pipeline(req.pipeline_id, input).await {
-        Ok(output) => Json(PipelineResponse {
-            success: output.success,
-            task_id: output.task_id,
-            output: Some(serde_json::to_value(&output.data).unwrap_or_default()),
-            error: output.error,
-        }),
+        Ok(output) => {
+            let mut data = serde_json::to_value(&output.data).unwrap_or_default();
+            if wants_graph && output.success {
+                let adapter = crate::orchestrator::RegistryExecutorAdapter { registry: runtime.pipeline_registry.clone() };
+                data = crate::orchestrator::specialist_readers::graph_returned_analysis(&adapter, req.pipeline_id, data, graph_project).await;
+            }
+            Json(PipelineResponse { success: output.success, task_id: output.task_id, output: Some(data), error: output.error })
+        }
         Err(e) => Json(PipelineResponse {
             success: false,
             task_id: Some(0),

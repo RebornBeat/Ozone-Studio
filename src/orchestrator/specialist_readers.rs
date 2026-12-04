@@ -29,7 +29,7 @@ pub async fn run(executor: &dyn PipelineExecutor, path: &str, project_id: u64, b
             Err(e) => row["error"] = json!(e),
             Ok(out) => {
                 // an analysis-returning reader: its analysis becomes the graph through CreateGraph; a failure of either step is this row's error
-                let out = if returns_analysis { create_from_analysis(executor, pipeline_id, out, project_id).await } else { out };
+                let out = if returns_analysis || returns_ungraphed_analysis(&out) { create_from_analysis(executor, pipeline_id, out, project_id).await } else { out };
                 // dna returns the graph under `result`; the other readers at the top level
                 let gid = out.get("graph_id").and_then(|g| g.as_u64()).or_else(|| out.get("result").and_then(|r| r.get("graph_id")).and_then(|g| g.as_u64()));
                 if let Some(a) = out.get("analysis_notes").filter(|v| !v.is_null()) {
@@ -83,6 +83,46 @@ fn reader_action(action: &str, format: Option<&str>, path: &str, project_id: u64
     }
 }
 
+/// A successful output that carries an `analysis` and no graph of its own (2026-12-03): nothing has graphed it yet.
+pub(crate) fn returns_ungraphed_analysis(out: &Value) -> bool {
+    let present = |v: Option<&Value>| v.map_or(false, |x| !x.is_null());
+    out.get("success").and_then(|s| s.as_bool()) != Some(false)
+        && present(out.get("analysis"))
+        && !present(out.get("graph_id"))
+        && !present(out.get("graph"))
+        && !present(out.get("result").and_then(|r| r.get("graph_id")))
+}
+
+/// Graph the analysis a modality call returned (2026-12-03): the same `CreateGraph` route as file linking, written back onto the output as `graph_id`, or `graph_error`
+/// with the reason. An output with no ungraphed analysis is returned unchanged. With no project stated, nothing is created and `graph_error` says so.
+pub(crate) async fn graph_returned_analysis(executor: &dyn PipelineExecutor, pipeline_id: u64, mut out: Value, project_id: Option<u64>) -> Value {
+    if !returns_ungraphed_analysis(&out) {
+        return out;
+    }
+    let Some(project_id) = project_id else {
+        out["graph_error"] = json!("no project_id is stated: the returned analysis was not graphed");
+        return out;
+    };
+    let row = create_from_analysis(executor, pipeline_id, out.clone(), project_id).await;
+    match row.get("graph_id").and_then(|g| g.as_u64()) {
+        Some(graph_id) => out["graph_id"] = json!(graph_id),
+        None => out["graph_error"] = row.get("error").cloned().unwrap_or_else(|| json!("CreateGraph returned no graph")),
+    }
+    out
+}
+
+/// Whether a blueprint step may run a modality pipeline itself (2026-12-03). Blueprint steps are written by a model, and the walk otherwise forces every step to the
+/// generic model pipeline; this is the ONE exception, OFF unless the operator sets `OZONE_MODALITY_STEPS=1`: pipelines 100..=140, structured `args.action`, and never an
+/// action that edits, links or hooks an existing graph (`CreateGraph` is the host's own follow-up). Paths in the arguments still pass the link guard and every gate.
+pub(crate) fn modality_step_allowed(switched_on: bool, pipeline_id: u64, args: &Value) -> bool {
+    let action = args.get("action").and_then(|a| a.get("type")).and_then(|t| t.as_str());
+    switched_on && (100..=140).contains(&pipeline_id) && action.map_or(false, |a| !["CreateGraph", "UpdateGraph", "LinkToModality", "TriggerSemanticHook"].contains(&a))
+}
+
+pub(crate) fn modality_steps_on() -> bool {
+    std::env::var("OZONE_MODALITY_STEPS").map(|v| v == "1").unwrap_or(false)
+}
+
 /// Send an analysis-returning reader's output to `CreateGraph`. The result has the shape the row builder reads: `graph_id` on success, `error` otherwise, plus the
 /// analysis' own `processing_notes` as `analysis_notes`.
 async fn create_from_analysis(executor: &dyn PipelineExecutor, pipeline_id: u64, out: Value, project_id: u64) -> Value {
@@ -105,6 +145,20 @@ async fn create_from_analysis(executor: &dyn PipelineExecutor, pipeline_id: u64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_ungraphed_successful_analysis_is_graphed_and_modality_steps_are_narrow() {
+        assert!(returns_ungraphed_analysis(&json!({ "success": true, "analysis": {} })));
+        for out in [json!({ "success": false, "analysis": {} }), json!({ "analysis": null }), json!({ "analysis": {}, "graph_id": 1 }), json!({ "analysis": {}, "graph": {} }), json!({ "analysis": {}, "result": { "graph_id": 2 } })] {
+            assert!(!returns_ungraphed_analysis(&out), "{out}");
+        }
+        let args = json!({ "action": { "type": "ExtractP300" } });
+        assert!(modality_step_allowed(true, 111, &args));
+        assert!(!modality_step_allowed(false, 111, &args), "off unless switched on");
+        assert!(!modality_step_allowed(true, 9, &args));
+        assert!(!modality_step_allowed(true, 111, &json!({ "action": { "type": "UpdateGraph" } })));
+        assert!(!modality_step_allowed(true, 111, &json!({ "query": "x" })));
+    }
 
     #[test]
     fn analysis_readers_get_their_own_parameters_and_the_others_are_unchanged() {

@@ -2269,7 +2269,9 @@ steps this AMT's branch count above actually requires, not necessarily two):
                 );
                 step.pipeline_id = 9;
             }
-            if !step.is_provider_step() && step.pipeline_id != 9 && step.pipeline_id != 56 {
+            if !step.is_provider_step() && step.pipeline_id != 9 && step.pipeline_id != 56
+                && !super::specialist_readers::modality_step_allowed(super::specialist_readers::modality_steps_on(), step.pipeline_id, &step.args)
+            {
                 tracing::warn!(
                     "Blueprint step {} named pipeline_id {} — the generic step-execution \
                      input only matches pipeline 9's contract, coercing to 9",
@@ -3768,6 +3770,20 @@ Return JSON:
         Ok(())
     }
 
+    /// One modality step: the pipeline's failure fails the step, and so does a failed graph creation (the task pauses and resumes; nothing is walked past).
+    async fn execute_modality_step(&self, state: &mut OrchestrationState, step: &BlueprintStep) -> Result<serde_json::Value, String> {
+        crate::link_guard::check_json(&step.args).map_err(|e| format!("step {}: path refused by the link guard: {e}", step.step_index))?;
+        let out = self.executor.execute(step.pipeline_id, step.args.clone()).await?;
+        if let Some(e) = super::graphs::file_reader::analysis_failure(&out) {
+            return Err(format!("step {} (pipeline {}) failed: {e}", step.step_index, step.pipeline_id));
+        }
+        let out = super::specialist_readers::graph_returned_analysis(&*self.executor, step.pipeline_id, out, state.request.project_id).await;
+        match (state.request.project_id, out.get("graph_error").and_then(|e| e.as_str())) {
+            (Some(_), Some(e)) => Err(format!("step {} (pipeline {}): the analysis could not be graphed: {e}", step.step_index, step.pipeline_id)),
+            _ => Ok(out),
+        }
+    }
+
     /// PROVIDER STEP (2026-11-04; `step_type == "provider"` — operator: "provider is just a step type", a different step type
     /// beside pipeline steps). Calls the step's PROVIDER (an MCP server) through the gated, metered, jurisdiction-checked MCP path
     /// (tool_routing::call_provider_for_step): which of the provider's tools runs is decided at call time from the step's own
@@ -4379,6 +4395,13 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                     &format!("Step Execution (step {})", step.step_index),
                     &final_output,
                 );
+                total_iterations = iteration + 1;
+                break;
+            }
+            // MODALITY STEP (2026-12-03, off unless OZONE_MODALITY_STEPS=1): the step's own structured action runs on the modality pipeline and a returned analysis is graphed.
+            if super::specialist_readers::modality_step_allowed(super::specialist_readers::modality_steps_on(), step.pipeline_id, &step.args) {
+                final_output = self.execute_modality_step(state, step).await?;
+                self.record_thinking(state, &format!("Step Execution (step {})", step.step_index), &final_output);
                 total_iterations = iteration + 1;
                 break;
             }
