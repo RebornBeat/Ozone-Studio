@@ -317,8 +317,8 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | GeoAnalysisResult | viewsheds | `Vec<Viewshed>` | **NONE FOUND** |
 | GeoAnalysisResult | flood_zones | `Vec<FloodZone>` | **NONE FOUND** |
 | GeoAnalysisResult | change_regions | `Vec<GeoChangeRegion>` | **NONE FOUND** |
-| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2444 |
-| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2444 |
+| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2450 |
+| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2450 |
 
 ## haptic — 18 of 21 list fields have no producer found
 | structure | field | type | filled at |

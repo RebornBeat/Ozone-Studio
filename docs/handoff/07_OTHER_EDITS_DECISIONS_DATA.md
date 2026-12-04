@@ -1,7 +1,7 @@
 # Other edits, decisions, data, cleanup
 
 ## Code pipeline
-- Data flow across calls and files; other languages (Go, Java, C…); destructuring ASSIGNMENTS without `let/const/var`; member targets (`this.x =`), loop-header variables.
+- Data flow across calls and files; other languages (Go, Java, C…); destructuring ASSIGNMENTS without `let/const/var`; later READS of object members, loop-header variables.
 - Cross-file references other than annotated types (variables, constants); glob imports; re-exports.
 - Rust classes and imports from the native parser (functions only today); non-call uses of imports inside bodies.
 - Documentation detection beyond `///`, `/**`, docstrings and Go's convention. Cognitive complexity and Halstead values have never been checked for correctness.
@@ -33,9 +33,9 @@
 
 **To make it work (needs a build and runs):** compile host and every crate, run the unit tests, link a real file per reader, call each judged site with a real model (several ask one question per nomination, uncapped), view the UI.
 
-**Still not built:** depth mesh reconstruction / frame fusion / other segmentation; radar pulse compression (input does not say real or I/Q), SAR, raw IQ files; sonar XTF / JSF / S7K / GSF and an echo detector; C3D; GeoTIFF; BAM / BigWig; BGP4MP messages; OSPF / IS-IS databases; 3D streaming readers; thermal Analyze (no unit stated); sound localisation / spectrogram images / live streams; pathway / interaction databases, identification, docking; DNA annotation / variant calling / structure / multiple alignment; SMARTS / MACCS; general math solving; models for image / audio / video recognition.
+**Still not built:** depth mesh reconstruction / frame fusion / other segmentation; radar pulse compression (input does not say real or I/Q), SAR, raw IQ files; sonar XTF / JSF / S7K / GSF and an echo detector; C3D; compressed / tiled GeoTIFF; BAM / BigWig; BGP4MP messages; OSPF / IS-IS databases; 3D streaming readers; thermal Analyze (no unit stated); sound localisation / spectrogram images / live streams; pathway / interaction databases, identification, docking; DNA annotation / variant calling / structure / multiple alignment; SMARTS / MACCS; general math solving; models for image / audio / video recognition.
 
-**Editable and not done:** code data flow across calls and files and in other languages; destructuring assignments / member targets; cross-file identifiers other than types, glob imports, re-exports; Rust classes / imports / reference counts from the native parser; Lexeme-hub join beyond EEG / audio / text; the rest of UI J16; tests for the new judged sites and edge emitters.
+**Editable and not done:** code data flow across calls and files and in other languages; destructuring assignments without let / const; reads of object members; cross-file identifiers other than types, glob imports, re-exports; Rust classes / imports / reference counts from the native parser; Lexeme-hub join beyond EEG / audio / text; the rest of UI J16; tests for the new judged sites and edge emitters.
 
 **Host not wired:** actions whose parameters no file states (depth segmentation, haptic / control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain, SigMF); analyses returned to methodology steps are not passed to `CreateGraph` by any step found.
 
@@ -44,6 +44,7 @@
 **Needs data:** labelled BCI data; live verdicts for learners; real sample files for every new reader; recorded graphs per modality; contribution statistics.
 
 **Not re-verified:** older carried items (`CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md`).
+- 2026-12-03 (after §M was written): uncompressed GeoTIFF terrain reader; JS / TS member writes in data flow.
 
 
 ## Leftover cleanup: unreachable old code kept behind honest failures

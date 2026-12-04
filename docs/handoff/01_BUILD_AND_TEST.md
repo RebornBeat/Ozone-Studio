@@ -114,7 +114,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `ui/src/views/capture/RelationshipCoverageView.tsx`
 - `ui/src/views/capture/ReviewStoreView.tsx`
 
-## Unit tests in changed files (396); none has been run
+## Unit tests in changed files (397); none has been run
 - `assets/pipelines/general/prompt/main.rs`: exclude_models_survives_the_trip_to_the_host, bitnet_prompt_uses_the_models_own_chat_template, only_trailing_turn_markers_are_trimmed
 - `assets/pipelines/modalities/3D/glue.rs`: raw_arrays_metrics_are_computed_not_defaulted, unsupported_scene_source_is_an_error_not_a_canned_result, procedural_node_without_box_has_no_extent, procedural_box_is_transformed_to_world, mesh_based_spatial_methods_are_refused
 - `assets/pipelines/modalities/3D/mesh_study.rs`: world_transform_scales_the_dimensions_and_a_mirror_keeps_orientation, a_cube_is_all_quads_watertight_and_symmetric, moving_one_corner_breaks_symmetry_and_uniformity, a_triangulated_grid_has_regular_valence_six_inside, uv_density_stretch_flip_and_bounds, a_zero_area_face_is_counted_and_ngons_are_reported, a_cube_with_split_seam_vertices_is_open_as_stored_but_closed_after_welding, real_duck_gltf_is_watertight_after_welding_and_has_uvs
@@ -145,7 +145,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/eeg/main.rs`: test_analyze_eeg, measure_recovers_a_known_alpha_sine, test_frequency_bands, names_give_grid_positions_and_other_labels_none
 - `assets/pipelines/modalities/electromagnetic/main.rs`: a_complex_tone_appears_at_its_own_frequency
 - `assets/pipelines/modalities/electromagnetic/sigmf.rs`: meta_and_integer_samples
-- `assets/pipelines/modalities/geospatial/dem.rs`: pit_filled_wall_hides_and_watershed_collects, a_plane_rising_to_the_east
+- `assets/pipelines/modalities/geospatial/dem.rs`: pit_filled_wall_hides_and_watershed_collects, a_plane_rising_to_the_east, a_projected_float_grid_is_placed_and_a_geographic_one_refused
 - `assets/pipelines/modalities/geospatial/geometry.rs`: point_in_polygon_respects_holes, polygon_within_vertices_edges_and_holes, overlap_adjacent_and_disjoint, region_relations_directional_within_and_one_relation_per_pair, point_gets_smallest_containing_region_only, lines_cross_touch_and_pass_through, near_relations_threshold_and_k, grid_index_is_complete_for_oversize_and_small_boxes, mercator_round_trip_and_domain, geojson_reads_all_geometry_kinds_and_crs, wkt_reads_points_lines_polygons_multi_and_srid, csv_points_reads_rows_and_counts_bad_ones, geom_attributes_round_trip_polygon_with_holes_and_detect_truncation, ring_centroid_of_square
 - `assets/pipelines/modalities/haptic/main.rs`: header_named_columns_give_samples_profiles_and_peaks
 - `assets/pipelines/modalities/hyperspectral/main.rs`: a_single_gaussian_dip_is_measured_at_its_centre_with_its_depth
@@ -209,7 +209,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 | geospatial: ESRI ASCII grid reader; slope / aspect / hillshade / TRI / TPI / roughness + test (action-level test to write) | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | exports: biology GraphML / Cytoscape / TSV + test; IMU JSON (action-level tests to write) | biology/{export,main}.rs, IMU/main.rs | EDITED | — | 2026-12-03 |
 
-The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 408 table lines; record each result there.
+The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 410 table lines; record each result there.
 
 ## Live checks after it builds (nothing here has happened)
 1. Start the host; open the UI; link one real file for every reader in `04`; confirm a graph appears and that unreadable rows are listed, not silently dropped.

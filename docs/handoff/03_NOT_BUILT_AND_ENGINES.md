@@ -21,7 +21,7 @@ Each of these either fails with a message or is absent. The suggested approach i
 | dna | Annotation, variant calling, structure prediction, multiple alignment, BLAST | external tools (tools/dna-mcp: check first) | pairwise alignment is already native |
 | chemistry | SMARTS matching, MACCS keys | a substructure query engine or a chemistry library through tools/chemistry-mcp |  |
 | math | Multi-symbol equations, general roots, other solving | a computer algebra engine through a tool | never present an unverified result as proven |
-| geospatial | Viewshed, hydrology, curvature; GeoTIFF terrain | viewshed by line of sight on the grid; D8 flow for hydrology; a GeoTIFF reader | the ESRI grid reader exists |
+| geospatial | Compressed / tiled / BigTIFF GeoTIFF; geographic (degree) grids | add deflate / LZW decoding and tile reading | ESRI grids and uncompressed GeoTIFF are read; slope, curvature, fill, watershed, viewshed exist |
 | geospatial | OpenStreetMap queries around a point | tools/geospatial-mcp `geo_features_near` (check its output format first) |  |
 | 3D | Streaming readers for very large meshes | rewrite STL / PLY / OBJ readers to process in chunks; today a size bound derived from memory refuses |  |
 | kinematics | C3D motion capture; cam profiles other than angle/lift; gear joints from model files | C3D: read markers and decide how they map to segments; URDF has no gear joint type | URDF, MJCF, SDF, OpenSim and BVH are read |
@@ -209,6 +209,15 @@ It misses failures worded differently, and any function that returns success whi
 | 65 | projection '{proj}' is not built (Transverse Mercator, Web Mercator and Lambert Conformal Conic are) — not transformed |
 | 81 | EPSG:{code} is not built here (3857 and WGS 84 UTM 326xx / 327xx are; others by WKT) |
 
+### `assets/pipelines/modalities/geospatial/dem.rs`
+| line | message |
+|---|---|
+| 41 | not a classic TIFF file (BigTIFF is not read) |
+| 65 | compressed TIFF (compression {}) is not read |
+| 67 | tiled TIFF is not read (strips only) |
+| 68 | a ModelTransformation matrix (rotated grid) is not read |
+| 71 | sample format {format} with {bits} bits is not read |
+
 ### `assets/pipelines/modalities/geospatial/geometry.rs`
 | line | message |
 |---|---|
@@ -217,15 +226,15 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/geospatial/main.rs`
 | line | message |
 |---|---|
-| 2186 | this terrain analysis is not native |
-| 2214 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
-| 2295 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
-| 2356 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
-| 2617 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
-| 2646 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
-| 2677 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
-| 2698 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
-| 2859 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
+| 2192 | this terrain analysis is not native |
+| 2220 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
+| 2301 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
+| 2362 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
+| 2623 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
+| 2652 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
+| 2683 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
+| 2704 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
+| 2865 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
 
 ### `assets/pipelines/modalities/hyperspectral/main.rs`
 | line | message |
