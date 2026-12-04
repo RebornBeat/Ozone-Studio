@@ -6,7 +6,7 @@ caller / model). The search can miss producers built in unusual ways, and "found
 
 **"only from an analysis action result"** (2026-12-03): the list is filled in the `analysis` an analysis action returns, when that action is run and succeeds; nothing reads it from a linked file,
 and no step creates a graph from it automatically. In chemistry, `molecules` / `reactions`, and in math, `parse_result` / `proof_analysis`, are carried the same way (the scan cannot see them).
-Audio, image and video action results are NOT carried: their analysis structures require measured fields (duration, size …) that a lone result does not state.
+Audio (Transcribe, Diarize, AnalyzeMusic, DetectEvents), image (ArtStudy) and video (DetectScenes, TrackObjects) results are carried inside an analysis MEASURED from the same media.
 
 **Important:** a reader that builds a graph DIRECTLY (KGML, SBML, BioPAX, GMT, network dumps, interaction lists, OrthoXML, GFF3 …) does not fill these lists at all; its edges appear through that
 reader even where this table says NONE FOUND for the same modality.
@@ -19,9 +19,9 @@ One verdict for every graph input list that has no producer (written 2026-12-03)
 | kind | lists |
 |---|---|
 | FORMAT | 101 |
-| COMPUTE | 97 |
+| COMPUTE | 94 |
 | STATED | 51 |
-| MODEL | 35 |
+| MODEL | 34 |
 | EXTERNAL | 8 |
 
 ```
@@ -243,29 +243,28 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 |---|---|---|
 | shock_events | COMPUTE | threshold crossings on acceleration; the threshold must be stated |
 
-## audio — 6 of 15 list fields have no producer found
+## audio — 5 of 15 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| AudioAnalysisResult | segments | `Vec<AudioSegment>` | main.rs:2331 |
-| AudioAnalysisResult | speakers | `Vec<Speaker>` | **NONE FOUND** |
-| AudioAnalysisResult | transcription | `Option<Transcription>` | main.rs:1078 |
-| AudioAnalysisResult | music_analysis | `Option<MusicAnalysis>` | main.rs:2462 |
-| AudioAnalysisResult | audio_events | `Vec<AudioEvent>` | main.rs:2463 |
-| AudioAnalysisResult | spectrogram | `Option<SpectrogramGrid>` | main.rs:2496 |
-| MusicAnalysis | beats | `Vec<f32>` | main.rs:2019 |
+| AudioAnalysisResult | segments | `Vec<AudioSegment>` | main.rs:2374 |
+| AudioAnalysisResult | speakers | `Vec<Speaker>` | main.rs:1051 |
+| AudioAnalysisResult | transcription | `Option<Transcription>` | main.rs:1050 |
+| AudioAnalysisResult | music_analysis | `Option<MusicAnalysis>` | main.rs:1052 |
+| AudioAnalysisResult | audio_events | `Vec<AudioEvent>` | main.rs:1053 |
+| AudioAnalysisResult | spectrogram | `Option<SpectrogramGrid>` | main.rs:2539 |
+| MusicAnalysis | beats | `Vec<f32>` | main.rs:2062 |
 | MusicAnalysis | downbeats | `Vec<f32>` | **NONE FOUND** |
-| MusicAnalysis | sections | `Vec<MusicSection>` | main.rs:2078 |
-| MusicAnalysis | chords | `Vec<ChordEvent>` | main.rs:2074 |
+| MusicAnalysis | sections | `Vec<MusicSection>` | main.rs:2121 |
+| MusicAnalysis | chords | `Vec<ChordEvent>` | main.rs:2117 |
 | MusicAnalysis | melody | `Option<MelodyAnalysis>` | **NONE FOUND** |
 | MusicAnalysis | genre | `Option<GenreClassification>` | **NONE FOUND** |
 | MusicAnalysis | instruments | `Vec<InstrumentDetection>` | **NONE FOUND** |
-| MusicAnalysis | energy_curve | `Vec<(f32, f32)>` | main.rs:2113 |
+| MusicAnalysis | energy_curve | `Vec<(f32, f32)>` | main.rs:2156 |
 | MusicAnalysis | valence_curve | `Vec<(f32, f32)>` | **NONE FOUND** |
 
 ### audio: what each unfilled list needs
 | field | kind | how to close it |
 |---|---|---|
-| speakers | MODEL | speaker, genre, instrument and affect recognition |
 | downbeats | COMPUTE | pitch and beat tracking over the decoded samples (shared/acoustics.rs) |
 | melody | COMPUTE | pitch and beat tracking over the decoded samples (shared/acoustics.rs) |
 | genre | MODEL | speaker, genre, instrument and affect recognition |
@@ -629,7 +628,7 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | ImageAnalysisResult | regions | `Vec<ImageRegion>` | **NONE FOUND** |
 | ImageAnalysisResult | text_regions | `Vec<TextRegion>` | **NONE FOUND** |
 | ImageAnalysisResult | faces | `Vec<DetectedFace>` | **NONE FOUND** |
-| ImageAnalysisResult | dominant_colors | `Vec<Color>` | main.rs:1408 |
+| ImageAnalysisResult | dominant_colors | `Vec<Color>` | main.rs:1437 |
 | CompositionAnalysis | focal_points | `Vec<FocalPoint>` | **NONE FOUND** |
 | CompositionAnalysis | leading_lines | `Vec<LeadingLine>` | **NONE FOUND** |
 | CompositionAnalysis | depth_layers | `Vec<DepthLayer>` | **NONE FOUND** |
@@ -711,10 +710,10 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | content_keywords | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
 | proof_analysis | COMPUTE | extend the native parser over stated proof text (steps, named uses, scope, dependencies) |
 
-## network — 16 of 24 list fields have no producer found
+## network — 14 of 24 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2059 |
+| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2068 |
 | NetworkAnalysisResult | subnets | `Vec<Subnet>` | **NONE FOUND** |
 | NetworkAnalysisResult | routers | `Vec<Router>` | **NONE FOUND** |
 | NetworkAnalysisResult | switches | `Vec<Switch>` | **NONE FOUND** |
@@ -723,18 +722,18 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | NetworkAnalysisResult | wireless_aps | `Vec<WirelessAP>` | **NONE FOUND** |
 | NetworkAnalysisResult | services | `Vec<NetworkService>` | **NONE FOUND** |
 | NetworkAnalysisResult | service_dependencies | `Vec<ServiceDependency>` | **NONE FOUND** |
-| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2050 |
-| NetworkAnalysisResult | top_talkers | `Vec<TopTalker>` | **NONE FOUND** |
-| NetworkAnalysisResult | protocol_distribution | `Vec<ProtocolStat>` | **NONE FOUND** |
-| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2072 |
-| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2066 |
-| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2073 |
+| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2103 |
+| NetworkAnalysisResult | top_talkers | `Vec<TopTalker>` | main.rs:2118 |
+| NetworkAnalysisResult | protocol_distribution | `Vec<ProtocolStat>` | main.rs:2118 |
+| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2126 |
+| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2120 |
+| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2127 |
 | NetworkAnalysisResult | bgp_peers | `Vec<BGPPeer>` | **NONE FOUND** |
 | NetworkAnalysisResult | vlans | `Vec<VLAN>` | **NONE FOUND** |
 | NetworkAnalysisResult | security_zones | `Vec<SecurityZone>` | **NONE FOUND** |
-| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | only from an analysis action result, main.rs:2363 |
-| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2568 |
-| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2628 |
+| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | only from an analysis action result, main.rs:2417 |
+| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2622 |
+| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2682 |
 | NetworkAnalysisResult | cloud_vpcs | `Vec<CloudVPC>` | **NONE FOUND** |
 | NetworkAnalysisResult | overlay_networks | `Vec<OverlayNetwork>` | **NONE FOUND** |
 | NetworkAnalysisResult | kubernetes_services | `Vec<K8sService>` | **NONE FOUND** |
@@ -750,8 +749,6 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | wireless_aps | FORMAT | device configurations and dumps; extend netconf.rs |
 | services | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
 | service_dependencies | FORMAT | cloud / cluster / service manifests (Terraform state, Kubernetes YAML) |
-| top_talkers | COMPUTE | counted from a packet capture (pcap.rs) |
-| protocol_distribution | COMPUTE | counted from a packet capture (pcap.rs) |
 | bgp_peers | FORMAT | device configurations and dumps; extend netconf.rs |
 | vlans | FORMAT | device configurations and dumps; extend netconf.rs |
 | security_zones | FORMAT | device configurations and dumps; extend netconf.rs |
@@ -979,22 +976,51 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | heat_sources | MODEL | material, heat-source and living-body recognition |
 | biological_signatures | MODEL | material, heat-source and living-body recognition |
 
-## video — 4 of 8 list fields have no producer found
+## video — 3 of 8 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| VideoAnalysisResult | scenes | `Vec<Scene>` | main.rs:886 |
+| VideoAnalysisResult | scenes | `Vec<Scene>` | main.rs:804 |
 | VideoAnalysisResult | shots | `Vec<Shot>` | **NONE FOUND** |
-| VideoAnalysisResult | keyframes | `Vec<Keyframe>` | main.rs:1316 |
-| VideoAnalysisResult | object_tracks | `Vec<ObjectTrack>` | **NONE FOUND** |
-| VideoAnalysisResult | audio_analysis | `Option<AudioAnalysis>` | main.rs:1116 |
+| VideoAnalysisResult | keyframes | `Vec<Keyframe>` | main.rs:1347 |
+| VideoAnalysisResult | object_tracks | `Vec<ObjectTrack>` | main.rs:804 |
+| VideoAnalysisResult | audio_analysis | `Option<AudioAnalysis>` | main.rs:1147 |
 | AudioAnalysis | speech_segments | `Vec<AudioSegment>` | **NONE FOUND** |
 | AudioAnalysis | music_segments | `Vec<AudioSegment>` | **NONE FOUND** |
-| AudioAnalysis | silence_segments | `Vec<AudioSegment>` | main.rs:1338 |
+| AudioAnalysis | silence_segments | `Vec<AudioSegment>` | main.rs:1369 |
 
 ### video: what each unfilled list needs
 | field | kind | how to close it |
 |---|---|---|
 | shots | COMPUTE | shot boundaries and tracks over decoded frames |
-| object_tracks | COMPUTE | shot boundaries and tracks over decoded frames |
 | speech_segments | COMPUTE | run the audio pipeline over the video's sound track and carry its segments |
 | music_segments | COMPUTE | run the audio pipeline over the video's sound track and carry its segments |
+
+## Lists no graph builder reads
+A value supplied in one of these is accepted and NOT drawn; the whole supplied analysis is kept in `zsei_data/supplied_analyses/` (host calls only). Closing each one means adding nodes / edges for it in that crate's `CreateGraph` (a text scan: a list read by destructuring would be named here wrongly).
+
+| modality | count | lists |
+|---|---|---|
+| 3D | 21 | compositor_trees curves custom_attributes dynamic_paint_surfaces geometry_node_trees grease_pencil_layers hair_systems id_properties libraries metaballs motion_tracks physics_caches render_layers render_settings scenes solved_cameras spatial_relationships speakers surfaces tracking_markers volumes |
+| BCI | 4 | electrode_labels impedances_kohm session_date subject_id |
+| CAD | 4 | author cad_system creation_date drawing_annotations |
+| audio | 8 | audio_events beats downbeats energy_curve genre instruments melody valence_curve |
+| biology | 6 | histology_features metabolic_reactions pathway_interactions protein_interaction_network regulatory_elements spatial_domains |
+| chemistry | 12 | drug_likeness inchi inchi_key iupac_name kinetics mechanism reaction_centers rings stereochemistry structure_3d structure_3d_absent_reason thermodynamics |
+| code | 2 | call_sequence entry_points |
+| control | 2 | designed_controllers lyapunov_function |
+| depth | 3 | classification_labels scene_understanding sensor_type |
+| electromagnetic | 18 | antenna_patterns coverage_maps detected_signals diffractions doa_estimates emitters envelopes frequency_occupancy interference_events interference_sources model_paths obstructions pattern_of propagation_models propagation_paths spectrum_snapshots tdoa_localizations unclassified_signals |
+| geospatial | 6 | acquisition_date boundaries connectivity_graph data_sources raster_layers topology |
+| haptic | 18 | compliance_model contact_events contact_geometry contact_points contact_sequence deformation_maps deformations force_profiles ft_sequence grip_analysis material_identification object_pose_estimate pressure_maps shear_force_vectors slides slip_events texture_descriptors torque_profiles |
+| hyperspectral | 4 | acquisition_date bad_band_mask chemical_maps classified_classes |
+| image | 3 | depth_layers focal_points leading_lines |
+| kinematics | 3 | center_of_mass_trajectory joint_moments reachable_poses |
+| math | 5 | dependencies gaps scope_tree steps title |
+| network | 4 | as_paths network_segments overlay_networks wireless_aps |
+| proteomics | 8 | cleavage_sites glycosylation_sites ms_quantifications peptide_evidence protein_dna_interactions protein_isoforms sequence_alignments ubiquitination_sites |
+| radar | 4 | operating_mode polarimetric_decompositions polarizations precipitation_cells |
+| sonar | 2 | sonar_type subsurface_features |
+| sound | 1 | background_events |
+| text | 2 | sentiment |
+| thermal | 4 | acquisition_time geo_extent sensor_info temperature_histogram |
+| video | 3 | music_segments silence_segments speech_segments |

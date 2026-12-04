@@ -33,7 +33,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 ## Changed since the last build (`c34dee7`)
 | crate | changed `.rs` files |
 |---|---|
-| `(host, repository root)` | 32 |
+| `(host, repository root)` | 34 |
 | `assets/pipelines/general/context_aggregation` | 1 |
 | `assets/pipelines/general/file_link` | 1 |
 | `assets/pipelines/general/prompt` | 1 |
@@ -102,6 +102,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `src/graph_derive.rs`
 - `src/orchestrator/code_relations.rs`
 - `src/orchestrator/specialist_readers.rs`
+- `src/pipeline/supplied.rs`
 - `src/privacy.rs`
 - `tools/edit_check/shape_check.py`
 - `tools/relationship_audit/gen_ui_emitted_edges.py`
@@ -115,7 +116,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `ui/src/views/capture/RelationshipCoverageView.tsx`
 - `ui/src/views/capture/ReviewStoreView.tsx`
 
-## Unit tests in changed files (416); none has been run
+## Unit tests in changed files (422); none has been run
 - `assets/pipelines/general/prompt/main.rs`: exclude_models_survives_the_trip_to_the_host, bitnet_prompt_uses_the_models_own_chat_template, only_trailing_turn_markers_are_trimmed
 - `assets/pipelines/modalities/3D/glue.rs`: raw_arrays_metrics_are_computed_not_defaulted, unsupported_scene_source_is_an_error_not_a_canned_result, procedural_node_without_box_has_no_extent, procedural_box_is_transformed_to_world, mesh_based_spatial_methods_are_refused
 - `assets/pipelines/modalities/3D/mesh_study.rs`: world_transform_scales_the_dimensions_and_a_mirror_keeps_orientation, a_cube_is_all_quads_watertight_and_symmetric, moving_one_corner_breaks_symmetry_and_uniformity, a_triangulated_grid_has_regular_valence_six_inside, uv_density_stretch_flip_and_bounds, a_zero_area_face_is_counted_and_ngons_are_reported, a_cube_with_split_seam_vertices_is_open_as_stored_but_closed_after_welding, real_duck_gltf_is_watertight_after_welding_and_has_uvs
@@ -125,7 +126,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/CAD/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/CAD/step.rs`: a_flatness_and_a_perpendicularity_to_datum_a_with_their_faces
 - `assets/pipelines/modalities/IMU/main.rs`: typed_results_reach_analysis_only_on_success
-- `assets/pipelines/modalities/audio/main.rs`: parse_wav_16bit_stereo, parse_wav_8bit_24bit_and_float32, non_wav_is_rejected_with_ffmpeg_hint, base64_decodes, fft_sine_peaks_at_expected_bin, loudness_of_a_full_scale_997hz_sine_is_about_minus_3_lufs, loudness_is_absent_for_audio_shorter_than_a_block, activity_segments_split_silence_and_tone, spectrogram_is_bounded_and_peaks_in_the_1khz_band, tempo_from_a_click_train, key_estimation_recovers_a_rotated_profile, clipping_and_dropout_events_are_measured, analyze_a_real_wav_file_reports_measured_values_and_absences, analyze_refuses_a_missing_or_non_wav_file, transcribe_and_diarize_are_absent_not_canned, extract_segment_returns_real_samples, test_time_range
+- `assets/pipelines/modalities/audio/main.rs`: parse_wav_16bit_stereo, parse_wav_8bit_24bit_and_float32, non_wav_is_rejected_with_ffmpeg_hint, base64_decodes, fft_sine_peaks_at_expected_bin, loudness_of_a_full_scale_997hz_sine_is_about_minus_3_lufs, loudness_is_absent_for_audio_shorter_than_a_block, activity_segments_split_silence_and_tone, spectrogram_is_bounded_and_peaks_in_the_1khz_band, tempo_from_a_click_train, key_estimation_recovers_a_rotated_profile, clipping_and_dropout_events_are_measured, analyze_a_real_wav_file_reports_measured_values_and_absences, analyze_refuses_a_missing_or_non_wav_file, transcribe_and_diarize_are_absent_not_canned, extract_segment_returns_real_samples, test_time_range, an_analysis_result_is_the_analysis_and_other_actions_carry_nothing
 - `assets/pipelines/modalities/biology/biopax.rs`: entities_conversions_controls_and_references
 - `assets/pipelines/modalities/biology/export.rs`: three_formats_escape_and_keep_every_edge
 - `assets/pipelines/modalities/biology/gmt.rs`: sets_members_and_unread_lines
@@ -157,7 +158,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/haptic/main.rs`: header_named_columns_give_samples_profiles_and_peaks, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/hyperspectral/main.rs`: a_single_gaussian_dip_is_measured_at_its_centre_with_its_depth, typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/hyperspectral/real.rs`: header_parses_multiline_wavelengths_and_interleaves_index_correctly, reads_f32_cube_and_computes_ndvi_only_with_named_bands, no_wavelengths_means_ndvi_absent_not_zero, truncated_data_file_is_refused, inverse_of_identity_and_singular_detected, a_spectral_library_keeps_its_names_and_scale
-- `assets/pipelines/modalities/image/main.rs`: test_analyze_image, test_create_graph, art_study_becomes_zone_nodes_with_spatial_relationships_in_the_graph, test_bounding_box_operations, test_color_analysis, solid_red_png_has_real_pixel_stats, checkerboard_has_edges_and_two_dominant_colors, geometry_is_an_image_px_grid_and_semantics_stay_absent, analyze_colors_false_skips_dominant_colors_with_a_reason, png_chunks_give_color_space_and_density_facts, exif_orientation_and_dimensions_are_parsed, bmp_and_webp_headers_report_dimensions, unknown_bytes_are_an_error_not_a_guess, oversized_declared_dimensions_skip_decoding_with_a_reason, region_extract_crops_real_pixels_and_clips_to_the_image, compare_identical_is_one_and_opposite_is_low_and_semantic_modes_refuse
+- `assets/pipelines/modalities/image/main.rs`: test_analyze_image, test_create_graph, art_study_becomes_zone_nodes_with_spatial_relationships_in_the_graph, test_bounding_box_operations, test_color_analysis, solid_red_png_has_real_pixel_stats, checkerboard_has_edges_and_two_dominant_colors, geometry_is_an_image_px_grid_and_semantics_stay_absent, analyze_colors_false_skips_dominant_colors_with_a_reason, png_chunks_give_color_space_and_density_facts, exif_orientation_and_dimensions_are_parsed, bmp_and_webp_headers_report_dimensions, unknown_bytes_are_an_error_not_a_guess, oversized_declared_dimensions_skip_decoding_with_a_reason, region_extract_crops_real_pixels_and_clips_to_the_image, compare_identical_is_one_and_opposite_is_low_and_semantic_modes_refuse, an_analysis_result_is_the_analysis_and_other_actions_carry_nothing
 - `assets/pipelines/modalities/kinematics/import.rs`: only_coupling_constraints_become_joints, bones_and_their_hierarchy
 - `assets/pipelines/modalities/kinematics/main.rs`: typed_results_reach_analysis_only_on_success
 - `assets/pipelines/modalities/kinematics/mechanism.rs`: a_two_stage_train_and_its_refusals, a_sinusoidal_lift_gives_its_derivatives
@@ -165,7 +166,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/kinematics/models.rs`: sdf_links_and_joints, osim_version_four_frames_name_the_bodies
 - `assets/pipelines/modalities/kinematics/urdf.rs`: transmissions_name_the_actuator_and_the_joint
 - `assets/pipelines/modalities/math/main.rs`: a_labelled_statement_requires_the_earlier_ones_it_cites, a_citation_of_a_later_statement_is_a_reference_not_a_requirement, mexpr_evaluates_real_arithmetic_and_rejects_the_rest, mexpr_simplifies_identities_and_folds_constants, mexpr_identifiers_exclude_functions_and_constants, test_parse_expression, test_analyze_proof, test_extract_step_references_no_fabrication, test_analyze_proof_does_not_fabricate_dependencies, test_create_graph_from_proof, t_m2_persisted_file_bakes_container_id_and_round_trips, typed_results_reach_analysis_only_on_success
-- `assets/pipelines/modalities/network/main.rs`: typed_results_reach_analysis_only_on_success
+- `assets/pipelines/modalities/network/main.rs`: typed_results_reach_analysis_only_on_success, bytes_are_counted_per_address_and_protocol
 - `assets/pipelines/modalities/network/mrt.rs`: a_peer_table_and_one_ipv4_rib_entry
 - `assets/pipelines/modalities/network/netconf.rs`: translations_and_span_sessions, show_ip_bgp_columns_continuations_and_wrapped_prefixes, bgpdump_announcements_withdrawals_and_unread_rows, haproxy_front_ends_backends_and_listen_sections, resolvers_and_tunnels, routes_rules_neighbours_and_unread_rows
 - `assets/pipelines/modalities/network/pcap.rs`: flows_flags_and_the_idle_timeout, an_ip_in_ip_inner_pair_is_found
@@ -182,7 +183,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `assets/pipelines/modalities/sound/modulation.rs`: a_20_hz_modulated_tone_reports_20_hz_and_its_depth
 - `assets/pipelines/modalities/text/main.rs`: test_chunk_text, analysis_reuse_key_is_stable_and_parameter_sensitive, analysis_store_round_trips_and_never_returns_another_documents_analysis, test_analyze_text, test_reconstruct_from_chunks, t_t3_cross_process_retrieval_from_disk, only_headings_over_several_paragraphs_are_hubs, first_exact_occurrence_in_characters_and_nothing_for_absent_names
 - `assets/pipelines/modalities/thermal/main.rs`: typed_results_reach_analysis_only_on_success
-- `assets/pipelines/modalities/video/main.rs`: test_analyze_video_missing_file_is_an_error_not_a_canned_result, test_time_range, probe_json_becomes_real_metadata_only, missing_stream_fields_are_absent_not_invented, frame_count_is_marked_estimated_when_not_reported, frame_rate_parsing_rejects_zero_and_garbage, scene_cuts_parse_both_ffmpeg_layouts_and_build_contiguous_scenes, silence_and_loudness_parsers, keyframe_json_is_sorted_deduped_and_capped, staged_bytes_are_removed_and_urls_are_refused, track_objects_never_fabricates, frame_dimension_sniffing, real_ffmpeg_roundtrip_when_tools_exist
+- `assets/pipelines/modalities/video/main.rs`: test_analyze_video_missing_file_is_an_error_not_a_canned_result, test_time_range, probe_json_becomes_real_metadata_only, missing_stream_fields_are_absent_not_invented, frame_count_is_marked_estimated_when_not_reported, frame_rate_parsing_rejects_zero_and_garbage, scene_cuts_parse_both_ffmpeg_layouts_and_build_contiguous_scenes, silence_and_loudness_parsers, keyframe_json_is_sorted_deduped_and_capped, staged_bytes_are_removed_and_urls_are_refused, track_objects_never_fabricates, frame_dimension_sniffing, real_ffmpeg_roundtrip_when_tools_exist, an_analysis_result_is_the_analysis_and_other_actions_carry_nothing
 - `assets/pipelines/shared/semantic_relations.rs`: accepts_verbatim_evidence_between_extracted_entities, rejects_evidence_not_in_source, rejects_unknown_entity_unknown_relation_and_self_relation, missing_relations_array_is_reported, relation_json_is_marked_zero_shot, mapped_domain_label_is_kept_and_translated, unmapped_domain_label_is_rejected_with_reason, structural_accepts_numeric_ids_without_verbatim_evidence, structural_rejects_ids_not_in_node_list, token_windows_cover_every_item_and_respect_budget, windows_cover_every_item
 - `assets/pipelines/shared/window_batch.rs`: every_item_lands_in_exactly_one_batch_in_order, an_oversized_item_goes_alone_never_cut, all_pairs_plan_covers_every_pair
 - `assets/pipelines/shared/xml.rs`: named_and_numeric_references_in_one_pass
@@ -205,10 +206,11 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `src/orchestrator/keyword_settle.rs`: settled_means_every_meaning_keyword_is_validated_and_markers_are_ignored, push_unique_rejects_markers_sentences_and_duplicates, project_rollup_refreshes_when_the_child_set_changes, graph_identifiers_are_generic_and_skip_bookkeeping, rejudge_triggers_only_on_net_negative_real_evidence, parse_round_reads_numbers_and_treats_contradiction_or_absence_as_no_vote, chunk_terms_never_drops_a_term_and_respects_both_limits, a_stored_term_is_removed_only_if_every_round_says_no_and_a_new_one_is_stored_only_if_every_round_says_yes
 - `src/orchestrator/mod.rs`: test_basic_orchestration, test_amt_node_counting, test_estimate_tokens, nested_json_is_one_candidate_not_confetti
 - `src/orchestrator/span_out.rs`: spans_out_past_depth_two_along_relationships, stops_when_the_token_budget_is_full, infrastructure_is_neither_rendered_nor_expanded_through
-- `src/orchestrator/specialist_readers.rs`: analysis_readers_get_their_own_parameters_and_the_others_are_unchanged
+- `src/orchestrator/specialist_readers.rs`: only_an_ungraphed_successful_analysis_is_graphed_and_modality_steps_are_narrow, analysis_readers_get_their_own_parameters_and_the_others_are_unchanged
 - `src/orchestrator/stages.rs`: related_chunk_indices_pulls_in_the_target_branchs_chunks, no_relationships_means_no_extra_chunks, relationship_on_a_descendant_branch_is_still_found, detects_model_written_tool_markup_but_not_prose, english_and_empty_keep_english_a_code_is_used_and_auto_needs_an_identified_non_english_prompt
 - `src/orchestrator/tool_routing.rs`: gate_is_off_by_default_and_selector_is_honest, step_gate_install_and_clear_roundtrip, provider_tool_choice_is_decided_from_the_step_text_never_guessed, a_step_reference_takes_the_field_from_an_earlier_provider_result
 - `src/pipeline/executor.rs`: prompt_binary_without_the_clearance_endpoint_is_refused_and_with_it_is_accepted
+- `src/pipeline/supplied.rs`: only_a_modality_create_graph_is_kept_and_only_when_a_graph_exists
 - `src/privacy.rs`: local_only_only_while_every_recent_call_stayed_local, only_a_loopback_keep_warm_url_is_local
 - `src/trace.rs`: child_shares_trace_and_links_parent, current_trace_is_scoped, stamp_adds_fields_without_overwriting
 - `src/vault.rs`: roundtrip_wrong_passphrase_and_no_plaintext_on_disk, provider_keys_reach_pipelines_only_when_unlocked_named_like_env_vars_and_not_already_set, lease_is_single_use_and_expires_and_init_never_overwrites, rotation_stamps_and_short_passphrase_is_refused, a_secret_typed_as_the_label_is_refused_and_never_audited_and_delete_id_names_only_the_id
@@ -222,7 +224,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 | geospatial: ESRI ASCII grid reader; slope / aspect / hillshade / TRI / TPI / roughness + test (action-level test to write) | geospatial/{dem,main}.rs | EDITED | — | 2026-12-03 |
 | exports: biology GraphML / Cytoscape / TSV + test; IMU JSON (action-level tests to write) | biology/{export,main}.rs, IMU/main.rs | EDITED | — | 2026-12-03 |
 
-The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 411 table lines; record each result there.
+The ledger `docs/evidence/full-review/TEST_ROWS_PER_EDIT.md` has 415 table lines; record each result there.
 
 ## Live checks after it builds (nothing here has happened)
 1. Start the host; open the UI; link one real file for every reader in `04`; confirm a graph appears and that unreadable rows are listed, not silently dropped.

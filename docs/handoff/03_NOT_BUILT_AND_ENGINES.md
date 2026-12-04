@@ -112,7 +112,7 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/audio/main.rs`
 | line | message |
 |---|---|
-| 3193 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 3236 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/modalities/biology/main.rs`
 | line | message |
@@ -246,9 +246,9 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/image/main.rs`
 | line | message |
 |---|---|
-| 1917 | URL loading not implemented: {} |
-| 2469 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
-| 2720 | rotated bounding boxes are not supported by region extraction (axis-aligned crops only) |
+| 1946 | URL loading not implemented: {} |
+| 2498 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 2749 | rotated bounding boxes are not supported by region extraction (axis-aligned crops only) |
 
 ### `assets/pipelines/modalities/kinematics/main.rs`
 | line | message |
@@ -262,11 +262,11 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/network/main.rs`
 | line | message |
 |---|---|
-| 2107 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
-| 2108 | IS-IS database analysis is not implemented ({file_path}) |
-| 2109 | looking-glass queries are not implemented: {endpoint} was not contacted |
-| 2403 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
-| 2533 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 2161 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
+| 2162 | IS-IS database analysis is not implemented ({file_path}) |
+| 2163 | looking-glass queries are not implemented: {endpoint} was not contacted |
+| 2457 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
+| 2587 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
 
 ### `assets/pipelines/modalities/network/pcap.rs`
 | line | message |
@@ -320,7 +320,7 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/video/main.rs`
 | line | message |
 |---|---|
-| 1915 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 1946 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/shared/matfile.rs`
 | line | message |
@@ -343,12 +343,12 @@ It misses failures worded differently, and any function that returns success whi
 |---|---|
 | 470 | model_override_refused |
 | 1609 | path refused by the link guard: {reason} |
-| 3754 | refused: only files under the host data dir or working dir can be ingested |
-| 3760 | refused: path is not a file |
-| 4727 | set_config refused a paid model selection |
-| 4734 | set_config refused a subscription (MCP/agent) model selection |
-| 5212 | attached file refused by the link guard: {reason} |
-| 6758 | remote pipeline registration REFUSED: built-in id (override requires allow_builtin_override + a valid session) |
+| 3762 | refused: only files under the host data dir or working dir can be ingested |
+| 3768 | refused: path is not a file |
+| 4735 | set_config refused a paid model selection |
+| 4742 | set_config refused a subscription (MCP/agent) model selection |
+| 5220 | attached file refused by the link guard: {reason} |
+| 6766 | remote pipeline registration REFUSED: built-in id (override requires allow_builtin_override + a valid session) |
 
 ### `src/lib.rs`
 | line | message |
@@ -374,7 +374,7 @@ It misses failures worded differently, and any function that returns success whi
 | line | message |
 |---|---|
 | 114 | not implemented |
-| 177 | {path}: no reader for .{ext} in pipeline {pipeline_id} — the extension table and file_reader disagree |
+| 180 | {path}: no reader for .{ext} in pipeline {pipeline_id} — the extension table and file_reader disagree |
 
 ### `src/orchestrator/graph_on_link.rs`
 | line | message |
@@ -409,9 +409,10 @@ It misses failures worded differently, and any function that returns success whi
 ### `src/orchestrator/stages.rs`
 | line | message |
 |---|---|
-| 3364 | AWAITING:{} cancelled |
-| 4532 | model_override_refused:step{} |
-| 5011 | binary not built |
+| 3366 | AWAITING:{} cancelled |
+| 3775 | step {}: path refused by the link guard: {e} |
+| 4555 | model_override_refused:step{} |
+| 5034 | binary not built |
 
 ### `src/zsei/hooks.rs`
 | line | message |

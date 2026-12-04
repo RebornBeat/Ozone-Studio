@@ -20,7 +20,7 @@
 Switches that default ON and cost model calls: judge injection, SimilarTo, Refactors, grammar-edge votes, entity and topic traversal.
 
 
-## Every `OZONE_*` name in the Rust sources (198), with where it first appears
+## Every `OZONE_*` name in the Rust sources (199), with where it first appears
 | name | first use |
 |---|---|
 | `OZONE_3D_MAX_FILE_BYTES` | `assets/pipelines/modalities/3D/glue.rs:14` |
@@ -59,7 +59,7 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_CONNECTOME_PORT` | `src/mcp_supervisor.rs:117` |
 | `OZONE_CONSCIOUSNESS_ENABLED` | `assets/pipelines/general/task_manager/main.rs:38` |
 | `OZONE_CONSCIOUSNESS_PATH` | `assets/pipelines/consciousness/collective_consciousness/main.rs:52` |
-| `OZONE_CONTEXT_DIR` | `src/grpc/mod.rs:8687` |
+| `OZONE_CONTEXT_DIR` | `src/grpc/mod.rs:8695` |
 | `OZONE_CONTEXT_LENGTH` | `assets/pipelines/general/prompt/main.rs:2246` |
 | `OZONE_CRAFT_PORT` | `src/mcp_supervisor.rs:166` |
 | `OZONE_DATA_PATH` | `assets/pipelines/general/file_link/main.rs:772` |
@@ -74,8 +74,8 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_EE_PORT` | `src/mcp_supervisor.rs:161` |
 | `OZONE_FALLBACK_CHAIN` | `assets/pipelines/modalities/text/main.rs:2291` |
 | `OZONE_FARM_PORT` | `src/mcp_supervisor.rs:153` |
-| `OZONE_FEEDBACK` | `assets/pipelines/modalities/image/main.rs:1131` |
-| `OZONE_FEEDBACK_VIDEO` | `assets/pipelines/modalities/video/main.rs:2598` |
+| `OZONE_FEEDBACK` | `assets/pipelines/modalities/image/main.rs:1160` |
+| `OZONE_FEEDBACK_VIDEO` | `assets/pipelines/modalities/video/main.rs:2629` |
 | `OZONE_GCAL_CLIENT_ID` | `src/mcp_supervisor.rs:327` |
 | `OZONE_GCAL_CLIENT_SECRET` | `src/mcp_supervisor.rs:328` |
 | `OZONE_GCAL_PORT` | `src/mcp_supervisor.rs:110` |
@@ -85,14 +85,14 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_GRAPH_DERIVE_RULES` | `src/graph_derive.rs:178` |
 | `OZONE_GRAPH_FILES` | `src/orchestrator/graph_fanout.rs:388` |
 | `OZONE_GRAPH_INDEX_MB` | `src/graph_index.rs:7` |
-| `OZONE_GRAPH_ON_LINK` | `src/grpc/mod.rs:2024` |
+| `OZONE_GRAPH_ON_LINK` | `src/grpc/mod.rs:2032` |
 | `OZONE_GRAPH_PORT` | `src/mcp_supervisor.rs:168` |
 | `OZONE_HISTORY_WATCH` | `src/file_beacon.rs:196` |
 | `OZONE_HISTORY_WATCH_EXT` | `src/file_beacon.rs:198` |
 | `OZONE_HOST` | `assets/pipelines/general/blueprint_create/main.rs:56` |
 | `OZONE_HOST_LOG` | `src/lib.rs:2095` |
-| `OZONE_INGEST_PROJECT_ID` | `src/grpc/mod.rs:3828` |
-| `OZONE_INGEST_WORKSPACE_ID` | `src/grpc/mod.rs:3822` |
+| `OZONE_INGEST_PROJECT_ID` | `src/grpc/mod.rs:3836` |
+| `OZONE_INGEST_WORKSPACE_ID` | `src/grpc/mod.rs:3830` |
 | `OZONE_INTERNAL_TOKEN` | `assets/pipelines/general/blueprint_create/main.rs:62` |
 | `OZONE_JUDGE_INJECT` | `src/orchestrator/adapters.rs:66` |
 | `OZONE_JURISDICTION_CHECK` | `assets/pipelines/general/prompt/main.rs:330` |
@@ -110,7 +110,7 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_LIMITER_DEADLINE_SECS` | `assets/pipelines/general/prompt/main.rs:659` |
 | `OZONE_LIMITER_DIR` | `assets/pipelines/general/prompt/main.rs:655` |
 | `OZONE_LINK_GUARD` | `src/link_guard.rs:7` |
-| `OZONE_LINK_ROOTS` | `src/grpc/mod.rs:5202` |
+| `OZONE_LINK_ROOTS` | `src/grpc/mod.rs:5210` |
 | `OZONE_LLAMA_SERVER_URL` | `assets/pipelines/general/prompt/main.rs:1714` |
 | `OZONE_LOCAL_MAX_SECS` | `assets/pipelines/general/prompt/main.rs:73` |
 | `OZONE_LOCAL_MODEL_PATH` | `assets/pipelines/general/prompt/main.rs:2245` |
@@ -121,6 +121,7 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_META_MIN_GAP_SECS` | `src/orchestrator/ripple_class.rs:188` |
 | `OZONE_METHOD_GRAPH` | `src/orchestrator/method_graph.rs:19` |
 | `OZONE_MIN_AVAIL_MB` | `src/lib.rs:1580` |
+| `OZONE_MODALITY_STEPS` | `src/orchestrator/specialist_readers.rs:115` |
 | `OZONE_MODEL_NAME` | `src/usage_limits.rs:346` |
 | `OZONE_MODEL_OVERRIDE_JSON` | `assets/pipelines/general/prompt/main.rs:400` |
 | `OZONE_MODEL_TYPE` | `assets/pipelines/general/prompt/main.rs:2240` |
@@ -135,14 +136,14 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_PAIRING_HOST` | `src/pairing.rs:192` |
 | `OZONE_PARENT_SPAN` | `assets/pipelines/general/prompt/main.rs:1912` |
 | `OZONE_PEER_DIALOGUE` | `src/network/mod.rs:1414` |
-| `OZONE_PIPELINES_INDEX` | `src/grpc/mod.rs:5654` |
-| `OZONE_PIPELINES_PATH` | `src/grpc/mod.rs:5746` |
+| `OZONE_PIPELINES_INDEX` | `src/grpc/mod.rs:5662` |
+| `OZONE_PIPELINES_PATH` | `src/grpc/mod.rs:5754` |
 | `OZONE_PIPELINE_CALL_TOKEN` | `assets/pipelines/shared/ozone_serve.rs:75` |
 | `OZONE_PIPELINE_CRED_DIR` | `assets/pipelines/shared/ozone_serve.rs:241` |
 | `OZONE_PIPELINE_SERVING` | `assets/pipelines/modalities/text/tests/contract.rs:138` |
 | `OZONE_PIPELINE_TIMEOUT_SECS` | `assets/pipelines/general/prompt/main.rs:40` |
 | `OZONE_PIPELINE_TOKEN` | `assets/pipelines/shared/ozone_serve.rs:296` |
-| `OZONE_PRESENCE_TTL_MS` | `src/grpc/mod.rs:8693` |
+| `OZONE_PRESENCE_TTL_MS` | `src/grpc/mod.rs:8701` |
 | `OZONE_PRIVACY_WINDOW_SECS` | `src/privacy.rs:36` |
 | `OZONE_PROBE_FREE_MODELS` | `src/lib.rs:1169` |
 | `OZONE_PROMPT_DIRECT` | `assets/pipelines/general/prompt/main.rs:399` |
