@@ -258,13 +258,13 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | DepthAnalysisResult | scan_positions | `Vec<ScanPosition>` | **NONE FOUND** |
 | DepthAnalysisResult | classification_labels | `Vec<LiDARClassLabel>` | **NONE FOUND** |
 
-## dna — 1 of 4 list fields have no producer found
+## dna — 0 of 4 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| DNAAnalysisResult | genes | `Vec<Gene>` | main.rs:1949 |
+| DNAAnalysisResult | genes | `Vec<Gene>` | main.rs:2008 |
 | DNAAnalysisResult | features | `Vec<SequenceFeature>` | genbank.rs:27 |
-| DNAAnalysisResult | variants | `Vec<Variant>` | **NONE FOUND** |
-| DNAAnalysisResult | orfs | `Vec<ORF>` | main.rs:1321 |
+| DNAAnalysisResult | variants | `Vec<Variant>` | main.rs:1755 |
+| DNAAnalysisResult | orfs | `Vec<ORF>` | main.rs:1343 |
 
 ## eeg — 0 of 5 list fields have no producer found
 | structure | field | type | filled at |
@@ -317,8 +317,8 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | GeoAnalysisResult | viewsheds | `Vec<Viewshed>` | **NONE FOUND** |
 | GeoAnalysisResult | flood_zones | `Vec<FloodZone>` | **NONE FOUND** |
 | GeoAnalysisResult | change_regions | `Vec<GeoChangeRegion>` | **NONE FOUND** |
-| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2432 |
-| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2432 |
+| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2444 |
+| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2444 |
 
 ## haptic — 18 of 21 list fields have no producer found
 | structure | field | type | filled at |
@@ -345,21 +345,22 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | GripAnalysis | contact_points | `Vec<ContactPoint>` | **NONE FOUND** |
 | GripAnalysis | object_pose_estimate | `Option<ObjectPoseEstimate>` | **NONE FOUND** |
 
-## hyperspectral — 11 of 16 list fields have no producer found
+## hyperspectral — 12 of 17 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| HyperspectralAnalysisResult | wavelengths_nm | `Vec<f32>` | main.rs:1491 |
-| HyperspectralAnalysisResult | spectral_signatures | `Vec<SpectralSignature>` | main.rs:1490 |
+| HyperspectralAnalysisResult | temporal_observations | `Vec<DatedObservation>` | **NONE FOUND** |
+| HyperspectralAnalysisResult | wavelengths_nm | `Vec<f32>` | main.rs:1510 |
+| HyperspectralAnalysisResult | spectral_signatures | `Vec<SpectralSignature>` | main.rs:1509 |
 | HyperspectralAnalysisResult | endmembers | `Vec<Endmember>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2263 |
-| HyperspectralAnalysisResult | materials | `Vec<MaterialComponent>` | main.rs:1047 |
+| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2338 |
+| HyperspectralAnalysisResult | materials | `Vec<MaterialComponent>` | main.rs:1066 |
 | HyperspectralAnalysisResult | material_map | `Option<MaterialMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | chemical_maps | `Vec<ChemicalMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | chemical_components | `Vec<ChemicalComponent>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | vegetation_indices | `Vec<SpectralIndexResult>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | vegetation_health | `Option<VegetationHealthMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | plant_stress_indicators | `Vec<PlantStressIndicator>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2356 |
+| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2431 |
 | HyperspectralAnalysisResult | anomaly_pixels | `Vec<AnomalyPixel>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | land_cover_map | `Option<LandCoverMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | classified_classes | `Vec<LandCoverClass>` | **NONE FOUND** |
@@ -380,25 +381,25 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 ## kinematics — 11 of 22 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2297 |
+| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2324 |
 | KinematicsAnalysisResult | joints | `Vec<Joint>` | bvh.rs:14 |
-| KinematicsAnalysisResult | links | `Vec<Link>` | main.rs:1480 |
+| KinematicsAnalysisResult | links | `Vec<Link>` | main.rs:1482 |
 | KinematicsAnalysisResult | end_effectors | `Vec<EndEffector>` | **NONE FOUND** |
 | KinematicsAnalysisResult | workspace_volumes | `Vec<WorkspaceVolume>` | **NONE FOUND** |
 | KinematicsAnalysisResult | reachable_poses | `Vec<ReachablePose>` | **NONE FOUND** |
 | KinematicsAnalysisResult | singularities | `Vec<SingularityPoint>` | **NONE FOUND** |
-| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2367 |
-| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2368 |
-| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2354 |
+| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2394 |
+| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2395 |
+| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2381 |
 | KinematicsAnalysisResult | ground_reaction_forces | `Vec<GRFData>` | **NONE FOUND** |
-| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2407 |
-| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2422 |
+| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2434 |
+| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2449 |
 | KinematicsAnalysisResult | joint_moments | `Vec<JointMoment>` | **NONE FOUND** |
 | KinematicsAnalysisResult | center_of_mass_trajectory | `Vec<COMPoint>` | **NONE FOUND** |
-| KinematicsAnalysisResult | mechanism_links | `Vec<MechanismLink>` | main.rs:1467 |
-| KinematicsAnalysisResult | mechanism_joints | `Vec<MechanismJoint>` | main.rs:1468 |
+| KinematicsAnalysisResult | mechanism_links | `Vec<MechanismLink>` | main.rs:1469 |
+| KinematicsAnalysisResult | mechanism_joints | `Vec<MechanismJoint>` | main.rs:1470 |
 | KinematicsAnalysisResult | transmission_ratios | `Vec<TransmissionRatio>` | **NONE FOUND** |
-| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2175 |
+| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2177 |
 | KinematicsAnalysisResult | bio_mech_mappings | `Vec<BioMechMapping>` | **NONE FOUND** |
 | KinematicsAnalysisResult | planned_trajectories | `Vec<PlannedTrajectory>` | **NONE FOUND** |
 | KinematicsAnalysisResult | grf_sites | `Vec<GrfSite>` | **NONE FOUND** |
@@ -414,13 +415,13 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ProofAnalysis | scope_tree | `Option<ScopeTree>` | **NONE FOUND** |
 | ProofAnalysis | dependencies | `Vec<StepDependency>` | **NONE FOUND** |
 | ProofAnalysis | content_keywords | `Vec<String>` | **NONE FOUND** |
-| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1467 |
+| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1475 |
 | MathAnalysisResult | proof_analysis | `Option<ProofAnalysis>` | **NONE FOUND** |
 
 ## network — 17 of 24 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2058 |
+| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2059 |
 | NetworkAnalysisResult | subnets | `Vec<Subnet>` | **NONE FOUND** |
 | NetworkAnalysisResult | routers | `Vec<Router>` | **NONE FOUND** |
 | NetworkAnalysisResult | switches | `Vec<Switch>` | **NONE FOUND** |
@@ -429,49 +430,49 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | NetworkAnalysisResult | wireless_aps | `Vec<WirelessAP>` | **NONE FOUND** |
 | NetworkAnalysisResult | services | `Vec<NetworkService>` | **NONE FOUND** |
 | NetworkAnalysisResult | service_dependencies | `Vec<ServiceDependency>` | **NONE FOUND** |
-| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2049 |
+| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2050 |
 | NetworkAnalysisResult | top_talkers | `Vec<TopTalker>` | **NONE FOUND** |
 | NetworkAnalysisResult | protocol_distribution | `Vec<ProtocolStat>` | **NONE FOUND** |
-| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2071 |
-| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2065 |
-| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2072 |
+| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2072 |
+| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2066 |
+| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2073 |
 | NetworkAnalysisResult | bgp_peers | `Vec<BGPPeer>` | **NONE FOUND** |
 | NetworkAnalysisResult | vlans | `Vec<VLAN>` | **NONE FOUND** |
 | NetworkAnalysisResult | security_zones | `Vec<SecurityZone>` | **NONE FOUND** |
 | NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | **NONE FOUND** |
-| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2534 |
-| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2594 |
+| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2548 |
+| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2608 |
 | NetworkAnalysisResult | cloud_vpcs | `Vec<CloudVPC>` | **NONE FOUND** |
 | NetworkAnalysisResult | overlay_networks | `Vec<OverlayNetwork>` | **NONE FOUND** |
 | NetworkAnalysisResult | kubernetes_services | `Vec<K8sService>` | **NONE FOUND** |
 
-## proteomics — 25 of 30 list fields have no producer found
+## proteomics — 16 of 30 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| ProteomicsAnalysisResult | proteins | `Vec<Protein>` | main.rs:1613 |
+| ProteomicsAnalysisResult | proteins | `Vec<Protein>` | main.rs:1630 |
 | ProteomicsAnalysisResult | protein_isoforms | `Vec<ProteinIsoform>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2457 |
-| ProteomicsAnalysisResult | domains | `Vec<ProteinDomain>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | active_sites | `Vec<ActiveSite>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | binding_sites | `Vec<BindingSite>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | structural_motifs | `Vec<StructuralMotif>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2461 |
-| ProteomicsAnalysisResult | ptms | `Vec<PostTranslationalModification>` | main.rs:2702 |
-| ProteomicsAnalysisResult | glycosylation_sites | `Vec<GlycosylationSite>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2525 |
+| ProteomicsAnalysisResult | domains | `Vec<ProteinDomain>` | main.rs:1635 |
+| ProteomicsAnalysisResult | active_sites | `Vec<ActiveSite>` | main.rs:1637 |
+| ProteomicsAnalysisResult | binding_sites | `Vec<BindingSite>` | main.rs:1638 |
+| ProteomicsAnalysisResult | structural_motifs | `Vec<StructuralMotif>` | main.rs:1636 |
+| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2529 |
+| ProteomicsAnalysisResult | ptms | `Vec<PostTranslationalModification>` | main.rs:1650 |
+| ProteomicsAnalysisResult | glycosylation_sites | `Vec<GlycosylationSite>` | main.rs:1644 |
 | ProteomicsAnalysisResult | ubiquitination_sites | `Vec<UbiquitinationSite>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | cleavage_sites | `Vec<CleavageSite>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | disulfide_bonds | `Vec<DisulfideBond>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | signal_peptides | `Vec<SignalPeptide>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | disulfide_bonds | `Vec<DisulfideBond>` | main.rs:1639 |
+| ProteomicsAnalysisResult | signal_peptides | `Vec<SignalPeptide>` | main.rs:1640 |
 | ProteomicsAnalysisResult | protein_protein_interactions | `Vec<ProteinProteinInteraction>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | protein_dna_interactions | `Vec<ProteinDNAInteraction>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | protein_ligand_interactions | `Vec<ProteinLigandInteraction>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | complexes | `Vec<ProteinComplex>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | expression_data | `Vec<ProteinExpression>` | main.rs:1614 |
+| ProteomicsAnalysisResult | expression_data | `Vec<ProteinExpression>` | main.rs:1675 |
 | ProteomicsAnalysisResult | differential_expression | `Vec<DifferentialExpression>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | go_terms | `Vec<GOTermAnnotation>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | go_terms | `Vec<GOTermAnnotation>` | main.rs:1658 |
 | ProteomicsAnalysisResult | pathway_memberships | `Vec<PathwayMembership>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | enzyme_activities | `Vec<EnzymeActivity>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | subcellular_locations | `Vec<SubcellularLocation>` | **NONE FOUND** |
+| ProteomicsAnalysisResult | subcellular_locations | `Vec<SubcellularLocation>` | main.rs:1662 |
 | ProteomicsAnalysisResult | sequence_alignments | `Vec<SequenceAlignment>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | orthologs | `Vec<OrthologRelation>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | paralog_clusters | `Vec<ParalogCluster>` | **NONE FOUND** |
@@ -526,10 +527,10 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | SonarAnalysisResult | propagation_model | `Option<PropagationModel>` | main.rs:2135 |
 | SonarAnalysisResult | platform_data | `Option<SonarPlatformData>` | **NONE FOUND** |
 
-## sound — 13 of 15 list fields have no producer found
+## sound — 13 of 16 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2203 |
+| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2259 |
 | SoundAnalysisResult | background_events | `Vec<BackgroundSoundEvent>` | **NONE FOUND** |
 | SoundAnalysisResult | vocalizations | `Vec<Vocalization>` | **NONE FOUND** |
 | SoundAnalysisResult | vocalization_units | `Vec<VocalizationUnit>` | **NONE FOUND** |
@@ -543,7 +544,8 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | SoundAnalysisResult | acoustic_scene | `Option<AcousticScene>` | **NONE FOUND** |
 | SoundAnalysisResult | ambient_noise_profile | `Option<AmbientNoiseProfile>` | **NONE FOUND** |
 | SoundAnalysisResult | soundscape_indices | `Vec<SoundscapeIndex>` | **NONE FOUND** |
-| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2203 |
+| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2259 |
+| SoundAnalysisResult | modulations | `Vec<EventModulation>` | main.rs:2248 |
 
 ## text — 0 of 6 list fields have no producer found
 | structure | field | type | filled at |
@@ -569,12 +571,12 @@ Hand-checked notes on the newest relationship fields are in `docs/TO_EMIT_NEXT_A
 | ThermalAnalysisResult | thermal_gradients | `Vec<ThermalGradient>` | **NONE FOUND** |
 | ThermalAnalysisResult | isothermal_contours | `Vec<IsothermalContour>` | **NONE FOUND** |
 | ThermalAnalysisResult | material_zones | `Vec<ThermalMaterialZone>` | **NONE FOUND** |
-| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1930 |
+| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1931 |
 | ThermalAnalysisResult | land_surface_temp | `Option<LandSurfaceTemp>` | **NONE FOUND** |
 | ThermalAnalysisResult | anomalies | `Vec<ThermalAnomaly>` | main.rs:1168 |
 | ThermalAnalysisResult | temporal_frames | `Vec<ThermalFrameSummary>` | **NONE FOUND** |
 | ThermalAnalysisResult | temporal_trends | `Vec<TemporalTrend>` | **NONE FOUND** |
-| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2038 |
+| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2039 |
 | ThermalAnalysisResult | heat_sources | `Vec<HeatSource>` | **NONE FOUND** |
 | ThermalAnalysisResult | biological_signatures | `Vec<BiologicalThermalSignature>` | **NONE FOUND** |
 

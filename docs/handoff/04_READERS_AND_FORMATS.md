@@ -4,26 +4,30 @@
 | line in modality_ext.rs | modality | action | format |
 |---|---|---|---|
 | 334 | dna | ReadGff | None |
-| 337 | biology | ReadSbml | None |
-| 340 | biology | ReadGmt | None |
-| 343 | biology | ReadBioPax | None |
-| 346 | biology | ReadKgml | None |
-| 349 | dna | ReadOrthoXml | None |
-| 353 | network_topology | AnalyzeCapture | None |
-| 369 | biology | ReadKgml | None |
-| 372 | dna | ReadOrthoXml | None |
-| 374 | biology | ReadSbml | None |
-| 378 | biology | ReadBioPax | None |
-| 382 | proteomics | ReadInteractions | None |
-| 386 | network_topology | ReadNetworkConfig | iptables_save |
-| 389 | network_topology | ReadNetworkConfig | lldp_keyvalue |
-| 392 | network_topology | ReadNetworkConfig | resolv_conf |
-| 396 | proteomics | ReadProteinGroups | None |
-| 400 | network_topology | ReadNetworkConfig | haproxy |
-| 403 | network_topology | ReadNetworkConfig | bgpdump |
-| 407 | network_topology | AnalyzeRoutingTopology | None |
-| 410 | network_topology | ReadNetworkConfig | ip_route |
-| 413 | network_topology | ReadNetworkConfig | ip_tunnel |
+| 338 | network_topology | ReadNetworkConfig | Some("mrt") |
+| 341 | dna | ReadVcf | None |
+| 344 | biology | ReadSbml | None |
+| 347 | biology | ReadGmt | None |
+| 350 | biology | ReadBioPax | None |
+| 353 | biology | ReadKgml | None |
+| 356 | dna | ReadOrthoXml | None |
+| 360 | network_topology | AnalyzeCapture | None |
+| 376 | biology | ReadKgml | None |
+| 379 | dna | ReadOrthoXml | None |
+| 381 | biology | ReadSbml | None |
+| 385 | biology | ReadBioPax | None |
+| 389 | proteomics | ReadInteractions | None |
+| 393 | network_topology | ReadNetworkConfig | iptables_save |
+| 396 | network_topology | ReadNetworkConfig | lldp_keyvalue |
+| 399 | network_topology | ReadNetworkConfig | resolv_conf |
+| 403 | proteomics | ReadProteinGroups | None |
+| 407 | network_topology | ReadNetworkConfig | haproxy |
+| 410 | network_topology | ReadNetworkConfig | bgpdump |
+| 414 | network_topology | AnalyzeRoutingTopology | None |
+| 418 | proteomics | ReadUniProt | None |
+| 422 | network_topology | ReadNetworkConfig | cisco_monitor |
+| 425 | network_topology | ReadNetworkConfig | ip_route |
+| 428 | network_topology | ReadNetworkConfig | ip_tunnel |
 
 ## `Read…` / `Analyze…File` actions in each modality (generated)
 | modality | actions |
@@ -32,12 +36,12 @@
 | CAD | AnalyzeFile, ReadKicadPcb |
 | biology | ReadBioPax, ReadGmt, ReadKgml, ReadRegulatoryNetwork, ReadSbml |
 | code | ParseBuildLog, ParsePython, ParseRust |
-| dna | ReadGff, ReadNewick, ReadOrthoXml |
+| dna | ReadGff, ReadNewick, ReadOrthoXml, ReadVcf |
 | eeg | ReadMat |
 | hyperspectral | AnalyzeEnvi, ReadMatCube |
 | kinematics | ImportFrom3D, ImportFromCAD |
 | network | AnalyzeCapture, ReadEdgeList, ReadNetworkConfig |
-| proteomics | AnalyzeStructureFile, ReadInteractions, ReadProteinGroups |
+| proteomics | AnalyzeStructureFile, ReadInteractions, ReadProteinGroups, ReadUniProt |
 | text | Readability |
 
 ## Extensions with NO reader, with the reason the program gives (copied from `rejection_reason`)

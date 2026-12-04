@@ -8,7 +8,7 @@
 - Native Python / Rust paths are off until parity is checked.
 
 ## Text, graphs, UI, host
-- Lexeme-hub join beyond EEG / audio / text. UI item J16. Per-modality UI renderers beyond code / math / text / image (generic ones show real vs not real).
+- Lexeme-hub join beyond EEG / audio / text. UI item J16 (spec: `docs/RELATIONSHIP_CAPTURE_AUDIT_EEG_WORD_LINKING_AND_ALL_MODALITIES_2026-11-25.md` §8): two panels built (graph query, relationship coverage); open: cell explorer, profile page, gate timeline, composition / bias dashboard, Lexicon view, EEG trial browser, span-out inspector, campaign monitor, acquisition wishlist, per-modality profiles, zero-edge graph list. Per-modality UI renderers beyond code / math / text / image (generic ones show real vs not real).
 - Status bar contribution counters need a real statistics source.
 - Host: analyses returned to methodology steps are not passed to `CreateGraph` by any step found (the walk code was not fully audited); the text flow cannot request `GeocodeReferences`.
 - Not wired from a linked file because a parameter or signature is not stated: depth Segment / ExtractPlanes, haptic Analyze, control Analyze, biology regulatory network, radar CFAR, MGF / mzML, terrain.
@@ -72,6 +72,12 @@ Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; 
 
 ### L8. Not re-verified
 `CARRIED_OPEN_ITEMS_ALL_PRIOR_STATES.md` (older open lines, not triaged one by one). Stub sweeps look for particular shapes, so a fake success of another shape could remain. J11 (EEG band power) is marked built from the ledger and an action that exists, not from a run.
+- 2026-12-03 J16: built the graph query console and the relationship coverage panel. STILL OPEN from the J16 list (audit doc 2026-11-25 §8): cell explorer, profile page, gate / validation timeline, corpus / speaker composition and bias dashboard, Lexicon view, EEG trial / window browser, span-out inspector, fan-out / campaign monitor, acquisition wishlist, per-modality profile views, zero-edge graph list.
+- 2026-12-03 reserved pass: 57 reserved types now have an emitter. **671 declared = 600 emitted + 64 reserved + 7 derived + 0 to emit.** Most appear only when a caller fills the stating field. The remaining 64 reasons were corrected where they claimed a writer that does not exist.
+- Judged volume note: the math and DNA judged sites ask about every nominated pair (uncapped, per the operator).
+- New readers: UniProt flat file, VCF, MJCF, SigMF (needs a caller threshold). Terrain curvature / fill / watershed / viewshed.
+- Still open per the forks: C3D / SDF / OSIM, XTF / JSF / S7K / GSF, GeoTIFF, BAM / BigWig, MRT binary readers; sonar echo detector; 3D streaming; depth mesh reconstruction / frame fusion; radar pulse compression / SAR / raw IQ; producer lists in 05 were not individually examined by the spatial fork (no verdict per list).
+- 2026-12-03 (no forks): built SDF + OpenSim + MRT readers, eeg 10-20 ConnectedTo, thermal CausesContraction proposal row, import reference counts. Ledger 671 = 601 emitted + 63 reserved + 7 derived. Still refused on purpose: radar ProcessPulse (the input does not say real or I/Q), C3D (marker data has no joint model here), Rust reference counts (no tokenizer used there yet).
 
 
 ## Leftover cleanup: unreachable old code kept behind honest failures
@@ -101,18 +107,18 @@ Kept on purpose until replacements are built and run; then remove after reading 
 | `assets/pipelines/modalities/3D/main.rs`:2941 | In production: dispatch to physics backend (Bullet, MuJoCo, PhysX, Havok) |
 | `assets/pipelines/modalities/3D/main.rs`:2967 | In production: drive physics engine to bake frames to disk cache |
 | `assets/pipelines/modalities/code/main.rs`:2876 | TODO: Parse parameters` and a hardcoded `None` for |
-| `assets/pipelines/modalities/code/main.rs`:4605 | (`// TODO: Parse parameters`). These prove real values now come |
+| `assets/pipelines/modalities/code/main.rs`:4614 | (`// TODO: Parse parameters`). These prove real values now come |
 | `assets/pipelines/modalities/depth/main.rs`:1297 | In production: KD-tree + BFS. Here: simple distance-based grouping |
 | `assets/pipelines/modalities/depth/main.rs`:1976 | In production: collect point cloud from nodes, run Poisson/BPA/TSDF |
 | `assets/pipelines/modalities/depth/main.rs`:2004 | 2026-11-26 (fake-success audit): returned success with an EMPTY cluster list ("In production: load point cloud"). Now real |
 | `assets/pipelines/modalities/eeg/main.rs`:1257 | In production, use MNE-Python or similar for actual analysis |
-| `assets/pipelines/modalities/electromagnetic/main.rs`:2597 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
+| `assets/pipelines/modalities/electromagnetic/main.rs`:2620 | 2026-11-26: the previous body only wrote "Coverage updated" as a version note ("In production: … re-run ComputeCoverage"). |
 | `assets/pipelines/modalities/image/main.rs`:1916 | In production, use reqwest to fetch |
 | `assets/pipelines/modalities/image/main.rs`:2315 | In production, this would load from ZSEI, apply updates, and save |
-| `assets/pipelines/modalities/math/main.rs`:51 | with a "// In production, load from ZSEI" comment). |
-| `assets/pipelines/modalities/math/main.rs`:2009 | NOT YET WIRED into `analyze_proof` — this function is real and correct |
-| `assets/pipelines/modalities/network/main.rs`:2500 | In production: invoke nmap/masscan with constructed arguments, parse output |
-| `assets/pipelines/modalities/proteomics/main.rs`:2652 | In production: run TM-align / DALI |
+| `assets/pipelines/modalities/math/main.rs`:56 | with a "// In production, load from ZSEI" comment). |
+| `assets/pipelines/modalities/math/main.rs`:2018 | NOT YET WIRED into `analyze_proof` — this function is real and correct |
+| `assets/pipelines/modalities/network/main.rs`:2514 | In production: invoke nmap/masscan with constructed arguments, parse output |
+| `assets/pipelines/modalities/proteomics/main.rs`:2720 | In production: run TM-align / DALI |
 | `assets/pipelines/modalities/text/main.rs`:8722 | In production, this would call ZSEI to perform semantic enrichment |
 | `src/task/mod.rs`:758 | TODO(operator-gated wiring): `config.tasks.max_queued_tasks` (config/mod.rs) |
 | `src/task/mod.rs`:2281 | TODO: Implement automatic splitting via LLM |

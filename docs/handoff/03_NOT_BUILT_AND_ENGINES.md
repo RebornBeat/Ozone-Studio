@@ -12,7 +12,7 @@ Each of these either fails with a message or is absent. The suggested approach i
 | thermal | Analyze from CSV grid / logs | accept a format that states unit and layout (or take them from the caller) | no assumed unit |
 | sound | Vocalization detector, array localisation, spectrogram images, live streams | signal-processing detector that only measures; localisation needs microphone geometry from the caller | a judge cannot hear audio |
 | haptic | FSR calibration; slip / deformation detection | define the calibration file format with coefficient order |  |
-| network | OSPF / IS-IS databases, MRT binary, looking glass | read the detailed `show ip ospf database router/network` output (summaries lack masks/adjacencies); MRT is RFC 6396 |  |
+| network | OSPF / IS-IS databases, looking glass | read the detailed `show ip ospf database router/network` output (summaries lack masks/adjacencies) | MRT TABLE_DUMP / V2 is read natively; BGP4MP message records are not |
 | network | Network discovery | only through a real scanning tool the owner authorises (tools/security-mcp: check) | authorisation required |
 | proteomics | Pathway mapping | database: Reactome or KEGG (check licence) downloaded or queried through a tool | no ids may be made up |
 | proteomics | Interaction networks from databases | database: STRING / IntAct / BioGRID through a tool (SIF files already read) | check licence |
@@ -24,7 +24,7 @@ Each of these either fails with a message or is absent. The suggested approach i
 | geospatial | Viewshed, hydrology, curvature; GeoTIFF terrain | viewshed by line of sight on the grid; D8 flow for hydrology; a GeoTIFF reader | the ESRI grid reader exists |
 | geospatial | OpenStreetMap queries around a point | tools/geospatial-mcp `geo_features_near` (check its output format first) |  |
 | 3D | Streaming readers for very large meshes | rewrite STL / PLY / OBJ readers to process in chunks; today a size bound derived from memory refuses |  |
-| kinematics | Cam profiles other than angle/lift; gear joints from model files; MJCF reader | write the MJCF reader; URDF has no gear joint type |  |
+| kinematics | C3D motion capture; cam profiles other than angle/lift; gear joints from model files | C3D: read markers and decide how they map to segments; URDF has no gear joint type | URDF, MJCF, SDF, OpenSim and BVH are read |
 | control | Analyze from other model sources | a model-file reader that states system matrices |  |
 | BCI / hyperspectral | Native exports | the graph does not hold the needed data; store it first |  |
 | code | Data flow across calls / files and for other languages; cross-file identifiers; glob imports; re-exports | extend the per-language readers and the cross-file index | see 07 |
@@ -166,15 +166,15 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/dna/main.rs`
 | line | message |
 |---|---|
-| 1156 | this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted) |
-| 1279 | this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted) |
-| 1402 | sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider |
-| 1417 | {other:?} is not native: only NeedlemanWunsch and SmithWaterman are run here (use the dna-mcp provider) |
-| 1419 | pairwise alignment needs exactly 2 sequences, {} were given (multiple alignment is not native) |
-| 1498 | structure prediction is not implemented: no predictor is wired (the previous output was canned); use a protein-structure provider |
-| 1508 | codon table {codon_table} is not implemented: only the standard genetic code (table 1) is supported — nothing was translated |
-| 1554 | variant calling is not implemented: no variant caller is wired (the previous output was a single invented SNP); use the dna-mcp provider |
-| 2093 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 1178 | this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted) |
+| 1301 | this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted) |
+| 1424 | sequence annotation is not implemented: no annotation database is wired (the previous output was a canned example gene); use the dna-mcp provider |
+| 1439 | {other:?} is not native: only NeedlemanWunsch and SmithWaterman are run here (use the dna-mcp provider) |
+| 1441 | pairwise alignment needs exactly 2 sequences, {} were given (multiple alignment is not native) |
+| 1520 | structure prediction is not implemented: no predictor is wired (the previous output was canned); use a protein-structure provider |
+| 1530 | codon table {codon_table} is not implemented: only the standard genetic code (table 1) is supported — nothing was translated |
+| 1576 | variant calling is not implemented: no variant caller is wired (the previous output was a single invented SNP); use the dna-mcp provider |
+| 2201 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/modalities/eeg/arrays.rs`
 | line | message |
@@ -194,7 +194,12 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/eeg/main.rs`
 | line | message |
 |---|---|
-| 2129 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 2158 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+
+### `assets/pipelines/modalities/electromagnetic/sigmf.rs`
+| line | message |
+|---|---|
+| 22 | sample type `{other}` is not read (cf32_le, ci16_le, ci8, cu8 are) |
 
 ### `assets/pipelines/modalities/geospatial/crs.rs`
 | line | message |
@@ -212,22 +217,22 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/geospatial/main.rs`
 | line | message |
 |---|---|
-| 2174 | not native (viewshed, hydrologic fill, watershed and curvature are not computed here) |
-| 2202 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
-| 2283 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
-| 2344 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
-| 2605 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
-| 2634 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
-| 2665 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
-| 2686 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
-| 2847 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
+| 2186 | this terrain analysis is not native |
+| 2214 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
+| 2295 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
+| 2356 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
+| 2617 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
+| 2646 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
+| 2677 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
+| 2698 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
+| 2859 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
 
 ### `assets/pipelines/modalities/hyperspectral/main.rs`
 | line | message |
 |---|---|
-| 2190 | hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hypers… |
-| 2516 | hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2519 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2265 | hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hypers… |
+| 2591 | hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report) |
+| 2594 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/image/main.rs`
 | line | message |
@@ -239,20 +244,20 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/kinematics/main.rs`
 | line | message |
 |---|---|
-| 1460 | graph {id} is not readable at {}: {e} |
-| 2285 | {source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned |
-| 2287 | {source_description}: this format is not read natively yet (URDF is) — the file was NOT read; no empty analysis is presented as a result |
-| 2310 | gait analysis of recorded data (BVH/C3D/IMU) is not implemented: the file was NOT read; only the explicitly synthetic gait generator (GaitDataSource::Synthetic) runs |
-| 2379 | biomechanics analysis of recorded data (OpenSim / C3D+force) is not implemented: the file was NOT read and no body parameters are invented; only BiomechanicsDataSource::Synthetic runs |
+| 1462 | graph {id} is not readable at {}: {e} |
+| 2287 | {source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned |
+| 2314 | {source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result |
+| 2337 | gait analysis of recorded data (BVH/C3D/IMU) is not implemented: the file was NOT read; only the explicitly synthetic gait generator (GaitDataSource::Synthetic) runs |
+| 2406 | biomechanics analysis of recorded data (OpenSim / C3D+force) is not implemented: the file was NOT read and no body parameters are invented; only BiomechanicsDataSource::Synthetic runs |
 
 ### `assets/pipelines/modalities/network/main.rs`
 | line | message |
 |---|---|
-| 2106 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
-| 2107 | IS-IS database analysis is not implemented ({file_path}) |
-| 2108 | looking-glass queries are not implemented: {endpoint} was not contacted |
-| 2369 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
-| 2499 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 2107 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
+| 2108 | IS-IS database analysis is not implemented ({file_path}) |
+| 2109 | looking-glass queries are not implemented: {endpoint} was not contacted |
+| 2383 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
+| 2513 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
 
 ### `assets/pipelines/modalities/network/pcap.rs`
 | line | message |
@@ -262,12 +267,12 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/proteomics/main.rs`
 | line | message |
 |---|---|
-| 2492 | proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomic… |
-| 2586 | mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read |
-| 2596 | pathway mapping is not implemented: none of {databases:?} is queried |
-| 2651 | structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
-| 2813 | proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2826 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2560 | proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomic… |
+| 2654 | mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read |
+| 2664 | pathway mapping is not implemented: none of {databases:?} is queried |
+| 2719 | structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 2881 | proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report) |
+| 2894 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/radar/main.rs`
 | line | message |
@@ -288,7 +293,7 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/sound/main.rs`
 | line | message |
 |---|---|
-| 2186 | source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed |
+| 2236 | source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed |
 
 ### `assets/pipelines/modalities/text/main.rs`
 | line | message |
@@ -299,9 +304,9 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/thermal/main.rs`
 | line | message |
 |---|---|
-| 1875 | thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal anal… |
-| 2126 | thermal export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2139 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 1876 | thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal anal… |
+| 2127 | thermal export is not implemented: nothing was written (no file exists at any path this arm used to report) |
+| 2140 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/video/main.rs`
 | line | message |
