@@ -51,6 +51,7 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 #[path = "../../shared/xml.rs"]
 mod xml;    // 2026-11-26: shared native XML reader
 mod mjcf;   // 2026-12-03: native MJCF reader
+mod models; // 2026-12-03: native SDF and OpenSim readers (same shape as mjcf)
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
 mod mechanism; // 2026-12-03: gear-train and cam-follower computation
@@ -2285,9 +2286,14 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                 KinematicsDataSource::From3D { .. } | KinematicsDataSource::FromCAD { .. } =>
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned")), ..Default::default() }),
                 // 2026-12-03 (fork H): MJCF READ NATIVELY (mjcf.rs)
-                KinematicsDataSource::MJCF { file_path } => {
+                // SDF and OpenSim files are read into the same shape (models.rs)
+                KinematicsDataSource::MJCF { file_path } | KinematicsDataSource::SDF { file_path } | KinematicsDataSource::OSIM { file_path } => {
                     let text = std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?;
-                    let model = mjcf::read(&text).map_err(|e| format!("{file_path}: {e}"))?;
+                    let model = match &data {
+                        KinematicsDataSource::SDF { .. } => models::sdf(&text),
+                        KinematicsDataSource::OSIM { .. } => models::osim(&text),
+                        _ => mjcf::read(&text),
+                    }.map_err(|e| format!("{file_path}: {e}"))?;
                     urdf_transmissions = model.motors.iter().map(|a| serde_json::json!({ "name": a.name, "type": "mjcf actuator", "joints": [a.joint], "actuators": [{ "name": a.name, "mechanical_reduction": a.gear }] })).collect();
                     let link_ids: std::collections::HashMap<String, u64> = model.links.iter().map(|l| (l.0.clone(), executor.generate_id())).collect();
                     let joints: Vec<Joint> = model.joints.iter().map(|j| {
@@ -2299,13 +2305,13 @@ pub async fn execute(input: KinematicsModalityAction) -> Result<KinematicsModali
                     let links: Vec<Link> = model.links.iter().map(|(name, mass)| Link { link_id: link_ids[name], name: name.clone(),
                         parent_joint_id: model.joints.iter().position(|j| &j.child == name).map(|i| joints[i].joint_id),
                         child_joint_ids: model.joints.iter().enumerate().filter(|(_, j)| &j.parent == name).map(|(i, _)| joints[i].joint_id).collect(),
-                        mass_kg: mass.unwrap_or(f64::NAN), cog_mm: [f64::NAN; 3], inertia_tensor_kg_mm2: [[f64::NAN; 3]; 3], is_base: name == "world", length_mm: f64::NAN,
-                        urdf_elements: Some(serde_json::json!({ "mjcf": { "model": model.name, "notes": model.notes } })), ..Default::default() }).collect();
+                        mass_kg: mass.unwrap_or(f64::NAN), cog_mm: [f64::NAN; 3], inertia_tensor_kg_mm2: [[f64::NAN; 3]; 3], is_base: name == "world" || name == "ground" || !model.joints.iter().any(|j| &j.child == name), length_mm: f64::NAN,
+                        urdf_elements: Some(serde_json::json!({ "model_file": { "source": source_description, "model": model.name, "notes": model.notes } })), ..Default::default() }).collect();
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
                     (joints, links, vec![], dof)
                 }
-                KinematicsDataSource::SDF { .. } | KinematicsDataSource::C3D { .. } | KinematicsDataSource::OSIM { .. } =>
-                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: this format is not read natively yet (URDF is) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
+                KinematicsDataSource::C3D { .. } =>
+                    return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
             };
 
             Ok(KinematicsModalityOutput {
