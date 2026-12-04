@@ -4,7 +4,11 @@
 
 ---
 
-## System Status (2026-11-02 — read this first)
+## Open work (2026-12-03 — read this first)
+
+Nothing written after commit `c34dee7` (30 November 2026) is known to compile. Everything left, and how to finish it, starts at [`docs/handoff/00_START_HERE.md`](docs/handoff/00_START_HERE.md).
+
+## System Status (2026-11-02)
 
 **This arc is an edit wave with NO build and NO test run yet** (the host is down; the single build + test pass is operator-gated). Everything below is in the tree and parse-checked only — treat "compile-clean" as unproven until that pass. `CHECKLIST.md` is the status record; `docs/SYSTEM_FLOW_AND_GRAPH_STATE_2026-11-02.md` is the top-down flow, gating, action and graph-state capture.
 

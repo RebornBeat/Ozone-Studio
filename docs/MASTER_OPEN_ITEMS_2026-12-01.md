@@ -1,4 +1,5 @@
 # MASTER OPEN ITEMS — the one current list (rewritten 2026-12-01 after the currency review; supersedes the earlier layered version)
+> **New to this repository? Start at `docs/handoff/00_START_HERE.md`** (everything left, with how to do it; regenerate with `python3 -I tools/state_capture/gen_handoff.py`).
 Rule in force: EDIT / CAPTURE ONLY (no build, no test). Landed: `EDIT_MANIFEST_2026-12-01.md` (85+ commits; none missing, none empty). Counts below are from `tools/relationship_audit` over `reserved_edge_types.json`.
 
 ## A. Relationships per modality and cross-modality
