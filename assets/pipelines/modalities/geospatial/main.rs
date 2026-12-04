@@ -2154,13 +2154,19 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// One terrain derivative of an ESRI ASCII grid. Positions stay in the grid's own units (no coordinates are converted or invented).
+/// One terrain derivative of an ESRI ASCII grid or GeoTIFF. Positions stay in the grid's own units (no coordinates are converted or invented).
 fn terrain_analysis(kind: &TerrainAnalysisType, params: &TerrainAnalysisParams) -> Result<serde_json::Value, String> {
-    let Some(path) = params.dem_path.as_deref() else { return Err("no elevation grid was given (params.dem_path: an ESRI ASCII grid): no raster is returned".to_string()) };
+    let Some(path) = params.dem_path.as_deref() else { return Err("no elevation grid was given (params.dem_path: an ESRI ASCII grid or an uncompressed GeoTIFF): no raster is returned".to_string()) };
     let projection = std::path::Path::new(path).with_extension("prj");
     let projection = std::fs::read_to_string(&projection).ok();
     if projection.as_deref().map_or(false, |p| p.contains("GEOGCS") && !p.contains("PROJCS")) { return Err("the grid is geographic (degrees): a projected grid in the elevation's unit is needed".to_string()); }
-    let grid = dem::parse_ascii_grid(&std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?)?;
+    // a GeoTIFF states its own placement and model type; every other path is read as an ESRI ASCII grid
+    let is_tiff = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case("tif") || e.eq_ignore_ascii_case("tiff"));
+    let grid = if is_tiff {
+        dem::parse_geotiff(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)?
+    } else {
+        dem::parse_ascii_grid(&std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?)?
+    };
     // 2026-12-03 (fork H): curvature, depression filling, watershed and viewshed on the same grid. A watershed's pour point and a viewshed's observer are
     // `observer_point`, read in the GRID's units (lon = x, lat = y), since the grid is projected.
     let z = if params.z_factor > 0.0 { params.z_factor as f64 } else { 1.0 };
