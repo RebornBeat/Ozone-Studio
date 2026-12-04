@@ -35,6 +35,24 @@ pub struct PFile { pub functions: Vec<PFn>, pub classes: Vec<PClass>, pub import
 enum Tk { Name(String), Num, Str(String), Op(String) }
 struct Logical { indent: usize, line: usize, last_line: usize, toks: Vec<Tk> }
 
+/// Every identifier USED in the file (2026-12-03): names outside comments and strings, except members (`x.name`) and the names on `import` / `from … import` statements.
+pub fn identifiers(src: &str) -> Vec<String> {
+    let (lines, _) = logical_lines(src);
+    let mut out = Vec::new();
+    for l in &lines {
+        if matches!(l.toks.first(), Some(Tk::Name(n)) if n.as_str() == "import" || n.as_str() == "from") { continue; }
+        let mut after_dot = false;
+        for t in &l.toks {
+            match t {
+                Tk::Name(n) => { if !after_dot { out.push(n.clone()); } after_dot = false; }
+                Tk::Op(o) => after_dot = o.as_str() == ".",
+                _ => after_dot = false,
+            }
+        }
+    }
+    out
+}
+
 /// Tokenise into LOGICAL lines (a logical line ends at a newline outside brackets / continuations).
 fn logical_lines(src: &str) -> (Vec<Logical>, Option<String>) {
     let b: Vec<char> = src.chars().collect();
@@ -332,5 +350,15 @@ mod tests {
         assert!(has("y", "y", "Transformation"), "augmented assignment reads its own target");
         assert!(has("w", "<return>", "PassThrough"));
         assert!(!f.flows.iter().any(|x| x.from == "len"));
+    }
+}
+
+#[cfg(test)]
+mod identifier_tests {
+    #[test]
+    fn uses_skip_imports_members_strings_and_comments() {
+        let ids = super::identifiers("from a import b\nimport c\n# b c\nx = b(c.b, \"b\")\n");
+        assert_eq!(ids.iter().filter(|i| i.as_str() == "b").count(), 1);
+        assert_eq!(ids.iter().filter(|i| i.as_str() == "c").count(), 1);
     }
 }

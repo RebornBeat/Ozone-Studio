@@ -4252,6 +4252,13 @@ fn build_graph_nodes_edges(
     let requirements = manifest.as_ref().map(|(mp, _)| manifest_requirements(mp)).unwrap_or_default();
     let dependency_graph = lock.as_ref().and_then(|(lp, _)| std::fs::read_to_string(lp).ok().map(|t| lock_graph(lp, &t))).unwrap_or_default();
     let listed: std::collections::HashSet<String> = manifest.as_ref().map(|(_, m)| m.keys().map(|k| k.replace('-', "_")).collect()).unwrap_or_default();
+    // identifier uses anywhere in the file (python, javascript, typescript only; read from the source file when it can be read)
+    let identifier_uses: Option<HashMap<String, usize>> = analysis.file_path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|src| {
+        let ids = match analysis.language.as_str() { "python" => pysyn::identifiers(&src), "javascript" | "typescript" => jsflow::identifiers(&src), _ => return None };
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for id in ids { *counts.entry(id).or_insert(0) += 1; }
+        Some(counts)
+    });
     for import in &analysis.imports {
         let import_node_id = node_id;
         nodes.push(CodeGraphNode {
@@ -4306,10 +4313,12 @@ fn build_graph_nodes_edges(
                             let names_it = |t: &str| t.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|x| x == it);
                             let type_uses = analysis.functions.iter().map(|f| f.parameters.iter().filter(|p| p.param_type.as_deref().map(&names_it).unwrap_or(false)).count() + f.return_type.as_deref().map(&names_it).unwrap_or(false) as usize).sum::<usize>();
                             let inherited = analysis.classes.iter().filter(|c| c.extends.as_deref().map(&names_it).unwrap_or(false) || c.implements.iter().any(|i| names_it(i))).count();
-                            serde_json::json!({ "name": name, "alias": alias, "call_count": n, "type_use_count": type_uses, "inheritance_count": inherited })
+                            // absent when the source could not be read or the language has no tokenizer here
+                            let reference_count = identifier_uses.as_ref().map(|c| c.get(it).copied().unwrap_or(0));
+                            serde_json::json!({ "name": name, "alias": alias, "call_count": n, "type_use_count": type_uses, "inheritance_count": inherited, "reference_count": reference_count })
                         }).collect();
                         props.insert("imported_items".to_string(), serde_json::json!(used));
-                        props.insert("usage_basis".to_string(), serde_json::json!("call_count = exact callee-name matches (under the import alias where there is one) in this file; type_use_count = the name in declared parameter / return types, inheritance_count = classes naming it as a parent; uses inside function bodies other than calls are not counted"));
+                        props.insert("usage_basis".to_string(), serde_json::json!("reference_count (python / js / ts) = every use of the name as an identifier outside comments, strings, member names and import statements, calls included; call_count = exact callee-name matches (under the import alias where there is one) in this file; type_use_count = the name in declared parameter / return types, inheritance_count = classes naming it as a parent; uses inside function bodies other than calls are not counted"));
                     }
                     // manifest classification (spec §8 PackageRelationType): the kind the nearest manifest STATES for this package; absent from the
                     // manifest (or no manifest) = unclassified, not defaulted. Transitive needs the lockfile (not read).

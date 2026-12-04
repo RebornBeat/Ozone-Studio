@@ -120,6 +120,38 @@ fn lex(c: &[char], mut i: usize, line: &mut usize, in_interpolation: bool) -> (V
     (out, i)
 }
 
+/// Every identifier USED in the file (2026-12-03): names outside comments and strings (template expressions included), except members (`x.name`), object keys written
+/// `name:` after `{` or `,`, and everything inside `import …` statements.
+pub fn identifiers(code: &str) -> Vec<String> {
+    fn walk(t: &[Tok], out: &mut Vec<String>) {
+        let mut k = 0;
+        while k < t.len() {
+            if t[k].name() == Some("import") && !t.get(k + 1).map(|n| n.is("(")).unwrap_or(false) {
+                // skip to the module string that ends the statement
+                while k < t.len() && !matches!(t[k].k, K::Str) && !t[k].is(";") { k += 1; }
+                k += 1;
+                continue;
+            }
+            match &t[k].k {
+                K::Name(n) => {
+                    let member = k > 0 && (t[k - 1].is(".") || t[k - 1].is("?."));
+                    let key = k > 0 && (t[k - 1].is("{") || t[k - 1].is(",")) && t.get(k + 1).map(|x| x.is(":")).unwrap_or(false);
+                    if !member && !key { out.push(n.clone()); }
+                }
+                K::Tmpl(inner) => walk(inner, out),
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+    let chars: Vec<char> = code.chars().collect();
+    let mut line = 1usize;
+    let (t, _) = lex(&chars, 0, &mut line, false);
+    let mut out = Vec::new();
+    walk(&t, &mut out);
+    out
+}
+
 /// Index of the bracket closing the one at `open` (any of `(`, `[`, `{`), or the end of the list.
 fn matching(t: &[Tok], open: usize) -> usize {
     let mut d = 0i32;
@@ -531,5 +563,13 @@ mod tests {
         let to: Vec<&str> = r[0].flows.iter().map(|x| x.to.as_str()).collect();
         assert_eq!(to, vec!["a", "c", "d", "rest", "i", "j"]);
         assert!(r[0].flows.iter().all(|x| x.from == "o" || x.from == "rest"));
+    }
+
+    #[test]
+    fn identifier_uses_skip_imports_members_keys_strings_and_comments() {
+        let src = "import { a, b } from \"a\";\n// a comment a\nconst x = { a: 1, c: b };\nx.a(); `t ${a}`; \"a\";\n";
+        let ids = super::identifiers(src);
+        assert_eq!(ids.iter().filter(|i| i.as_str() == "a").count(), 1, "only the template expression uses `a`");
+        assert_eq!(ids.iter().filter(|i| i.as_str() == "b").count(), 1);
     }
 }
