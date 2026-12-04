@@ -99,6 +99,7 @@ Notes: `assets/pipelines/modalities/code/Cargo.toml` gained `quote = "1"`; its `
 - `tools/edit_check/shape_check.py`
 - `tools/relationship_audit/gen_ui_emitted_edges.py`
 - `tools/state_capture/carry_open_items.py`
+- `tools/state_capture/gen_handoff.py`
 - `ui/src/components/PrivacyChip.tsx`
 - `ui/src/components/VaultChip.tsx`
 - `ui/src/views/capture/ReviewStoreView.tsx`

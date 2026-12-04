@@ -1,6 +1,6 @@
 # Start here: finishing Ozone-Studio's open work
 
-Generated at commit `4cf7b0d` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
+Generated at commit `1e6d5f0` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
 
 ## The one fact that matters most
 **Nothing written after commit `c34dee7` (30 November 2026) is known to compile, and none of it has been tested or run.**
