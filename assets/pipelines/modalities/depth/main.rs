@@ -25,6 +25,8 @@
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
@@ -668,6 +670,8 @@ pub struct DepthFrame {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum DepthNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] DepthScene,           // root
     PointCloudNode,                  // full point cloud or sub-cloud
     DepthMapNode,                    // single depth frame
@@ -1473,6 +1477,8 @@ async fn persist_depth_graph(graph: &mut DepthGraph) -> Result<(), String> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult, project_id: u64, run_judge: bool) -> DepthModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["classification_labels", "scene_understanding", "sensor_type"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<DepthGraphNode> = Vec::new();
@@ -1871,6 +1877,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: DepthAnalysisResult
     for n in &mut nodes { if let Some(&d) = deg.get(&n.node_id) { let _ = d as f32 / max_deg; /* 2026-11-26: graph degree (x 0.15) is NO LONGER written into hotness — hotness = OBSERVED USE only (doctrine); the degree is derivable from the edges */ } }
 
     let mut final_graph = DepthGraph { graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }], zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("depth create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("depth save_graph failed: file=assets/pipelines/modalities/depth/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));

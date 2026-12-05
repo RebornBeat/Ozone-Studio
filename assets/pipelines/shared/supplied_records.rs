@@ -1,0 +1,140 @@
+//! SUPPLIED RECORDS (2026-12-03; EDITED, not compiled, not tested). A graph builder draws the analysis lists it understands; for the lists it does not, every supplied item
+//! becomes ONE node of type `SuppliedRecord`, holding the item WHOLE, linked from the graph's root by `Contains`. Nothing is interpreted, derived, ranked or cut: these
+//! nodes carry data, not meaning — a typed node / edge for a list replaces its entry in that builder's list when it is written.
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+/// (path, item) for every non-empty item of the named fields, wherever in the analysis they sit (a molecule's `rings` is nested in `molecules`): each element of a list, or the
+/// one value of an optional field. The path says where it was (`molecules.0.rings`).
+pub fn records<A: Serialize>(analysis: &A, fields: &[&str]) -> Vec<(String, Value)> {
+    fn walk(value: &Value, path: &str, fields: &[&str], out: &mut Vec<(String, Value)>) {
+        let join = |key: &str| if path.is_empty() { key.to_string() } else { format!("{path}.{key}") };
+        match value {
+            Value::Object(map) => {
+                for (key, v) in map {
+                    let at = join(key);
+                    if !fields.contains(&key.as_str()) {
+                        walk(v, &at, fields, out);
+                        continue;
+                    }
+                    match v {
+                        Value::Array(items) => out.extend(items.iter().map(|i| (at.clone(), i.clone()))),
+                        Value::Object(o) if !o.is_empty() => out.push((at, v.clone())),
+                        Value::String(s) if !s.is_empty() => out.push((at, v.clone())),
+                        Value::Number(_) | Value::Bool(_) => out.push((at, v.clone())),
+                        _ => {}
+                    }
+                }
+            }
+            Value::Array(items) => for (i, v) in items.iter().enumerate() { walk(v, &join(&i.to_string()), fields, out); },
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&serde_json::to_value(analysis).unwrap_or(Value::Null), "", fields, &mut out);
+    out
+}
+
+/// A node of this graph's own node type, made from an existing node's shape: the record is its content, nothing of the template's own description is carried over.
+fn node_like(template: &Value, node_id: u64, field: &str, index: usize, text: &str) -> Value {
+    let mut node = template.clone();
+    if let Some(map) = node.as_object_mut() {
+        for (key, value) in map.iter_mut() {
+            match key.as_str() {
+                "node_id" | "id" => *value = json!(node_id),
+                "node_type" => *value = json!("SuppliedRecord"),
+                "content" | "label" | "name" => *value = json!(text),
+                "materialized_path" => {
+                    if let Some(path) = value.as_str() { *value = json!(format!("{path}/supplied/{field}/{index}")); }
+                }
+                "provisional" | "provisional_status" | "version" | "state" => {}
+                _ => match value {
+                    Value::Array(a) => a.clear(),
+                    Value::Object(o) if key == "properties" || key == "metadata" => o.clear(),
+                    _ => {}
+                },
+            }
+        }
+        if let Some(Value::Object(props)) = map.get_mut("properties") { props.insert("supplied_field".into(), json!(field)); }
+        if let Some(keywords) = map.get_mut("keywords").and_then(|k| k.as_array_mut()) { keywords.push(json!(field)); }
+    }
+    node
+}
+
+fn edge_like(template: &Value, edge_id: u64, from: u64, to: u64) -> Value {
+    let mut edge = template.clone();
+    if let Some(map) = edge.as_object_mut() {
+        for (key, value) in map.iter_mut() {
+            match key.as_str() {
+                "edge_id" | "id" => *value = json!(edge_id),
+                "edge_type" => *value = json!("Contains"),
+                "from_node" | "from_node_id" | "source_node" | "source" | "from" => *value = json!(from),
+                "to_node" | "to_node_id" | "target_node" | "target" | "to" => *value = json!(to),
+                "properties" | "metadata" => { if let Value::Object(o) = value { o.clear(); } }
+                _ => { if let Value::Array(a) = value { a.clear(); } }
+            }
+        }
+    }
+    edge
+}
+
+/// Append one node and one `Contains` edge per record. `root` = the graph's root node id; `None` = its first node. Returns how many were drawn; `Err` names what could not be
+/// (the graph is left as it was for that record) — the host still keeps the whole supplied analysis beside the graph.
+pub fn draw<N, E>(nodes: &mut Vec<N>, edges: &mut Vec<E>, root: Option<u64>, records: &[(String, Value)]) -> Result<usize, String>
+where
+    N: Serialize + DeserializeOwned,
+    E: Serialize + DeserializeOwned,
+{
+    if records.is_empty() { return Ok(0); }
+    let as_json = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    let values: Vec<Value> = nodes.iter().map(|n| as_json(serde_json::to_value(n))).collect::<Result<_, _>>()?;
+    let id_of = |v: &Value| v.get("node_id").or_else(|| v.get("id")).and_then(|i| i.as_u64());
+    let template = values.iter().find(|v| root.is_none() || id_of(v) == root).ok_or("the graph has no root node")?.clone();
+    let root_id = id_of(&template).ok_or("the root node has no id")?;
+    let mut next_node = values.iter().filter_map(id_of).max().unwrap_or(root_id) + 1;
+    let edge_values: Vec<Value> = edges.iter().map(|e| as_json(serde_json::to_value(e))).collect::<Result<_, _>>()?;
+    let mut next_edge = edge_values.iter().filter_map(|v| v.get("edge_id").or_else(|| v.get("id")).and_then(|i| i.as_u64())).max().map_or(1, |m| m + 1);
+    let edge_template = edge_values.into_iter().next().unwrap_or_else(|| json!({ "edge_id": 0, "from_node": 0, "to_node": 0, "edge_type": "Contains", "weight": 1.0, "provenance": "DerivedFromPrompt", "version": 1 }));
+    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+    let mut drawn = 0;
+    for (field, item) in records {
+        let index = seen.entry(field.as_str()).or_insert(0);
+        let text = format!("{field}: {item}");
+        let node: N = serde_json::from_value(node_like(&template, next_node, field, *index, &text)).map_err(|e| format!("{field}: the record node could not be made: {e}"))?;
+        let edge: E = serde_json::from_value(edge_like(&edge_template, next_edge, root_id, next_node)).map_err(|e| format!("{field}: the record edge could not be made: {e}"))?;
+        nodes.push(node);
+        edges.push(edge);
+        *index += 1;
+        next_node += 1;
+        next_edge += 1;
+        drawn += 1;
+    }
+    Ok(drawn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(serde::Serialize, serde::Deserialize, Clone)]
+    struct N { node_id: u64, node_type: String, content: String, keywords: Vec<String> }
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct E { edge_id: u64, from_node: u64, to_node: u64, edge_type: String, weight: f32, provenance: String, version: u32 }
+    #[derive(serde::Serialize)]
+    struct A { unread: Vec<u32>, absent: Option<u32> }
+
+    #[test]
+    fn every_supplied_item_becomes_a_node_under_the_root() {
+        let found = records(&A { unread: vec![5, 6], absent: None }, &["unread", "absent", "no_such_field"]);
+        assert_eq!(found.len(), 2);
+        let nested = records(&serde_json::json!({ "molecules": [{ "rings": [1] }] }), &["rings"]);
+        assert_eq!(nested, vec![("molecules.0.rings".to_string(), serde_json::json!(1))]);
+        let mut nodes = vec![N { node_id: 10, node_type: "Root".into(), content: "root".into(), keywords: vec!["root".into()] }];
+        let mut edges: Vec<E> = Vec::new();
+        assert_eq!(draw(&mut nodes, &mut edges, Some(10), &found), Ok(2));
+        assert_eq!((nodes[2].node_id, nodes[2].node_type.as_str(), nodes[2].content.as_str(), nodes[2].keywords.clone()), (12, "SuppliedRecord", "unread: 6", vec!["unread".to_string()]));
+        assert_eq!((edges[1].from_node, edges[1].to_node, edges[1].edge_type.as_str()), (10, 12, "Contains"));
+        assert_eq!(draw(&mut nodes, &mut edges, None, &[]), Ok(0));
+    }
+}

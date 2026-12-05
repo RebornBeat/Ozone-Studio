@@ -21,6 +21,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 
@@ -851,6 +853,8 @@ pub struct ChemistryGraphNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum ChemistryNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     Molecule,
     Atom,
     Bond,
@@ -1805,6 +1809,8 @@ async fn create_graph(
     project_id: u64,
     graph_name: Option<String>,
 ) -> Result<ChemistryGraph, String> {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["drug_likeness", "inchi", "inchi_key", "iupac_name", "kinetics", "mechanism", "reaction_centers", "rings", "stereochemistry", "structure_3d", "structure_3d_absent_reason", "thermodynamics"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -2056,7 +2062,7 @@ async fn create_graph(
 
     let nodes_len = nodes.len();
     let edge_count = edges.len();
-    Ok(ChemistryGraph {
+    let mut final_graph = ChemistryGraph {
         graph_id,
         name: graph_name.unwrap_or_else(|| format!("Chemistry Graph {}", graph_id)),
         modality: MODALITY.to_string(),
@@ -2075,7 +2081,11 @@ async fn create_graph(
         },
         created_at: now.clone(),
         updated_at: now,
-    })
+    };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, None, &supplied) {
+        eprintln!("chemistry create_graph: supplied records not drawn: {e}");
+    }
+    Ok(final_graph)
 }
 
 async fn update_graph(graph_id: u64, updates: ChemistryGraphUpdate) -> Result<ChemistryGraph, String> {

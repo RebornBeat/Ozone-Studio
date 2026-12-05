@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -609,6 +611,8 @@ pub struct SpectralMeasurement {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum HyperspectralNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] HyperspectralScene,      // root node — entire image dataset
     SpectralSignatureNode,              // spectral curve at a location
     EndmemberNode,                      // pure material reference spectrum
@@ -1522,6 +1526,8 @@ impl PipelineExecutor {
             project_id: u64,
             run_judge: bool,
         ) -> HyperspectralModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["acquisition_date", "bad_band_mask", "chemical_maps", "classified_classes"]);
             let graph_id = executor.generate_id();
             let now = executor.now_iso8601();
             let mut nodes: Vec<HyperspectralGraphNode> = Vec::new();
@@ -2180,6 +2186,9 @@ impl PipelineExecutor {
                 version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
                 zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
             };
+            if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+                eprintln!("hyperspectral create_graph: supplied records not drawn: {e}");
+            }
             if let Err(e) = executor.save_graph(&final_graph) {
                 eprintln!("hyperspectral save_graph failed: file=assets/pipelines/modalities/hyperspectral/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
                 save_errors.push(format!("enriched: {e}"));

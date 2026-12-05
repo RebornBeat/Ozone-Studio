@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -640,6 +642,8 @@ pub struct ThermalFrame {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum ThermalNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] ThermalScene,             // root
     ThermalImageNode,                    // a single thermal frame
     HotspotNode,                         // thermal hotspot
@@ -1356,6 +1360,8 @@ async fn persist_thermal_graph(graph: &mut ThermalGraph) -> Result<(), String> {
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThermalGraphNode> = Vec::new();
@@ -1819,6 +1825,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
     edges.retain(|e| e.from_node != e.to_node || matches!(e.edge_type, ThermalEdgeType::EmissivityCorrelatesWithHSI | ThermalEdgeType::LinkedToBiology | ThermalEdgeType::PlottedOnGeoMap | ThermalEdgeType::ThermalSurface3D | ThermalEdgeType::FusedWithVisible | ThermalEdgeType::GeneratedByFriction | ThermalEdgeType::FeedbackToControl | ThermalEdgeType::CrossFusedWithRadar));
 
     let mut final_graph = ThermalGraph { zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected, graph_id, project_id, source_description: analysis.source_description, nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched, state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }], created_at: now.clone(), updated_at: now.clone(), version: 1, version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }] };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("thermal create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("thermal create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));

@@ -18,6 +18,8 @@ mod pysyn;     // 2026-12-01: native tokenizer + block scanner for Python (count
 mod rustsyn;   // 2026-11-25: native exact Rust parser (syn) — replaces tree-sitter-rust
 use regex::Regex;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 #[path = "../../shared/similarity.rs"]
@@ -2142,6 +2144,8 @@ pub struct CodeGraphNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum CodeNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     File,
     Module,
     Class,
@@ -3453,6 +3457,8 @@ impl CodeModalityPipeline {
     }
 
     async fn create_graph(&self, analysis: CodeAnalysisResult, project_id: u64, link_to_existing: bool, judge: bool) -> CodeModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["call_sequence", "entry_points"]);
         let graph_id = self.generate_graph_id();
         // Extracted to build_graph_nodes_edges (task 65) so update_graph can
         // genuinely re-derive a graph's nodes/edges from re-analyzed content
@@ -3473,6 +3479,9 @@ impl CodeModalityPipeline {
                 meta
             },
         };
+        if let Err(e) = supplied_records::draw(&mut graph.nodes, &mut graph.edges, None, &supplied) {
+            eprintln!("code create_graph: supplied records not drawn: {e}");
+        }
 
         // Real ZSEI persistence — this pipeline had never been built or run
         // before this session; without this, graph_id was a local timestamp

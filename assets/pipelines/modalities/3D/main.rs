@@ -44,6 +44,8 @@ fn prefix_chars_safe(s: &str, max_bytes: usize) -> &str {
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/semantic_relations.rs"]
@@ -1860,6 +1862,8 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> ThreeDModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["compositor_trees", "curves", "custom_attributes", "dynamic_paint_surfaces", "geometry_node_trees", "grease_pencil_layers", "hair_systems", "id_properties", "libraries", "metaballs", "motion_tracks", "physics_caches", "render_layers", "render_settings", "scenes", "solved_cameras", "spatial_relationships", "speakers", "surfaces", "tracking_markers", "volumes"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ThreeDGraphNode> = Vec::new();
@@ -2582,7 +2586,7 @@ async fn create_graph(
         }
     }
 
-    let final_graph = ThreeDGraph {
+    let mut final_graph = ThreeDGraph {
         graph_id, project_id,
         source_description: format!("{} {}", analysis.source_format, analysis.source_path.unwrap_or_default()),
         nodes, edges, root_node_id: root_id, up_axis: Some(glue::up_name(&graph_up).to_string()), state: GraphStateType::SemanticEnriched,
@@ -2591,6 +2595,9 @@ async fn create_graph(
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("3D create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("3D save_graph failed: file=assets/pipelines/modalities/3D/main.rs container={graph_id} stage=enriched error={e}");
         save_errors.push(format!("enriched: {e}"));

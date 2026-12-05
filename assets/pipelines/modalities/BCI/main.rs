@@ -22,6 +22,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/BCI/
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -861,6 +863,8 @@ pub struct FeedbackEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum BCINodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] BCISession,              // root: entire BCI session
     NeuralSignalNode,                   // single channel signal
     SpikeUnitNode,                      // sorted single unit
@@ -1521,6 +1525,8 @@ fn map_bci_edge_str(s: &str) -> BCIEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, project_id: u64) -> BCIModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["electrode_labels", "impedances_kohm", "session_date", "subject_id"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<BCIGraphNode> = Vec::new();
@@ -1995,6 +2001,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("BCI create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("bci save_graph failed: file=assets/pipelines/modalities/BCI/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));

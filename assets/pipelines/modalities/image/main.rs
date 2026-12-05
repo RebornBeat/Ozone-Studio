@@ -22,6 +22,8 @@ use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 
@@ -714,6 +716,8 @@ pub struct ImageGraphNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum ImageNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     /// Root image node
     Image,
     /// Detected object
@@ -1954,6 +1958,8 @@ async fn create_graph(
     project_id: u64,
     graph_name: Option<String>,
 ) -> Result<ImageGraph, String> {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["depth_layers", "focal_points", "leading_lines"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -2313,7 +2319,7 @@ async fn create_graph(
     }
 
     let edge_count = edges.len();
-    Ok(ImageGraph {
+    let mut final_graph = ImageGraph {
         graph_id,
         name: graph_name.unwrap_or_else(|| format!("Image Graph {}", graph_id)),
         modality: MODALITY.to_string(),
@@ -2337,7 +2343,11 @@ async fn create_graph(
         },
         created_at: now.clone(),
         updated_at: now,
-    })
+    };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, None, &supplied) {
+        eprintln!("image create_graph: supplied records not drawn: {e}");
+    }
+    Ok(final_graph)
 }
 
 async fn update_graph(graph_id: u64, updates: ImageGraphUpdate) -> Result<ImageGraph, String> {

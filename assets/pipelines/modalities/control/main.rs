@@ -25,6 +25,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/ControlSystems/
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -872,6 +874,8 @@ pub struct SystemModel {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum ControlNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] ControlSystem,          // root: entire control architecture
     PlantNode,                         // physical system being controlled
     ControllerNode,                    // control law / algorithm
@@ -1666,6 +1670,8 @@ async fn create_graph(
     analysis: ControlAnalysisResult,
     project_id: u64,
 ) -> ControlModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["designed_controllers", "lyapunov_function"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<ControlGraphNode> = Vec::new();
@@ -2289,6 +2295,9 @@ async fn create_graph(
         created_at: now.clone(), updated_at: now.clone(), version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("control create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("control save_graph failed: file=assets/pipelines/modalities/control/main.rs container={} stage=enriched error={e}", final_graph.graph_id);
         save_errors.push(format!("enriched: {e}"));

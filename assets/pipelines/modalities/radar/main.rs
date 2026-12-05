@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -698,6 +700,8 @@ pub struct DualPolData {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum RadarNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default]
     RadarScene, // root node — entire radar dataset
     RangeDopplerCell,              // single cell in range-Doppler space
@@ -1514,6 +1518,8 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> RadarModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["operating_mode", "polarimetric_decompositions", "polarizations", "precipitation_cells"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<RadarGraphNode> = Vec::new();
@@ -2382,6 +2388,9 @@ async fn create_graph(
             change_type: ChangeType::EnrichedBySemantic,
         }],
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("radar create_graph: supplied records not drawn: {e}");
+    }
 
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("radar create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);

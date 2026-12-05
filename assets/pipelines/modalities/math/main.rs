@@ -33,6 +33,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 
@@ -622,6 +624,8 @@ pub struct MathNode {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum MathNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     // Atoms
     Number,
     Variable,
@@ -2958,6 +2962,8 @@ async fn create_graph(
     link_to_existing: bool,
     run_judge: bool,
 ) -> Result<MathGraph, String> {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["dependencies", "gaps", "scope_tree", "steps", "title"]);
     let graph_id = generate_graph_id();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -3272,6 +3278,9 @@ async fn create_graph(
         created_at: now.clone(),
         updated_at: now,
     };
+    if let Err(e) = supplied_records::draw(&mut graph.nodes, &mut graph.edges, None, &supplied) {
+        eprintln!("math create_graph: supplied records not drawn: {e}");
+    }
     graph.metadata.node_count = graph.nodes.len();
     graph.metadata.edge_count = graph.edges.len();
 

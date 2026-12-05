@@ -30,6 +30,8 @@ use std::env;
 mod pcap;    // 2026-12-03: native pcap / pcapng reader
 mod netconf; // 2026-12-02: native readers for `ip route`, `iptables-save`, `lldpctl -f keyvalue`
 mod mrt;      // 2026-12-03: native MRT (RFC 6396) routing-table reader
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -731,6 +733,8 @@ pub enum NetworkUpdate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum NetworkNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] NetworkScene,            // root
     // HOSTS / DEVICES
     HostNode, RouterNode, SwitchNode, FirewallNode, LoadBalancerNode, WirelessAPNode,
@@ -1414,6 +1418,8 @@ fn map_net_edge_str(s: &str) -> NetworkEdgeType {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResult, project_id: u64) -> NetworkModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["as_paths", "network_segments", "overlay_networks", "wireless_aps"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<NetworkGraphNode> = Vec::new();
@@ -2023,6 +2029,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: NetworkAnalysisResu
         zero_shot_relations: zs_accepted, zero_shot_rejected: zs_rejected,
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("network create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("network create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));

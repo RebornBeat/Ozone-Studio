@@ -23,6 +23,8 @@
 //!
 //! STORAGE: ZSEI containers under /Modalities/Kinematics/
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/capture.rs"]
 mod capture;
 
@@ -808,6 +810,8 @@ pub enum KinematicsUpdate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum KinematicsNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] KinematicsSystem,        // root: entire robot/body
     KinematicChainNode,                 // a kinematic chain
     JointNode,                          // a single joint
@@ -1522,6 +1526,8 @@ fn mechanism_analysis(executor: &PipelineExecutor, data: MechanismDataSource) ->
 }
 
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<KinematicsGraphNode> = Vec::new();
@@ -2127,6 +2133,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
             step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic,
         }],
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("kinematics create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("kinematics create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));

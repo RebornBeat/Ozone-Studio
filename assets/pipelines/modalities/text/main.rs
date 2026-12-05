@@ -7853,6 +7853,8 @@ RESPOND ONLY WITH JSON."#,
         link_to_existing: bool,
         chunks: Vec<ProcessedChunk>,
     ) -> TextModalityOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["sentiment"]);
         let graph_id = Self::generate_id();
         let now = chrono::Utc::now().to_rfc3339();
         let mut nodes = Vec::new();
@@ -8422,7 +8424,7 @@ RESPOND ONLY WITH JSON."#,
             }
         }
 
-        let graph = TextGraph {
+        let mut graph = TextGraph {
             graph_id,
             modality: PIPELINE_MODALITY.to_string(),
             version: PIPELINE_VERSION.to_string(),
@@ -8441,6 +8443,9 @@ RESPOND ONLY WITH JSON."#,
             created_at: now.clone(),
             updated_at: now,
         };
+        if let Err(e) = supplied_records::draw(&mut graph.nodes, &mut graph.edges, None, &supplied) {
+            eprintln!("text create_graph: supplied records not drawn: {e}");
+        }
 
         // Persist to ZSEI and adopt the REAL container id as this graph's
         // graph_id — the local generate_id() mint above only exists to give
@@ -9449,6 +9454,8 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     serde_json::from_value(inner).map_err(|e| e.to_string())
 }
 
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;
 

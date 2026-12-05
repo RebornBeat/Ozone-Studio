@@ -29,6 +29,8 @@ use std::env;
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod k_validation; // the one vote primitive
+#[path = "../../shared/supplied_records.rs"]
+mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
 mod modulation; // 2026-12-03: envelope modulation measurement
@@ -705,6 +707,8 @@ pub struct SoundEventUpdate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum SoundNodeType {
+    /// One supplied analysis item with no typed node of its own yet (shared/supplied_records.rs).
+    SuppliedRecord,
     #[default] SoundScene,              // root: entire recording/analysis
     SoundEventNode,                     // detected sound event (generic)
     VocalizationNode,                   // characterized vocalization
@@ -1549,6 +1553,8 @@ async fn create_graph(
     project_id: u64,
     run_judge: bool,
 ) -> SoundReconstructionOutput {
+    // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
+    let supplied = supplied_records::records(&analysis, &["background_events"]);
     let graph_id = executor.generate_id();
     let now = executor.now_iso8601();
     let mut nodes: Vec<SoundGraphNode> = Vec::new();
@@ -2170,6 +2176,9 @@ async fn create_graph(
         created_at: now.clone(), updated_at: now.clone(), version: 1,
         version_notes: vec![VersionNote { version: 1, note: "Semantic enrichment complete".into(), step_index: None, timestamp: now, change_type: ChangeType::EnrichedBySemantic }],
     };
+    if let Err(e) = supplied_records::draw(&mut final_graph.nodes, &mut final_graph.edges, Some(final_graph.root_node_id), &supplied) {
+        eprintln!("sound create_graph: supplied records not drawn: {e}");
+    }
     if let Err(e) = executor.save_graph(&final_graph) {
         eprintln!("sound create_graph: final save_graph failed for graph {}: {e}", final_graph.graph_id);
         save_error.get_or_insert(format!("final save_graph: {e}"));
