@@ -50,6 +50,8 @@ mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/semantic_relations.rs"]
 mod semantic_relations;
+#[path = "../../shared/window_batch.rs"]
+mod window_batch; // 2026-12-05: batches sized to the reading model's window, reply included
 
 #[path = "../../shared/capture.rs"]
 mod capture;
@@ -1765,8 +1767,11 @@ Return ONLY valid JSON array:
         }
     }
 
+    /// 2026-12-05 (register step 0): the object names were the first 5 (`object_names_sample` — a cut). Now EVERY name is sent, in
+    /// batches sized to the reading window (shared/window_batch.rs) with the derived relation reserve kept free for the answer; each
+    /// batch gives one label, and when there is more than one batch one more call picks the label for the whole scene.
     async fn classify_scene_function(&self, analysis: &ThreeDAnalysisResult) -> Option<String> {
-        let summary = serde_json::json!({
+        let summary_for = |names: &serde_json::Value| serde_json::json!({
             "object_count": analysis.objects.len(),
             "has_armatures": !analysis.armatures.is_empty(),
             "has_rigid_bodies": !analysis.rigid_bodies.is_empty(),
@@ -1774,19 +1779,40 @@ Return ONLY valid JSON array:
             "has_cloth": !analysis.cloth_sims.is_empty(),
             "has_particles": !analysis.particle_systems.is_empty(),
             "has_cameras": !analysis.cameras.is_empty(),
-            "object_names_sample": analysis.objects.iter().take(5).map(|o| &o.name).collect::<Vec<_>>(),
+            "object_names": names,
             "source_format": &analysis.source_format,
         });
-        let prompt = format!(r#"
-Classify the function/domain of this 3D scene:
-{}
+        let render = |names_json: &str| format!(
+            r#"Classify the function/domain of this 3D scene:
+{names_json}
 Choose: Character/Creature, Architectural, Industrial, Robotics, Vehicle, Environment/Landscape,
 Prop/Asset, VFX/Simulation, Mechanical/CAD, Medical, Game_Asset, Scientific, Generic.
-Return ONLY the single classification label."#,
-            serde_json::to_string(&summary).unwrap_or_default());
-        // 2026-12-01 (no silent default): a failed call used to become "Generic" — an invented label written into the graph as if judged. Now
-        // absent (None): the caller says the classification failed and adds no keyword.
-        self.llm_zero_shot(&prompt, 20).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+Return ONLY the single classification label."#);
+        let names: Vec<&str> = analysis.objects.iter().map(|o| o.name.as_str()).collect();
+        let scaffold = render(&summary_for(&serde_json::json!([])).to_string());
+        let mut labels: Vec<String> = Vec::new();
+        for r in window_batch::batches(&names, &scaffold, semantic_relations::call_reserve_tokens(), |n| n.to_string()) {
+            let prompt = render(&summary_for(&serde_json::json!(&names[r.clone()])).to_string());
+            // a failed or empty call is absent (2026-12-01, no silent default: it used to become "Generic", an invented label)
+            if let Some(label) = self.scene_label(&prompt).await { labels.push(label); }
+        }
+        match labels.len() {
+            0 => None,
+            1 => Some(labels.remove(0)),
+            _ => {
+                let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+                for l in &labels { *counts.entry(l.as_str()).or_default() += 1; }
+                let prompt = format!(
+                    "These labels were each given to one batch of the object names of ONE 3D scene (label: batches that gave it):\n{}\nChoose the ONE label that best names the whole scene.\nReturn ONLY the single label.",
+                    counts.iter().map(|(l, n)| format!("{l}: {n}")).collect::<Vec<_>>().join("\n"));
+                self.scene_label(&prompt).await.or_else(|| labels.remove(0))
+            }
+        }
+    }
+
+    /// One label for one prompt (a single classification label: 20 tokens).
+    async fn scene_label(&self, prompt: &str) -> Option<String> {
+        self.llm_zero_shot(prompt, 20).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 }
 

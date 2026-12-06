@@ -1647,7 +1647,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
     let mut feat_id_to_nid: HashMap<u64, u64> = HashMap::new();
     for feat in &analysis.features {
         let fid = node_id;
-        let param_summary: Vec<String> = feat.parameters.iter().take(3).map(|(k, v)| format!("{}={:.2}", k, v)).collect();
+        // every parameter of the feature is written into the node (it was the first 3 — measured data left off the graph)
+        let param_summary: Vec<String> = feat.parameters.iter().map(|(k, v)| format!("{}={:.2}", k, v)).collect();
         nodes.push(CADGraphNode {
             node_id: fid, node_type: CADNodeType::FeatureNode,
             content: format!("Feature {:?}: {} [{}] suppressed={}",

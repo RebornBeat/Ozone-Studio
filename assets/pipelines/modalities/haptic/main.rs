@@ -1260,7 +1260,7 @@ Return ONLY valid JSON:
   "top_candidates": [["name1", 0.9], ["name2", 0.6]]
 }}"#, serde_json::to_string_pretty(&summary).unwrap_or_default());
 
-        match self.llm_zero_shot(&prompt, 300).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_object(&raw);
                 serde_json::from_str::<serde_json::Value>(&json_str).ok().map(|v| {

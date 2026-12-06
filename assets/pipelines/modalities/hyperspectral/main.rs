@@ -2455,7 +2455,7 @@ impl PipelineExecutor {
         Return ONLY the material name as a plain string, nothing else."#,
                             context, serde_json::to_string_pretty(&abs_summary).unwrap_or_default());
                         // 2026-12-01 (no silent default): a failed call was "Unknown" as if judged; now the name says the identification failed.
-                        executor.llm_zero_shot(&prompt, 50).await.map(|x| x.trim().to_string()).ok().filter(|x| !x.is_empty())
+                        executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await.map(|x| x.trim().to_string()).ok().filter(|x| !x.is_empty())
                             .unwrap_or_else(|| "unidentified (the model call failed)".to_string())
                     };
 

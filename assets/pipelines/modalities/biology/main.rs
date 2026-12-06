@@ -1255,29 +1255,53 @@ Return ONLY valid JSON array:
 
     async fn classify_cell_types_llm(&self, clusters: &[CellCluster], tissue: &str) -> Vec<(u64, String)> {
         if clusters.is_empty() { return vec![]; }
+        // every marker gene of a cluster is shown (it was the first 5 — a cut); the batch packer below sizes the batch by the real item
         let cl_list: Vec<serde_json::Value> = clusters.iter().map(|c| serde_json::json!({
             "cluster_id": c.cluster_id, "cell_count": c.cell_count,
-            "top_markers": c.marker_genes.iter().take(5).collect::<Vec<_>>(),
+            "marker_genes": c.marker_genes,
         })).collect();
 
-        let prompt = format!(r#"
-Classify scRNA-seq cell clusters from {} tissue based on marker genes.
+        // 2026-12-05 (register step 0): this site sent every cluster in ONE prompt behind a 400-token reply (never window-sized — the
+        // batch packer passed it by). Now the batch fits the READING window INCLUDING its answers (shared/window_batch.rs), split and
+        // recursed in order — every cluster is sent. One answer of the shape the prompt requests ({"cluster_id": 12, "cell_type":
+        // "Dendritic cell"} — 13 tokens by the shared estimator), plus half as much again.
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Classify scRNA-seq cell clusters from {tissue} tissue based on marker genes.
 
 Clusters:
-{}
+{list_json}
 
 Return cell type names using standard nomenclature (e.g., "CD4+ T cell", "B cell", "NK cell",
 "Monocyte", "Macrophage", "Dendritic cell", "Epithelial cell", "Fibroblast", "Endothelial cell").
 
 Return ONLY valid JSON array:
-[{{"cluster_id": N, "cell_type": "CellTypeName"}}]"#,
-            tissue, serde_json::to_string_pretty(&cl_list).unwrap_or_default());
+[{{"cluster_id": N, "cell_type": "CellTypeName"}}]"#);
+        let fit = window_batch::first_batch_len_with_reply(&cl_list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < clusters.len() {
+            let mut out = Box::pin(self.classify_cell_types_llm(&clusters[..fit], tissue)).await;
+            out.extend(Box::pin(self.classify_cell_types_llm(&clusters[fit..], tissue)).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 400).await {
+        let prompt = render(&serde_json::to_string_pretty(&cl_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(cl_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
-                    .into_iter().filter_map(|v| Some((v["cluster_id"].as_u64()?, v["cell_type"].as_str()?.to_string())))
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    // an answer for this batch: it parses and names something
+                    Ok(rows) if !rows.is_empty() || clusters.len() == 1 => rows,
+                    // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                    // split and asked again, down to one item — never an empty answer for many items
+                    _ if clusters.len() > 1 => {
+                        let mid = clusters.len() / 2;
+                        let mut both = Box::pin(self.classify_cell_types_llm(&clusters[..mid], tissue)).await;
+                        both.extend(Box::pin(self.classify_cell_types_llm(&clusters[mid..], tissue)).await);
+                        return both;
+                    }
+                    _ => Vec::new(),
+                }).into_iter().filter_map(|v| Some((v["cluster_id"].as_u64()?, v["cell_type"].as_str()?.to_string())))
                     .collect()
             }
             Err(_) => vec![],

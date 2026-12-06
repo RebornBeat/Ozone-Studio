@@ -1227,7 +1227,7 @@ Describe in one sentence the purpose of this control system.
 Return ONLY the description string, nothing else."#, serde_json::to_string(&summary).unwrap_or_default());
         // 2026-12-01 (no silent default): a failed call used to become "Control system" — an invented label written into the graph as if judged. Now
         // absent (None): the caller says the classification failed and adds no keyword.
-        self.llm_zero_shot(&prompt, 80).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     }
 
     /// E9 (2026-12-01): was "the first 25 nodes" (nodes past 25 were never related — a silent cut). Relationship call → the established
@@ -2589,7 +2589,7 @@ Return ONLY valid JSON:
             let ctrl_type;
             let mut params = ControllerParameters::default();
 
-            match executor.llm_zero_shot(&prompt, 300).await {
+            match executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
                 Ok(raw) => {
                     let json_str = PipelineExecutor::extract_json_object_static(&raw);
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) {
@@ -2850,7 +2850,7 @@ Return ONLY valid JSON:
 Analyze stability of control system "{}" using {:?} method.
 Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallyStable|Unstable|MarginallyStable", "notes": ["note1"]}}"#,
                         system.name, method);
-                    if let Ok(raw) = executor.llm_zero_shot(&prompt, 150).await {
+                    if let Ok(raw) = executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
                         let json_str = PipelineExecutor::extract_json_object_static(&raw);
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) {
                             stab.is_stable = v["is_stable"].as_bool().unwrap_or(false);

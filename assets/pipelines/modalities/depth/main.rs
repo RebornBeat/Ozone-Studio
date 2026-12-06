@@ -1055,21 +1055,45 @@ Return ONLY valid JSON array:
             "height_m": p.centroid[2],
         })).collect();
 
-        let prompt = format!(r#"
+        // 2026-12-05 (register step 0): this site sent every plane in ONE prompt behind a 300-token reply (never window-sized — the batch
+        // packer passed it by). Now the batch fits the READING window INCLUDING its answers (shared/window_batch.rs), split and recursed in
+        // order — every plane is sent. One answer of the shape the prompt requests ({"plane_id": 12, "plane_type": "WaterSurface"} — 11
+        // tokens by the shared estimator), plus half as much again.
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each planar surface.
 Options: Floor, Ceiling, Wall, Ramp, Roof, Road, WaterSurface, Unknown
 
 Planes:
-{}
+{list_json}
 
 Return ONLY valid JSON array:
-[{{"plane_id": N, "plane_type": "TypeName"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+[{{"plane_id": N, "plane_type": "TypeName"}}]"#);
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < planes.len() {
+            let mut out = Box::pin(self.infer_plane_types_llm(&planes[..fit])).await;
+            out.extend(Box::pin(self.infer_plane_types_llm(&planes[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 300).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    // an answer for this batch: it parses and names something
+                    Ok(rows) if !rows.is_empty() || planes.len() == 1 => rows,
+                    // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                    // split and asked again, down to one item — never an empty answer for many items
+                    _ if planes.len() > 1 => {
+                        let mid = planes.len() / 2;
+                        let mut both = Box::pin(self.infer_plane_types_llm(&planes[..mid])).await;
+                        both.extend(Box::pin(self.infer_plane_types_llm(&planes[mid..])).await);
+                        return both;
+                    }
+                    _ => Vec::new(),
+                })
                     .into_iter()
                     .filter_map(|v| Some((v["plane_id"].as_u64()?, v["plane_type"].as_str()?.to_string())))
                     .collect()

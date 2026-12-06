@@ -2441,7 +2441,7 @@ Return ONLY valid JSON:
                 duration_ms, peak_freq, features.spectral_centroid_hz,
                 features.spectral_bandwidth_hz, context, reference_library);
 
-            let (common_name, scientific_name, call_type_str, tax_group) = match executor.llm_zero_shot(&prompt, 200).await {
+            let (common_name, scientific_name, call_type_str, tax_group) = match executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
                 Ok(raw) => {
                     let json_str = PipelineExecutor::extract_json_object(&raw);
                     let v: serde_json::Value = serde_json::from_str(&json_str).unwrap_or_default();

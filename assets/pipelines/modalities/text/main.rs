@@ -7142,12 +7142,18 @@ If nothing relates, return empty arrays."#,
                     from_text = chunk_body,
                     sentence_list = sentence_list,
                 );
-                let chunk_view = fit_chunk_to_window("cross_sentence.source_sentence", from_text, 900, &build);
+                // 2026-12-05 (register step 0): the reach grew to a quarter of the reading window on 2026-12-01 while the reply stayed 900
+                // tokens — a window of many following sentences was answered in room for a few dozen rows, and a cut reply lost both the
+                // relationships and the coreference chains. The reply is the derived relation budget now (a quarter of the window less the
+                // call's overhead), and the source sentence is fitted to what the window leaves AFTER that reply and the sentences already
+                // listed: the three parts of the prompt share one window.
+                let listed_tokens: usize = to_slice.iter().map(|(_, t)| context_assemble::estimate_tokens(t) + 8).sum();
+                let chunk_view = fit_chunk_to_window("cross_sentence.source_sentence", from_text, semantic_relations::call_reserve_tokens() + listed_tokens, &build);
                 let prompt = build(&chunk_view);
 
                 let input = serde_json::json!({
                     "prompt": prompt,
-                    "max_tokens": 900,
+                    "max_tokens": semantic_relations::reply_budget_tokens(),
                     "temperature": 0.1,
                     "system_prompt": "Cross-sentence relationship analysis. Return only valid JSON."
                 });
