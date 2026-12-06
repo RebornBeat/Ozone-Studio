@@ -170,7 +170,8 @@
    "CSPComponentNode",
    "CrossModalCommandRef",
    "ERPComponentNode",
-   "ElectrodeNode"
+   "ElectrodeNode",
+   "SuppliedRecord"
   ],
   "reserved": {
    "ExtendedFromEEG": "superseded by ExtendedFromEEGGraph (emitted)",
@@ -238,7 +239,8 @@
   "nodes_never_emitted": [
    "DrawingAnnotationNode",
    "JointGeometryNode",
-   "SketchConstraintNode"
+   "SketchConstraintNode",
+   "SuppliedRecord"
   ],
   "reserved": {}
  },
@@ -324,6 +326,7 @@
    "Chord",
    "Event",
    "Note",
+   "SuppliedRecord",
    "Word"
   ],
   "reserved": {
@@ -415,7 +418,8 @@
    "HistologyFeatureNode",
    "RegulatoryElementNode",
    "SignalingEventNode",
-   "SpatialDomainNode"
+   "SpatialDomainNode",
+   "SuppliedRecord"
   ],
   "reserved": {
    "DrivesProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. pathway → biological process: judged",
@@ -454,7 +458,8 @@
   "nodes_never_emitted": [
    "Bond",
    "Property",
-   "Ring"
+   "Ring",
+   "SuppliedRecord"
   ],
   "reserved": {
    "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
@@ -496,7 +501,8 @@
    "Block",
    "Export",
    "Method",
-   "Module"
+   "Module",
+   "SuppliedRecord"
   ],
   "reserved": {
    "RelatesTo": "written by the code pipeline's judged project relations to graphs/code_semantic_<project>__<relation>.json (SimilarTo and Refactors automatic; AlternativeTo and RelatesTo on request), not into the graph",
@@ -567,6 +573,7 @@
    "CrossModalRef",
    "IdentifiedModelNode",
    "SetPointNode",
+   "SuppliedRecord",
    "ZeroNode"
   ],
   "reserved": {}
@@ -618,7 +625,8 @@
   "nodes_never_emitted": [
    "NormalVectorField",
    "PointCloudNode",
-   "RegistrationResultNode"
+   "RegistrationResultNode",
+   "SuppliedRecord"
   ],
   "reserved": {}
  },
@@ -745,12 +753,14 @@
    "FrequencyAllocationNode",
    "InterferenceSourceNode",
    "MultipathComponentNode",
+   "SuppliedRecord",
    "UnclassifiedSignalNode"
   ],
   "reserved": {}
  },
  "geospatial": {
   "emitted": [
+   "Adjacent",
    "AdministrativePartOf",
    "AnchorDepthCloud",
    "AnchorIMUTrajectory",
@@ -785,7 +795,6 @@
   ],
   "derived_by_rule": [],
   "never_emitted": [
-   "Adjacent",
    "GeocodedFrom"
   ],
   "nodes_emitted": [
@@ -809,11 +818,11 @@
    "NetworkEdgeGeo",
    "NetworkNodeGeo",
    "RasterLayerNode",
+   "SuppliedRecord",
    "TopologyNode",
    "TrajectoryPointNode"
   ],
   "reserved": {
-   "Adjacent": "synonym of Borders without a distance rule",
    "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   }
  },
@@ -866,6 +875,7 @@
   ],
   "nodes_never_emitted": [
    "SensorGeometryNode",
+   "SuppliedRecord",
    "TorqueProfileNode"
   ],
   "reserved": {}
@@ -916,7 +926,8 @@
    "ChemicalMapNode",
    "CrossModalMaterialRef",
    "GeographicRegionNode",
-   "SpectralLibraryEntry"
+   "SpectralLibraryEntry",
+   "SuppliedRecord"
   ],
   "reserved": {}
  },
@@ -951,7 +962,8 @@
    "Text"
   ],
   "nodes_never_emitted": [
-   "Quality"
+   "Quality",
+   "SuppliedRecord"
   ],
   "reserved": {
    "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",
@@ -1018,7 +1030,8 @@
   "nodes_never_emitted": [
    "COMTrajectoryNode",
    "JointMomentNode",
-   "MechanismJointNode"
+   "MechanismJointNode",
+   "SuppliedRecord"
   ],
   "reserved": {}
  },
@@ -1081,6 +1094,7 @@
    "Subscript",
    "Sum",
    "Superscript",
+   "SuppliedRecord",
    "Theorem",
    "Undefined",
    "Vector"
@@ -1147,6 +1161,7 @@
    "BGPPeerNode",
    "NetworkSegmentNode",
    "ServiceDependencyNode",
+   "SuppliedRecord",
    "TopTalkerNode",
    "WirelessAPNode"
   ],
@@ -1234,6 +1249,7 @@
    "OrthologNode",
    "PeptideNode",
    "ProteinIsoformNode",
+   "SuppliedRecord",
    "UbiquitinationNode"
   ],
   "reserved": {}
@@ -1304,7 +1320,8 @@
    "InterferenceSource",
    "PolarimetricDecompositionNode",
    "RangeDopplerCell",
-   "SARImagePatch"
+   "SARImagePatch",
+   "SuppliedRecord"
   ],
   "reserved": {
    "TemporalPrecedes": "same relation as Precedes under another name; Precedes (+ TemporalFollows inverse) is emitted",
@@ -1380,7 +1397,8 @@
    "SASImagePatch",
    "SideScanStripe",
    "SonarTrack",
-   "SubsurfaceFeatureNode"
+   "SubsurfaceFeatureNode",
+   "SuppliedRecord"
   ],
   "reserved": {
    "PartOf": "membership is carried by Contains",
@@ -1440,6 +1458,7 @@
   "nodes_never_emitted": [
    "BackgroundEventNode",
    "GeographicLocationNode",
+   "SuppliedRecord",
    "TemporalContextNode"
   ],
   "reserved": {
@@ -1730,7 +1749,8 @@
   ],
   "nodes_never_emitted": [
    "EmissivityZoneNode",
-   "GeographicLocationNode"
+   "GeographicLocationNode",
+   "SuppliedRecord"
   ],
   "reserved": {
    "AffectsBiologicalProcess": "judgement: emitted only through the validated zero-shot relation path (accepted relations with verbatim evidence + domain edge mapping); no deterministic construction. judged",
@@ -1766,7 +1786,9 @@
    "Shot",
    "Video"
   ],
-  "nodes_never_emitted": [],
+  "nodes_never_emitted": [
+   "SuppliedRecord"
+  ],
   "reserved": {
    "SynchronizedWith": "written by the typed video → audio SynchronizedWith rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins the two graphs",
    "DescribedBy": "written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03)",

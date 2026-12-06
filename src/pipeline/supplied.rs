@@ -14,9 +14,14 @@ pub fn of_create_graph<D: serde::Serialize>(pipeline_id: u64, data: &D) -> Optio
     action.get("analysis").or_else(|| action.get("analysis_result")).filter(|a| !a.is_null()).cloned()
 }
 
+/// The graph a CreateGraph output names (`graph_id`, or `result.graph_id`). `None` = it names no graph.
+pub fn graph_id_of(output: &HashMap<String, Value>) -> Option<u64> {
+    output.get("graph_id").or_else(|| output.get("result").and_then(|r| r.get("graph_id"))).and_then(|g| g.as_u64())
+}
+
 /// Keep it for the graph the call created. `None` = the output names no graph, so there is nothing to put it beside.
 pub fn keep(data_dir: &std::path::Path, pipeline_id: u64, output: &HashMap<String, Value>, analysis: &Value) -> Option<Result<String, String>> {
-    let graph_id = output.get("graph_id").or_else(|| output.get("result").and_then(|r| r.get("graph_id"))).and_then(|g| g.as_u64())?;
+    let graph_id = graph_id_of(output)?;
     let dir = data_dir.join("supplied_analyses");
     let path = dir.join(format!("{pipeline_id}_{graph_id}.json"));
     let written = std::fs::create_dir_all(&dir)

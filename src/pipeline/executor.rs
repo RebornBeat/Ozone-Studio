@@ -590,6 +590,20 @@ impl PipelineExecutor {
                             None => {}
                         }
                     }
+                    // GRAPH DERIVATION (2026-12-05): the data-driven rules (assets/graph_derivation_rules.json) now run on the graph a modality CreateGraph just
+                    // wrote, so the "derived by rule" relationship types appear without a manual POST /graph/derive. Additive and idempotent (an existing edge is
+                    // never duplicated; nothing is changed or removed); a graph whose fields a rule needs derives nothing. Off with OZONE_GRAPH_DERIVE=0.
+                    if (100..=140).contains(&blueprint.pipeline_id) && crate::graph_derive::derive_enabled() {
+                        if let Some(graph_id) = super::supplied::graph_id_of(&output.data) {
+                            let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+                            // off the async worker: a large graph is read, parsed and written whole
+                            let _ = tokio::task::spawn_blocking(move || {
+                                for r in crate::graph_derive::derive_graph_id(&dir, graph_id) {
+                                    if let Err(e) = r { tracing::warn!(graph_id, error = %e, "graph derivation did not run"); }
+                                }
+                            });
+                        }
+                    }
                 }
                 output.execution_id = execution_id;
                 output.task_id = task_id;

@@ -1933,6 +1933,8 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
         let bx: Vec<(u64, f64, f64, f64, f64)> = nodes.iter().filter_map(|n| n.bounding_box.as_ref().map(|b| (n.node_id, b.min_lon, b.min_lat, b.max_lon, b.max_lat))).collect();
         // F7 (EDITED 2026-11-25): exact shells for region nodes — the bbox relation only NOMINATES a candidate pair; when both have exact polygons the exact relation decides (basis "exact"), else the bbox relation stands (basis "bbox"). Holes not used yet (stated).
         let exact: HashMap<u64, Vec<[f64; 2]>> = region_node_ids.iter().filter_map(|(rid, nid)| analysis.regions.iter().find(|r| r.region_id == *rid).map(|r| (*nid, r.polygon.exterior.iter().map(|p| [p.lon, p.lat]).collect()))).collect();
+        // 2026-12-05: the same regions' polygons, to measure how much boundary a contacting pair SHARES (Borders versus Adjacent below)
+        let polys: HashMap<u64, &GeoPolygon> = region_node_ids.iter().filter_map(|(rid, nid)| analysis.regions.iter().find(|r| r.region_id == *rid).map(|r| (*nid, &r.polygon))).collect();
         for i in 0..bx.len() { for j in (i + 1)..bx.len() {
             let (a, b) = (bx[i], bx[j]);
             let inter_x = a.1 <= b.3 && b.1 <= a.3; let inter_y = a.2 <= b.4 && b.2 <= a.4;
@@ -1942,7 +1944,13 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
             if let (Some(pa), Some(pb)) = (exact.get(&a.0), exact.get(&b.0)) {
                 let rel = geodesy::exact_relation(pa, pb);
                 let mk = |edges: &mut Vec<GeoGraphEdge>, eid: &mut u64, x: u64, y: u64, t: GeoEdgeType| { edges.push(GeoGraphEdge { edge_id: *eid, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), serde_json::json!("exact")); p }, ..Default::default() }); *eid += 1; };
-                match rel { "within" => { mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses); } "encloses" => { mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses); } "overlaps" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps), "borders" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Borders), _ => {} }
+                match rel { "within" => { mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses); } "encloses" => { mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses); } "overlaps" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps), "borders" => {
+                    // 2026-12-05: the exact test says the two shells touch; how much boundary they SHARE decides the type. A shared boundary length above zero is
+                    // Borders; a single-point contact is Adjacent (the rule geometry::region_relations already states — Adjacent was declared but never written).
+                    // Measured on the same two polygons, with the exact test's own contact tolerance (1e-9 of a degree) expressed in metres.
+                    let (touch, shared_m) = match (polys.get(&a.0), polys.get(&b.0)) { (Some(pa), Some(pb)) => geometry::polygons_touch(pa, pb, 1e-9_f64.to_radians() * geometry::EARTH_R_M), _ => (false, 0.0) };
+                    mk(&mut edges, &mut edge_id, a.0, b.0, if touch && shared_m > 0.0 { GeoEdgeType::Borders } else { GeoEdgeType::Adjacent });
+                } _ => {} }
                 continue;
             }                                       // identical boxes: no relation
             if a_in_b && b_in_a { continue; }   // identical boxes and no exact shapes: no relation from boxes alone

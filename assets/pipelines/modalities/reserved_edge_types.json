@@ -1,5 +1,5 @@
 {
- "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`). 2026-12-01 CLEANUP: each declared-but-not-built-by-the-builder type is in EXACTLY ONE bucket (reserved with a reason | derived_by_rule | to_emit_next); entries of the 2026-11-25 to_emit_next list that the builders now emit, and those that also carry a reason or a rule, were removed. `summary_2026_12_01` holds the counts (checked against tools/relationship_audit).",
+ "note": "Declared-but-not-emitted relationship types INTENTIONALLY not written by the modality's own graph builder, with the reason. Every other never-emitted type is a gap to close (to_emit_next; see tools/relationship_audit). Updated 2026-11-25. K17 CROSS types written by the crosslink typed rules added 2026-11-25. 2026-12-01: every RESERVE / XMOD / JUDGE gap of the 177 now carries an explicit reason (decisions table: docs/MODALITY_RELATIONSHIP_GAPS_DECISIONS_2026-12-01.md); the DERIVE rows are built or reserved per modality in the same pass. 2026-12-01: DERIVE rows are either DERIVED BY RULE (src/graph_derive.rs + assets/graph_derivation_rules.json: `derived_by_rule`) or listed in `to_emit_next` with the exact data they need (`to_emit_next_reasons`). 2026-12-01 CLEANUP: each declared-but-not-built-by-the-builder type is in EXACTLY ONE bucket (reserved with a reason | derived_by_rule | to_emit_next); entries of the 2026-11-25 to_emit_next list that the builders now emit, and those that also carry a reason or a rule, were removed. `summary_2026_12_01` holds the counts (checked against tools/relationship_audit). 2026-12-05 (ZCode): geospatial Adjacent is now EMITTED by the builder (the exact relation measures the shared boundary: above zero = Borders, a point contact = Adjacent), so it leaves `reserved`: 671 = 602 emitted + 62 reserved + 7 derived. The graph_derive engine now runs after every modality CreateGraph (src/pipeline/executor.rs), so the 7 derived-by-rule types appear without a manual POST /graph/derive.",
  "reserved": {
   "audio": {
    "TranscribedTo": "no automatic writer (an earlier reason said a cross-modal pass writes it; no such rule exists). Candidate pairs: tools/voicebox-presentation/nominate_relations.py `names`, decided by judge_relationships.py into a REVIEW graph, never into the modality graph",
@@ -47,7 +47,6 @@
    "AuthenticatedBy": "needs an authentication product from the traffic analysis"
   },
   "geospatial": {
-   "Adjacent": "synonym of Borders without a distance rule",
    "GeocodedFrom": "written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs"
   },
   "thermal": {
@@ -452,8 +451,8 @@
  },
  "summary_2026_12_01": {
   "declared": 671,
-  "emitted": 601,
-  "reserved_with_reason": 63,
+  "emitted": 602,
+  "reserved_with_reason": 62,
   "derived_by_rule": 7,
   "to_emit_next": 0
  }

@@ -175,7 +175,12 @@ pub fn derive_value(value: &mut Value, modality: &str, rules: &Value) -> DeriveR
 }
 
 pub fn rules_path() -> String {
-    std::env::var("OZONE_GRAPH_DERIVE_RULES").unwrap_or_else(|_| "assets/graph_derivation_rules.json".to_string())
+    if let Ok(stated) = std::env::var("OZONE_GRAPH_DERIVE_RULES") { return stated; }
+    let relative = "assets/graph_derivation_rules.json";
+    // 2026-12-05: the host is usually started from target/release, where the relative path resolves to nothing. Fall back to the checkout it was built from
+    // (the same way builtin pipelines are located); tests run from the checkout root and keep the relative path.
+    if std::path::Path::new(relative).exists() { return relative.to_string(); }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative).to_string_lossy().to_string()
 }
 
 /// Derive over one graph file (`modality` = the file-name prefix); replaces the file durably when edges were added.
@@ -206,9 +211,41 @@ pub fn derive_all(data_dir: &str) -> Vec<Result<DeriveReport, String>> {
     out
 }
 
+/// 2026-12-05: every graph file that records the graph a `CreateGraph` just created (`<modality>_<graph id>.json`), each under its OWN modality's rules — the
+/// rules are chosen by the file's own name, so a same-numbered graph of another modality only ever gets the rules that belong to it.
+pub fn derive_graph_id(data_dir: &str, graph_id: u64) -> Vec<Result<DeriveReport, String>> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(format!("{data_dir}/graphs")) else { return out };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some((modality, _)) = name.rsplit_once('_') else { continue };
+        if modality.is_empty() || !name.ends_with(format!("_{graph_id}.json").as_str()) { continue; }
+        out.push(derive_file(&e.path().to_string_lossy(), modality));
+    }
+    out
+}
+
+/// The derive pass that follows a modality `CreateGraph` is ON unless `OZONE_GRAPH_DERIVE` is `0`, `off` or `false` (switches default on).
+pub fn derive_enabled() -> bool {
+    !std::env::var("OZONE_GRAPH_DERIVE").map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derive_graph_id_touches_only_that_graph_each_under_its_own_modality() {
+        let dir = std::env::temp_dir().join(format!("ozone_derive_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("graphs")).unwrap();
+        let empty = json!({ "nodes": [], "edges": [] }).to_string();
+        for name in ["thermal_7.json", "radar_7.json", "thermal_8.json"] { std::fs::write(dir.join("graphs").join(name), &empty).unwrap(); }
+        let touched: Vec<String> = derive_graph_id(&dir.to_string_lossy(), 7).into_iter().map(|r| r.expect("a well-formed graph file derives").graph).collect();
+        assert_eq!(touched.len(), 2, "the two files numbered 7, not the one numbered 8");
+        assert!(touched.iter().all(|g| g.ends_with("_7.json")));
+        assert!(derive_graph_id(&dir.to_string_lossy(), 99).is_empty(), "no file, no error, nothing done");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn rules() -> Value {
         json!({ "rules": [
