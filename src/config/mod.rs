@@ -951,7 +951,17 @@ impl ModelConfig {
         // window = the smallest real window among the models a pipeline call can land on (the base model + every chain entry with a known
         // context_length). Pipelines size their batches / chunks to it (assets/pipelines/shared/window_batch.rs), so whichever chain model
         // ends up reading the prompt can hold it. Unknown windows (0) are not guessed.
-        let reading = std::iter::once(self.context_length)
+        if let Some(w) = self.reading_window_tokens() {
+            env.push(("OZONE_READING_WINDOW".to_string(), w.to_string()));
+        }
+        env
+    }
+
+    /// E9 (2026-12-01): the READING window in tokens — the smallest real window among the models a pipeline call can land on (the base
+    /// model and every chain entry with a known context_length). `None` when no window is known. The host sizes what it hands a pipeline
+    /// by it (the text pipeline's chunk size), as the pipelines size their own batches by it.
+    pub fn reading_window_tokens(&self) -> Option<usize> {
+        std::iter::once(self.context_length)
             .chain(
                 self.fallback
                     .order
@@ -960,11 +970,7 @@ impl ModelConfig {
                     .map(|m| m.context_length),
             )
             .filter(|w| *w > 0)
-            .min();
-        if let Some(w) = reading {
-            env.push(("OZONE_READING_WINDOW".to_string(), w.to_string()));
-        }
-        env
+            .min()
     }
 }
 

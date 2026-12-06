@@ -2383,7 +2383,8 @@ impl PromptOrchestrator {
         // Route resolution: which path (and executor class) serves this
         // request. max_chunk_tokens = 1/4 of the model context limit — the
         // shared-window rule that keeps prompt + structured response inside
-        // even 4K-context SLMs.
+        // even 4K-context SLMs. Since 2026-12-06 the limit is the READING window (the smallest window in the
+        // model chain, ModelConfig::reading_window_tokens), not the base model's alone.
         let model_identifier = state
             .request
             .model_config
@@ -2425,7 +2426,7 @@ impl PromptOrchestrator {
                     "action": {
                         "type": "Analyze",
                         "text": state.request.prompt.clone(),
-                        "max_chunk_tokens": (state.model_context_limit / 4).max(256),
+                        "max_chunk_tokens": (state.request.model_config.as_ref().and_then(|c| c.reading_window_tokens()).unwrap_or(state.model_context_limit as usize) / 4).max(256) as u32,
                         "depth": "Standard",
                         "extract_entities": true,
                         "extract_topics": true,

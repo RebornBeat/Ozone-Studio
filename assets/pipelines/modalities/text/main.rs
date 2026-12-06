@@ -2930,12 +2930,12 @@ If {task_word} sentence exists: {{"found": false}}"#,
             next_order = next_order,
             task_word = task_word,
         );
-        let chunk_view = fit_chunk_to_window("extract_next_sentence.chunk", chunk_text, 600, &build);
+        let chunk_view = fit_chunk_to_window("extract_next_sentence.chunk", chunk_text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 600,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.1,
             "system_prompt": "Sentence identification with grammar correction. Return only valid JSON. No explanation."
         });
@@ -3383,12 +3383,12 @@ or {{"found": false}}"#,
             chunk_index = chunk_index,
             chunk_text = chunk_body,
         );
-        let chunk_view = fit_chunk_to_window("extract_next_section_event.chunk", chunk_text, 400, &build);
+        let chunk_view = fit_chunk_to_window("extract_next_section_event.chunk", chunk_text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 400,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.1,
             "system_prompt": "Section structure tracking. Return only valid JSON. No explanation."
         });
@@ -3685,12 +3685,12 @@ or {{"found": false}} if no paragraph remains after the given position."#,
             chunk_index = chunk_index,
             chunk_text = chunk_body,
         );
-        let chunk_view = fit_chunk_to_window("extract_next_paragraph.chunk", chunk_text, 300, &build);
+        let chunk_view = fit_chunk_to_window("extract_next_paragraph.chunk", chunk_text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 300,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.1,
             "system_prompt": "Paragraph boundary detection. Return only valid JSON. No explanation."
         });
@@ -3953,12 +3953,12 @@ or {{"found": false}}"#,
             chunk_text = chunk_body,
             order = order,
         );
-        let chunk_view = fit_chunk_to_window("extract_next_modality.chunk", chunk_text, 250, &build);
+        let chunk_view = fit_chunk_to_window("extract_next_modality.chunk", chunk_text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 250,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.05,
             "system_prompt": "Modality occurrence detection. Return only valid JSON. No explanation."
         });
@@ -4201,12 +4201,12 @@ Return ONLY a valid JSON array:
 }}]"#,
             chunk_body
         );
-        let chunk_view = fit_chunk_to_window("extract_grammar_relationships_from_text.text", text, 800, &build);
+        let chunk_view = fit_chunk_to_window("extract_grammar_relationships_from_text.text", text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 800,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.05,
             "system_prompt": "Grammar relationship extraction. Return only valid JSON array."
         });
@@ -4502,7 +4502,7 @@ RESPOND ONLY WITH JSON ARRAY: ["keyword1", "keyword2", ...]"#,
 
         let mut input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 300,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.2,
             "system_prompt": "Extract keywords. Respond only with valid JSON array."
         });
@@ -4553,7 +4553,7 @@ RESPOND ONLY WITH JSON ARRAY."#,
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 500,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.2,
             "system_prompt": "Output only a valid JSON array. No explanation. No markdown code blocks. No preamble. Start directly with [."
         });
@@ -4641,7 +4641,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
 
         let mut input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 200,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.2,
             "system_prompt": "Output only a valid JSON array of strings. No explanation. No markdown. Start directly with [."
         });
@@ -6054,12 +6054,12 @@ Return ONLY valid JSON:
             chunk_index = chunk_index,
             span_text = chunk_body,
         );
-        let chunk_view = fit_chunk_to_window("list_sentences_for_paragraph.span", span_text, 2000, &build);
+        let chunk_view = fit_chunk_to_window("list_sentences_for_paragraph.span", span_text, semantic_relations::call_reserve_tokens(), &build);
         let prompt = build(&chunk_view);
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 2000,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.1,
             "system_prompt": "Sentence listing with grammar correction. Return only valid JSON. No explanation."
         });
@@ -6261,7 +6261,7 @@ Return ONLY valid JSON: {{"paragraph_starts": [1, 7, 12]}} — the sentence numb
         let prompt = build(&view);
         for attempt in 1..=3 {
             let input = serde_json::json!({
-                "prompt": prompt, "max_tokens": 400, "temperature": 0.0,
+                "prompt": prompt, "max_tokens": semantic_relations::reply_budget_tokens(), "temperature": 0.0,
                 "system_prompt": "Paragraph boundary detection. Return only valid JSON. No explanation."
             });
             if let Ok(result) = self.llm_execute_at("text_paragraph_boundaries", 9, input).await {
@@ -6601,7 +6601,7 @@ Return ONLY valid JSON:
 
     let input = serde_json::json!({
         "prompt": prompt,
-        "max_tokens": 800,
+        "max_tokens": semantic_relations::reply_budget_tokens(),
         "temperature": 0.05,
         "system_prompt": "Grammar extraction. Return only valid JSON. No explanation."
     });
@@ -7774,7 +7774,7 @@ RESPOND ONLY WITH JSON."#,
 
         let input = serde_json::json!({
             "prompt": prompt,
-            "max_tokens": 100,
+            "max_tokens": semantic_relations::reply_budget_tokens(),
             "temperature": 0.2,
             "system_prompt": "Analyze sentiment. Respond with JSON only."
         });
@@ -9613,10 +9613,11 @@ static CONTEXT_TRIMS: std::sync::Mutex<Vec<context_assemble::TrimRecord>> =
 /// Set when a chunk was sent whole because the active window is unknown.
 static WINDOW_UNKNOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The active model's window in tokens. The host exports OZONE_CONTEXT_LENGTH
-/// from config at boot and pipeline children inherit it. None when unset or 0.
+/// The active model's window in tokens. Since 2026-12-06 it is the READING window (shared/semantic_relations.rs: `OZONE_READING_WINDOW`,
+/// the smallest window among the models a call can land on, then `OZONE_CONTEXT_LENGTH`, the base model's) — this function read the
+/// base model's window alone, so a prompt fitted to it did not fit whenever a smaller fallback model read it. None when unset or 0.
 fn active_window_tokens() -> Option<usize> {
-    env::var("OZONE_CONTEXT_LENGTH").ok()?.parse::<usize>().ok().filter(|w| *w > 0)
+    semantic_relations::reading_window_tokens()
 }
 
 /// Fit one chunk into the active window for one prompt. The budget is window
