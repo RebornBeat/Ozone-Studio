@@ -1063,19 +1063,15 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&voc_list, "", 800 + 1024, |v| v.to_string());
-        if fit < vocalizations.len() {
-            let mut out = Box::pin(self.identify_species_llm(&vocalizations[..fit], context)).await;
-            out.extend(Box::pin(self.identify_species_llm(&vocalizations[fit..], context)).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (48 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 72;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Identify the likely species for each vocalization based on its acoustic properties.
 Bioacoustic context: {:?}
 
 Vocalizations:
-{}
+{list_json}
 
 For each vocalization, identify:
 - most likely species (common name and scientific name)
@@ -1097,13 +1093,32 @@ Return ONLY valid JSON array:
   "scientific_name": "Genus species",
   "detection_note": "brief reasoning based on frequency and duration"
 }}]"#,
-            context, serde_json::to_string_pretty(&voc_list).unwrap_or_default());
+                        context);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&voc_list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < vocalizations.len() {
+            let mut out = Box::pin(self.identify_species_llm(&vocalizations[..fit], context)).await;
+            out.extend(Box::pin(self.identify_species_llm(&vocalizations[fit..], context)).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 800).await {
+        let prompt = render(&serde_json::to_string_pretty(&voc_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(voc_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-                    .unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || vocalizations.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if vocalizations.len() > 1 => {
+                            let mid = vocalizations.len() / 2;
+                            let mut both = Box::pin(self.identify_species_llm(&vocalizations[..mid], context)).await;
+                            both.extend(Box::pin(self.identify_species_llm(&vocalizations[mid..], context)).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["vocalization_id"].as_u64()?;
                         let common = v["common_name"].as_str()?.to_string();
@@ -1127,18 +1142,14 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&voc_list, "", 600 + 1024, |v| v.to_string());
-        if fit < vocalizations.len() {
-            let mut out = Box::pin(self.classify_call_types_llm(&vocalizations[..fit])).await;
-            out.extend(Box::pin(self.classify_call_types_llm(&vocalizations[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (22 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 40;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify the behavioral context and call type for each vocalization.
 
 Vocalizations:
-{}
+{list_json}
 
 Call types: Song, Contact, Alarm, Distress, Territorial, Mating_Advertisement,
 Flight_Call, Begging, Warning, Whistle, Click, Stridulation, Echolocation_Pulse, Unknown.
@@ -1151,14 +1162,32 @@ Return ONLY valid JSON array:
   "vocalization_id": N,
   "call_type": "CallTypeName",
   "behavioral_context": "ContextName"
-}}]"#,
-            serde_json::to_string_pretty(&voc_list).unwrap_or_default());
+}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&voc_list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < vocalizations.len() {
+            let mut out = Box::pin(self.classify_call_types_llm(&vocalizations[..fit])).await;
+            out.extend(Box::pin(self.classify_call_types_llm(&vocalizations[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&voc_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(voc_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-                    .unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || vocalizations.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if vocalizations.len() > 1 => {
+                            let mid = vocalizations.len() / 2;
+                            let mut both = Box::pin(self.classify_call_types_llm(&vocalizations[..mid])).await;
+                            both.extend(Box::pin(self.classify_call_types_llm(&vocalizations[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["vocalization_id"].as_u64()?;
                         let ct = v["call_type"].as_str()?.to_string();

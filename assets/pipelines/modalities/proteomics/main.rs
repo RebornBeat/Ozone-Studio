@@ -1344,18 +1344,14 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 1000 + 1024, |v| v.to_string());
-        if fit < proteins.len() {
-            let mut out = Box::pin(self.infer_protein_functions(&proteins[..fit])).await;
-            out.extend(Box::pin(self.infer_protein_functions(&proteins[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (58 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 88;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Infer molecular functions and biological processes for these proteins.
 
 Proteins:
-{}
+{list_json}
 
 Return ONLY valid JSON array:
 [{{
@@ -1364,13 +1360,32 @@ Return ONLY valid JSON array:
   "biological_processes": ["process1", "process2"],
   "subcellular_location": "Nucleus|Cytoplasm|Plasma membrane|Mitochondria|ER|Golgi|Secreted|etc.",
   "domain_class": "kinase|phosphatase|transcription_factor|receptor|channel|protease|etc."
-}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < proteins.len() {
+            let mut out = Box::pin(self.infer_protein_functions(&proteins[..fit])).await;
+            out.extend(Box::pin(self.infer_protein_functions(&proteins[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 1000).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || proteins.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if proteins.len() > 1 => {
+                            let mid = proteins.len() / 2;
+                            let mut both = Box::pin(self.infer_protein_functions(&proteins[..mid])).await;
+                            both.extend(Box::pin(self.infer_protein_functions(&proteins[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["protein_id"].as_u64()?;
                         let fns: Vec<String> = v["molecular_functions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -1397,27 +1412,42 @@ Return ONLY valid JSON array:
         }).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        // one answer of the shape the prompt requests (21 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 32;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Infer the functional effect of each post-translational modification.
+
+PTMs:
+{list_json}
+
+Return ONLY valid JSON array:
+[{{"ptm_id": N, "functional_effect": "brief description of regulatory effect"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < ptms.len() {
             let mut out = Box::pin(self.infer_ptm_effects(&ptms[..fit], proteins)).await;
             out.extend(Box::pin(self.infer_ptm_effects(&ptms[fit..], proteins)).await);
             return out;
         }
 
-        let prompt = format!(r#"
-Infer the functional effect of each post-translational modification.
-
-PTMs:
-{}
-
-Return ONLY valid JSON array:
-[{{"ptm_id": N, "functional_effect": "brief description of regulatory effect"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || ptms.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if ptms.len() > 1 => {
+                            let mid = ptms.len() / 2;
+                            let mut both = Box::pin(self.infer_ptm_effects(&ptms[..mid], proteins)).await;
+                            both.extend(Box::pin(self.infer_ptm_effects(&ptms[mid..], proteins)).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| Some((v["ptm_id"].as_u64()?, v["functional_effect"].as_str()?.to_string())))
                     .collect()
             }

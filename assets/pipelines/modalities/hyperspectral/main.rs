@@ -1039,21 +1039,17 @@ impl PipelineExecutor {
                 })).collect();
                 // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
                 // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-                let fit = window_batch::first_batch_len(&sig_list, "", 1000 + 1024, |v| v.to_string());
-                if fit < sigs.len() {
-                    let mut out = Box::pin(self.identify_materials_from_signatures(&sigs[..fit])).await;
-                    out.extend(Box::pin(self.identify_materials_from_signatures(&sigs[fit..])).await);
-                    return out;
-                }
-
-                let prompt = format!(r#"
+                // one answer of the shape the prompt requests (81 tokens by the shared estimator on a representative row), plus half as much again
+                let reply_item_tokens: usize = 128;
+                // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+                let render = |list_json: &str| format!(r#"
         Identify materials and chemicals from these hyperspectral spectral signatures.
         Each signature includes absorption feature center wavelengths and depths which
         are diagnostic of specific compounds (e.g., O-H at 1400/1900nm → water/hydroxyl,
         C-H at 2300nm → organics, Fe2+ at 900nm → iron minerals, chlorophyll red-edge → vegetation).
 
         Signatures:
-        {}
+        {list_json}
 
         Return ONLY valid JSON array — one entry per signature:
         [{{
@@ -1062,14 +1058,32 @@ impl PipelineExecutor {
           "identified_chemicals": ["compound1", "compound2"],
           "material_class": "SilicateMinereal|OxideMinereal|CarbonateMinereal|ClayMineral|Organic|Vegetation|Water|Soil|Urban|Unknown",
           "key_absorption_assignments": [{{"wavelength_nm": 1400.0, "compound": "O-H stretch", "bond": "hydroxyl"}}]
-        }}]"#,
-                    serde_json::to_string_pretty(&sig_list).unwrap_or_default());
+        }}]"#);
+                // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+                let fit = window_batch::first_batch_len_with_reply(&sig_list, &render(""), reply_item_tokens, |v| v.to_string());
+                if fit < sigs.len() {
+                    let mut out = Box::pin(self.identify_materials_from_signatures(&sigs[..fit])).await;
+                    out.extend(Box::pin(self.identify_materials_from_signatures(&sigs[fit..])).await);
+                    return out;
+                }
 
-                match self.llm_zero_shot(&prompt, 1000).await {
+                let prompt = render(&serde_json::to_string_pretty(&sig_list).unwrap_or_default());
+                match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(sig_list.len(), reply_item_tokens)).await {
                     Ok(raw) => {
                         let json_str = Self::extract_json_array(&raw);
-                        serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-                            .unwrap_or_default()
+                        (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                                // an answer for this batch: it parses and names something
+                                Ok(rows) if !rows.is_empty() || sigs.len() == 1 => rows,
+                                // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                                // split and asked again, down to one item — never an empty answer for many items
+                                _ if sigs.len() > 1 => {
+                                    let mid = sigs.len() / 2;
+                                    let mut both = Box::pin(self.identify_materials_from_signatures(&sigs[..mid])).await;
+                                    both.extend(Box::pin(self.identify_materials_from_signatures(&sigs[mid..])).await);
+                                    return both;
+                                }
+                                _ => Vec::new(),
+                        })
                             .into_iter()
                             .filter_map(|v| {
                                 let id = v["signature_id"].as_u64()?;
@@ -1100,8 +1114,29 @@ impl PipelineExecutor {
                     "feature_id": f.feature_id, "center_wavelength_nm": f.center_wavelength_nm,
                     "depth": f.depth, "width_nm": f.width_nm, "symmetry": f.symmetry,
                 })).collect();
-                for r in window_batch::batches(&items, "", 600 + 1024, |v| v.to_string()) {
-                    let prompt = format!(r#"
+                // 2026-12-05 (register step 0): each batch fits the reading window INCLUDING its answers — one answer per feature at
+                // ABSORPTION_REPLY_ITEM_TOKENS — and each call sends the budget of its own batch (it was a fixed 600 + 1024 and 600 before,
+                // whatever the model's window)
+                let scaffold = Self::absorption_attribution_prompt("");
+                for r in window_batch::batches_with_reply(&items, &scaffold, Self::ABSORPTION_REPLY_ITEM_TOKENS, |v| v.to_string()) {
+                    for v in self.attribute_absorption_features(&items[r]).await {
+                        let Some(id) = v["feature_id"].as_u64() else { continue };
+                        if let Some(f) = features.iter_mut().find(|f| f.feature_id == id) {
+                            f.associated_compound = v["associated_compound"].as_str().map(String::from);
+                            f.molecular_bond = v["molecular_bond"].as_str().map(String::from);
+                        }
+                    }
+                }
+                features
+            }
+
+            /// One answer of the shape the prompt requests (`{"feature_id": 12, "associated_compound": "Water", "molecular_bond": "O-H stretch"}`
+            /// — 21 tokens by the shared estimator), plus half as much again.
+            const ABSORPTION_REPLY_ITEM_TOKENS: usize = 40;
+
+            /// The attribution prompt over a list of measured features. `""` gives the prompt with no features — its scaffold.
+            fn absorption_attribution_prompt(list_json: &str) -> String {
+                format!(r#"
         These absorption features were MEASURED on a reflectance spectrum (continuum-removed; depth 0–1 relative to the continuum).
         For each feature, name the compound and molecular bond it most likely belongs to, or leave both null when none fits.
         Known absorption features by material:
@@ -1114,23 +1149,29 @@ impl PipelineExecutor {
         - Sulfates: 2400nm, 2480nm (S-O stretch)
 
         Measured features:
-        {}
+        {list_json}
 
         Return ONLY valid JSON array:
-        [{{"feature_id": N, "associated_compound": "Water" | null, "molecular_bond": "O-H stretch" | null}}]"#,
-                        serde_json::to_string_pretty(&items[r]).unwrap_or_default());
-                    if let Ok(raw) = self.llm_zero_shot(&prompt, 600).await {
-                        let json_str = Self::extract_json_array(&raw);
-                        for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
-                            let Some(id) = v["feature_id"].as_u64() else { continue };
-                            if let Some(f) = features.iter_mut().find(|f| f.feature_id == id) {
-                                f.associated_compound = v["associated_compound"].as_str().map(String::from);
-                                f.molecular_bond = v["molecular_bond"].as_str().map(String::from);
-                            }
-                        }
+        [{{"feature_id": N, "associated_compound": "Water" | null, "molecular_bond": "O-H stretch" | null}}]"#)
+            }
+
+            /// The model's attribution of one batch of measured features. A reply that does not parse, or names nothing, for more than one
+            /// feature is not an answer: the attempt is captured under this site's name and the batch is split and asked again, down to one
+            /// feature — which then keeps its measurement unattributed (absent, never guessed).
+            async fn attribute_absorption_features(&self, items: &[serde_json::Value]) -> Vec<serde_json::Value> {
+                let prompt = Self::absorption_attribution_prompt(&serde_json::to_string_pretty(items).unwrap_or_default());
+                let Ok(raw) = self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(items.len(), Self::ABSORPTION_REPLY_ITEM_TOKENS)).await else { return Vec::new() };
+                let json_str = Self::extract_json_array(&raw);
+                match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    Ok(rows) if !rows.is_empty() || items.len() == 1 => rows,
+                    _ if items.len() > 1 => {
+                        let mid = items.len() / 2;
+                        let mut both = Box::pin(self.attribute_absorption_features(&items[..mid])).await;
+                        both.extend(Box::pin(self.attribute_absorption_features(&items[mid..])).await);
+                        both
                     }
+                    _ => Vec::new(),
                 }
-                features
             }
 
             async fn infer_semantic_relationships(

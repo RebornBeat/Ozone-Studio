@@ -1215,7 +1215,10 @@ impl PipelineExecutor {
         // window (shared/window_batch.rs all_pairs_plan: k = half of one call's fit) and the plan is NON-recursive (each prompt goes to the
         // single-call `_one`, so a re-split can never loop). Every node pair still appears in some prompt; edges merged, records concatenated.
         let sizes: Vec<usize> = nodes.iter().map(|n| n.content.len() + n.name.as_deref().map(|x| x.len()).unwrap_or(0) + 200).collect();
-        let plan = window_batch::all_pairs_plan(&sizes, "", 700 + 1024);
+        // 2026-12-05 (register step 0): each prompt now fits the reading window INCLUDING its reply — the plan keeps the reserve every
+        // relation call derives from the window (a quarter of it, never under 2,500) free for the answer, and charges the real scaffold
+        // (both were a fixed 700 + 1024 before, whatever the model's window).
+        let plan = window_batch::all_pairs_plan(&sizes, &Self::geographic_relationship_prompt(""), semantic_relations::call_reserve_tokens());
         if plan.len() <= 1 { return self.infer_geographic_relationships_one(nodes).await; }
         let (mut out, mut val): (Vec<(u64, u64, GeoEdgeType, String)>, semantic_relations::Validated) = (Vec::new(), semantic_relations::Validated::default());
         for prompt_ranges in plan {
@@ -1240,10 +1243,66 @@ impl PipelineExecutor {
             "lon": n.point.as_ref().map(|p| p.lon),
         })).collect();
 
-        let prompt = format!(r#"
+        let prompt = Self::geographic_relationship_prompt(&serde_json::to_string_pretty(&node_list).unwrap_or_default());
+        // the reply budget every relation call derives from the reading window (shared/semantic_relations.rs) — the plan kept this much free.
+        // A reply that does not parse, or a call that fails, is asked once more; if it is still not an answer the prompt was NOT judged: said
+        // here and kept as a rejected record (it travels with the graph's rejections), never "no relations".
+        let mut last_error = String::new();
+        for _ in 0..2 {
+            match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
+                Ok(raw) => {
+                    let json_str = Self::extract_json_array(&raw);
+                    match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        Ok(items) => {
+                            let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
+                                "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+                                "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
+                                "relation": v["relation"].as_str().unwrap_or(""),
+                                "evidence": v["evidence"].as_str().unwrap_or(""),
+                            })).collect::<Vec<_>>()});
+                            let entities: Vec<String> = node_list.iter().map(|v| v["node_id"].to_string()).collect();
+                            let source: String = node_list.iter()
+                                .map(|v| format!("{} {} {}", v["node_id"], v["name"].as_str().unwrap_or(""), v["content"].as_str().unwrap_or("")))
+                                .collect::<Vec<_>>().join("\n");
+                            let validated = semantic_relations::validate_mapped(&proposal, &entities, &source);
+                            // Edges come only from the validated accepted set. A raw proposal
+                            // the validator rejected stays in zero_shot_rejected, not an edge.
+                            let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter()
+                                .map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone())))
+                                .collect();
+                            let legacy: Vec<(u64, u64, GeoEdgeType, String)> = items.iter().filter_map(|v| {
+                                let from = v["from_node_id"].as_u64()?;
+                                let to = v["to_node_id"].as_u64()?;
+                                let label = v["relation"].as_str().unwrap_or("").trim().to_string();
+                                if !accepted.contains(&(from.to_string(), to.to_string(), label)) { return None; }
+                                let etype = map_geo_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+                                let reason = v["reason"].as_str().unwrap_or("").to_string();
+                                Some((from, to, etype, reason))
+                            }).collect();
+                            return (legacy, validated);
+                        }
+                        Err(e) => last_error = format!("the reply does not parse: {e}"),
+                    }
+                }
+                Err(e) => last_error = format!("the call failed: {e}"),
+            }
+        }
+        eprintln!("infer_geographic_relationships: the {} nodes of one prompt were NOT judged (asked twice): {}", nodes.len(), last_error);
+        (vec![], semantic_relations::Validated {
+            accepted: Vec::new(),
+            rejected: vec![semantic_relations::RejectedRelation {
+                raw: String::new(),
+                reason: format!("the {} nodes of one all-pairs prompt were NOT judged (asked twice): {}", nodes.len(), last_error),
+            }],
+        })
+    }
+
+    /// The relationship prompt over a node list. `""` gives the prompt with no nodes — its scaffold, which the batch plan charges.
+    fn geographic_relationship_prompt(list_json: &str) -> String {
+        format!(r#"
 Identify geographic relationships between these geospatial features.
 
-Nodes: {}
+Nodes: {list_json}
 
 Available types: LocatedIn, Borders, Adjacent, ConnectsTo, RoutesThrough, ContainsPOI,
 ServedBy, AdministrativePartOf, NeighborOf, VisibleFrom, OnRoute, Affects,
@@ -1253,42 +1312,7 @@ Also give each item "relation" (one of: {}) and "evidence" (a phrase copied exac
 
 Return ONLY valid JSON array:
 [{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "RelationName", "evidence": "exact phrase"}}]"#,
-            serde_json::to_string_pretty(&node_list).unwrap_or_default(),
-            semantic_relations::ZSEI_RELATIONS.join(", "));
-
-        match self.llm_zero_shot(&prompt, 700).await {
-            Ok(raw) => {
-                let json_str = Self::extract_json_array(&raw);
-                let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
-                let proposal = serde_json::json!({"relations": items.iter().map(|v| serde_json::json!({
-                    "from": v["from_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
-                    "to": v["to_node_id"].as_u64().map(|x| x.to_string()).unwrap_or_default(),
-                    "relation": v["relation"].as_str().unwrap_or(""),
-                    "evidence": v["evidence"].as_str().unwrap_or(""),
-                })).collect::<Vec<_>>()});
-                let entities: Vec<String> = node_list.iter().map(|v| v["node_id"].to_string()).collect();
-                let source: String = node_list.iter()
-                    .map(|v| format!("{} {} {}", v["node_id"], v["name"].as_str().unwrap_or(""), v["content"].as_str().unwrap_or("")))
-                    .collect::<Vec<_>>().join("\n");
-                let validated = semantic_relations::validate_mapped(&proposal, &entities, &source);
-                // Edges come only from the validated accepted set. A raw proposal
-                // the validator rejected stays in zero_shot_rejected, not an edge.
-                let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter()
-                    .map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone())))
-                    .collect();
-                let legacy: Vec<(u64, u64, GeoEdgeType, String)> = items.iter().filter_map(|v| {
-                    let from = v["from_node_id"].as_u64()?;
-                    let to = v["to_node_id"].as_u64()?;
-                    let label = v["relation"].as_str().unwrap_or("").trim().to_string();
-                    if !accepted.contains(&(from.to_string(), to.to_string(), label)) { return None; }
-                    let etype = map_geo_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
-                    let reason = v["reason"].as_str().unwrap_or("").to_string();
-                    Some((from, to, etype, reason))
-                }).collect();
-                (legacy, validated)
-            }
-            Err(_) => (vec![], semantic_relations::Validated::default()),
-        }
+            semantic_relations::ZSEI_RELATIONS.join(", "))
     }
 
     async fn classify_region_types_llm(&self, regions: &[GeoRegion]) -> Vec<(u64, String)> {
@@ -1300,23 +1324,38 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
         // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
-        if fit < regions.len() { let mut out = Box::pin(self.classify_region_types_llm(&regions[..fit])).await; out.extend(Box::pin(self.classify_region_types_llm(&regions[fit..])).await); return out; }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (12 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each geographic region type:
 Country, State, Province, County, City, District, Neighborhood, Parcel,
 LandUse, ZoningArea, WatershedBasin, NaturalArea, ProtectedArea, MilitaryZone,
 MaritimeZone, AirspaceZone, CoverageZone
 
-Regions: {}
-Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+Regions: {list_json}
+Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < regions.len() { let mut out = Box::pin(self.classify_region_types_llm(&regions[..fit])).await; out.extend(Box::pin(self.classify_region_types_llm(&regions[fit..])).await); return out; }
 
-        match self.llm_zero_shot(&prompt, 400).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || regions.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if regions.len() > 1 => {
+                            let mid = regions.len() / 2;
+                            let mut both = Box::pin(self.classify_region_types_llm(&regions[..mid])).await;
+                            both.extend(Box::pin(self.classify_region_types_llm(&regions[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| Some((v["region_id"].as_u64()?, v["region_type"].as_str()?.to_string())))
                     .collect()
             }
@@ -1328,31 +1367,57 @@ Return ONLY valid JSON array: [{{"region_id": N, "region_type": "TypeName"}}]"#,
     /// model (invented positions). NOW the whole text is read in spans of whole lines sized to the READING window (shared/window_batch.rs);
     /// references are merged by (name, type); coordinates are NOT asked of the model (None) — positions come from a geocoder tool (a missing
     /// tool, recorded in the register), never a guess. Called by the `ExtractPlaceReferences` action (2026-12-01).
+    /// 2026-12-05 (register step 0): each span fits the reading window INCLUDING its reply — the reserve every relation call derives from the
+    /// window is kept free for the answer (it was a fixed 400 + 1024 before), and the call sends that derived budget. A reply that does not
+    /// parse for a span of several lines is not an answer: the attempt is captured under this site's name and the span is split and asked
+    /// again, down to one line.
     async fn extract_place_references_from_text_llm(&self, text: &str) -> Vec<(String, String, Option<f64>, Option<f64>)> {
         let lines: Vec<&str> = text.lines().collect();
         let mut out: Vec<(String, String, Option<f64>, Option<f64>)> = Vec::new();
-        for r in window_batch::batches(&lines, "", 400 + 1024, |l| l.to_string()) {
-            let span = lines[r].join("\n");
-            if span.trim().is_empty() { continue; }
-            let prompt = format!(r#"
-Extract all geographic place references from this text.
-For each reference: name and type (city/country/region/address/landmark/etc.). Do not give coordinates.
-
-Text: {}
-
-Return ONLY valid JSON array:
-[{{"name": "...", "type": "..."}}]"#,
-                span);
-            if let Ok(raw) = self.llm_zero_shot(&prompt, 400).await {
-                let json_str = Self::extract_json_array(&raw);
-                for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
-                    let Some(name) = v["name"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) else { continue };
-                    let ptype = v["type"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| "untyped".to_string());
-                    if !out.iter().any(|o| o.0 == name && o.1 == ptype) { out.push((name, ptype, None, None)); }
-                }
+        let scaffold = Self::place_references_prompt("");
+        for r in window_batch::batches(&lines, &scaffold, semantic_relations::call_reserve_tokens(), |l| l.to_string()) {
+            for (name, ptype) in self.extract_place_references_from_lines(&lines[r]).await {
+                if !out.iter().any(|o| o.0 == name && o.1 == ptype) { out.push((name, ptype, None, None)); }
             }
         }
         out
+    }
+
+    /// The place references of one span of whole lines. An empty list is a real answer (a span may hold no reference); a reply that does
+    /// not parse is not — for several lines the span is split and asked again.
+    async fn extract_place_references_from_lines(&self, lines: &[&str]) -> Vec<(String, String)> {
+        let span = lines.join("\n");
+        if span.trim().is_empty() { return vec![]; }
+        let prompt = Self::place_references_prompt(&span);
+        let Ok(raw) = self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await else { return vec![] };
+        let json_str = Self::extract_json_array(&raw);
+        let rows = match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+            Ok(rows) => rows,
+            Err(_) if lines.len() > 1 => {
+                let mid = lines.len() / 2;
+                let mut both = Box::pin(self.extract_place_references_from_lines(&lines[..mid])).await;
+                both.extend(Box::pin(self.extract_place_references_from_lines(&lines[mid..])).await);
+                return both;
+            }
+            Err(_) => Vec::new(),
+        };
+        rows.into_iter().filter_map(|v| {
+            let name = v["name"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty())?;
+            let ptype = v["type"].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| "untyped".to_string());
+            Some((name, ptype))
+        }).collect()
+    }
+
+    /// The extraction prompt over a span of text. `""` gives the prompt with no text — its scaffold, which the span plan charges.
+    fn place_references_prompt(text: &str) -> String {
+        format!(r#"
+Extract all geographic place references from this text.
+For each reference: name and type (city/country/region/address/landmark/etc.). Do not give coordinates.
+
+Text: {text}
+
+Return ONLY valid JSON array:
+[{{"name": "...", "type": "..."}}]"#)
     }
 
     /// Dijkstra shortest path (simplified, works on geo graph node centroids)

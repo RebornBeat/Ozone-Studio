@@ -1437,35 +1437,50 @@ Return ONLY valid JSON array:
             }).collect();
         }
         }
-        let fit = window_batch::first_batch_len(&pw_info, &genes, 800 + 1024, |v| v.to_string());
-        if fit < pathways.len() {
-            let mut out = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..fit])).await;
-            out.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (12 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Pathway enrichment judgement.
 
 Query gene list ({}):
 {}
 
 Pathways (with gene membership where known):
-{}
+{list_json}
 
 For EACH pathway answer whether the query genes are enriched in it (substantial overlap between the query genes and the pathway's genes,
 or, where membership is not listed, the pathway's known genes). Answer yes or no only; give no score.
 
 Return ONLY valid JSON array:
 [{{"pathway_id": "id", "enriched": "yes" | "no"}}]"#,
-            gene_list.len(),
-            genes,
-            serde_json::to_string_pretty(&pw_info).unwrap_or_default());
+                        gene_list.len(),
+                        genes);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&pw_info, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < pathways.len() {
+            let mut out = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..fit])).await;
+            out.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 800).await {
+        let prompt = render(&serde_json::to_string_pretty(&pw_info).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(pw_info.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || pathways.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if pathways.len() > 1 => {
+                            let mid = pathways.len() / 2;
+                            let mut both = Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[..mid])).await;
+                            both.extend(Box::pin(self.compute_pathway_enrichment_llm(gene_list, &pathways[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                })
                     .into_iter()
                     .filter_map(|v| {
                         let id = v["pathway_id"].as_str()?.to_string();

@@ -972,18 +972,14 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
-        if fit < hotspots.len() {
-            let mut out = Box::pin(self.classify_hotspots_llm(&hotspots[..fit], context)).await;
-            out.extend(Box::pin(self.classify_hotspots_llm(&hotspots[fit..], context)).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (27 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 48;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each thermal hotspot in this context: {}
 
 Hotspots (temperatures in °C, delta_T above background in K):
-{}
+{list_json}
 
 Classification options:
 IndustrialEquipment, ElectricalFault, Fire, Combustion, BiologicalMetabolism,
@@ -992,12 +988,32 @@ VehicleEngine, PowerLine, Building_HVAC, Unknown
 
 Return ONLY valid JSON array:
 [{{"hotspot_id": N, "classification": "ClassName", "reasoning": "brief"}}]"#,
-            context, serde_json::to_string_pretty(&list).unwrap_or_default());
+                        context);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < hotspots.len() {
+            let mut out = Box::pin(self.classify_hotspots_llm(&hotspots[..fit], context)).await;
+            out.extend(Box::pin(self.classify_hotspots_llm(&hotspots[fit..], context)).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || hotspots.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if hotspots.len() > 1 => {
+                            let mid = hotspots.len() / 2;
+                            let mut both = Box::pin(self.classify_hotspots_llm(&hotspots[..mid], context)).await;
+                            both.extend(Box::pin(self.classify_hotspots_llm(&hotspots[mid..], context)).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                })
                     .into_iter().filter_map(|v| Some((v["hotspot_id"].as_u64()?, v["classification"].as_str()?.to_string())))
                     .collect()
             }
@@ -1016,18 +1032,14 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 500 + 1024, |v| v.to_string());
-        if fit < zones.len() {
-            let mut out = Box::pin(self.classify_material_zones_llm(&zones[..fit])).await;
-            out.extend(Box::pin(self.classify_material_zones_llm(&zones[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (26 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 40;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Identify the most likely material for each thermal zone based on temperature and emissivity.
 
 Zones:
-{}
+{list_json}
 
 Material options:
 Metal_High_Emissivity, Metal_Low_Emissivity, Concrete, Asphalt, Vegetation,
@@ -1035,13 +1047,32 @@ Water, Soil_Dry, Soil_Wet, Rock, Wood, Plastic, Glass, Ceramic, Organic_Tissue,
 Insulation, Paint_Coated, Unknown
 
 Return ONLY valid JSON array:
-[{{"zone_id": N, "inferred_material": "MaterialClass", "reasoning": "brief"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+[{{"zone_id": N, "inferred_material": "MaterialClass", "reasoning": "brief"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < zones.len() {
+            let mut out = Box::pin(self.classify_material_zones_llm(&zones[..fit])).await;
+            out.extend(Box::pin(self.classify_material_zones_llm(&zones[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 500).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || zones.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if zones.len() > 1 => {
+                            let mid = zones.len() / 2;
+                            let mut both = Box::pin(self.classify_material_zones_llm(&zones[..mid])).await;
+                            both.extend(Box::pin(self.classify_material_zones_llm(&zones[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                })
                     .into_iter().filter_map(|v| Some((v["zone_id"].as_u64()?, v["inferred_material"].as_str()?.to_string())))
                     .collect()
             }
@@ -1142,30 +1173,45 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 400 + 1024, |v| v.to_string());
+        // one answer of the shape the prompt requests (30 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 48;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Interpret these biological thermal signatures for medical or veterinary significance.
+
+Signatures:
+{list_json}
+
+Consider: fever (>38.5°C for humans), hypothermia (<35°C), inflammation (asymmetric hotspot),
+good circulation (symmetric, normal delta_T), poor circulation (cold extremities).
+
+Return ONLY valid JSON array:
+[{{"signature_id": N, "medical_note": "interpretation"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < sigs.len() {
             let mut out = Box::pin(self.interpret_biological_signatures_llm(&sigs[..fit])).await;
             out.extend(Box::pin(self.interpret_biological_signatures_llm(&sigs[fit..])).await);
             return out;
         }
 
-        let prompt = format!(r#"
-Interpret these biological thermal signatures for medical or veterinary significance.
-
-Signatures:
-{}
-
-Consider: fever (>38.5°C for humans), hypothermia (<35°C), inflammation (asymmetric hotspot),
-good circulation (symmetric, normal delta_T), poor circulation (cold extremities).
-
-Return ONLY valid JSON array:
-[{{"signature_id": N, "medical_note": "interpretation"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 400).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || sigs.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if sigs.len() > 1 => {
+                            let mid = sigs.len() / 2;
+                            let mut both = Box::pin(self.interpret_biological_signatures_llm(&sigs[..mid])).await;
+                            both.extend(Box::pin(self.interpret_biological_signatures_llm(&sigs[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                })
                     .into_iter().filter_map(|v| Some((v["signature_id"].as_u64()?, v["medical_note"].as_str()?.to_string())))
                     .collect()
             }

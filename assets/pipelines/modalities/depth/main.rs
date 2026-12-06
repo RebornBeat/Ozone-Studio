@@ -1001,10 +1001,10 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
         // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
-        if fit < clusters.len() { let mut out = Box::pin(self.classify_clusters_llm(&clusters[..fit])).await; out.extend(Box::pin(self.classify_clusters_llm(&clusters[fit..])).await); return out; }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (31 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 48;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each 3D point cloud cluster by object type.
 
 Options: Ground, Vegetation_Low, Vegetation_High, Building, Wall, Roof, Vehicle_Car,
@@ -1012,16 +1012,31 @@ Vehicle_Truck, Vehicle_Motorcycle, Pedestrian, Pole, Wire, Traffic_Sign, Furnitu
 Debris, Water, Road_Surface, Sidewalk, Unknown
 
 Clusters:
-{}
+{list_json}
 
 Return ONLY valid JSON array:
-[{{"cluster_id": N, "class_label": "Label", "reasoning": "brief"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+[{{"cluster_id": N, "class_label": "Label", "reasoning": "brief"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < clusters.len() { let mut out = Box::pin(self.classify_clusters_llm(&clusters[..fit])).await; out.extend(Box::pin(self.classify_clusters_llm(&clusters[fit..])).await); return out; }
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || clusters.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if clusters.len() > 1 => {
+                            let mid = clusters.len() / 2;
+                            let mut both = Box::pin(self.classify_clusters_llm(&clusters[..mid])).await;
+                            both.extend(Box::pin(self.classify_clusters_llm(&clusters[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                })
                     .into_iter()
                     .filter_map(|v| Some((v["cluster_id"].as_u64()?, v["class_label"].as_str()?.to_string(), v["reasoning"].as_str().unwrap_or("").to_string())))
                     .collect()

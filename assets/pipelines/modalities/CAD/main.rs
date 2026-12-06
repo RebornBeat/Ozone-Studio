@@ -1114,7 +1114,10 @@ impl PipelineExecutor {
         // 2026-11-27: was `.take(30)` (a silent cut) → every PAIR of 15-feature batches. E9 (2026-12-01): batch size from the READING window
         // (shared/window_batch.rs all_pairs_plan) and NON-recursive (each prompt goes to the single-call `_one`). Every pair still covered.
         let sizes: Vec<usize> = features.iter().map(|f| f.name.len() + f.parameters.len() * 28 + 120).collect();
-        let plan = window_batch::all_pairs_plan(&sizes, "", 800 + 1024);
+        // 2026-12-05 (register step 0): each prompt now fits the reading window INCLUDING its reply — the plan keeps the reserve every
+        // relation call derives from the window (a quarter of it, never under 2,500) free for the answer, and charges the real scaffold
+        // (both were a fixed 800 + 1024 before, whatever the model's window).
+        let plan = window_batch::all_pairs_plan(&sizes, &Self::feature_relationship_prompt(""), semantic_relations::call_reserve_tokens());
         if plan.len() <= 1 { return self.infer_feature_relationships_one(features).await; }
         let mut out: Vec<(u64, u64, CADEdgeType, String)> = Vec::new();
         for prompt_ranges in plan {
@@ -1122,6 +1125,21 @@ impl PipelineExecutor {
             for r in self.infer_feature_relationships_one(&combined).await { if !out.iter().any(|o| o.0 == r.0 && o.1 == r.1 && std::mem::discriminant(&o.2) == std::mem::discriminant(&r.2)) { out.push(r); } }
         }
         out
+    }
+
+    /// The relationship prompt over a feature list. `""` gives the prompt with no features — its scaffold, which the batch plan charges.
+    fn feature_relationship_prompt(list_json: &str) -> String {
+        format!(r#"
+Analyze these CAD features and identify functional/semantic relationships beyond the parent-child tree.
+
+Features:
+{list_json}
+
+Available edge types: FunctionalRole, Affects, Enables, Prevents, DerivedFrom, SimilarTo,
+ConstraintLimitsDeformation, ToleranceAffectsAssemblyFit, Performs, CausedBy
+
+Return ONLY valid JSON array:
+[{{"from_feature_id": N, "to_feature_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#)
     }
 
     async fn infer_feature_relationships_one(&self, features: &[FeatureInfo]) -> Vec<(u64, u64, CADEdgeType, String)> {
@@ -1133,33 +1151,32 @@ impl PipelineExecutor {
             "children": f.child_feature_ids.len(),
         })).collect();
 
-        let prompt = format!(r#"
-Analyze these CAD features and identify functional/semantic relationships beyond the parent-child tree.
-
-Features:
-{}
-
-Available edge types: FunctionalRole, Affects, Enables, Prevents, DerivedFrom, SimilarTo,
-ConstraintLimitsDeformation, ToleranceAffectsAssemblyFit, Performs, CausedBy
-
-Return ONLY valid JSON array:
-[{{"from_feature_id": N, "to_feature_id": M, "edge_type": "TypeName", "reason": "brief"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 600).await {
-            Ok(raw) => {
-                let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
-                    .filter_map(|v| {
-                        let from = v["from_feature_id"].as_u64()?;
-                        let to = v["to_feature_id"].as_u64()?;
-                        let etype = map_cad_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
-                        let reason = v["reason"].as_str().unwrap_or("").to_string();
-                        Some((from, to, etype, reason))
-                    }).collect()
+        let prompt = Self::feature_relationship_prompt(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        // the reply budget every relation call derives from the reading window (shared/semantic_relations.rs) — the plan kept this much free.
+        // A reply that does not parse, or a call that fails, is asked once more; if it is still not an answer the prompt was NOT judged —
+        // said here, with every attempt captured under this site's name — and never becomes "no relations".
+        let mut last_error = String::new();
+        for _ in 0..2 {
+            match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
+                Ok(raw) => {
+                    let json_str = Self::extract_json_array(&raw);
+                    match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        Ok(items) => return items.into_iter()
+                            .filter_map(|v| {
+                                let from = v["from_feature_id"].as_u64()?;
+                                let to = v["to_feature_id"].as_u64()?;
+                                let etype = map_cad_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
+                                let reason = v["reason"].as_str().unwrap_or("").to_string();
+                                Some((from, to, etype, reason))
+                            }).collect(),
+                        Err(e) => last_error = format!("the reply does not parse: {e}"),
+                    }
+                }
+                Err(e) => last_error = format!("the call failed: {e}"),
             }
-            Err(_) => vec![],
         }
+        eprintln!("infer_feature_relationships: the {} features of one prompt were NOT judged (asked twice): {}", features.len(), last_error);
+        Vec::new()
     }
 
     /// (from, to, raw label) for each validated accepted relation. The raw label

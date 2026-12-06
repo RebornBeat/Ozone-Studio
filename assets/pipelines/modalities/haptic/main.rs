@@ -1178,24 +1178,38 @@ Return ONLY valid JSON array of material candidates (most likely first):
         })).collect();
         // E9 (2026-12-01): batch size = the READING window's fit of these prompt items (shared/window_batch.rs), not a fixed 20 (each item
         // is classified on its own, so batches are safe; split and recursed in order — every item is sent).
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
-        if fit < events.len() { let mut out = Box::pin(self.classify_contact_events_llm(&events[..fit])).await; out.extend(Box::pin(self.classify_contact_events_llm(&events[fit..])).await); return out; }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (29 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 48;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each contact event type:
 InitialContact, SlidingContact, RollingContact, GraspContact, TappingImpact,
 GlidingStroke, PunchingIndentation, VibrotactileStimulation, Palpation, Unknown.
 
-Events: {}
+Events: {list_json}
 Return ONLY valid JSON array:
-[{{"event_id": N, "contact_type": "TypeName", "reasoning": "brief"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+[{{"event_id": N, "contact_type": "TypeName", "reasoning": "brief"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < events.len() { let mut out = Box::pin(self.classify_contact_events_llm(&events[..fit])).await; out.extend(Box::pin(self.classify_contact_events_llm(&events[fit..])).await); return out; }
 
-        match self.llm_zero_shot(&prompt, 400).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str)
-                    .unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || events.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if events.len() > 1 => {
+                            let mid = events.len() / 2;
+                            let mut both = Box::pin(self.classify_contact_events_llm(&events[..mid])).await;
+                            both.extend(Box::pin(self.classify_contact_events_llm(&events[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["event_id"].as_u64()?;
                         let ct = match v["contact_type"].as_str().unwrap_or("Unknown") {

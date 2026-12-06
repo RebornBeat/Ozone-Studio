@@ -1216,31 +1216,46 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&sig_list, "", 400 + 1024, |v| v.to_string());
+        // one answer of the shape the prompt requests (13 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Infer likely brain regions for these neural recording channels based on signal properties.
+For motor BCI: high gamma in motor cortex (M1/PMC), beta in M1/SMA.
+For visual BCI: alpha in occipital (V1/V2), SSVEP in V1/MT.
+
+Signals:
+{list_json}
+
+Regions: M1, S1, PMC, SMA, PFC, DLPFC, PPC, V1, V2, MT, BrocaArea, STG, Hippocampus, Thalamus, Unknown.
+
+Return ONLY valid JSON array:
+[{{"signal_id": N, "brain_region": "RegionName"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&sig_list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < signals.len() {
             let mut out = Box::pin(self.infer_brain_regions(&signals[..fit])).await;
             out.extend(Box::pin(self.infer_brain_regions(&signals[fit..])).await);
             return out;
         }
 
-        let prompt = format!(r#"
-Infer likely brain regions for these neural recording channels based on signal properties.
-For motor BCI: high gamma in motor cortex (M1/PMC), beta in M1/SMA.
-For visual BCI: alpha in occipital (V1/V2), SSVEP in V1/MT.
-
-Signals:
-{}
-
-Regions: M1, S1, PMC, SMA, PFC, DLPFC, PPC, V1, V2, MT, BrocaArea, STG, Hippocampus, Thalamus, Unknown.
-
-Return ONLY valid JSON array:
-[{{"signal_id": N, "brain_region": "RegionName"}}]"#,
-            serde_json::to_string_pretty(&sig_list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 400).await {
+        let prompt = render(&serde_json::to_string_pretty(&sig_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(sig_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || signals.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if signals.len() > 1 => {
+                            let mid = signals.len() / 2;
+                            let mut both = Box::pin(self.infer_brain_regions(&signals[..mid])).await;
+                            both.extend(Box::pin(self.infer_brain_regions(&signals[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| Some((v["signal_id"].as_u64()?, v["brain_region"].as_str()?.to_string())))
                     .collect()
             }
@@ -1260,14 +1275,10 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&epoch_list, "", 800 + 1024, |v| v.to_string());
-        if fit < epochs.len() {
-            let mut out = Box::pin(self.classify_motor_imagery_epochs(&epochs[..fit])).await;
-            out.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (30 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 48;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify motor imagery epochs based on EEG features.
 Beta ERD (event-related desynchronization) is the main marker for motor imagery.
 Left hand MI: right hemisphere C3 beta ERD.
@@ -1276,16 +1287,35 @@ Foot MI: vertex Cz beta ERD.
 Rest: bilateral beta synchronization.
 
 Epochs:
-{}
+{list_json}
 
 Return ONLY valid JSON array:
-[{{"epoch_id": N, "decoded_label": "Left|Right|Foot|Tongue|Rest|Unknown", "probabilities": {{"Left": 0.0, "Right": 0.0, "Foot": 0.0, "Rest": 0.0}}}}]"#,
-            serde_json::to_string_pretty(&epoch_list).unwrap_or_default());
+[{{"epoch_id": N, "decoded_label": "Left|Right|Foot|Tongue|Rest|Unknown", "probabilities": {{"Left": 0.0, "Right": 0.0, "Foot": 0.0, "Rest": 0.0}}}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&epoch_list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < epochs.len() {
+            let mut out = Box::pin(self.classify_motor_imagery_epochs(&epochs[..fit])).await;
+            out.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 800).await {
+        let prompt = render(&serde_json::to_string_pretty(&epoch_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(epoch_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || epochs.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if epochs.len() > 1 => {
+                            let mid = epochs.len() / 2;
+                            let mut both = Box::pin(self.classify_motor_imagery_epochs(&epochs[..mid])).await;
+                            both.extend(Box::pin(self.classify_motor_imagery_epochs(&epochs[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["epoch_id"].as_u64()?;
                         let label = v["decoded_label"].as_str()?.to_string();
@@ -1318,22 +1348,30 @@ Return ONLY valid JSON array:
             "sample_entropy": f.sample_entropy,
         });
         let all: Vec<serde_json::Value> = features_list.iter().enumerate().map(|(i, f)| item(i, f)).collect();
-        let ctx_chars = all.first().map(|v| v.to_string().len()).unwrap_or(0);
         let mut out = Vec::new();
-        for r in window_batch::batches(&all, &" ".repeat(ctx_chars), 500 + 1024, |v| v.to_string()) {
+        // 2026-12-05 (register step 0): the batch fits the READING window INCLUDING its answers (shared/window_batch.rs), the scaffold
+        // charged to it is the real prompt with one context window, and the reply budget is the batch's own (it was a fixed 500 + 1024 and
+        // 500 before, whatever the model's window). The function keeps its legacy status (no caller; do not wire).
+        let scaffold = Self::cognitive_state_prompt(all.first().map(Self::cognitive_state_context).as_deref().unwrap_or(""), "");
+        for r in window_batch::batches_with_reply(&all, &scaffold, Self::COGNITIVE_REPLY_ITEM_TOKENS, |v| v.to_string()) {
             let prev = if r.start > 0 { Some(all[r.start - 1].clone()) } else { None };
             out.extend(self.estimate_cognitive_states_batch(&all[r.clone()], prev).await);
         }
         out
     }
 
-    async fn estimate_cognitive_states_batch(&self, feat_list: &[serde_json::Value], prev: Option<serde_json::Value>) -> Vec<(usize, f32, f32, f32)> {
-        let context = match &prev {
-            Some(p) => format!("\nPreceding window (context only — do NOT estimate it): {}\n", p),
-            None => String::new(),
-        };
+    /// One answer of the shape the prompt requests (`{"index": 12, "workload": 0.62, "attention": 0.48, "fatigue": 0.3}` — 16 tokens by the
+    /// shared estimator), plus half as much again.
+    const COGNITIVE_REPLY_ITEM_TOKENS: usize = 24;
 
-        let prompt = format!(r#"
+    /// The read-only context line a batch carries for its first window.
+    fn cognitive_state_context(prev: &serde_json::Value) -> String {
+        format!("\nPreceding window (context only — do NOT estimate it): {prev}\n")
+    }
+
+    /// The estimation prompt over a list of feature windows. `""` for the list gives the prompt with no windows — its scaffold.
+    fn cognitive_state_prompt(context: &str, list_json: &str) -> String {
+        format!(r#"
 Estimate cognitive states from EEG features.
 Known mappings:
 - High theta/alpha ratio → high workload
@@ -1343,18 +1381,37 @@ Known mappings:
 - High frontal asymmetry (positive) → approach motivation, positive affect
 - Low entropy → monotonous/fatigued; high entropy → complex activity
 
-{}Features:
-{}
+{context}Features:
+{list_json}
 
 Return ONLY valid JSON array:
-[{{"index": N, "workload": 0.0_to_1.0, "attention": 0.0_to_1.0, "fatigue": 0.0_to_1.0}}]"#,
-            context,
-            serde_json::to_string_pretty(&feat_list).unwrap_or_default());
+[{{"index": N, "workload": 0.0_to_1.0, "attention": 0.0_to_1.0, "fatigue": 0.0_to_1.0}}]"#)
+    }
 
-        match self.llm_zero_shot(&prompt, 500).await {
+    async fn estimate_cognitive_states_batch(&self, feat_list: &[serde_json::Value], prev: Option<serde_json::Value>) -> Vec<(usize, f32, f32, f32)> {
+        let context = match &prev {
+            Some(p) => Self::cognitive_state_context(p),
+            None => String::new(),
+        };
+
+        let prompt = Self::cognitive_state_prompt(&context, &serde_json::to_string_pretty(feat_list).unwrap_or_default());
+
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(feat_list.len(), Self::COGNITIVE_REPLY_ITEM_TOKENS)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    // an answer for this batch: it parses and names something
+                    Ok(rows) if !rows.is_empty() || feat_list.len() == 1 => rows,
+                    // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                    // split and asked again, down to one window; every answer carries the GLOBAL index, so halves join without a shift
+                    _ if feat_list.len() > 1 => {
+                        let mid = feat_list.len() / 2;
+                        let mut both = Box::pin(self.estimate_cognitive_states_batch(&feat_list[..mid], prev)).await;
+                        both.extend(Box::pin(self.estimate_cognitive_states_batch(&feat_list[mid..], Some(feat_list[mid - 1].clone()))).await);
+                        return both;
+                    }
+                    _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let idx = v["index"].as_u64()? as usize;
                         // 2026-12-01 (no fabricated values): a missing field was defaulted to 0.5 / 0.5 / 0.2 — invented numbers. Now a reply

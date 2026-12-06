@@ -1058,18 +1058,14 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&host_list, "", 600 + 1024, |v| v.to_string());
-        if fit < hosts.len() {
-            let mut out = Box::pin(self.classify_hosts_llm(&hosts[..fit])).await;
-            out.extend(Box::pin(self.classify_hosts_llm(&hosts[fit..])).await);
-            return out;
-        }
-
-        let prompt = format!(r#"
+        // one answer of the shape the prompt requests (18 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 32;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
 Classify each network host based on its characteristics.
 
 Hosts:
-{}
+{list_json}
 
 Host type options: Server, Workstation, Router, Switch, Firewall, Printer, IoT, Phone, LoadBalancer, Hypervisor, Container
 Criticality options: Low, Medium, High, Critical
@@ -1078,13 +1074,32 @@ Consider: servers with many open ports are High/Critical; IoT devices are typica
 infrastructure devices (routers/switches/firewalls) are Critical.
 
 Return ONLY valid JSON array:
-[{{"host_id": N, "host_type": "TypeName", "criticality": "Level"}}]"#,
-            serde_json::to_string_pretty(&host_list).unwrap_or_default());
+[{{"host_id": N, "host_type": "TypeName", "criticality": "Level"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&host_list, &render(""), reply_item_tokens, |v| v.to_string());
+        if fit < hosts.len() {
+            let mut out = Box::pin(self.classify_hosts_llm(&hosts[..fit])).await;
+            out.extend(Box::pin(self.classify_hosts_llm(&hosts[fit..])).await);
+            return out;
+        }
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&host_list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(host_list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || hosts.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if hosts.len() > 1 => {
+                            let mid = hosts.len() / 2;
+                            let mut both = Box::pin(self.classify_hosts_llm(&hosts[..mid])).await;
+                            both.extend(Box::pin(self.classify_hosts_llm(&hosts[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| {
                         let id = v["host_id"].as_u64()?;
                         let ht = match v["host_type"].as_str().unwrap_or("Unknown") {

@@ -996,29 +996,44 @@ impl PipelineExecutor {
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 600 + 1024, |v| v.to_string());
+        // one answer of the shape the prompt requests (20 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 32;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Classify each RF signal's modulation type and likely protocol/application.
+
+Signals:
+{list_json}
+
+Modulation options: AM, FM, SSB_USB, SSB_LSB, BPSK, QPSK, QAM16, QAM64, QAM256, OFDM, FSK2, GMSK, FHSS, DSSS, WiFi_OFDM, LTE_OFDM, NR5G, GSM_GMSK, ADS_B, AIS, LoRa, Bluetooth, Unknown
+
+Return ONLY valid JSON array:
+[{{"signal_id": N, "modulation": "ModType", "protocol_hint": "protocol_or_application"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < signals.len() {
             let mut out = Box::pin(self.classify_signals_llm(&signals[..fit])).await;
             out.extend(Box::pin(self.classify_signals_llm(&signals[fit..])).await);
             return out;
         }
 
-        let prompt = format!(r#"
-Classify each RF signal's modulation type and likely protocol/application.
-
-Signals:
-{}
-
-Modulation options: AM, FM, SSB_USB, SSB_LSB, BPSK, QPSK, QAM16, QAM64, QAM256, OFDM, FSK2, GMSK, FHSS, DSSS, WiFi_OFDM, LTE_OFDM, NR5G, GSM_GMSK, ADS_B, AIS, LoRa, Bluetooth, Unknown
-
-Return ONLY valid JSON array:
-[{{"signal_id": N, "modulation": "ModType", "protocol_hint": "protocol_or_application"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 600).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || signals.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if signals.len() > 1 => {
+                            let mid = signals.len() / 2;
+                            let mut both = Box::pin(self.classify_signals_llm(&signals[..mid])).await;
+                            both.extend(Box::pin(self.classify_signals_llm(&signals[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| Some((v["signal_id"].as_u64()?, v["modulation"].as_str()?.to_string(), v["protocol_hint"].as_str().unwrap_or("").to_string())))
                     .collect()
             }
@@ -1037,26 +1052,41 @@ Return ONLY valid JSON array:
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.
-        let fit = window_batch::first_batch_len(&list, "", 300 + 1024, |v| v.to_string());
+        // one answer of the shape the prompt requests (13 tokens by the shared estimator on a representative row), plus half as much again
+        let reply_item_tokens: usize = 24;
+        // the prompt with no items in it is what each batch is charged for; the same text renders every batch
+        let render = |list_json: &str| format!(r#"
+Classify each RF emitter type:
+CivilianAircraft, MilitaryAircraft, Vessel, GroundVehicle, BaseStation,
+WiFiAP, CellTower, Satellite, Radar, Jammer, IoTDevice, HandheldRadio, Broadcast, Unknown.
+
+Emitters: {list_json}
+Return ONLY valid JSON array: [{{"emitter_id": N, "emitter_class": "ClassName"}}]"#);
+        // the batch fits the READING window INCLUDING its answers (shared/window_batch.rs); split and recursed in order — every item is sent
+        let fit = window_batch::first_batch_len_with_reply(&list, &render(""), reply_item_tokens, |v| v.to_string());
         if fit < emitters.len() {
             let mut out = Box::pin(self.classify_emitters_llm(&emitters[..fit])).await;
             out.extend(Box::pin(self.classify_emitters_llm(&emitters[fit..])).await);
             return out;
         }
 
-        let prompt = format!(r#"
-Classify each RF emitter type:
-CivilianAircraft, MilitaryAircraft, Vessel, GroundVehicle, BaseStation,
-WiFiAP, CellTower, Satellite, Radar, Jammer, IoTDevice, HandheldRadio, Broadcast, Unknown.
-
-Emitters: {}
-Return ONLY valid JSON array: [{{"emitter_id": N, "emitter_class": "ClassName"}}]"#,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
-
-        match self.llm_zero_shot(&prompt, 300).await {
+        let prompt = render(&serde_json::to_string_pretty(&list).unwrap_or_default());
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(list.len(), reply_item_tokens)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default().into_iter()
+                (match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                        // an answer for this batch: it parses and names something
+                        Ok(rows) if !rows.is_empty() || emitters.len() == 1 => rows,
+                        // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                        // split and asked again, down to one item — never an empty answer for many items
+                        _ if emitters.len() > 1 => {
+                            let mid = emitters.len() / 2;
+                            let mut both = Box::pin(self.classify_emitters_llm(&emitters[..mid])).await;
+                            both.extend(Box::pin(self.classify_emitters_llm(&emitters[mid..])).await);
+                            return both;
+                        }
+                        _ => Vec::new(),
+                }).into_iter()
                     .filter_map(|v| Some((v["emitter_id"].as_u64()?, v["emitter_class"].as_str()?.to_string())))
                     .collect()
             }

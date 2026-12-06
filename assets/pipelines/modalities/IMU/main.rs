@@ -1321,27 +1321,29 @@ impl PipelineExecutor {
         });
         let sized: Vec<serde_json::Value> = features.iter().map(|f| item(f)).collect();
         let mut out: Vec<MotionClass> = Vec::with_capacity(features.len());
-        // reserve room for the one context window each later batch carries
-        let ctx_chars = sized.first().map(|v| v.to_string().len()).unwrap_or(0);
-        for r in window_batch::batches(&sized, &" ".repeat(ctx_chars), 400 + 1024, |v| v.to_string()) {
+        // 2026-12-05 (register step 0): the batch fits the READING window INCLUDING its answers (shared/window_batch.rs) — one answer per
+        // window at MOTION_REPLY_ITEM_TOKENS — and the scaffold charged to it is the real prompt with one context window (it was a fixed
+        // 400 + 1024 before, whatever the model's window)
+        let scaffold = Self::motion_classification_prompt(window_duration_sec, sized.first().map(|v| Self::motion_context(v)).as_deref().unwrap_or(""), "");
+        for r in window_batch::batches_with_reply(&sized, &scaffold, Self::MOTION_REPLY_ITEM_TOKENS, |v| v.to_string()) {
             let prev = if r.start > 0 { Some(item(&features[r.start - 1])) } else { None };
             out.extend(self.classify_motion_batch(&sized[r.clone()], prev, window_duration_sec).await);
         }
         out
     }
 
-    async fn classify_motion_batch(&self, items: &[serde_json::Value], prev: Option<serde_json::Value>, window_duration_sec: f32) -> Vec<MotionClass> {
-        let list: Vec<serde_json::Value> = items.iter().enumerate().map(|(i, v)| {
-            let mut v = v.clone();
-            v["window"] = serde_json::json!(i);
-            v
-        }).collect();
-        let context = match &prev {
-            Some(p) => format!("\nPreceding window (context only — do NOT classify it): {}\n", p),
-            None => String::new(),
-        };
+    /// One answer of the shape the motion prompt requests (`{"window": 0, "class": "Walking"}` — 10 tokens by the shared estimator), plus
+    /// half as much again.
+    const MOTION_REPLY_ITEM_TOKENS: usize = 16;
 
-        let prompt = format!(r#"
+    /// The read-only context line a batch carries for its first window.
+    fn motion_context(prev: &serde_json::Value) -> String {
+        format!("\nPreceding window (context only — do NOT classify it): {prev}\n")
+    }
+
+    /// The classification prompt over a list of windows. `""` for the list gives the prompt with no windows — its scaffold.
+    fn motion_classification_prompt(window_duration_sec: f32, context: &str, list_json: &str) -> String {
+        format!(r#"
 Classify each motion window from these IMU features:
 accel_mag in m/s², gyro in rad/s, window duration {:.1}s.
 
@@ -1351,42 +1353,70 @@ Running: higher magnitude >12 m/s², faster cadence >2Hz
 Driving: low vibration 9.81+noise, smooth
 Elevator: vertical acceleration only
 
-{}Windows: {}
+{context}Windows: {list_json}
 
 Return ONLY valid JSON array, one object per window, keyed by its "window" number:
 [{{"window": 0, "class": "Walking"}}, ...]
 
 Valid classes: Stationary, Standing, Walking, Running, Jogging, Cycling, Driving, Elevator, Stairs_Up, Stairs_Down, Jumping, Falling, Swimming, Manipulating, Vibrating, Unknown"#,
-            window_duration_sec,
-            context,
-            serde_json::to_string_pretty(&list).unwrap_or_default());
+            window_duration_sec)
+    }
 
-        match self.llm_zero_shot(&prompt, 400).await {
+    async fn classify_motion_batch(&self, items: &[serde_json::Value], prev: Option<serde_json::Value>, window_duration_sec: f32) -> Vec<MotionClass> {
+        let list: Vec<serde_json::Value> = items.iter().enumerate().map(|(i, v)| {
+            let mut v = v.clone();
+            v["window"] = serde_json::json!(i);
+            v
+        }).collect();
+        let context = match &prev {
+            Some(p) => Self::motion_context(p),
+            None => String::new(),
+        };
+
+        let prompt = Self::motion_classification_prompt(window_duration_sec, &context, &serde_json::to_string_pretty(&list).unwrap_or_default());
+
+        // the reply budget is the batch's own (shared/window_batch.rs): one answer per window, plus the array
+        match self.llm_zero_shot(&prompt, window_batch::reply_budget_tokens(items.len(), Self::MOTION_REPLY_ITEM_TOKENS)).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
-                let mut aligned: Vec<MotionClass> = items.iter().map(|_| MotionClass::Unknown).collect();
-                for v in serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default() {
-                    let (Some(w), Some(c)) = (v["window"].as_u64().map(|x| x as usize), v["class"].as_str()) else { continue };
-                    if w >= aligned.len() { continue; }
-                    aligned[w] = match c {
-                        "Stationary"   => MotionClass::Stationary,
-                        "Standing"     => MotionClass::Standing,
-                        "Walking"      => MotionClass::Walking,
-                        "Running"      => MotionClass::Running,
-                        "Jogging"      => MotionClass::Jogging,
-                        "Cycling"      => MotionClass::Cycling,
-                        "Driving"      => MotionClass::Driving,
-                        "Elevator"     => MotionClass::Elevator,
-                        "Stairs_Up"    => MotionClass::Stairs_Up,
-                        "Stairs_Down"  => MotionClass::Stairs_Down,
-                        "Jumping"      => MotionClass::Jumping,
-                        "Falling"      => MotionClass::Falling,
-                        "Manipulating" => MotionClass::Manipulating,
-                        "Vibrating"    => MotionClass::Vibrating,
-                        _              => MotionClass::Unknown,
-                    };
+                match serde_json::from_str::<Vec<serde_json::Value>>(&json_str) {
+                    // an answer for this batch: it parses and names something
+                    Ok(rows) if !rows.is_empty() || items.len() == 1 => {
+                        let mut aligned: Vec<MotionClass> = items.iter().map(|_| MotionClass::Unknown).collect();
+                        for v in rows {
+                            let (Some(w), Some(c)) = (v["window"].as_u64().map(|x| x as usize), v["class"].as_str()) else { continue };
+                            if w >= aligned.len() { continue }
+                            aligned[w] = match c {
+                                "Stationary"   => MotionClass::Stationary,
+                                "Standing"     => MotionClass::Standing,
+                                "Walking"      => MotionClass::Walking,
+                                "Running"      => MotionClass::Running,
+                                "Jogging"      => MotionClass::Jogging,
+                                "Cycling"      => MotionClass::Cycling,
+                                "Driving"      => MotionClass::Driving,
+                                "Elevator"     => MotionClass::Elevator,
+                                "Stairs_Up"    => MotionClass::Stairs_Up,
+                                "Stairs_Down"  => MotionClass::Stairs_Down,
+                                "Jumping"      => MotionClass::Jumping,
+                                "Falling"      => MotionClass::Falling,
+                                "Manipulating" => MotionClass::Manipulating,
+                                "Vibrating"    => MotionClass::Vibrating,
+                                _              => MotionClass::Unknown,
+                            };
+                        }
+                        aligned
+                    }
+                    // otherwise (a reply that does not parse, or names nothing) the attempt is captured under this site's name and the batch is
+                    // split and asked again, down to one window — never an empty answer for many windows. The second half keeps the first
+                    // half's last window as its context, as every batch keeps the preceding one.
+                    _ if items.len() > 1 => {
+                        let mid = items.len() / 2;
+                        let mut both = Box::pin(self.classify_motion_batch(&items[..mid], prev, window_duration_sec)).await;
+                        both.extend(Box::pin(self.classify_motion_batch(&items[mid..], Some(items[mid - 1].clone()), window_duration_sec)).await);
+                        both
+                    }
+                    _ => items.iter().map(|_| MotionClass::Unknown).collect(),
                 }
-                aligned
             }
             Err(_) => items.iter().map(|_| MotionClass::Unknown).collect(),
         }
