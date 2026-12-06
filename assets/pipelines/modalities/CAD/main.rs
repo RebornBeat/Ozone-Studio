@@ -2274,24 +2274,87 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
 
         CADModalityAction::AnalyzeToleranceChain { graph_id, dimension_ids } => {
             let graph = executor.load_graph(graph_id)?;
-            // Collect tolerances linked to the specified dimensions
-            let tol_nodes: Vec<&CADGraphNode> = graph.nodes.iter()
-                .filter(|n| matches!(n.node_type, CADNodeType::ToleranceNode))
-                .collect();
-            let worst_case: f64 = tol_nodes.iter().map(|n| {
-                let u = n.upper_deviation.unwrap_or(0.0);
-                let l = n.lower_deviation.unwrap_or(0.0);
-                (u - l).abs()
-            }).sum();
-            let rss: f64 = tol_nodes.iter().map(|n| {
-                let u = n.upper_deviation.unwrap_or(0.0);
-                let l = n.lower_deviation.unwrap_or(0.0);
-                let half = (u - l) / 2.0;
-                half * half
-            }).sum::<f64>().sqrt() * 2.0;
+            // 2026-12-06 (register: a dropped input and an invented zero). `dimension_ids` was never read: every tolerance node of the graph
+            // was summed, and a tolerance that states no deviation counted as 0. Now the chain is the tolerances linked to the NAMED
+            // dimensions (a `ToleratesFeature` edge to a DimensionNode; an id is the node's id, or the dimension id in its path); a tolerance
+            // without both deviations is left out and named; the sum is the pipeline's own `compute_tolerance_stack`, which existed for this
+            // and was never called. With no dimension named, every tolerance of the graph is the chain, as before — and the result says so.
+            fn dimension_node<'a>(graph: &'a CADGraph, id: u64) -> Option<&'a CADGraphNode> {
+                graph.nodes.iter().find(|n| matches!(n.node_type, CADNodeType::DimensionNode)
+                    && (n.node_id == id || n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Dim/{id}")))))
+            }
+            let mut chain_nodes: Vec<&CADGraphNode> = Vec::new();
+            let mut ids_not_dimensions: Vec<u64> = Vec::new();
+            for &id in &dimension_ids {
+                match dimension_node(&graph, id) {
+                    Some(n) => chain_nodes.push(n),
+                    None => ids_not_dimensions.push(id),
+                }
+            }
+            if chain_nodes.is_empty() && !dimension_ids.is_empty() {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!("AnalyzeToleranceChain (graph {graph_id}): none of the {} named ids is a dimension of this graph", dimension_ids.len())),
+                    ..Default::default()
+                });
+            }
+            let whole_graph = dimension_ids.is_empty();
+            let basis = if whole_graph { "no dimension named: every tolerance of the graph, in node order" } else { "the tolerances linked to the named dimensions" };
+            let mut tols: Vec<&CADGraphNode> = Vec::new();
+            let mut dimensions_without_tolerance: Vec<u64> = Vec::new();
+            if whole_graph {
+                tols = graph.nodes.iter().filter(|n| matches!(n.node_type, CADNodeType::ToleranceNode)).collect();
+            } else {
+                for d in &chain_nodes {
+                    let linked: Vec<&CADGraphNode> = graph.edges.iter()
+                        .filter(|e| matches!(e.edge_type, CADEdgeType::ToleratesFeature) && (e.from_node == d.node_id || e.to_node == d.node_id))
+                        .filter_map(|e| graph.nodes.iter().find(|n| matches!(n.node_type, CADNodeType::ToleranceNode) && n.node_id != d.node_id && (n.node_id == e.from_node || n.node_id == e.to_node)))
+                        .collect();
+                    if linked.is_empty() { dimensions_without_tolerance.push(d.node_id); }
+                    for t in linked { if !tols.iter().any(|x| x.node_id == t.node_id) { tols.push(t); } }
+                }
+            }
+            if tols.is_empty() {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!("AnalyzeToleranceChain (graph {graph_id}): {basis}; no tolerance is there to sum")),
+                    ..Default::default()
+                });
+            }
+            // a tolerance must state both deviations to be summed; one that does not is left out and named
+            let mut with_both: Vec<ToleranceInfo> = Vec::new();
+            let mut tolerances_left_out: Vec<u64> = Vec::new();
+            for t in &tols {
+                match (t.upper_deviation, t.lower_deviation) {
+                    (Some(u), Some(l)) => with_both.push(ToleranceInfo { tolerance_id: t.node_id, upper_deviation: u, lower_deviation: l, ..Default::default() }),
+                    _ => tolerances_left_out.push(t.node_id),
+                }
+            }
+            if with_both.is_empty() {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!("AnalyzeToleranceChain (graph {graph_id}): {basis}; no tolerance of the chain states both deviations")),
+                    ..Default::default()
+                });
+            }
+            let refs: Vec<&ToleranceInfo> = with_both.iter().collect();
+            let result = executor.compute_tolerance_stack(&refs);
+            let (worst_case, rss) = (result.total_worst_case_mm, result.total_rss_mm);
             Ok(CADModalityOutput {
                 success: true,
-                tolerance_chain: Some(ToleranceChainResult { total_worst_case_mm: worst_case, total_rss_mm: rss, contributing_dimensions: tol_nodes.iter().map(|n| (n.node_id, (n.upper_deviation.unwrap_or(0.0) - n.lower_deviation.unwrap_or(0.0)).abs())).collect() }),
+                graph_id: Some(graph_id),
+                tolerance_chain: Some(result),
+                query_result: Some(serde_json::json!({
+                    "basis": basis,
+                    "dimensions": chain_nodes.iter().map(|d| d.node_id).collect::<Vec<_>>(),
+                    "ids_not_dimensions": ids_not_dimensions,
+                    "dimensions_without_tolerance": dimensions_without_tolerance,
+                    "tolerances": with_both.iter().map(|t| t.tolerance_id).collect::<Vec<_>>(),
+                    "tolerances_left_out": tolerances_left_out,
+                    "left_out_reason": "the tolerance node states no upper or no lower deviation",
+                    "total_worst_case_mm": worst_case,
+                    "total_rss_mm": rss,
+                })),
                 ..Default::default()
             })
         }

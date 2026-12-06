@@ -1954,6 +1954,12 @@ async fn create_graph(
                     feat.feature_type, feat.rcs_dbsm, feat.pixel_x, feat.pixel_y
                 ),
                 rcs_dbsm: Some(feat.rcs_dbsm),
+                // 2026-12-06: the measured pixel position is kept as data, not only in the content text (SARFeaturesInRegion reads it)
+                properties: HashMap::from([
+                    ("pixel_x".to_string(), serde_json::json!(feat.pixel_x)),
+                    ("pixel_y".to_string(), serde_json::json!(feat.pixel_y)),
+                    ("extent_pixels".to_string(), serde_json::json!([feat.extent_pixels.0, feat.extent_pixels.1])),
+                ]),
                 geo_location: feat.geo_location.map(|(lat, lon)| (lat, lon, 0.0)),
                 materialized_path: Some(format!(
                     "/Modalities/Radar/Project_{}/Graph_{}/SAR/{}/Feature/{}",
@@ -1997,6 +2003,11 @@ async fn create_graph(
                 weather.precipitation_type, weather.reflectivity_dbz, weather.radial_velocity_ms
             ),
             radial_velocity_ms: Some(weather.radial_velocity_ms),
+            // 2026-12-06: the measured reflectivity is kept as data, not only in the content text (WeatherCellsAbove reads it)
+            properties: HashMap::from([
+                ("reflectivity_dbz".to_string(), serde_json::json!(weather.reflectivity_dbz)),
+                ("precipitation_type".to_string(), serde_json::json!(format!("{:?}", weather.precipitation_type))),
+            ]),
             geo_location: Some((weather.center_location.0, weather.center_location.1, 0.0)),
             materialized_path: Some(format!(
                 "/Modalities/Radar/Project_{}/Graph_{}/Weather/{}",
@@ -2826,12 +2837,16 @@ async fn execute_action(input: RadarModalityAction) -> Result<RadarModalityOutpu
                     serde_json::json!({ "velocity_vectors": vels })
                 }
                 RadarGraphQuery::WeatherCellsAbove { reflectivity_dbz } => {
-                    let cells: Vec<_> = graph
+                    // 2026-12-06 (register: an ignored input): the threshold was never read — every weather cell was returned. A cell is kept
+                    // when its stated reflectivity is at or above the threshold; a cell of a graph built before the value was kept as data
+                    // states none and is counted, never taken as above or below.
+                    let (cells, _below): (Vec<_>, Vec<_>) = graph
                         .nodes
                         .iter()
                         .filter(|n| matches!(n.node_type, RadarNodeType::WeatherCell))
-                        .collect();
-                    serde_json::json!({ "weather_cells": cells })
+                        .partition(|n| n.properties.get("reflectivity_dbz").and_then(|v| v.as_f64()).map_or(false, |z| z >= reflectivity_dbz as f64));
+                    let not_stated = graph.nodes.iter().filter(|n| matches!(n.node_type, RadarNodeType::WeatherCell) && !n.properties.contains_key("reflectivity_dbz")).count();
+                    serde_json::json!({ "weather_cells": cells, "reflectivity_dbz_min": reflectivity_dbz, "cells_above": cells.len(), "cells_without_stated_reflectivity": not_stated })
                 }
                 RadarGraphQuery::MaterialSignatures => {
                     let sigs: Vec<_> = graph
@@ -2869,12 +2884,22 @@ async fn execute_action(input: RadarModalityAction) -> Result<RadarModalityOutpu
                     pixel_y_min,
                     pixel_y_max,
                 } => {
-                    let features: Vec<_> = graph
+                    // 2026-12-06 (register: an ignored input): the bounds were never read — every SAR feature was returned. A feature is
+                    // kept when its stated pixel lies inside the bounds; a feature of a graph built before the position was kept as data
+                    // states none and is counted.
+                    let (features, _outside): (Vec<_>, Vec<_>) = graph
                         .nodes
                         .iter()
                         .filter(|n| matches!(n.node_type, RadarNodeType::SARFeatureNode))
-                        .collect();
-                    serde_json::json!({ "sar_features": features })
+                        .partition(|n| n.properties.get("pixel_x").and_then(|v| v.as_u64()).zip(n.properties.get("pixel_y").and_then(|v| v.as_u64()))
+                            .map_or(false, |(x, y)| x >= pixel_x_min as u64 && x <= pixel_x_max as u64 && y >= pixel_y_min as u64 && y <= pixel_y_max as u64));
+                    let not_stated = graph.nodes.iter().filter(|n| matches!(n.node_type, RadarNodeType::SARFeatureNode) && (!n.properties.contains_key("pixel_x") || !n.properties.contains_key("pixel_y"))).count();
+                    serde_json::json!({
+                        "sar_features": features,
+                        "bounds": { "pixel_x": [pixel_x_min, pixel_x_max], "pixel_y": [pixel_y_min, pixel_y_max] },
+                        "features_inside": features.len(),
+                        "features_without_stated_position": not_stated,
+                    })
                 }
                 RadarGraphQuery::AGIActivity => {
                     serde_json::json!({ "is_active": false, "activity": null })

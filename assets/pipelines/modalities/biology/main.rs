@@ -908,6 +908,10 @@ pub struct BiologyGraphNode {
     pub expression_level: Option<f64>,
     pub is_pathological: Option<bool>,
     pub species_name: Option<String>,
+    /// The tissues a cell type is found in (`tissue_of_origin`, joined) — kept on the node since 2026-12-06; `CellTypesByTissue` reads it.
+    pub tissue: Option<String>,
+    /// The habitat a species was recorded in — kept on the node since 2026-12-06; `SpeciesByHabitat` reads it.
+    pub habitat: Option<String>,
     pub location: Option<[f64; 2]>,
     pub activity_score: Option<f64>,
 
@@ -2032,14 +2036,16 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let ctnid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: ctnid, node_type: BiologyNodeType::CellTypeNode,
-            content: format!("CellType: {} [{}] state={:?} markers={:?} frac={:?}",
+            content: format!("CellType: {} [{}] state={:?} markers={:?} frac={:?} tissues={:?}",
                 ct.name, ct.ontology_id.as_deref().unwrap_or("?"), ct.functional_state,
                 ct.marker_genes.first().map(|s| s.as_str()).unwrap_or("?"),
-                ct.fraction_of_total.map(|f| format!("{:.1}%", f * 100.0))),
+                ct.fraction_of_total.map(|f| format!("{:.1}%", f * 100.0)), ct.tissue_of_origin),
             biological_id: ct.ontology_id.clone(),
             organism: Some(analysis.organism.clone()),
             gene_count: Some(ct.marker_genes.len() as u32),
             scale: Some("cellular".into()),
+            // 2026-12-06: the tissues of origin are kept on the node (they were only in the source item)
+            tissue: (!ct.tissue_of_origin.is_empty()).then(|| ct.tissue_of_origin.join("; ")),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/CellType/{}", project_id, graph_id, ct.cell_type_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["cell-type".into(), ct.name.to_lowercase()]; kw.extend(ct.marker_genes.iter().take(3).map(|g| g.to_lowercase())); kw },
@@ -2240,12 +2246,14 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
         let snid = node_id;
         nodes.push(BiologyGraphNode {
             node_id: snid, node_type: BiologyNodeType::SpeciesNode,
-            content: format!("Species: {} [{}] obs={} status={:?} family={}",
+            content: format!("Species: {} [{}] obs={} status={:?} family={} habitat={}",
                 sp.scientific_name, sp.common_name.as_deref().unwrap_or("?"),
                 sp.observation_count, sp.conservation_status,
-                sp.taxonomy.family.as_deref().unwrap_or("?")),
+                sp.taxonomy.family.as_deref().unwrap_or("?"), sp.habitat.as_deref().unwrap_or("not stated")),
             biological_id: sp.taxonomy.ncbi_taxon_id.map(|id| id.to_string()),
             species_name: Some(sp.scientific_name.clone()),
+            // 2026-12-06: the recorded habitat is kept on the node (it was only in the source record)
+            habitat: sp.habitat.clone(),
             location: sp.location,
             scale: Some("ecological".into()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Species/{}", project_id, graph_id, sp.species_id)),
@@ -2718,14 +2726,37 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
             // E9 / doctrine (2026-12-01): is_enriched = the model's YES; no FDR is written from a model reply (it was `1 − model score`, a
             // fabricated statistic). `significance_threshold` applies to a REAL p-value / FDR once the engine computes one (data gap: pathway
             // gene membership is not on these nodes yet).
-            let _ = significance_threshold;
-            let enriched: Vec<BiologicalPathway> = pathway_nodes.into_iter().map(|mut pw| {
-                if let Some((_, yes)) = scores.iter().find(|(id, _)| *id == pw.pathway_id) {
-                    pw.is_enriched = *yes;
+            // 2026-12-06 (register: an ignored input and a dropped result). The threshold was discarded silently, and a pathway the model did
+            // not answer for was returned as not enriched — or, with every not-enriched pathway, left out. Now every JUDGED pathway is
+            // returned (yes and no), the unjudged ones are named, and the threshold is said not to apply: it is a p-value / FDR level and
+            // none is computed here — the judgement is the model's yes or no, and pathway gene membership is not on these nodes.
+            let mut judged: Vec<BiologicalPathway> = Vec::new();
+            let mut unjudged: Vec<String> = Vec::new();
+            for mut pw in pathway_nodes {
+                match scores.iter().find(|(id, _)| *id == pw.pathway_id) {
+                    Some((_, yes)) => { pw.is_enriched = *yes; judged.push(pw); }
+                    None => unjudged.push(pw.pathway_id.clone()),
                 }
-                pw
-            }).filter(|pw| pw.is_enriched).collect();
-            Ok(BiologyModalityOutput { success: true, graph_id: Some(graph_id), enrichment_results: Some(enriched), ..Default::default() })
+            }
+            let judged_yes = judged.iter().filter(|pw| pw.is_enriched).count();
+            let (judged_no, judged_total) = (judged.len() - judged_yes, judged.len());
+            Ok(BiologyModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                enrichment_results: Some(judged),
+                query_result: Some(serde_json::json!({
+                    "pathways_judged": judged_total,
+                    "judged_yes": judged_yes,
+                    "judged_no": judged_no,
+                    "unjudged": unjudged,
+                    "unjudged_reason": "the model gave no yes or no for the pathway (a failed call, or a reply without an answer)",
+                    "significance_threshold": significance_threshold,
+                    "threshold_applied": false,
+                    "threshold_note": "the threshold is a p-value / FDR level; none is computed here — enrichment is the model's yes or no, and pathway gene membership is not on these nodes",
+                    "database": format!("{:?}", database),
+                })),
+                ..Default::default()
+            })
         }
 
         BiologyModalityAction::AnalyzeSpatialTranscriptomics { data, project_id } => {
@@ -2753,7 +2784,7 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                     .flat_map(|c| c.gene_expression.iter().filter(|(_, &v)| v > 1.0).map(|(g, _)| g.clone()))
                     .collect();
                 top_genes.sort(); top_genes.dedup();
-                CellCluster { cluster_id: *cid, cluster_name: format!("Cluster_{}", cid), cell_count: cells.len() as u32, marker_genes: top_genes.into_iter().take(10).collect(), ..Default::default() }
+                CellCluster { cluster_id: *cid, cluster_name: format!("Cluster_{}", cid), cell_count: cells.len() as u32, marker_genes: top_genes, ..Default::default() }
             }).collect();
 
             let tissue = reference_atlas.as_deref().unwrap_or("unknown tissue");
@@ -2806,13 +2837,51 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                 Some(BiodiversityMetrics { shannon_index: shannon, simpson_index: simpson, species_richness: richness, evenness, ..Default::default() })
             } else { None };
 
+            // 2026-12-06 (register: an ignored input): `network_analysis` was never read. What this input can carry is co-occurrence — two
+            // species recorded in the same place — so that is the network computed: one interaction per species pair that shares a place,
+            // typed Custom("CoOccursWith"), its strength the share of the pair's places held in common, its evidence the count. No feeding,
+            // competing or mutualistic interaction is inferred from counts.
+            let ecological_interactions: Vec<EcologicalInteraction> = if network_analysis {
+                let cell = |loc: Option<[f64; 2]>| loc.map(|l| format!("{:.3}:{:.3}", l[0], l[1]));
+                let mut places: HashMap<&str, std::collections::BTreeSet<String>> = HashMap::new();
+                for obs in &species_data {
+                    if let Some(c) = cell(obs.location) { places.entry(obs.species_name.as_str()).or_default().insert(c); }
+                }
+                let mut names: Vec<&str> = places.keys().copied().collect();
+                names.sort_unstable();
+                let mut out = Vec::new();
+                for i in 0..names.len() {
+                    for j in (i + 1)..names.len() {
+                        let (a, b) = (&places[names[i]], &places[names[j]]);
+                        let shared = a.intersection(b).count();
+                        if shared == 0 { continue; }
+                        let union = a.union(b).count();
+                        out.push(EcologicalInteraction {
+                            interaction_id: executor.generate_id(),
+                            species_a: names[i].to_string(),
+                            species_b: names[j].to_string(),
+                            interaction_type: EcologicalInteractionType::Custom("CoOccursWith".into()),
+                            strength: shared as f32 / union.max(1) as f32,
+                            evidence: format!("recorded together in {shared} place(s) (0.001° cells); strength = the places held in common over all places of the two species; no other interaction is inferred"),
+                            ecosystem: None,
+                        });
+                    }
+                }
+                out
+            } else {
+                Vec::new()
+            };
             let analysis = BiologyAnalysisResult {
                 analysis_id: executor.generate_id(),
-                source_description: format!("EcologicalCommunity: {} species {} observations", species_records.len(), species_records.iter().map(|s| s.observation_count).sum::<u32>()),
+                source_description: format!(
+                    "EcologicalCommunity: {} species {} observations; network analysis {}",
+                    species_records.len(), species_records.iter().map(|s| s.observation_count).sum::<u32>(),
+                    if network_analysis { format!("requested: {} co-occurrence interaction(s) computed from shared places", ecological_interactions.len()) } else { "not requested".to_string() }),
                 organism: "multi-species".into(),
                 biological_scale: BiologicalScale::Ecosystem,
                 species_detected: species_records,
                 biodiversity_metrics: biodiversity,
+                ecological_interactions,
                 ..Default::default()
             };
             Ok(create_graph(&executor, analysis, 0).await)
@@ -2835,10 +2904,15 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                     serde_json::json!({ "pathways": pws })
                 }
                 BiologyGraphQuery::CellTypesByTissue { tissue_name } => {
-                    let cts: Vec<_> = graph.nodes.iter()
+                    // 2026-12-06 (register: an ignored input): the tissue was echoed and never read — every cell type was returned. A cell
+                    // type is kept when its tissues of origin (kept on the node since 2026-12-06) contain the name; a node built before
+                    // that states no tissue and is counted, never taken as in or out of the tissue.
+                    let t = tissue_name.to_lowercase();
+                    let (cts, _): (Vec<_>, Vec<_>) = graph.nodes.iter()
                         .filter(|n| matches!(n.node_type, BiologyNodeType::CellTypeNode))
-                        .collect();
-                    serde_json::json!({ "cell_types": cts, "tissue": tissue_name })
+                        .partition(|n| n.tissue.as_deref().map_or(false, |x| x.to_lowercase().contains(&t)));
+                    let not_stated = graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::CellTypeNode) && n.tissue.is_none()).count();
+                    serde_json::json!({ "cell_types": cts, "tissue": tissue_name, "cell_types_in_tissue": cts.len(), "cell_types_without_stated_tissue": not_stated })
                 }
                 BiologyGraphQuery::DiseaseAssociations { disease_name } => {
                     let dis: Vec<_> = graph.nodes.iter()
@@ -2855,10 +2929,15 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
                     serde_json::json!({ "enriched_pathways": enriched })
                 }
                 BiologyGraphQuery::SpeciesByHabitat { habitat_type } => {
-                    let species: Vec<_> = graph.nodes.iter()
+                    // 2026-12-06 (register: an ignored input): the habitat was echoed and never read — every species was returned. A
+                    // species is kept when its recorded habitat (kept on the node since 2026-12-06) contains the name; a node built before
+                    // that, or from a record with no habitat, states none and is counted.
+                    let h = habitat_type.to_lowercase();
+                    let (species, _): (Vec<_>, Vec<_>) = graph.nodes.iter()
                         .filter(|n| matches!(n.node_type, BiologyNodeType::SpeciesNode))
-                        .collect();
-                    serde_json::json!({ "species": species, "habitat_filter": habitat_type })
+                        .partition(|n| n.habitat.as_deref().map_or(false, |x| x.to_lowercase().contains(&h)));
+                    let not_stated = graph.nodes.iter().filter(|n| matches!(n.node_type, BiologyNodeType::SpeciesNode) && n.habitat.is_none()).count();
+                    serde_json::json!({ "species": species, "habitat_filter": habitat_type, "species_in_habitat": species.len(), "species_without_stated_habitat": not_stated })
                 }
                 BiologyGraphQuery::DrugTargets => {
                     let dts: Vec<_> = graph.nodes.iter()

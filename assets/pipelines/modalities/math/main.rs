@@ -2871,37 +2871,196 @@ impl ToString for JustificationType {
 
 async fn build_scope_tree(
     proof_steps: &[ProofStep],
-    _track_quantifiers: bool,
+    track_quantifiers: bool,
 ) -> Result<ScopeTree, String> {
-    let root_scope = Scope {
-        scope_id: "global".to_string(),
-        parent: None,
-        children: vec![],
-        step_range: (1, proof_steps.len()),
-        variables: vec![],
-        active_assumptions: vec![],
-        scope_type: ScopeType::Global,
-    };
+    // 2026-12-06 (register: an ignored input and a dropped structure). `track_quantifiers` was never read, the assumption ranges and the
+    // discharges the steps carry were left unused, and every variable was put in ONE global scope. The steps state their own structure,
+    // so the tree is built from it:
+    // - one scope per assumption stated in the proof, over the steps it holds for (`scope_start` to `scope_end`: open to the end of the
+    //   proof when no end is stated, closed at the step that discharges it when one does), typed by the step that states it (a case
+    //   introduction or a case analysis makes a CaseBlock, an induction step an InductionBlock, anything else a ProofBlock);
+    // - nested by containment: a scope's parent is the narrowest stated range that holds it, or the global scope when none does;
+    // - a variable goes to the scope it names when it names one of the tree's, else the innermost scope covering the step that
+    //   introduces it, else the global scope; with `track_quantifiers` every quantified binding is a scope of its own at that step
+    //   (ForAllIntro for a universal quantifier, ExistsElim for an existential one) holding that one variable;
+    // - the assumptions active inside a scope are its own and every enclosing scope's.
+    // Steps are numbered by their place in the list, from 1, as the global scope's range always was.
+    let last_step = proof_steps.len().max(1);
+    // (assumption id, first step, last step, scope type): one row per assumption id stated anywhere in the proof
+    let mut stated: Vec<(usize, usize, usize, ScopeType)> = Vec::new();
+    for (at, step) in proof_steps.iter().enumerate() {
+        let here = at + 1;
+        for discharged in &step.discharged_assumptions {
+            // a discharge closes the range of the assumption it names, wherever that assumption was stated — never before it opens
+            for row in stated.iter_mut() {
+                if row.0 == *discharged && row.2 > here.max(row.1) {
+                    row.2 = here.max(row.1);
+                }
+            }
+        }
+        for assumption in &step.assumptions {
+            if stated.iter().any(|row| row.0 == assumption.assumption_id) {
+                continue;
+            }
+            let start = assumption.scope_start.max(1);
+            let end = assumption.scope_end.unwrap_or(last_step).max(start);
+            let scope_type = match &step.step_type {
+                StepType::CaseIntro | StepType::CaseAnalysis => ScopeType::CaseBlock,
+                StepType::InductionBase
+                | StepType::InductionHypothesis
+                | StepType::InductionStep => ScopeType::InductionBlock,
+                _ => ScopeType::ProofBlock,
+            };
+            stated.push((assumption.assumption_id, start, end, scope_type));
+        }
+    }
 
-    let mut scopes = HashMap::new();
-    scopes.insert("global".to_string(), root_scope.clone());
-
-    let mut variables_by_scope = HashMap::new();
+    let mut scopes: HashMap<String, Scope> = HashMap::new();
+    scopes.insert(
+        "global".to_string(),
+        Scope {
+            scope_id: "global".to_string(),
+            parent: None,
+            children: vec![],
+            step_range: (1, last_step),
+            variables: vec![],
+            active_assumptions: vec![],
+            scope_type: ScopeType::Global,
+        },
+    );
+    let mut variables_by_scope: HashMap<String, Vec<String>> = HashMap::new();
     variables_by_scope.insert("global".to_string(), vec![]);
 
-    // Collect variables from all steps
-    for step in proof_steps {
-        for var in &step.introduced_variables {
-            if let Some(vars) = variables_by_scope.get_mut("global") {
-                if !vars.contains(&var.name) {
-                    vars.push(var.name.clone());
+    // the narrowest ranges first, so the first placed scope that holds a new one is its parent
+    stated.sort_by_key(|row| (row.2.saturating_sub(row.1), row.1));
+    // (scope id, first step, last step) of every scope placed so far, the narrowest first
+    let mut placed: Vec<(String, usize, usize)> = Vec::new();
+    for row in &stated {
+        let sid = format!("assumption-{}", row.0);
+        let parent = placed
+            .iter()
+            .find(|p| p.1 <= row.1 && row.2 <= p.2)
+            .map(|p| p.0.clone())
+            .unwrap_or_else(|| "global".to_string());
+        placed.push((sid.clone(), row.1, row.2));
+        if let Some(p) = scopes.get_mut(&parent) {
+            p.children.push(sid.clone());
+        }
+        scopes.insert(
+            sid,
+            Scope {
+                scope_id: format!("assumption-{}", row.0),
+                parent: Some(parent),
+                children: vec![],
+                step_range: (row.1, row.2),
+                variables: vec![],
+                active_assumptions: vec![row.0],
+                scope_type: row.3.clone(),
+            },
+        );
+    }
+
+    // the assumptions active inside a scope: its own, then those of each enclosing scope, the nearest first
+    let own: HashMap<String, usize> = placed
+        .iter()
+        .map(|p| {
+            let id = scopes
+                .get(&p.0)
+                .and_then(|s| s.active_assumptions.first().copied())
+                .unwrap_or(0);
+            (p.0.clone(), id)
+        })
+        .collect();
+    for sid in placed.iter().map(|p| p.0.clone()) {
+        let mut inherited: Vec<usize> = Vec::new();
+        let mut cur = scopes.get(&sid).and_then(|s| s.parent.clone());
+        while let Some(p) = cur {
+            match scopes.get(&p) {
+                Some(s) => {
+                    if let Some(id) = own.get(&p) {
+                        inherited.push(*id);
+                    }
+                    cur = s.parent.clone();
                 }
+                None => break,
+            }
+        }
+        if let Some(s) = scopes.get_mut(&sid) {
+            s.active_assumptions.extend(inherited);
+        }
+    }
+
+    // the innermost placed scope covering a step, when one does
+    let covering = |at: usize| -> Option<String> {
+        placed
+            .iter()
+            .filter(|p| p.1 <= at && at <= p.2)
+            .min_by_key(|p| p.2.saturating_sub(p.1))
+            .map(|p| p.0.clone())
+    };
+    for (at, step) in proof_steps.iter().enumerate() {
+        let here = at + 1;
+        for var in &step.introduced_variables {
+            // the scope the variable names itself when it names one of the tree's, else the innermost scope covering this step
+            let home = var
+                .scope
+                .as_ref()
+                .filter(|s| scopes.contains_key(s.as_str()))
+                .cloned()
+                .or_else(|| covering(here))
+                .unwrap_or_else(|| "global".to_string());
+            if track_quantifiers {
+                if let Some(quantifier) = &var.quantifier {
+                    let bsid = format!("binding-step{here}-{}", var.name);
+                    let scope_type = if matches!(quantifier, Quantifier::ForAll) {
+                        ScopeType::ForAllIntro
+                    } else {
+                        ScopeType::ExistsElim
+                    };
+                    let active = scopes
+                        .get(&home)
+                        .map(|s| s.active_assumptions.clone())
+                        .unwrap_or_default();
+                    if let Some(p) = scopes.get_mut(&home) {
+                        p.children.push(bsid.clone());
+                    }
+                    scopes.insert(
+                        bsid.clone(),
+                        Scope {
+                            scope_id: bsid.clone(),
+                            parent: Some(home.clone()),
+                            children: vec![],
+                            step_range: (here, here),
+                            variables: vec![var.clone()],
+                            active_assumptions: active,
+                            scope_type,
+                        },
+                    );
+                    variables_by_scope
+                        .entry(bsid)
+                        .or_default()
+                        .push(var.name.clone());
+                    continue;
+                }
+            }
+            if let Some(scope) = scopes.get_mut(&home) {
+                if !scope.variables.iter().any(|v| v.name == var.name) {
+                    scope.variables.push(var.clone());
+                }
+            }
+            let names = variables_by_scope.entry(home.clone()).or_default();
+            if !names.contains(&var.name) {
+                names.push(var.name.clone());
             }
         }
     }
 
+    let root = scopes
+        .get("global")
+        .cloned()
+        .ok_or_else(|| "the global scope is missing".to_string())?;
     Ok(ScopeTree {
-        root: root_scope,
+        root,
         scopes,
         variables_by_scope,
     })

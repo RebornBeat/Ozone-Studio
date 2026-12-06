@@ -2226,7 +2226,7 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
 
         DepthModalityAction::ClassifyClusters { graph_id } => {
             let graph = executor.load_graph(graph_id)?;
-            let cluster_nodes: Vec<PointCluster> = graph.nodes.iter()
+            let mut cluster_nodes: Vec<PointCluster> = graph.nodes.iter()
                 .filter(|n| matches!(n.node_type, DepthNodeType::PointClusterNode))
                 .map(|n| PointCluster {
                     cluster_id: n.node_id,
@@ -2236,20 +2236,46 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
                     ..Default::default()
                 }).collect();
             let classifications = executor.classify_clusters_llm(&cluster_nodes).await;
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), clusters: Some(cluster_nodes), ..Default::default() })
+            // 2026-12-06 (register: a dropped value): the model's classes were computed and not returned. Every cluster is returned with its
+            // class; a cluster the model did not answer for keeps no class, and the counts say how many.
+            for (id, label, _reason) in &classifications {
+                if let Some(c) = cluster_nodes.iter_mut().find(|c| c.cluster_id == *id) {
+                    c.label = Some(label.clone());
+                    c.label_confidence_note = "the model's class of the measured cluster geometry; no confidence is stated".into();
+                }
+            }
+            let classified = cluster_nodes.iter().filter(|c| c.label.as_deref().map_or(false, |l| !l.is_empty())).count();
+            let total = cluster_nodes.len();
+            Ok(DepthModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                clusters: Some(cluster_nodes),
+                query_result: Some(serde_json::json!({ "clusters": total, "classified": classified, "unclassified": total - classified })),
+                ..Default::default()
+            })
         }
 
         DepthModalityAction::DetectChanges { reference_graph_id, current_graph_id, change_threshold_m } => {
             let ref_graph = executor.load_graph(reference_graph_id)?;
             let cur_graph = executor.load_graph(current_graph_id)?;
-            // Compare cluster centroids between reference and current
-            let ref_centroids: Vec<[f64; 3]> = ref_graph.nodes.iter().filter_map(|n| n.centroid).collect();
+            // 2026-12-06 (register: a dropped value): the changes were computed and the action returned nothing. A change is a cluster centroid
+            // of one scan with no centroid of the other scan within the threshold — present now and not before is Added, present before and
+            // not now is Removed (it was Added only). Both directions are computed and every change is returned.
+            let ref_centroids: Vec<([f64; 3], Option<u32>)> = ref_graph.nodes.iter().filter_map(|n| n.centroid.map(|c| (c, n.point_count.map(|p| p as u32)))).collect();
             let cur_centroids: Vec<([f64; 3], Option<u32>)> = cur_graph.nodes.iter().filter_map(|n| n.centroid.map(|c| (c, n.point_count.map(|p| p as u32)))).collect();
+            if ref_centroids.is_empty() || cur_centroids.is_empty() {
+                let which = if ref_centroids.is_empty() { "reference" } else { "current" };
+                return Ok(DepthModalityOutput { success: false, error: Some(format!("DetectChanges: the {which} scan (graph {}) has no cluster centroid to compare", if which == "reference" { reference_graph_id } else { current_graph_id })), ..Default::default() });
+            }
+            fn dist(a: &[f64; 3], b: &[f64; 3]) -> f32 {
+                ((a[0]-b[0]).powi(2)+(a[1]-b[1]).powi(2)+(a[2]-b[2]).powi(2)).sqrt() as f32
+            }
+            fn nearest(x: &[f64; 3], set: &[([f64; 3], Option<u32>)]) -> f32 {
+                set.iter().map(|(c, _)| dist(x, c)).fold(f32::INFINITY, f32::min)
+            }
             let mut changes: Vec<ChangeRegion> = Vec::new();
             for (cur, cur_points) in &cur_centroids {
-                let min_dist = ref_centroids.iter().map(|r| {
-                    ((cur[0]-r[0]).powi(2)+(cur[1]-r[1]).powi(2)+(cur[2]-r[2]).powi(2)).sqrt() as f32
-                }).fold(f32::INFINITY, f32::min);
+                let min_dist = nearest(cur, &ref_centroids);
                 if min_dist > change_threshold_m {
                     changes.push(ChangeRegion {
                         change_id: executor.generate_id(),
@@ -2260,7 +2286,34 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
                     });
                 }
             }
-            Ok(DepthModalityOutput { success: true, ..Default::default() })
+            for (r, r_points) in &ref_centroids {
+                let min_dist = nearest(r, &cur_centroids);
+                if min_dist > change_threshold_m {
+                    changes.push(ChangeRegion {
+                        change_id: executor.generate_id(),
+                        centroid: *r, point_count: *r_points,
+                        change_type: ChangeType3D::Removed,
+                        magnitude_m: min_dist,
+                        bounding_box: BoundingBox3D { center: *r, ..Default::default() },
+                    });
+                }
+            }
+            let added = changes.iter().filter(|c| matches!(c.change_type, ChangeType3D::Added)).count();
+            let change_count = changes.len();
+            Ok(DepthModalityOutput {
+                success: true,
+                query_result: Some(serde_json::json!({
+                    "changes": changes,
+                    "change_count": change_count,
+                    "added": added,
+                    "removed": change_count - added,
+                    "reference_graph_id": reference_graph_id,
+                    "current_graph_id": current_graph_id,
+                    "change_threshold_m": change_threshold_m,
+                    "method": "a cluster centroid of one scan with no centroid of the other scan within the threshold",
+                })),
+                ..Default::default()
+            })
         }
 
         DepthModalityAction::QueryGraph { graph_id, query } => {

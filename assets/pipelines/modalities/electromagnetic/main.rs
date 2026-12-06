@@ -2132,29 +2132,115 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
         }
 
         EMModalityAction::AnalyzeAntennaPattern { pattern_data, frequency_hz } => {
-            // Derive gain pattern from input data or synthesize from model
+            // 2026-12-06 (register: a dropped value behind a false basis). The synthesis was said to be made "from the declared gain
+            // and beamwidth" and used the gain alone: `n_exp` — the exponent a cosine^n pattern needs to have the declared 3 dB
+            // beamwidth — was computed and never read, so every synthesised pattern was a plain cosine with a 90° beamwidth
+            // whatever was declared. Now the exponent is the declared beamwidth's own (a beamwidth of 180° or more has no cosine^n
+            // pattern: the plain cosine is used and said), the pattern is gain_dbi + 20·n·log10|cos θ| with no sample below the
+            // declared gain minus 40 dB, and the two ratios a cosine^n pattern does not have (sidelobe level, front-to-back) are
+            // absent for it rather than read off that floor. The beamwidth of a plane is the width of the run of samples within
+            // 3 dB of the peak that holds the peak, between the interpolated crossings on each side, read around the circle when
+            // the samples cover it — it was the span from the first to the last sample within 3 dB, which for a main lobe at 0° is
+            // the whole circle.
+            fn forward(a: f32, b: f32) -> f32 {
+                // the angle from `a` to `b` in the rising direction, in [0, 360)
+                (b - a).rem_euclid(360.0)
+            }
+            /// The 3 dB beamwidth of a plane of (angle in degrees, gain in dB) samples taken in rising order of angle: the width of
+            /// the run of samples within 3 dB of the peak that holds the peak, between the crossings interpolated between the last
+            /// sample inside the run and the first beyond it on each side. The samples are read around the circle when they cover it,
+            /// else along the sector they cover. A beam that runs off the covered sector, or that is the whole circle, has no
+            /// measurable width, and the reason is returned in its place.
+            fn beamwidth_of(plane: &[(f32, f32)]) -> Result<f32, &'static str> {
+                let n = plane.len();
+                if n < 3 {
+                    return Err("fewer than 3 samples");
+                }
+                if plane.iter().any(|(_, g)| g.is_nan()) {
+                    return Err("a sample carries no gain value");
+                }
+                let peak = plane.iter().map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max);
+                let threshold = peak - 3.0;
+                let Some(p) = plane.iter().position(|(_, g)| *g == peak) else {
+                    return Err("no sample holds the peak");
+                };
+                let angles: Vec<f32> = plane.iter().map(|(a, _)| a.rem_euclid(360.0)).collect();
+                // the spacing of the samples: the middle one of the rising steps between neighbours
+                let mut steps: Vec<f32> = (0..n - 1).map(|i| forward(angles[i], angles[i + 1])).collect();
+                steps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let step = steps[(n - 1) / 2].max(1e-3);
+                // the samples cover the circle when the step from the last round to the first is an ordinary spacing
+                let circular = forward(angles[n - 1], angles[0]) <= 1.5 * step;
+                // the 3 dB crossing between two neighbouring samples `i` and `j`, on the way from i to j
+                let crossing = |i: usize, j: usize| -> f32 {
+                    let frac = ((threshold - plane[i].1) / (plane[j].1 - plane[i].1)).clamp(0.0, 1.0);
+                    (angles[i] + frac * forward(angles[i], angles[j])).rem_euclid(360.0)
+                };
+                // to the rising side of the peak: the last sample within 3 dB, then the first beyond it
+                let mut r = p;
+                let right = loop {
+                    let nx = if r + 1 < n {
+                        r + 1
+                    } else if circular {
+                        0
+                    } else {
+                        return Err("the beam runs off the end of the covered sector");
+                    };
+                    if plane[nx].1 < threshold {
+                        break crossing(r, nx);
+                    }
+                    if nx == p {
+                        return Err("no sample is more than 3 dB below the peak: the beam is the whole circle");
+                    }
+                    r = nx;
+                };
+                // to the falling side of the peak: likewise
+                let mut l = p;
+                let left = loop {
+                    let px = if l > 0 {
+                        l - 1
+                    } else if circular {
+                        n - 1
+                    } else {
+                        return Err("the beam runs off the start of the covered sector");
+                    };
+                    if plane[px].1 < threshold {
+                        break crossing(px, l);
+                    }
+                    if px == p {
+                        return Err("no sample is more than 3 dB below the peak: the beam is the whole circle");
+                    }
+                    l = px;
+                };
+                Ok(forward(left, right))
+            }
+
             let n_e = pattern_data.e_plane_data.len();
             let n_h = pattern_data.h_plane_data.len();
 
-            // If no pattern data provided, synthesize a cosine pattern
-            let e_plane = if n_e > 0 {
+            // no E-plane samples: the pattern is synthesised. The exponent of the cosine^n pattern with the declared 3 dB
+            // beamwidth is the one for which cos^n(bw/2) = 10^(-3/20).
+            let half_beamwidth = pattern_data.beamwidth_deg * std::f32::consts::PI / 180.0 / 2.0;
+            let n_exp: Option<f32> = (half_beamwidth > 0.0 && half_beamwidth < std::f32::consts::FRAC_PI_2)
+                .then(|| (-0.15 * std::f32::consts::LN_10) / half_beamwidth.cos().ln());
+            let synthesised = n_e == 0;
+            let e_plane: Vec<(f32, f32)> = if n_e > 0 {
                 pattern_data.e_plane_data.clone()
             } else {
-                // Synthesize from beamwidth: cosine^n model
-                let bw_rad = pattern_data.beamwidth_deg * std::f32::consts::PI / 180.0;
-                let n_exp = (10.0f32).powf(-0.05 * 3.0) / (bw_rad / 2.0).cos(); // approximate
-                (0..=360u32).map(|deg_u| {
-                    let deg = deg_u as f32;
-                    let theta_rad = deg * std::f32::consts::PI / 180.0;
-                    let gain = pattern_data.gain_dbi + 20.0 * theta_rad.cos().abs().max(1e-6).log10();
-                    (deg, gain.max(pattern_data.gain_dbi - 40.0))
-                }).collect()
+                (0..=360u32)
+                    .map(|deg_u| {
+                        let theta_rad = deg_u as f32 * std::f32::consts::PI / 180.0;
+                        let gain = pattern_data.gain_dbi
+                            + 20.0 * n_exp.unwrap_or(1.0) * theta_rad.cos().abs().max(1e-6).log10();
+                        (deg_u as f32, gain.max(pattern_data.gain_dbi - 40.0))
+                    })
+                    .collect()
             };
 
             // no H-plane data = no H plane (was a copy of the E plane, "assume symmetric")
-            let h_plane = if n_h > 0 { pattern_data.h_plane_data.clone() } else { Vec::new() };
+            let h_plane: Vec<(f32, f32)> = if n_h > 0 { pattern_data.h_plane_data.clone() } else { Vec::new() };
 
-            // Compute derived metrics from pattern
+            // Derived metrics from a MEASURED E plane
             let max_gain = e_plane.iter().map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max);
             // front-to-back: samples within 5 deg of 0 and within 10 deg of 180; absent when either is missing
             let front_to_back = {
@@ -2162,18 +2248,43 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                 let back = e_plane.iter().find(|(a, _)| (a - 180.0).abs() < 10.0).map(|(_, g)| *g);
                 front.zip(back).map(|(f, b)| (f - b).abs())
             };
-            let beamwidth_of = |plane: &[(f32, f32)]| -> Option<f32> {
-                let peak = plane.iter().map(|(_, g)| *g).fold(f32::NEG_INFINITY, f32::max);
-                let above: Vec<f32> = plane.iter().filter(|(_, g)| *g >= peak - 3.0).map(|(a, _)| *a).collect();
-                (above.len() >= 2).then(|| (above[above.len() - 1] - above[0]).min(360.0))
-            };
             // the 30–150 deg sidelobe window (a stated convention of this measure), absent when no sample falls in it
-            let sidelobe = e_plane.iter().filter(|(a, _)| *a > 30.0 && *a < 150.0).map(|(_, g)| *g).reduce(f32::max).map(|s| max_gain - s);
-            let pattern_basis = if pattern_data.e_plane_data.is_empty() { "SYNTHESISED from the declared gain and beamwidth (not a measurement)" } else { "measured E-plane samples" };
+            let sidelobe = e_plane
+                .iter()
+                .filter(|(a, _)| *a > 30.0 && *a < 150.0)
+                .map(|(_, g)| *g)
+                .reduce(f32::max)
+                .map(|s| max_gain - s);
+            // a cosine^n pattern has no sidelobe and no finite front-to-back ratio: the two are absent for it
+            let (sidelobe, front_to_back) = if synthesised { (None, None) } else { (sidelobe, front_to_back) };
+            let pattern_basis = if synthesised {
+                match n_exp {
+                    Some(n) => format!(
+                        "SYNTHESISED: a cosine^{n:.3} pattern from the declared gain and 3 dB beamwidth (not a measurement); no sample below the declared gain minus 40 dB; a synthesised pattern has no sidelobe level or front-to-back ratio"
+                    ),
+                    None => format!(
+                        "SYNTHESISED: a plain cosine pattern from the declared gain (not a measurement) — a declared beamwidth of {} deg has no cosine^n pattern, so the declared beamwidth is not used; no sample below the declared gain minus 40 dB",
+                        pattern_data.beamwidth_deg
+                    ),
+                }
+            } else {
+                "measured E-plane samples".to_string()
+            };
 
-            // E-plane beamwidth (3 dB points); too few samples above half power = the caller's declared beamwidth
-            let bw_e = beamwidth_of(&e_plane).unwrap_or(pattern_data.beamwidth_deg);
-            let bw_h = beamwidth_of(&h_plane);
+            // E-plane and H-plane beamwidth (3 dB points); where a plane's cannot be measured the E plane keeps the caller's
+            // declared beamwidth and the reason is returned with it, and the H plane states none.
+            let kind = if synthesised { "synthesised " } else { "" };
+            let (bw_e, bw_e_source) = match beamwidth_of(&e_plane) {
+                Ok(w) => (w, format!("measured between the 3 dB crossings of the {kind}E-plane samples")),
+                Err(r) => (
+                    pattern_data.beamwidth_deg,
+                    format!("the declared beamwidth (not measurable from the {kind}E-plane samples: {r})"),
+                ),
+            };
+            let (bw_h, bw_h_source) = match beamwidth_of(&h_plane) {
+                Ok(w) => (Some(w), format!("measured between the 3 dB crossings of the H-plane samples")),
+                Err(r) => (None, format!("not measurable from the H-plane samples: {r}")),
+            };
 
             Ok(EMModalityOutput {
                 success: true,
@@ -2193,6 +2304,19 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                     is_steerable: pattern_data.element_count > 1,
                     steering_angle: None,
                 }),
+                query_result: Some(serde_json::json!({
+                    "e_plane": if synthesised { "synthesised".to_string() } else { format!("measured, {n_e} samples") },
+                    "h_plane": if n_h > 0 { format!("measured, {n_h} samples") } else { "absent: no H-plane samples supplied".to_string() },
+                    "cosine_exponent": n_exp,
+                    "declared_beamwidth_deg": pattern_data.beamwidth_deg,
+                    "beamwidth_e_deg": bw_e,
+                    "beamwidth_e_source": bw_e_source,
+                    "beamwidth_h_deg": bw_h,
+                    "beamwidth_h_source": bw_h_source,
+                    "sidelobe_level_db": sidelobe,
+                    "front_to_back_db": front_to_back,
+                    "absent_because_synthesised": if synthesised { vec!["sidelobe_level_db", "front_to_back_db"] } else { vec![] },
+                })),
                 ..Default::default()
             })
         }

@@ -2478,41 +2478,136 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
         }
 
         HapticModalityAction::ComputeContactGeometry { pressure_map, sensor_geometry, object_compliance } => {
-            let cop = pressure_map.compute_center_of_pressure();
-            let contact_taxels = pressure_map.contact_taxel_count(0.01);
-            let contact_area = contact_taxels as f32 * sensor_geometry.pitch_mm.powi(2);
-
-            // Fit contact ellipse using second moments
-            let cop_r = cop.map(|c| c[0]).unwrap_or(pressure_map.rows as f32 / 2.0);
-            let cop_c = cop.map(|c| c[1]).unwrap_or(pressure_map.cols as f32 / 2.0);
-            let total: f32 = pressure_map.pressure_values.iter().sum::<f32>().max(1e-8);
-
-            let m20: f32 = (0..pressure_map.rows as usize).flat_map(|r| (0..pressure_map.cols as usize).map(move |c| (r, c))).map(|(r, c)| pressure_map.get(r, c) * (r as f32 - cop_r).powi(2)).sum::<f32>() / total;
-            let m02: f32 = (0..pressure_map.rows as usize).flat_map(|r| (0..pressure_map.cols as usize).map(move |c| (r, c))).map(|(r, c)| pressure_map.get(r, c) * (c as f32 - cop_c).powi(2)).sum::<f32>() / total;
-            let m11: f32 = (0..pressure_map.rows as usize).flat_map(|r| (0..pressure_map.cols as usize).map(move |c| (r, c))).map(|(r, c)| pressure_map.get(r, c) * (r as f32 - cop_r) * (c as f32 - cop_c)).sum::<f32>() / total;
-
+            // 2026-12-06 (register: a dropped input and invented values). `object_compliance` was never read; with no contact the arm
+            // answered with the map's centre as the pressure centre and an ellipse floored at 0.01 mm; the "curvature estimate" was the
+            // sensor's own radius; the contact polygon and the edge contacts were always empty. Now a taxel is in contact above 1 % of the
+            // map's own peak (stated); no contact is an error, not a geometry; the ellipse comes from the pressure-weighted second moments;
+            // the polygon is the convex hull of the contact taxels; the edge contacts are the contact taxels on the array's border; and with
+            // a pressure in Pa and the stated compliance, the indentation is the mean contact pressure × compliance (read as length per
+            // Pa — the action declares it Pa⁻¹) and the object's contact radius a² / (2 × indentation) — each with its basis.
+            let pitch = sensor_geometry.pitch_mm;
+            let noise_floor = pressure_map.max_pressure * 0.01;
+            let (rows, cols) = (pressure_map.rows as usize, pressure_map.cols as usize);
+            let taxels: Vec<(usize, usize)> = (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))).filter(|&(r, c)| pressure_map.get(r, c) > noise_floor).collect();
+            if taxels.is_empty() {
+                return Ok(HapticModalityOutput {
+                    success: false,
+                    error: Some(format!("ComputeContactGeometry (map {}): no taxel is above 1 % of the map's peak ({noise_floor}); there is no contact to measure", pressure_map.map_id)),
+                    ..Default::default()
+                });
+            }
+            let Some(cop) = pressure_map.compute_center_of_pressure() else {
+                return Ok(HapticModalityOutput {
+                    success: false,
+                    error: Some(format!("ComputeContactGeometry (map {}): the contact taxels carry no pressure to weigh a centre from", pressure_map.map_id)),
+                    ..Default::default()
+                });
+            };
+            let (cop_r, cop_c) = (cop[0], cop[1]);
+            let contact_area = taxels.len() as f32 * pitch.powi(2);
+            let total: f32 = pressure_map.pressure_values.iter().sum();
+            // the contact ellipse from the pressure-weighted second moments about the pressure centre
+            let (m20, m02, m11) = (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))).fold((0.0f32, 0.0f32, 0.0f32), |(a, b, c), (r, ci)| {
+                let (p, dr, dc) = (pressure_map.get(r, ci), r as f32 - cop_r, ci as f32 - cop_c);
+                (a + p * dr * dr, b + p * dc * dc, c + p * dr * dc)
+            });
+            let (m20, m02, m11) = if total.abs() > 1e-12 { (m20 / total, m02 / total, m11 / total) } else { (0.0, 0.0, 0.0) };
             let discriminant = ((m20 - m02).powi(2) + 4.0 * m11.powi(2)).sqrt();
-            let eig1 = ((m20 + m02) + discriminant) / 2.0;
-            let eig2 = ((m20 + m02) - discriminant) / 2.0;
-            let major = 2.0 * eig1.sqrt() * sensor_geometry.pitch_mm;
-            let minor = 2.0 * eig2.sqrt().max(0.001) * sensor_geometry.pitch_mm;
+            let major = 2.0 * (((m20 + m02) + discriminant) / 2.0).max(0.0).sqrt() * pitch;
+            let minor = 2.0 * (((m20 + m02) - discriminant) / 2.0).max(0.0).sqrt() * pitch;
             let angle_deg = 0.5 * m11.atan2(m20 - m02).to_degrees();
+
+            // the convex hull (Andrew's monotone chain) of the contact taxels' centres, in mm
+            let mut pts: Vec<[f32; 2]> = taxels.iter().map(|&(r, c)| [r as f32 * pitch, c as f32 * pitch]).collect();
+            pts.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal).then(a[1].partial_cmp(&b[1]).unwrap_or(std::cmp::Ordering::Equal)));
+            pts.dedup();
+            let turn = |o: &[f32; 2], a: &[f32; 2], b: &[f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+            let (mut lower, mut upper): (Vec<[f32; 2]>, Vec<[f32; 2]>) = (Vec::new(), Vec::new());
+            for &p in &pts {
+                while lower.len() >= 2 && turn(&lower[lower.len() - 2], &lower[lower.len() - 1], &p) <= 0.0 { lower.pop(); }
+                lower.push(p);
+            }
+            for &p in pts.iter().rev() {
+                while upper.len() >= 2 && turn(&upper[upper.len() - 2], &upper[upper.len() - 1], &p) <= 0.0 { upper.pop(); }
+                upper.push(p);
+            }
+            let contact_polygon_mm: Vec<[f32; 2]> = lower[..lower.len().saturating_sub(1)].iter().chain(upper[..upper.len().saturating_sub(1)].iter()).copied().collect();
+
+            // the contact taxels on the array's border: one edge contact per side that has any
+            let (last_r, last_c) = (rows - 1, cols - 1);
+            let sides: [(f32, Vec<(usize, usize)>); 4] = [
+                (0.0, taxels.iter().copied().filter(|&(r, _)| r == 0).collect()),
+                (180.0, taxels.iter().copied().filter(|&(r, _)| r == last_r).collect()),
+                (270.0, taxels.iter().copied().filter(|&(_, c)| c == 0).collect()),
+                (90.0, taxels.iter().copied().filter(|&(_, c)| c == last_c).collect()),
+            ];
+            let mut edge_contacts: Vec<EdgeContact> = Vec::new();
+            for (orientation_deg, on_side) in sides {
+                if on_side.is_empty() { continue; }
+                let force: f32 = on_side.iter().map(|&(r, c)| pressure_map.get(r, c)).sum();
+                let n = on_side.len() as f32;
+                edge_contacts.push(EdgeContact {
+                    edge_id: executor.generate_id(),
+                    location: [on_side.iter().map(|&(r, _)| r as f32).sum::<f32>() / n * pitch, on_side.iter().map(|&(_, c)| c as f32).sum::<f32>() / n * pitch],
+                    orientation_deg,
+                    force_concentration: force / total.abs().max(1e-12),
+                });
+            }
+
+            // the force: the map's own when it states one; else, for a map in Pa, the pressures over the taxel area; a normalized map states none
+            let taxel_area_m2 = (pitch as f64) * (pitch as f64) * 1e-6;
+            let force_n: Option<f64> = if pressure_map.total_force_n > 0.0 {
+                Some(pressure_map.total_force_n as f64)
+            } else if !pressure_map.is_normalized {
+                Some(pressure_map.pressure_values.iter().map(|&p| p as f64).sum::<f64>() * taxel_area_m2)
+            } else {
+                None
+            };
+            let contact_pressure_pa: Option<f64> = if pressure_map.is_normalized {
+                None
+            } else {
+                Some(taxels.iter().map(|&(r, c)| pressure_map.get(r, c) as f64).sum::<f64>() / taxels.len() as f64)
+            };
+            let (indentation_m, object_radius_mm, derivation) = match (contact_pressure_pa, object_compliance) {
+                (Some(p), Some(c)) => {
+                    let d = p * c as f64;
+                    let a_m = ((major * minor) as f64 / 4.0).sqrt() / 1000.0;
+                    (Some(d), if d > 0.0 { Some(a_m * a_m / (2.0 * d) * 1000.0) } else { None },
+                        "indentation = the mean pressure over the contact taxels × compliance (read as length per Pa; the action declares it Pa⁻¹); object contact radius = a² / (2 × indentation) with a = √(major × minor) / 2 — a sphere against a plane")
+                }
+                (None, Some(_)) => (None, None, "the pressure map is normalized (no pressure in Pa): no indentation is derived from the stated compliance"),
+                (Some(_), None) => (None, None, "no compliance was stated for the object: no indentation is derived"),
+                (None, None) => (None, None, "the map is normalized and no compliance was stated: no indentation is derived"),
+            };
 
             Ok(HapticModalityOutput {
                 success: true,
                 contact_geometry: Some(ContactGeometry {
                     geometry_id: executor.generate_id(),
                     contact_area_mm2: contact_area,
-                    contact_ellipse_major_mm: major.max(0.01),
-                    contact_ellipse_minor_mm: minor.max(0.01),
+                    contact_ellipse_major_mm: major,
+                    contact_ellipse_minor_mm: minor,
                     contact_ellipse_angle_deg: angle_deg,
-                    center_of_pressure: [cop_r * sensor_geometry.pitch_mm, cop_c * sensor_geometry.pitch_mm, 0.0],
+                    center_of_pressure: [cop_r * pitch, cop_c * pitch, 0.0],
+                    // the array's own normal: every coordinate here is in the sensor frame
                     normal_direction: [0.0, 0.0, 1.0],
-                    contact_polygon_mm: Vec::new(),
-                    edge_contacts: Vec::new(),
-                    curvature_estimate_mm: sensor_geometry.curvature_radius_mm,
-                    contact_type: if contact_area < 4.0 { ContactGeometryType::Corner } else if major / minor.max(0.01) > 3.0 { ContactGeometryType::Edge } else { ContactGeometryType::FullFace },
+                    contact_polygon_mm,
+                    edge_contacts,
+                    curvature_estimate_mm: object_radius_mm.map(|v| v as f32),
+                    contact_type: if taxels.len() == 1 { ContactGeometryType::Corner } else if minor > 0.0 && major / minor > 3.0 { ContactGeometryType::Edge } else { ContactGeometryType::FullFace },
                 }),
+                query_result: Some(serde_json::json!({
+                    "contact_taxels": taxels.len(),
+                    "noise_floor": noise_floor,
+                    "noise_floor_basis": "1 % of the map's peak pressure",
+                    "force_n": force_n,
+                    "force_basis": if pressure_map.total_force_n > 0.0 { "the map's own total_force_n" } else if !pressure_map.is_normalized { "the pressures (Pa) over the contact taxels' area" } else { "absent: a normalized map states no force" },
+                    "indentation_m": indentation_m,
+                    "object_compliance": object_compliance,
+                    "derivation": derivation,
+                    "sensor_curvature_radius_mm": sensor_geometry.curvature_radius_mm,
+                    "contact_type_rule": "one taxel in contact = Corner; the ellipse's major / minor above 3 = Edge; otherwise FullFace",
+                })),
                 ..Default::default()
             })
         }

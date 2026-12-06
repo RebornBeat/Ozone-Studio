@@ -3830,13 +3830,90 @@ impl CodeModalityPipeline {
         }
     }
     
-    async fn check_conflicts(&self, _project_id: u64, proposed: ProposedCodeStructure) -> CodeModalityOutput {
+    async fn check_conflicts(&self, project_id: u64, proposed: ProposedCodeStructure) -> CodeModalityOutput {
         let mut conflicts = Vec::new();
-        let mut warnings = Vec::new();
-        
-        // Check for duplicate function names across files
+        let mut warnings: Vec<Warning> = Vec::new();
+        let mut suggestions = Vec::new();
+
+        // 2026-12-06 (register: a dropped input). `project_id` was never read: the proposal was compared with itself only, so a
+        // function or a type that already exists in the project was never reported. The project's own code graphs are read now (the
+        // real structural traversal `find_project_code_graphs`, then `read_code_graph` for each) and every function, method, class
+        // and type they hold is an existing definition with its file and line; names the graph marks as external are not the
+        // project's own and are left out. A graph that cannot be read is named in the warnings, never skipped in silence, and a
+        // project whose graphs cannot be listed is said the same way.
+        let mut existing: HashMap<String, (String, String)> = HashMap::new();
+        let (mut graphs_listed, mut graphs_read) = (0usize, 0usize);
+        match find_project_code_graphs(project_id).await {
+            Err(e) => warnings.push(Warning {
+                warning_type: "ProjectNotRead".to_string(),
+                message: format!("The project's code graphs could not be listed ({e}): the proposal is compared with itself only"),
+                location: None,
+            }),
+            Ok(graph_ids) => {
+                graphs_listed = graph_ids.len();
+                for gid in graph_ids {
+                    let graph = match read_code_graph(gid).await {
+                        Ok(g) => g,
+                        Err(e) => {
+                            warnings.push(Warning {
+                                warning_type: "GraphNotRead".to_string(),
+                                message: format!("Code graph {gid} could not be read ({e}): the names it holds are not compared"),
+                                location: None,
+                            });
+                            continue;
+                        }
+                    };
+                    graphs_read += 1;
+                    for node in &graph.nodes {
+                        let what = match &node.node_type {
+                            CodeNodeType::Function => "function",
+                            CodeNodeType::Method => "method",
+                            CodeNodeType::Class => "class",
+                            CodeNodeType::Type => "type",
+                            _ => continue,
+                        };
+                        if node
+                            .properties
+                            .get("external")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false)
+                        {
+                            continue;
+                        }
+                        let at = match &node.position {
+                            Some(p) => format!("{}:{}", p.file_path, p.start_line),
+                            None => graph
+                                .analysis
+                                .file_path
+                                .clone()
+                                .unwrap_or_else(|| format!("graph {gid}")),
+                        };
+                        existing
+                            .entry(node.name.clone())
+                            .or_insert_with(|| (what.to_string(), at));
+                    }
+                }
+            }
+        }
+
+        // a proposed function against the project, then against the rest of the proposal
         let mut function_names: HashMap<String, String> = HashMap::new();
+        let mut against_project = 0usize;
         for func in &proposed.new_functions {
+            if let Some((what, at)) = existing.get(&func.name) {
+                conflicts.push(Conflict {
+                    conflict_type: ConflictType::DuplicateName,
+                    description: format!(
+                        "Function '{}' has the name of a {} that already exists in the project ({at})",
+                        func.name, what
+                    ),
+                    existing_location: Some(at.clone()),
+                    proposed_location: func.file_path.clone(),
+                    resolution: Some("Rename the proposed function, or change or remove the existing one".to_string()),
+                });
+                against_project += 1;
+                continue;
+            }
             if let Some(existing_file) = function_names.get(&func.name) {
                 conflicts.push(Conflict {
                     conflict_type: ConflictType::DuplicateName,
@@ -3849,33 +3926,111 @@ impl CodeModalityPipeline {
                 function_names.insert(func.name.clone(), func.file_path.clone());
             }
         }
-        
-        // Check for duplicate type names
+
+        // a proposed type against the project (a class is a type here), then against the rest of the proposal
         let mut type_names: HashMap<String, String> = HashMap::new();
         for typ in &proposed.new_types {
+            if let Some((what, at)) = existing.get(&typ.name) {
+                conflicts.push(Conflict {
+                    conflict_type: ConflictType::DuplicateName,
+                    description: format!(
+                        "Type '{}' has the name of a {} that already exists in the project ({at})",
+                        typ.name, what
+                    ),
+                    existing_location: Some(at.clone()),
+                    proposed_location: typ.file_path.clone(),
+                    resolution: Some("Rename the proposed type, or change or remove the existing one".to_string()),
+                });
+                against_project += 1;
+                continue;
+            }
             if let Some(existing_file) = type_names.get(&typ.name) {
                 conflicts.push(Conflict {
                     conflict_type: ConflictType::DuplicateName,
                     description: format!("Type '{}' already defined in {}", typ.name, existing_file),
                     existing_location: Some(existing_file.clone()),
                     proposed_location: typ.file_path.clone(),
-                    resolution: None,
+                    resolution: Some("Rename one of the types or merge them".to_string()),
                 });
             } else {
                 type_names.insert(typ.name.clone(), typ.file_path.clone());
             }
         }
-        
+
+        // the proposal's files were never read either. A function or a type is placed in one of them, and an export of one of them
+        // names a function or a type of the proposal; when either does not hold it is a warning (an export may also carry a name
+        // that comes from elsewhere, so it is not called a conflict).
+        let proposed_files: Vec<&str> = proposed.files.iter().map(|f| f.path.as_str()).collect();
+        let placements: Vec<(&str, &str)> = proposed
+            .new_functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.file_path.as_str()))
+            .chain(proposed.new_types.iter().map(|t| (t.name.as_str(), t.file_path.as_str())))
+            .collect();
+        if !proposed_files.is_empty() {
+            for (name, path) in &placements {
+                if !proposed_files.iter().any(|p| *p == *path) {
+                    warnings.push(Warning {
+                        warning_type: "FileNotProposed".to_string(),
+                        message: format!("'{name}' is placed in '{path}', which is not a file of the proposal"),
+                        location: Some(path.to_string()),
+                    });
+                }
+            }
+        }
+        for file in &proposed.files {
+            for export in &file.exports {
+                if !placements.iter().any(|(name, _)| *name == export.as_str()) {
+                    warnings.push(Warning {
+                        warning_type: "ExportNotProposed".to_string(),
+                        message: format!(
+                            "'{export}' is exported by '{}' but no proposed function or type has that name",
+                            file.path
+                        ),
+                        location: Some(file.path.clone()),
+                    });
+                }
+            }
+        }
+
+        if against_project > 0 {
+            suggestions.push(format!(
+                "{against_project} proposed name(s) already exist in the project's code: rename them, or change or remove the existing definitions"
+            ));
+        }
+
+        let n_conflicts = conflicts.len();
+        let n_warnings = warnings.len();
+        let existing_names = existing.len();
         let report = ConflictReport {
-            has_conflicts: !conflicts.is_empty(),
+            has_conflicts: n_conflicts > 0,
             conflicts,
             warnings,
-            suggestions: Vec::new(),
+            suggestions,
         };
-        
+
         CodeModalityOutput {
             success: true,
             conflicts: Some(report),
+            query_result: Some(serde_json::json!({
+                "project_id": project_id,
+                "graphs_listed": graphs_listed,
+                "graphs_read": graphs_read,
+                "graphs_not_read": graphs_listed - graphs_read,
+                "existing_names_compared": existing_names,
+                "proposed_files": proposed_files.len(),
+                "proposed_functions": proposed.new_functions.len(),
+                "proposed_types": proposed.new_types.len(),
+                "conflicts": n_conflicts,
+                "against_the_project": against_project,
+                "within_the_proposal": n_conflicts - against_project,
+                "warnings": n_warnings,
+                "basis": if graphs_read == 0 {
+                    "the proposal compared with itself only: no project code graph was read"
+                } else {
+                    "the proposal compared with the project's stored code graphs and with itself"
+                },
+            })),
             ..Default::default()
         }
     }

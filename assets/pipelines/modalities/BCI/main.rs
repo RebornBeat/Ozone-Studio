@@ -744,7 +744,13 @@ pub struct P300Response {
     pub n200_latency_ms: Option<f32>,
     pub erp_waveform: Vec<f32>,        // averaged ERP time series
     pub detection: bool,
-    pub channel_contributions: HashMap<String, f32>,  // channel → contribution
+    /// The amplitude `detection` was decided against: the median P300 amplitude of the epochs supplied to the call (absent when none was measured).
+    #[serde(default)]
+    pub detection_threshold_uv: Option<f32>,
+    /// Where the P300 and N200 of this response were read from: the channel labelled Pz when the epoch names one, else the channel average.
+    #[serde(default)]
+    pub p300_basis: String,
+    pub channel_contributions: HashMap<String, f32>,  // channel → its baseline-corrected maximum in the P300 window
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1096,6 +1102,9 @@ pub struct BCIModalityOutput {
     pub spike_units: Option<Vec<SpikeUnit>>,
     pub decoded_output: Option<DecodedMotorOutput>,
     pub p300_detection: Option<P300Response>,
+    /// EVERY response of an `ExtractP300` call (one per measured epoch). `p300_detection` keeps the last one, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p300_responses: Option<Vec<P300Response>>,
     pub ssvep_detection: Option<SSVEPResponse>,
     pub cognitive_state: Option<CognitiveStateEstimate>,
     pub bci_command: Option<BCICommand>,
@@ -2169,7 +2178,8 @@ fn results_as_analysis(mut out: BCIModalityOutput) -> BCIModalityOutput {
     let mut any = false;
     if let Some(v) = out.spike_units.as_ref().filter(|v| !v.is_empty()) { a.spike_units.extend(v.iter().cloned()); any = true; }
     if let Some(v) = &out.decoded_output { a.decoded_motor_outputs.push(v.clone()); any = true; }
-    if let Some(v) = &out.p300_detection { a.p300_responses.push(v.clone()); any = true; }
+    if let Some(v) = &out.p300_responses { a.p300_responses.extend(v.iter().cloned()); any = any || !v.is_empty(); }
+    else if let Some(v) = &out.p300_detection { a.p300_responses.push(v.clone()); any = true; }
     if let Some(v) = &out.ssvep_detection { a.ssvep_responses.push(v.clone()); any = true; }
     if let Some(v) = &out.cognitive_state { a.cognitive_states.push(v.clone()); any = true; }
     if let Some(v) = &out.bci_command { a.bci_commands.push(v.clone()); any = true; }
@@ -2434,73 +2444,65 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
         }
 
         BCIModalityAction::ExtractP300 { epochs, stimulus_onset_ms, target_labels } => {
-            let mut responses = Vec::new();
+            // 2026-12-06 (register: dropped values and invented inputs). EVERY epoch's response is returned (it was the last one only).
+            // The P300 and N200 are read from the channel labelled Pz when the epoch names one (P300 is largest there), else from the
+            // channel average — stated in each response's `p300_basis`. A detection is decided against the median P300 amplitude of the
+            // epochs supplied (it was a fixed 2.0 µV, and it also required the epoch's own target label — truth, not a detection). An
+            // epoch whose 250–500 ms window lies outside its samples is reported as not measured, never answered with 0.0.
+            fn corrected(signal: &[f32], onset: usize) -> Vec<f32> {
+                let b = onset.min(signal.len());
+                let baseline_mean = if b > 0 { signal[..b].iter().sum::<f32>() / b as f32 } else { 0.0 };
+                signal.iter().map(|v| v - baseline_mean).collect()
+            }
+            fn win<'a>(signal: &'a [f32], a: usize, b: usize) -> &'a [f32] { &signal[a..b.min(signal.len())] }
+            let mut responses: Vec<P300Response> = Vec::new();
+            let mut amplitudes: Vec<f32> = Vec::new();
+            let mut not_measured: Vec<u64> = Vec::new();
 
             for (epoch, &is_target) in epochs.iter().zip(target_labels.iter()) {
-                // Compute averaged ERP waveform for this epoch
-                // P300 appears 250-500ms post-stimulus, typically largest at Pz
                 let sample_rate_hz = epoch.sample_rate_hz as f32;
                 let onset_sample = ((stimulus_onset_ms - epoch.baseline_start_ms) / 1000.0 * sample_rate_hz) as usize;
                 let p300_start_sample = onset_sample + (0.250 * sample_rate_hz) as usize;
                 let p300_end_sample = onset_sample + (0.500 * sample_rate_hz) as usize;
+                let n200_start = onset_sample + (0.150 * sample_rate_hz) as usize;
+                let n200_end = onset_sample + (0.250 * sample_rate_hz) as usize;
 
-                // Average channels (in real implementation: use Pz, P3, P4, Cz)
                 let n_channels = epoch.data.len();
                 let n_samples = epoch.data.first().map(|c| c.len()).unwrap_or(0);
-                if n_samples == 0 { continue; }
-
+                // the averaged ERP of the epoch, returned with every response
                 let erp_waveform: Vec<f32> = (0..n_samples).map(|s| {
                     epoch.data.iter().map(|ch| ch.get(s).copied().unwrap_or(0.0)).sum::<f32>() / n_channels.max(1) as f32
                 }).collect();
-
-                // Baseline correction (average pre-stimulus)
-                let baseline_mean = if onset_sample > 0 {
-                    erp_waveform[..onset_sample.min(erp_waveform.len())].iter().sum::<f32>()
-                        / onset_sample.min(erp_waveform.len()).max(1) as f32
-                } else { 0.0 };
-                let erp_corrected: Vec<f32> = erp_waveform.iter().map(|v| v - baseline_mean).collect();
-
-                // P300 amplitude: max positive peak in 250-500ms window
-                let p300_window: &[f32] = if p300_start_sample < erp_corrected.len() {
-                    &erp_corrected[p300_start_sample..p300_end_sample.min(erp_corrected.len())]
-                } else { &[] };
-
-                let (p300_amp, p300_lat_offset) = p300_window.iter().enumerate()
+                // the signal the peaks are read from: the channel labelled Pz when the epoch names one, else the channel average
+                let pz = epoch.channel_labels.iter().position(|l| l.trim().eq_ignore_ascii_case("pz"))
+                    .filter(|&i| n_samples > 0 && epoch.data.get(i).map_or(false, |ch| ch.len() == n_samples));
+                let (signal, p300_basis) = match pz {
+                    Some(i) => (corrected(&epoch.data[i], onset_sample), format!("channel {}", epoch.channel_labels[i])),
+                    None => (corrected(&erp_waveform, onset_sample), format!("average of {n_channels} channels")),
+                };
+                if n_samples == 0 || p300_start_sample >= signal.len() {
+                    not_measured.push(epoch.epoch_id);
+                    continue;
+                }
+                // P300: the positive peak 250–500 ms after the stimulus
+                let (p300_amp, p300_lat_offset) = win(&signal, p300_start_sample, p300_end_sample).iter().enumerate()
                     .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
                     .map(|(i, &v)| (v, i))
                     .unwrap_or((0.0, 0));
-
                 let p300_latency_ms = (p300_start_sample + p300_lat_offset) as f32 / sample_rate_hz * 1000.0
                     - (onset_sample as f32 / sample_rate_hz * 1000.0 - stimulus_onset_ms);
-
-                // N200: negative peak 150-250ms
-                let n200_start = onset_sample + (0.150 * sample_rate_hz) as usize;
-                let n200_end = onset_sample + (0.250 * sample_rate_hz) as usize;
-                let n200_window: &[f32] = if n200_start < erp_corrected.len() {
-                    &erp_corrected[n200_start..n200_end.min(erp_corrected.len())]
-                } else { &[] };
-                let (n200_amp, n200_lat_offset) = n200_window.iter().enumerate()
+                // N200: the negative peak 150–250 ms after the stimulus
+                let (n200_amp, n200_lat_offset) = win(&signal, n200_start, n200_end).iter().enumerate()
                     .min_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
                     .map(|(i, &v)| (v, i))
                     .unwrap_or((0.0, 0));
                 let n200_latency_ms = (n200_start + n200_lat_offset) as f32 / sample_rate_hz * 1000.0
                     - (onset_sample as f32 / sample_rate_hz * 1000.0 - stimulus_onset_ms);
-
-                // Detection: targets should have larger P300 than non-targets
-                let detection_threshold_uv = 2.0;
-                let detection = is_target && p300_amp > detection_threshold_uv;
-
-                // Channel contributions (simplified: equal weight)
-                let channel_contributions: HashMap<String, f32> = epoch.channel_labels.iter()
-                    .enumerate()
-                    .map(|(i, label)| {
-                        let ch_amp = epoch.data.get(i)
-                            .and_then(|ch| ch.get(p300_start_sample..p300_end_sample.min(ch.len())))
-                            .map(|w| w.iter().copied().fold(f32::NEG_INFINITY, f32::max))
-                            .unwrap_or(0.0);
-                        (label.clone(), ch_amp)
-                    })
-                    .collect();
+                // each channel's own P300 amplitude: its baseline-corrected maximum in the window (a channel whose length differs is left out)
+                let channel_contributions: HashMap<String, f32> = epoch.channel_labels.iter().enumerate().filter_map(|(i, label)| {
+                    let ch = epoch.data.get(i).filter(|ch| ch.len() == n_samples)?;
+                    Some((label.clone(), win(&corrected(ch, onset_sample), p300_start_sample, p300_end_sample).iter().copied().fold(f32::NEG_INFINITY, f32::max)))
+                }).collect();
 
                 responses.push(P300Response {
                     response_id: executor.generate_id(),
@@ -2510,13 +2512,41 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                     p300_latency_ms,
                     n200_amplitude_uv: Some(n200_amp),
                     n200_latency_ms: Some(n200_latency_ms),
-                    erp_waveform: erp_corrected,
-                    detection,
+                    erp_waveform,
+                    // decided below, against the threshold derived from the supplied epochs
+                    detection: false,
+                    detection_threshold_uv: None,
+                    p300_basis,
                     channel_contributions,
                 });
+                amplitudes.push(p300_amp);
             }
 
-            Ok(BCIModalityOutput { success: true, p300_detection: responses.into_iter().last(), ..Default::default() })
+            // the threshold is DERIVED, never a constant: the median P300 amplitude of the epochs supplied; an epoch is a detection when
+            // its amplitude is above it (with one epoch nothing can be above the median, and none is)
+            amplitudes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let median = amplitudes.get(amplitudes.len() / 2).copied();
+            for r in &mut responses {
+                r.detection_threshold_uv = median;
+                r.detection = median.map(|m| r.p300_amplitude_uv > m).unwrap_or(false);
+            }
+            let detections = responses.iter().filter(|r| r.detection).count();
+            Ok(BCIModalityOutput {
+                success: true,
+                // `p300_detection` keeps the last response, as before; every response is in `p300_responses`
+                p300_detection: responses.last().cloned(),
+                p300_responses: Some(responses.clone()),
+                query_result: Some(serde_json::json!({
+                    "epochs_supplied": epochs.len(),
+                    "epochs_measured": responses.len(),
+                    "epochs_not_measured": not_measured,
+                    "not_measured_reason": "the 250–500 ms window after the stimulus lies outside the epoch's samples",
+                    "detections": detections,
+                    "threshold_uv": median,
+                    "threshold_basis": "the median P300 amplitude of the supplied epochs",
+                })),
+                ..Default::default()
+            })
         }
 
         BCIModalityAction::ExtractSSVEP { epoch, sample_rate_hz, stimulus_frequencies_hz, channel_indices, judge: run_judge } => {
