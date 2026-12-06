@@ -382,7 +382,7 @@ mod tests {
     async fn every_accepted_extension_has_a_reader() {
         use crate::types::modality::modality_ext;
         let exts = [
-            "txt", "pdf", "csv", "cif", "gff", "graphml", "sbml", "rs", "html", "svg", "png", "mp3", "mp4", "tex", "mol", "pdb", "fasta", "gb", "edf", "obj", "glb", "gltf",
+            "txt", "pdf", "csv", "cif", "gff", "graphml", "sbml", "grn", "rs", "html", "svg", "png", "mp3", "mp4", "tex", "mol", "pdb", "fasta", "gb", "edf", "obj", "glb", "gltf",
             "stl", "ply", "step", "stp", "iges", "brep", "occ", "fcstd", "urdf", "mjcf", "bvh", "c3d", "osim", "slx", "mdl", "simulink",
             "rjpeg", "fff", "geojson", "kml", "kmz", "gpx", "shp", "osm", "pbf", "mmcif", "ent", "brp", "hdr",   // 2026-11-26: ent, brp, hdr added
         ];
@@ -446,6 +446,11 @@ mod tests {
         assert_eq!(one(&put("o.orthoxml", b"<orthoXML/>")), Some(("dna", "ReadOrthoXml", None)));
         assert_eq!(one(&put("p.owl", b"<rdf:RDF xmlns:bp=\"http://www.biopax.org/release/biopax-level3.owl#\"/>")), Some(("biology", "ReadBioPax", None)));
         assert_eq!(one(&put("o.owl", b"<rdf:RDF/>")), None, "an ontology that is not BioPAX gets no pathway reader");
+        // 2026-12-05: a regulatory-network list (regulator, target, optional sign) reaches the biology reader that graphs it (regulator → target, `Transcribes`);
+        // its ordinary route (text) is kept. The reader existed since 2026-12-03 but no file could reach it.
+        let grn = put("n.grn", b"# regulator\ttarget\tsign\nTF1\tGENE_A\t1\nTF2\tGENE_B\t-1\n");
+        assert_eq!(one(&grn), Some(("biology", "ReadRegulatoryNetwork", None)));
+        assert_eq!(modality_ext::route(&grn), modality_ext::Route::Host("text"), "the ordinary route is kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

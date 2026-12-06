@@ -49,7 +49,7 @@ pub fn modality_for_extension(ext: &str) -> Option<&'static str> {
         | "cif" | "mol2" | "cml" | "cdxml" | "rxn" | "ct"
         | "gff" | "gff3" | "gtf" | "vcf" | "sam" | "bed" | "wig" | "nex" | "nexus" | "phy" | "phylip" | "aln"
         | "graphml" | "gexf" | "dot" | "net" | "pajek" | "cyjs"   // .gml → graph tool `network` (T3 2026-12-01, below)
-        | "sbml" | "owl" | "obo" | "biopax" | "rxnml" | "hmdb" | "kegg" | "orthoxml" => "text",
+        | "sbml" | "owl" | "obo" | "biopax" | "rxnml" | "hmdb" | "kegg" | "orthoxml" | "grn" => "text",   // .grn → biology `ReadRegulatoryNetwork` (additive specialist, 2026-12-05, below)
 
         // ── code (incl. structured text the host treats as code, and ui documents read as source text)
         "rs" | "py" | "js" | "mjs" | "cjs" | "ts" | "jsx" | "tsx" | "go" | "java" | "c" | "cpp"
@@ -321,7 +321,7 @@ pub struct Specialist {
     pub format: Option<&'static str>,
 }
 
-/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3` / `.gtf`, `.kgml`, `.sbml`, `.gmt`, `.biopax`); otherwise the file's own SIGNATURE does (a
+/// Which specialist readers apply to this file. The extension names the format where it is distinctive (`.gff` / `.gff3` / `.gtf`, `.kgml`, `.sbml`, `.gmt`, `.biopax`, `.grn`); otherwise the file's own SIGNATURE does (a
 /// measurement of its first 4 KiB — a KGML doctype, an `<sbml` root in an `.xml`, the BioPAX namespace in an `.owl`, the `iptables-save` header, `lldpctl` keys, a `default via` route line, a tunnel line, the `resolv.conf` name). A `.sif`
 /// must be text (a Singularity image of the same extension is binary and gets none). The reader itself still reports what it cannot read.
 pub fn specialist_readers(path: &str) -> Vec<Specialist> {
@@ -351,6 +351,11 @@ pub fn specialist_readers(path: &str) -> Vec<Specialist> {
     }
     if ext == "kgml" {
         return one("biology", "ReadKgml", None);
+    }
+    // a regulatory-network list (regulator, target, optional sign): named by extension (2026-12-05 — the reader existed but no file could reach it); the
+    // reader itself reports a file that is not one
+    if ext == "grn" {
+        return one("biology", "ReadRegulatoryNetwork", None);
     }
     if ext == "orthoxml" {
         return one("dna", "ReadOrthoXml", None);
