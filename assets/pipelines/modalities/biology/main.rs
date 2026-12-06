@@ -1242,7 +1242,7 @@ Return ONLY valid JSON array:
 [{{"pathway_a": "id", "pathway_b": "id", "interaction_type": "TypeName"}}]"#,
             serde_json::to_string_pretty(&pw_list).unwrap_or_default());
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 serde_json::from_str::<Vec<serde_json::Value>>(&json_str).unwrap_or_default()
@@ -1363,7 +1363,7 @@ Return ONLY valid JSON array:
             serde_json::to_string_pretty(&node_list).unwrap_or_default(),
             semantic_relations::ZSEI_RELATIONS.join(", "));
 
-        match self.llm_zero_shot(&prompt, 600).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();

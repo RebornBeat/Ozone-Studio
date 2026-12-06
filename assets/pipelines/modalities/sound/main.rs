@@ -1228,7 +1228,7 @@ Return ONLY valid JSON array:
 [{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
             serde_json::to_string_pretty(&node_list).unwrap_or_default());
 
-        match self.llm_zero_shot(&prompt, 700).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
@@ -1339,7 +1339,7 @@ Groups:
 Return ONLY valid JSON array of pairs of group numbers that are the same individual (empty array when none):
 [[g1, g2], ...]"#,
                 serde_json::to_string_pretty(&summaries[a..b]).unwrap_or_default());
-            let Ok(raw) = self.llm_zero_shot(&prompt, 300).await else { continue };
+            let Ok(raw) = self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await else { continue };
             let json_str = Self::extract_json_array(&raw);
             for pair in serde_json::from_str::<Vec<Vec<u64>>>(&json_str).unwrap_or_default() {
                 let [x, y] = pair[..] else { continue };
@@ -1385,7 +1385,7 @@ Return ONLY valid JSON array of groups (each group = one individual):
 [[vocalization_id_1, vocalization_id_2, ...], [...], ...]"#,
             serde_json::to_string_pretty(&voc_list).unwrap_or_default());
 
-        match self.llm_zero_shot(&prompt, 400).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 serde_json::from_str::<Vec<Vec<u64>>>(&json_str).unwrap_or_default()

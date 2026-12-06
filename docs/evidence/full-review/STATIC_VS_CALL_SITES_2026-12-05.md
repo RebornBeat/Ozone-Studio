@@ -312,7 +312,8 @@ Every row is EDITED, not compiled, not tested.
 | plain views written by 8 pipelines' `ExportProduct` | `1a1f838` | — |
 | one contact rule for geospatial | `44702d8` | — |
 | BUILD 1 — the text and code `TriggerSemanticHook` | `0405552` | text hook, code hook |
-| the capture commit of 2026-12-05 | (this commit) | haptic `AnalyzeVibration` |
+| the capture commit | `cdcb5aa` | haptic `AnalyzeVibration`; the register, the build order, the supersede map, the finalized state, the four programs, the budgets against the uncapped ruling |
+| BUILD W1 — a model call's reply is derived from the reading window (step 0, first half) | (the commit after `cdcb5aa`) | not register rows — §12.3: all 21 relation windows and the text hook send `semantic_relations::reply_budget_tokens()` (the window's reserve less the call's overhead: 2,180 tokens at an 8k window where 600–800 were sent; 7,872 at 32k; 32,448 at 131k), and the window packer keeps that reserve out of the input (`call_reserve_tokens`: a quarter of the window, never under the old 2,500 — the windows are unchanged at 8k). `window_batch` gained the reply-aware packer for the batch sites, which migrate next |
 
 ## 8. Whose lines these are
 

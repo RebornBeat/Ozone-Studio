@@ -8,6 +8,12 @@
 //! filled item by item with each item's real serialized size. An item larger than the budget goes alone (never cut here; the prompt
 //! pipeline reports `context_truncated` honestly). Unknown window → the host's labelled conservative default (8192, "unknown").
 //! Same token estimator as context_assemble.rs / the host (`len / 4 + 1`).
+//!
+//! THE REPLY IS PART OF THE CHUNK (2026-12-05, register step 0). `batches` sizes a batch for what the model READS and leaves the reply
+//! to a reservation the call site states; nothing checked that the batch's answers fitted that reservation. Since the batch grew with
+//! the window, a larger model was shown more and answered in the same few hundred tokens — a cut reply did not parse and became an
+//! empty result with success. `batches_with_reply` charges every item its prompt size AND the reply it asks for, so the batch is what
+//! fits the window including its answers, and the call sends `reply_budget_tokens` for its own batch (derived, never a literal).
 
 #![allow(dead_code)]
 
@@ -52,6 +58,56 @@ pub fn batches<T, F: Fn(&T) -> String>(items: &[T], scaffold: &str, output_reser
         out.push(start..items.len());
     }
     out
+}
+
+/// Tokens of the JSON array around a batch's rows (brackets, commas, whitespace): the fixed part of a reply.
+const REPLY_ARRAY_OVERHEAD_TOKENS: usize = 24;
+/// The host's own per-call overhead: prompt + system + reply + this must fit the window (`src/orchestrator/window_chunk.rs`).
+const HOST_CALL_OVERHEAD_TOKENS: usize = 256;
+
+/// The `max_tokens` of one call over a batch: the reply each item asks for, plus the array. DERIVED from the batch, never a literal.
+pub fn reply_budget_tokens(items_in_batch: usize, reply_item_tokens: usize) -> usize {
+    items_in_batch * reply_item_tokens + REPLY_ARRAY_OVERHEAD_TOKENS
+}
+
+/// Token budget for the PROMPT AND THE REPLY of one call together: window − scaffold − the 512 safety reserve − the host's overhead −
+/// the reply array. Every item is charged `est(item) + 2 + reply_item_tokens` against it.
+fn prompt_and_reply_budget(window: usize, scaffold: &str) -> usize {
+    window.saturating_sub(est(scaffold) + 512 + HOST_CALL_OVERHEAD_TOKENS + REPLY_ARRAY_OVERHEAD_TOKENS).max(256)
+}
+
+/// Like [`batches`], but the batch must fit the reading window INCLUDING ITS REPLY: every item is charged its prompt size and the
+/// reply it asks for (`reply_item_tokens`: what one item's answer costs in the shape the prompt requests). The call then sends
+/// [`reply_budget_tokens`] for its own batch. `scaffold` is the prompt with no items in it — pass it whole, it is what is charged.
+pub fn batches_with_reply<T, F: Fn(&T) -> String>(items: &[T], scaffold: &str, reply_item_tokens: usize, size_of: F) -> Vec<std::ops::Range<usize>> {
+    batches_with_reply_in(reading_window_tokens().0, items, scaffold, reply_item_tokens, size_of)
+}
+
+/// [`batches_with_reply`] for a stated window: the testable form.
+pub fn batches_with_reply_in<T, F: Fn(&T) -> String>(window: usize, items: &[T], scaffold: &str, reply_item_tokens: usize, size_of: F) -> Vec<std::ops::Range<usize>> {
+    let budget = prompt_and_reply_budget(window, scaffold);
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut used = 0usize;
+    for (i, it) in items.iter().enumerate() {
+        let t = est(&size_of(it)) + 2 + reply_item_tokens; // + list separator; + the item's answer
+        if i > start && used + t > budget {
+            out.push(start..i);
+            start = i;
+            used = 0;
+        }
+        used += t;
+    }
+    if start < items.len() {
+        out.push(start..items.len());
+    }
+    out
+}
+
+/// How many leading items of `items` fit one call, reply included (≥ 1 when non-empty) — for the recursive call sites, as
+/// [`first_batch_len`]. Split there and recurse: every item is still sent.
+pub fn first_batch_len_with_reply<T, F: Fn(&T) -> String>(items: &[T], scaffold: &str, reply_item_tokens: usize, size_of: F) -> usize {
+    batches_with_reply(items, scaffold, reply_item_tokens, size_of).first().map(|r| r.len()).unwrap_or(0)
 }
 
 /// How many leading items of `items` fit one call (≥ 1 when items is non-empty). For recursive call sites: when this is < items.len(),
@@ -119,6 +175,32 @@ mod tests {
         let items = vec!["a".repeat(10_000), "b".to_string()];
         let bs = batches(&items, "", 100, |s| s.clone());
         assert_eq!(bs, vec![0..1, 1..2]);
+    }
+
+    #[test]
+    fn a_batch_fits_the_window_including_its_reply() {
+        // 10,000 items of about 50 prompt tokens, each asking a 40-token answer, in a 2,000-token window behind a 200-token scaffold
+        let items: Vec<String> = (0..10_000).map(|i| format!("item {i} {}", "x".repeat(190))).collect();
+        let (window, scaffold, reply_item) = (2_000usize, "s".repeat(800), 40usize);
+        let bs = batches_with_reply_in(window, &items, &scaffold, reply_item, |s| s.clone());
+        let mut next = 0usize;
+        for r in &bs {
+            assert_eq!(r.start, next);
+            let prompt = est(&scaffold) + r.clone().map(|i| est(&items[i]) + 2).sum::<usize>();
+            let reply = reply_budget_tokens(r.len(), reply_item);
+            // the whole call fits the window: prompt + reply + the host's overhead
+            assert!(prompt + reply + 256 <= window, "a call of {} items does not fit", r.len());
+            // and the batch is full: one more item, with its answer, would exceed the budget
+            if r.end < items.len() {
+                let with_one_more: usize = r.clone().chain(std::iter::once(r.end)).map(|i| est(&items[i]) + 2 + reply_item).sum();
+                assert!(with_one_more > prompt_and_reply_budget(window, &scaffold), "a batch of {} left room for another item", r.len());
+            }
+            next = r.end;
+        }
+        assert_eq!(next, items.len());
+        assert!(bs.len() > 1);
+        // the reply budget is the batch's own, and grows with it
+        assert!(reply_budget_tokens(10, reply_item) > reply_budget_tokens(5, reply_item));
     }
 
     #[test]

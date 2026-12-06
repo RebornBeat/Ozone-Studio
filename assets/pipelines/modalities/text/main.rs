@@ -8758,7 +8758,9 @@ Types: References, Contradicts, Supports, Elaborates, Summarizes, SimilarTo, Cau
 Nodes: {}
 Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation": "<Type>", "evidence": "<the words of the nodes that show it>"}}]"#,
                         serde_json::to_string_pretty(&window.iter().map(|n| serde_json::json!({ "node_id": n.0.to_string(), "type": n.1, "content": n.2 })).collect::<Vec<_>>()).unwrap_or_default());
-                    let input = serde_json::json!({ "prompt": prompt, "max_tokens": 900, "temperature": 0.0, "system_prompt": "Output only a valid JSON array. No explanation. No markdown code blocks. Start directly with [." });
+                    // the reply budget is the one the window was packed for (shared/semantic_relations.rs: a quarter of the reading window,
+                    // less the call's overhead) — never a literal beside a window-sized batch
+                    let input = serde_json::json!({ "prompt": prompt, "max_tokens": semantic_relations::reply_budget_tokens(), "temperature": 0.0, "system_prompt": "Output only a valid JSON array. No explanation. No markdown code blocks. Start directly with [." });
                     let reply = match self.llm_execute_at("text_semantic_hook", 9, input).await {
                         Ok(v) => v,
                         Err(e) => { errors.push(format!("nodes {a}..{b}: the model call failed: {e}")); continue; }

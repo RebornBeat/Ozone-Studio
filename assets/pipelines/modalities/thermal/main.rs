@@ -1099,7 +1099,7 @@ Return ONLY valid JSON array:
 [{{"from_node_id": N, "to_node_id": M, "edge_type": "TypeName", "reason": "brief", "relation": "TypeName", "evidence": "brief"}}]"#,
             serde_json::to_string_pretty(&node_list).unwrap_or_default());
 
-        match self.llm_zero_shot(&prompt, 700).await {
+        match self.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
             Ok(raw) => {
                 let json_str = Self::extract_json_array(&raw);
                 let items: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();

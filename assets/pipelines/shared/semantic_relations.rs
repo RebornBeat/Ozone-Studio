@@ -338,8 +338,11 @@ pub fn windows(n: usize, w: usize) -> Vec<(usize, usize)> {
 /// Approximate tokens of one node as it appears in a relationship prompt: its content (~4 chars/token) plus the per-node JSON fields
 /// (id, type, labels, numeric attributes) — a fixed overhead, not a cap.
 const NODE_PROMPT_OVERHEAD_TOKENS: usize = 60;
-/// Output + scaffold reserve for one relationship window call (tokens).
+/// The FLOOR of what one relationship window call keeps for itself — its reply and the call's overhead (tokens). The reserve itself
+/// is derived from the reading window: see `call_reserve_tokens`.
 const WINDOW_CALL_RESERVE_TOKENS: usize = 2500;
+/// The host's own per-call overhead: prompt + system + reply + this must fit the window (`src/orchestrator/window_chunk.rs`).
+const HOST_CALL_OVERHEAD_TOKENS: usize = 256;
 
 /// The READING model's window in tokens (host exports `OZONE_CONTEXT_LENGTH` from config; pipeline children inherit it). `None` when
 /// unset/0 — callers then fall back to count-based windows (the previous, conservative behaviour).
@@ -348,6 +351,33 @@ pub fn reading_window_tokens() -> Option<usize> {
     // — the base model's window alone over-sized windows whenever a fallback with a smaller window read the call. Then the base window.
     let read = |k: &str| std::env::var(k).ok()?.parse::<usize>().ok().filter(|w| *w > 0);
     read("OZONE_READING_WINDOW").or_else(|| read("OZONE_CONTEXT_LENGTH"))
+}
+
+/// What one relationship window call keeps for itself — its reply and the call's overhead. DERIVED from the reading window, never a
+/// literal: a quarter of the window (the house rule for a model-derived budget, the host's span-out default), and never less than the
+/// floor the windows were packed with before. 2026-12-05 (register step 0): the window packer grew with the model and the reply did
+/// not — a window of thousands of nodes was answered in 600–800 tokens, and a cut reply became an empty list with success.
+pub fn call_reserve_tokens() -> usize {
+    call_reserve_for(reading_window_tokens())
+}
+
+/// [`call_reserve_tokens`] for a stated window (`None` = unknown): the testable form.
+pub fn call_reserve_for(window: Option<usize>) -> usize {
+    match window {
+        Some(w) => WINDOW_CALL_RESERVE_TOKENS.max(w / 4),
+        None => WINDOW_CALL_RESERVE_TOKENS,
+    }
+}
+
+/// The `max_tokens` one relationship window call sends: the reserve less the host's overhead and a margin, so prompt + reply always
+/// fit the window the nodes were packed for.
+pub fn reply_budget_tokens() -> usize {
+    reply_budget_for(call_reserve_tokens())
+}
+
+/// [`reply_budget_tokens`] for a stated reserve: the testable form.
+pub fn reply_budget_for(reserve_tokens: usize) -> usize {
+    reserve_tokens.saturating_sub(HOST_CALL_OVERHEAD_TOKENS + 64).max(256)
 }
 
 /// TOKEN-AWARE overlapping windows `(start, end)` over `n = tokens.len()` items: each window holds as many WHOLE items as fit in
@@ -389,15 +419,19 @@ pub fn windows_by_tokens(tokens: &[usize], budget_tokens: usize) -> Vec<(usize, 
 }
 
 /// Windows for a node list given each node's content length in chars: token-aware when the reading window is known, else the
-/// count-based `windows(n, 30)` (unchanged fallback).
+/// count-based `windows(n, 30)` (unchanged fallback). The input budget is the window less what the call keeps for its reply
+/// (`call_reserve_tokens`), which the caller sends back as `reply_budget_tokens()`.
 pub fn windows_for(content_chars: &[usize]) -> Vec<(usize, usize)> {
     match reading_window_tokens() {
-        Some(w) => {
-            let tokens: Vec<usize> = content_chars.iter().map(|c| c / 4 + NODE_PROMPT_OVERHEAD_TOKENS).collect();
-            windows_by_tokens(&tokens, w.saturating_sub(WINDOW_CALL_RESERVE_TOKENS).max(1_000))
-        }
+        Some(w) => windows_for_window(content_chars, w),
         None => windows(content_chars.len(), 30),
     }
+}
+
+/// [`windows_for`] for a stated reading window: the testable form.
+pub fn windows_for_window(content_chars: &[usize], reading_window: usize) -> Vec<(usize, usize)> {
+    let tokens: Vec<usize> = content_chars.iter().map(|c| c / 4 + NODE_PROMPT_OVERHEAD_TOKENS).collect();
+    windows_by_tokens(&tokens, reading_window.saturating_sub(call_reserve_for(Some(reading_window))).max(1_000))
 }
 
 #[cfg(test)]
@@ -429,5 +463,31 @@ mod window_tests {
             }
             assert!(seen.into_iter().all(|x| x), "n={n} not fully covered");
         }
+    }
+
+    #[test]
+    fn the_reply_grows_with_the_window_and_the_call_still_fits() {
+        use super::{call_reserve_for, reply_budget_for, windows_for_window, NODE_PROMPT_OVERHEAD_TOKENS, HOST_CALL_OVERHEAD_TOKENS};
+        let chars: Vec<usize> = (0..4_000).map(|i| 200 + i % 700).collect();
+        for w in [8_192usize, 32_768, 131_072] {
+            let reserve = call_reserve_for(Some(w));
+            let reply = reply_budget_for(reserve);
+            // a quarter of the window (the house rule), never under the floor; the reply is the reserve less the host's overhead
+            assert!(reserve == 2_500.max(w / 4), "reserve {reserve} for window {w}");
+            assert!(reply + HOST_CALL_OVERHEAD_TOKENS <= reserve, "reply {reply} leaves no room for the host's overhead");
+            // every window's nodes plus the reply it is allowed stay inside the reading window
+            let mut input_budget_max = 0usize;
+            for (a, b) in windows_for_window(&chars, w) {
+                let input: usize = chars[a..b].iter().map(|c| c / 4 + NODE_PROMPT_OVERHEAD_TOKENS).sum();
+                // inside its input budget, except the two items a window always keeps
+                assert!(input <= w - reserve || b - a <= 2, "a window of {} tokens exceeds the budget {} of {w}", input, w - reserve);
+                assert!(input + reply + HOST_CALL_OVERHEAD_TOKENS <= w || b - a <= 2, "a packed window plus its reply does not fit {w}");
+                input_budget_max = input_budget_max.max(input);
+            }
+            assert!(input_budget_max > 0);
+        }
+        // an unknown window keeps the floor
+        assert_eq!(call_reserve_for(None), 2_500);
+        assert_eq!(reply_budget_for(0), 256);
     }
 }
