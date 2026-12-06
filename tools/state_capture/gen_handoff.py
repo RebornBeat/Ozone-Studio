@@ -8,7 +8,7 @@ import collections, glob, json, os, re, subprocess
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "docs", "handoff")
-LAST_BUILD = "c34dee7"  # 2026-11-30, "pipeline test pass": the last build-and-test pass recorded in the git history
+LAST_BUILD = "de7b906"  # 2026-12-01 11:25, "close last audit gaps": the last commit covered by the release build (binary 11:27; e5c42ab "T4 host tests 395/0; release building"). Corrected 2026-12-05 from c34dee7 (Nov 30), which understated the build by 68 commits
 MODS = "assets/pipelines/modalities"
 
 
@@ -57,8 +57,8 @@ def start_here(head):
 Generated at commit `{head}` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
 
 ## The one fact that matters most
-**Nothing written after commit `{LAST_BUILD}` (30 November 2026) is known to compile, and none of it has been tested or run.**
-(A host binary dated 1 December exists in `target/release`, but it is not recorded which commit it was built from.)
+**Nothing written after commit `{LAST_BUILD}` (1 December 2026, 11:25) is known to compile, and none of it has been tested or run.**
+(That commit is the last one covered by the release build: the host binary in `target/release` is dated 1 December 11:27, and commit `e5c42ab` of 1 December 11:07 records "T4 host tests 395/0; release building". The 68 commits `c34dee7..de7b906` are therefore covered by a build; everything after `de7b906` is not.)
 Treat every "built" in these documents as "written and parsed". Start with the build.
 
 ## What this repository is
@@ -244,11 +244,13 @@ ENGINES = [
     ("3D", "Streaming readers for very large meshes", "rewrite STL / PLY / OBJ readers to process in chunks; today a size bound derived from memory refuses", ""),
     ("kinematics", "C3D motion capture; cam profiles other than angle/lift; gear joints from model files", "C3D: read markers and decide how they map to segments; URDF has no gear joint type", "URDF, MJCF, SDF, OpenSim and BVH are read"),
     ("control", "Analyze from other model sources", "a model-file reader that states system matrices", ""),
-    ("BCI / hyperspectral", "Native exports", "the graph does not hold the needed data; store it first", ""),
+    ("BCI, hyperspectral, depth, electromagnetic, sonar, haptic, radar, thermal", "Domain export formats (NWB, LAS, GeoTIFF, SigMF, NetCDF …)", "the stored graph holds no recordings, samples or frames for them. A plain view of the stored graph (GraphML / Cytoscape JSON / TSV) IS written by these pipelines since 2026-12-05; store the data first for the domain formats", "nothing reaches ExportProduct from the host or the UI yet: every exporter is callable only by a hand-written pipeline call"),
     ("code", "Data flow across calls / files and for other languages; cross-file identifiers; glob imports; re-exports", "extend the per-language readers and the cross-file index", "see 07"),
 ]
 
-REFUSAL = re.compile(r"not implemented|not built|not native|nothing was computed|not wired|not supported|is not read|no reader|awaiting|refused", re.I)
+REFUSAL = re.compile(r"not implemented|not built|not native|nothing was computed|not wired|not supported|is not read|no reader|awaiting|refused|no writer|nothing was written|no analysis was performed", re.I)
+# 2026-12-05: "no writer / nothing was written / no analysis was performed" added — the exporters that now write plain views refuse their domain formats in those words,
+# and the EEG analyses refuse through a named constant (listed by the `const … &str` rule below; before, none of them appeared here).
 
 
 def not_built():
@@ -269,8 +271,9 @@ It misses failures worded differently, and any function that returns success whi
             s = line.strip()
             if s.startswith("//"):
                 continue
+            named = re.match(r'(?:pub(?:\([^)]*\))?\s+)?const\s+[A-Z_0-9]+\s*:\s*&str\s*=', s) is not None  # a refusal defined once as a named constant
             for lit in re.findall(r'"((?:[^"\\]|\\.)*)"', s):
-                if REFUSAL.search(lit) and len(lit) > 14 and ("error" in s or "Err(" in s or "fail" in s or "reason" in s or "err" in s):
+                if REFUSAL.search(lit) and len(lit) > 14 and (named or "error" in s or "Err(" in s or "fail" in s or "reason" in s or "err" in s):
                     hits.append((n, lit))
                     break
         if hits:

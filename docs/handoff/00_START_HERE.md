@@ -1,10 +1,10 @@
 # Start here: finishing Ozone-Studio's open work
 
-Generated at commit `e6c1921` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
+Generated at commit `0405552` by `tools/state_capture/gen_handoff.py`. Re-run it after changes.
 
 ## The one fact that matters most
-**Nothing written after commit `c34dee7` (30 November 2026) is known to compile, and none of it has been tested or run.**
-(A host binary dated 1 December exists in `target/release`, but it is not recorded which commit it was built from.)
+**Nothing written after commit `de7b906` (1 December 2026, 11:25) is known to compile, and none of it has been tested or run.**
+(That commit is the last one covered by the release build: the host binary in `target/release` is dated 1 December 11:27, and commit `e5c42ab` of 1 December 11:07 records "T4 host tests 395/0; release building". The 68 commits `c34dee7..de7b906` are therefore covered by a build; everything after `de7b906` is not.)
 Treat every "built" in these documents as "written and parsed". Start with the build.
 
 ## What this repository is

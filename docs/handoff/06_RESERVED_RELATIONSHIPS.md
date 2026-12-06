@@ -1,6 +1,6 @@
 # Reserved relationship types: declared, deliberately not emitted
 
-Ledger: `assets/pipelines/modalities/reserved_edge_types.json`. Totals: {'declared': 671, 'emitted': 601, 'reserved_with_reason': 63, 'derived_by_rule': 7, 'to_emit_next': 0}.
+Ledger: `assets/pipelines/modalities/reserved_edge_types.json`. Totals: {'declared': 671, 'emitted': 602, 'reserved_with_reason': 62, 'derived_by_rule': 7, 'to_emit_next': 0}.
 To "make a reserved type work": satisfy its reason, emit it (recipe A), delete it from `reserved`, then run the audit. The "kind of work" column is sorted by keywords in the
 reason, so read the reason itself before acting.
 
@@ -12,14 +12,14 @@ The last column lists the ways this type CAN be written today (checked in the co
 * **none**: nothing can write it; the work is real.
 `src/orchestrator/graph_fanout*.rs` only classifies edge names; it writes nothing.
 
-**63 reserved types.**
+**62 reserved types.**
 
 | kind of work | count |
 |---|---|
 | written by another pass: CHECK whether that pass writes it; if not, add it there | 29 |
 | needs a judged site (recipe C) over a stated nomination | 14 |
 | read the reason | 14 |
-| needs data / a node / a field the analysis lacks: add a reader or field (recipes A, B) | 4 |
+| needs data / a node / a field the analysis lacks: add a reader or field (recipes A, B) | 3 |
 | retired on purpose (a more specific type replaced it): leave it unless the owner wants it back | 2 |
 
 ## 3D (3)
@@ -80,10 +80,9 @@ The last column lists the ways this type CAN be written today (checked in the co
 |---|---|---|---|
 | DescribedBy | written by the typed DescribedBy rule of tools/graph-mcp/crosslink.mjs when the cross-link tool joins this graph with a text graph on an exact handle (audio / eeg rule added 2026-12-03) | written by another pass: CHECK whether that pass writes it; if not, add it there | cross-link rule |
 
-## geospatial (2)
+## geospatial (1)
 | type | recorded reason | kind of work | can be written by |
 |---|---|---|---|
-| Adjacent | synonym of Borders without a distance rule | needs data / a node / a field the analysis lacks: add a reader or field (recipes A, B) | model-proposed (pipeline) |
 | GeocodedFrom | written by graph_crosslink's TYPED rule (tools/graph-mcp/crosslink.mjs, 2026-11-25) when an exact-handle / Lexeme-hub link joins the two graphs | written by another pass: CHECK whether that pass writes it; if not, add it there | cross-link rule |
 
 ## image (5)

@@ -2504,16 +2504,21 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
         }
 
         HapticModalityAction::AnalyzeVibration { time_series, sample_rate_hz, sensor_type, contact_force_n } => {
+            if time_series.is_empty() { return Ok(HapticModalityOutput { success: false, error: Some("AnalyzeVibration needs a time series (none given)".into()), ..Default::default() }); }
             let spectrum = executor.compute_fft_spectrum(&time_series, sample_rate_hz);
-            let (ra, rz) = executor.compute_roughness_ra(&time_series);
-            let rms = (time_series.iter().map(|v| v * v).sum::<f32>() / time_series.len().max(1) as f32).sqrt();
+            // 2026-12-05: the amplitude statistics were computed here and never returned (rms and peak dropped; the roughness Ra / Rz line measured a
+            // surface-texture quantity on a vibration series and is not reported). Every value the arm measures is now in the output.
+            let rms = (time_series.iter().map(|v| v * v).sum::<f32>() / time_series.len() as f32).sqrt();
             let peak = time_series.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-
             Ok(HapticModalityOutput {
                 success: true,
                 vibration_spectrum: Some(VibrationSpectrum {
                     contact_force_n, scan_velocity_mm_per_sec: None, ..spectrum
                 }),
+                query_result: Some(serde_json::json!({ "vibration_amplitude": {
+                    "rms": rms, "peak": peak, "samples": time_series.len(), "sample_rate_hz": sample_rate_hz,
+                    "sensor_type": format!("{:?}", sensor_type), "unit": "the series' own units (the caller states none)"
+                } })),
                 ..Default::default()
             })
         }

@@ -26,7 +26,7 @@ Each of these either fails with a message or is absent. The suggested approach i
 | 3D | Streaming readers for very large meshes | rewrite STL / PLY / OBJ readers to process in chunks; today a size bound derived from memory refuses |  |
 | kinematics | C3D motion capture; cam profiles other than angle/lift; gear joints from model files | C3D: read markers and decide how they map to segments; URDF has no gear joint type | URDF, MJCF, SDF, OpenSim and BVH are read |
 | control | Analyze from other model sources | a model-file reader that states system matrices |  |
-| BCI / hyperspectral | Native exports | the graph does not hold the needed data; store it first |  |
+| BCI, hyperspectral, depth, electromagnetic, sonar, haptic, radar, thermal | Domain export formats (NWB, LAS, GeoTIFF, SigMF, NetCDF …) | the stored graph holds no recordings, samples or frames for them. A plain view of the stored graph (GraphML / Cytoscape JSON / TSV) IS written by these pipelines since 2026-12-05; store the data first for the domain formats | nothing reaches ExportProduct from the host or the UI yet: every exporter is callable only by a hand-written pipeline call |
 | code | Data flow across calls / files and for other languages; cross-file identifiers; glob imports; re-exports | extend the per-language readers and the cross-file index | see 07 |
 
 ## External tool servers already in `tools/` (check these first)
@@ -40,6 +40,7 @@ It misses failures worded differently, and any function that returns success whi
 | line | message |
 |---|---|
 | 547 | Methodology proposal/consensus is not implemented yet — publishing to paired peers needs the peer catalog exchange (signed offers, review states): docs/METHODOLOGY_BLUEPRINT_TOOLS_REVIEW_2026-11-04.md §6; the Marketplac… |
+| 608 | no {field} entry has {key} exactly {text:?} — nothing was written |
 
 ### `assets/pipelines/general/spss/main.rs`
 | line | message |
@@ -63,16 +64,16 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/3D/main.rs`
 | line | message |
 |---|---|
-| 2709 | AnalyzeRig not implemented: {} (no placeholder armature was fabricated) |
-| 2713 | AnalyzeAnimation not implemented: no BVH/FBX/Alembic/action reader exists (no placeholder action or 0-250 frame range was fabricated) |
-| 2717 | AnalyzePhysics not implemented: no physics-description reader exists (an empty analysis was NOT returned as success) |
-| 2742 | AnalyzeMaterials not implemented for this source: only GLTF_PBR parameters are echoed; graph/texture-set materials need a reader (no placeholder material was fabricated) |
-| 2938 | physics simulation (no physics backend is wired; a PhysicsCache node was fabricated) is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
-| 2965 | physics baking (no physics backend is wired) is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
-| 2975 | StepSimulation is not built: no native physics engine, and the graph holds rigid-body metadata, not a simulation state (velocities, contacts, constraints) |
-| 3050 | ApplyModifier ({modifier:?}) is not built: modifier evaluation needs a native mesh kernel; nothing was changed |
-| 3055 | BooleanOperation ({operation:?}) is not built: robust mesh CSG needs a native kernel; nothing was changed |
-| 3060 | ComputeLOD is not built: mesh decimation with an error metric needs a native kernel; nothing was changed |
+| 2716 | AnalyzeRig not implemented: {} (no placeholder armature was fabricated) |
+| 2720 | AnalyzeAnimation not implemented: no BVH/FBX/Alembic/action reader exists (no placeholder action or 0-250 frame range was fabricated) |
+| 2724 | AnalyzePhysics not implemented: no physics-description reader exists (an empty analysis was NOT returned as success) |
+| 2749 | AnalyzeMaterials not implemented for this source: only GLTF_PBR parameters are echoed; graph/texture-set materials need a reader (no placeholder material was fabricated) |
+| 2945 | physics simulation (no physics backend is wired; a PhysicsCache node was fabricated) is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
+| 2972 | physics baking (no physics backend is wired) is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
+| 2982 | StepSimulation is not built: no native physics engine, and the graph holds rigid-body metadata, not a simulation state (velocities, contacts, constraints) |
+| 3057 | ApplyModifier ({modifier:?}) is not built: modifier evaluation needs a native mesh kernel; nothing was changed |
+| 3062 | BooleanOperation ({operation:?}) is not built: robust mesh CSG needs a native kernel; nothing was changed |
+| 3067 | ComputeLOD is not built: mesh decimation with an error metric needs a native kernel; nothing was changed |
 
 ### `assets/pipelines/modalities/3D/readers.rs`
 | line | message |
@@ -83,10 +84,10 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/BCI/main.rs`
 | line | message |
 |---|---|
-| 2144 | BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis pro… |
-| 2640 | decoder {:?} is not native yet — only diagonal LDA is (leave-one-out validated); no accuracy is produced for an untrained decoder |
-| 2926 | BCI export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2941 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2159 | BCI analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a BCI analysis pro… |
+| 2655 | decoder {:?} is not native yet — only diagonal LDA is (leave-one-out validated); no accuracy is produced for an untrained decoder |
+| 2954 | {:?} has no writer in this pipeline: the stored graph holds no recordings for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2972 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/CAD/fcstd.rs`
 | line | message |
@@ -96,11 +97,11 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/CAD/main.rs`
 | line | message |
 |---|---|
-| 2094 | CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP f… |
-| 2290 | TessellateToMesh (part {part_node_id}): general B-rep tessellation is not built yet (C5b) — no mesh was produced and no counts are reported |
-| 2345 | CAD export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote) |
-| 2354 | CAD drawing export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote) |
-| 2735 | cannot read {file_path}: {e} (binary BRep is not read yet — C8) |
+| 2103 | CAD analysis is not implemented: NO analysis was performed (the previous output guessed `is_assembly` from the file extension and returned a description-only analysis as a success); use mesh-mcp cad_step_info for STEP f… |
+| 2299 | TessellateToMesh (part {part_node_id}): general B-rep tessellation is not built yet (C5b) — no mesh was produced and no counts are reported |
+| 2354 | CAD export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote) |
+| 2363 | CAD drawing export to .{ext} is not built yet — no file was written (2026-11-27: this arm was a fake success reporting a /tmp path it never wrote) |
+| 2744 | cannot read {file_path}: {e} (binary BRep is not read yet — C8) |
 
 ### `assets/pipelines/modalities/IMU/main.rs`
 | line | message |
@@ -112,22 +113,22 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/audio/main.rs`
 | line | message |
 |---|---|
-| 3236 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 3246 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/modalities/biology/main.rs`
 | line | message |
 |---|---|
-| 2569 | biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology anal… |
-| 2720 | regulatory-network construction is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
-| 2918 | biology export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2932 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2578 | biology analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a biology anal… |
+| 2729 | regulatory-network construction is not implemented: nothing was done (the previous output fabricated a record claiming it had been) |
+| 2927 | biology export is not implemented: nothing was written (no file exists at any path this arm used to report) |
+| 2941 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/chemistry/main.rs`
 | line | message |
 |---|---|
-| 1708 | pattern uses SMARTS query syntax {:?}, which is not native yet (patterns in SMILES syntax are); no matches are fabricated |
-| 1720 | MACCS keys need the 166 SMARTS key definitions and a SMARTS engine, which are not native yet; no value is fabricated |
-| 2151 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 1712 | pattern uses SMARTS query syntax {:?}, which is not native yet (patterns in SMILES syntax are); no matches are fabricated |
+| 1724 | MACCS keys need the 166 SMARTS key definitions and a SMARTS engine, which are not native yet; no value is fabricated |
+| 2161 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/modalities/chemistry/molparse.rs`
 | line | message |
@@ -137,25 +138,30 @@ It misses failures worded differently, and any function that returns success whi
 | 764 | wildcard atom '*' is not supported |
 | 830 | nested parentheses are not supported |
 
+### `assets/pipelines/modalities/code/main.rs`
+| line | message |
+|---|---|
+| 3900 | code graph {graph_id}: {path} is not readable JSON: {e} |
+
 ### `assets/pipelines/modalities/control/main.rs`
 | line | message |
 |---|---|
-| 2470 | control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control anal… |
-| 2664 | tuning method {:?} is not implemented; no gains are guessed |
-| 2951 | MPC design is not implemented: no quadratic-programming solver is available, so no controller is produced |
-| 3197 | export format {:?} is not implemented; no file was written |
+| 2479 | control analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a control anal… |
+| 2673 | tuning method {:?} is not implemented; no gains are guessed |
+| 2960 | MPC design is not implemented: no quadratic-programming solver is available, so no controller is produced |
+| 3206 | export format {:?} is not implemented; no file was written |
 
 ### `assets/pipelines/modalities/depth/main.rs`
 | line | message |
 |---|---|
-| 1956 | depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis… |
-| 1992 | mesh reconstruction (a mesh with literal vertex/face counts and normals/watertight flags) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a res… |
-| 2012 | frame fusion is not implemented: nothing was done (the previous output only wrote a version note claiming it had been) |
-| 2028 | segmentation method {method:?} is not native; EuclideanClustering is |
-| 2066 | registration method {:?} is not native yet — ICP_PointToPoint is |
-| 2085 | normal computation is not implemented: nothing was done (the previous output only wrote a version note claiming it had been) |
-| 2308 | depth export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2322 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 1969 | depth analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a depth analysis… |
+| 2005 | mesh reconstruction (a mesh with literal vertex/face counts and normals/watertight flags) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a res… |
+| 2025 | frame fusion is not implemented: nothing was done (the previous output only wrote a version note claiming it had been) |
+| 2041 | segmentation method {method:?} is not native; EuclideanClustering is |
+| 2079 | registration method {:?} is not native yet — ICP_PointToPoint is |
+| 2098 | normal computation is not implemented: nothing was done (the previous output only wrote a version note claiming it had been) |
+| 2334 | {:?} has no writer in this pipeline: the stored graph holds no points or faces for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2349 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/depth/pointcloud.rs`
 | line | message |
@@ -194,6 +200,7 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/eeg/main.rs`
 | line | message |
 |---|---|
+| 1111 | EEG analysis is not implemented in this pipeline: no analysis was performed on the recording (the previous output was synthetic placeholder data and has been removed); use the cerebrix / connectome MCP providers for rea… |
 | 2158 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/modalities/electromagnetic/sigmf.rs`
@@ -221,52 +228,53 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/geospatial/geometry.rs`
 | line | message |
 |---|---|
-| 1351 | WKT type '{}' is not supported (POINT, LINESTRING, POLYGON and MULTI* only) |
+| 1355 | WKT type '{}' is not supported (POINT, LINESTRING, POLYGON and MULTI* only) |
 
 ### `assets/pipelines/modalities/geospatial/main.rs`
 | line | message |
 |---|---|
-| 2192 | this terrain analysis is not native |
-| 2220 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
-| 2320 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
-| 2381 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
-| 2642 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
-| 2671 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
-| 2702 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
-| 2723 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
-| 2884 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
+| 2210 | this terrain analysis is not native |
+| 2238 | the host refused or could not run the tool (is geospatial-mcp registered and running?) |
+| 2338 | {file_path}: the shapefile's CRS is {cs} ({}); geodesic measurement needs lon / lat — a CRS transform is not built yet (recorded gap), so nothing is measured rather than measured wrongly |
+| 2399 | geospatial analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a geospatia… |
+| 2660 | TransformCoordinates to '{to_crs}' is not built (only projected → EPSG:4326 is) — nothing was transformed |
+| 2689 | CoverageAnalysis by TIME needs a routing network and measured speeds, which are not built — no isochrone is returned (the old arm drew a circle from assumed speeds) |
+| 2720 | Overlay {:?} of graphs {graph_id_a} and {graph_id_b}: polygon overlay is not built — no graph was created (the old arm created an empty one) |
+| 2741 | {other:?} index is not built natively; Grid is (index_type: \"Grid\") |
+| 2902 | export to {:?} is not built (GeoJSON, CSV points, GPX and KML are) — no file was written |
 
 ### `assets/pipelines/modalities/hyperspectral/main.rs`
 | line | message |
 |---|---|
-| 2286 | hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hypers… |
-| 2612 | hyperspectral export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2615 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2301 | hyperspectral analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a hypers… |
+| 2640 | {:?} has no writer in this pipeline: the stored graph holds no cube, bands or spectra for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2643 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/image/main.rs`
 | line | message |
 |---|---|
-| 1946 | URL loading not implemented: {} |
-| 2498 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
-| 2749 | rotated bounding boxes are not supported by region extraction (axis-aligned crops only) |
+| 1950 | URL loading not implemented: {} |
+| 2508 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 2759 | rotated bounding boxes are not supported by region extraction (axis-aligned crops only) |
 
 ### `assets/pipelines/modalities/kinematics/main.rs`
 | line | message |
 |---|---|
-| 1462 | graph {id} is not readable at {}: {e} |
-| 2304 | {source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned |
-| 2331 | {source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result |
-| 2354 | gait analysis of recorded data (BVH/C3D/IMU) is not implemented: the file was NOT read; only the explicitly synthetic gait generator (GaitDataSource::Synthetic) runs |
-| 2423 | biomechanics analysis of recorded data (OpenSim / C3D+force) is not implemented: the file was NOT read and no body parameters are invented; only BiomechanicsDataSource::Synthetic runs |
+| 1466 | graph {id} is not readable at {}: {e} |
+| 2313 | {source_description}: reading an armature from a 3D graph / joints from a CAD graph is not built yet — nothing was read; no empty analysis is returned |
+| 2340 | {source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result |
+| 2363 | gait analysis of recorded data (BVH/C3D/IMU) is not implemented: the file was NOT read; only the explicitly synthetic gait generator (GaitDataSource::Synthetic) runs |
+| 2432 | biomechanics analysis of recorded data (OpenSim / C3D+force) is not implemented: the file was NOT read and no body parameters are invented; only BiomechanicsDataSource::Synthetic runs |
 
 ### `assets/pipelines/modalities/network/main.rs`
 | line | message |
 |---|---|
-| 2161 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
-| 2162 | IS-IS database analysis is not implemented ({file_path}) |
-| 2163 | looking-glass queries are not implemented: {endpoint} was not contacted |
-| 2457 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
-| 2587 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 2170 | OSPF database analysis is not implemented ({file_path}): the summary tables state neither masks nor adjacencies |
+| 2171 | IS-IS database analysis is not implemented ({file_path}) |
+| 2172 | looking-glass queries are not implemented: {endpoint} was not contacted |
+| 2466 | network analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a network anal… |
+| 2596 | network discovery (hosts the arm did not discover were returned) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 3104 | no writer for custom format '{s}' |
 
 ### `assets/pipelines/modalities/network/pcap.rs`
 | line | message |
@@ -276,51 +284,51 @@ It misses failures worded differently, and any function that returns success whi
 ### `assets/pipelines/modalities/proteomics/main.rs`
 | line | message |
 |---|---|
-| 2579 | proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomic… |
-| 2673 | mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read |
-| 2683 | pathway mapping is not implemented: none of {databases:?} is queried |
-| 2738 | structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
-| 2900 | proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2913 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 2588 | proteomics analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a proteomic… |
+| 2682 | mass-spec analysis of {:?} data is not implemented ({:?}): only a MaxQuant proteinGroups.txt and MGF spectra are read |
+| 2692 | pathway mapping is not implemented: none of {databases:?} is queried |
+| 2747 | structural alignment (TM-score 0.85 / RMSD 1.4 / e-value literals) is not implemented: nothing was computed (the previous output was fabricated: literal metrics / unchanged data presented as a result) |
+| 2909 | proteomics export is not implemented: nothing was written (no file exists at any path this arm used to report) |
+| 2922 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/radar/main.rs`
 | line | message |
 |---|---|
-| 2455 | radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis… |
-| 2604 | PulseCompression is not implemented; use RangeDopplerCfar (explicit IQ, wavelength, PRI) |
-| 2616 | FormSARImage is not implemented (no back-projection / omega-k) |
-| 2961 | radar export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2966 | ExportProduct is not implemented: no file was written |
+| 2470 | radar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a radar analysis… |
+| 2619 | PulseCompression is not implemented; use RangeDopplerCfar (explicit IQ, wavelength, PRI) |
+| 2631 | FormSARImage is not implemented (no back-projection / omega-k) |
+| 2989 | {:?} has no writer in this pipeline: the stored graph holds no pulses, plots or positions for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2994 | ExportProduct is not implemented: no file was written |
 
 ### `assets/pipelines/modalities/sonar/main.rs`
 | line | message |
 |---|---|
-| 1981 | sonar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sonar analysis… |
-| 2244 | sonar export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2247 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 1996 | sonar analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a sonar analysis… |
+| 2272 | {:?} has no writer in this pipeline: the stored graph holds no samples, swaths or positions for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2275 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/sound/main.rs`
 | line | message |
 |---|---|
-| 2258 | source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed |
+| 2267 | source kind not analysed natively yet ({}): array localisation, spectrogram images and live streams are not implemented — NO analysis was performed |
 
 ### `assets/pipelines/modalities/text/main.rs`
 | line | message |
 |---|---|
-| 8513 | UpdateGraph Insert is not built (content would need parsing into nodes) — the graph was NOT changed |
-| 8537 | UpdateGraph Reorder is not built — the graph was NOT changed |
+| 8518 | UpdateGraph Insert is not built (content would need parsing into nodes) — the graph was NOT changed |
+| 8542 | UpdateGraph Reorder is not built — the graph was NOT changed |
 
 ### `assets/pipelines/modalities/thermal/main.rs`
 | line | message |
 |---|---|
-| 1895 | thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal anal… |
-| 2146 | thermal export is not implemented: nothing was written (no file exists at any path this arm used to report) |
-| 2159 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
+| 1910 | thermal analysis is not implemented: NO analysis was performed on the data source (the previous output was a description-only placeholder presented as a successful analysis and has been removed); register a thermal anal… |
+| 2174 | {:?} has no writer in this pipeline: the stored graph holds no pixels or frames for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written) |
+| 2188 | export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it) |
 
 ### `assets/pipelines/modalities/video/main.rs`
 | line | message |
 |---|---|
-| 1946 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
+| 1956 | query {:?} is not implemented in this pipeline — no empty result is returned as if nothing matched |
 
 ### `assets/pipelines/shared/matfile.rs`
 | line | message |
@@ -391,6 +399,7 @@ It misses failures worded differently, and any function that returns success whi
 ### `src/orchestrator/jurisdiction/policy.rs`
 | line | message |
 |---|---|
+| 32 | AWAITING_OPERATOR: |
 | 1057 | {AWAITING_PREFIX} serving {item_type} '{name}' to a peer waits for the operator to accept: {} |
 | 1085 | {AWAITING_PREFIX} body of {item_type} '{name}' carries personal-data shapes ({}); withheld until the operator approves content {content_hash} |
 | 1291 | {AWAITING_PREFIX} jurisdiction requirements not accepted: {} |

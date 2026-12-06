@@ -191,3 +191,17 @@ Build now; EU sync and push; whole-pair verdict rule for code judged in pieces; 
 - 2026-12-03: analysis action results now come back in `analysis` too (19 crates), so they can be passed to `CreateGraph`; NOT done: no step passes them automatically; audio / image / video results are not carried (their analysis needs measured fields). Every unfilled graph input list (292) has a verdict in `docs/handoff/05_PRODUCERS.md` (101 format, 97 compute, 51 stated, 35 model, 8 external; assessments, not proven on sample files); 37 lists are filled only when an analysis action runs.
 - 2026-12-03 (later): audio / image / video results are now carried (analysis measured from the same media, nothing filled in); returned analyses are graphed on file links, on `/pipeline/execute` with `data.create_graph: true`, and by modality steps when `OZONE_MODALITY_STEPS=1` (OFF by default: blueprint steps are model-written — owner decision). NOT done: blueprint creation does not yet author modality steps; the Dropped-name check against `c34dee7` shows 9 names, all intentional (fixed caps and the executor time ceiling removed by ruling; compliance retry count by D5; 3D MAX_FILE_BYTES replaced by max_file_bytes()).
 - 2026-12-03: FOUND about 95 declared analysis lists that no graph builder reads (listed at the end of `docs/handoff/05_PRODUCERS.md`): supplied values were not drawn. Now the whole supplied analysis is kept in `zsei_data/supplied_analyses/` (host calls). OPEN: draw them in each crate; deleting a graph does not yet delete its kept copy.
+
+## N. CURRENT (2026-12-05, evening, ZCode). Supersedes §M's counts; §K–§M are kept as records.
+
+**Nothing is built or run.** Host binary Dec 1, 11:27; pipeline binaries Nov 30, 19:06–19:35.
+
+**Relationships:** 671 declared = **602 emitted + 62 reserved + 7 derived** (`geospatial.Adjacent` is emitted since `75d1c5e`). `.grn` reaches a reader (`ec6a566`); 8 pipelines write a plain view of their graph (`1a1f838`); the text and code semantic hooks are real (`0405552`).
+
+**The whole left list is in one document with its order:** `docs/evidence/full-review/STATIC_VS_CALL_SITES_2026-12-05.md` — the call-site map (§2), the 86-row register of arms that report work they do not do (§7.2), whose lines they are (§8), what each awaits and the build order (§9), what supersedes what (§10), the finalized state (§11), and the state measured at `0405552` (§12).
+
+**Found today, not in any binary, must close before the next build:** the reply budget of every model call is a fixed literal while the batch is sized from the reading model's window (§12.3). 19 of 23 `window_batch` sites turn a cut reply into an empty success; the 21 relation windows reserve a fixed 2500 tokens. Closes as step 0: a batch fits the reading window including its reply.
+
+**Order:** step 0 BUILD W (reply-fitting windows) → step 1 BUILD 2 (41 register rows: dropped values, ignored inputs, real `UpdateGraph`, echo arms, the hook arm in 18 pipelines, `AGIActivity`) → step 2 BUILD 3 (42 INVENTED rows; the 23 refusing actions where inputs allow) → step 3 BUILD 4 (call sites and wiring) → step 4 the operator's build and test gate.
+
+**Decisions for the owner:** the build/test gate; push; EU sync; whether the code hook's nomination breadth (k = 1, the host's own value) should be wider; whether the reply reservation should take a quarter of the window (the host's span-out rule) — recommended.

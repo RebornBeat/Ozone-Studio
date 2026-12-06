@@ -20,7 +20,7 @@
 Switches that default ON and cost model calls: judge injection, SimilarTo, Refactors, grammar-edge votes, entity and topic traversal.
 
 
-## Every `OZONE_*` name in the Rust sources (199), with where it first appears
+## Every `OZONE_*` name in the Rust sources (201), with where it first appears
 | name | first use |
 |---|---|
 | `OZONE_3D_MAX_FILE_BYTES` | `assets/pipelines/modalities/3D/glue.rs:14` |
@@ -49,12 +49,13 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_CHEM_PORT` | `src/mcp_supervisor.rs:128` |
 | `OZONE_CLI_CWD` | `assets/pipelines/general/prompt/main.rs:1733` |
 | `OZONE_CODE_GRAPH_PORT` | `src/mcp_supervisor.rs:148` |
-| `OZONE_CODE_PARITY` | `assets/pipelines/modalities/code/main.rs:2641` |
+| `OZONE_CODE_PARITY` | `assets/pipelines/modalities/code/main.rs:2645` |
 | `OZONE_CODE_PORT` | `src/mcp_supervisor.rs:104` |
-| `OZONE_CODE_PYTHON_NATIVE` | `assets/pipelines/modalities/code/main.rs:2637` |
+| `OZONE_CODE_PYTHON_NATIVE` | `assets/pipelines/modalities/code/main.rs:2641` |
 | `OZONE_CODE_REFACTORS_AUTO` | `src/orchestrator/code_relations.rs:53` |
 | `OZONE_CODE_RELATIONS_AUTO` | `src/orchestrator/code_relations.rs:7` |
-| `OZONE_CODE_RUST_NATIVE` | `assets/pipelines/modalities/code/main.rs:2699` |
+| `OZONE_CODE_RUST_NATIVE` | `assets/pipelines/modalities/code/main.rs:2703` |
+| `OZONE_CODE_SEMANTIC_RELATIONS` | `assets/pipelines/modalities/code/main.rs:3935` |
 | `OZONE_CONFIG` | `src/cli.rs:182` |
 | `OZONE_CONNECTOME_PORT` | `src/mcp_supervisor.rs:117` |
 | `OZONE_CONSCIOUSNESS_ENABLED` | `assets/pipelines/general/task_manager/main.rs:38` |
@@ -69,19 +70,20 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_EARS_CLASSES` | `src/config/mod.rs:1143` |
 | `OZONE_EARS_MODEL` | `src/config/mod.rs:1140` |
 | `OZONE_EARS_PORT` | `src/mcp_supervisor.rs:157` |
-| `OZONE_EARS_PYTHON` | `assets/pipelines/modalities/audio/main.rs:242` |
-| `OZONE_EARS_SCRIPT` | `assets/pipelines/modalities/audio/main.rs:242` |
+| `OZONE_EARS_PYTHON` | `assets/pipelines/modalities/audio/main.rs:244` |
+| `OZONE_EARS_SCRIPT` | `assets/pipelines/modalities/audio/main.rs:244` |
 | `OZONE_EE_PORT` | `src/mcp_supervisor.rs:161` |
 | `OZONE_FALLBACK_CHAIN` | `assets/pipelines/modalities/text/main.rs:2291` |
 | `OZONE_FARM_PORT` | `src/mcp_supervisor.rs:153` |
-| `OZONE_FEEDBACK` | `assets/pipelines/modalities/image/main.rs:1160` |
-| `OZONE_FEEDBACK_VIDEO` | `assets/pipelines/modalities/video/main.rs:2629` |
+| `OZONE_FEEDBACK` | `assets/pipelines/modalities/image/main.rs:1164` |
+| `OZONE_FEEDBACK_VIDEO` | `assets/pipelines/modalities/video/main.rs:2639` |
 | `OZONE_GCAL_CLIENT_ID` | `src/mcp_supervisor.rs:327` |
 | `OZONE_GCAL_CLIENT_SECRET` | `src/mcp_supervisor.rs:328` |
 | `OZONE_GCAL_PORT` | `src/mcp_supervisor.rs:110` |
 | `OZONE_GEOSPATIAL_PORT` | `src/mcp_supervisor.rs:130` |
 | `OZONE_GIT_PORT` | `src/mcp_supervisor.rs:105` |
 | `OZONE_GPU_LAYERS` | `assets/pipelines/general/prompt/main.rs:2250` |
+| `OZONE_GRAPH_DERIVE` | `src/graph_derive.rs:228` |
 | `OZONE_GRAPH_DERIVE_RULES` | `src/graph_derive.rs:178` |
 | `OZONE_GRAPH_FILES` | `src/orchestrator/graph_fanout.rs:388` |
 | `OZONE_GRAPH_INDEX_MB` | `src/graph_index.rs:7` |
@@ -151,8 +153,8 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_PROMPT_IDLE_SECS` | `assets/pipelines/general/prompt/main.rs:1081` |
 | `OZONE_PROMPT_LANGUAGE_HANDLING` | `src/config/mod.rs:1175` |
 | `OZONE_PROMPT_MAX_SECS` | `assets/pipelines/general/prompt/main.rs:1081` |
-| `OZONE_PROMPT_PIPELINE` | `assets/pipelines/modalities/3D/main.rs:1419` |
-| `OZONE_PROMPT_PIPELINE_PATH` | `assets/pipelines/modalities/3D/main.rs:1419` |
+| `OZONE_PROMPT_PIPELINE` | `assets/pipelines/modalities/3D/main.rs:1421` |
+| `OZONE_PROMPT_PIPELINE_PATH` | `assets/pipelines/modalities/3D/main.rs:1421` |
 | `OZONE_PROMPT_STREAM` | `assets/pipelines/general/prompt/main.rs:1074` |
 | `OZONE_PROMPT_TIMEOUT_SECS` | `assets/pipelines/general/prompt/main.rs:891` |
 | `OZONE_PROPOSAL_COOLDOWN_SECS` | `src/consciousness/proposals.rs:128` |
@@ -160,11 +162,11 @@ Switches that default ON and cost model calls: judge injection, SimilarTo, Refac
 | `OZONE_PROVEN_FIRST` | `assets/pipelines/general/prompt/main.rs:532` |
 | `OZONE_PROVEN_RECENT_DAYS` | `assets/pipelines/general/prompt/main.rs:603` |
 | `OZONE_PURGE_ORPHAN_GLOBALS` | `src/zsei/storage.rs:338` |
-| `OZONE_READING_WINDOW` | `assets/pipelines/modalities/code/main.rs:433` |
+| `OZONE_READING_WINDOW` | `assets/pipelines/modalities/code/main.rs:435` |
 | `OZONE_REFINEMENT_ACTION` | `src/orchestrator/meta_loop.rs:250` |
 | `OZONE_REFINEMENT_RETIRE` | `src/orchestrator/meta_loop.rs:247` |
 | `OZONE_REGION_IP_LOOKUP` | `src/hardware_region.rs:172` |
-| `OZONE_RELEVANCE_POLICY` | `assets/pipelines/modalities/code/main.rs:1385` |
+| `OZONE_RELEVANCE_POLICY` | `assets/pipelines/modalities/code/main.rs:1387` |
 | `OZONE_REPLY_LANGUAGE` | `src/config/mod.rs:1174` |
 | `OZONE_REQUIRE_SESSION` | `src/grpc/mod.rs:639` |
 | `OZONE_RE_PORT` | `src/mcp_supervisor.rs:118` |

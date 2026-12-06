@@ -48,7 +48,7 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | ThreeDAnalysisResult | metaballs | `Vec<MetaballInfo>` | **NONE FOUND** |
 | ThreeDAnalysisResult | grease_pencil_layers | `Vec<GreasePencilLayerInfo>` | **NONE FOUND** |
 | ThreeDAnalysisResult | armatures | `Vec<ArmatureInfo>` | **NONE FOUND** |
-| ThreeDAnalysisResult | bones | `Vec<BoneInfo>` | main.rs:2842 |
+| ThreeDAnalysisResult | bones | `Vec<BoneInfo>` | main.rs:2849 |
 | ThreeDAnalysisResult | constraints | `Vec<ConstraintInfo>` | **NONE FOUND** |
 | ThreeDAnalysisResult | shape_keys | `Vec<ShapeKeyInfo>` | glue.rs:211 |
 | ThreeDAnalysisResult | vertex_groups | `Vec<VertexGroupInfo>` | **NONE FOUND** |
@@ -148,20 +148,20 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | BCIStatedLinks | error_ties | `Vec<BCIErrorTie>` | **NONE FOUND** |
 | BCIStatedLinks | state_features | `Vec<BCIStateFeatures>` | **NONE FOUND** |
 | BCIStatedLinks | actions | `Vec<BCIAction>` | **NONE FOUND** |
-| BCIAnalysisResult | paradigm | `Option<BCIParadigm>` | main.rs:95 |
+| BCIAnalysisResult | paradigm | `Option<BCIParadigm>` | main.rs:99 |
 | BCIAnalysisResult | neural_signals | `Vec<NeuralSignal>` | **NONE FOUND** |
-| BCIAnalysisResult | spike_units | `Vec<SpikeUnit>` | main.rs:2179 |
+| BCIAnalysisResult | spike_units | `Vec<SpikeUnit>` | main.rs:2194 |
 | BCIAnalysisResult | spike_trains | `Vec<SpikeTrain>` | **NONE FOUND** |
 | BCIAnalysisResult | lfp_bands | `Vec<LFPBand>` | **NONE FOUND** |
 | BCIAnalysisResult | motor_imagery_epochs | `Vec<MotorImageryEpoch>` | **NONE FOUND** |
-| BCIAnalysisResult | decoded_motor_outputs | `Vec<DecodedMotorOutput>` | only from an analysis action result, main.rs:2099 |
+| BCIAnalysisResult | decoded_motor_outputs | `Vec<DecodedMotorOutput>` | only from an analysis action result, main.rs:2114 |
 | BCIAnalysisResult | csp_components | `Vec<CSPComponent>` | **NONE FOUND** |
-| BCIAnalysisResult | p300_responses | `Vec<P300Response>` | only from an analysis action result, main.rs:2100 |
-| BCIAnalysisResult | ssvep_responses | `Vec<SSVEPResponse>` | only from an analysis action result, main.rs:2101 |
+| BCIAnalysisResult | p300_responses | `Vec<P300Response>` | only from an analysis action result, main.rs:2115 |
+| BCIAnalysisResult | ssvep_responses | `Vec<SSVEPResponse>` | only from an analysis action result, main.rs:2116 |
 | BCIAnalysisResult | erp_components | `Vec<ERPComponent>` | **NONE FOUND** |
-| BCIAnalysisResult | cognitive_states | `Vec<CognitiveStateEstimate>` | only from an analysis action result, main.rs:2102 |
-| BCIAnalysisResult | bci_commands | `Vec<BCICommand>` | only from an analysis action result, main.rs:2103 |
-| BCIAnalysisResult | decoder_calibration | `Option<DecoderCalibration>` | only from an analysis action result, main.rs:2104 |
+| BCIAnalysisResult | cognitive_states | `Vec<CognitiveStateEstimate>` | only from an analysis action result, main.rs:2117 |
+| BCIAnalysisResult | bci_commands | `Vec<BCICommand>` | only from an analysis action result, main.rs:2118 |
+| BCIAnalysisResult | decoder_calibration | `Option<DecoderCalibration>` | only from an analysis action result, main.rs:2119 |
 | BCIAnalysisResult | feedback_events | `Vec<FeedbackEvent>` | **NONE FOUND** |
 | BCIAnalysisResult | electrode_labels | `Vec<String>` | **NONE FOUND** |
 | BCIAnalysisResult | impedances_kohm | `Vec<f32>` | **NONE FOUND** |
@@ -189,27 +189,27 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## CAD — 10 of 22 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| CADAnalysisResult | parts | `Vec<PartInfo>` | main.rs:1988 |
+| CADAnalysisResult | parts | `Vec<PartInfo>` | main.rs:1994 |
 | CADAnalysisResult | assemblies | `Vec<AssemblyInfo>` | **NONE FOUND** |
 | CADAnalysisResult | components | `Vec<ComponentInstance>` | **NONE FOUND** |
-| CADAnalysisResult | features | `Vec<FeatureInfo>` | main.rs:2693 |
+| CADAnalysisResult | features | `Vec<FeatureInfo>` | main.rs:2702 |
 | CADAnalysisResult | sketches | `Vec<SketchInfo>` | **NONE FOUND** |
-| CADAnalysisResult | bodies | `Vec<SolidBodyInfo>` | main.rs:2643 |
+| CADAnalysisResult | bodies | `Vec<SolidBodyInfo>` | main.rs:2652 |
 | CADAnalysisResult | faces | `Vec<FaceInfo>` | brep.rs:98 |
 | CADAnalysisResult | edges | `Vec<CADEdgeInfo>` | iges.rs:36 |
 | CADAnalysisResult | vertices | `Vec<VertexInfo>` | iges.rs:31 |
 | CADAnalysisResult | assembly_constraints | `Vec<AssemblyConstraint>` | **NONE FOUND** |
 | CADAnalysisResult | sketch_constraints | `Vec<SketchConstraint>` | fcstd.rs:52 |
-| CADAnalysisResult | parametric_relations | `Vec<ParametricRelation>` | main.rs:2707 |
+| CADAnalysisResult | parametric_relations | `Vec<ParametricRelation>` | main.rs:2716 |
 | CADAnalysisResult | dimensions | `Vec<DimensionInfo>` | **NONE FOUND** |
-| CADAnalysisResult | tolerances | `Vec<ToleranceInfo>` | main.rs:2663 |
+| CADAnalysisResult | tolerances | `Vec<ToleranceInfo>` | main.rs:2672 |
 | CADAnalysisResult | tolerance_chains | `Vec<StatedToleranceChain>` | **NONE FOUND** |
-| CADAnalysisResult | gdt_frames | `Vec<GDTFrame>` | main.rs:2664 |
+| CADAnalysisResult | gdt_frames | `Vec<GDTFrame>` | main.rs:2673 |
 | CADAnalysisResult | drawing_views | `Vec<DrawingView>` | **NONE FOUND** |
 | CADAnalysisResult | drawing_annotations | `Vec<DrawingAnnotation>` | **NONE FOUND** |
 | CADAnalysisResult | materials | `Vec<CADMaterial>` | **NONE FOUND** |
-| CADAnalysisResult | mass_properties | `Vec<MassProperties>` | main.rs:2204 |
-| CADAnalysisResult | bom_entries | `Vec<BOMEntry>` | only from an analysis action result, main.rs:2055 |
+| CADAnalysisResult | mass_properties | `Vec<MassProperties>` | main.rs:2213 |
+| CADAnalysisResult | bom_entries | `Vec<BOMEntry>` | only from an analysis action result, main.rs:2064 |
 | CADAnalysisResult | deformations | `Vec<StatedDeformation>` | **NONE FOUND** |
 
 ### CAD: what each unfilled list needs
@@ -246,20 +246,20 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## audio — 5 of 15 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| AudioAnalysisResult | segments | `Vec<AudioSegment>` | main.rs:2374 |
-| AudioAnalysisResult | speakers | `Vec<Speaker>` | main.rs:1051 |
-| AudioAnalysisResult | transcription | `Option<Transcription>` | main.rs:1050 |
-| AudioAnalysisResult | music_analysis | `Option<MusicAnalysis>` | main.rs:1052 |
-| AudioAnalysisResult | audio_events | `Vec<AudioEvent>` | main.rs:1053 |
-| AudioAnalysisResult | spectrogram | `Option<SpectrogramGrid>` | main.rs:2539 |
-| MusicAnalysis | beats | `Vec<f32>` | main.rs:2062 |
+| AudioAnalysisResult | segments | `Vec<AudioSegment>` | main.rs:2378 |
+| AudioAnalysisResult | speakers | `Vec<Speaker>` | main.rs:1055 |
+| AudioAnalysisResult | transcription | `Option<Transcription>` | main.rs:1054 |
+| AudioAnalysisResult | music_analysis | `Option<MusicAnalysis>` | main.rs:1056 |
+| AudioAnalysisResult | audio_events | `Vec<AudioEvent>` | main.rs:1057 |
+| AudioAnalysisResult | spectrogram | `Option<SpectrogramGrid>` | main.rs:2543 |
+| MusicAnalysis | beats | `Vec<f32>` | main.rs:2066 |
 | MusicAnalysis | downbeats | `Vec<f32>` | **NONE FOUND** |
-| MusicAnalysis | sections | `Vec<MusicSection>` | main.rs:2121 |
-| MusicAnalysis | chords | `Vec<ChordEvent>` | main.rs:2117 |
+| MusicAnalysis | sections | `Vec<MusicSection>` | main.rs:2125 |
+| MusicAnalysis | chords | `Vec<ChordEvent>` | main.rs:2121 |
 | MusicAnalysis | melody | `Option<MelodyAnalysis>` | **NONE FOUND** |
 | MusicAnalysis | genre | `Option<GenreClassification>` | **NONE FOUND** |
 | MusicAnalysis | instruments | `Vec<InstrumentDetection>` | **NONE FOUND** |
-| MusicAnalysis | energy_curve | `Vec<(f32, f32)>` | main.rs:2156 |
+| MusicAnalysis | energy_curve | `Vec<(f32, f32)>` | main.rs:2160 |
 | MusicAnalysis | valence_curve | `Vec<(f32, f32)>` | **NONE FOUND** |
 
 ### audio: what each unfilled list needs
@@ -274,12 +274,12 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## biology — 24 of 28 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| BiologyAnalysisResult | pathways | `Vec<BiologicalPathway>` | only from an analysis action result, main.rs:2518 |
+| BiologyAnalysisResult | pathways | `Vec<BiologicalPathway>` | only from an analysis action result, main.rs:2527 |
 | BiologyAnalysisResult | pathway_interactions | `Vec<PathwayInteraction>` | **NONE FOUND** |
 | BiologyAnalysisResult | metabolites | `Vec<Metabolite>` | **NONE FOUND** |
 | BiologyAnalysisResult | metabolic_reactions | `Vec<MetabolicReaction>` | **NONE FOUND** |
 | BiologyAnalysisResult | regulatory_elements | `Vec<RegulatoryElement>` | **NONE FOUND** |
-| BiologyAnalysisResult | transcription_factors | `Vec<TranscriptionFactor>` | main.rs:2851 |
+| BiologyAnalysisResult | transcription_factors | `Vec<TranscriptionFactor>` | main.rs:2860 |
 | BiologyAnalysisResult | cell_types | `Vec<CellType>` | **NONE FOUND** |
 | BiologyAnalysisResult | cell_clusters | `Vec<CellCluster>` | **NONE FOUND** |
 | BiologyAnalysisResult | cellular_processes | `Vec<CellularProcess>` | **NONE FOUND** |
@@ -296,10 +296,10 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | BiologyAnalysisResult | stated_correlations | `Vec<StatedCorrelation>` | **NONE FOUND** |
 | BiologyAnalysisResult | disease_associations | `Vec<DiseaseAssociation>` | **NONE FOUND** |
 | BiologyAnalysisResult | drug_targets | `Vec<DrugTarget>` | **NONE FOUND** |
-| BiologyAnalysisResult | species_detected | `Vec<SpeciesRecord>` | main.rs:2766 |
+| BiologyAnalysisResult | species_detected | `Vec<SpeciesRecord>` | main.rs:2775 |
 | BiologyAnalysisResult | ecological_interactions | `Vec<EcologicalInteraction>` | **NONE FOUND** |
 | BiologyAnalysisResult | habitat_features | `Vec<HabitatFeature>` | **NONE FOUND** |
-| BiologyAnalysisResult | biodiversity_metrics | `Option<BiodiversityMetrics>` | main.rs:2767 |
+| BiologyAnalysisResult | biodiversity_metrics | `Option<BiodiversityMetrics>` | main.rs:2776 |
 | BiologyAnalysisResult | gene_regulatory_network | `Vec<RegulatoryEdge>` | **NONE FOUND** |
 | BiologyAnalysisResult | protein_interaction_network | `Vec<ProteinInteraction>` | **NONE FOUND** |
 
@@ -334,17 +334,17 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## chemistry — 7 of 15 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| ChemistryAnalysisResult | molecules | `Vec<MoleculeAnalysis>` | main.rs:1029 |
-| ChemistryAnalysisResult | reactions | `Vec<ReactionAnalysis>` | main.rs:1029 |
+| ChemistryAnalysisResult | molecules | `Vec<MoleculeAnalysis>` | main.rs:1033 |
+| ChemistryAnalysisResult | reactions | `Vec<ReactionAnalysis>` | main.rs:1033 |
 | ChemistryAnalysisResult | pathways | `Vec<ChemicalPathway>` | **NONE FOUND** |
-| MoleculeAnalysis | atoms | `Vec<Atom>` | main.rs:1368 |
-| MoleculeAnalysis | bonds | `Vec<Bond>` | main.rs:1389 |
-| MoleculeAnalysis | rings | `Vec<Ring>` | main.rs:1514 |
-| MoleculeAnalysis | functional_groups | `Vec<FunctionalGroup>` | main.rs:1444 |
+| MoleculeAnalysis | atoms | `Vec<Atom>` | main.rs:1372 |
+| MoleculeAnalysis | bonds | `Vec<Bond>` | main.rs:1393 |
+| MoleculeAnalysis | rings | `Vec<Ring>` | main.rs:1518 |
+| MoleculeAnalysis | functional_groups | `Vec<FunctionalGroup>` | main.rs:1448 |
 | MoleculeAnalysis | stereochemistry | `Option<Stereochemistry>` | **NONE FOUND** |
-| MoleculeAnalysis | structure_3d | `Option<Structure3D>` | main.rs:1469 |
+| MoleculeAnalysis | structure_3d | `Option<Structure3D>` | main.rs:1473 |
 | MoleculeAnalysis | drug_likeness | `Option<DrugLikeness>` | **NONE FOUND** |
-| MoleculeAnalysis | geometry | `Option<MoleculeGeometry>` | main.rs:1487 |
+| MoleculeAnalysis | geometry | `Option<MoleculeGeometry>` | main.rs:1491 |
 | ReactionAnalysis | mechanism | `Option<ReactionMechanism>` | **NONE FOUND** |
 | ReactionAnalysis | thermodynamics | `Option<ReactionThermodynamics>` | **NONE FOUND** |
 | ReactionAnalysis | kinetics | `Option<ReactionKinetics>` | **NONE FOUND** |
@@ -364,36 +364,36 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## code — 0 of 10 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| CodeAnalysisResult | functions | `Vec<FunctionDef>` | main.rs:978 |
-| CodeAnalysisResult | classes | `Vec<ClassDef>` | main.rs:2672 |
-| CodeAnalysisResult | imports | `Vec<ImportDef>` | main.rs:909 |
-| CodeAnalysisResult | exports | `Vec<ExportDef>` | main.rs:2746 |
-| CodeAnalysisResult | variables | `Vec<VariableDef>` | main.rs:2747 |
-| CodeAnalysisResult | type_definitions | `Vec<TypeDef>` | main.rs:2748 |
-| CodeAnalysisResult | comments | `Vec<Comment>` | main.rs:2749 |
-| CodeAnalysisResult | function_calls | `Vec<FunctionCall>` | main.rs:2757 |
-| CodeAnalysisResult | entry_points | `Vec<String>` | main.rs:2768 |
-| CodeAnalysisResult | call_sequence | `Vec<CallSequenceEntry>` | main.rs:2768 |
+| CodeAnalysisResult | functions | `Vec<FunctionDef>` | main.rs:980 |
+| CodeAnalysisResult | classes | `Vec<ClassDef>` | main.rs:2676 |
+| CodeAnalysisResult | imports | `Vec<ImportDef>` | main.rs:911 |
+| CodeAnalysisResult | exports | `Vec<ExportDef>` | main.rs:2750 |
+| CodeAnalysisResult | variables | `Vec<VariableDef>` | main.rs:2751 |
+| CodeAnalysisResult | type_definitions | `Vec<TypeDef>` | main.rs:2752 |
+| CodeAnalysisResult | comments | `Vec<Comment>` | main.rs:2753 |
+| CodeAnalysisResult | function_calls | `Vec<FunctionCall>` | main.rs:2761 |
+| CodeAnalysisResult | entry_points | `Vec<String>` | main.rs:2772 |
+| CodeAnalysisResult | call_sequence | `Vec<CallSequenceEntry>` | main.rs:2772 |
 
 ## control — 5 of 16 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| StabilityAnalysis | poles | `Vec<Pole>` | main.rs:1753 |
+| StabilityAnalysis | poles | `Vec<Pole>` | main.rs:1759 |
 | ControlStatedLinks | regulation_to_zero | `Vec<RegulationTarget>` | **NONE FOUND** |
 | ControlStatedLinks | gain_schedules | `Vec<GainSchedule>` | **NONE FOUND** |
-| ControlAnalysisResult | plants | `Vec<PlantModel>` | main.rs:2448 |
-| ControlAnalysisResult | controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2411 |
-| ControlAnalysisResult | sensors | `Vec<Sensor>` | main.rs:3129 |
+| ControlAnalysisResult | plants | `Vec<PlantModel>` | main.rs:2457 |
+| ControlAnalysisResult | controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2420 |
+| ControlAnalysisResult | sensors | `Vec<Sensor>` | main.rs:3138 |
 | ControlAnalysisResult | actuators | `Vec<Actuator>` | **NONE FOUND** |
 | ControlAnalysisResult | feedback_loops | `Vec<FeedbackLoop>` | **NONE FOUND** |
-| ControlAnalysisResult | identified_models | `Vec<IdentifiedModel>` | only from an analysis action result, main.rs:2417 |
-| ControlAnalysisResult | stability_analyses | `Vec<StabilityAnalysis>` | main.rs:2445 |
-| ControlAnalysisResult | frequency_responses | `Vec<FrequencyResponseData>` | only from an analysis action result, main.rs:2414 |
-| ControlAnalysisResult | simulation_results | `Vec<SimulationResult>` | only from an analysis action result, main.rs:2415 |
-| ControlAnalysisResult | verification_results | `Vec<VerificationResult>` | main.rs:3090 |
-| ControlAnalysisResult | designed_controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2412 |
+| ControlAnalysisResult | identified_models | `Vec<IdentifiedModel>` | only from an analysis action result, main.rs:2426 |
+| ControlAnalysisResult | stability_analyses | `Vec<StabilityAnalysis>` | main.rs:2454 |
+| ControlAnalysisResult | frequency_responses | `Vec<FrequencyResponseData>` | only from an analysis action result, main.rs:2423 |
+| ControlAnalysisResult | simulation_results | `Vec<SimulationResult>` | only from an analysis action result, main.rs:2424 |
+| ControlAnalysisResult | verification_results | `Vec<VerificationResult>` | main.rs:3099 |
+| ControlAnalysisResult | designed_controllers | `Vec<Controller>` | only from an analysis action result, main.rs:2421 |
 | ControlAnalysisResult | mpc_problems | `Vec<MPCProblem>` | **NONE FOUND** |
-| ControlAnalysisResult | lqr_solutions | `Vec<LQRSolution>` | only from an analysis action result, main.rs:2418 |
+| ControlAnalysisResult | lqr_solutions | `Vec<LQRSolution>` | only from an analysis action result, main.rs:2427 |
 
 ### control: what each unfilled list needs
 | field | kind | how to close it |
@@ -408,20 +408,20 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | structure | field | type | filled at |
 |---|---|---|---|
 | DepthStatedLinks | surface_of | `Vec<DepthSurfaceOf>` | **NONE FOUND** |
-| DepthStatedLinks | cluster_volumes | `Vec<DepthClusterVolume>` | main.rs:2051 |
+| DepthStatedLinks | cluster_volumes | `Vec<DepthClusterVolume>` | main.rs:2064 |
 | DepthStatedLinks | mesh_sources | `Vec<DepthMeshSource>` | **NONE FOUND** |
 | DepthStatedLinks | registrations | `Vec<DepthRegistration>` | **NONE FOUND** |
 | DepthStatedLinks | cluster_normals | `Vec<DepthClusterNormal>` | **NONE FOUND** |
 | DepthAnalysisResult | depth_maps | `Vec<DepthMap>` | **NONE FOUND** |
-| DepthAnalysisResult | point_clusters | `Vec<PointCluster>` | main.rs:2053 |
-| DepthAnalysisResult | extracted_planes | `Vec<ExtractedPlane>` | only from an analysis action result, main.rs:1901 |
-| DepthAnalysisResult | reconstructed_meshes | `Vec<ReconstructedMesh>` | only from an analysis action result, main.rs:1900 |
+| DepthAnalysisResult | point_clusters | `Vec<PointCluster>` | main.rs:2066 |
+| DepthAnalysisResult | extracted_planes | `Vec<ExtractedPlane>` | only from an analysis action result, main.rs:1914 |
+| DepthAnalysisResult | reconstructed_meshes | `Vec<ReconstructedMesh>` | only from an analysis action result, main.rs:1913 |
 | DepthAnalysisResult | surface_patches | `Vec<SurfacePatch>` | **NONE FOUND** |
 | DepthAnalysisResult | occlusion_regions | `Vec<OcclusionRegion>` | **NONE FOUND** |
 | DepthAnalysisResult | change_detections | `Vec<ChangeRegion>` | **NONE FOUND** |
 | DepthAnalysisResult | classified_objects | `Vec<ClassifiedObject>` | **NONE FOUND** |
 | DepthAnalysisResult | scene_understanding | `Option<SceneUnderstanding>` | **NONE FOUND** |
-| DepthAnalysisResult | sensor_type | `Option<DepthSensorType>` | main.rs:250 |
+| DepthAnalysisResult | sensor_type | `Option<DepthSensorType>` | main.rs:254 |
 | DepthAnalysisResult | scan_positions | `Vec<ScanPosition>` | **NONE FOUND** |
 | DepthAnalysisResult | classification_labels | `Vec<LiDARClassLabel>` | **NONE FOUND** |
 
@@ -507,23 +507,23 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 |---|---|---|---|
 | GeoStatedLinks | versions | `Vec<GeoVersionChange>` | **NONE FOUND** |
 | GeoStatedLinks | terrain_sources | `Vec<GeoTerrainSource>` | **NONE FOUND** |
-| GeoAnalysisResult | locations | `Vec<GeoLocation>` | geometry.rs:1440 |
-| GeoAnalysisResult | regions | `Vec<GeoRegion>` | geometry.rs:1476 |
-| GeoAnalysisResult | routes | `Vec<GeoRoute>` | geometry.rs:1456 |
+| GeoAnalysisResult | locations | `Vec<GeoLocation>` | geometry.rs:1444 |
+| GeoAnalysisResult | regions | `Vec<GeoRegion>` | geometry.rs:1480 |
+| GeoAnalysisResult | routes | `Vec<GeoRoute>` | geometry.rs:1460 |
 | GeoAnalysisResult | boundaries | `Vec<GeoBoundary>` | **NONE FOUND** |
-| GeoAnalysisResult | pois | `Vec<PointOfInterest>` | geometry.rs:1430 |
+| GeoAnalysisResult | pois | `Vec<PointOfInterest>` | geometry.rs:1434 |
 | GeoAnalysisResult | trajectories | `Vec<GeoTrajectory>` | **NONE FOUND** |
 | GeoAnalysisResult | terrain_models | `Vec<TerrainModel>` | **NONE FOUND** |
 | GeoAnalysisResult | elevation_profiles | `Vec<ElevationProfile>` | **NONE FOUND** |
-| GeoAnalysisResult | raster_layers | `Vec<RasterLayer>` | only from an analysis action result, main.rs:2242 |
+| GeoAnalysisResult | raster_layers | `Vec<RasterLayer>` | only from an analysis action result, main.rs:2260 |
 | GeoAnalysisResult | topology | `Option<GeoTopology>` | **NONE FOUND** |
 | GeoAnalysisResult | connectivity_graph | `Vec<RoadNetworkEdge>` | **NONE FOUND** |
-| GeoAnalysisResult | coverage_areas | `Vec<CoverageArea>` | only from an analysis action result, main.rs:2243 |
+| GeoAnalysisResult | coverage_areas | `Vec<CoverageArea>` | only from an analysis action result, main.rs:2261 |
 | GeoAnalysisResult | viewsheds | `Vec<Viewshed>` | **NONE FOUND** |
 | GeoAnalysisResult | flood_zones | `Vec<FloodZone>` | **NONE FOUND** |
 | GeoAnalysisResult | change_regions | `Vec<GeoChangeRegion>` | **NONE FOUND** |
-| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2469 |
-| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2469 |
+| GeoAnalysisResult | geocoded_places | `Vec<GeocodedPlace>` | main.rs:2487 |
+| GeoAnalysisResult | data_sources | `Vec<String>` | main.rs:2487 |
 
 ### geospatial: what each unfilled list needs
 | field | kind | how to close it |
@@ -548,11 +548,11 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | HapticAnalysisResult | contact_events | `Vec<ContactEvent>` | **NONE FOUND** |
 | HapticAnalysisResult | contact_sequence | `Vec<ContactPhase>` | **NONE FOUND** |
 | HapticAnalysisResult | pressure_maps | `Vec<PressureMap>` | **NONE FOUND** |
-| HapticAnalysisResult | ft_sequence | `Vec<FTSample>` | main.rs:1717 |
-| HapticAnalysisResult | force_profiles | `Vec<ForceProfile>` | main.rs:1738 |
+| HapticAnalysisResult | ft_sequence | `Vec<FTSample>` | main.rs:1725 |
+| HapticAnalysisResult | force_profiles | `Vec<ForceProfile>` | main.rs:1746 |
 | HapticAnalysisResult | torque_profiles | `Vec<TorqueProfile>` | **NONE FOUND** |
 | HapticAnalysisResult | shear_force_vectors | `Vec<ShearVector>` | **NONE FOUND** |
-| HapticAnalysisResult | slip_events | `Vec<SlipEvent>` | main.rs:1490 |
+| HapticAnalysisResult | slip_events | `Vec<SlipEvent>` | main.rs:1498 |
 | HapticAnalysisResult | vibration_events | `Vec<VibrationEvent>` | **NONE FOUND** |
 | HapticAnalysisResult | vibration_spectra | `Vec<VibrationSpectrum>` | **NONE FOUND** |
 | HapticAnalysisResult | texture_descriptors | `Vec<TextureDescriptor>` | **NONE FOUND** |
@@ -591,20 +591,20 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | structure | field | type | filled at |
 |---|---|---|---|
 | HyperspectralAnalysisResult | temporal_observations | `Vec<DatedObservation>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | wavelengths_nm | `Vec<f32>` | main.rs:1510 |
-| HyperspectralAnalysisResult | spectral_signatures | `Vec<SpectralSignature>` | main.rs:1509 |
+| HyperspectralAnalysisResult | wavelengths_nm | `Vec<f32>` | main.rs:1520 |
+| HyperspectralAnalysisResult | spectral_signatures | `Vec<SpectralSignature>` | main.rs:1519 |
 | HyperspectralAnalysisResult | endmembers | `Vec<Endmember>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2359 |
-| HyperspectralAnalysisResult | materials | `Vec<MaterialComponent>` | main.rs:1066 |
+| HyperspectralAnalysisResult | unmixed_maps | `Vec<UnmixedMap>` | main.rs:2374 |
+| HyperspectralAnalysisResult | materials | `Vec<MaterialComponent>` | main.rs:1076 |
 | HyperspectralAnalysisResult | material_map | `Option<MaterialMap>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | chemical_maps | `Vec<ChemicalMap>` | only from an analysis action result, main.rs:2210 |
+| HyperspectralAnalysisResult | chemical_maps | `Vec<ChemicalMap>` | only from an analysis action result, main.rs:2225 |
 | HyperspectralAnalysisResult | chemical_components | `Vec<ChemicalComponent>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | vegetation_indices | `Vec<SpectralIndexResult>` | only from an analysis action result, main.rs:2212 |
+| HyperspectralAnalysisResult | vegetation_indices | `Vec<SpectralIndexResult>` | only from an analysis action result, main.rs:2227 |
 | HyperspectralAnalysisResult | vegetation_health | `Option<VegetationHealthMap>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | plant_stress_indicators | `Vec<PlantStressIndicator>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2452 |
+| HyperspectralAnalysisResult | anomaly_map | `Option<AnomalyMap>` | main.rs:2467 |
 | HyperspectralAnalysisResult | anomaly_pixels | `Vec<AnomalyPixel>` | **NONE FOUND** |
-| HyperspectralAnalysisResult | land_cover_map | `Option<LandCoverMap>` | only from an analysis action result, main.rs:2213 |
+| HyperspectralAnalysisResult | land_cover_map | `Option<LandCoverMap>` | only from an analysis action result, main.rs:2228 |
 | HyperspectralAnalysisResult | classified_classes | `Vec<LandCoverClass>` | **NONE FOUND** |
 | HyperspectralAnalysisResult | bad_band_mask | `Vec<u32>` | **NONE FOUND** |
 
@@ -628,7 +628,7 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | ImageAnalysisResult | regions | `Vec<ImageRegion>` | **NONE FOUND** |
 | ImageAnalysisResult | text_regions | `Vec<TextRegion>` | **NONE FOUND** |
 | ImageAnalysisResult | faces | `Vec<DetectedFace>` | **NONE FOUND** |
-| ImageAnalysisResult | dominant_colors | `Vec<Color>` | main.rs:1437 |
+| ImageAnalysisResult | dominant_colors | `Vec<Color>` | main.rs:1441 |
 | CompositionAnalysis | focal_points | `Vec<FocalPoint>` | **NONE FOUND** |
 | CompositionAnalysis | leading_lines | `Vec<LeadingLine>` | **NONE FOUND** |
 | CompositionAnalysis | depth_layers | `Vec<DepthLayer>` | **NONE FOUND** |
@@ -647,27 +647,27 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## kinematics — 9 of 22 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2341 |
+| KinematicsAnalysisResult | kinematic_chains | `Vec<KinematicChain>` | main.rs:2350 |
 | KinematicsAnalysisResult | joints | `Vec<Joint>` | bvh.rs:14 |
-| KinematicsAnalysisResult | links | `Vec<Link>` | main.rs:1482 |
+| KinematicsAnalysisResult | links | `Vec<Link>` | main.rs:1486 |
 | KinematicsAnalysisResult | end_effectors | `Vec<EndEffector>` | **NONE FOUND** |
-| KinematicsAnalysisResult | workspace_volumes | `Vec<WorkspaceVolume>` | only from an analysis action result, main.rs:2159 |
+| KinematicsAnalysisResult | workspace_volumes | `Vec<WorkspaceVolume>` | only from an analysis action result, main.rs:2168 |
 | KinematicsAnalysisResult | reachable_poses | `Vec<ReachablePose>` | **NONE FOUND** |
 | KinematicsAnalysisResult | singularities | `Vec<SingularityPoint>` | **NONE FOUND** |
-| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2411 |
-| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2412 |
-| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2398 |
+| KinematicsAnalysisResult | gait_cycles | `Vec<GaitCycle>` | main.rs:2420 |
+| KinematicsAnalysisResult | gait_phases | `Vec<GaitPhase>` | main.rs:2421 |
+| KinematicsAnalysisResult | step_events | `Vec<StepEvent>` | main.rs:2407 |
 | KinematicsAnalysisResult | ground_reaction_forces | `Vec<GRFData>` | **NONE FOUND** |
-| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2451 |
-| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2466 |
+| KinematicsAnalysisResult | body_segments | `Vec<BodySegment>` | main.rs:2460 |
+| KinematicsAnalysisResult | muscle_groups | `Vec<MuscleGroup>` | main.rs:2475 |
 | KinematicsAnalysisResult | joint_moments | `Vec<JointMoment>` | **NONE FOUND** |
 | KinematicsAnalysisResult | center_of_mass_trajectory | `Vec<COMPoint>` | **NONE FOUND** |
-| KinematicsAnalysisResult | mechanism_links | `Vec<MechanismLink>` | main.rs:1469 |
-| KinematicsAnalysisResult | mechanism_joints | `Vec<MechanismJoint>` | main.rs:1470 |
+| KinematicsAnalysisResult | mechanism_links | `Vec<MechanismLink>` | main.rs:1473 |
+| KinematicsAnalysisResult | mechanism_joints | `Vec<MechanismJoint>` | main.rs:1474 |
 | KinematicsAnalysisResult | transmission_ratios | `Vec<TransmissionRatio>` | **NONE FOUND** |
-| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2194 |
+| KinematicsAnalysisResult | urdf_transmissions | `Vec<serde_json::Value>` | main.rs:2203 |
 | KinematicsAnalysisResult | bio_mech_mappings | `Vec<BioMechMapping>` | **NONE FOUND** |
-| KinematicsAnalysisResult | planned_trajectories | `Vec<PlannedTrajectory>` | only from an analysis action result, main.rs:2158 |
+| KinematicsAnalysisResult | planned_trajectories | `Vec<PlannedTrajectory>` | only from an analysis action result, main.rs:2167 |
 | KinematicsAnalysisResult | grf_sites | `Vec<GrfSite>` | **NONE FOUND** |
 
 ### kinematics: what each unfilled list needs
@@ -694,7 +694,7 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | ProofAnalysis | scope_tree | `Option<ScopeTree>` | **NONE FOUND** |
 | ProofAnalysis | dependencies | `Vec<StepDependency>` | **NONE FOUND** |
 | ProofAnalysis | content_keywords | `Vec<String>` | **NONE FOUND** |
-| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1493 |
+| MathAnalysisResult | parse_result | `Option<ParseResult>` | main.rs:1497 |
 | MathAnalysisResult | proof_analysis | `Option<ProofAnalysis>` | **NONE FOUND** |
 
 ### math: what each unfilled list needs
@@ -713,7 +713,7 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## network — 14 of 24 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2068 |
+| NetworkAnalysisResult | hosts | `Vec<NetworkHost>` | main.rs:2077 |
 | NetworkAnalysisResult | subnets | `Vec<Subnet>` | **NONE FOUND** |
 | NetworkAnalysisResult | routers | `Vec<Router>` | **NONE FOUND** |
 | NetworkAnalysisResult | switches | `Vec<Switch>` | **NONE FOUND** |
@@ -722,18 +722,18 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | NetworkAnalysisResult | wireless_aps | `Vec<WirelessAP>` | **NONE FOUND** |
 | NetworkAnalysisResult | services | `Vec<NetworkService>` | **NONE FOUND** |
 | NetworkAnalysisResult | service_dependencies | `Vec<ServiceDependency>` | **NONE FOUND** |
-| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2103 |
-| NetworkAnalysisResult | top_talkers | `Vec<TopTalker>` | main.rs:2118 |
-| NetworkAnalysisResult | protocol_distribution | `Vec<ProtocolStat>` | main.rs:2118 |
-| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2126 |
-| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2120 |
-| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2127 |
+| NetworkAnalysisResult | flow_paths | `Vec<FlowPath>` | main.rs:2112 |
+| NetworkAnalysisResult | top_talkers | `Vec<TopTalker>` | main.rs:2127 |
+| NetworkAnalysisResult | protocol_distribution | `Vec<ProtocolStat>` | main.rs:2127 |
+| NetworkAnalysisResult | routing_entries | `Vec<RoutingEntry>` | main.rs:2135 |
+| NetworkAnalysisResult | encapsulations | `Vec<Encapsulation>` | main.rs:2129 |
+| NetworkAnalysisResult | as_paths | `Vec<ASPath>` | main.rs:2136 |
 | NetworkAnalysisResult | bgp_peers | `Vec<BGPPeer>` | **NONE FOUND** |
 | NetworkAnalysisResult | vlans | `Vec<VLAN>` | **NONE FOUND** |
 | NetworkAnalysisResult | security_zones | `Vec<SecurityZone>` | **NONE FOUND** |
-| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | only from an analysis action result, main.rs:2417 |
-| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2622 |
-| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2682 |
+| NetworkAnalysisResult | network_segments | `Vec<NetworkSegment>` | only from an analysis action result, main.rs:2426 |
+| NetworkAnalysisResult | resilience_metrics | `Option<ResilienceMetrics>` | main.rs:2631 |
+| NetworkAnalysisResult | anomalies | `Vec<NetworkAnomaly>` | main.rs:2691 |
 | NetworkAnalysisResult | cloud_vpcs | `Vec<CloudVPC>` | **NONE FOUND** |
 | NetworkAnalysisResult | overlay_networks | `Vec<OverlayNetwork>` | **NONE FOUND** |
 | NetworkAnalysisResult | kubernetes_services | `Vec<K8sService>` | **NONE FOUND** |
@@ -759,31 +759,31 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## proteomics — 13 of 30 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| ProteomicsAnalysisResult | proteins | `Vec<Protein>` | main.rs:1630 |
+| ProteomicsAnalysisResult | proteins | `Vec<Protein>` | main.rs:1634 |
 | ProteomicsAnalysisResult | protein_isoforms | `Vec<ProteinIsoform>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2544 |
-| ProteomicsAnalysisResult | domains | `Vec<ProteinDomain>` | main.rs:1635 |
-| ProteomicsAnalysisResult | active_sites | `Vec<ActiveSite>` | main.rs:1637 |
-| ProteomicsAnalysisResult | binding_sites | `Vec<BindingSite>` | main.rs:1638 |
-| ProteomicsAnalysisResult | structural_motifs | `Vec<StructuralMotif>` | main.rs:1636 |
-| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2548 |
-| ProteomicsAnalysisResult | ptms | `Vec<PostTranslationalModification>` | main.rs:1650 |
-| ProteomicsAnalysisResult | glycosylation_sites | `Vec<GlycosylationSite>` | main.rs:1644 |
+| ProteomicsAnalysisResult | structures | `Vec<ProteinStructure>` | main.rs:2553 |
+| ProteomicsAnalysisResult | domains | `Vec<ProteinDomain>` | main.rs:1639 |
+| ProteomicsAnalysisResult | active_sites | `Vec<ActiveSite>` | main.rs:1641 |
+| ProteomicsAnalysisResult | binding_sites | `Vec<BindingSite>` | main.rs:1642 |
+| ProteomicsAnalysisResult | structural_motifs | `Vec<StructuralMotif>` | main.rs:1640 |
+| ProteomicsAnalysisResult | secondary_structure_regions | `Vec<SecondaryStructureRegion>` | main.rs:2557 |
+| ProteomicsAnalysisResult | ptms | `Vec<PostTranslationalModification>` | main.rs:1654 |
+| ProteomicsAnalysisResult | glycosylation_sites | `Vec<GlycosylationSite>` | main.rs:1648 |
 | ProteomicsAnalysisResult | ubiquitination_sites | `Vec<UbiquitinationSite>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | cleavage_sites | `Vec<CleavageSite>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | disulfide_bonds | `Vec<DisulfideBond>` | main.rs:1639 |
-| ProteomicsAnalysisResult | signal_peptides | `Vec<SignalPeptide>` | main.rs:1640 |
+| ProteomicsAnalysisResult | disulfide_bonds | `Vec<DisulfideBond>` | main.rs:1643 |
+| ProteomicsAnalysisResult | signal_peptides | `Vec<SignalPeptide>` | main.rs:1644 |
 | ProteomicsAnalysisResult | protein_protein_interactions | `Vec<ProteinProteinInteraction>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | protein_dna_interactions | `Vec<ProteinDNAInteraction>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | protein_ligand_interactions | `Vec<ProteinLigandInteraction>` | only from an analysis action result, main.rs:2473 |
+| ProteomicsAnalysisResult | protein_ligand_interactions | `Vec<ProteinLigandInteraction>` | only from an analysis action result, main.rs:2482 |
 | ProteomicsAnalysisResult | complexes | `Vec<ProteinComplex>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | expression_data | `Vec<ProteinExpression>` | main.rs:1675 |
+| ProteomicsAnalysisResult | expression_data | `Vec<ProteinExpression>` | main.rs:1679 |
 | ProteomicsAnalysisResult | differential_expression | `Vec<DifferentialExpression>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | go_terms | `Vec<GOTermAnnotation>` | main.rs:1658 |
-| ProteomicsAnalysisResult | pathway_memberships | `Vec<PathwayMembership>` | only from an analysis action result, main.rs:2474 |
+| ProteomicsAnalysisResult | go_terms | `Vec<GOTermAnnotation>` | main.rs:1662 |
+| ProteomicsAnalysisResult | pathway_memberships | `Vec<PathwayMembership>` | only from an analysis action result, main.rs:2483 |
 | ProteomicsAnalysisResult | enzyme_activities | `Vec<EnzymeActivity>` | **NONE FOUND** |
-| ProteomicsAnalysisResult | subcellular_locations | `Vec<SubcellularLocation>` | main.rs:1662 |
-| ProteomicsAnalysisResult | sequence_alignments | `Vec<SequenceAlignment>` | only from an analysis action result, main.rs:2475 |
+| ProteomicsAnalysisResult | subcellular_locations | `Vec<SubcellularLocation>` | main.rs:1666 |
+| ProteomicsAnalysisResult | sequence_alignments | `Vec<SequenceAlignment>` | only from an analysis action result, main.rs:2484 |
 | ProteomicsAnalysisResult | orthologs | `Vec<OrthologRelation>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | paralog_clusters | `Vec<ParalogCluster>` | **NONE FOUND** |
 | ProteomicsAnalysisResult | ms_identifications | `Vec<MSIdentification>` | **NONE FOUND** |
@@ -816,12 +816,12 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | RadarAnalysisResult | operating_mode | `Option<RadarOperatingMode>` | **NONE FOUND** |
 | RadarAnalysisResult | polarizations | `Vec<Polarization>` | **NONE FOUND** |
 | RadarAnalysisResult | range_doppler_map | `Option<RangeDopplerMap>` | **NONE FOUND** |
-| RadarAnalysisResult | sar_images | `Vec<SARImageResult>` | only from an analysis action result, main.rs:2474 |
-| RadarAnalysisResult | pulse_compressed_profiles | `Vec<RangeProfile>` | main.rs:3155 |
-| RadarAnalysisResult | targets | `Vec<RadarTarget>` | main.rs:2793 |
-| RadarAnalysisResult | target_tracks | `Vec<TargetTrack>` | only from an analysis action result, main.rs:2475 |
+| RadarAnalysisResult | sar_images | `Vec<SARImageResult>` | only from an analysis action result, main.rs:2489 |
+| RadarAnalysisResult | pulse_compressed_profiles | `Vec<RangeProfile>` | main.rs:3183 |
+| RadarAnalysisResult | targets | `Vec<RadarTarget>` | main.rs:2808 |
+| RadarAnalysisResult | target_tracks | `Vec<TargetTrack>` | only from an analysis action result, main.rs:2490 |
 | RadarAnalysisResult | clutter_regions | `Vec<ClutterRegion>` | **NONE FOUND** |
-| RadarAnalysisResult | weather_patterns | `Vec<WeatherPattern>` | main.rs:2711 |
+| RadarAnalysisResult | weather_patterns | `Vec<WeatherPattern>` | main.rs:2726 |
 | RadarAnalysisResult | precipitation_cells | `Vec<PrecipitationCell>` | **NONE FOUND** |
 | RadarAnalysisResult | material_signatures | `Vec<RadarMaterialSignature>` | **NONE FOUND** |
 | RadarAnalysisResult | polarimetric_decompositions | `Vec<PolarimetricDecomposition>` | **NONE FOUND** |
@@ -856,19 +856,19 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | SonarStatedLinks | ray_paths | `Vec<SonarRayPath>` | **NONE FOUND** |
 | SonarStatedLinks | scatterers | `Vec<SonarScatterer>` | **NONE FOUND** |
 | SonarAnalysisResult | sound_speed_profile | `Vec<(f32, f32)>` | **NONE FOUND** |
-| SonarAnalysisResult | sonar_type | `Option<SonarType>` | main.rs:213 |
+| SonarAnalysisResult | sonar_type | `Option<SonarType>` | main.rs:217 |
 | SonarAnalysisResult | echo_returns | `Vec<SonarEcho>` | **NONE FOUND** |
 | SonarAnalysisResult | targets | `Vec<SonarTarget>` | **NONE FOUND** |
 | SonarAnalysisResult | clutter_echoes | `Vec<ClutterEcho>` | **NONE FOUND** |
-| SonarAnalysisResult | bathymetry | `Option<BathymetryData>` | main.rs:2098 |
-| SonarAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:1938 |
+| SonarAnalysisResult | bathymetry | `Option<BathymetryData>` | main.rs:2113 |
+| SonarAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:1953 |
 | SonarAnalysisResult | sub_bottom_layers | `Vec<SubBottomLayer>` | **NONE FOUND** |
 | SonarAnalysisResult | subsurface_features | `Vec<SubsurfaceFeature>` | **NONE FOUND** |
 | SonarAnalysisResult | biological_detections | `Vec<BiologicalDetection>` | **NONE FOUND** |
 | SonarAnalysisResult | fish_school_detections | `Vec<FishSchool>` | **NONE FOUND** |
 | SonarAnalysisResult | current_vectors | `Vec<AcousticCurrentVector>` | **NONE FOUND** |
 | SonarAnalysisResult | acoustic_point_cloud | `Vec<AcousticPoint3D>` | **NONE FOUND** |
-| SonarAnalysisResult | propagation_model | `Option<PropagationModel>` | main.rs:2153 |
+| SonarAnalysisResult | propagation_model | `Option<PropagationModel>` | main.rs:2168 |
 | SonarAnalysisResult | platform_data | `Option<SonarPlatformData>` | **NONE FOUND** |
 
 ### sonar: what each unfilled list needs
@@ -895,22 +895,22 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## sound — 8 of 16 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2281 |
+| SoundAnalysisResult | sound_events | `Vec<SoundEvent>` | main.rs:2290 |
 | SoundAnalysisResult | background_events | `Vec<BackgroundSoundEvent>` | **NONE FOUND** |
 | SoundAnalysisResult | vocalizations | `Vec<Vocalization>` | **NONE FOUND** |
-| SoundAnalysisResult | vocalization_units | `Vec<VocalizationUnit>` | only from an analysis action result, main.rs:2201 |
-| SoundAnalysisResult | species_detections | `Vec<SpeciesDetection>` | only from an analysis action result, main.rs:2200 |
+| SoundAnalysisResult | vocalization_units | `Vec<VocalizationUnit>` | only from an analysis action result, main.rs:2210 |
+| SoundAnalysisResult | species_detections | `Vec<SpeciesDetection>` | only from an analysis action result, main.rs:2209 |
 | SoundAnalysisResult | individual_identifications | `Vec<IndividualID>` | **NONE FOUND** |
-| SoundAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:2203 |
-| SoundAnalysisResult | echolocation_pulses | `Vec<EcholocationPulse>` | only from an analysis action result, main.rs:2204 |
+| SoundAnalysisResult | acoustic_signatures | `Vec<AcousticSignature>` | only from an analysis action result, main.rs:2212 |
+| SoundAnalysisResult | echolocation_pulses | `Vec<EcholocationPulse>` | only from an analysis action result, main.rs:2213 |
 | SoundAnalysisResult | echolocation_sequences | `Vec<EcholocationSequence>` | **NONE FOUND** |
 | SoundAnalysisResult | source_localizations | `Vec<SourceLocalization>` | **NONE FOUND** |
 | SoundAnalysisResult | propagation_paths | `Vec<AcousticPropagationPath>` | **NONE FOUND** |
-| SoundAnalysisResult | acoustic_scene | `Option<AcousticScene>` | only from an analysis action result, main.rs:2202 |
+| SoundAnalysisResult | acoustic_scene | `Option<AcousticScene>` | only from an analysis action result, main.rs:2211 |
 | SoundAnalysisResult | ambient_noise_profile | `Option<AmbientNoiseProfile>` | **NONE FOUND** |
 | SoundAnalysisResult | soundscape_indices | `Vec<SoundscapeIndex>` | **NONE FOUND** |
-| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2281 |
-| SoundAnalysisResult | modulations | `Vec<EventModulation>` | main.rs:2270 |
+| SoundAnalysisResult | recording | `Option<RawWaveform>` | main.rs:2290 |
+| SoundAnalysisResult | modulations | `Vec<EventModulation>` | main.rs:2279 |
 
 ### sound: what each unfilled list needs
 | field | kind | how to close it |
@@ -948,12 +948,12 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 | ThermalAnalysisResult | thermal_gradients | `Vec<ThermalGradient>` | **NONE FOUND** |
 | ThermalAnalysisResult | isothermal_contours | `Vec<IsothermalContour>` | **NONE FOUND** |
 | ThermalAnalysisResult | material_zones | `Vec<ThermalMaterialZone>` | **NONE FOUND** |
-| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1950 |
+| ThermalAnalysisResult | emissivity_map | `Option<EmissivityMap>` | main.rs:1965 |
 | ThermalAnalysisResult | land_surface_temp | `Option<LandSurfaceTemp>` | **NONE FOUND** |
-| ThermalAnalysisResult | anomalies | `Vec<ThermalAnomaly>` | main.rs:1168 |
+| ThermalAnalysisResult | anomalies | `Vec<ThermalAnomaly>` | main.rs:1178 |
 | ThermalAnalysisResult | temporal_frames | `Vec<ThermalFrameSummary>` | **NONE FOUND** |
-| ThermalAnalysisResult | temporal_trends | `Vec<TemporalTrend>` | only from an analysis action result, main.rs:1851 |
-| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2058 |
+| ThermalAnalysisResult | temporal_trends | `Vec<TemporalTrend>` | only from an analysis action result, main.rs:1866 |
+| ThermalAnalysisResult | heat_flux_map | `Option<HeatFluxMap>` | main.rs:2073 |
 | ThermalAnalysisResult | heat_sources | `Vec<HeatSource>` | **NONE FOUND** |
 | ThermalAnalysisResult | biological_signatures | `Vec<BiologicalThermalSignature>` | **NONE FOUND** |
 
@@ -979,14 +979,14 @@ EXTERNAL needs a database or engine that is the owner's decision to add
 ## video — 3 of 8 list fields have no producer found
 | structure | field | type | filled at |
 |---|---|---|---|
-| VideoAnalysisResult | scenes | `Vec<Scene>` | main.rs:804 |
+| VideoAnalysisResult | scenes | `Vec<Scene>` | main.rs:808 |
 | VideoAnalysisResult | shots | `Vec<Shot>` | **NONE FOUND** |
-| VideoAnalysisResult | keyframes | `Vec<Keyframe>` | main.rs:1347 |
-| VideoAnalysisResult | object_tracks | `Vec<ObjectTrack>` | main.rs:804 |
-| VideoAnalysisResult | audio_analysis | `Option<AudioAnalysis>` | main.rs:1147 |
+| VideoAnalysisResult | keyframes | `Vec<Keyframe>` | main.rs:1351 |
+| VideoAnalysisResult | object_tracks | `Vec<ObjectTrack>` | main.rs:808 |
+| VideoAnalysisResult | audio_analysis | `Option<AudioAnalysis>` | main.rs:1151 |
 | AudioAnalysis | speech_segments | `Vec<AudioSegment>` | **NONE FOUND** |
 | AudioAnalysis | music_segments | `Vec<AudioSegment>` | **NONE FOUND** |
-| AudioAnalysis | silence_segments | `Vec<AudioSegment>` | main.rs:1369 |
+| AudioAnalysis | silence_segments | `Vec<AudioSegment>` | main.rs:1373 |
 
 ### video: what each unfilled list needs
 | field | kind | how to close it |

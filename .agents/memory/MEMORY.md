@@ -31,6 +31,10 @@ work in it in parallel — ZCode (GLM) and Claude Code (Sonnet) — coordinated 
   off. Modality steps (`OZONE_MODALITY_STEPS=1`) stay OFF: blueprint steps are model-written.
 - 2026-12-01 — A failed or unparseable vote is re-asked with backoff and never counted as "no"; provider down = pause.
 - 2026-12-01 — Recorded in `016a562`: keywords by traversal is not a build (graph first, keyword second).
+- 2026-12-05 — The reply is part of the chunk: a model call's batch must fit the reading window **including what it
+  asks back**. A fixed reply budget beside a window-derived batch is a defect (it makes a larger model lose more).
+- 2026-12-05 — A stand-in is made real, never turned into an honest refusal as an end state: build it from what the
+  pipeline already has (the operator: "real hooks, not refusals").
 - Standing — The owner pushes commits and syncs the EU server; agents do neither unless told. Algorithms are
   superseded, never removed. "Deploy" is ambiguous (workers or EU server): ask which.
 
@@ -69,3 +73,9 @@ work in it in parallel — ZCode (GLM) and Claude Code (Sonnet) — coordinated 
 - 2026-12-04 — Claude Code hit its weekly limit mid-task; its SuppliedRecord work was left uncommitted.
 - 2026-12-05 — ZCode review: 981 commits since Nov 8; 219 commits and 104 `.rs` files uncompiled; the stalled work
   captured as `01e4ca2`; one dated left list appended to CHECKLIST.
+- 2026-12-05 (evening) — ZCode: relationship closure `75d1c5e` `ec6a566` `1a1f838` `44702d8` (671 = 602 + 62 + 7);
+  BUILD 1 `0405552` (real text and code semantic hooks); the static-vs-call-sites review and the 86-row register of
+  arms that report work they do not do, all in `docs/evidence/full-review/STATIC_VS_CALL_SITES_2026-12-05.md` with
+  the build order (step 0 reply-fitting windows → BUILD 2 → 3 → 4 → the gate). Found: the Dec 1 E9 batching sizes
+  batches from the model window but left reply budgets fixed (19 of 23 sites turn a cut reply into an empty success);
+  not in any binary. None of the day's pipeline edits is compiled (pipeline binaries Nov 30 19:35).
