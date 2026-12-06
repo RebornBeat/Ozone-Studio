@@ -684,6 +684,14 @@ pub struct ThermalGraphNode {
     pub emissivity: Option<f32>,
     pub thermal_class: Option<String>,
     pub timestamp: Option<f64>,
+    // Set by the fusion with a visible image since 2026-12-06 (`fuse_with_visible`): where the node lands in the visible image,
+    // and the visible light there (colour 0–1, luminance 0–1). None when the node was never carried into one.
+    #[serde(default)]
+    pub visible_pixel: Option<(u32, u32)>,
+    #[serde(default)]
+    pub visible_rgb: Option<[f32; 3]>,
+    #[serde(default)]
+    pub visible_luminance: Option<f32>,
 
     // UNIVERSAL NODE FIELDS (Section B.2)
     pub provisional: bool,
@@ -1411,6 +1419,270 @@ async fn persist_thermal_graph(graph: &mut ThermalGraph) -> Result<(), String> {
     Ok(())
 }
 
+/// A temperature over a range, as a colour from blue through cyan, green and yellow to red (2026-12-06).
+fn temperature_colour(t: f32, tmin: f32, tmax: f32) -> [u8; 3] {
+    let u = if tmax > tmin { ((t - tmin) / (tmax - tmin)).clamp(0.0, 1.0) } else { 0.5 };
+    let stops: [[f32; 3]; 5] = [[0.0, 0.0, 1.0], [0.0, 0.8, 1.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
+    let at = u * 4.0;
+    let i = (at.floor() as usize).min(3);
+    let f = at - i as f32;
+    let mix = |a: usize| (stops[i][a] + (stops[i + 1][a] - stops[i][a]) * f).clamp(0.0, 1.0);
+    [(mix(0) * 255.0) as u8, (mix(1) * 255.0) as u8, (mix(2) * 255.0) as u8]
+}
+
+/// A disk — or only its rim — on an RGB image, blended into it with `alpha` (2026-12-06).
+fn draw_disk(canvas: &mut image::RgbImage, cx: u32, cy: u32, radius: u32, colour: [u8; 3], alpha: f32, ring: bool) {
+    let (w, h) = (canvas.width(), canvas.height());
+    let outer = (radius as i64) * (radius as i64);
+    let rim = radius.saturating_sub(2);
+    let inner = (rim as i64) * (rim as i64);
+    for dy in -(radius as i64)..=(radius as i64) {
+        for dx in -(radius as i64)..=(radius as i64) {
+            let d2 = dx * dx + dy * dy;
+            if d2 > outer || (ring && d2 < inner) {
+                continue;
+            }
+            let (x, y) = (cx as i64 + dx, cy as i64 + dy);
+            if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
+                continue;
+            }
+            let p = canvas.get_pixel_mut(x as u32, y as u32);
+            for a in 0..3 {
+                p.0[a] = (p.0[a] as f32 * (1.0 - alpha) + colour[a] as f32 * alpha).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// The visible image's own edges lifted: where the brightness changes sharply (a Sobel magnitude of 96 or more, of a possible
+/// 1,442) the pixel is lightened (2026-12-06).
+fn lift_edges(canvas: &mut image::RgbImage) {
+    let (w, h) = (canvas.width(), canvas.height());
+    if w < 3 || h < 3 {
+        return;
+    }
+    let gray: Vec<f32> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| {
+            let p = canvas.get_pixel(x, y);
+            0.2126 * p.0[0] as f32 + 0.7152 * p.0[1] as f32 + 0.0722 * p.0[2] as f32
+        }))
+        .collect();
+    let g = |x: i64, y: i64| -> f32 {
+        gray[(y.clamp(0, h as i64 - 1) * w as i64 + x.clamp(0, w as i64 - 1)) as usize]
+    };
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let gx = -g(x - 1, y - 1) - 2.0 * g(x - 1, y) - g(x - 1, y + 1) + g(x + 1, y - 1) + 2.0 * g(x + 1, y) + g(x + 1, y + 1);
+            let gy = -g(x - 1, y - 1) - 2.0 * g(x, y - 1) - g(x + 1, y - 1) + g(x - 1, y + 1) + 2.0 * g(x, y + 1) + g(x + 1, y + 1);
+            if (gx * gx + gy * gy).sqrt() >= 96.0 {
+                let p = canvas.get_pixel_mut(x as u32, y as u32);
+                for a in 0..3 {
+                    p.0[a] = (p.0[a] as f32 * 0.5 + 127.5) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Fuse a thermal graph with a visible image (2026-12-06; used by `FuseWithVisible` and by the headless `CrossLinkWithVisible`).
+///
+/// What the graph holds is the thermal FEATURES — where in the thermal image each hotspot, cold spot, gradient, zone, anomaly,
+/// signature and heat source is — not the thermal pixels. So the fusion is this: the visible image is read; the thermal image's
+/// size is taken from the root node's text, or from the extent of the spatial nodes when the graph does not state it; the two
+/// images are taken to cover one field of view (nothing states a registration), by which every spatial node is carried to its
+/// pixel in the visible image; and the visible light there is sampled onto the node (its visible pixel, colour and luminance).
+/// With a fusion method given, an overlay is written next to the visible image: the visible image with every carried node drawn
+/// at its pixel, coloured by its temperature over the scene's range (a rim where the node states none) — `Alpha_Blend` blends the
+/// markers into it, `Colormapped_Overlay` draws them solid, `Edge_Enhanced` lifts the visible image's own edges first.
+/// `Bilateral_Fusion` needs the thermal pixel grid and is refused with the reason. The graph gains one reference node carrying
+/// the image's identity and the registration, joined from the root and from every carried node.
+fn fuse_with_visible(graph: &mut ThermalGraph, visible_image_path: &str, method: Option<ThermalFusionMethod>) -> Result<serde_json::Value, String> {
+    let visible = image::open(visible_image_path)
+        .map_err(|e| format!("the visible image '{visible_image_path}' could not be read: {e}"))?;
+    let (vw, vh) = (visible.width(), visible.height());
+    if vw == 0 || vh == 0 {
+        return Err(format!("the visible image '{visible_image_path}' is empty"));
+    }
+    let rgb = visible.to_rgb8();
+
+    // the thermal image's size: the root node's text (`Thermal scene: W×Hpx …`)
+    let from_text: Option<(u32, u32)> = graph.nodes.iter().find(|n| n.node_id == graph.root_node_id)
+        .and_then(|n| n.content.strip_prefix("Thermal scene: "))
+        .and_then(|head| {
+            let end = head.find("px")?;
+            let mut parts = head[..end].split('×');
+            let w = parts.next()?.trim().parse::<u32>().ok()?;
+            let h = parts.next()?.trim().parse::<u32>().ok()?;
+            Some((w, h))
+        });
+    // else the extent of the spatial nodes, a node's area taken as a square about its pixel
+    let mut extent = (0u32, 0u32);
+    for n in &graph.nodes {
+        if let Some((x, y)) = n.pixel_location {
+            let r = n.area_pixels.map(|a| (a as f64).sqrt().round() as u32).unwrap_or(0);
+            extent = (extent.0.max(x.saturating_add(r).saturating_add(1)), extent.1.max(y.saturating_add(r).saturating_add(1)));
+        }
+    }
+    let (tw, th, size_basis) = match from_text {
+        Some((w, h)) if w > 0 && h > 0 => (w as f64, h as f64, "the thermal image's size as the root node's text states it"),
+        _ if extent.0 > 0 && extent.1 > 0 => (
+            extent.0 as f64, extent.1 as f64,
+            "this graph does not state the thermal image's size: the extent of its spatial nodes is taken, so the thermal image may be larger",
+        ),
+        _ => return Err("the graph states neither the thermal image's size nor any node with a pixel location: nothing can be carried into the visible image".to_string()),
+    };
+
+    // the registration: a thermal pixel's centre is carried to the centre of its visible pixel, both images over one field of view
+    let (sx, sy) = (vw as f64 / tw, vh as f64 / th);
+    let to_visible = |x: u32, y: u32| -> Option<(u32, u32)> {
+        let u = (x as f64 + 0.5) * sx - 0.5;
+        let v = (y as f64 + 0.5) * sy - 0.5;
+        if u < 0.0 || v < 0.0 || u >= vw as f64 || v >= vh as f64 { None } else { Some((u.floor() as u32, v.floor() as u32)) }
+    };
+    // the visible light at a pixel: the mean colour of it and its eight neighbours, and the luminance of that colour
+    let sample = |u: u32, v: u32| -> ([f32; 3], f32) {
+        let mut s = [0f64; 3];
+        let mut n = 0u64;
+        for dy in -1i64..=1 {
+            for dx in -1i64..=1 {
+                let (x, y) = (u as i64 + dx, v as i64 + dy);
+                if x < 0 || y < 0 || x >= vw as i64 || y >= vh as i64 {
+                    continue;
+                }
+                let p = rgb.get_pixel(x as u32, y as u32);
+                for a in 0..3 {
+                    s[a] += p.0[a] as f64;
+                }
+                n += 1;
+            }
+        }
+        let d = n.max(1) as f64 * 255.0;
+        let c = [s[0] / d, s[1] / d, s[2] / d];
+        let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        ([c[0] as f32, c[1] as f32, c[2] as f32], lum as f32)
+    };
+
+    // every spatial node is carried into the visible image and the visible light there is sampled onto it
+    let spatial: Vec<u64> = graph.nodes.iter().filter(|n| n.pixel_location.is_some()).map(|n| n.node_id).collect();
+    let mut carried: Vec<serde_json::Value> = Vec::new();
+    let mut marks: Vec<(u64, u32, u32, Option<f32>)> = Vec::new();
+    let mut outside = 0usize;
+    for id in spatial {
+        let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == id) else { continue };
+        let Some((x, y)) = n.pixel_location else { continue };
+        match to_visible(x, y) {
+            None => {
+                outside += 1;
+                n.visible_pixel = None;
+            }
+            Some((u, v)) => {
+                let (colour, luminance) = sample(u, v);
+                n.visible_pixel = Some((u, v));
+                n.visible_rgb = Some(colour);
+                n.visible_luminance = Some(luminance);
+                marks.push((id, u, v, n.temperature_k));
+                carried.push(serde_json::json!({
+                    "node": id, "kind": format!("{:?}", n.node_type), "thermal_pixel": [x, y], "visible_pixel": [u, v],
+                    "temperature_k": n.temperature_k, "visible_luminance": luminance, "visible_rgb": colour,
+                }));
+            }
+        }
+    }
+    if carried.is_empty() {
+        return Err(format!(
+            "none of the graph's {} spatial node(s) falls inside the visible image under this registration (thermal {}×{} px, visible {}×{} px)",
+            spatial.len(), tw, th, vw, vh
+        ));
+    }
+
+    // the overlay, when a fusion method is given
+    let mut overlay: Option<String> = None;
+    if let Some(method) = method {
+        if matches!(method, ThermalFusionMethod::Bilateral_Fusion) {
+            return Err(
+                "Bilateral_Fusion needs the thermal pixel grid and the visible pixels together, and the graph holds the thermal features, not its pixels: no bilateral fusion was made (Alpha_Blend and Colormapped_Overlay place the features over the visible image; Edge_Enhanced lifts the visible edges first)".to_string(),
+            );
+        }
+        let mut canvas = rgb.clone();
+        if matches!(method, ThermalFusionMethod::Edge_Enhanced) {
+            lift_edges(&mut canvas);
+        }
+        let temps: Vec<f32> = marks.iter().filter_map(|m| m.3).collect();
+        let (tmin, tmax) = temps.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), t| (a.min(*t), b.max(*t)));
+        let radius = ((vw.min(vh) as f64 * 0.015).round() as u32).max(3);
+        let alpha = if matches!(method, ThermalFusionMethod::Alpha_Blend) { 0.5f32 } else { 1.0 };
+        for (_, u, v, t) in &marks {
+            match t {
+                Some(t) => draw_disk(&mut canvas, *u, *v, radius, temperature_colour(*t, tmin, tmax), alpha, false),
+                None => draw_disk(&mut canvas, *u, *v, radius, [255, 0, 255], alpha, true),
+            }
+        }
+        let path = format!("{visible_image_path}.thermal_overlay.png");
+        image::DynamicImage::ImageRgb8(canvas)
+            .save_with_format(&path, image::ImageFormat::Png)
+            .map_err(|e| format!("the overlay could not be written to '{path}': {e}"))?;
+        overlay = Some(path);
+    }
+
+    // the reference node: the visible image's identity and the registration; the root and every carried node are joined to it
+    let ref_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+    let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+    graph.nodes.push(ThermalGraphNode {
+        node_id: ref_nid, node_type: ThermalNodeType::CrossModalRef,
+        content: format!(
+            "FusedWithVisible: {} — {}×{} px; thermal {}×{} px over one field of view; {} node(s) carried into it",
+            visible_image_path, vw, vh, tw, th, carried.len()
+        ),
+        materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/FusedVisible/{}", graph.project_id, graph.graph_id, ref_nid)),
+        provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+        keywords: vec!["fusion".into(), "visible".into()], hotness_score: 0.0, ..Default::default()
+    });
+    let mut root_properties = HashMap::new();
+    root_properties.insert("visible_path".to_string(), serde_json::json!(visible_image_path));
+    root_properties.insert("visible_size".to_string(), serde_json::json!([vw, vh]));
+    root_properties.insert("thermal_size".to_string(), serde_json::json!([tw, th]));
+    root_properties.insert("thermal_size_basis".to_string(), serde_json::json!(size_basis));
+    root_properties.insert("scale".to_string(), serde_json::json!([sx, sy]));
+    root_properties.insert("method".to_string(), serde_json::json!(method.map(|m| format!("{m:?}"))));
+    if let Some(p) = &overlay {
+        root_properties.insert("overlay".to_string(), serde_json::json!(p));
+    }
+    graph.edges.push(ThermalGraphEdge {
+        edge_id: next_eid, from_node: graph.root_node_id, to_node: ref_nid,
+        edge_type: ThermalEdgeType::FusedWithVisible, weight: 1.0,
+        provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: root_properties, ..Default::default()
+    });
+    next_eid += 1;
+    for (id, u, v, _) in &marks {
+        let mut properties = HashMap::new();
+        properties.insert("visible_pixel".to_string(), serde_json::json!([u, v]));
+        graph.edges.push(ThermalGraphEdge {
+            edge_id: next_eid, from_node: *id, to_node: ref_nid,
+            edge_type: ThermalEdgeType::FusedWithVisible, weight: 1.0,
+            provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties, ..Default::default()
+        });
+        next_eid += 1;
+    }
+    graph.state = GraphStateType::CrossLinked;
+
+    Ok(serde_json::json!({
+        "visible_image": visible_image_path,
+        "visible_size": [vw, vh],
+        "thermal_size": [tw, th],
+        "thermal_size_basis": size_basis,
+        "registration": "the two images taken to cover one field of view about the same axis: nothing states a registration, so a parallax between the cameras is not corrected",
+        "scale_visible_per_thermal_pixel": [sx, sy],
+        "method": method.map(|m| format!("{m:?}")),
+        "nodes_carried": carried.len(),
+        "nodes_outside_the_visible_image": outside,
+        "each_node": carried,
+        "overlay": overlay,
+        "overlay_marks": "a disk at each carried node: coloured by its temperature over the carried nodes' range (blue to red), a magenta rim where the node states none",
+        "reference_node": ref_nid,
+        "basis": "the visible image was read and every spatial node of the graph was carried into it by the registration above; the thermal pixel grid is not in the graph, so no per-pixel fusion of the two images was made",
+    }))
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResult, project_id: u64, run_judge: bool) -> ThermalModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["acquisition_time", "geo_extent", "sensor_info", "temperature_histogram"]);
@@ -2084,23 +2356,40 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
         }
 
         ThermalModalityAction::FuseWithVisible { thermal_graph_id, visible_image_path, fusion_method } => {
+            // 2026-12-06 (register: an echo). This added a node holding the image's path and marked the graph cross-linked: the
+            // image was never read. The fusion is `fuse_with_visible` — the visible image read, every spatial node carried into
+            // it by the registration, the visible light there sampled onto the node, and an overlay written for the method named.
+            // A fusion that cannot be made leaves the graph as it was stored.
             let mut graph = executor.load_graph(thermal_graph_id)?;
             let now = executor.now_iso8601();
-            let ref_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-            let next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-            graph.nodes.push(ThermalGraphNode {
-                node_id: ref_nid, node_type: ThermalNodeType::CrossModalRef,
-                content: format!("FusedWithVisible: {} method={:?}", visible_image_path, fusion_method),
-                materialized_path: Some(format!("/Modalities/Thermal/Project_{}/Graph_{}/FusedVisible", graph.project_id, thermal_graph_id)),
-                provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                keywords: vec!["fusion".into(), "visible".into()], hotness_score: 0.0, ..Default::default()
+            let summary = match fuse_with_visible(&mut graph, &visible_image_path, Some(fusion_method)) {
+                Ok(summary) => summary,
+                Err(e) => {
+                    return Ok(ThermalModalityOutput {
+                        success: false,
+                        error: Some(format!("FuseWithVisible (graph {thermal_graph_id}): {e}")),
+                        graph_id: Some(thermal_graph_id),
+                        ..Default::default()
+                    });
+                }
+            };
+            let overlay = summary["overlay"].as_str().map(|s| s.to_string());
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.version_notes.push(VersionNote {
+                version: graph.version,
+                note: format!("Fused with visible image: {} node(s) carried into it", summary["nodes_carried"]),
+                step_index: None, timestamp: now, change_type: ChangeType::CrossLinked,
             });
-            graph.edges.push(ThermalGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: ref_nid, edge_type: ThermalEdgeType::FusedWithVisible, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: { let mut p = HashMap::new(); p.insert("visible_path".into(), serde_json::json!(visible_image_path)); p.insert("method".into(), serde_json::json!(format!("{:?}", fusion_method))); p }, ..Default::default() });
-            graph.state = GraphStateType::CrossLinked;
-            graph.version += 1; graph.updated_at = now.clone();
-            graph.version_notes.push(VersionNote { version: graph.version, note: "Fused with visible image".into(), step_index: None, timestamp: now, change_type: ChangeType::CrossLinked });
             executor.save_graph(&graph)?;
-            Ok(ThermalModalityOutput { success: true, graph_id: Some(thermal_graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ThermalModalityOutput {
+                success: true,
+                graph_id: Some(thermal_graph_id),
+                graph: Some(graph),
+                query_result: Some(summary),
+                export_path: overlay,
+                ..Default::default()
+            })
         }
 
         ThermalModalityAction::ComputeHeatFlux { graph_id, emissivity_map } => {
@@ -2264,21 +2553,19 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             let mut not_done: Vec<String> = Vec::new(); // 2026-11-26: ops that did nothing are reported, never counted as success
+            let mut done: Vec<serde_json::Value> = Vec::new(); // 2026-12-06: what the operations did, each with its result
             for op in operations {
                 match op {
                     ThermalOperation::RecomputeAnomalies { method, threshold_k } => { let _ = (&method, &threshold_k,); not_done.push("RecomputeAnomalies: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::UpdateEmissivity { reference_points } => { let _ = (&reference_points,); not_done.push("UpdateEmissivity: not done — the stored graph holds RESULTS, not the source data / model this needs; run the thermal analysis with the radiometric frame (the previous body only wrote a version note claiming the work)".to_string()); }
                     ThermalOperation::CrossLinkWithVisible { image_path } => {
-                        let ref_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-                        let next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-                        graph.nodes.push(ThermalGraphNode {
-                            node_id: ref_nid, node_type: ThermalNodeType::CrossModalRef,
-                            content: format!("CrossModal→visible: {}", image_path),
-                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["cross-modal".into(), "visible".into()], hotness_score: 0.0, ..Default::default()
-                        });
-                        graph.edges.push(ThermalGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: ref_nid, edge_type: ThermalEdgeType::FusedWithVisible, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, ..Default::default() });
-                        graph.state = GraphStateType::CrossLinked;
+                        // 2026-12-06 (register: an echo): a reference node holding the path was added and the graph marked
+                        // cross-linked, and nothing was fused. The fusion `FuseWithVisible` makes is made here, without an
+                        // overlay (the operation states no method).
+                        match fuse_with_visible(&mut graph, &image_path, None) {
+                            Ok(summary) => done.push(serde_json::json!({ "operation": "CrossLinkWithVisible", "result": summary })),
+                            Err(e) => not_done.push(format!("CrossLinkWithVisible: not done — {e}")),
+                        }
                     }
                     ThermalOperation::ExportHotspotReport => { not_done.push("ExportHotspotReport: not implemented (its body was empty; it used to count as success)".to_string()); }
                     ThermalOperation::ComputeHeatBalance => { not_done.push("ComputeHeatBalance: not done: the stored graph holds RESULTS, not the source data this needs (the previous body only wrote a version note claiming the work)".to_string()); }
@@ -2287,7 +2574,15 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             }
             graph.updated_at = now;
             executor.save_graph(&graph)?;
-            Ok(ThermalModalityOutput { success: not_done.is_empty(), error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) }, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ThermalModalityOutput {
+                success: not_done.is_empty(),
+                error: if not_done.is_empty() { None } else { Some(not_done.join("; ")) },
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                // 2026-12-06: what the operations did, each with its result (an operation that did nothing is in the error)
+                query_result: if done.is_empty() { None } else { Some(serde_json::json!({ "done": done })) },
+                ..Default::default()
+            })
         }
     }
 }

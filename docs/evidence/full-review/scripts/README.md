@@ -73,3 +73,10 @@ They are not general tools: run one again only to read what it would do.
 
 No fabricated metrics: a count in a document is a real captured value or it is
 explicitly absent, and it is counted by a script kept here.
+
+## Added at the end of the 2026-12-06 session
+
+| script | what it does |
+|---|---|
+| `note_add.py <kind> <title> <body-file> [file …]` | sends one note to the shared-context server over stdio (initialize, initialized, `note_add`) — for a session where the MCP tools are not exposed; run from the repository root |
+| `thermal_fuse_apply.py` | the guarded, bottom-up edit that applied the thermal fusion (BUILD 2c part 1); kept as the record of that edit, not to be run again |

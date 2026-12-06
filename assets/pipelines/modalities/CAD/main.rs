@@ -1310,6 +1310,27 @@ Return ONLY the single classification label."#,
     }
 }
 
+/// The parameters a feature node holds (2026-12-06): its own data; for a node built before the data was kept, the list in its text
+/// `[k=v,k=v]`, at the two decimals the text kept.
+fn feature_parameters(n: &CADGraphNode) -> HashMap<String, f64> {
+    if !n.parameters.is_empty() {
+        return n.parameters.clone();
+    }
+    let mut out = HashMap::new();
+    if let Some(open) = n.content.find('[') {
+        if let Some(len) = n.content[open + 1..].find(']') {
+            for pair in n.content[open + 1..open + 1 + len].split(',') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    if let Ok(v) = v.trim().parse::<f64>() {
+                        out.insert(k.trim().to_string(), v);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn map_cad_edge_str(s: &str) -> CADEdgeType {
     match s {
         "ParentFeature"               => CADEdgeType::ParentFeature,
@@ -2188,26 +2209,6 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                     version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
                 });
             }
-            // The parameters a feature node holds: its own data; for a node built before the data was kept (2026-12-06), the list in
-            // its text `[k=v,k=v]`, at the two decimals the text kept.
-            fn parameters_of(n: &CADGraphNode) -> HashMap<String, f64> {
-                if !n.parameters.is_empty() {
-                    return n.parameters.clone();
-                }
-                let mut out = HashMap::new();
-                if let Some(open) = n.content.find('[') {
-                    if let Some(len) = n.content[open + 1..].find(']') {
-                        for pair in n.content[open + 1..open + 1 + len].split(',') {
-                            if let Some((k, v)) = pair.split_once('=') {
-                                if let Ok(v) = v.trim().parse::<f64>() {
-                                    out.insert(k.trim().to_string(), v);
-                                }
-                            }
-                        }
-                    }
-                }
-                out
-            }
             // the node an id names, of one of the wanted types; the error says what was wrong
             fn node_of_type<'a>(nodes: &'a [CADGraphNode], node_id: u64, want: &[CADNodeType]) -> Result<&'a CADGraphNode, String> {
                 match nodes.iter().find(|n| n.node_id == node_id) {
@@ -2276,10 +2277,10 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                 let checked: Result<(), String> = (|| match update {
                     CADUpdate::ModifyFeatureParameter { feature_node_id, parameter, .. } => {
                         node_of_type(&stored.nodes, *feature_node_id, &[CADNodeType::FeatureNode]).and_then(|n| {
-                            if parameters_of(n).contains_key(parameter.as_str()) {
+                            if feature_parameters(n).contains_key(parameter.as_str()) {
                                 Ok(())
                             } else {
-                                let params = parameters_of(n);
+                                let params = feature_parameters(n);
                                 let mut names: Vec<String> = params.keys().cloned().collect();
                                 names.sort_unstable();
                                 Err(format!(
@@ -2356,7 +2357,7 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                     CADUpdate::ModifyFeatureParameter { feature_node_id, parameter, new_value } => {
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *feature_node_id) {
                             let from_text = n.parameters.is_empty();
-                            let mut params = parameters_of(n);
+                            let mut params = feature_parameters(n);
                             let old = params.get(parameter.as_str()).copied();
                             params.insert(parameter.clone(), *new_value);
                             n.parameters = params;
@@ -2556,16 +2557,398 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
         }
 
         CADModalityAction::EvaluateFeature { graph_id, feature_node_id } => {
+            // 2026-12-06 (register: an echo). This returned the feature node with the word "evaluated" and evaluated nothing. The
+            // evaluation is what the stored graph can decide about a feature: its state (suppressed or not), its parameters (every
+            // value a finite number; sizes above zero, angles in (0, 360], counts whole and at least one; and the kind of parameter
+            // its type calls for), its dependencies (every parent feature and driving sketch present and not suppressed), its
+            // material (the one it requires against the one its part states), and its dimensions and tolerances. Each check is
+            // reported with its outcome and its reason; a check with nothing to look at says so. No geometry is rebuilt.
+            fn add(checks: &mut Vec<serde_json::Value>, name: &str, outcome: &str, detail: String) {
+                checks.push(serde_json::json!({ "check": name, "outcome": outcome, "detail": detail }));
+            }
+            // what a parameter's name says it is
+            fn kind_of(name: &str) -> Option<&'static str> {
+                let n = name.to_lowercase();
+                if n.contains("angle") {
+                    Some("angle")
+                } else if n.contains("count") || n.contains("instances") || n.contains("number") || n == "n" || n.ends_with("_n") {
+                    Some("count")
+                } else if [
+                    "depth", "length", "width", "height", "radius", "diameter", "thickness", "distance", "spacing", "size",
+                    "offset", "pitch",
+                ].iter().any(|k| n.contains(k)) {
+                    Some("size")
+                } else {
+                    None
+                }
+            }
+            // the kind of parameter a feature type is built on (the node keeps the type as its own text, so a `Hole { .. }` starts with "Hole")
+            fn expects(feature_type: &str) -> Option<&'static str> {
+                if ["Extrude", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole"].iter().any(|t| feature_type.starts_with(t)) {
+                    Some("size")
+                } else if feature_type.starts_with("Revolve") || feature_type.starts_with("Draft") {
+                    Some("angle")
+                } else if ["LinearPattern", "CircularPattern", "CurvePattern"].iter().any(|t| feature_type.starts_with(t)) {
+                    Some("count")
+                } else {
+                    None
+                }
+            }
+
             let graph = executor.load_graph(graph_id)?;
             let node = graph.nodes.iter().find(|n| n.node_id == feature_node_id)
-                .ok_or_else(|| format!("Feature node {} not found", feature_node_id))?;
-            Ok(CADModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(serde_json::json!({ "feature": node, "status": "evaluated" })), ..Default::default() })
+                .ok_or_else(|| format!("EvaluateFeature (graph {graph_id}): feature node {feature_node_id} is not in the graph"))?;
+            if !matches!(node.node_type, CADNodeType::FeatureNode) {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!("EvaluateFeature (graph {graph_id}): node {feature_node_id} is {:?}, not a feature", node.node_type)),
+                    graph_id: Some(graph_id),
+                    ..Default::default()
+                });
+            }
+
+            let mut checks: Vec<serde_json::Value> = Vec::new();
+
+            // the type the node states
+            let feature_type = node.feature_type.clone().unwrap_or_default();
+            let untyped = feature_type.is_empty() || feature_type == "Unknown";
+            add(&mut checks, "type", if untyped { "warn" } else { "pass" },
+                if untyped { "the feature states no type".to_string() } else { format!("a {feature_type} feature") });
+
+            // the state
+            let suppressed = node.is_suppressed == Some(true);
+            add(&mut checks, "state", if suppressed { "fail" } else { "pass" },
+                if suppressed { "the feature is suppressed: it is not built".to_string() } else { "not suppressed".to_string() });
+
+            // the parameters
+            let params = feature_parameters(node);
+            let mut names: Vec<&String> = params.keys().collect();
+            names.sort();
+            let mut not_numbers: Vec<String> = Vec::new();
+            for (k, v) in &params {
+                if !v.is_finite() {
+                    not_numbers.push(k.clone());
+                }
+            }
+            not_numbers.sort();
+            add(&mut checks, "parameters are numbers", if not_numbers.is_empty() { "pass" } else { "fail" },
+                if not_numbers.is_empty() {
+                    if params.is_empty() { "the feature states no parameter".to_string() } else { format!("{} parameter(s), every one a finite number", params.len()) }
+                } else {
+                    format!("not a finite number: {}", not_numbers.join(", "))
+                });
+            let mut out_of_range: Vec<String> = Vec::new();
+            for (k, v) in &params {
+                match kind_of(k) {
+                    Some("size") if *v <= 0.0 => out_of_range.push(format!("{k} = {v} (a size is above zero)")),
+                    Some("angle") if *v <= 0.0 || *v > 360.0 => out_of_range.push(format!("{k} = {v}° (an angle lies in (0, 360])")),
+                    Some("count") if *v < 1.0 || v.fract() != 0.0 => out_of_range.push(format!("{k} = {v} (a count is a whole number of at least one)")),
+                    _ => {}
+                }
+            }
+            out_of_range.sort();
+            let judged = params.keys().filter(|k| kind_of(k).is_some()).count();
+            add(&mut checks, "parameters in range",
+                if !out_of_range.is_empty() { "fail" } else if judged == 0 { "not applicable" } else { "pass" },
+                if !out_of_range.is_empty() {
+                    out_of_range.join("; ")
+                } else if judged == 0 {
+                    "no parameter is named as a size, an angle or a count, so none was judged".to_string()
+                } else {
+                    format!("{judged} of {} parameter(s) judged by their name: sizes above zero, angles in (0, 360], counts whole and at least one", params.len())
+                });
+            match expects(&feature_type) {
+                None => add(&mut checks, "the parameter its type calls for", "not applicable",
+                    "this feature type has no parameter kind recorded for it here".to_string()),
+                Some(kind) => {
+                    let found = params.keys().any(|k| kind_of(k) == Some(kind));
+                    add(&mut checks, "the parameter its type calls for", if found { "pass" } else { "warn" },
+                        if found {
+                            format!("a {feature_type} feature has a {kind} parameter")
+                        } else {
+                            let listed: Vec<&str> = names.iter().map(|k| k.as_str()).collect();
+                            format!("a {feature_type} feature and no {kind} parameter among: {}", if listed.is_empty() { "none".to_string() } else { listed.join(", ") })
+                        });
+                }
+            }
+
+            // the dependencies: parent features point at it, it points at its driving sketch
+            let mut dependencies: Vec<(u64, &'static str)> = Vec::new();
+            dependencies.extend(graph.edges.iter()
+                .filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::ParentFeature))
+                .map(|e| (e.from_node, "parent feature")));
+            dependencies.extend(graph.edges.iter()
+                .filter(|e| e.from_node == feature_node_id && matches!(e.edge_type, CADEdgeType::DrivenBySketch))
+                .map(|e| (e.to_node, "driving sketch")));
+            let mut broken: Vec<String> = Vec::new();
+            for (id, what) in &dependencies {
+                match graph.nodes.iter().find(|n| n.node_id == *id) {
+                    None => broken.push(format!("{what} {id} is not in the graph")),
+                    Some(n) if n.is_suppressed == Some(true) => broken.push(format!("{what} {id} is suppressed, so the feature cannot build")),
+                    Some(_) => {}
+                }
+            }
+            broken.sort();
+            add(&mut checks, "dependencies",
+                if !broken.is_empty() { "fail" } else if dependencies.is_empty() { "not applicable" } else { "pass" },
+                if !broken.is_empty() {
+                    broken.join("; ")
+                } else if dependencies.is_empty() {
+                    "the feature depends on no parent feature and on no sketch in the graph".to_string()
+                } else {
+                    format!("{} dependenc{} in the graph, every one present and not suppressed", dependencies.len(), if dependencies.len() == 1 { "y" } else { "ies" })
+                });
+
+            // the material: the one the feature requires against the one the part holding it states
+            let required: Vec<String> = graph.edges.iter()
+                .filter(|e| e.from_node == feature_node_id && matches!(e.edge_type, CADEdgeType::RequiresMaterial))
+                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node && matches!(n.node_type, CADNodeType::MaterialNode)))
+                .filter_map(|m| m.material_name.clone())
+                .collect();
+            let part = graph.edges.iter()
+                .filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::Contains))
+                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.from_node && matches!(n.node_type, CADNodeType::PartNode | CADNodeType::AssemblyNode)))
+                .next();
+            let required_list = required.join(", ");
+            let material_check: (&str, String) = if required.is_empty() {
+                ("not applicable", "the feature requires no material".to_string())
+            } else {
+                match part {
+                    None => ("warn", format!("the feature requires {required_list} and no part holding it is in the graph")),
+                    Some(p) => match p.material_name.as_deref() {
+                        None => ("warn", format!("the feature requires {required_list} and its part {} states no material", p.node_id)),
+                        Some(stated) if required.iter().any(|r| r.eq_ignore_ascii_case(stated)) => {
+                            ("pass", format!("the feature requires {required_list} and its part {} states {stated}", p.node_id))
+                        }
+                        Some(stated) => ("fail", format!("the feature requires {required_list} and its part {} states {stated}", p.node_id)),
+                    },
+                }
+            };
+            add(&mut checks, "material", material_check.0, material_check.1);
+
+            // the dimensions on it
+            let dimensions: Vec<&CADGraphNode> = graph.edges.iter()
+                .filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::DimensionsFeature))
+                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.from_node))
+                .collect();
+            let mut dimension_bad: Vec<String> = Vec::new();
+            for d in &dimensions {
+                match d.nominal_value {
+                    None => dimension_bad.push(format!("dimension {} states no value", d.node_id)),
+                    Some(v) if !v.is_finite() => dimension_bad.push(format!("dimension {} is not a finite number", d.node_id)),
+                    Some(_) => {}
+                }
+            }
+            dimension_bad.sort();
+            add(&mut checks, "dimensions",
+                if !dimension_bad.is_empty() { "fail" } else if dimensions.is_empty() { "not applicable" } else { "pass" },
+                if !dimension_bad.is_empty() {
+                    dimension_bad.join("; ")
+                } else if dimensions.is_empty() {
+                    "no dimension in the graph applies to the feature".to_string()
+                } else {
+                    format!("{} dimension(s) apply to it, every one a finite number", dimensions.len())
+                });
+
+            // the tolerances: on its dimensions, and on the feature itself
+            let mut tolerances: Vec<&CADGraphNode> = Vec::new();
+            // a tolerance is taken once
+            fn take(c: &CADGraphNode, tolerances: &mut Vec<&CADGraphNode>) {
+                if matches!(c.node_type, CADNodeType::ToleranceNode) && !tolerances.iter().any(|t| t.node_id == c.node_id) {
+                    tolerances.push(c);
+                }
+            }
+            for d in &dimensions {
+                for e in graph.edges.iter().filter(|e| e.to_node == d.node_id && matches!(e.edge_type, CADEdgeType::ToleratesFeature)) {
+                    if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.from_node) {
+                        take(c, &mut tolerances);
+                    }
+                }
+            }
+            for e in graph.edges.iter().filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::ToleratesFeature)) {
+                if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.from_node) {
+                    take(c, &mut tolerances);
+                }
+            }
+            let mut tolerance_bad: Vec<String> = Vec::new();
+            for t in &tolerances {
+                match (t.upper_deviation, t.lower_deviation) {
+                    (Some(u), Some(l)) if u < l => tolerance_bad.push(format!("tolerance {} has an upper deviation below its lower", t.node_id)),
+                    (Some(_), None) | (None, Some(_)) => tolerance_bad.push(format!("tolerance {} states one deviation only", t.node_id)),
+                    (None, None) => tolerance_bad.push(format!("tolerance {} states no deviation", t.node_id)),
+                    _ => {}
+                }
+            }
+            tolerance_bad.sort();
+            add(&mut checks, "tolerances",
+                if !tolerance_bad.is_empty() { "fail" } else if tolerances.is_empty() { "not applicable" } else { "pass" },
+                if !tolerance_bad.is_empty() {
+                    tolerance_bad.join("; ")
+                } else if tolerances.is_empty() {
+                    "no tolerance in the graph applies to the feature or to its dimensions".to_string()
+                } else {
+                    format!("{} tolerance(s) apply, every one stating both deviations with the upper at or above the lower", tolerances.len())
+                });
+
+            let failed = checks.iter().filter(|c| c["outcome"] == "fail").count();
+            let warnings = checks.iter().filter(|c| c["outcome"] == "warn").count();
+            let evaluation = if failed > 0 { "does not build" } else if warnings > 0 { "builds, with warnings" } else { "builds" };
+            Ok(CADModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                query_result: Some(serde_json::json!({
+                    "feature": node,
+                    "status": "evaluated",
+                    "evaluation": evaluation,
+                    "checks": checks,
+                    "failed": failed,
+                    "warnings": warnings,
+                    "basis": "decided from the stored graph — the node's own data and its edges; no geometry was rebuilt",
+                })),
+                ..Default::default()
+            })
         }
 
         CADModalityAction::SolveConstraints { graph_id, assembly_node_id } => {
+            // 2026-12-06 (register: an echo). This counted the graph's `ConstrainedBy` edges — every one, in any assembly — and
+            // returned the count as "constraints solved". No position is solved here: the graph holds constraints, not geometry.
+            // What it does decide is the constraint state of the assembly's components. Each instance starts with six degrees of
+            // freedom and each of its live constraints removes the number it states: a component left with none is fully
+            // constrained, one left with some is under-constrained, and one taken below none is over-constrained (the constraints
+            // beyond six are named). A suppressed constraint removes nothing; a constraint that states no number is counted as
+            // unknown, never as zero. Constraints are scoped to the assembly named.
             let graph = executor.load_graph(graph_id)?;
-            let constr_count = graph.edges.iter().filter(|e| matches!(e.edge_type, CADEdgeType::ConstrainedBy)).count();
-            Ok(CADModalityOutput { success: true, graph_id: Some(graph_id), query_result: Some(serde_json::json!({ "constraints_solved": constr_count, "status": "solved" })), ..Default::default() })
+            let assembly = graph.nodes.iter().find(|n| n.node_id == assembly_node_id)
+                .ok_or_else(|| format!("SolveConstraints (graph {graph_id}): assembly node {assembly_node_id} is not in the graph"))?;
+            if !matches!(assembly.node_type, CADNodeType::AssemblyNode | CADNodeType::CADDocument) {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!("SolveConstraints (graph {graph_id}): node {assembly_node_id} is {:?}, not an assembly", assembly.node_type)),
+                    graph_id: Some(graph_id),
+                    ..Default::default()
+                });
+            }
+            // the assembly's components: the instances it contains
+            let members: Vec<&CADGraphNode> = graph.nodes.iter()
+                .filter(|n| matches!(n.node_type, CADNodeType::ComponentInstanceNode)
+                    && graph.edges.iter().any(|e| e.from_node == *assembly_node_id && e.to_node == n.node_id && matches!(e.edge_type, CADEdgeType::Contains)))
+                .collect();
+            // the constraints on them: a constraint node joined to a member by a `ConstrainedBy` or a `ConstrainsComponent` edge
+            let is_constraint = |id: u64| graph.nodes.iter().any(|n| n.node_id == id && matches!(n.node_type, CADNodeType::AssemblyConstraintNode));
+            let is_member = |id: u64| members.iter().any(|m| m.node_id == id);
+            let mut joins: Vec<(u64, &CADGraphNode)> = Vec::new();
+            for e in &graph.edges {
+                if !matches!(e.edge_type, CADEdgeType::ConstrainedBy | CADEdgeType::ConstrainsComponent) {
+                    continue;
+                }
+                if is_member(e.from_node) && is_constraint(e.to_node) {
+                    if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.to_node) {
+                        joins.push((e.from_node, c));
+                    }
+                } else if is_member(e.to_node) && is_constraint(e.from_node) {
+                    if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.from_node) {
+                        joins.push((e.to_node, c));
+                    }
+                }
+            }
+            // a constraint's live state and the degrees it removes (None when it states no number)
+            let live = |c: &CADGraphNode| c.is_suppressed != Some(true) && c.constraint.as_ref().map_or(true, |k| !k.is_suppressed);
+            let removes = |c: &CADGraphNode| c.constraint.as_ref().map(|k| k.dof_removed).or(c.dof);
+
+            let mut components: Vec<serde_json::Value> = Vec::new();
+            let mut over_constrained = 0usize;
+            let mut under_constrained = 0usize;
+            let mut fully_constrained = 0usize;
+            for m in &members {
+                let mine: Vec<&CADGraphNode> = joins.iter().filter(|(id, _)| *id == m.node_id).map(|(_, c)| *c).collect();
+                let mut seen: Vec<u64> = Vec::new();
+                let mut removed: i64 = 0;
+                let mut suppressed = 0usize;
+                let mut unknown = 0usize;
+                let mut mine_ids: Vec<u64> = Vec::new();
+                for c in mine {
+                    if seen.contains(&c.node_id) {
+                        continue;
+                    }
+                    seen.push(c.node_id);
+                    if !live(c) {
+                        suppressed += 1;
+                        continue;
+                    }
+                    mine_ids.push(c.node_id);
+                    match removes(c) {
+                        Some(d) => removed += d as i64,
+                        None => unknown += 1,
+                    }
+                }
+                // six degrees of freedom less what the live constraints remove; a constraint with an unknown count leaves the rest unknown
+                let known = unknown == 0;
+                let remaining = 6 - removed;
+                let state = if removed > 6 { "over-constrained" } else if !known { "not decidable" } else if remaining == 0 { "fully constrained" } else { "under-constrained" };
+                match state {
+                    "over-constrained" => over_constrained += 1,
+                    "under-constrained" => under_constrained += 1,
+                    "fully constrained" => fully_constrained += 1,
+                    _ => {}
+                }
+                components.push(serde_json::json!({
+                    "component": m.node_id,
+                    "component_name": m.content,
+                    "constraints": mine_ids,
+                    "suppressed_constraints": suppressed,
+                    "constraints_without_a_count": unknown,
+                    "degrees_removed": removed,
+                    "degrees_remaining": if known { serde_json::json!(remaining.max(0)) } else { serde_json::Value::Null },
+                    "degrees_beyond_six": if removed > 6 { serde_json::json!(removed - 6) } else { serde_json::Value::Null },
+                    "state": state,
+                }));
+            }
+            // each constraint once, with the components it joins
+            let mut constraint_rows: Vec<serde_json::Value> = Vec::new();
+            let mut listed: Vec<u64> = Vec::new();
+            for (_, c) in &joins {
+                if listed.contains(&c.node_id) {
+                    continue;
+                }
+                listed.push(c.node_id);
+                let joined: Vec<u64> = joins.iter().filter(|(_, k)| k.node_id == c.node_id).map(|(id, _)| *id).collect();
+                constraint_rows.push(serde_json::json!({
+                    "constraint": c.node_id,
+                    "kind": c.constraint.as_ref().map(|k| format!("{:?}", k.constraint_type)),
+                    "components": joined,
+                    "live": live(c),
+                    "degrees_removed": removes(c),
+                }));
+            }
+            let status = if members.is_empty() {
+                "no components"
+            } else if over_constrained > 0 {
+                "over-constrained"
+            } else if under_constrained > 0 {
+                "under-constrained"
+            } else if fully_constrained == members.len() {
+                "fully constrained"
+            } else {
+                "not decidable"
+            };
+            Ok(CADModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                query_result: Some(serde_json::json!({
+                    "assembly": assembly_node_id,
+                    "status": status,
+                    "components": members.len(),
+                    "fully_constrained": fully_constrained,
+                    "under_constrained": under_constrained,
+                    "over_constrained": over_constrained,
+                    "constraints": constraint_rows.len(),
+                    "constraints_checked": constraint_rows.len(),
+                    "each_component": components,
+                    "each_constraint": constraint_rows,
+                    "basis": "decided from the stored graph: each instance has six degrees of freedom, each live constraint removes the number it states; no position was solved (the graph holds constraints, not geometry)",
+                })),
+                ..Default::default()
+            })
         }
 
         CADModalityAction::ComputeMassProps { graph_id, part_node_id, material_density_kg_m3 } => {

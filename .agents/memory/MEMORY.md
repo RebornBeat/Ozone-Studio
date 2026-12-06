@@ -79,3 +79,5 @@ work in it in parallel — ZCode (GLM) and Claude Code (Sonnet) — coordinated 
   the build order (step 0 reply-fitting windows → BUILD 2 → 3 → 4 → the gate). Found: the Dec 1 E9 batching sizes
   batches from the model window but left reply budgets fixed (19 of 23 sites turn a cut reply into an empty success);
   not in any binary. None of the day's pipeline edits is compiled (pipeline binaries Nov 30 19:35).
+
+**2026-12-06 (ZCode) — log.** Step 0 (a model call's reply fits the reading window) is closed in source: `cb345f2` `349c22e` `7bb2dbb` `7691354`. BUILD 2a `902bf17` and BUILD 2b `731f679` closed 17 register rows after a static review; BUILD 2c part 1 (the commit after `731f679`) closed 6 more WITHOUT one. Register: 86 rows, 26 closed in code, 18 left in step 1, 42 in step 2. Nothing is compiled or tested and no binary was built (host 2026-12-01 11:27, pipelines 2026-12-01 11:01 (text.d)). The state write-up and what to do first are at the tail of CHECKLIST.md; the ledger is docs/evidence/full-review/STATIC_VS_CALL_SITES_2026-12-05.md §7.3. Freshness: these are source edits of 2026-12-06, unverified by a build.

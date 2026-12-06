@@ -1240,6 +1240,10 @@ pub struct ThreeDGraphNode {
     pub velocity: Option<[f64; 3]>,
     #[serde(default)]
     pub angular_velocity: Option<[f64; 3]>,
+    // The points of a fused point-cloud node since 2026-12-06 (they were dropped and only their count kept in a text). Empty on
+    // every other node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<ExternalPoint3D>,
 
     // UNIVERSAL NODE FIELDS (Section B.2)
     pub provisional: bool,
@@ -1313,6 +1317,7 @@ pub enum ThreeDEdgeType {
     FusedFromDepth,          // depth sensor (115) data
     FusedFromRadar,          // radar (124) 3D
     FusedFromSonar,          // sonar (125) 3D
+    FusedFromSensor,         // a point cloud from any other sensor; the sensor is stated in the edge's properties (2026-12-06)
     ThermalSurface,          // thermal (114) data
     HapticContact,           // haptic (113) contact
     GeoReferenced,           // geospatial (117) placement
@@ -1872,6 +1877,7 @@ fn map_3d_edge_str(s: &str) -> ThreeDEdgeType {
         "FusedFromDepth"        => ThreeDEdgeType::FusedFromDepth,
         "FusedFromRadar"        => ThreeDEdgeType::FusedFromRadar,
         "FusedFromSonar"        => ThreeDEdgeType::FusedFromSonar,
+        "FusedFromSensor"       => ThreeDEdgeType::FusedFromSensor,
         "GeoReferenced"         => ThreeDEdgeType::GeoReferenced,
         "Affects"               => ThreeDEdgeType::Affects,
         "Performs"              => ThreeDEdgeType::Performs,
@@ -2760,29 +2766,294 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             Err("AnalyzePhysics not implemented: no physics-description reader exists (an empty analysis was NOT returned as success)".to_string())
         }
 
-        ThreeDModalityAction::AnalyzeMaterials { data, .. } => match data {
-            MaterialDataSource::GLTF_PBR { base_color, metallic, roughness, emissive } => {
-                // These numbers are the CALLER's own PBR parameters: reported as given, nothing else invented.
-                let mat = MaterialInfo {
-                    material_id: executor.generate_id(),
-                    name: "gltf_pbr".into(),
-                    base_color,
-                    metallic,
-                    roughness,
-                    emission: emissive,
-                    ..Default::default()
+        ThreeDModalityAction::AnalyzeMaterials { data, .. } => {
+            // 2026-12-06 (register: an echo). Only one of the three sources was answered, by copying its parameters; a graph
+            // material and a texture set were refused. Now each source is analysed for what it states. The analysis of a
+            // metallic-roughness parameter set is the model's own arithmetic — the reflectance at normal incidence, the diffuse
+            // albedo, the GGX alpha, the surface class — and a range check on every parameter; a graph material is read from its
+            // node's text; a texture set is read from its maps (decoded with the image crate and scaled down to at most 256
+            // pixels a side for the statistics): the mean albedo, the mean roughness and metallicity by the glTF channel
+            // convention, the mean occlusion, the mean normal and how flat the map is, the mean emission. A value the source does
+            // not state is absent; a map that cannot be read is named with its reason.
+            // The metallic-roughness model's arithmetic on the parameters as stated. A parameter the source does not state is None,
+            // and every value that needs it is absent.
+            fn pbr_analysis(base_color: Option<[f32; 4]>, metallic: Option<f32>, roughness: Option<f32>, alpha: Option<f32>, emissive: Option<[f32; 3]>) -> serde_json::Value {
+                let mut out_of_range: Vec<String> = Vec::new();
+                let mut range = |name: String, v: f32| {
+                    if !(0.0..=1.0).contains(&v) {
+                        out_of_range.push(format!("{name} {v} is outside [0, 1]"));
+                    }
                 };
-                Ok(ThreeDModalityOutput {
-                    success: true,
-                    analysis: Some(ThreeDAnalysisResult {
-                        materials: vec![mat],
-                        processing_notes: vec!["only the supplied PBR parameters are reported; other material fields are unset, not defaulted".to_string()],
-                        ..Default::default()
-                    }),
-                    ..Default::default()
+                if let Some(m) = metallic {
+                    range("metallic".to_string(), m);
+                }
+                if let Some(r) = roughness {
+                    range("roughness".to_string(), r);
+                }
+                if let Some(a) = alpha {
+                    range("alpha".to_string(), a);
+                }
+                if let Some(c) = base_color {
+                    for (i, v) in c.iter().enumerate() {
+                        range(format!("base color component {i}"), *v);
+                    }
+                }
+                // a dielectric reflects 0.04 at normal incidence, a metal its base colour, a blend the mix
+                let f0 = match (base_color, metallic) {
+                    (Some(c), Some(m)) => Some([0.04 * (1.0 - m) + c[0] * m, 0.04 * (1.0 - m) + c[1] * m, 0.04 * (1.0 - m) + c[2] * m]),
+                    (None, Some(m)) => Some([0.04 * (1.0 - m); 3]),
+                    _ => None,
+                };
+                // the diffuse albedo is the base colour a metal keeps none of
+                let diffuse = base_color.zip(metallic).map(|(c, m)| [c[0] * (1.0 - m), c[1] * (1.0 - m), c[2] * (1.0 - m)]);
+                let class = metallic.map(|m| {
+                    if m >= 1.0 { "a metal" } else if m > 0.0 { "a metal-dielectric blend (a coated or worn surface)" } else { "a dielectric" }
+                });
+                serde_json::json!({
+                    "class": class,
+                    "reflectance_at_normal_incidence_rgb": f0,
+                    "diffuse_albedo_rgb": diffuse,
+                    "ggx_alpha": roughness.map(|r| r * r),
+                    "surface": alpha.map(|a| if a < 1.0 { "transparent (alpha below one)" } else { "opaque" }),
+                    "emits_light": emissive.map(|e| e.iter().any(|v| *v > 0.0)),
+                    "in_range": out_of_range.is_empty(),
+                    "out_of_range": out_of_range,
                 })
             }
-            _ => Err("AnalyzeMaterials not implemented for this source: only GLTF_PBR parameters are echoed; graph/texture-set materials need a reader (no placeholder material was fabricated)".to_string()),
+            // One texture map read from disk: its size, and its pixels scaled down to at most 256 pixels a side.
+            fn read_map(path: &str) -> Result<(u32, u32, image::DynamicImage), String> {
+                let img = image::open(path).map_err(|e| format!("{path}: {e}"))?;
+                let (w, h) = (img.width(), img.height());
+                Ok((w, h, img.thumbnail(256, 256)))
+            }
+            fn mean_rgb(buf: &image::RgbImage) -> [f64; 3] {
+                let n = ((buf.width() * buf.height()) as f64).max(1.0);
+                let mut s = [0f64; 3];
+                for p in buf.pixels() {
+                    for a in 0..3 {
+                        s[a] += p.0[a] as f64 / 255.0;
+                    }
+                }
+                [s[0] / n, s[1] / n, s[2] / n]
+            }
+            fn mean_channel(buf: &image::RgbImage, channel: usize) -> f64 {
+                let n = ((buf.width() * buf.height()) as f64).max(1.0);
+                buf.pixels().map(|p| p.0[channel] as f64 / 255.0).sum::<f64>() / n
+            }
+            // the luminance of a grey map, by the Rec. 709 weights
+            fn mean_luminance(buf: &image::RgbImage) -> f64 {
+                let m = mean_rgb(buf);
+                0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]
+            }
+            // A normal map: the mean of its unit normals, and the share of its texels within 15° of flat (the +Z axis).
+            fn normal_stats(buf: &image::RgbImage) -> serde_json::Value {
+                let mut sum = [0f64; 3];
+                let mut flat = 0usize;
+                let mut texels = 0usize;
+                for p in buf.pixels() {
+                    let v = [p.0[0] as f64 / 127.5 - 1.0, p.0[1] as f64 / 127.5 - 1.0, p.0[2] as f64 / 127.5 - 1.0];
+                    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    if len < 1e-6 {
+                        continue;
+                    }
+                    let u = [v[0] / len, v[1] / len, v[2] / len];
+                    for a in 0..3 {
+                        sum[a] += u[a];
+                    }
+                    if u[2] >= 15f64.to_cos() {
+                        flat += 1;
+                    }
+                    texels += 1;
+                }
+                let d = (texels.max(1)) as f64;
+                serde_json::json!({
+                    "mean_normal": [sum[0] / d, sum[1] / d, sum[2] / d],
+                    "texels": texels,
+                    "texels_within_15_deg_of_flat": flat,
+                    "flat_share": flat as f64 / d,
+                })
+            }
+
+            match data {
+                MaterialDataSource::GLTF_PBR { base_color, metallic, roughness, emissive } => {
+                    // the parameters as given, with the alpha of the base colour as the material's alpha
+                    let mat = MaterialInfo {
+                        material_id: executor.generate_id(), name: "gltf_pbr".into(), base_color, metallic, roughness,
+                        emission: emissive, alpha: base_color[3], ..Default::default()
+                    };
+                    let analysis = pbr_analysis(Some(base_color), Some(metallic), Some(roughness), Some(base_color[3]), Some(emissive));
+                    Ok(ThreeDModalityOutput {
+                        success: true,
+                        analysis: Some(ThreeDAnalysisResult {
+                            materials: vec![mat],
+                            processing_notes: vec![
+                                "the supplied metallic-roughness parameters, and the model's arithmetic on them in query_result".to_string(),
+                                "MaterialInfo fields the source does not state are 0, not measured; the analysis states what is absent".to_string(),
+                            ],
+                            ..Default::default()
+                        }),
+                        query_result: Some(serde_json::json!({
+                            "source": "GLTF_PBR",
+                            "material": analysis,
+                            "basis": "the metallic-roughness model's own arithmetic: a dielectric reflects 0.04 at normal incidence, a metal its base colour, a blend the mix; the diffuse albedo is the base colour a metal keeps none of; the GGX alpha is the roughness squared",
+                        })),
+                        ..Default::default()
+                    })
+                }
+                MaterialDataSource::FromGraph { graph_id, material_node_id } => {
+                    let graph = executor.load_graph(graph_id)?;
+                    let node = graph.nodes.iter().find(|n| n.node_id == material_node_id)
+                        .ok_or_else(|| format!("AnalyzeMaterials: material node {material_node_id} is not in graph {graph_id}"))?;
+                    if node.node_type != ThreeDNodeType::Material {
+                        return Err(format!("AnalyzeMaterials: node {material_node_id} is {:?}, not a material", node.node_type));
+                    }
+                    // a material node states its metallicity, roughness and alpha in its text (`metal=0.20 rough=0.50 alpha=1.00`)
+                    let number_after = |key: &str| -> Option<f32> {
+                        node.content.find(key)
+                            .and_then(|at| node.content[at + key.len()..].split_whitespace().next())
+                            .and_then(|v| v.parse::<f32>().ok())
+                    };
+                    let (metallic, roughness, alpha) = (number_after("metal="), number_after("rough="), number_after("alpha="));
+                    let name = node.material_name.clone().unwrap_or_default();
+                    if metallic.is_none() && roughness.is_none() && alpha.is_none() {
+                        return Ok(ThreeDModalityOutput {
+                            success: false,
+                            error: Some(format!(
+                                "AnalyzeMaterials: material node {material_node_id} ('{name}') states no parameter to analyse — no metallicity, roughness or alpha in its text"
+                            )),
+                            graph_id: Some(graph_id),
+                            ..Default::default()
+                        });
+                    }
+                    let analysis = pbr_analysis(None, metallic, roughness, alpha, None);
+                    Ok(ThreeDModalityOutput {
+                        success: true,
+                        graph_id: Some(graph_id),
+                        query_result: Some(serde_json::json!({
+                            "source": "FromGraph",
+                            "graph": graph_id,
+                            "node": material_node_id,
+                            "name": name,
+                            "material": analysis,
+                            "basis": "read from the material node's own text, at the two decimals the text keeps; the node states no base colour, so the reflectance and the diffuse albedo are absent",
+                        })),
+                        ..Default::default()
+                    })
+                }
+                MaterialDataSource::TextureSet { albedo, normal, roughness, metallic, ao, emissive } => {
+                    let given = [&albedo, &normal, &roughness, &metallic, &ao, &emissive].iter().filter(|p| p.is_some()).count();
+                    if given == 0 {
+                        return Ok(ThreeDModalityOutput {
+                            success: false,
+                            error: Some("AnalyzeMaterials: a texture set with no map".to_string()),
+                            ..Default::default()
+                        });
+                    }
+                    let mut maps: Vec<serde_json::Value> = Vec::new();
+                    let mut unreadable: Vec<serde_json::Value> = Vec::new();
+                    // a map by its role; one that cannot be read is named and left out
+                    let mut load = |role: &str, path: &Option<String>| -> Option<(u32, u32, image::DynamicImage)> {
+                        let path = path.as_ref()?;
+                        match read_map(path) {
+                            Ok((w, h, img)) => {
+                                maps.push(serde_json::json!({ "map": role, "path": path, "width": w, "height": h }));
+                                Some((w, h, img))
+                            }
+                            Err(e) => {
+                                unreadable.push(serde_json::json!({ "map": role, "path": path, "reason": e }));
+                                None
+                            }
+                        }
+                    };
+                    let albedo_img = load("albedo", &albedo);
+                    let normal_img = load("normal", &normal);
+                    let roughness_img = load("roughness", &roughness);
+                    let metallic_img = load("metallic", &metallic);
+                    let ao_img = load("ao", &ao);
+                    let emissive_img = load("emissive", &emissive);
+                    if maps.is_empty() {
+                        return Ok(ThreeDModalityOutput {
+                            success: false,
+                            error: Some(format!("AnalyzeMaterials: none of the {given} texture map(s) could be read")),
+                            query_result: Some(serde_json::json!({ "source": "TextureSet", "unreadable": unreadable })),
+                            ..Default::default()
+                        });
+                    }
+                    // the albedo: the mean colour and the mean alpha
+                    let base_color = albedo_img.as_ref().map(|(_, _, img)| {
+                        let b = img.to_rgba8();
+                        let n = ((b.width() * b.height()) as f64).max(1.0);
+                        let mut s = [0f64; 4];
+                        for p in b.pixels() {
+                            for a in 0..4 {
+                                s[a] += p.0[a] as f64 / 255.0;
+                            }
+                        }
+                        [s[0] / n, s[1] / n, s[2] / n, s[3] / n]
+                    });
+                    // glTF's channel convention: in the metallic-roughness map the roughness is the green channel and the
+                    // metallicity the blue, whether or not the set names the map twice; a metallic map given on its own is a grey
+                    // map, read by its luminance
+                    let packed = match (&roughness, &metallic) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => false,
+                    };
+                    let roughness_mean = roughness_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 1));
+                    let metallic_mean = if packed || (roughness_img.is_some() && metallic.is_none()) {
+                        roughness_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 2))
+                    } else {
+                        metallic_img.as_ref().map(|(_, _, img)| mean_luminance(&img.to_rgb8()))
+                    };
+                    let ao_mean = ao_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 0));
+                    let emissive_mean = emissive_img.as_ref().map(|(_, _, img)| mean_rgb(&img.to_rgb8()));
+                    let normal = normal_img.as_ref().map(|(_, _, img)| normal_stats(&img.to_rgb8()));
+                    let to_f32 = |v: Option<f64>| v.map(|x| x as f32);
+                    let analysis = pbr_analysis(
+                        base_color.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]),
+                        to_f32(metallic_mean), to_f32(roughness_mean),
+                        base_color.map(|c| c[3] as f32),
+                        emissive_mean.map(|e| [e[0] as f32, e[1] as f32, e[2] as f32]),
+                    );
+                    let name = albedo.as_ref().and_then(|p| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()))
+                        .unwrap_or_else(|| "texture_set".to_string());
+                    let mat = MaterialInfo {
+                        material_id: executor.generate_id(), name,
+                        base_color: base_color.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]).unwrap_or([0.0; 4]),
+                        metallic: metallic_mean.unwrap_or(0.0) as f32,
+                        roughness: roughness_mean.unwrap_or(0.0) as f32,
+                        alpha: base_color.map(|c| c[3] as f32).unwrap_or(0.0),
+                        emission: emissive_mean.map(|e| [e[0] as f32, e[1] as f32, e[2] as f32]).unwrap_or([0.0; 3]),
+                        ..Default::default()
+                    };
+                    Ok(ThreeDModalityOutput {
+                        success: true,
+                        analysis: Some(ThreeDAnalysisResult {
+                            materials: vec![mat],
+                            processing_notes: vec![
+                                format!("{given} map(s) given, {} read, {} not", maps.len(), unreadable.len()),
+                                "means over each map scaled down to at most 256 pixels a side; MaterialInfo fields no map states are 0, and query_result states which are absent".to_string(),
+                            ],
+                            ..Default::default()
+                        }),
+                        query_result: Some(serde_json::json!({
+                            "source": "TextureSet",
+                            "maps": maps,
+                            "unreadable": unreadable,
+                            "statistics": {
+                                "albedo_mean_rgba": base_color,
+                                "roughness_mean": roughness_mean,
+                                "metallic_mean": metallic_mean,
+                                "occlusion_mean": ao_mean,
+                                "emissive_mean_rgb": emissive_mean,
+                                "normal": normal,
+                            },
+                            "material": analysis,
+                            "basis": "each map decoded and scaled down to at most 256 pixels a side; glTF's channel convention: in the metallic-roughness map the roughness is the green channel and the metallicity the blue; a metallic map given on its own is read by its luminance (Rec. 709); a normal map's texels are counted flat within 15 degrees of the +Z axis",
+                        })),
+                        ..Default::default()
+                    })
+                }
+            }
         },
 
         ThreeDModalityAction::CreateGraph { analysis, project_id, judge: run_judge } => {
@@ -3481,28 +3752,153 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         }
 
         ThreeDModalityAction::FusePointCloud { graph_id, source_modality, point_cloud_data } => {
+            // 2026-12-06 (register: an echo). The points were dropped: the node held their count in a text, and a source the graph
+            // has no edge type for was given the depth edge. Now the points are kept on the node (a field it gained); the node's
+            // box, dimensions and location come from them; every object of the scene whose world box holds any of them is joined to
+            // the cloud by an `Intersects` edge carrying the count; and the source is stated by its own edge type, or by the generic
+            // one with the source in the edge's properties.
+            if point_cloud_data.is_empty() {
+                return Ok(ThreeDModalityOutput {
+                    success: false,
+                    error: Some(format!("FusePointCloud (graph {graph_id}): no point is given")),
+                    graph_id: Some(graph_id),
+                    ..Default::default()
+                });
+            }
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
-            // Create point cloud node
             let pc_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-            let next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+            let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+
+            // the points that are numbers decide the box and the centroid; the others are counted
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            let mut sum = [0f64; 3];
+            let mut kept = 0usize;
+            let mut not_numbers = 0usize;
+            let mut with_intensity = 0usize;
+            let mut intensity_sum = 0f64;
+            for p in &point_cloud_data {
+                let v = [p.x, p.y, p.z];
+                if !v.iter().all(|x| x.is_finite()) {
+                    not_numbers += 1;
+                    continue;
+                }
+                kept += 1;
+                for a in 0..3 {
+                    min[a] = min[a].min(v[a]);
+                    max[a] = max[a].max(v[a]);
+                    sum[a] += v[a] as f64;
+                }
+                if let Some(i) = p.intensity {
+                    if i.is_finite() {
+                        with_intensity += 1;
+                        intensity_sum += i as f64;
+                    }
+                }
+            }
+            if kept == 0 {
+                return Ok(ThreeDModalityOutput {
+                    success: false,
+                    error: Some(format!("FusePointCloud (graph {graph_id}): none of the {} point(s) is a finite number", point_cloud_data.len())),
+                    graph_id: Some(graph_id),
+                    ..Default::default()
+                });
+            }
+            let centroid = [sum[0] / kept as f64, sum[1] / kept as f64, sum[2] / kept as f64];
+            let box3d = BoundingBox3D {
+                min: [min[0] as f64, min[1] as f64, min[2] as f64],
+                max: [max[0] as f64, max[1] as f64, max[2] as f64],
+                center: [(min[0] + max[0]) as f64 / 2.0, (min[1] + max[1]) as f64 / 2.0, (min[2] + max[2]) as f64 / 2.0],
+                size: [(max[0] - min[0]) as f64, (max[1] - min[1]) as f64, (max[2] - min[2]) as f64],
+            };
             graph.nodes.push(ThreeDGraphNode {
                 node_id: pc_nid, node_type: ThreeDNodeType::Mesh,
-                content: format!("FusedPointCloud from {}: {} points", source_modality, point_cloud_data.len()),
+                content: format!(
+                    "PointCloud from {}: {} point(s) ({} with intensity); box min=({:.2},{:.2},{:.2}) max=({:.2},{:.2},{:.2}); centroid=({:.2},{:.2},{:.2})",
+                    source_modality, point_cloud_data.len(), with_intensity,
+                    min[0], min[1], min[2], max[0], max[1], max[2], centroid[0], centroid[1], centroid[2]
+                ),
+                location: Some(centroid),
+                dimensions: Some(box3d.size),
+                bounding_box: Some(box3d.clone()),
+                geom: Some(serde_json::json!({"frame": "world", "kind": "box3", "min": box3d.min, "max": box3d.max})),
+                points: point_cloud_data.clone(),
                 materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/FusedPCL/{}", graph.project_id, graph_id, pc_nid)),
                 provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                 keywords: vec!["point-cloud".into(), source_modality.to_lowercase()], hotness_score: 0.0, ..Default::default()
             });
-            let etype = match source_modality.as_str() {
-                "radar"   => ThreeDEdgeType::FusedFromRadar,
-                "sonar"   => ThreeDEdgeType::FusedFromSonar,
-                "depth"   => ThreeDEdgeType::FusedFromDepth,
-                _         => ThreeDEdgeType::FusedFromDepth,
+            // the source: its own edge type where the graph has one, else the generic one with the source stated
+            let source = source_modality.to_lowercase();
+            let etype = match source.as_str() {
+                "radar" => ThreeDEdgeType::FusedFromRadar,
+                "sonar" => ThreeDEdgeType::FusedFromSonar,
+                "depth" => ThreeDEdgeType::FusedFromDepth,
+                _ => ThreeDEdgeType::FusedFromSensor,
             };
-            graph.edges.push(ThreeDGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: pc_nid, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, ..Default::default() });
-            graph.version += 1; graph.updated_at = now.clone();
+            let mut source_properties = HashMap::new();
+            if matches!(etype, ThreeDEdgeType::FusedFromSensor) {
+                source_properties.insert("source".to_string(), serde_json::json!(source));
+            }
+            graph.edges.push(ThreeDGraphEdge {
+                edge_id: next_eid, from_node: graph.root_node_id, to_node: pc_nid, edge_type: etype, weight: 1.0,
+                provenance: EdgeProvenance::DerivedFromCrossModal, version: 1, properties: source_properties, ..Default::default()
+            });
+            next_eid += 1;
+            // the objects whose world box holds any of the points
+            let mut hit: Vec<serde_json::Value> = Vec::new();
+            for obj in graph.nodes.iter().filter(|n| n.node_type == ThreeDNodeType::Object) {
+                let Some(b) = obj.bounding_box else { continue };
+                let lo = [b.min[0] as f32, b.min[1] as f32, b.min[2] as f32];
+                let hi = [b.max[0] as f32, b.max[1] as f32, b.max[2] as f32];
+                let inside = point_cloud_data.iter()
+                    .filter(|p| [p.x, p.y, p.z].iter().enumerate().all(|(a, x)| x.is_finite() && lo[a] <= *x && *x <= hi[a]))
+                    .count();
+                if inside > 0 {
+                    graph.edges.push(ThreeDGraphEdge {
+                        edge_id: next_eid, from_node: pc_nid, to_node: obj.node_id, edge_type: ThreeDEdgeType::Intersects,
+                        weight: inside as f32 / point_cloud_data.len() as f32,
+                        provenance: EdgeProvenance::DerivedFromCrossModal, version: 1,
+                        properties: HashMap::from([
+                            ("points_inside".to_string(), serde_json::json!(inside)),
+                            ("points_total".to_string(), serde_json::json!(point_cloud_data.len())),
+                            ("basis".to_string(), serde_json::json!("a point inside the object's world box (the weight is the share of the cloud inside)")),
+                        ]),
+                        ..Default::default()
+                    });
+                    next_eid += 1;
+                    hit.push(serde_json::json!({ "object": obj.node_id, "points_inside": inside }));
+                }
+            }
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::CrossLinked;
+            graph.version_notes.push(VersionNote {
+                version: graph.version, note: format!("Point cloud from {} fused: {} point(s), {} object(s) intersected", source_modality, point_cloud_data.len(), hit.len()),
+                step_index: None, timestamp: now, change_type: ChangeType::CrossLinked,
+            });
             executor.save_graph(&graph)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ThreeDModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "node": pc_nid,
+                    "source": source_modality,
+                    "source_edge": format!("{etype:?}"),
+                    "points": point_cloud_data.len(),
+                    "points_kept": kept,
+                    "points_not_a_finite_number": not_numbers,
+                    "points_with_intensity": with_intensity,
+                    "intensity_mean": if with_intensity > 0 { serde_json::json!(intensity_sum / with_intensity as f64) } else { serde_json::Value::Null },
+                    "box": {"min": box3d.min, "max": box3d.max, "size": box3d.size},
+                    "centroid": centroid,
+                    "objects_intersected": hit.len(),
+                    "each_object": hit,
+                    "basis": "the box and the centroid come from the finite points; an object is intersected when any finite point lies inside its world box",
+                })),
+                ..Default::default()
+            })
         }
 
         ThreeDModalityAction::TriggerSemanticHook { graph_id, hook } => {
