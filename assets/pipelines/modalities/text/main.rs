@@ -8724,22 +8724,125 @@ RESPOND ONLY WITH JSON."#,
     ) -> TextModalityOutput {
         let start = std::time::Instant::now();
 
-        // In production, this would call ZSEI to perform semantic enrichment
-        // For now, return a stub result
-        let hook_result = HookResult {
-            hook_type: hook_type.clone(),
-            success: true,
-            nodes_processed: 0,
-            edges_added: 0,
-            annotations_added: 0,
-            processing_time_ms: start.elapsed().as_millis() as u64,
-            errors: Vec::new(),
+        // 2026-12-05: this was a stub ("For now, return a stub result": success with zero work) — and the walk's stage 4b calls it on the text graph of
+        // EVERY walk, then marked that graph semantically enriched because of that success. It is the real hook now, built on what this pipeline already
+        // has: its model call, its edge-type resolver, its JSON-candidate reader and the shared relation windows. A relation becomes an edge only when
+        // the model names two nodes it was shown, a type this graph has, and words that occur verbatim in those nodes; every other proposal is kept on
+        // the graph as a rejected record with its reason. The enriched graph is written back where update_graph writes it.
+        if !self.graph_cache.read().await.contains_key(&graph_id) {
+            self.load_graph_from_disk(graph_id).await;
+        }
+        let mut graph = {
+            let cache = self.graph_cache.read().await;
+            match cache.get(&graph_id) {
+                Some(g) => g.clone(),
+                None => return TextModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("Graph {graph_id} not found")), ..Default::default() },
+            }
         };
-
+        let now = chrono::Utc::now().to_rfc3339();
+        let (mut nodes_processed, mut edges_added, mut annotations_added) = (0usize, 0usize, 0usize);
+        let mut errors: Vec<String> = Vec::new();
+        let mut accepted: Vec<Value> = Vec::new();
+        let mut rejected: Vec<Value> = Vec::new();
+        let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+        match hook_type {
+            ZSEIHookType::OnInferRelationships | ZSEIHookType::OnGraphCreated => {
+                // every node is offered, in overlapping windows sized to the reading model (shared/semantic_relations.rs)
+                let shown: Vec<(u64, String, String)> = graph.nodes.iter().map(|n| (n.node_id, format!("{:?}", n.node_type), n.content.clone())).collect();
+                for (a, b) in semantic_relations::windows_for(&shown.iter().map(|n| n.2.len()).collect::<Vec<usize>>()) {
+                    let window = &shown[a..b];
+                    nodes_processed += window.len();
+                    if window.len() < 2 { continue; }
+                    let prompt = format!(r#"Identify semantic relationships between these nodes of ONE text graph that its structure does not already state. State a relationship only when the two nodes' own words show it.
+Types: References, Contradicts, Supports, Elaborates, Summarizes, SimilarTo, Causes, CausedBy, Enables, Prevents, PartOf, HasPart.
+Nodes: {}
+Return ONLY a JSON array: [{{"from": "<node_id>", "to": "<node_id>", "relation": "<Type>", "evidence": "<the words of the nodes that show it>"}}]"#,
+                        serde_json::to_string_pretty(&window.iter().map(|n| serde_json::json!({ "node_id": n.0.to_string(), "type": n.1, "content": n.2 })).collect::<Vec<_>>()).unwrap_or_default());
+                    let input = serde_json::json!({ "prompt": prompt, "max_tokens": 900, "temperature": 0.0, "system_prompt": "Output only a valid JSON array. No explanation. No markdown code blocks. Start directly with [." });
+                    let reply = match self.llm_execute_at("text_semantic_hook", 9, input).await {
+                        Ok(v) => v,
+                        Err(e) => { errors.push(format!("nodes {a}..{b}: the model call failed: {e}")); continue; }
+                    };
+                    let response_text = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                    let candidates = Self::extract_all_json_candidates(&response_text, '[', ']');
+                    let items: Vec<Value> = if candidates.len() == 1 {
+                        serde_json::from_str(&candidates[0]).unwrap_or_else(|e| {
+                            rejected.push(serde_json::json!({ "nodes": [a, b], "reason": format!("the array does not parse: {e}"), "raw": candidates[0] }));
+                            Vec::new()
+                        })
+                    } else {
+                        rejected.push(serde_json::json!({ "nodes": [a, b], "reason": if candidates.is_empty() { "the reply holds no JSON array".to_string() } else { format!("the reply holds {} JSON arrays (one expected)", candidates.len()) }, "raw": response_text }));
+                        Vec::new()
+                    };
+                    let node_text: Vec<&str> = window.iter().map(|n| n.2.as_str()).collect();
+                    for item in items {
+                        let field = |k: &str| item.get(k).map(|v| match v { Value::String(s) => s.trim().to_string(), Value::Number(n) => n.to_string(), _ => String::new() }).unwrap_or_default();
+                        let (from, to, label, evidence) = (field("from"), field("to"), field("relation"), field("evidence"));
+                        let id_of = |s: &str| window.iter().find(|n| n.0.to_string() == s).map(|n| n.0);
+                        let etype = Self::resolve_text_edge_type(&label);
+                        let why = if from.is_empty() || to.is_empty() || label.is_empty() || evidence.is_empty() { Some("missing from, to, relation or evidence".to_string()) }
+                            else if from == to { Some("the endpoints are the same node".to_string()) }
+                            else if id_of(&from).is_none() || id_of(&to).is_none() { Some("an endpoint is not a node the model was shown".to_string()) }
+                            else if etype.is_none() { Some(format!("this graph has no edge type named {label:?}")) }
+                            else if evidence.chars().count() < 3 || !node_text.iter().any(|t| t.contains(evidence.as_str())) { Some("the evidence is not verbatim in the nodes the model was shown".to_string()) }
+                            else { None };
+                        match (why, id_of(&from), id_of(&to), etype) {
+                            (Some(reason), _, _, _) => rejected.push(serde_json::json!({ "nodes": [a, b], "proposal": item, "reason": reason })),
+                            (None, Some(f), Some(t), Some(etype)) => {
+                                // the same pair with the same type is not added twice
+                                if !graph.edges.iter().any(|e| e.from_node == f && e.to_node == t && std::mem::discriminant(&e.edge_type) == std::mem::discriminant(&etype)) {
+                                    graph.edges.push(TextGraphEdge {
+                                        edge_id: next_eid, from_node: f, to_node: t, edge_type: etype, weight: 1.0,
+                                        properties: { let mut p = HashMap::new(); p.insert("reason".to_string(), Value::String(evidence.clone())); p.insert("basis".to_string(), Value::String("model-stated; the evidence is verbatim in the shown nodes (semantic hook)".to_string())); p },
+                                        provenance: EdgeProvenance::DerivedFromHook, created_by_step: None, version: 1, version_notes: Vec::new(),
+                                        is_cross_modal: false, cross_modal_index_id: None, grammar_info: None,
+                                    });
+                                    next_eid += 1; edges_added += 1;
+                                    accepted.push(serde_json::json!({ "from": f, "to": t, "relation": label, "evidence": evidence, "verification": "verbatim" }));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // the enrichment record stays on the graph: what was accepted, what was rejected and why, what failed
+                graph.metadata.insert("semantic_hook".to_string(), serde_json::json!({ "hook": format!("{:?}", hook_type), "at": now, "nodes_offered": nodes_processed, "edges_added": edges_added, "accepted": accepted, "rejected": rejected, "errors": errors.clone() }));
+                graph.metadata.insert("state".to_string(), Value::String("SemanticEnriched".to_string()));
+            }
+            ZSEIHookType::OnEdgeCompletion => {
+                // an edge whose endpoint is gone is removed (the graph is completed, not left with dangling edges)
+                let ids: HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
+                let before = graph.edges.len();
+                graph.edges.retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
+                let removed = before - graph.edges.len();
+                graph.metadata.insert("semantic_hook".to_string(), serde_json::json!({ "hook": "OnEdgeCompletion", "at": now, "dangling_edges_removed": removed }));
+            }
+            ZSEIHookType::OnCrossModalityLink => {
+                // the link itself is made by LinkToModality (real in this pipeline); the hook records on this graph that it ran and how many cross-modal edges the graph holds
+                let links = graph.edges.iter().filter(|e| e.is_cross_modal).count();
+                graph.metadata.insert("semantic_hook".to_string(), serde_json::json!({ "hook": "OnCrossModalityLink", "at": now, "cross_modal_edges_in_graph": links }));
+                annotations_added += 1;
+            }
+        }
+        graph.updated_at = now;
+        self.graph_cache.write().await.insert(graph_id, graph.clone());
+        // durable replace to graphs/text_<id>.json — the file load_graph_from_disk and the host read (the write update_graph does)
+        let data_dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let path = std::path::PathBuf::from(format!("{}/graphs/text_{graph_id}.json", data_dir));
+        let tmp = path.with_extension("json.tmp");
+        let saved = serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())
+            .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
+            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+        let mut errors = errors;
+        if let Err(e) = saved { errors.push(format!("graph update NOT saved ({}): {e}", path.display())); }
+        let ok = errors.is_empty();
+        let hook_result = HookResult { hook_type, success: ok, nodes_processed, edges_added, annotations_added, processing_time_ms: start.elapsed().as_millis() as u64, errors: errors.clone() };
         TextModalityOutput {
-            success: true,
+            success: ok,
             graph_id: Some(graph_id),
             hook_result: Some(hook_result),
+            graph: Some(graph),
+            error: if ok { None } else { Some(errors.join("; ")) },
             ..Default::default()
         }
     }

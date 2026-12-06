@@ -3881,15 +3881,117 @@ impl CodeModalityPipeline {
     }
     
     async fn trigger_semantic_hook(&self, graph_id: u64, hook_type: ZSEIHookType) -> CodeModalityOutput {
+        // 2026-12-05: this returned `success: true` with zero edges and zero enriched nodes, and no hook code anywhere — while the walk's stage 4b calls it
+        // on the code graph of every walk and, on that success, marks the graph semantically enriched. It is the real hook now: the pipeline's own
+        // nominate-and-judge (token 3-shingle neighbours, then a strength-N yes/no per pair; a verdict already made for the same two sources is not asked
+        // again) runs over the graph's functions and methods, and every accepted pair becomes an edge of the graph. The graph FILE is edited as it lies:
+        // every field it already holds (its `analysis` included) is kept.
+        let start = std::time::Instant::now();
+        let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+        let path = [format!("{data_dir}/graphs/code_{graph_id}.json"), format!("{data_dir}/graphs/code_graph_{graph_id}.json"), format!("zsei_data/graphs/code_{graph_id}.json")]
+            .into_iter().find(|p| std::path::Path::new(p).is_file());
+        let Some(path) = path else {
+            return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("code graph {graph_id}: no graph file was found")), ..Default::default() };
+        };
+        let mut graph: Value = match std::fs::read_to_string(&path) {
+            Err(e) => return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("code graph {graph_id}: {path} cannot be read: {e}")), ..Default::default() },
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(v) => v,
+                Err(e) => return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("code graph {graph_id}: {path} is not readable JSON: {e}")), ..Default::default() },
+            },
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        if graph["edges"].is_null() { graph["edges"] = serde_json::json!([]); }
+        let mut errors: Vec<String> = Vec::new();
+        let mut edges_added = 0usize;
+        let mut nodes_enriched = 0usize;
+        match hook_type {
+            ZSEIHookType::OnInferRelationships | ZSEIHookType::OnGraphCreated => {
+                let typed: PersistedCodeGraph = match serde_json::from_value(graph.clone()) {
+                    Ok(g) => g,
+                    Err(e) => return CodeModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("code graph {graph_id}: the file does not match the graph schema: {e}")), ..Default::default() },
+                };
+                // the source of each function / method node: the analysed file and the node's own line range (the construction the project-level judge uses)
+                let mut items: Vec<(String, String)> = Vec::new();
+                let mut unreadable: Vec<Value> = Vec::new();
+                match typed.analysis.file_path.as_deref() {
+                    None => unreadable.push(serde_json::json!({ "reason": "the graph was analysed from raw text (no file path): the nodes' sources cannot be read" })),
+                    Some(file) => match std::fs::read_to_string(file) {
+                        Err(e) => unreadable.push(serde_json::json!({ "file": file, "reason": e.to_string() })),
+                        Ok(text) => {
+                            let lines: Vec<&str> = text.lines().collect();
+                            for n in typed.nodes.iter().filter(|n| matches!(n.node_type, CodeNodeType::Function | CodeNodeType::Method) && !n.properties.get("external").and_then(|v| v.as_bool()).unwrap_or(false)) {
+                                let Some(pos) = &n.position else { continue };
+                                if pos.start_line == 0 || pos.start_line > lines.len() { continue; }
+                                let end = pos.end_line.max(pos.start_line).min(lines.len());
+                                items.push((n.node_id.to_string(), lines[pos.start_line - 1..end].join("\n")));
+                            }
+                        }
+                    },
+                }
+                nodes_enriched = items.len();
+                // two relations that hold between the functions of ONE graph (Refactors is between versions and has its own judge); the neighbour count is
+                // the one the host's own automatic code-relation judge uses
+                let relations: Vec<&str> = std::env::var("OZONE_CODE_SEMANTIC_RELATIONS").unwrap_or_else(|_| "SimilarTo,AlternativeTo".to_string()).split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                let k: usize = 1;
+                let prior: Vec<Value> = graph["semantic_hook"]["judgements"].as_array().cloned().unwrap_or_default();
+                let mut judgements: Vec<Value> = prior.clone();
+                if items.len() >= 2 {
+                    for relation in relations {
+                        let same_relation: Vec<Value> = prior.iter().filter(|r| r["relation"] == relation).cloned().collect();
+                        match nominate_and_judge(relation, items.clone(), k, &same_relation).await {
+                            Err(e) => errors.push(format!("{relation}: {e}")),
+                            Ok(result) => {
+                                if let Some(rows) = result["judgements"].as_array() {
+                                    judgements.retain(|r| r["relation"] != relation);
+                                    judgements.extend(rows.iter().cloned());
+                                }
+                                for e in result["edges"].as_array().cloned().unwrap_or_default() {
+                                    let (Some(a), Some(b)) = (e["a"].as_str().and_then(|s| s.parse::<u64>().ok()), e["b"].as_str().and_then(|s| s.parse::<u64>().ok())) else { continue };
+                                    if a == b { continue; }
+                                    let etype = if relation == "SimilarTo" { CodeEdgeType::SimilarTo } else if relation == "AlternativeTo" { CodeEdgeType::AlternativeTo } else if relation == "Refactors" { CodeEdgeType::Refactors } else { CodeEdgeType::RelatesTo };
+                                    // the same pair is not linked twice for one relation
+                                    if typed.edges.iter().any(|x| std::mem::discriminant(&x.edge_type) == std::mem::discriminant(&etype) && ((x.from_node == a && x.to_node == b) || (relation != "Refactors" && x.from_node == b && x.to_node == a))) { continue; }
+                                    let edge = CodeGraphEdge {
+                                        from_node: a, to_node: b, edge_type: etype, weight: 1.0,
+                                        properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), serde_json::json!("a strength-N yes on the two sources (semantic hook: nominate_and_judge)")); p.insert("verdict".to_string(), e["record"].clone()); p },
+                                    };
+                                    typed.edges.push(edge.clone());
+                                    if let Some(arr) = graph["edges"].as_array_mut() { arr.push(serde_json::to_value(&edge).unwrap_or(Value::Null)); }
+                                    edges_added += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                // the record stays on the graph: every verdict made (so unchanged sources are not asked again), what could not be read, what failed
+                graph["semantic_hook"] = serde_json::json!({ "hook": format!("{:?}", hook_type), "at": now, "elapsed_ms": start.elapsed().as_millis() as u64, "nodes_offered": nodes_enriched, "edges_added": edges_added, "relations": relations, "k": k, "judgements": judgements, "unreadable": unreadable, "errors": errors.clone() });
+            }
+            ZSEIHookType::OnEdgeCompletion => {
+                // an edge whose endpoint is gone is removed (the graph is completed, not left with dangling edges)
+                let ids: Vec<u64> = graph["nodes"].as_array().map(|a| a.iter().filter_map(|n| n["node_id"].as_u64()).collect()).unwrap_or_default();
+                let before = graph["edges"].as_array().map(|a| a.len()).unwrap_or(0);
+                if let Some(arr) = graph["edges"].as_array_mut() { arr.retain(|e| e["from_node"].as_u64().map_or(false, |x| ids.contains(&x)) && e["to_node"].as_u64().map_or(false, |x| ids.contains(&x))); }
+                let removed = before.saturating_sub(graph["edges"].as_array().map(|a| a.len()).unwrap_or(0));
+                graph["semantic_hook"] = serde_json::json!({ "hook": "OnEdgeCompletion", "at": now, "dangling_edges_removed": removed });
+            }
+            ZSEIHookType::OnCrossModalityLink => {
+                // the link itself is made by LinkToModality (real in this pipeline); the hook records on this graph that it ran and how many edges the graph holds
+                graph["semantic_hook"] = serde_json::json!({ "hook": "OnCrossModalityLink", "at": now, "edges_in_graph": graph["edges"].as_array().map(|a| a.len()).unwrap_or(0) });
+            }
+        }
+        // durable replace (write beside, then rename), the same way every graph write in this repository is made
+        let tmp = format!("{path}.tmp");
+        let written = serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())
+            .and_then(|t| std::fs::write(&tmp, t).map_err(|e| e.to_string()))
+            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+        if let Err(e) = written { errors.push(format!("graph update NOT saved ({path}): {e}")); }
+        let ok = errors.is_empty();
         CodeModalityOutput {
-            success: true,
+            success: ok,
             graph_id: Some(graph_id),
-            hook_result: Some(HookResult {
-                hook_type,
-                success: true,
-                edges_added: 0,
-                nodes_enriched: 0,
-            }),
+            error: if ok { None } else { Some(errors.join("; ")) },
+            hook_result: Some(HookResult { hook_type, success: ok, edges_added, nodes_enriched }),
             ..Default::default()
         }
     }
