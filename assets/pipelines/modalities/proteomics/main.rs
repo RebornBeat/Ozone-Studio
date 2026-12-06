@@ -1031,6 +1031,9 @@ pub struct ProteomicsGraphNode {
     pub ec_number: Option<String>,
     pub pdb_id: Option<String>,
     pub organism: Option<String>,
+    // DATA since 2026-12-06: what a node was made from, beyond its typed fields (an `UpdateGraph` node keeps its item here).
+    #[serde(default)]
+    pub properties: HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS (Section B.2)
     pub provisional: bool,
@@ -1735,7 +1738,7 @@ async fn interaction_graph(executor: &PipelineExecutor, path: &str, project_id: 
     let make = |id: u64, node_type: ProteomicsNodeType, name: &str, gene: bool| ProteomicsGraphNode {
         node_id: id, node_type, content: if gene { format!("Gene {name}") } else { format!("Protein {name}") },
         accession: (!gene).then(|| name.to_string()), gene_name: gene.then(|| name.to_string()), sequence_length: None, residue_position: None, molecular_weight_da: None, score: None, abundance: None,
-        go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, provisional: false, provisional_status: ProvisionalStatus::Validated,
+        go_id: None, pathway_id: None, ec_number: None, pdb_id: None, organism: None, properties: HashMap::new(), provisional: false, provisional_status: ProvisionalStatus::Validated,
         materialized_path: Some(format!("/Modalities/Proteomics/Project_{}/Graph_{}/Sif/{}", project_id, graph_id, id)), created_by_step: None, updated_by_step: None, version: 1, version_notes: Vec::new(),
         keywords: vec![if gene { "gene".into() } else { "protein".into() }, name.to_lowercase()], embedding_hint: None, hotness_score: 0.0, source_chunk_index: None, source_start_char: None, source_end_char: None,
     };
@@ -2623,42 +2626,440 @@ async fn execute_action(input: ProteomicsModalityAction) -> Result<ProteomicsMod
         }
 
         ProteomicsModalityAction::UpdateGraph { graph_id, updates, project_id } => {
-            let mut graph = executor.load_graph(graph_id)?;
-            let now = executor.now_iso8601();
-            let mut next_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-            let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-            let initial = graph.nodes.len();
-
-            for update in &updates {
-                match update {
-                    ProteomicsUpdate::AddPTM { ptm } => {
-                        graph.nodes.push(ProteomicsGraphNode {
-                            node_id: next_nid, node_type: ProteomicsNodeType::PTMNode,
-                            content: format!("PTM {:?}: pos={}{}", ptm.modification_type, ptm.amino_acid, ptm.residue_position),
-                            residue_position: Some(ptm.residue_position),
-                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["ptm".into()], hotness_score: 0.0, ..Default::default()
-                        });
-                        graph.edges.push(ProteomicsGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: next_nid, edge_type: ProteomicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1; next_nid += 1;
-                    }
-                    ProteomicsUpdate::AddInteraction { interaction } => {
-                        graph.nodes.push(ProteomicsGraphNode {
-                            node_id: next_nid, node_type: ProteomicsNodeType::PPINode,
-                            content: format!("PPI: {} ↔ {} score={:.3}", interaction.protein_a_accession, interaction.protein_b_accession, interaction.combined_score),
-                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["ppi".into()], hotness_score: 0.0, ..Default::default()
-                        });
-                        graph.edges.push(ProteomicsGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: next_nid, edge_type: ProteomicsEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1; next_nid += 1;
-                    }
-                    _ => { next_nid += 0; } // other updates handled similarly
+            // 2026-12-06 (register: an echo). The batch's note said "N changes": two kinds of update added a bare node under the root
+            // and the other four (`UpdateExpression`, `AddStructure`, `AddMSResult`, `UpdatePathway`) did nothing at all. Now every
+            // update is built as a built graph builds the same thing — the node, its path and its data, and the edge to its protein —
+            // and is checked against the stored graph first: a batch is applied whole or not at all, an update that cannot be
+            // applied is an error in the output naming its index and the reason, the graph is not saved, and nothing is counted.
+            // The item a node was made from is kept on the node as data (a `properties` field the node gained). `project_id` gives a
+            // path to an added node when the root of the graph has none.
+            fn kind(u: &ProteomicsUpdate) -> &'static str {
+                match u {
+                    ProteomicsUpdate::AddPTM { .. } => "AddPTM",
+                    ProteomicsUpdate::UpdateExpression { .. } => "UpdateExpression",
+                    ProteomicsUpdate::AddInteraction { .. } => "AddInteraction",
+                    ProteomicsUpdate::AddStructure { .. } => "AddStructure",
+                    ProteomicsUpdate::AddMSResult { .. } => "AddMSResult",
+                    ProteomicsUpdate::UpdatePathway { .. } => "UpdatePathway",
                 }
             }
-            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
-            graph.version_notes.push(VersionNote { version: graph.version, note: format!("Updated: {} changes → {} new nodes", updates.len(), graph.nodes.len() - initial), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            fn record(applied: &mut Vec<serde_json::Value>, i: usize, update: &str, node_id: u64, detail: String) {
+                applied.push(serde_json::json!({ "index": i, "update": update, "node_id": node_id, "detail": detail }));
+            }
+            // a node's version moves up by one and the note says what changed
+            fn bumped(n: &mut ProteomicsGraphNode, text: String, now: &str) {
+                n.version += 1;
+                n.version_notes.push(VersionNote {
+                    version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                });
+            }
+            // The protein node an update names: the protein whose own id stands in its path, else one of the accession given.
+            fn protein_node<'a>(nodes: &'a [ProteomicsGraphNode], protein_id: u64, accession: Option<&str>) -> Option<&'a ProteomicsGraphNode> {
+                let is_protein = |n: &ProteomicsGraphNode| matches!(n.node_type, ProteomicsNodeType::ProteinNode);
+                nodes.iter().find(|n| is_protein(n) && n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Protein/{protein_id}"))))
+                    .or_else(|| accession.and_then(|acc| nodes.iter().find(|n| is_protein(n) && n.accession.as_deref() == Some(acc))))
+            }
+            // whether the graph already holds an item of a kind, by the item's own id in a node's path (`/PTM/12`, `/MSId/7`, …)
+            fn has_item(nodes: &[ProteomicsGraphNode], kind: &str, id: u64) -> bool {
+                nodes.iter().any(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/{kind}/{id}"))))
+            }
+            // The pathway node of a pathway id (KEGG "hsa04010", a Reactome id, …).
+            fn pathway_node<'a>(nodes: &'a [ProteomicsGraphNode], pathway_id: &str) -> Option<&'a ProteomicsGraphNode> {
+                nodes.iter().find(|n| matches!(n.node_type, ProteomicsNodeType::PathwayNode) && n.pathway_id.as_deref() == Some(pathway_id))
+            }
+            fn protein_missing(id: u64) -> String {
+                format!("protein {id} is not in the graph, so nothing can be attached to it")
+            }
+
+            if updates.is_empty() {
+                return Ok(ProteomicsModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": 0, "applied": 0, "not_applied": 0, "saved": false,
+                        "reason": "no update was sent; the graph is unchanged",
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let stored = executor.load_graph(graph_id)?;
+            let mut errors: Vec<serde_json::Value> = Vec::new();
+            for (i, update) in updates.iter().enumerate() {
+                let nodes: &[ProteomicsGraphNode] = &stored.nodes;
+                let checked: Result<(), String> = (|| match update {
+                    ProteomicsUpdate::AddPTM { ptm } => {
+                        if protein_node(nodes, ptm.protein_id, None).is_none() {
+                            return Err(protein_missing(ptm.protein_id));
+                        }
+                        if has_item(nodes, "PTM", ptm.ptm_id) {
+                            return Err(format!("the graph already holds modification {} (looked up by the id in a node's path)", ptm.ptm_id));
+                        }
+                        Ok(())
+                    }
+                    ProteomicsUpdate::UpdateExpression { expression } => {
+                        if protein_node(nodes, expression.protein_id, None).is_none() {
+                            return Err(protein_missing(expression.protein_id));
+                        }
+                        Ok(())
+                    }
+                    ProteomicsUpdate::AddInteraction { interaction } => {
+                        if protein_node(nodes, interaction.protein_a_id, Some(&interaction.protein_a_accession)).is_none() {
+                            return Err(format!("protein {} ({}) is not in the graph", interaction.protein_a_id, interaction.protein_a_accession));
+                        }
+                        if protein_node(nodes, interaction.protein_b_id, Some(&interaction.protein_b_accession)).is_none() {
+                            return Err(format!("protein {} ({}) is not in the graph", interaction.protein_b_id, interaction.protein_b_accession));
+                        }
+                        if has_item(nodes, "PPI", interaction.interaction_id) {
+                            return Err(format!("the graph already holds interaction {} (looked up by the id in a node's path)", interaction.interaction_id));
+                        }
+                        Ok(())
+                    }
+                    ProteomicsUpdate::AddStructure { structure } => {
+                        if protein_node(nodes, structure.protein_id, None).is_none() {
+                            return Err(protein_missing(structure.protein_id));
+                        }
+                        if has_item(nodes, "Structure", structure.structure_id) {
+                            return Err(format!("the graph already holds structure {} (looked up by the id in a node's path)", structure.structure_id));
+                        }
+                        Ok(())
+                    }
+                    ProteomicsUpdate::AddMSResult { identification, .. } => {
+                        if protein_node(nodes, identification.protein_id, Some(&identification.accession)).is_none() {
+                            return Err(format!("protein {} ({}) is not in the graph", identification.protein_id, identification.accession));
+                        }
+                        if has_item(nodes, "MSId", identification.identification_id) {
+                            return Err(format!("the graph already holds identification {} (looked up by the id in a node's path)", identification.identification_id));
+                        }
+                        Ok(())
+                    }
+                    ProteomicsUpdate::UpdatePathway { membership } => {
+                        if protein_node(nodes, membership.protein_id, None).is_none() {
+                            return Err(protein_missing(membership.protein_id));
+                        }
+                        Ok(())
+                    }
+                })();
+                if let Err(reason) = checked {
+                    errors.push(serde_json::json!({ "index": i, "update": kind(update), "reason": reason }));
+                }
+            }
+            if !errors.is_empty() {
+                return Ok(ProteomicsModalityOutput {
+                    success: false,
+                    error: Some(format!(
+                        "UpdateGraph (graph {graph_id}): {} of {} updates cannot be applied; a batch is applied whole or not at all, so the graph is unchanged",
+                        errors.len(), updates.len()
+                    )),
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": updates.len(), "applied": 0, "not_applied": updates.len(), "saved": false, "errors": errors,
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let mut graph = stored;
+            let now = executor.now_iso8601();
+            let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+            let mut next_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            // the path a built graph gives a node: the root's path, else the path the project and graph ids make
+            let prefix = graph.nodes.iter().find(|n| n.node_id == graph.root_node_id).and_then(|n| n.materialized_path.clone())
+                .unwrap_or_else(|| format!("/Modalities/Proteomics/Project_{project_id}/Graph_{graph_id}"));
+            let mut applied: Vec<serde_json::Value> = Vec::new();
+
+            for (i, update) in updates.iter().enumerate() {
+                match update {
+                    ProteomicsUpdate::AddPTM { ptm } => {
+                        let prot = protein_node(&graph.nodes, ptm.protein_id, None).map(|n| n.node_id);
+                        let effect = ptm.functional_effect.clone().unwrap_or_else(|| "unknown".to_string());
+                        let nid = next_nid;
+                        next_nid += 1;
+                        graph.nodes.push(ProteomicsGraphNode {
+                            node_id: nid, node_type: ProteomicsNodeType::PTMNode,
+                            content: format!("PTM {:?}: pos={}{} Δmass={:?}Da role={:?} effect={}",
+                                ptm.modification_type, ptm.amino_acid, ptm.residue_position,
+                                ptm.mass_shift_da, ptm.regulatory_role, effect),
+                            residue_position: Some(ptm.residue_position),
+                            materialized_path: Some(format!("{prefix}/PTM/{}", ptm.ptm_id)),
+                            properties: HashMap::from([("ptm".to_string(), serde_json::json!(ptm))]),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: vec!["ptm".into(), format!("{:?}", ptm.modification_type).to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        // the protein is modified by it, with the modification stated on the edge as a built graph states it
+                        let mut linked = "not linked".to_string();
+                        if let Some(prot) = prot {
+                            graph.edges.push(ProteomicsGraphEdge {
+                                edge_id: next_eid, from_node: prot, to_node: nid,
+                                edge_type: ProteomicsEdgeType::ModifiedBy, weight: 1.0,
+                                provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
+                                properties: HashMap::from([
+                                    ("modification_type".to_string(), serde_json::json!(format!("{:?}", ptm.modification_type))),
+                                    ("residue_position".to_string(), serde_json::json!(ptm.residue_position)),
+                                    ("mass_shift_da".to_string(), serde_json::json!(ptm.mass_shift_da)),
+                                ]),
+                                ..Default::default()
+                            });
+                            next_eid += 1;
+                            linked = format!("linked to its protein node {prot} by a ModifiedBy edge");
+                        }
+                        record(&mut applied, i, kind(update), nid, format!("modification {} added as node {nid}; {linked}", ptm.ptm_id));
+                    }
+                    ProteomicsUpdate::UpdateExpression { expression } => {
+                        let prot = protein_node(&graph.nodes, expression.protein_id, None).map(|n| n.node_id);
+                        // a measurement the graph already holds is replaced where it is; a new one is added
+                        let existing = graph.nodes.iter()
+                            .find(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Expression/{}", expression.expression_id))))
+                            .map(|n| n.node_id);
+                        let content = format!("Expression: sample={} tissue={} cond={} abund={:.2} ({}) detected={}",
+                            expression.sample_id, expression.tissue.as_deref().unwrap_or("?"),
+                            expression.condition, expression.log2_abundance, expression.abundance_unit, expression.is_detected);
+                        let (nid, what) = match existing {
+                            Some(nid) => {
+                                if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == nid) {
+                                    n.content = content;
+                                    n.abundance = Some(expression.abundance);
+                                    n.properties.insert("expression".to_string(), serde_json::json!(expression));
+                                    bumped(n, format!("Expression {} replaced", expression.expression_id), &now);
+                                }
+                                (nid, "replaced where it was")
+                            }
+                            None => {
+                                let nid = next_nid;
+                                next_nid += 1;
+                                graph.nodes.push(ProteomicsGraphNode {
+                                    node_id: nid, node_type: ProteomicsNodeType::ExpressionNode,
+                                    content,
+                                    abundance: Some(expression.abundance),
+                                    materialized_path: Some(format!("{prefix}/Expression/{}", expression.expression_id)),
+                                    properties: HashMap::from([("expression".to_string(), serde_json::json!(expression))]),
+                                    provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                                    keywords: vec!["expression".into(), expression.condition.to_lowercase()],
+                                    hotness_score: 0.0, ..Default::default()
+                                });
+                                (nid, "added")
+                            }
+                        };
+                        // the protein is expressed in it: the edge is made when it is not there yet
+                        let mut linked = "not linked".to_string();
+                        if let Some(prot) = prot {
+                            if graph.edges.iter().any(|e| e.from_node == prot && e.to_node == nid && matches!(e.edge_type, ProteomicsEdgeType::ExpressedIn)) {
+                                linked = "already linked to its protein".to_string();
+                            } else {
+                                let mut properties = HashMap::new();
+                                if let Some(t) = &expression.tissue {
+                                    properties.insert("tissue".to_string(), serde_json::json!(t));
+                                }
+                                properties.insert("condition".to_string(), serde_json::json!(&expression.condition));
+                                graph.edges.push(ProteomicsGraphEdge {
+                                    edge_id: next_eid, from_node: prot, to_node: nid,
+                                    edge_type: ProteomicsEdgeType::ExpressedIn, weight: 1.0,
+                                    provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default()
+                                });
+                                next_eid += 1;
+                                linked = format!("linked to its protein node {prot} by an ExpressedIn edge");
+                            }
+                        }
+                        record(&mut applied, i, kind(update), nid, format!(
+                            "expression measurement {} of sample '{}' {what} as node {nid}; abundance = {} {}; {linked}",
+                            expression.expression_id, expression.sample_id, expression.abundance, expression.abundance_unit
+                        ));
+                    }
+                    ProteomicsUpdate::AddInteraction { interaction } => {
+                        let a = protein_node(&graph.nodes, interaction.protein_a_id, Some(&interaction.protein_a_accession)).map(|n| n.node_id);
+                        let b = protein_node(&graph.nodes, interaction.protein_b_id, Some(&interaction.protein_b_accession)).map(|n| n.node_id);
+                        let iid = next_nid;
+                        next_nid += 1;
+                        graph.nodes.push(ProteomicsGraphNode {
+                            node_id: iid, node_type: ProteomicsNodeType::PPINode,
+                            content: format!("PPI: {} ↔ {} type={:?} score={:.3} kd={:?}nM",
+                                interaction.protein_a_accession, interaction.protein_b_accession,
+                                interaction.interaction_type, interaction.combined_score, interaction.kd_nm),
+                            materialized_path: Some(format!("{prefix}/PPI/{}", interaction.interaction_id)),
+                            properties: HashMap::from([("interaction".to_string(), serde_json::json!(interaction))]),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: vec!["ppi".into(), "interaction".into(), interaction.protein_a_accession.to_lowercase(), interaction.protein_b_accession.to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        // the edge from the first protein carries the interaction's kind, as a built graph gives it
+                        let directed_edge_type = match interaction.interaction_type {
+                            PPIType::Phosphorylation   => ProteomicsEdgeType::Phosphorylates,
+                            PPIType::Dephosphorylation => ProteomicsEdgeType::Dephosphorylates,
+                            PPIType::Ubiquitination    => ProteomicsEdgeType::Ubiquitinates,
+                            PPIType::Acetylation       => ProteomicsEdgeType::Acetylates,
+                            PPIType::Methylation       => ProteomicsEdgeType::Methylates,
+                            PPIType::Cleavage          => ProteomicsEdgeType::Cleaves,
+                            PPIType::Regulatory        => ProteomicsEdgeType::Activates,
+                            _                          => ProteomicsEdgeType::InteractsWith,
+                        };
+                        if let Some(a) = a {
+                            let mut properties = HashMap::new();
+                            properties.insert("db".to_string(), serde_json::json!(&interaction.source_db));
+                            if let Some(kd) = interaction.kd_nm {
+                                properties.insert("kd_nm".to_string(), serde_json::json!(kd));
+                            }
+                            graph.edges.push(ProteomicsGraphEdge {
+                                edge_id: next_eid, from_node: a, to_node: iid, edge_type: directed_edge_type.clone(),
+                                weight: interaction.combined_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
+                                properties, ..Default::default()
+                            });
+                            next_eid += 1;
+                        }
+                        if let Some(b) = b {
+                            graph.edges.push(ProteomicsGraphEdge {
+                                edge_id: next_eid, from_node: iid, to_node: b, edge_type: ProteomicsEdgeType::BindsTo,
+                                weight: interaction.combined_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1,
+                                ..Default::default()
+                            });
+                            next_eid += 1;
+                        }
+                        record(&mut applied, i, kind(update), iid, format!(
+                            "interaction {} added as node {iid} ({:?}, score {:.3}) between protein nodes {:?} and {:?}",
+                            interaction.interaction_id, interaction.interaction_type, interaction.combined_score, a, b
+                        ));
+                    }
+                    ProteomicsUpdate::AddStructure { structure } => {
+                        let prot = protein_node(&graph.nodes, structure.protein_id, None).map(|n| n.node_id);
+                        let sid = next_nid;
+                        next_nid += 1;
+                        graph.nodes.push(ProteomicsGraphNode {
+                            node_id: sid, node_type: ProteomicsNodeType::StructureNode,
+                            content: format!("Structure {:?}: pdb={:?} res={:?}Å chain={} residues={} plddt={:?}",
+                                structure.structure_method, structure.pdb_id.as_deref().unwrap_or("?"),
+                                structure.resolution_angstrom, structure.chain_id, structure.residue_count, structure.plddt_mean),
+                            pdb_id: structure.pdb_id.clone(),
+                            materialized_path: Some(format!("{prefix}/Structure/{}", structure.structure_id)),
+                            properties: HashMap::from([("structure".to_string(), serde_json::json!(structure))]),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: {
+                                let mut kw = vec!["structure".into(), format!("{:?}", structure.structure_method).to_lowercase()];
+                                if let Some(p) = &structure.pdb_id { kw.push(p.to_lowercase()); }
+                                kw
+                            },
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        let mut linked = "not linked".to_string();
+                        if let Some(prot) = prot {
+                            graph.edges.push(ProteomicsGraphEdge {
+                                edge_id: next_eid, from_node: prot, to_node: sid, edge_type: ProteomicsEdgeType::FoldsInto,
+                                weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                            });
+                            next_eid += 1;
+                            linked = format!("linked to its protein node {prot} by a FoldsInto edge");
+                        }
+                        record(&mut applied, i, kind(update), sid, format!(
+                            "structure {} ({:?}) added as node {sid}; {linked}", structure.structure_id, structure.structure_method
+                        ));
+                    }
+                    ProteomicsUpdate::AddMSResult { identification, quantification } => {
+                        let prot = protein_node(&graph.nodes, identification.protein_id, Some(&identification.accession)).map(|n| n.node_id);
+                        let mid = next_nid;
+                        next_nid += 1;
+                        let mut properties = HashMap::new();
+                        properties.insert("identification".to_string(), serde_json::json!(identification));
+                        if let Some(q) = quantification {
+                            properties.insert("quantification".to_string(), serde_json::json!(q));
+                        }
+                        graph.nodes.push(ProteomicsGraphNode {
+                            node_id: mid, node_type: ProteomicsNodeType::MSIdentificationNode,
+                            content: format!("MSId: {} cov={:.1}% peptides={} q={:.4} run={}",
+                                identification.accession, identification.sequence_coverage_percent, identification.unique_peptides,
+                                identification.q_value, identification.ms_run_id),
+                            accession: Some(identification.accession.clone()),
+                            score: Some(identification.score),
+                            // the quantification's intensity, when one is given, is the node's abundance
+                            abundance: quantification.as_ref().map(|q| q.intensity),
+                            materialized_path: Some(format!("{prefix}/MSId/{}", identification.identification_id)),
+                            properties,
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: vec!["mass-spec".into(), "identification".into(), identification.accession.to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        let mut linked = "not linked".to_string();
+                        if let Some(prot) = prot {
+                            graph.edges.push(ProteomicsGraphEdge {
+                                edge_id: next_eid, from_node: prot, to_node: mid, edge_type: ProteomicsEdgeType::Contains,
+                                weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                            });
+                            next_eid += 1;
+                            linked = format!("linked to its protein node {prot}");
+                        }
+                        let quant = match quantification {
+                            Some(q) => format!("; its quantification (sample '{}', intensity {}) is kept on the node", q.sample_id, q.intensity),
+                            None => String::new(),
+                        };
+                        record(&mut applied, i, kind(update), mid, format!(
+                            "identification {} of run '{}' added as node {mid}; {linked}{}", identification.identification_id, identification.ms_run_id, quant
+                        ));
+                    }
+                    ProteomicsUpdate::UpdatePathway { membership } => {
+                        let prot = protein_node(&graph.nodes, membership.protein_id, None).map(|n| n.node_id);
+                        // the pathway's node: the one the graph holds, else one made as a built graph makes it
+                        let (pw, pathway) = match pathway_node(&graph.nodes, &membership.pathway_id) {
+                            Some(p) => (p.node_id, "the pathway's node was already in the graph".to_string()),
+                            None => {
+                                let nid = next_nid;
+                                next_nid += 1;
+                                graph.nodes.push(ProteomicsGraphNode {
+                                    node_id: nid, node_type: ProteomicsNodeType::PathwayNode,
+                                    content: format!("Pathway {} [{:?}]: {}", membership.pathway_id, membership.database, membership.pathway_name),
+                                    pathway_id: Some(membership.pathway_id.clone()),
+                                    materialized_path: Some(format!("{prefix}/Pathway/{}", membership.pathway_id)),
+                                    properties: HashMap::from([("membership".to_string(), serde_json::json!(membership))]),
+                                    provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                                    keywords: vec!["pathway".into(), format!("{:?}", membership.database).to_lowercase(), membership.pathway_name.to_lowercase()],
+                                    hotness_score: 0.0, ..Default::default()
+                                });
+                                (nid, format!("the pathway had no node: one was added as node {nid}"))
+                            }
+                        };
+                        // the protein takes part in the pathway: the edge is made, or the role on it is replaced
+                        let mut link = "not linked".to_string();
+                        if let Some(prot) = prot {
+                            if let Some(e) = graph.edges.iter_mut().find(|e| e.from_node == prot && e.to_node == pw && matches!(e.edge_type, ProteomicsEdgeType::ParticipatesIn)) {
+                                e.properties.insert("role".to_string(), serde_json::json!(membership.role_in_pathway));
+                                e.version += 1;
+                                link = "the role on its existing ParticipatesIn edge was replaced".to_string();
+                            } else {
+                                let mut properties = HashMap::new();
+                                if let Some(role) = &membership.role_in_pathway {
+                                    properties.insert("role".to_string(), serde_json::json!(role));
+                                }
+                                graph.edges.push(ProteomicsGraphEdge {
+                                    edge_id: next_eid, from_node: prot, to_node: pw,
+                                    edge_type: ProteomicsEdgeType::ParticipatesIn, weight: 1.0,
+                                    provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default()
+                                });
+                                next_eid += 1;
+                                link = format!("linked to it by a ParticipatesIn edge from protein node {prot}");
+                            }
+                        }
+                        record(&mut applied, i, kind(update), pw, format!(
+                            "pathway '{}' ({}): {}; {}", membership.pathway_name, membership.pathway_id, pathway, link
+                        ));
+                    }
+                }
+            }
+
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::Updated;
+            graph.version_notes.push(VersionNote {
+                version: graph.version,
+                note: format!("{} proteomics updates applied", updates.len()),
+                step_index: None, timestamp: now, change_type: ChangeType::Updated,
+            });
             executor.save_graph(&graph)?;
-            Ok(ProteomicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ProteomicsModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "updates": updates.len(), "applied": updates.len(), "not_applied": 0, "saved": true, "each": applied,
+                })),
+                ..Default::default()
+            })
         }
 
         ProteomicsModalityAction::PredictStructure { sequence, method: _, include_confidence: _ } => {

@@ -759,6 +759,10 @@ pub struct GeoGraphNode {
     pub admin_level: Option<u8>,
     pub name: Option<String>,
     pub timestamp: Option<f64>,
+    // DATA since 2026-12-06: the feature's own attributes (GeoJSON properties). `UpdateGraph` adds a feature with them and sets
+    // them. None were kept on a node before (the `attributes` field below is the node's geometry and provenance, not the feature's).
+    #[serde(default)]
+    pub properties: HashMap<String, serde_json::Value>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -2469,59 +2473,362 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
         }
 
         GeoModalityAction::UpdateGraph { graph_id, updates, project_id } => {
-            let mut graph = executor.load_graph(graph_id)?;
+            // 2026-12-06 (register: an echo). The note said "N updates applied". `UpdateProperties` and `AddTrajectoryPoints` wrote
+            // a version note and changed nothing; `AddFeature` kept a point and dropped a line, a polygon and every property of the
+            // feature; `MoveLocation` moved the point and left the node's geometry attribute and text where they were; an update
+            // to a node that is not in the graph was skipped in silence, and `RemoveFeature` removed nothing and said nothing.
+            // Now every update is checked against the stored graph first and a batch is applied whole or not at all: an update
+            // that cannot be applied is an error in the output naming its index and the reason, the graph is not saved, and nothing
+            // is counted. A feature's properties are kept on its node as data (a `properties` field the node gained), its line or
+            // polygon as the node's geometry attribute, and trajectory points are added to the track the node keeps. `project_id`
+            // gives a path to an added node when the root of the graph has none.
+            fn kind(u: &GeoUpdate) -> &'static str {
+                match u {
+                    GeoUpdate::AddFeature { .. } => "AddFeature",
+                    GeoUpdate::RemoveFeature { .. } => "RemoveFeature",
+                    GeoUpdate::MoveLocation { .. } => "MoveLocation",
+                    GeoUpdate::UpdateProperties { .. } => "UpdateProperties",
+                    GeoUpdate::AddTrajectoryPoints { .. } => "AddTrajectoryPoints",
+                }
+            }
+            fn record(applied: &mut Vec<serde_json::Value>, i: usize, update: &str, node_id: u64, detail: String) {
+                applied.push(serde_json::json!({ "index": i, "update": update, "node_id": node_id, "detail": detail }));
+            }
+            // a node's version moves up by one and the note says what changed
+            fn bumped(n: &mut GeoGraphNode, text: String, now: &str) {
+                n.version += 1;
+                n.version_notes.push(VersionNote {
+                    version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                });
+            }
+            // the box a set of points spans (empty when there is none: the limits are left infinite)
+            fn box_of(points: &[GeoPoint]) -> GeoBoundingBox {
+                let mut b = GeoBoundingBox {
+                    min_lon: f64::INFINITY, min_lat: f64::INFINITY, max_lon: f64::NEG_INFINITY, max_lat: f64::NEG_INFINITY,
+                    min_alt: None, max_alt: None,
+                };
+                for p in points {
+                    b.min_lon = b.min_lon.min(p.lon);
+                    b.max_lon = b.max_lon.max(p.lon);
+                    b.min_lat = b.min_lat.min(p.lat);
+                    b.max_lat = b.max_lat.max(p.lat);
+                    if let Some(a) = p.alt_m {
+                        b.min_alt = Some(b.min_alt.map_or(a, |x: f64| x.min(a)));
+                        b.max_alt = Some(b.max_alt.map_or(a, |x: f64| x.max(a)));
+                    }
+                }
+                b
+            }
+            // the box that holds two boxes
+            fn box_holding(a: GeoBoundingBox, b: GeoBoundingBox) -> GeoBoundingBox {
+                GeoBoundingBox {
+                    min_lon: a.min_lon.min(b.min_lon), max_lon: a.max_lon.max(b.max_lon),
+                    min_lat: a.min_lat.min(b.min_lat), max_lat: a.max_lat.max(b.max_lat),
+                    min_alt: match (a.min_alt, b.min_alt) { (Some(x), Some(y)) => Some(x.min(y)), (Some(x), None) => Some(x), (None, y) => y },
+                    max_alt: match (a.max_alt, b.max_alt) { (Some(x), Some(y)) => Some(x.max(y)), (Some(x), None) => Some(x), (None, y) => y },
+                }
+            }
+            // the length of a track in metres, point to point
+            fn track_length_m(points: &[GeoPoint]) -> f64 {
+                points.windows(2).map(|w| haversine_distance_m(&w[0], &w[1])).sum()
+            }
+            // Replaces the first "(lat,lon)" pair in `text` with a new one written to five decimals. None when the text has no such pair.
+            fn replace_coordinate_pair(text: &str, lat: f64, lon: f64) -> Option<String> {
+                for (i, ch) in text.char_indices() {
+                    if ch != '(' {
+                        continue;
+                    }
+                    let close = text[i..].find(')')?;
+                    if let Some((a, b)) = text[i + 1..i + close].split_once(',') {
+                        if a.trim().parse::<f64>().is_ok() && b.trim().parse::<f64>().is_ok() {
+                            return Some(format!("{}({lat:.5},{lon:.5}){}", &text[..i], &text[i + close + 1..]));
+                        }
+                    }
+                }
+                None
+            }
+            // Replaces the first number in `text` at or after `from` with `value` written as a rounded integer. None when no number
+            // stands there.
+            fn replace_count_at(text: &str, from: usize, value: f64) -> Option<String> {
+                let bytes = text.as_bytes();
+                let mut i = from;
+                while i < bytes.len() && (bytes[i] as char).is_whitespace() {
+                    i += 1;
+                }
+                let start = i;
+                while i < bytes.len() && matches!(bytes[i], b'0'..=b'9' | b'.' | b'-' | b'+') {
+                    i += 1;
+                }
+                if i == start {
+                    return None;
+                }
+                Some(format!("{}{value:.0}{}", &text[..start], &text[i..]))
+            }
+            // The name a feature's properties give it, else its id.
+            fn feature_name(feature: &GeoFeatureGeneric) -> String {
+                feature.properties.get("name").and_then(|v| v.as_str()).map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("#{}", feature.feature_id))
+            }
+            // What a feature's geometry type needs it to carry; the error says what is missing.
+            fn geometry_carried(feature: &GeoFeatureGeneric) -> Result<&'static str, String> {
+                match feature.geometry_type.as_str() {
+                    "Point" if feature.point.is_some() => Ok("point"),
+                    "LineString" if feature.line.is_some() => Ok("line"),
+                    "Polygon" if feature.polygon.is_some() => Ok("polygon"),
+                    "Point" | "LineString" | "Polygon" => Err(format!(
+                        "feature {} states a {} geometry and carries no {}",
+                        feature.feature_id, feature.geometry_type, feature.geometry_type.to_lowercase()
+                    )),
+                    other => Err(format!(
+                        "feature {} has a {} geometry, which has no shape here (Point, LineString and Polygon do)",
+                        feature.feature_id, other
+                    )),
+                }
+            }
+
+            if updates.is_empty() {
+                return Ok(GeoModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": 0, "applied": 0, "not_applied": 0, "saved": false,
+                        "reason": "no update was sent; the graph is unchanged",
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let stored = executor.load_graph(graph_id)?;
+            let mut errors: Vec<serde_json::Value> = Vec::new();
+            for (i, update) in updates.iter().enumerate() {
+                let nodes: &[GeoGraphNode] = &stored.nodes;
+                let checked: Result<(), String> = (|| match update {
+                    GeoUpdate::AddFeature { feature } => {
+                        geometry_carried(feature)?;
+                        if nodes.iter().any(|n| n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Feature/{}", feature.feature_id)))) {
+                            return Err(format!("the graph already holds feature {} (looked up by the id in a node's path)", feature.feature_id));
+                        }
+                        Ok(())
+                    }
+                    GeoUpdate::RemoveFeature { feature_id } => match nodes.iter().find(|n| n.node_id == *feature_id) {
+                        None => Err(format!("node {feature_id} is not in the graph")),
+                        Some(_) => Ok(()),
+                    },
+                    GeoUpdate::MoveLocation { location_id, .. } => match nodes.iter().find(|n| n.node_id == *location_id) {
+                        None => Err(format!("node {location_id} is not in the graph")),
+                        Some(n) if n.point.is_none() => Err(format!("node {location_id} is {:?} and holds no point to move", n.node_type)),
+                        Some(_) => Ok(()),
+                    },
+                    GeoUpdate::UpdateProperties { node_id, .. } => match nodes.iter().find(|n| n.node_id == *node_id) {
+                        None => Err(format!("node {node_id} is not in the graph")),
+                        Some(_) => Ok(()),
+                    },
+                    GeoUpdate::AddTrajectoryPoints { trajectory_id, points } => {
+                        if points.is_empty() {
+                            return Err("no point is given to add".to_string());
+                        }
+                        match nodes.iter().find(|n| n.node_id == *trajectory_id) {
+                            None => Err(format!("node {trajectory_id} is not in the graph")),
+                            Some(n) if !matches!(n.node_type, GeoNodeType::TrajectoryNode) => {
+                                Err(format!("node {trajectory_id} is {:?}, not a trajectory", n.node_type))
+                            }
+                            Some(_) => Ok(()),
+                        }
+                    }
+                })();
+                if let Err(reason) = checked {
+                    errors.push(serde_json::json!({ "index": i, "update": kind(update), "reason": reason }));
+                }
+            }
+            if !errors.is_empty() {
+                return Ok(GeoModalityOutput {
+                    success: false,
+                    error: Some(format!(
+                        "UpdateGraph (graph {graph_id}): {} of {} updates cannot be applied; a batch is applied whole or not at all, so the graph is unchanged",
+                        errors.len(), updates.len()
+                    )),
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": updates.len(), "applied": 0, "not_applied": updates.len(), "saved": false, "errors": errors,
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let mut graph = stored;
             let now = executor.now_iso8601();
-            let mut next_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
             let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-            let initial = graph.nodes.len();
-            for update in &updates {
+            let mut next_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            // the path a built graph gives a node: the root's path, else the path the project and graph ids make
+            let prefix = graph.nodes.iter().find(|n| n.node_id == graph.root_node_id).and_then(|n| n.materialized_path.clone())
+                .unwrap_or_else(|| format!("/Modalities/Geospatial/Project_{project_id}/Graph_{graph_id}"));
+            let mut applied: Vec<serde_json::Value> = Vec::new();
+
+            for (i, update) in updates.iter().enumerate() {
                 match update {
                     GeoUpdate::AddFeature { feature } => {
+                        let nid = next_nid;
+                        next_nid += 1;
                         let ntype = match feature.geometry_type.as_str() {
                             "Polygon" => GeoNodeType::RegionNode,
                             "LineString" => GeoNodeType::RouteNode,
                             _ => GeoNodeType::LocationNode,
                         };
+                        let name = feature_name(feature);
+                        // the geometry as the node's attribute, in the GeoJSON shape a built graph writes
+                        let (geometry, what) = match (&feature.point, &feature.line, &feature.polygon) {
+                            (Some(p), _, _) => (serde_json::json!({"type": "Point", "coordinates": [p.lon, p.lat]}), format!("point ({:.5},{:.5})", p.lat, p.lon)),
+                            (_, Some(l), _) => (serde_json::json!({"type": "LineString", "coordinates": l.points.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()}), format!("a line of {} points, {:.0} m", l.points.len(), l.length_m)),
+                            (_, _, Some(poly)) => (serde_json::json!({"type": "Polygon", "coordinates": std::iter::once(&poly.exterior).chain(poly.holes.iter()).map(|ring| ring.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()).collect::<Vec<_>>()}), format!("a polygon of {} points and {} hole(s), {:.0} m²", poly.exterior.len(), poly.holes.len(), poly.area_m2)),
+                            // refused above by `geometry_carried`: reached only if a feature carries no geometry at all
+                            _ => (serde_json::Value::Null, "no geometry".to_string()),
+                        };
+                        let span = match (&feature.point, &feature.line, &feature.polygon) {
+                            (_, Some(l), _) => box_of(&l.points),
+                            (_, _, Some(poly)) => box_of(&poly.exterior),
+                            (Some(p), _, _) => box_of(std::slice::from_ref(p)),
+                            _ => box_of(&[]),
+                        };
                         graph.nodes.push(GeoGraphNode {
-                            node_id: next_nid, node_type: ntype,
-                            content: format!("Added {}: {}", feature.feature_type, feature.feature_id),
-                            point: feature.point.clone(), provisional: false,
-                            provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec![feature.feature_type.to_lowercase()], hotness_score: 0.0,
-                            ..Default::default()
+                            node_id: nid, node_type: ntype,
+                            content: format!("Added {}: {} ({})", feature.feature_type, name, feature.geometry_type),
+                            point: feature.point.clone(),
+                            bounding_box: Some(span),
+                            area_km2: feature.polygon.as_ref().map(|poly| poly.area_m2 / 1_000_000.0),
+                            length_m: feature.line.as_ref().map(|l| l.length_m),
+                            name: Some(name.clone()),
+                            materialized_path: Some(format!("{prefix}/Feature/{}", feature.feature_id)),
+                            properties: feature.properties.clone(),
+                            attributes: HashMap::from([("geometry".to_string(), geometry)]),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: {
+                                let mut kw = vec![feature.feature_type.to_lowercase(), feature.geometry_type.to_lowercase()];
+                                kw.extend(feature.properties.keys().map(|k| k.to_lowercase()));
+                                kw
+                            },
+                            hotness_score: 0.0, ..Default::default()
                         });
-                        graph.edges.push(GeoGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: next_nid, edge_type: GeoEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1; next_nid += 1;
-                    }
-                    GeoUpdate::MoveLocation { location_id, new_point } => {
-                        // Find by scanning node content for this location_id
-                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *location_id) {
-                            n.point = Some(new_point.clone()); n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: "Location moved".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                        }
+                        graph.edges.push(GeoGraphEdge {
+                            edge_id: next_eid, from_node: graph.root_node_id, to_node: nid,
+                            edge_type: GeoEdgeType::Contains, weight: 1.0,
+                            provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                        });
+                        next_eid += 1;
+                        record(&mut applied, i, kind(update), nid, format!(
+                            "{} '{}' ({}) added as node {nid} under the scene root {} with {what} and {} propert{} kept as data",
+                            feature.feature_type, name, feature.geometry_type, graph.root_node_id, feature.properties.len(),
+                            if feature.properties.len() == 1 { "y" } else { "ies" }
+                        ));
                     }
                     GeoUpdate::RemoveFeature { feature_id } => {
                         graph.nodes.retain(|n| n.node_id != *feature_id);
+                        let edges_before = graph.edges.len();
                         graph.edges.retain(|e| e.from_node != *feature_id && e.to_node != *feature_id);
+                        record(&mut applied, i, kind(update), *feature_id,
+                            format!("node removed with {} edge(s)", edges_before - graph.edges.len()));
+                    }
+                    GeoUpdate::MoveLocation { location_id, new_point } => {
+                        let mut text = "its text states no coordinate pair".to_string();
+                        let mut attr = "its geometry attribute is not a point and was left as it was".to_string();
+                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *location_id) {
+                            n.point = Some(new_point.clone());
+                            if let Some(g) = n.attributes.get_mut("geometry") {
+                                if g.get("type").and_then(|t| t.as_str()) == Some("Point") {
+                                    *g = serde_json::json!({"type": "Point", "coordinates": [new_point.lon, new_point.lat]});
+                                    attr = "its point geometry attribute follows".to_string();
+                                }
+                            }
+                            if let Some(rewritten) = replace_coordinate_pair(&n.content, new_point.lat, new_point.lon) {
+                                n.content = rewritten;
+                                text = "the coordinate pair in its text was rewritten".to_string();
+                            }
+                            bumped(n, format!("Location moved to ({:.5},{:.5})", new_point.lat, new_point.lon), &now);
+                        }
+                        record(&mut applied, i, kind(update), *location_id,
+                            format!("point = ({:.5},{:.5}); {text}; {attr}", new_point.lat, new_point.lon));
                     }
                     GeoUpdate::UpdateProperties { node_id, properties } => {
+                        // each key replaces the value the node held and is added when it held none
+                        let mut changed: Vec<String> = properties.keys().cloned().collect();
+                        changed.sort_unstable();
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *node_id) {
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Properties updated: {} keys", properties.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
+                            for (k, v) in properties {
+                                n.properties.insert(k.clone(), v.clone());
+                            }
+                            bumped(n, format!("Properties set: {}", changed.join(", ")), &now);
                         }
+                        record(&mut applied, i, kind(update), *node_id, format!("{} propert{} set on the node as data: {}", changed.len(), if changed.len() == 1 { "y" } else { "ies" }, changed.join(", ")));
                     }
                     GeoUpdate::AddTrajectoryPoints { trajectory_id, points } => {
+                        let mut how = String::new();
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *trajectory_id) {
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Added {} trajectory points", points.len()), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
+                            // the track the node keeps: its coordinates and its timestamps
+                            let mut track: Vec<GeoPoint> = n.attributes.get("geometry")
+                                .and_then(|g| g.get("coordinates"))
+                                .and_then(|c| c.as_array())
+                                .map(|cs| cs.iter().filter_map(|c| Some(GeoPoint { lon: c.get(0)?.as_f64()?, lat: c.get(1)?.as_f64()?, alt_m: None, crs: None })).collect())
+                                .unwrap_or_default();
+                            let mut stamps: Vec<f64> = n.attributes.get("timestamps")
+                                .and_then(|t| t.as_array())
+                                .map(|ts| ts.iter().filter_map(|t| t.as_f64()).collect())
+                                .unwrap_or_default();
+                            let kept = track.len();
+                            // the metres from the last point kept to the first added, then between the added points
+                            let mut added_m = track.last().map(|last| haversine_distance_m(last, &points[0].point)).unwrap_or(0.0);
+                            added_m += track_length_m(&points.iter().map(|p| p.point.clone()).collect::<Vec<_>>());
+                            for tp in points {
+                                track.push(tp.point.clone());
+                                stamps.push(tp.timestamp);
+                            }
+                            let span = box_of(&track);
+                            n.bounding_box = Some(match n.bounding_box.clone() { Some(b) => box_holding(b, span), None => span });
+                            n.length_m = Some(n.length_m.unwrap_or(0.0) + added_m);
+                            n.attributes.insert("geometry".to_string(), serde_json::json!({"type": "LineString", "coordinates": track.iter().map(|p| vec![p.lon, p.lat]).collect::<Vec<_>>()}));
+                            n.attributes.insert("timestamps".to_string(), serde_json::json!(stamps));
+                            // `pts=` and `dist=` in the node's text follow
+                            let mut text = Vec::new();
+                            if let Some(at) = n.content.find("pts=") {
+                                if let Some(step) = replace_count_at(&n.content, at + 4, track.len() as f64) {
+                                    n.content = step;
+                                    text.push("pts=");
+                                }
+                            }
+                            if let Some(at) = n.content.find("dist=") {
+                                if let Some(step) = replace_count_at(&n.content, at + 5, n.length_m.unwrap_or(0.0)) {
+                                    n.content = step;
+                                    text.push("dist=");
+                                }
+                            }
+                            bumped(n, format!("{} trajectory points added: the track holds {}", points.len(), track.len()), &now);
+                            how = format!(
+                                "the track the node keeps went from {kept} to {} points (+{:.0} m, total {:.0} m); its box follows{}",
+                                track.len(), added_m, n.length_m.unwrap_or(0.0),
+                                if text.is_empty() { String::new() } else { format!("; {} in its text follow", text.join(", ")) }
+                            );
                         }
+                        record(&mut applied, i, kind(update), *trajectory_id, format!("{} point(s) added; {how}", points.len()));
                     }
                 }
             }
-            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
-            graph.version_notes.push(VersionNote { version: graph.version, note: format!("{} updates applied → {} new nodes", updates.len(), graph.nodes.len() - initial), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::Updated;
+            graph.version_notes.push(VersionNote {
+                version: graph.version,
+                note: format!("{} geospatial updates applied", updates.len()),
+                step_index: None, timestamp: now, change_type: ChangeType::Updated,
+            });
             executor.save_graph(&graph)?;
-            Ok(GeoModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(GeoModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "updates": updates.len(), "applied": updates.len(), "not_applied": 0, "saved": true, "each": applied,
+                })),
+                ..Default::default()
+            })
         }
 
         GeoModalityAction::ExtractPlaceReferences { text } => {

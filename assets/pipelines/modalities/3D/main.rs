@@ -1230,6 +1230,16 @@ pub struct ThreeDGraphNode {
     pub influence: Option<f32>,
     pub material_name: Option<String>,
     pub source_id: Option<u64>,             // ID in the analysis result
+    // Set by `UpdateGraph` since 2026-12-06 — the node had no place for any of them, so they were counted and not stored: a shape
+    // key's value, a bone's applied pose, an object's velocities. None when never set.
+    #[serde(default)]
+    pub value: Option<f32>,
+    #[serde(default)]
+    pub pose_transform: Option<Transform4x4>,
+    #[serde(default)]
+    pub velocity: Option<[f64; 3]>,
+    #[serde(default)]
+    pub angular_velocity: Option<[f64; 3]>,
 
     // UNIVERSAL NODE FIELDS (Section B.2)
     pub provisional: bool,
@@ -2418,7 +2428,7 @@ async fn create_graph(
         macro_rules! tnode { ($ty:expr, $content:expr, $path:expr, $kw:expr) => {{ let id = node_id; nodes.push(ThreeDGraphNode { node_id: id, node_type: $ty, content: $content, materialized_path: Some(format!("/Modalities/ThreeD/Project_{}/Graph_{}/{}", project_id, graph_id, $path)), provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1, keywords: vec![$kw.into()], hotness_score: 0.0, ..Default::default() }); node_id += 1; id }}; }
         macro_rules! tlink { ($a:expr, $b:expr, $t:expr) => {{ edges.push(ThreeDGraphEdge { edge_id, from_node: $a, to_node: $b, edge_type: $t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() }); edge_id += 1; }}; }
         for m in &analysis.modifiers { let id = tnode!(ThreeDNodeType::Modifier, format!("Modifier {} {:?}", m.name, m.modifier_type), format!("Modifier/{}", m.modifier_id), "modifier"); mod_nid.insert(m.modifier_id, id); }
-        for k in &analysis.shape_keys { let id = tnode!(ThreeDNodeType::ShapeKey, format!("ShapeKey {} value={:.3} ref={}", k.name, k.value, k.reference_key), format!("ShapeKey/{}", k.shapekey_id), "shape-key"); sk_nid.insert(k.shapekey_id, id); }
+        for k in &analysis.shape_keys { let id = tnode!(ThreeDNodeType::ShapeKey, format!("ShapeKey {} value={:.3} ref={}", k.name, k.value, k.reference_key), format!("ShapeKey/{}", k.shapekey_id), "shape-key"); sk_nid.insert(k.shapekey_id, id); if let Some(n) = nodes.iter_mut().find(|n| n.node_id == id) { n.value = Some(k.value); } }
         // 2026-12-02: drivers were never graphed. A shape key that names its driver is `DrivenBy` it, and the driver `Drives` the key (the one driven object the analysis states).
         let mut drv_nid: HashMap<u64, u64> = HashMap::new();
         for d in &analysis.drivers { let id = tnode!(ThreeDNodeType::Driver, format!("Driver {} {:?} {}", d.driver_id, d.driver_type, d.data_path), format!("Driver/{}", d.driver_id), "driver"); tlink!(root_id, id, ThreeDEdgeType::Contains); drv_nid.insert(d.driver_id, id); }
@@ -2780,53 +2790,387 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
         }
 
         ThreeDModalityAction::UpdateGraph { graph_id, updates, project_id } => {
-            let mut graph = executor.load_graph(graph_id)?;
+            // 2026-12-06 (register: an echo). The batch was counted, not applied. Of the eight kinds of update four fell to a
+            // catch-all that counted them with nothing done (`UpdateMaterial`, `UpdatePhysicsState`, `SetShapeKey`,
+            // `AddConstraint`); `SetBonePose` wrote a note and stored no pose; `MoveObject` left the object's location and world box
+            // where they were; an update to a node that is not in the graph was skipped in silence and `RemoveObject` counted an
+            // object that was not there. Now every update is checked against the stored graph first and a batch is applied whole or
+            // not at all: an update that cannot be applied is an error in the output naming its index and the reason, the graph is
+            // not saved, and nothing is counted. A shape key's value, a bone's pose and an object's velocities are stored on their
+            // nodes (four fields the node gained). `project_id` gives a path to an added node when the root of the graph has none.
+            fn kind(u: &SceneUpdate) -> &'static str {
+                match u {
+                    SceneUpdate::MoveObject { .. } => "MoveObject",
+                    SceneUpdate::AddObject { .. } => "AddObject",
+                    SceneUpdate::RemoveObject { .. } => "RemoveObject",
+                    SceneUpdate::UpdateMaterial { .. } => "UpdateMaterial",
+                    SceneUpdate::UpdatePhysicsState { .. } => "UpdatePhysicsState",
+                    SceneUpdate::SetBonePose { .. } => "SetBonePose",
+                    SceneUpdate::SetShapeKey { .. } => "SetShapeKey",
+                    SceneUpdate::AddConstraint { .. } => "AddConstraint",
+                }
+            }
+            fn record(applied: &mut Vec<serde_json::Value>, i: usize, update: &str, node_id: u64, detail: String) {
+                applied.push(serde_json::json!({ "index": i, "update": update, "node_id": node_id, "detail": detail }));
+            }
+            // a node's version moves up by one and the note says what changed
+            fn bumped(n: &mut ThreeDGraphNode, text: String, now: &str) {
+                n.version += 1;
+                n.version_notes.push(VersionNote {
+                    version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                });
+            }
+            // the node an id names, of one of the wanted types; the error says what was wrong
+            fn node_of_type<'a>(nodes: &'a [ThreeDGraphNode], node_id: u64, want: &[ThreeDNodeType]) -> Result<&'a ThreeDGraphNode, String> {
+                match nodes.iter().find(|n| n.node_id == node_id) {
+                    None => Err(format!("node {node_id} is not in the graph")),
+                    Some(n) if want.contains(&n.node_type) => Ok(n),
+                    Some(n) => Err(format!("node {node_id} is {:?}, not the kind of node this update changes", n.node_type)),
+                }
+            }
+            // The bone of `name` that an armature node holds: a Bone node of that name the armature has a `Contains` edge to.
+            fn bone_of<'a>(nodes: &'a [ThreeDGraphNode], edges: &[ThreeDGraphEdge], armature_node_id: u64, name: &str) -> Option<&'a ThreeDGraphNode> {
+                let head = format!("Bone: {name} ");
+                nodes.iter().find(|n| {
+                    n.node_type == ThreeDNodeType::Bone
+                        && n.content.starts_with(&head)
+                        && edges.iter().any(|e| e.from_node == armature_node_id && e.to_node == n.node_id && matches!(e.edge_type, ThreeDEdgeType::Contains))
+                })
+            }
+            // Whether `target` is the object itself or a node the object points at (its mesh data).
+            fn on_object(edges: &[ThreeDGraphEdge], object_node_id: u64, target: u64) -> bool {
+                target == object_node_id || edges.iter().any(|e| e.from_node == object_node_id && e.to_node == target)
+            }
+            // The shape key of `name` on an object: a ShapeKey node of that name whose `ShapeKeyAffects` edge goes to the object or
+            // to a node the object points at.
+            fn shape_key_of<'a>(nodes: &'a [ThreeDGraphNode], edges: &[ThreeDGraphEdge], object_node_id: u64, name: &str) -> Option<&'a ThreeDGraphNode> {
+                let head = format!("ShapeKey {name} ");
+                nodes.iter().find(|n| {
+                    n.node_type == ThreeDNodeType::ShapeKey
+                        && n.content.starts_with(&head)
+                        && edges.iter().any(|e| {
+                            e.from_node == n.node_id && matches!(e.edge_type, ThreeDEdgeType::ShapeKeyAffects) && on_object(edges, object_node_id, e.to_node)
+                        })
+                })
+            }
+            // The names of the shape keys on an object (from the text a built graph gives them), for an error that lists them.
+            fn shape_key_names(nodes: &[ThreeDGraphNode], edges: &[ThreeDGraphEdge], object_node_id: u64) -> Vec<String> {
+                nodes.iter()
+                    .filter(|n| n.node_type == ThreeDNodeType::ShapeKey && edges.iter().any(|e| e.from_node == n.node_id && matches!(e.edge_type, ThreeDEdgeType::ShapeKeyAffects) && on_object(edges, object_node_id, e.to_node)))
+                    .filter_map(|n| n.content.strip_prefix("ShapeKey ").and_then(|rest| rest.split(" value=").next()).map(|s| s.to_string()))
+                    .collect()
+            }
+            // Replaces the first number in `text` at or after `from` with `value` written to four decimals. None when no number
+            // stands there: the text is left as it was.
+            fn replace_number_at(text: &str, from: usize, value: f64) -> Option<String> {
+                let bytes = text.as_bytes();
+                let mut i = from;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let start = i;
+                while i < bytes.len() && matches!(bytes[i], b'0'..=b'9' | b'.' | b'-' | b'+') {
+                    i += 1;
+                }
+                if i == start {
+                    return None;
+                }
+                Some(format!("{}{value:.4}{}", &text[..start], &text[i..]))
+            }
+
+            if updates.is_empty() {
+                return Ok(ThreeDModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": 0, "applied": 0, "not_applied": 0, "saved": false,
+                        "reason": "no update was sent; the graph is unchanged",
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let stored = executor.load_graph(graph_id)?;
+            let mut errors: Vec<serde_json::Value> = Vec::new();
+            for (i, update) in updates.iter().enumerate() {
+                let (nodes, edges) = (&stored.nodes, &stored.edges);
+                let checked: Result<(), String> = (|| match update {
+                    SceneUpdate::MoveObject { object_node_id, .. }
+                    | SceneUpdate::RemoveObject { object_node_id }
+                    | SceneUpdate::UpdateMaterial { object_node_id, .. }
+                    | SceneUpdate::UpdatePhysicsState { object_node_id, .. }
+                    | SceneUpdate::SetShapeKey { object_node_id, .. } => {
+                        node_of_type(nodes, *object_node_id, &[ThreeDNodeType::Object]).map(|_| ())
+                    }
+                    SceneUpdate::SetBonePose { armature_node_id, bone_name, .. } => {
+                        node_of_type(nodes, *armature_node_id, &[ThreeDNodeType::Armature]).and_then(|_| {
+                            if bone_of(nodes, edges, *armature_node_id, bone_name).is_some() {
+                                Ok(())
+                            } else {
+                                let mut names: Vec<String> = nodes.iter()
+                                    .filter(|n| n.node_type == ThreeDNodeType::Bone && edges.iter().any(|e| e.from_node == *armature_node_id && e.to_node == n.node_id))
+                                    .filter_map(|n| n.content.strip_prefix("Bone: ").and_then(|rest| rest.split(" len=").next()).map(|s| s.to_string()))
+                                    .collect();
+                                names.sort_unstable();
+                                Err(format!(
+                                    "armature node {armature_node_id} holds no bone named '{bone_name}' (it holds: {})",
+                                    if names.is_empty() { "none".to_string() } else { names.join(", ") }
+                                ))
+                            }
+                        })
+                    }
+                    SceneUpdate::AddConstraint { bone_node_id, .. } => {
+                        node_of_type(nodes, *bone_node_id, &[ThreeDNodeType::Bone]).map(|_| ())
+                    }
+                    SceneUpdate::AddObject { .. } => Ok(()),
+                })();
+                if let Err(reason) = checked {
+                    errors.push(serde_json::json!({ "index": i, "update": kind(update), "reason": reason }));
+                }
+            }
+            // the shape key itself is checked apart: the object must hold one of that name
+            for (i, update) in updates.iter().enumerate() {
+                if let SceneUpdate::SetShapeKey { object_node_id, shapekey_name, .. } = update {
+                    if shape_key_of(&stored.nodes, &stored.edges, *object_node_id, shapekey_name).is_none() {
+                        let mut names = shape_key_names(&stored.nodes, &stored.edges, *object_node_id);
+                        names.sort_unstable();
+                        errors.push(serde_json::json!({ "index": i, "update": "SetShapeKey", "reason": format!(
+                            "object node {object_node_id} holds no shape key named '{shapekey_name}' (it holds: {})",
+                            if names.is_empty() { "none".to_string() } else { names.join(", ") }
+                        ) }));
+                    }
+                }
+            }
+            if !errors.is_empty() {
+                return Ok(ThreeDModalityOutput {
+                    success: false,
+                    error: Some(format!(
+                        "UpdateGraph (graph {graph_id}): {} of {} updates cannot be applied; a batch is applied whole or not at all, so the graph is unchanged",
+                        errors.len(), updates.len()
+                    )),
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": updates.len(), "applied": 0, "not_applied": updates.len(), "saved": false, "errors": errors,
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let mut graph = stored;
             let now = executor.now_iso8601();
             let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-            let mut update_count = 0;
+            let mut next_node = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            // the path a built graph gives a node: the root's path, else the path the project and graph ids make
+            let prefix = graph.nodes.iter().find(|n| n.node_id == graph.root_node_id).and_then(|n| n.materialized_path.clone())
+                .unwrap_or_else(|| format!("/Modalities/ThreeD/Project_{project_id}/Graph_{graph_id}"));
+            let mut applied: Vec<serde_json::Value> = Vec::new();
 
-            for update in &updates {
+            for (i, update) in updates.iter().enumerate() {
                 match update {
                     SceneUpdate::MoveObject { object_node_id, new_transform } => {
+                        let m = &new_transform.matrix;
+                        // the location is the transform's translation
+                        let loc = [m[0][3], m[1][3], m[2][3]];
+                        let mut text = "its text states no location".to_string();
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *object_node_id) {
                             n.transform = Some(new_transform.clone());
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: "Transform updated".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                            update_count += 1;
+                            n.location = Some(loc);
+                            // the world box is the object's dimensions about its new location — rotation not taken into account,
+                            // the model this pipeline uses for its own collision nomination
+                            if let Some(d) = n.dimensions {
+                                let min = [loc[0] - d[0] / 2.0, loc[1] - d[1] / 2.0, loc[2] - d[2] / 2.0];
+                                let max = [loc[0] + d[0] / 2.0, loc[1] + d[1] / 2.0, loc[2] + d[2] / 2.0];
+                                n.bounding_box = Some(BoundingBox3D {
+                                    min, max,
+                                    center: [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0],
+                                    size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+                                });
+                                n.geom = Some(serde_json::json!({ "frame": "world", "kind": "box3", "min": min, "max": max }));
+                            }
+                            if let Some(at) = n.content.find(" loc=(") {
+                                if let Some(end) = n.content[at..].find(')') {
+                                    n.content = format!("{} loc=({:.2},{:.2},{:.2}){}", &n.content[..at], loc[0], loc[1], loc[2], &n.content[at + end + 1..]);
+                                    text = "the `loc=(…)` in its text was rewritten".to_string();
+                                }
+                            }
+                            bumped(n, format!("Transform updated: location → ({:.3}, {:.3}, {:.3})", loc[0], loc[1], loc[2]), &now);
                         }
+                        record(&mut applied, i, kind(update), *object_node_id, format!(
+                            "transform stored; location = ({:.3}, {:.3}, {:.3}); world box = its dimensions about that location; {text}",
+                            loc[0], loc[1], loc[2]
+                        ));
                     }
                     SceneUpdate::AddObject { object } => {
-                        let nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+                        let nid = next_node;
+                        next_node += 1;
                         graph.nodes.push(ThreeDGraphNode {
                             node_id: nid, node_type: ThreeDNodeType::Object,
-                            content: format!("Object: {} [{:?}]", object.name, object.object_type),
-                            transform: Some(object.transform.clone()), location: Some(object.location),
-                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-                            keywords: vec!["object".into(), object.name.to_lowercase()], hotness_score: 0.0, ..Default::default()
+                            content: format!("Object: {} [{:?}] loc=({:.2},{:.2},{:.2}) vis={}",
+                                object.name, object.object_type, object.location[0], object.location[1], object.location[2], object.visible),
+                            transform: Some(object.transform.clone()),
+                            location: Some(object.location),
+                            dimensions: Some(object.dimensions),
+                            bounding_box: object.world_bbox.clone(),
+                            geom: object.world_bbox.as_ref().map(|b| serde_json::json!({"frame": "world", "kind": "box3", "min": b.min, "max": b.max})),
+                            materialized_path: Some(format!("{prefix}/Object/{}", object.object_id)),
+                            provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                            keywords: vec!["object".into(), format!("{:?}", object.object_type).to_lowercase(), object.name.to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
                         });
-                        graph.edges.push(ThreeDGraphEdge { edge_id: next_eid, from_node: graph.root_node_id, to_node: nid, edge_type: ThreeDEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1; update_count += 1;
+                        graph.edges.push(ThreeDGraphEdge {
+                            edge_id: next_eid, from_node: graph.root_node_id, to_node: nid,
+                            edge_type: ThreeDEdgeType::Contains, weight: 1.0,
+                            provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                        });
+                        next_eid += 1;
+                        record(&mut applied, i, kind(update), nid, format!(
+                            "object '{}' ({:?}) added under the scene root {} at ({:.2},{:.2},{:.2})",
+                            object.name, object.object_type, graph.root_node_id, object.location[0], object.location[1], object.location[2]
+                        ));
                     }
                     SceneUpdate::RemoveObject { object_node_id } => {
                         graph.nodes.retain(|n| n.node_id != *object_node_id);
+                        let edges_before = graph.edges.len();
                         graph.edges.retain(|e| e.from_node != *object_node_id && e.to_node != *object_node_id);
-                        update_count += 1;
+                        record(&mut applied, i, kind(update), *object_node_id,
+                            format!("object removed with {} edge(s)", edges_before - graph.edges.len()));
+                    }
+                    SceneUpdate::UpdateMaterial { object_node_id, material_info } => {
+                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *object_node_id) {
+                            n.material_name = Some(material_info.name.clone());
+                            bumped(n, format!("Material → {}", material_info.name), &now);
+                        }
+                        // the material's node: the one whose own id stands in its path, else the one of that name; added when the
+                        // graph holds neither
+                        let mut how = String::new();
+                        let mid = {
+                            let by_id = graph.nodes.iter()
+                                .find(|m| m.node_type == ThreeDNodeType::Material && m.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Material/{}", material_info.material_id))))
+                                .map(|m| m.node_id);
+                            let by_name = || graph.nodes.iter()
+                                .find(|m| m.node_type == ThreeDNodeType::Material && m.material_name.as_deref() == Some(material_info.name.as_str()))
+                                .map(|m| m.node_id);
+                            match by_id.or_else(by_name) {
+                                Some(mid) => mid,
+                                None => {
+                                    let mid = next_node;
+                                    next_node += 1;
+                                    graph.nodes.push(ThreeDGraphNode {
+                                        node_id: mid, node_type: ThreeDNodeType::Material,
+                                        content: format!("Material: {} metal={:.2} rough={:.2} alpha={:.2} nodes={}",
+                                            material_info.name, material_info.metallic, material_info.roughness, material_info.alpha, material_info.use_nodes),
+                                        material_name: Some(material_info.name.clone()),
+                                        materialized_path: Some(format!("{prefix}/Material/{}", material_info.material_id)),
+                                        provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                                        keywords: vec!["material".into(), material_info.name.to_lowercase()],
+                                        hotness_score: 0.0, ..Default::default()
+                                    });
+                                    how = "the graph held no node for it, so one was added and".to_string();
+                                    mid
+                                }
+                            }
+                        };
+                        if graph.edges.iter().any(|e| e.from_node == *object_node_id && e.to_node == mid && matches!(e.edge_type, ThreeDEdgeType::HasMaterial)) {
+                            how.push_str(if how.is_empty() { "the object was already linked to it" } else { " the object is linked to it" });
+                        } else {
+                            graph.edges.push(ThreeDGraphEdge {
+                                edge_id: next_eid, from_node: *object_node_id, to_node: mid,
+                                edge_type: ThreeDEdgeType::HasMaterial, weight: 1.0,
+                                provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                            });
+                            next_eid += 1;
+                            how.push_str(if how.is_empty() { "the object is linked to it" } else { " the object is linked to it" });
+                        }
+                        record(&mut applied, i, kind(update), *object_node_id, format!("material_name = '{}'; {} (material node {mid})", material_info.name, how));
+                    }
+                    SceneUpdate::UpdatePhysicsState { object_node_id, velocity, angular_velocity } => {
+                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *object_node_id) {
+                            n.velocity = Some(*velocity);
+                            n.angular_velocity = Some(*angular_velocity);
+                            bumped(n, format!(
+                                "Physics state: velocity ({:.3}, {:.3}, {:.3}), angular velocity ({:.3}, {:.3}, {:.3})",
+                                velocity[0], velocity[1], velocity[2], angular_velocity[0], angular_velocity[1], angular_velocity[2]
+                            ), &now);
+                        }
+                        record(&mut applied, i, kind(update), *object_node_id, format!(
+                            "velocity = ({:.3}, {:.3}, {:.3}); angular_velocity = ({:.3}, {:.3}, {:.3})",
+                            velocity[0], velocity[1], velocity[2], angular_velocity[0], angular_velocity[1], angular_velocity[2]
+                        ));
                     }
                     SceneUpdate::SetBonePose { armature_node_id, bone_name, transform } => {
-                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *armature_node_id) {
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Pose set: {}", bone_name), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
+                        let bone = bone_of(&graph.nodes, &graph.edges, *armature_node_id, bone_name).map(|b| b.node_id);
+                        if let Some(bid) = bone {
+                            if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == bid) {
+                                n.pose_transform = Some(transform.clone());
+                                bumped(n, "Pose set: the pose transform is stored on the bone".to_string(), &now);
+                            }
                         }
-                        update_count += 1;
+                        record(&mut applied, i, kind(update), bone.unwrap_or(0), format!(
+                            "pose transform stored on bone '{}' (node {}) of armature node {armature_node_id}",
+                            bone_name, bone.unwrap_or(0)
+                        ));
                     }
-                    _ => { update_count += 1; }
+                    SceneUpdate::SetShapeKey { object_node_id, shapekey_name, value } => {
+                        let key = shape_key_of(&graph.nodes, &graph.edges, *object_node_id, shapekey_name).map(|k| k.node_id);
+                        let mut text = "the `value=` in its text states none".to_string();
+                        if let Some(kid) = key {
+                            if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == kid) {
+                                n.value = Some(*value);
+                                if let Some(at) = n.content.find(" value=") {
+                                    if let Some(step) = replace_number_at(&n.content, at + 7, *value as f64) {
+                                        n.content = step;
+                                        text = "the `value=` in its text was rewritten".to_string();
+                                    }
+                                }
+                                bumped(n, format!("Shape key {shapekey_name} → {value}"), &now);
+                            }
+                        }
+                        record(&mut applied, i, kind(update), key.unwrap_or(0), format!("value = {value} on shape key '{shapekey_name}'; {text}"));
+                    }
+                    SceneUpdate::AddConstraint { bone_node_id, constraint } => {
+                        let cid = next_node;
+                        next_node += 1;
+                        graph.nodes.push(ThreeDGraphNode {
+                            node_id: cid, node_type: ThreeDNodeType::Constraint,
+                            content: format!("Constraint {:?}: {} inf={:.2}", constraint.constraint_type, constraint.name, constraint.influence),
+                            influence: Some(constraint.influence),
+                            materialized_path: Some(format!("{prefix}/Constraint/{}", constraint.constraint_id)),
+                            provisional: false, provisional_status: ProvisionalStatus::Finalized, version: 1,
+                            keywords: vec!["constraint".into(), format!("{:?}", constraint.constraint_type).to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        graph.edges.push(ThreeDGraphEdge {
+                            edge_id: next_eid, from_node: *bone_node_id, to_node: cid,
+                            edge_type: ThreeDEdgeType::Constrains, weight: constraint.influence,
+                            provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                        });
+                        next_eid += 1;
+                        record(&mut applied, i, kind(update), cid, format!(
+                            "constraint '{}' ({:?}) added as node {cid} on bone node {bone_node_id} (a Constrains edge of weight {:.2})",
+                            constraint.name, constraint.constraint_type, constraint.influence
+                        ));
+                    }
                 }
             }
 
-            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
-            graph.version_notes.push(VersionNote { version: graph.version, note: format!("{} scene updates applied", update_count), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::Updated;
+            graph.version_notes.push(VersionNote {
+                version: graph.version,
+                note: format!("{} scene updates applied", updates.len()),
+                step_index: None, timestamp: now, change_type: ChangeType::Updated,
+            });
             executor.save_graph(&graph)?;
-            Ok(ThreeDModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(ThreeDModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "updates": updates.len(), "applied": updates.len(), "not_applied": 0, "saved": true, "each": applied,
+                })),
+                ..Default::default()
+            })
         }
 
         ThreeDModalityAction::QueryGraph { graph_id, query } => {

@@ -861,6 +861,12 @@ pub struct CADGraphNode {
     pub mass_kg: Option<f64>,
     pub material_name: Option<String>,
     pub bounding_box: Option<CADBoundingBox>,
+    // DATA since 2026-12-06 (both were only words in the node's text): a feature's parameters by name, and the assembly constraint a
+    // constraint node holds. `UpdateGraph` changes the first and adds and removes the second.
+    #[serde(default)]
+    pub parameters: HashMap<String, f64>,
+    #[serde(default)]
+    pub constraint: Option<AssemblyConstraint>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -1655,6 +1661,8 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
                 feat.feature_type, feat.name, param_summary.join(","), feat.is_suppressed),
             feature_type: Some(format!("{:?}", feat.feature_type)),
             is_suppressed: Some(feat.is_suppressed),
+            // 2026-12-06: the parameters are kept as data too, not only in the text (UpdateGraph changes them)
+            parameters: feat.parameters.clone(),
             materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/Feature/{}", project_id, graph_id, feat.feature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: { let mut kw = vec!["feature".into(), format!("{:?}", feat.feature_type).to_lowercase(), feat.name.to_lowercase()]; kw },
@@ -1727,6 +1735,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
             content: format!("Constraint {:?}: offset={:?}mm angle={:?}° dof_removed={}",
                 constr.constraint_type, constr.offset_mm, constr.angle_deg, constr.dof_removed),
             dof: Some(constr.dof_removed),
+            // 2026-12-06: the constraint itself is kept on its node as data, with its suppressed flag
+            is_suppressed: Some(constr.is_suppressed),
+            constraint: Some(constr.clone()),
             materialized_path: Some(format!("/Modalities/ParametricCAD/Project_{}/Graph_{}/Constraint/{}", project_id, graph_id, constr.constraint_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["constraint".into(), format!("{:?}", constr.constraint_type).to_lowercase()],
@@ -2145,64 +2156,403 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             Ok(create_graph(&executor, analysis, project_id, run_judge).await)
         }
 
-        CADModalityAction::UpdateGraph { graph_id, updates, project_id } => {
-            let mut graph = executor.load_graph(graph_id)?;
+        CADModalityAction::UpdateGraph { graph_id, updates, project_id: _ } => {
+            // 2026-12-06 (register: an echo). The batch was counted, not applied. `ModifyFeatureParameter` wrote a note and changed
+            // no parameter (a feature's parameters were only words in its text); `AddConstraint` and `RemoveConstraint` fell to a
+            // catch-all that counted them with nothing done; an update to a node that is not in the graph was skipped in silence.
+            // Now every update is checked against the stored graph first and a batch is applied whole or not at all: an update that
+            // cannot be applied is an error in the output naming its index and the reason, the graph is not saved, and nothing is
+            // counted. A feature's parameters and an assembly constraint's data are kept on their nodes as data (two fields the node
+            // gained); for a node built before that they are read from its text, at the two decimals the text kept. Where a node's
+            // text has the shape this pipeline writes, it is rewritten to agree with its data. `project_id` is not read: a stored
+            // graph is named by its id alone.
+            fn kind(u: &CADUpdate) -> &'static str {
+                match u {
+                    CADUpdate::ModifyFeatureParameter { .. } => "ModifyFeatureParameter",
+                    CADUpdate::SuppressFeature { .. } => "SuppressFeature",
+                    CADUpdate::UnsuppressFeature { .. } => "UnsuppressFeature",
+                    CADUpdate::UpdateMaterial { .. } => "UpdateMaterial",
+                    CADUpdate::UpdateTolerance { .. } => "UpdateTolerance",
+                    CADUpdate::AddConstraint { .. } => "AddConstraint",
+                    CADUpdate::RemoveConstraint { .. } => "RemoveConstraint",
+                    CADUpdate::UpdateDimension { .. } => "UpdateDimension",
+                }
+            }
+            fn record(applied: &mut Vec<serde_json::Value>, i: usize, update: &str, node_id: u64, detail: String) {
+                applied.push(serde_json::json!({ "index": i, "update": update, "node_id": node_id, "detail": detail }));
+            }
+            // a node's version moves up by one and the note says what changed
+            fn bumped(n: &mut CADGraphNode, text: String, now: &str) {
+                n.version += 1;
+                n.version_notes.push(VersionNote {
+                    version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                });
+            }
+            // The parameters a feature node holds: its own data; for a node built before the data was kept (2026-12-06), the list in
+            // its text `[k=v,k=v]`, at the two decimals the text kept.
+            fn parameters_of(n: &CADGraphNode) -> HashMap<String, f64> {
+                if !n.parameters.is_empty() {
+                    return n.parameters.clone();
+                }
+                let mut out = HashMap::new();
+                if let Some(open) = n.content.find('[') {
+                    if let Some(len) = n.content[open + 1..].find(']') {
+                        for pair in n.content[open + 1..open + 1 + len].split(',') {
+                            if let Some((k, v)) = pair.split_once('=') {
+                                if let Ok(v) = v.trim().parse::<f64>() {
+                                    out.insert(k.trim().to_string(), v);
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            }
+            // the node an id names, of one of the wanted types; the error says what was wrong
+            fn node_of_type<'a>(nodes: &'a [CADGraphNode], node_id: u64, want: &[CADNodeType]) -> Result<&'a CADGraphNode, String> {
+                match nodes.iter().find(|n| n.node_id == node_id) {
+                    None => Err(format!("node {node_id} is not in the graph")),
+                    Some(n) if want.iter().any(|t| std::mem::discriminant(t) == std::mem::discriminant(&n.node_type)) => Ok(n),
+                    Some(n) => Err(format!("node {node_id} is {:?}, not the kind of node this update changes", n.node_type)),
+                }
+            }
+            fn is_component(n: &CADGraphNode) -> bool {
+                matches!(n.node_type, CADNodeType::PartNode | CADNodeType::AssemblyNode | CADNodeType::ComponentInstanceNode)
+            }
+            // The component a constraint names: the node of that id, else the part, assembly or instance whose own id stands in its path.
+            fn component_node<'a>(nodes: &'a [CADGraphNode], id: u64) -> Option<&'a CADGraphNode> {
+                nodes.iter().find(|n| n.node_id == id && is_component(n)).or_else(|| {
+                    nodes.iter().find(|n| {
+                        is_component(n)
+                            && n.materialized_path.as_deref().map_or(false, |p| {
+                                p.ends_with(&format!("/Part/{id}"))
+                                    || p.ends_with(&format!("/Assembly/{id}"))
+                                    || p.ends_with(&format!("/Instance/{id}"))
+                            })
+                    })
+                })
+            }
+            // The assembly constraint node an id names: by its node id, by the constraint's own id, by the id in its path.
+            fn constraint_node<'a>(nodes: &'a [CADGraphNode], id: u64) -> Option<&'a CADGraphNode> {
+                let is_constraint = |n: &CADGraphNode| matches!(n.node_type, CADNodeType::AssemblyConstraintNode);
+                nodes.iter().find(|n| is_constraint(*n) && n.node_id == id)
+                    .or_else(|| nodes.iter().find(|n| is_constraint(*n) && n.constraint.as_ref().map_or(false, |c| c.constraint_id == id)))
+                    .or_else(|| nodes.iter().find(|n| is_constraint(*n) && n.materialized_path.as_deref().map_or(false, |p| p.ends_with(&format!("/Constraint/{id}")))))
+            }
+            // Replaces the first number in `text` at or after `from` with `value` written to four decimals (a leading `+` is kept).
+            // None when no number stands there: the text is left as it was.
+            fn replace_number_at(text: &str, from: usize, value: f64) -> Option<String> {
+                let bytes = text.as_bytes();
+                let mut i = from;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let start = i;
+                while i < bytes.len() && matches!(bytes[i], b'0'..=b'9' | b'.' | b'-' | b'+') {
+                    i += 1;
+                }
+                if i == start {
+                    return None;
+                }
+                let sign = if bytes[start] == b'+' { "+" } else { "" };
+                Some(format!("{}{sign}{value:.4}{}", &text[..start], &text[i..]))
+            }
+
+            if updates.is_empty() {
+                return Ok(CADModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": 0, "applied": 0, "not_applied": 0, "saved": false,
+                        "reason": "no update was sent; the graph is unchanged",
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let stored = executor.load_graph(graph_id)?;
+            let mut errors: Vec<serde_json::Value> = Vec::new();
+            for (i, update) in updates.iter().enumerate() {
+                let checked: Result<(), String> = (|| match update {
+                    CADUpdate::ModifyFeatureParameter { feature_node_id, parameter, .. } => {
+                        node_of_type(&stored.nodes, *feature_node_id, &[CADNodeType::FeatureNode]).and_then(|n| {
+                            if parameters_of(n).contains_key(parameter.as_str()) {
+                                Ok(())
+                            } else {
+                                let params = parameters_of(n);
+                                let mut names: Vec<String> = params.keys().cloned().collect();
+                                names.sort_unstable();
+                                Err(format!(
+                                    "feature node {feature_node_id} has no parameter named '{parameter}' (it has: {})",
+                                    if names.is_empty() { "none".to_string() } else { names.join(", ") }
+                                ))
+                            }
+                        })
+                    }
+                    CADUpdate::SuppressFeature { feature_node_id } | CADUpdate::UnsuppressFeature { feature_node_id } => {
+                        node_of_type(&stored.nodes, *feature_node_id, &[CADNodeType::FeatureNode]).map(|_| ())
+                    }
+                    CADUpdate::UpdateMaterial { part_node_id, .. } => {
+                        node_of_type(&stored.nodes, *part_node_id, &[CADNodeType::PartNode, CADNodeType::AssemblyNode]).map(|_| ())
+                    }
+                    CADUpdate::UpdateTolerance { tolerance_node_id, upper, lower } => {
+                        node_of_type(&stored.nodes, *tolerance_node_id, &[CADNodeType::ToleranceNode])
+                            .map(|_| ())
+                            .and_then(|_| {
+                                if *upper < *lower {
+                                    Err(format!("the upper deviation {upper} is below the lower deviation {lower}"))
+                                } else {
+                                    Ok(())
+                                }
+                            })
+                    }
+                    CADUpdate::UpdateDimension { dimension_id, .. } => {
+                        node_of_type(&stored.nodes, *dimension_id, &[CADNodeType::DimensionNode]).map(|_| ())
+                    }
+                    CADUpdate::RemoveConstraint { constraint_id } => constraint_node(&stored.nodes, *constraint_id)
+                        .map(|_| ())
+                        .ok_or_else(|| format!("no assembly constraint {constraint_id} in the graph (looked up by node id, by the constraint's own id, and by the id in its path)")),
+                    CADUpdate::AddConstraint { constraint } => {
+                        for which in [constraint.component_a_id, constraint.component_b_id] {
+                            if component_node(&stored.nodes, which).is_none() {
+                                return Err(format!(
+                                    "the constraint names component {which}, which is not in the graph (a part, an assembly or an instance, by node id or by the id in its path)"
+                                ));
+                            }
+                        }
+                        if constraint_node(&stored.nodes, constraint.constraint_id).is_some() {
+                            return Err(format!("the graph already holds a constraint {}", constraint.constraint_id));
+                        }
+                        Ok(())
+                    }
+                })();
+                if let Err(reason) = checked {
+                    errors.push(serde_json::json!({ "index": i, "update": kind(update), "reason": reason }));
+                }
+            }
+            if !errors.is_empty() {
+                return Ok(CADModalityOutput {
+                    success: false,
+                    error: Some(format!(
+                        "UpdateGraph (graph {graph_id}): {} of {} updates cannot be applied; a batch is applied whole or not at all, so the graph is unchanged",
+                        errors.len(), updates.len()
+                    )),
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": updates.len(), "applied": 0, "not_applied": updates.len(), "saved": false, "errors": errors,
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let mut graph = stored;
             let now = executor.now_iso8601();
-            let mut update_count = 0;
-            for update in &updates {
+            let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
+            let mut next_node = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            let mut applied: Vec<serde_json::Value> = Vec::new();
+
+            for (i, update) in updates.iter().enumerate() {
                 match update {
                     CADUpdate::ModifyFeatureParameter { feature_node_id, parameter, new_value } => {
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *feature_node_id) {
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Parameter {}={:.4}", parameter, new_value), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                            update_count += 1;
+                            let from_text = n.parameters.is_empty();
+                            let mut params = parameters_of(n);
+                            let old = params.get(parameter.as_str()).copied();
+                            params.insert(parameter.clone(), *new_value);
+                            n.parameters = params;
+                            // the parameter list in the node's text is rewritten to agree
+                            let mut text = "its text has no parameter list to rewrite".to_string();
+                            if let Some(open) = n.content.find('[') {
+                                if let Some(len) = n.content[open + 1..].find(']') {
+                                    let rewritten: Vec<String> = n.content[open + 1..open + 1 + len]
+                                        .split(',')
+                                        .map(|pair| match pair.split_once('=') {
+                                            Some((k, _)) if k.trim() == parameter.as_str() => format!("{k}={new_value}"),
+                                            _ => pair.to_string(),
+                                        })
+                                        .collect();
+                                    let head = n.content[..open + 1].to_string();
+                                    let tail = n.content[open + 1 + len..].to_string();
+                                    n.content = format!("{head}{}{tail}", rewritten.join(","));
+                                    text = "the parameter list in its text was rewritten".to_string();
+                                }
+                            }
+                            bumped(n, format!("Parameter {} → {}", parameter, new_value), &now);
+                            let change = match old {
+                                Some(old) => format!("parameter '{parameter}' {old:.4} → {new_value:.4}"),
+                                None => format!("parameter '{parameter}' → {new_value:.4}"),
+                            };
+                            let read = if from_text {
+                                "; its parameters were only in its text until now (read at the two decimals the text kept)"
+                            } else {
+                                ""
+                            };
+                            record(&mut applied, i, kind(update), *feature_node_id, format!("{change}; {text}{read}"));
                         }
                     }
-                    CADUpdate::SuppressFeature { feature_node_id } => {
+                    CADUpdate::SuppressFeature { feature_node_id } | CADUpdate::UnsuppressFeature { feature_node_id } => {
+                        let to = matches!(update, CADUpdate::UnsuppressFeature { .. });
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *feature_node_id) {
-                            n.is_suppressed = Some(true);
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: "Feature suppressed".into(), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                            update_count += 1;
-                        }
-                    }
-                    CADUpdate::UnsuppressFeature { feature_node_id } => {
-                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *feature_node_id) {
-                            n.is_suppressed = Some(false);
-                            n.version += 1;
-                            update_count += 1;
-                        }
-                    }
-                    CADUpdate::UpdateTolerance { tolerance_node_id, upper, lower } => {
-                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *tolerance_node_id) {
-                            n.upper_deviation = Some(*upper);
-                            n.lower_deviation = Some(*lower);
-                            n.version += 1;
-                            n.version_notes.push(VersionNote { version: n.version, note: format!("Tolerance updated: +{:.4}/{:.4}", upper, lower), step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated });
-                            update_count += 1;
+                            // `suppressed=` in the node's text follows the data when the text carries it
+                            let follows = if to { n.content.contains("suppressed=true") } else { n.content.contains("suppressed=false") };
+                            n.is_suppressed = Some(to);
+                            if follows {
+                                n.content = if to {
+                                    n.content.replace("suppressed=true", "suppressed=false")
+                                } else {
+                                    n.content.replace("suppressed=false", "suppressed=true")
+                                };
+                            }
+                            bumped(n, if to { "Feature unsuppressed".to_string() } else { "Feature suppressed".to_string() }, &now);
+                            record(&mut applied, i, kind(update), *feature_node_id, if follows {
+                                format!("is_suppressed = {to}; the `suppressed=` in its text follows")
+                            } else {
+                                format!("is_suppressed = {to}; its text states none")
+                            });
                         }
                     }
                     CADUpdate::UpdateMaterial { part_node_id, material_name } => {
+                        let mut text = String::new();
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *part_node_id) {
                             n.material_name = Some(material_name.clone());
-                            n.version += 1;
-                            update_count += 1;
+                            text = "its text states no material".to_string();
+                            if let Some(at) = n.content.find(" mat=") {
+                                n.content = format!("{} mat={material_name}", &n.content[..at]);
+                                text = "the `mat=` in its text was rewritten".to_string();
+                            }
+                            bumped(n, format!("Material → {material_name}"), &now);
                         }
+                        // the material node of that name, when the graph holds one: the part requires it
+                        let material_node = graph.nodes.iter()
+                            .find(|m| matches!(m.node_type, CADNodeType::MaterialNode) && m.material_name.as_deref() == Some(material_name.as_str()))
+                            .map(|m| m.node_id);
+                        let link = match material_node {
+                            Some(mid) => {
+                                if graph.edges.iter().any(|e| e.from_node == *part_node_id && e.to_node == mid && matches!(e.edge_type, CADEdgeType::RequiresMaterial)) {
+                                    format!("already linked to the material node {mid} of that name")
+                                } else {
+                                    graph.edges.push(CADGraphEdge { edge_id: next_eid, from_node: *part_node_id, to_node: mid, edge_type: CADEdgeType::RequiresMaterial, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                                    next_eid += 1;
+                                    format!("linked to the material node {mid} of that name")
+                                }
+                            }
+                            None => "no material node of that name is in the graph: the name is stored and nothing is linked".to_string(),
+                        };
+                        record(&mut applied, i, kind(update), *part_node_id, format!("material_name = '{material_name}'; {text}; {link}"));
+                    }
+                    CADUpdate::UpdateTolerance { tolerance_node_id, upper, lower } => {
+                        let mut text = String::new();
+                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *tolerance_node_id) {
+                            n.upper_deviation = Some(*upper);
+                            n.lower_deviation = Some(*lower);
+                            text = "its text was not rewritten (not the shape this pipeline writes)".to_string();
+                            if let Some(at) = n.content.find(": ") {
+                                if let Some(step) = replace_number_at(&n.content, at + 2, *upper) {
+                                    n.content = step;
+                                    if let Some(slash) = n.content[at + 2..].find('/') {
+                                        if let Some(step) = replace_number_at(&n.content, at + 2 + slash + 1, *lower) {
+                                            n.content = step;
+                                            text = "the deviations in its text were rewritten".to_string();
+                                        }
+                                    }
+                                }
+                            }
+                            bumped(n, format!("Tolerance updated: +{:.4}/{:.4}", upper, lower), &now);
+                        }
+                        record(&mut applied, i, kind(update), *tolerance_node_id, format!("upper_deviation = {upper:.4}, lower_deviation = {lower:.4}; {text}"));
                     }
                     CADUpdate::UpdateDimension { dimension_id, new_value } => {
+                        let mut text = String::new();
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *dimension_id) {
                             n.nominal_value = Some(*new_value);
-                            n.version += 1;
-                            update_count += 1;
+                            text = "its text was not rewritten (not the shape this pipeline writes)".to_string();
+                            if let Some(eq) = n.content.find('=') {
+                                if let Some(step) = replace_number_at(&n.content, eq + 1, *new_value) {
+                                    n.content = step;
+                                    text = "the value in its text was rewritten".to_string();
+                                }
+                            }
+                            bumped(n, format!("Dimension → {new_value:.4}"), &now);
+                        }
+                        record(&mut applied, i, kind(update), *dimension_id, format!("nominal_value = {new_value:.4}; {text}"));
+                    }
+                    CADUpdate::AddConstraint { constraint } => {
+                        let cid = next_node;
+                        next_node += 1;
+                        let a = component_node(&graph.nodes, constraint.component_a_id).map(|n| n.node_id);
+                        let b = component_node(&graph.nodes, constraint.component_b_id).map(|n| n.node_id);
+                        // the path a built graph gives a constraint: the root's path, then `/Constraint/{id}`
+                        let prefix = graph.nodes.iter().find(|n| n.node_id == graph.root_node_id).and_then(|n| n.materialized_path.clone()).unwrap_or_default();
+                        graph.nodes.push(CADGraphNode {
+                            node_id: cid, node_type: CADNodeType::AssemblyConstraintNode,
+                            content: format!("Constraint {:?}: offset={:?}mm angle={:?}° dof_removed={}",
+                                constraint.constraint_type, constraint.offset_mm, constraint.angle_deg, constraint.dof_removed),
+                            dof: Some(constraint.dof_removed),
+                            is_suppressed: Some(constraint.is_suppressed),
+                            materialized_path: Some(format!("{prefix}/Constraint/{}", constraint.constraint_id)),
+                            constraint: Some(constraint.clone()),
+                            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
+                            keywords: vec!["constraint".into(), format!("{:?}", constraint.constraint_type).to_lowercase()],
+                            hotness_score: 0.0, ..Default::default()
+                        });
+                        // wired as a built graph wires it: under the root, each component is constrained by it and it constrains each
+                        let mut wired = 0usize;
+                        let mut wire = |from_node: u64, to_node: u64, edge_type: CADEdgeType| {
+                            graph.edges.push(CADGraphEdge { edge_id: next_eid, from_node, to_node, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+                            next_eid += 1;
+                            wired += 1;
+                        };
+                        wire(graph.root_node_id, cid, CADEdgeType::Contains);
+                        for component in [a, b].into_iter().flatten() {
+                            wire(component, cid, CADEdgeType::ConstrainedBy);
+                            wire(cid, component, CADEdgeType::ConstrainsComponent);
+                        }
+                        // a stated WIDTH mate joins its two components (as a built graph wires it)
+                        if let (AssemblyConstraintType::Width { width_mm }, Some(a), Some(b)) = (&constraint.constraint_type, a, b) {
+                            let mut properties = HashMap::new();
+                            properties.insert("width_mm".to_string(), serde_json::json!(width_mm));
+                            graph.edges.push(CADGraphEdge { edge_id: next_eid, from_node: a, to_node: b, edge_type: CADEdgeType::MatesWidth, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+                            next_eid += 1;
+                            wired += 1;
+                        }
+                        record(&mut applied, i, kind(update), cid, format!(
+                            "assembly constraint {} added as node {cid} ({:?}); components {:?} and {:?}; {wired} edge(s) written",
+                            constraint.constraint_id, constraint.constraint_type, a, b
+                        ));
+                    }
+                    CADUpdate::RemoveConstraint { constraint_id } => {
+                        let nid = constraint_node(&graph.nodes, *constraint_id).map(|n| n.node_id);
+                        if let Some(nid) = nid {
+                            graph.nodes.retain(|n| n.node_id != nid);
+                            let edges_before = graph.edges.len();
+                            graph.edges.retain(|e| e.from_node != nid && e.to_node != nid);
+                            record(&mut applied, i, kind(update), nid, format!(
+                                "constraint node {nid} (constraint {constraint_id}) removed with {} edge(s)",
+                                edges_before - graph.edges.len()
+                            ));
                         }
                     }
-                    _ => { update_count += 1; }
                 }
             }
-            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
-            graph.version_notes.push(VersionNote { version: graph.version, note: format!("{} CAD updates applied", update_count), step_index: None, timestamp: now, change_type: ChangeType::Updated });
+
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::Updated;
+            graph.version_notes.push(VersionNote {
+                version: graph.version,
+                note: format!("{} CAD updates applied", updates.len()),
+                step_index: None, timestamp: now, change_type: ChangeType::Updated,
+            });
             executor.save_graph(&graph)?;
-            Ok(CADModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(CADModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "updates": updates.len(), "applied": updates.len(), "not_applied": 0, "saved": true, "each": applied,
+                })),
+                ..Default::default()
+            })
         }
 
         CADModalityAction::EvaluateFeature { graph_id, feature_node_id } => {

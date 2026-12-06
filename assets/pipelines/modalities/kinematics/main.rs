@@ -856,6 +856,10 @@ pub struct KinematicsGraphNode {
     pub manipulability: Option<f64>,
     pub gait_type: Option<String>,
     pub phase_type: Option<String>,
+    // Set by `UpdateGraph` since 2026-12-06 — the node had no place for either, so the velocity was counted and the pose only noted.
+    // None when never set.
+    pub joint_velocity_rad_s: Option<f64>,
+    pub end_effector_pose: Option<Pose6DOF>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -2834,61 +2838,162 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
             Ok(create_graph(&executor, analysis, project_id).await)
         }
 
-        KinematicsModalityAction::UpdateGraph { graph_id, updates, project_id } => {
-            let mut graph = executor.load_graph(graph_id)?;
+        KinematicsModalityAction::UpdateGraph { graph_id, updates, project_id: _ } => {
+            // 2026-12-06 (register: an echo). The batch was counted, not applied. `SetJointVelocity` fell to a catch-all that counted it
+            // with nothing done; `UpdateEndEffectorPose` wrote a note and stored no pose; an update to a node that is not in the graph
+            // was skipped in silence; `RemoveJoint` counted a joint that was not there; `AppendToChain` hung its joint and link on a
+            // chain node it never looked for, after nothing. Now every update is checked against the stored graph first and a batch is
+            // applied whole or not at all: an update that cannot be applied is an error in the output naming its index, the node and
+            // the reason, the graph is not saved, and nothing is counted. The velocity and the pose are stored on their nodes (two
+            // fields the node gained for them). `project_id` is not read: a stored graph is named by its id alone.
+            fn kind(u: &KinematicsUpdate) -> &'static str {
+                match u {
+                    KinematicsUpdate::SetJointAngle { .. } => "SetJointAngle",
+                    KinematicsUpdate::SetJointVelocity { .. } => "SetJointVelocity",
+                    KinematicsUpdate::SetJointLimits { .. } => "SetJointLimits",
+                    KinematicsUpdate::UpdateEndEffectorPose { .. } => "UpdateEndEffectorPose",
+                    KinematicsUpdate::UpdateLinkMass { .. } => "UpdateLinkMass",
+                    KinematicsUpdate::AddJoint { .. } => "AddJoint",
+                    KinematicsUpdate::RemoveJoint { .. } => "RemoveJoint",
+                    KinematicsUpdate::AppendToChain { .. } => "AppendToChain",
+                }
+            }
+            fn record(applied: &mut Vec<serde_json::Value>, i: usize, update: &str, node_id: u64, detail: String) {
+                applied.push(serde_json::json!({ "index": i, "update": update, "node_id": node_id, "detail": detail }));
+            }
+            // a node's version moves up by one and the note says what changed
+            fn bumped(n: &mut KinematicsGraphNode, text: String, now: &str) {
+                n.version += 1;
+                n.version_notes.push(VersionNote {
+                    version: n.version, note: text, step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                });
+            }
+
+            if updates.is_empty() {
+                return Ok(KinematicsModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": 0, "applied": 0, "not_applied": 0, "saved": false,
+                        "reason": "no update was sent; the graph is unchanged",
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let stored = executor.load_graph(graph_id)?;
+            let mut errors: Vec<serde_json::Value> = Vec::new();
+            for (i, update) in updates.iter().enumerate() {
+                // the node an update names and the type it must have (AddJoint names none)
+                let need: Option<(u64, KinematicsNodeType, &str)> = match update {
+                    KinematicsUpdate::SetJointAngle { joint_node_id, .. }
+                    | KinematicsUpdate::SetJointVelocity { joint_node_id, .. }
+                    | KinematicsUpdate::SetJointLimits { joint_node_id, .. }
+                    | KinematicsUpdate::RemoveJoint { joint_node_id } => Some((*joint_node_id, KinematicsNodeType::JointNode, "a joint")),
+                    KinematicsUpdate::UpdateEndEffectorPose { ee_node_id, .. } => {
+                        Some((*ee_node_id, KinematicsNodeType::EndEffectorNode, "an end effector"))
+                    }
+                    KinematicsUpdate::UpdateLinkMass { link_node_id, .. } => Some((*link_node_id, KinematicsNodeType::LinkNode, "a link")),
+                    KinematicsUpdate::AppendToChain { chain_node_id, .. } => {
+                        Some((*chain_node_id, KinematicsNodeType::KinematicChainNode, "a kinematic chain"))
+                    }
+                    KinematicsUpdate::AddJoint { .. } => None,
+                };
+                let Some((node_id, want, what)) = need else { continue };
+                let reason = match stored.nodes.iter().find(|n| n.node_id == node_id) {
+                    None => Some(format!("node {node_id} is not in the graph")),
+                    Some(n) if std::mem::discriminant(&n.node_type) != std::mem::discriminant(&want) => {
+                        Some(format!("node {node_id} is {:?}, not {what}", n.node_type))
+                    }
+                    Some(_) => None,
+                };
+                if let Some(reason) = reason {
+                    errors.push(serde_json::json!({ "index": i, "update": kind(update), "node_id": node_id, "reason": reason }));
+                }
+            }
+            if !errors.is_empty() {
+                return Ok(KinematicsModalityOutput {
+                    success: false,
+                    error: Some(format!(
+                        "UpdateGraph (graph {graph_id}): {} of {} updates cannot be applied; a batch is applied whole or not at all, so the graph is unchanged",
+                        errors.len(), updates.len()
+                    )),
+                    graph_id: Some(graph_id),
+                    query_result: Some(serde_json::json!({
+                        "updates": updates.len(), "applied": 0, "not_applied": updates.len(), "saved": false, "errors": errors,
+                    })),
+                    ..Default::default()
+                });
+            }
+
+            let mut graph = stored;
             let now = executor.now_iso8601();
             let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
-            let mut update_count = 0;
+            let mut next_node = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+            let mut applied: Vec<serde_json::Value> = Vec::new();
 
-            for update in &updates {
+            for (i, update) in updates.iter().enumerate() {
                 match update {
                     KinematicsUpdate::SetJointAngle { joint_node_id, angle_rad } => {
+                        let mut outside = false;
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *joint_node_id) {
                             n.current_position = Some(*angle_rad);
-                            n.version += 1;
-                            n.version_notes.push(VersionNote {
-                                version: n.version, note: format!("Joint angle → {:.4}rad", angle_rad),
-                                step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                            });
-                            update_count += 1;
+                            // an angle outside the node's own limits is applied and said
+                            outside = n.limit_lower.zip(n.limit_upper).map_or(false, |(lo, hi)| *angle_rad < lo || *angle_rad > hi);
+                            let text = if outside {
+                                format!("Joint angle → {:.4} rad (outside the limits [{:.3}, {:.3}])",
+                                    angle_rad, n.limit_lower.unwrap_or(0.0), n.limit_upper.unwrap_or(0.0))
+                            } else {
+                                format!("Joint angle → {:.4} rad", angle_rad)
+                            };
+                            bumped(n, text, &now);
                         }
+                        record(&mut applied, i, kind(update), *joint_node_id, if outside {
+                            "angle set; it lies outside the node's limits".to_string()
+                        } else {
+                            "angle set".to_string()
+                        });
+                    }
+                    KinematicsUpdate::SetJointVelocity { joint_node_id, velocity_rad_s } => {
+                        if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *joint_node_id) {
+                            n.joint_velocity_rad_s = Some(*velocity_rad_s);
+                            bumped(n, format!("Joint velocity → {:.4} rad/s", velocity_rad_s), &now);
+                        }
+                        record(&mut applied, i, kind(update), *joint_node_id, "velocity set".to_string());
                     }
                     KinematicsUpdate::SetJointLimits { joint_node_id, lower, upper } => {
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *joint_node_id) {
                             n.limit_lower = Some(*lower);
                             n.limit_upper = Some(*upper);
-                            n.version += 1;
-                            n.version_notes.push(VersionNote {
-                                version: n.version, note: format!("Limits updated: [{:.3}, {:.3}]", lower, upper),
-                                step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                            });
-                            update_count += 1;
+                            bumped(n, format!("Limits updated: [{:.3}, {:.3}]", lower, upper), &now);
                         }
+                        record(&mut applied, i, kind(update), *joint_node_id, format!("limits set to [{lower:.3}, {upper:.3}]"));
                     }
                     KinematicsUpdate::UpdateEndEffectorPose { ee_node_id, pose } => {
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *ee_node_id) {
-                            n.version += 1;
-                            n.version_notes.push(VersionNote {
-                                version: n.version, note: format!("EE pose updated: ({:.1},{:.1},{:.1})",
-                                    pose.position_mm[0], pose.position_mm[1], pose.position_mm[2]),
-                                step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
-                            });
-                            update_count += 1;
+                            n.end_effector_pose = Some(pose.clone());
+                            let frame = pose.frame_name.as_ref().map(|f| format!(" in {f}")).unwrap_or_default();
+                            bumped(n, format!(
+                                "End-effector pose → ({:.1}, {:.1}, {:.1}) mm, roll-pitch-yaw ({:.3}, {:.3}, {:.3}) rad{}",
+                                pose.position_mm[0], pose.position_mm[1], pose.position_mm[2],
+                                pose.orientation_rpy_rad[0], pose.orientation_rpy_rad[1], pose.orientation_rpy_rad[2], frame
+                            ), &now);
                         }
+                        record(&mut applied, i, kind(update), *ee_node_id, "pose stored on the node".to_string());
                     }
                     KinematicsUpdate::UpdateLinkMass { link_node_id, mass_kg } => {
                         if let Some(n) = graph.nodes.iter_mut().find(|n| n.node_id == *link_node_id) {
                             n.mass_kg = Some(*mass_kg);
-                            n.version += 1;
-                            update_count += 1;
+                            bumped(n, format!("Link mass → {:.3} kg", mass_kg), &now);
                         }
+                        record(&mut applied, i, kind(update), *link_node_id, format!("mass set to {mass_kg:.3} kg"));
                     }
                     KinematicsUpdate::AddJoint { joint } => {
-                        let new_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
+                        let new_nid = next_node;
+                        next_node += 1;
                         graph.nodes.push(KinematicsGraphNode {
                             node_id: new_nid, node_type: KinematicsNodeType::JointNode,
-                            content: format!("Joint {:?}: {} lim=[{:.2},{:.2}]",
-                                joint.joint_type, joint.name, joint.limits.lower, joint.limits.upper),
+                            content: format!("Joint {:?}: {} lim=[{:.2},{:.2}]", joint.joint_type, joint.name, joint.limits.lower, joint.limits.upper),
                             joint_type: Some(format!("{:?}", joint.joint_type)),
                             current_position: Some(joint.current_position),
                             limit_lower: Some(joint.limits.lower), limit_upper: Some(joint.limits.upper),
@@ -2903,50 +3008,95 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                             edge_type: KinematicsEdgeType::Contains, weight: 1.0,
                             provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
                         });
-                        next_eid += 1; update_count += 1;
+                        next_eid += 1;
+                        record(&mut applied, i, kind(update), new_nid,
+                            format!("joint '{}' added under the root node {}", joint.name, graph.root_node_id));
                     }
                     KinematicsUpdate::RemoveJoint { joint_node_id } => {
                         graph.nodes.retain(|n| n.node_id != *joint_node_id);
+                        let edges_before = graph.edges.len();
                         graph.edges.retain(|e| e.from_node != *joint_node_id && e.to_node != *joint_node_id);
-                        update_count += 1;
+                        record(&mut applied, i, kind(update), *joint_node_id,
+                            format!("joint removed with {} edge(s)", edges_before - graph.edges.len()));
                     }
                     KinematicsUpdate::AppendToChain { chain_node_id, joint, link } => {
-                        // Add joint and link nodes, connect to chain
-                        let j_nid = graph.nodes.iter().map(|n| n.node_id).max().unwrap_or(0) + 1;
-                        let l_nid = j_nid + 1;
+                        let j_nid = next_node;
+                        let l_nid = next_node + 1;
+                        next_node += 2;
+                        // the chain's last joint today: a joint it contains that no `FollowedByJoint` edge leaves (none when it holds no joint)
+                        let members: Vec<u64> = graph.edges.iter()
+                            .filter(|e| e.from_node == *chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
+                            .map(|e| e.to_node)
+                            .collect();
+                        let last_joint = members.iter().copied().find(|j| {
+                            !graph.edges.iter().any(|e| e.from_node == *j && matches!(e.edge_type, KinematicsEdgeType::FollowedByJoint))
+                        });
                         graph.nodes.push(KinematicsGraphNode {
                             node_id: j_nid, node_type: KinematicsNodeType::JointNode,
-                            content: format!("Joint {:?}: {}", joint.joint_type, joint.name),
+                            content: format!("Joint {:?}: {} lim=[{:.2},{:.2}]", joint.joint_type, joint.name, joint.limits.lower, joint.limits.upper),
                             joint_type: Some(format!("{:?}", joint.joint_type)),
+                            current_position: Some(joint.current_position),
                             limit_lower: Some(joint.limits.lower), limit_upper: Some(joint.limits.upper),
+                            is_passive: Some(joint.is_passive), actuator_type: Some(format!("{:?}", joint.actuator_type)),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["joint".into()], hotness_score: 0.0, ..Default::default()
                         });
                         graph.nodes.push(KinematicsGraphNode {
                             node_id: l_nid, node_type: KinematicsNodeType::LinkNode,
-                            content: format!("Link: {} mass={:.3}kg", link.name, link.mass_kg),
+                            content: format!("Link: {} mass={:.3}kg length={:.1}mm", link.name, link.mass_kg, link.length_mm),
                             mass_kg: Some(link.mass_kg), length_mm: Some(link.length_mm),
                             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                             keywords: vec!["link".into()], hotness_score: 0.0, ..Default::default()
                         });
-                        graph.edges.push(KinematicsGraphEdge { edge_id: next_eid, from_node: *chain_node_id, to_node: j_nid, edge_type: KinematicsEdgeType::ChainContainsJoint, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1;
-                        graph.edges.push(KinematicsGraphEdge { edge_id: next_eid, from_node: *chain_node_id, to_node: l_nid, edge_type: KinematicsEdgeType::ChainContainsLink, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
-                        next_eid += 1;
-                        update_count += 1;
+                        // wired as a built chain is: the chain holds the joint and the link, and the link connects to its joint
+                        for (from_node, to_node, edge_type) in [
+                            (*chain_node_id, j_nid, KinematicsEdgeType::ChainContainsJoint),
+                            (*chain_node_id, l_nid, KinematicsEdgeType::ChainContainsLink),
+                            (l_nid, j_nid, KinematicsEdgeType::LinkConnects),
+                        ] {
+                            graph.edges.push(KinematicsGraphEdge {
+                                edge_id: next_eid, from_node, to_node, edge_type, weight: 1.0,
+                                provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                            });
+                            next_eid += 1;
+                        }
+                        if let Some(last) = last_joint {
+                            graph.edges.push(KinematicsGraphEdge {
+                                edge_id: next_eid, from_node: last, to_node: j_nid,
+                                edge_type: KinematicsEdgeType::FollowedByJoint, weight: 1.0,
+                                provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default()
+                            });
+                            next_eid += 1;
+                        }
+                        let after = last_joint
+                            .map(|last| format!("after joint {last}"))
+                            .unwrap_or_else(|| "as the chain's first joint".to_string());
+                        record(&mut applied, i, kind(update), j_nid, format!(
+                            "joint '{}' (node {j_nid}) and link '{}' (node {l_nid}) appended to chain {chain_node_id} {after}",
+                            joint.name, link.name
+                        ));
                     }
-                    _ => { update_count += 1; }
                 }
             }
 
-            graph.version += 1; graph.updated_at = now.clone(); graph.state = GraphStateType::Updated;
+            graph.version += 1;
+            graph.updated_at = now.clone();
+            graph.state = GraphStateType::Updated;
             graph.version_notes.push(VersionNote {
                 version: graph.version,
-                note: format!("{} kinematics updates applied", update_count),
+                note: format!("{} kinematics updates applied", updates.len()),
                 step_index: None, timestamp: now, change_type: ChangeType::Updated,
             });
             executor.save_graph(&graph)?;
-            Ok(KinematicsModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+            Ok(KinematicsModalityOutput {
+                success: true,
+                graph_id: Some(graph_id),
+                graph: Some(graph),
+                query_result: Some(serde_json::json!({
+                    "updates": updates.len(), "applied": updates.len(), "not_applied": 0, "saved": true, "each": applied,
+                })),
+                ..Default::default()
+            })
         }
 
         KinematicsModalityAction::QueryGraph { graph_id, query } => {

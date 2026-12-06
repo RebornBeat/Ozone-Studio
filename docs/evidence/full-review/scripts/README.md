@@ -35,6 +35,8 @@ document when the code has moved on — that is the point of keeping it.
 | `scan_unsized_sites.py` | model calls that send a list of items with no window sizing |
 | `scan_text_budgets.py` | the text pipeline's literal reply budgets and chunk reserves |
 | `count_register.py` | the register's rows by label and by build step, from the document's tables |
+| `register_close.py <batch> <label> <line>:<who>[:<note>]… [apply]` | relabels the register rows one batch closes (refusing a row that is already closed) and recounts; dry run unless `apply` is the last argument |
+| `register_close_2a.py` (no argument) | the first, single-batch form of the same relabel (BUILD 2a); kept as the record of that recount |
 | `register_close_2a.py` (no argument) | dry run: the register rows BUILD 2a closes, and the recount |
 
 ## Readers (print a piece of code to judge it by reading)
@@ -55,6 +57,7 @@ document when the code has moved on — that is the point of keeping it.
 | `fix_indent.py` | BUILD W2: re-indented the statements the migration wrapped (the first version over-reached; corrected, files restored, re-applied) |
 | `migrate_text_budgets.py` | BUILD W4: the text pipeline's literal reply budgets and chunk reserves |
 | `register_close_2a.py apply` | BUILD 2a: relabelled the 12 closed register rows and recounted |
+| `register_close.py … apply` | BUILD 2b and each later batch: relabelled the rows that batch closed and recounted |
 
 The migration scripts are kept as the record of exactly what was changed and how.
 They are not general tools: run one again only to read what it would do.
