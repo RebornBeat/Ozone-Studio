@@ -32,6 +32,8 @@ use std::env;
 
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
+#[path = "../../shared/graph_export.rs"]
+mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/link_handler.rs"]
 mod link_handler;
 
@@ -818,6 +820,10 @@ pub enum ThermalExportFormat {
     KML,                   // Google Earth
     FLIR_CSV,              // FLIR-compatible export
     Custom(String),
+    // 2026-12-05: plain views of the STORED graph — written (every node and edge). The formats above need pixels and frames the graph does not hold.
+    GraphML,
+    Cytoscape_JSON,
+    TSV_Network,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2150,9 +2156,22 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
         }
 
         ThermalModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
+            // 2026-12-05: a plain view of the STORED graph is written — GraphML, Cytoscape JSON or a TSV edge list (shared/graph_export.rs; every node and edge) under
+            // `<data>/exports/`; a write that fails is an error. The frame and table formats (GeoTIFF, NetCDF, FLIR tables, hotspot lists …) need pixels, frames or a
+            // schema the stored graph does not hold: they still fail below, by name.
+            if matches!(format, ThermalExportFormat::GraphML | ThermalExportFormat::Cytoscape_JSON | ThermalExportFormat::TSV_Network) {
+                let graph = executor.load_graph(graph_id)?;
+                let nodes: Vec<graph_export::XNode> = graph.nodes.iter().map(|n| graph_export::XNode { id: n.node_id, kind: format!("{:?}", n.node_type), label: n.content.clone() }).collect();
+                let edges: Vec<graph_export::XEdge> = graph.edges.iter().map(|e| graph_export::XEdge { from: e.from_node, to: e.to_node, kind: format!("{:?}", e.edge_type), weight: e.weight }).collect();
+                let view = match format { ThermalExportFormat::GraphML => graph_export::View::GraphML, ThermalExportFormat::Cytoscape_JSON => graph_export::View::CytoscapeJson, _ => graph_export::View::Tsv };
+                return Ok(match graph_export::write("thermal", graph_id, executor.generate_id(), view, &nodes, &edges) {
+                    Ok(path) => ThermalModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path), ..Default::default() },
+                    Err(e) => ThermalModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
+            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS — naming the format asked for.
             #[allow(unreachable_code, unused_variables)]
-            { return Ok(ThermalModalityOutput { success: false, error: Some("thermal export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            { return Ok(ThermalModalityOutput { success: false, error: Some(format!("{:?} has no writer in this pipeline: the stored graph holds no pixels or frames for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written)", format)), ..Default::default() }); }
             let ext = match &format {
                 ThermalExportFormat::GeoTIFF_Temperature => "tif",
                 ThermalExportFormat::GeoTIFF_Colormap => "png",
@@ -2162,6 +2181,7 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
                 ThermalExportFormat::KML => "kml",
                 ThermalExportFormat::FLIR_CSV => "csv",
                 ThermalExportFormat::Custom(_) => "dat",
+                ThermalExportFormat::GraphML => "graphml", ThermalExportFormat::Cytoscape_JSON => "json", ThermalExportFormat::TSV_Network => "tsv",
             };
             let export_path = format!("/tmp/thermal_export_{}.{}", graph_id, ext);
             // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.

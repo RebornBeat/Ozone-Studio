@@ -27,6 +27,8 @@
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
+#[path = "../../shared/graph_export.rs"]
+mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
@@ -845,6 +847,8 @@ pub enum DepthExportFormat {
     GeoTIFF_DTM,                   // digital terrain model
     KML_Objects, GeoJSON_Objects,
     Custom(String),
+    // 2026-12-05: plain views of the STORED graph — written (every node and edge). The formats above need points and meshes the graph does not hold.
+    GraphML, Cytoscape_JSON, TSV_Network,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2312,9 +2316,22 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
         }
 
         DepthModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
+            // 2026-12-05: a plain view of the STORED graph is written — GraphML, Cytoscape JSON or a TSV edge list (shared/graph_export.rs; every node and edge) under
+            // `<data>/exports/`; a write that fails is an error. The scan and mesh formats (LAS, PCD, PLY, OBJ, glTF, depth images, GeoTIFF …) need points and faces the
+            // stored graph does not hold: they still fail below, by name.
+            if matches!(format, DepthExportFormat::GraphML | DepthExportFormat::Cytoscape_JSON | DepthExportFormat::TSV_Network) {
+                let graph = executor.load_graph(graph_id)?;
+                let nodes: Vec<graph_export::XNode> = graph.nodes.iter().map(|n| graph_export::XNode { id: n.node_id, kind: format!("{:?}", n.node_type), label: n.content.clone() }).collect();
+                let edges: Vec<graph_export::XEdge> = graph.edges.iter().map(|e| graph_export::XEdge { from: e.from_node, to: e.to_node, kind: format!("{:?}", e.edge_type), weight: e.weight }).collect();
+                let view = match format { DepthExportFormat::GraphML => graph_export::View::GraphML, DepthExportFormat::Cytoscape_JSON => graph_export::View::CytoscapeJson, _ => graph_export::View::Tsv };
+                return Ok(match graph_export::write("depth", graph_id, executor.generate_id(), view, &nodes, &edges) {
+                    Ok(path) => DepthModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path), ..Default::default() },
+                    Err(e) => DepthModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
+            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS — naming the format asked for.
             #[allow(unreachable_code, unused_variables)]
-            { return Ok(DepthModalityOutput { success: false, error: Some("depth export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            { return Ok(DepthModalityOutput { success: false, error: Some(format!("{:?} has no writer in this pipeline: the stored graph holds no points or faces for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written)", format)), ..Default::default() }); }
             let ext = match &format {
                 DepthExportFormat::LAS => "las", DepthExportFormat::LAZ => "laz",
                 DepthExportFormat::PCD => "pcd", DepthExportFormat::PLY_PointCloud | DepthExportFormat::PLY_Mesh => "ply",
@@ -2325,6 +2342,7 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
                 DepthExportFormat::GeoTIFF_DSM | DepthExportFormat::GeoTIFF_DTM => "tif",
                 DepthExportFormat::KML_Objects => "kml", DepthExportFormat::GeoJSON_Objects => "geojson",
                 DepthExportFormat::Custom(ext) => ext.as_str(),
+                DepthExportFormat::GraphML => "graphml", DepthExportFormat::Cytoscape_JSON => "json", DepthExportFormat::TSV_Network => "tsv",
             };
             let export_path = format!("/tmp/depth_export_{}_{}", graph_id, if ext.is_empty() { "dat" } else { ext });
             // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.

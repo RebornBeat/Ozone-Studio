@@ -29,6 +29,8 @@ use std::env;
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
+#[path = "../../shared/graph_export.rs"]
+mod graph_export; // 2026-12-05: GraphML / Cytoscape JSON / TSV views of a stored graph (ExportProduct)
 #[path = "../../shared/judge.rs"]
 mod judge; // yes/no strength-N judgement sites
 #[path = "../../shared/link_handler.rs"]
@@ -850,6 +852,10 @@ pub enum SonarExportFormat {
     KML,                    // tracks on Google Earth
     ENICAR,                 // species identification format
     Custom(String),
+    // 2026-12-05: plain views of the STORED graph — written (every node and edge). The formats above need acoustic samples, swaths or positions the graph does not hold.
+    GraphML,
+    Cytoscape_JSON,
+    TSV_Network,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2248,9 +2254,22 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
         }
 
         SonarModalityAction::ExportProduct { graph_id, format } => {
-            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS.
+            // 2026-12-05: a plain view of the STORED graph is written — GraphML, Cytoscape JSON or a TSV edge list (shared/graph_export.rs; every node and edge) under
+            // `<data>/exports/`; a write that fails is an error. The acoustic formats (GeoTIFF, GeoJSON, XTF, GSF, NetCDF, detection tables, point clouds, KML, ENICAR …)
+            // need samples, swaths or positions the stored graph does not hold: they still fail below, by name.
+            if matches!(format, SonarExportFormat::GraphML | SonarExportFormat::Cytoscape_JSON | SonarExportFormat::TSV_Network) {
+                let graph = executor.load_graph(graph_id)?;
+                let nodes: Vec<graph_export::XNode> = graph.nodes.iter().map(|n| graph_export::XNode { id: n.node_id, kind: format!("{:?}", n.node_type), label: n.content.clone() }).collect();
+                let edges: Vec<graph_export::XEdge> = graph.edges.iter().map(|e| graph_export::XEdge { from: e.from_node, to: e.to_node, kind: format!("{:?}", e.edge_type), weight: e.weight }).collect();
+                let view = match format { SonarExportFormat::GraphML => graph_export::View::GraphML, SonarExportFormat::Cytoscape_JSON => graph_export::View::CytoscapeJson, _ => graph_export::View::Tsv };
+                return Ok(match graph_export::write("sonar", graph_id, executor.generate_id(), view, &nodes, &edges) {
+                    Ok(path) => SonarModalityOutput { success: true, graph_id: Some(graph_id), export_path: Some(path), ..Default::default() },
+                    Err(e) => SonarModalityOutput { success: false, error: Some(format!("export could not be written: {e}")), ..Default::default() },
+                });
+            }
+            // HONESTY (audit X1): this arm used to return a `/tmp/..` path with `success: true` WITHOUT writing anything. Nothing is written, so it FAILS — naming the format asked for.
             #[allow(unreachable_code, unused_variables)]
-            { return Ok(SonarModalityOutput { success: false, error: Some("sonar export is not implemented: nothing was written (no file exists at any path this arm used to report)".to_string()), ..Default::default() }); }
+            { return Ok(SonarModalityOutput { success: false, error: Some(format!("{:?} has no writer in this pipeline: the stored graph holds no samples, swaths or positions for that format — nothing was written (GraphML, Cytoscape_JSON and TSV_Network are written)", format)), ..Default::default() }); }
             let export_path = format!("/tmp/sonar_export_{}_{:?}.dat", graph_id, format);
             // 2026-11-27: was a FAKE SUCCESS (reported this path; no file was ever written). The writer for this format is not built: refused honestly.
             Ok(SonarModalityOutput { success: false, error: Some(format!("export is not built for this format in this pipeline — no file was written (the old arm reported {export_path} without writing it)")), ..Default::default() })
