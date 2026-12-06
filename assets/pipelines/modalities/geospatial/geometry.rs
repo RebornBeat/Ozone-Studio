@@ -449,6 +449,14 @@ pub fn polygons_touch(a: &GeoPolygon, b: &GeoPolygon, eps_m: f64) -> (bool, f64)
     (true, shared)
 }
 
+/// THE CONTACT RULE (2026-12-05) — the one place the derived region relations and the exact (geodesy) topology block of the graph builder both read: two touching
+/// shells with boundary SHARED above zero are `Borders`; a single-point contact is `Adjacent`. `None` = they do not touch (or one lies in / overlaps the other,
+/// which are other relations). Returns the relation and the shared boundary length in metres.
+pub fn contact_relation(a: &GeoPolygon, b: &GeoPolygon, eps_m: f64) -> Option<(&'static str, f64)> {
+    let (touch, shared) = polygons_touch(a, b, eps_m);
+    touch.then_some((if shared > 0.0 { "Borders" } else { "Adjacent" }, shared))
+}
+
 pub fn polylines_cross(a: &[GeoPoint], b: &[GeoPoint]) -> bool {
     for i in 0..n_segs(a) {
         for j in 0..n_segs(b) {
@@ -689,12 +697,8 @@ pub fn region_relations(polys: &[&GeoPolygon], params: &SpatialParams) -> (Vec<D
                 out.push(DerivedRel { from: j, to: i, rel: "Within", confidence: "certain", method: "polygon-within (vertices+edges+holes)", metric_m: None, tolerance_m: Some(eps) });
             } else if polygons_overlap(a, b, eps) {
                 out.push(DerivedRel { from: i, to: j, rel: "Overlaps", confidence: "certain", method: "edge-crossing/vertex-containment", metric_m: None, tolerance_m: Some(eps) });
-            } else {
-                let (touch, shared) = polygons_touch(a, b, eps);
-                if touch {
-                    let rel = if shared > 0.0 { "Borders" } else { "Adjacent" };
-                    out.push(DerivedRel { from: i, to: j, rel, confidence: "derived", method: "boundary-contact within tolerance", metric_m: Some(shared), tolerance_m: Some(eps) });
-                }
+            } else if let Some((rel, shared)) = contact_relation(a, b, eps) {
+                out.push(DerivedRel { from: i, to: j, rel, confidence: "derived", method: "boundary-contact within tolerance", metric_m: Some(shared), tolerance_m: Some(eps) });
             }
         }
     }
@@ -1598,6 +1602,24 @@ mod tests {
         let far = poly(sq(50.0, 50.0, 1.0), vec![]);
         assert!(!polygons_overlap(&a, &far, 1.0));
         assert_eq!(polygons_touch(&a, &far, 1.0), (false, 0.0));
+    }
+
+    /// The ONE contact rule (2026-12-05): a boundary shared above zero is `Borders`, a single-point contact is `Adjacent`, no contact is no relation — and the derived
+    /// region relations state the same two relations for the same polygons.
+    #[test]
+    fn contact_rule_borders_for_a_shared_boundary_and_adjacent_for_a_point() {
+        let a = poly(sq(0.0, 0.0, 10.0), vec![]);
+        let side = poly(sq(10.0, 0.0, 10.0), vec![]); // shares the x = 10 edge
+        let (rel, shared) = contact_relation(&a, &side, 1.0).unwrap();
+        assert_eq!(rel, "Borders");
+        assert!(shared > 0.0);
+        let corner = poly(sq(10.0, 10.0, 5.0), vec![]); // one corner in common
+        assert_eq!(contact_relation(&a, &corner, 1.0), Some(("Adjacent", 0.0)));
+        let far = poly(sq(50.0, 50.0, 1.0), vec![]);
+        assert_eq!(contact_relation(&a, &far, 1.0), None);
+        let (rels, _) = region_relations(&[&a, &side, &corner], &SpatialParams::default());
+        assert!(rels.iter().any(|r| r.rel == "Borders" && (r.from, r.to) == (0, 1)));
+        assert!(rels.iter().any(|r| r.rel == "Adjacent" && (r.from, r.to) == (0, 2)));
     }
 
     #[test]

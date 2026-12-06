@@ -1945,11 +1945,12 @@ async fn create_graph_with(executor: &PipelineExecutor, analysis: GeoAnalysisRes
                 let rel = geodesy::exact_relation(pa, pb);
                 let mk = |edges: &mut Vec<GeoGraphEdge>, eid: &mut u64, x: u64, y: u64, t: GeoEdgeType| { edges.push(GeoGraphEdge { edge_id: *eid, from_node: x, to_node: y, edge_type: t, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties: { let mut p = HashMap::new(); p.insert("basis".to_string(), serde_json::json!("exact")); p }, ..Default::default() }); *eid += 1; };
                 match rel { "within" => { mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Encloses); } "encloses" => { mk(&mut edges, &mut edge_id, b.0, a.0, GeoEdgeType::Within); mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Encloses); } "overlaps" => mk(&mut edges, &mut edge_id, a.0, b.0, GeoEdgeType::Overlaps), "borders" => {
-                    // 2026-12-05: the exact test says the two shells touch; how much boundary they SHARE decides the type. A shared boundary length above zero is
-                    // Borders; a single-point contact is Adjacent (the rule geometry::region_relations already states — Adjacent was declared but never written).
-                    // Measured on the same two polygons, with the exact test's own contact tolerance (1e-9 of a degree) expressed in metres.
-                    let (touch, shared_m) = match (polys.get(&a.0), polys.get(&b.0)) { (Some(pa), Some(pb)) => geometry::polygons_touch(pa, pb, 1e-9_f64.to_radians() * geometry::EARTH_R_M), _ => (false, 0.0) };
-                    mk(&mut edges, &mut edge_id, a.0, b.0, if touch && shared_m > 0.0 { GeoEdgeType::Borders } else { GeoEdgeType::Adjacent });
+                    // 2026-12-05: the exact test says the two shells touch; how much boundary they SHARE decides the type — the one contact rule
+                    // (geometry::contact_relation): a shared boundary length above zero is Borders, a single-point contact is Adjacent (declared but never written
+                    // before). Measured on the same two polygons with the exact test's own contact tolerance (1e-9 of a degree) expressed in metres. When the
+                    // shared length cannot be measured (no contact found at that tolerance, or a polygon the map does not hold) the exact test's verdict stands: Borders.
+                    let shared = match (polys.get(&a.0), polys.get(&b.0)) { (Some(pa), Some(pb)) => geometry::contact_relation(pa, pb, 1e-9_f64.to_radians() * geometry::EARTH_R_M), _ => None };
+                    mk(&mut edges, &mut edge_id, a.0, b.0, if matches!(shared, Some(("Adjacent", _))) { GeoEdgeType::Adjacent } else { GeoEdgeType::Borders });
                 } _ => {} }
                 continue;
             }                                       // identical boxes: no relation
