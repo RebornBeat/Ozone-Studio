@@ -4264,10 +4264,12 @@ fn steady_state_constants(num: &[f64], den: &[f64], discrete: bool, sample_time:
                     Some(x) => serde_json::json!({ "value": x / t.powi(power as i32), "reason": v["reason"], "note": format!("divided by T^{} (T = {:.3e} s)", power, t) }),
                     None => v,
                 },
-                _ => if v.get("value").map_or(false, |x| x.is_null()) && v["reason"].as_str().map_or(false, |r| r.contains("unbounded")) {
-                    v
-                } else {
-                    serde_json::json!({ "value": serde_json::Value::Null, "reason": "needs the sample time (the discrete velocity/acceleration constants carry a 1/T, respectively 1/T², factor); the model carries none" })
+                _ => match v.get("value").and_then(|x| x.as_f64()) {
+                    // a limit of 0 and an absence do not depend on T: either is reported as it stands
+                    // (2026-12-12: a limit of 0 was first reported as needing the sample time)
+                    Some(x) if x == 0.0 => v,
+                    None => v,
+                    Some(_) => serde_json::json!({ "value": serde_json::Value::Null, "reason": "needs the sample time (the discrete velocity/acceleration constants carry a 1/T, respectively 1/T², factor); the model carries none" }),
                 },
             }
         };
@@ -4304,9 +4306,15 @@ fn pole_on_axis(p: &ComplexNumber, discrete: bool, tol: f64) -> bool {
 }
 
 /// Nyquist encirclement count of −1 by L over the stated grid (positive frequencies, doubled by
-/// the conjugate mirror). Returns (N, P, grid note). Err when the contour cannot be evaluated —
-/// an open-loop pole ON the contour (indentation not implemented) or unconverged poles (P unknown).
+/// the conjugate mirror). Returns (encirclements, P, grid note), the encirclements counted
+/// COUNTER-clockwise positive — the winding of L + 1 around the origin — which the caller turns
+/// into the criterion's clockwise N. Err when the contour cannot be evaluated — a loop that is not
+/// strictly proper (its arc at infinity is not counted), an open-loop pole ON the contour
+/// (indentation not implemented) or unconverged poles (P unknown).
 fn nyquist_encirclements(num: &[f64], den: &[f64], discrete: bool, sample_time: Option<f64>) -> Result<(i32, usize, String), String> {
+    if num.len() >= den.len() {
+        return Err("L is not strictly proper (its numerator's degree is not below its denominator's): the contour's arc at infinity contributes encirclements this count does not see — not computed; the pole verdict stands".into());
+    }
     let poles = durand_kerner(den, DK_DEFAULT_TOL, DK_DEFAULT_MAX_ITER);
     if !poles.converged { return Err(format!("the open-loop poles did not converge (max residual {:.3e}): the unstable-pole count P is unknown", poles.max_residual)); }
     let p_rhp = poles.roots.iter().filter(|p| pole_outside(p, discrete, AXIS_TOL_DEFAULT)).count();
@@ -4464,8 +4472,12 @@ fn compute_stability(req: &StabilityRequest) -> StabilityOutcome {
     } else if let Some(c) = char_roots.as_ref() { used_src = "the UNCONVERGED roots of the characteristic polynomial".to_string(); Some(c) }
     else if let Some(s) = ss_roots.as_ref() { used_src = "the UNCONVERGED eigenvalues of A".to_string(); Some(s) }
     else { None };
+    // (2026-12-12: the eigenvalues of A are compared with the characteristic roots only while the
+    // loop is NOT closed — a closed loop's characteristic polynomial is D ± k·N by construction and
+    // never equals the open-loop A's eigenvalues. The first version compared them always and
+    // reported a disagreement on every consistent closed-loop model.)
     if let (Some(c), Some(s)) = (char_roots.as_ref(), ss_roots.as_ref()) {
-        if c.converged && s.converged && !c.roots.is_empty() && c.roots.len() == s.roots.len() {
+        if !req.close_loop && c.converged && s.converged && !c.roots.is_empty() && c.roots.len() == s.roots.len() {
             let mut matched = 0usize;
             for a in &s.roots {
                 let scale = 1.0 + a.real.hypot(a.imag);
@@ -4514,7 +4526,11 @@ fn compute_stability(req: &StabilityRequest) -> StabilityOutcome {
     // ── Routh–Hurwitz: the continuous cross-check (primary when the pole iteration failed) ──
     let mut routh_array: Option<Vec<Vec<f64>>> = None;
     if discrete {
-        absent.push("Routh–Hurwitz cross-check: it applies to continuous-time s-domain polynomials; this system is discrete-time — the z-plane pole magnitudes carry the verdict".into());
+        // said in both places: the typed result's notes and the open-loop report's absent list
+        // (2026-12-12: it was in the absent list only, so the result a caller reads said nothing)
+        let why = "Routh–Hurwitz cross-check: it applies to continuous-time s-domain polynomials; this system is discrete-time — the z-plane pole magnitudes carry the verdict";
+        absent.push(why.into());
+        notes.push(why.into());
     } else if let Some(cp) = &char_poly {
         if cp.len() >= 2 {
             let rr = routh_report(cp);
@@ -4559,9 +4575,13 @@ fn compute_stability(req: &StabilityRequest) -> StabilityOutcome {
         if l_den.len() >= 2 {
             match nyquist_encirclements(&l_num, &l_den, discrete, req.sample_time) {
                 Ok((n_enc, p_rhp, grid)) => {
-                    let z_enc = n_enc + p_rhp as i32;
-                    nyquist_json = serde_json::json!({ "encirclements_N": n_enc, "open_loop_unstable_poles_P": p_rhp, "Z_equals_N_plus_P": z_enc, "stable_because_Z_is_zero": z_enc == 0, "grid": grid });
-                    notes.push(format!("Nyquist cross-check: N = {} clockwise encirclement(s) of −1, P = {} open-loop unstable pole(s) → Z = N + P = {} closed-loop unstable root(s): {}", n_enc, p_rhp, z_enc, if z_enc == 0 { "consistent with stability" } else { "consistent with instability" }));
+                    // the winding counted above is counter-clockwise positive; the criterion's N is CLOCKWISE
+                    // (2026-12-12: the first version added the counter-clockwise winding as N — it called
+                    // L = 8/((s−1)(s+2)(s+3)), whose closed loop is stable, unstable, and the K = 20 loop stable)
+                    let n_cw = -n_enc;
+                    let z_enc = n_cw + p_rhp as i32;
+                    nyquist_json = serde_json::json!({ "encirclements_N_clockwise": n_cw, "winding_counter_clockwise": n_enc, "open_loop_unstable_poles_P": p_rhp, "Z_equals_N_plus_P": z_enc, "stable_because_Z_is_zero": z_enc == 0, "grid": grid });
+                    notes.push(format!("Nyquist cross-check: N = {} clockwise encirclement(s) of −1, P = {} open-loop unstable pole(s) → Z = N + P = {} closed-loop unstable root(s): {}", n_cw, p_rhp, z_enc, if z_enc == 0 { "consistent with stability" } else { "consistent with instability" }));
                     if (z_enc == 0) != is_stable && !matches!(stype, StabilityType::Unknown) {
                         notes.push("CROSS-CHECK DISAGREEMENT: the Nyquist count and the pole verdict disagree (grid resolution, or a conditionally stable loop); the pole verdict stands".into());
                     }
@@ -4677,9 +4697,13 @@ fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>
         } else {
             // ideal PID structure: C(s) = kd·s + kp + ki/s = (kd·s² + kp·s + ki)/s; without an integral
             // or derivative term it is the plain gain kp (denominator [1], not [1, 0])
-            let m = if ki.is_some() || kd.is_some() { 1usize } else { 0 };
-            let num = if m == 1 {
+            // the integrator exists only with ki; a derivative term alone makes a numerator of degree 1
+            // (2026-12-12: the first version put a denominator of s under every controller that had a kd)
+            let m = if ki.is_some() { 1usize } else { 0 };
+            let num = if ki.is_some() {
                 trim_leading_zeros(vec![kd.unwrap_or(0.0), kp.unwrap_or(0.0), ki.unwrap_or(0.0)])
+            } else if kd.is_some() {
+                trim_leading_zeros(vec![kd.unwrap_or(0.0), kp.unwrap_or(0.0)])
             } else {
                 vec![kp.unwrap_or(0.0)]
             };
@@ -4692,12 +4716,15 @@ fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>
     for n in &graph.nodes {
         if !matches!(n.node_type, ControlNodeType::FeedbackLoopNode) { continue; }
         let label = format!("loop {} ({})", n.node_id, n.content);
-        let plant_edges: Vec<&ControlGraphEdge> = graph.edges.iter().filter(|e| e.to_node == n.node_id && matches!(e.edge_type, ControlEdgeType::ClosedLoopWith)).collect();
+        // the builder (create_graph) writes ClosedLoopWith FROM the loop node TO the plant and Controls
+        // from the controller to the loop (2026-12-12: this first looked for ClosedLoopWith edges INTO
+        // the loop, the opposite direction, and so found no stored loop at all)
+        let plant_edges: Vec<&ControlGraphEdge> = graph.edges.iter().filter(|e| e.from_node == n.node_id && matches!(e.edge_type, ControlEdgeType::ClosedLoopWith)).collect();
         if plant_edges.len() > 1 {
             notes.push(format!("{label}: {} ClosedLoopWith edges name several plants; the first stored one is analysed (cascade composition is not performed)", plant_edges.len()));
         }
         let ctrl_edge = graph.edges.iter().find(|e| e.to_node == n.node_id && matches!(e.edge_type, ControlEdgeType::Controls));
-        let plant = plant_edges.first().and_then(|e| plants.get(&e.from_node)).cloned();
+        let plant = plant_edges.first().and_then(|e| plants.get(&e.to_node)).cloned();
         let Some((p_ss, p_tf, p_disc, p_st)) = plant else {
             notes.push(format!("{label}: no plant reachable through a ClosedLoopWith edge — the loop cannot be analysed"));
             continue;
@@ -4710,6 +4737,9 @@ fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>
         let discrete = p_disc.unwrap_or(false);
         let mixed_rate = c_disc.map_or(false, |cd| cd != discrete);
         if mixed_rate { notes.push(format!("{label}: controller and plant disagree on discrete/continuous time (mixed-rate) — the loop is not closed; the plant is analysed as given")); }
+        if !mixed_rate && c_poly.is_some() && discrete {
+            notes.push(format!("{label}: the controller is stored as gains only, so its polynomial is the ideal continuous-time form (kd·s + kp + ki/s) used here in z — an approximation, since no difference equation is stored on the node"));
+        }
         if c_poly.is_none() && !mixed_rate {
             notes.push(format!("{label}: no controller gains stored — the plant is analysed as given (no closure); a closure needs a ControllerNode with kp/ki/kd"));
         }
@@ -4719,12 +4749,13 @@ fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>
                     let fwd_tf = if !mixed_rate {
                         c_poly.as_ref().map(|(cn, cdn)| TransferFunctionModel { numerator: poly_mul(cn, &pn), denominator: poly_mul(cdn, &pd), ..Default::default() })
                     } else { None };
+                    let closing = fwd_tf.is_some(); // read before the model is moved into the request
                     reqs.push(StabilityRequest {
                         system_name: label,
                         tf: Some(fwd_tf.unwrap_or_else(|| pt.clone())),
                         ss: None,
                         feedback: None,
-                        close_loop: fwd_tf.is_some(),
+                        close_loop: closing,
                         feedback_positive: false,
                         loop_gain: None,
                         discrete,
@@ -5110,10 +5141,18 @@ mod math_tests {
 
     #[test]
     fn routh_reports_which_special_case() {
-        // s³+s²+s+1 = (s+1)(s²+1): the s¹ row pivots on 0 → ε replacement, no sign change → axis pair
+        // s³+s²+s+1 = (s+1)(s²+1): the s¹ row comes out zero throughout (its one genuine entry and its
+        // padding), which is the array's all-zero case; continuing from d/ds of the s² row gives the
+        // first column 1, 1, 2, 1 — the same signs the textbook ε form gives. No sign change, a
+        // special row → not asymptotically stable. (2026-12-12: this first expected the ε label here.)
         let rr = routh_report(&[1.0, 1.0, 1.0, 1.0]);
         assert!(!rr.stable && rr.sign_changes == 0);
-        assert!(rr.special.as_ref().unwrap().contains("zero first element"), "{}", rr.special.as_ref().unwrap());
+        assert!(rr.special.as_ref().unwrap().contains("all-zero row"), "{}", rr.special.as_ref().unwrap());
+        // the ε case — a zero FIRST element with a nonzero entry beside it: s⁴+2s³+2s²+4s+1 has the
+        // s² row [0, 1] (b1 = (2·2 − 1·4)/2 = 0, b2 = (2·1 − 1·0)/2 = 1)
+        let rr_eps = routh_report(&[1.0, 2.0, 2.0, 4.0, 1.0]);
+        assert!(!rr_eps.stable);
+        assert!(rr_eps.special.as_ref().unwrap().contains("zero first element"), "{}", rr_eps.special.as_ref().unwrap());
         // s⁴+2s²+1 = (s²+1)²: the s³ row vanishes entirely → auxiliary-polynomial replacement
         let rr2 = routh_report(&[1.0, 0.0, 2.0, 0.0, 1.0]);
         assert!(!rr2.stable);
@@ -5181,6 +5220,33 @@ mod math_tests {
         // L = 12/(s+2)³: GM > 0, PM > 0 → the Nyquist plot stays off −1 → N = 0, P = 0, Z = 0
         let (n, p, _grid) = nyquist_encirclements(&[12.0], &[1.0, 6.0, 12.0, 8.0], false, None).unwrap();
         assert_eq!((n, p), (0, 0));
+    }
+
+    #[test]
+    fn nyquist_sign_is_clockwise_so_an_unstable_plant_counts_right() {
+        // L = K/((s−1)(s+2)(s+3)) = K/(s³+4s²+s−6): one unstable open-loop pole, P = 1. The count is
+        // counter-clockwise positive and the criterion's N is clockwise, Z = N + P.
+        // K = 8: the closed loop is s³+4s²+s+2, first column 1, 4, 0.5, 2 — stable, Z = 0 — and the
+        //        plot winds once counter-clockwise (it runs from −1.333 under −1 to −0.8 at ω = 1).
+        // K = 20: s³+4s²+s+14, first column 1, 4, −2.5, 14 — two sign changes, Z = 2 — one clockwise
+        //        turn (the curve stays west of −1 up to ω = 1 and passes over it at ω ≈ 1.85).
+        // K = 4: it starts at −0.667, right of −1, and never encircles it: N = 0, Z = 1.
+        // (2026-12-12: the first version of the count added the winding as N, so it called the K = 8
+        // loop unstable and the K = 20 loop stable.)
+        let den = [1.0, 4.0, 1.0, -6.0];
+        let (n8, p8, _) = nyquist_encirclements(&[8.0], &den, false, None).unwrap();
+        assert_eq!((n8, p8), (1, 1), "the K = 8 loop winds once counter-clockwise");
+        let (n20, p20, _) = nyquist_encirclements(&[20.0], &den, false, None).unwrap();
+        assert_eq!((n20, p20), (-1, 1), "the K = 20 loop winds once clockwise");
+        let (n4, _) = match nyquist_encirclements(&[4.0], &den, false, None) { Ok((n, p, _)) => (n, p), Err(e) => panic!("{e}") };
+        assert_eq!(n4, 0, "the K = 4 loop does not encircle −1");
+        // and the full analysis agrees with Routh for the stable one: Z = 0
+        let mut req = req_tf(&[8.0], &den, true);
+        req.method = StabilityMethod::NyquistCriterion;
+        let out = compute_stability(&req);
+        assert!(out.fatal.is_none() && out.analysis.is_stable);
+        assert_eq!(out.open_loop_json["nyquist"]["Z_equals_N_plus_P"], 0);
+        assert_eq!(out.open_loop_json["nyquist"]["encirclements_N_clockwise"], -1);
     }
 
     #[test]

@@ -635,3 +635,23 @@ Reviewed by ONE read-through of the coordinating agent — not the three-pass re
 | dna `FindMotifs` — a letter outside the nucleocode | named; its windows skipped | EDITED | `unknown_sequence_letters_are_named_and_their_windows_skipped` (corrected 2026-12-12: 6 skipped windows, three on each strand) |
 | dna — the superseded algorithms | `molecular_weight_length_rule`, `exact_pattern_search` | EDITED | none: kept, not called. A check to write if they are ever called again — `exact_pattern_search("ACGTACGT", rc, "CGT")` gives (2, 4) and (6, 8) on the forward strand |
 | real data to try both on | — | REAL-DATA | a primer pair with its supplier's Tm (nearest-neighbour, 50 nM salt stated); a JASPAR PFM as `motif_db` against a promoter sequence |
+
+## Rows 2026-12-12 — BUILD 2c part 2, control reviewed. Levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA.
+
+Reviewed by ONE read-through of the coordinating agent — not the three-pass review the earlier batches had. The tests exist in the file and none has been run. Nothing is compiled.
+
+| what | the edit | level | tests written in the file — run these first |
+|---|---|---|---|
+| control `AnalyzeStability` — closure and poles | `poly_mul`, `poly_add`, `durand_kerner` | EDITED | `unity_feedback_closure_moves_the_pole` (pole −2); `feedback_sign_flips_the_closure` (positive feedback, pole at 0, marginal); `imaginary_axis_pair_is_marginal_not_stable`; `discrete_pole_outside_the_unit_circle_is_unstable`; `durand_kerner_reports_ceiling_and_residual` |
+| control — a state-space model | `faddeev_leverrier`, `ss_siso_to_tf` (both pre-existing) | EDITED | `state_space_closure_faddeev_then_durand_kerner` (poles −1.5 ± j0.866, ωn √3, ζ 0.866, re-derived 2026-12-12); with the cross-check gated on an open loop, this test now carries no spurious disagreement note |
+| control — margins and error constants | `open_loop_margins`, `bisect_scalar`, `steady_state_constants` | EDITED | `margins_of_twelve_over_cubic_and_error_constants` (re-derived 2026-12-12: GM 14.54 dB at ω 2√3, ωgc 1.114, PM 92.7°, Kp 1.5); `type_one_velocity_constant` (Kv 2.5) |
+| control — Routh–Hurwitz with the special rows named | `routh_report` | EDITED | `routh_reports_which_special_case` — corrected 2026-12-12: s³+s²+s+1 carries the all-zero label (its s¹ row is zero throughout); the ε case is s⁴+2s³+2s²+4s+1 |
+| control — the Nyquist count and its sign | `nyquist_encirclements` | EDITED | `nyquist_sign_is_clockwise_so_an_unstable_plant_counts_right` (the reviewer's: winding +1 for K = 8, −1 for K = 20, 0 for K = 4, and Z = 0 for the stable loop through the full analysis); `nyquist_counts_zero_encirclements_for_a_stable_loop` |
+| control — a loop that is not strictly proper | refused with the reason | EDITED | none written: call `nyquist_encirclements(&[1.0, 1.0], &[1.0, 2.0], false, None)` and expect an Err naming the arc at infinity — UNTESTED |
+| control — the Lyapunov certificate | `lyapunov_p` | EDITED | `lyapunov_direct_solves_for_p` (P re-derived by hand 2026-12-12) |
+| control — no model anywhere | a failure, not a verdict | EDITED | `no_model_anywhere_is_a_failure_not_a_verdict` |
+| control — zeros, poles and gain | `zp_to_tf`, `complex_poly_from_factors` | EDITED | `zeros_poles_gain_expand_into_polynomials` |
+| control — the caller's tolerance | read and named | EDITED | `caller_tolerance_is_reported_not_dropped` |
+| control — loops read from a stored graph | `loops_from_graph` | EDITED | `graph_loop_closure_with_controller_gain` — the reader's edge direction was corrected 2026-12-12 to the builder's (loop → plant); this test is in the builder's direction and would have failed before |
+| control — a controller with kd but no ki | numerator of degree 1, no integrator | EDITED | none written: a ControllerNode with kp 2 and kd 0.5 should give the polynomial (0.5·s + 2) — UNTESTED |
+| real data to try it on | — | REAL-DATA | a plant transfer function with a measured gain margin, stated in the supplier's datasheet; a stored control graph from `create_graph` whose PlantNode holds model JSON |
