@@ -1504,6 +1504,28 @@ pub enum TextModalityAction {
 fn default_max_keywords() -> usize {
     20
 }
+
+/// 2026-12-12 — SUPERSEDED, kept (algorithms are superseded, never removed): the first ranked list
+/// the standalone ExtractKeywords action returned — the model's terms in reply order, each written
+/// with `frequency: 1` and a relevance read off its list position (`1.0 − 0.05·i`, floored at 0.1),
+/// cut to `max` terms. Not called; `measured_keywords` replaced it.
+#[allow(dead_code)]
+fn rank_by_list_position(terms: Vec<String>, max: Option<usize>) -> Vec<Keyword> {
+    let capped: Vec<String> = match max {
+        Some(n) => terms.into_iter().take(n).collect(),
+        None => terms,
+    };
+    capped
+        .into_iter()
+        .enumerate()
+        .map(|(i, term)| Keyword {
+            term,
+            frequency: 1,
+            relevance: 1.0 - (i as f32 * 0.05).min(0.9),
+            is_phrase: false,
+        })
+        .collect()
+}
 fn default_max_chunk_tokens() -> u32 {
     2000
 }
@@ -2954,6 +2976,7 @@ fn build_entity_outputs(
             "entity_type_reason": etype_reason,
             "located": located.is_some(),
             "reason": reason,
+            "match_mode": located.as_ref().map(|(_, _, m)| *m),
             "offsets_unit": "chars",
             "occurrence_count": located.as_ref().map(|(occ, _, _)| occ.len()),
             "occurrences": occ_json,
@@ -5452,6 +5475,9 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         let llm_terms = self.extract_keywords_from_text(text).await;
         let (mut ranked, mut analysis) =
             measured_keywords(text, candidate_terms, &llm_terms, documents);
+        // how many terms the model's reply contributed, said as a number: 0 may mean the call
+        // failed or that it named no term — the helper reports a failure as an empty list
+        analysis["model_reply_term_count"] = Value::from(llm_terms.len() as u64);
         if ranked.is_empty() {
             return TextModalityOutput {
                 success: false,
@@ -5973,20 +5999,16 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             .join(" ");
 
         // Entities/topics via zero-shot LLM over the cleaned text.
-        let entities = if extract_entities {
+        // (2026-12-12: this mapped `start_offset: e.start_offset.unwrap_or(0)` — an entity the reply
+        // parser left unlocated was written at position 0. The ExtractEntities action's location
+        // report is built here too: the typed list carries located entities only, and the report —
+        // every entity of the model reply, located or not, with the reason — is `entity_reports`.)
+        let (entities, entity_reports): (Vec<Entity>, Option<Value>) = if extract_entities {
             let extracted = self.extract_entities_from_text(&cleaned_text).await;
-            extracted
-                .into_iter()
-                .map(|e| Entity {
-                    text: e.text,
-                    entity_type: EntityType::from_str(&e.entity_type),
-                    start_offset: e.start_offset.unwrap_or(0),
-                    end_offset: e.end_offset.unwrap_or(0),
-                    metadata: HashMap::new(),
-                })
-                .collect()
+            let (located, reports) = build_entity_outputs(&cleaned_text, extracted, &[]);
+            (located, Some(reports))
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
 
         let (topics_raw, topics_source) = if extract_topics {
@@ -6133,6 +6155,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         TextModalityOutput {
             success: true,
             analysis: Some(analysis),
+            entity_reports,
             processed_chunks: Some(all_processed_chunks.clone()),
             updated_chunks: Some(all_processed_chunks),
             modality_detections: Some(all_modality_detections),
@@ -10960,8 +10983,8 @@ mod entity_span_tests {
 // 2026-12-11 — measured keyword + located entity tests. Every expected value
 // below is derived by hand in the comment next to it; all of them run the
 // pure measurement functions (no model call, no runtime needed) except the
-// two end-to-end arm tests, which use the same MockExecutor as the module
-// above.
+// two end-to-end arm tests, which use a canned-keyword mock executor
+// mirroring the sibling module's MockExecutor.
 // ============================================================================
 #[cfg(test)]
 mod keyword_entity_measure_tests {
@@ -10990,21 +11013,23 @@ mod keyword_entity_measure_tests {
     /// "Spam filters hate spam because spam grows." — hand tokenisation:
     /// spam, filters, hate, spam, because, spam, grows = 7 tokens ("because"
     /// is in the method's stop-word floor, so it is not a text-derived
-    /// candidate). "spam" occurs at token positions 0, 3, 5 → count 3,
-    /// term frequency = 3/7. Its occurrences start at chars 0, 18, 31; the
-    /// 42 characters split into (0,9)(9,17)(17,25)(25,33)(33,42) → segments
-    /// 0, 2 and 4 are hit → spread = 3/5. First occurrence char 0 is inside
-    /// the first 20% (8.4 chars) → position component 1.0. No document set
-    /// → idf factor neutral 1.0. relevance = (3/7)·1.0·(3/5)·1.0 ≈ 0.2571 —
-    /// the highest of any candidate here (every other candidate has count
-    /// 1), so "spam" must rank first.
+    /// candidate). The text's own candidate carries its FIRST written form,
+    /// "Spam". It occurs at chars 0, 18 and 31 → count 3, term frequency =
+    /// 3/7; the 42 characters split into (0,9)(9,17)(17,25)(25,33)(33,42), so
+    /// those starts fall in segments 0, 2 and 3 → spread = 3/5. First
+    /// occurrence char 0 is inside the first 20% (8.4 chars) → position
+    /// component 1.0. No document set → idf factor neutral 1.0.
+    /// relevance = (3/7)·1.0·(3/5)·1.0 ≈ 0.2571 — the highest of any
+    /// candidate here (every other candidate has count 1), so it must rank
+    /// first. (2026-12-12: this test first looked the term up as "spam" and
+    /// named segment 4; the candidate is stored as the text writes it.)
     #[test]
     fn word_occurs_three_times_count_tf_spread_and_rank_are_measured() {
         let text = "Spam filters hate spam because spam grows.";
         let (ranked, analysis) = measured_keywords(text, &[], &[], &[]);
         let spam = ranked
             .iter()
-            .find(|m| m.term == "spam")
+            .find(|m| m.term.eq_ignore_ascii_case("spam"))
             .expect("spam must be a text-derived candidate");
         assert_eq!(spam.count, 3);
         let tf = spam.tf.expect("the text has word tokens, tf must be Some");
@@ -11017,14 +11042,14 @@ mod keyword_entity_measure_tests {
         assert!((spread - 0.6f32).abs() < 1e-6, "spread = 3/5, got {}", spread);
         let rel = spam.relevance;
         assert!((rel - (3.0f32 / 7.0f32) * 0.6f32).abs() < 1e-6, "relevance = tf·1·0.6·1, got {}", rel);
-        assert_eq!(spam.match_mode, "mixed_case", "\"Spam\" vs needle \"spam\": one inexact, two exact");
+        assert_eq!(spam.match_mode, "mixed_case", "needle \"Spam\": one exact occurrence, two inexact");
         assert_eq!(spam.df, None, "no document set supplied");
-        assert_eq!(ranked[0].term, "spam");
+        assert_eq!(ranked[0].term, "Spam");
         // the JSON measurement entry agrees with the struct
         let measurements = analysis["measurements"].as_array().expect("measurements array");
         let entry = measurements
             .iter()
-            .find(|m| m["term"] == "spam")
+            .find(|m| m["term"].as_str().map_or(false, |t| t.eq_ignore_ascii_case("spam")))
             .expect("spam in measurements");
         assert_eq!(entry["occurrence_count"], serde_json::json!(3));
         assert_eq!(entry["document_frequency_reason"], serde_json::Value::Null);
@@ -11187,8 +11212,9 @@ mod keyword_entity_measure_tests {
         assert_eq!(spam.df, Some(2), "the action's text + \"spam toast\"");
         let idf = spam.idf.expect("df=2 > 0, idf must be Some");
         assert!((idf - (1.5f32).ln()).abs() < 1e-6, "idf = ln(3/2), got {}", idf);
-        // tf = 2/3; spread: starts 0 and 9 → segments (0,3)(3,6)(6,9)(9,11)
-        // (11,13) hit 0 and 3 → 2/5; first char 0 → position 1.0;
+        // tf = 2/3; spread: starts 0 and 9 → the 13 characters split into (0,3)(3,5)(5,7)(7,10)
+        // (10,13) (2026-12-12: this comment first listed other bounds), which those starts hit
+        // in segments 0 and 3 → 2/5; first char 0 → position 1.0;
         // relevance = (2/3)·(ln1.5/ln3)·(2/5)·1
         let expected = (2.0f32 / 3.0f32) * ((1.5f32).ln() / (3.0f32).ln()) * (2.0f32 / 5.0f32);
         assert!((spam.relevance - expected).abs() < 1e-6);
@@ -11246,7 +11272,7 @@ mod keyword_entity_measure_tests {
         assert_eq!(arr[0]["occurrences"][0]["exact"], serde_json::json!(false));
     }
 
-    /// End-to-end through the arm (MockExecutor answers the keyword prompt
+    /// End-to-end through the arm (KeywordMockExecutor answers the keyword prompt
     /// with ["test", "keyword", "extraction"]): text "testing tested test"
     /// has 3 tokens → text-derived candidates testing, tested and the pairs
     /// "testing tested", "tested test" join the model's three terms = 7

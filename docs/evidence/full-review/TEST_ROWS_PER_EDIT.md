@@ -655,3 +655,21 @@ Reviewed by ONE read-through of the coordinating agent — not the three-pass re
 | control — loops read from a stored graph | `loops_from_graph` | EDITED | `graph_loop_closure_with_controller_gain` — the reader's edge direction was corrected 2026-12-12 to the builder's (loop → plant); this test is in the builder's direction and would have failed before |
 | control — a controller with kd but no ki | numerator of degree 1, no integrator | EDITED | none written: a ControllerNode with kp 2 and kd 0.5 should give the polynomial (0.5·s + 2) — UNTESTED |
 | real data to try it on | — | REAL-DATA | a plant transfer function with a measured gain margin, stated in the supplier's datasheet; a stored control graph from `create_graph` whose PlantNode holds model JSON |
+
+## Rows 2026-12-12 — BUILD 2c part 2, text reviewed. Levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA.
+
+Reviewed by ONE read-through of the coordinating agent — not the three-pass review the earlier batches had. The tests exist in the file and none has been run. Nothing is compiled.
+
+| what | the edit | level | tests written in the file — run these first |
+|---|---|---|---|
+| text `ExtractKeywords` — count, term frequency, spread, position | `keyword_tokens`, `locate_token_sequence`, `measured_keywords` | EDITED | `word_occurs_three_times_count_tf_spread_and_rank_are_measured` (corrected 2026-12-12: the candidate is `Spam`, as the text writes it; tf 3/7, spread 3/5, relevance 0.2571 — re-derived by hand); `frequent_early_term_outranks_rare_late_term_by_stated_formula` (0.36 against 0.032); `phrase_twice_with_different_capitalisation_counts_both` |
+| text — phrases | adjacent word pairs as candidates | EDITED | `phrase_twice_with_different_capitalisation_counts_both` |
+| text — df and idf over a document set | `token_sequence_occurs_ci` | EDITED | `document_set_gives_df_and_natural_log_idf` (df 2, idf ln 1.5) |
+| text — a supplied term that does not occur | measured to 0 with its reasons | EDITED | `supplied_absent_term_is_measured_to_zero_with_reasons` |
+| text — the cap | `max_keywords: Option<usize>` | EDITED | `no_cap_returns_every_ranked_candidate` (7 of 7); `explicit_max_keywords_cap_is_honored_and_stated` (2, the cap recorded) |
+| text — the JSON shape callers send | additive fields | EDITED | `action_json_stays_backward_compatible` |
+| text `ExtractEntities` — location | `build_entity_outputs`, `context_snippet_chars` | EDITED | `absent_entity_is_located_false_with_reason_never_offset_zero`; `entity_twice_second_after_multibyte_char_char_offsets` (0..4 and 30..34 — characters, not bytes); `case_insensitive_fallback_is_located_and_stated` |
+| text — an empty text | a failure for both arms | EDITED | `empty_text_is_an_honest_failure_for_both_arms` |
+| text — the `Analyze` action's entities | the same location report | EDITED | none written through `Analyze` itself (it runs the processing paths first); the report builder is covered by the three entity tests above |
+| text — the superseded list | `rank_by_list_position` | EDITED | none: kept, not called |
+| real data to try both on | — | REAL-DATA | a news article with its own supplied candidate terms and a small document set; a contract with party names to locate |
