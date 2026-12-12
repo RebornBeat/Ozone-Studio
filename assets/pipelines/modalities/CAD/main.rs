@@ -2566,17 +2566,39 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             fn add(checks: &mut Vec<serde_json::Value>, name: &str, outcome: &str, detail: String) {
                 checks.push(serde_json::json!({ "check": name, "outcome": outcome, "detail": detail }));
             }
-            // what a parameter's name says it is
+            // the words of a parameter's name: split at every character that is not a letter or a digit, and at every step from a
+            // lower-case letter or a digit to an upper-case one (`filletRadius` is two words)
+            fn words(name: &str) -> Vec<String> {
+                let mut out: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                for (i, c) in name.char_indices() {
+                    let starts_word = i > 0 && c.is_uppercase() && name[..i].chars().last().map(|p| p.is_lowercase() || p.is_numeric()).unwrap_or(false);
+                    if starts_word && !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                    if c.is_alphanumeric() {
+                        cur.extend(c.to_lowercase());
+                    } else if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                if !cur.is_empty() {
+                    out.push(cur);
+                }
+                out
+            }
+            // what a parameter's name says it is, judged by its whole words: `countersink_diameter` is a size, not a count
             fn kind_of(name: &str) -> Option<&'static str> {
-                let n = name.to_lowercase();
-                if n.contains("angle") {
+                let words = words(name);
+                let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+                if has(&["angle", "angles", "deg", "degrees", "tilt", "taper", "draft", "cone", "rotation", "azimuth", "elevation", "yaw", "roll"]) {
                     Some("angle")
-                } else if n.contains("count") || n.contains("instances") || n.contains("number") || n == "n" || n.ends_with("_n") {
+                } else if has(&["count", "counts", "number", "numbers", "num", "instances", "copies", "occurrences", "repetitions", "qty", "quantity", "n"]) {
                     Some("count")
-                } else if [
+                } else if has(&[
                     "depth", "length", "width", "height", "radius", "diameter", "thickness", "distance", "spacing", "size",
                     "offset", "pitch",
-                ].iter().any(|k| n.contains(k)) {
+                ]) {
                     Some("size")
                 } else {
                     None
@@ -2584,11 +2606,11 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             }
             // the kind of parameter a feature type is built on (the node keeps the type as its own text, so a `Hole { .. }` starts with "Hole")
             fn expects(feature_type: &str) -> Option<&'static str> {
-                if ["Extrude", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole"].iter().any(|t| feature_type.starts_with(t)) {
+                if ["Extrude", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole"].iter().any(|t| feature_type.starts_with(*t)) {
                     Some("size")
                 } else if feature_type.starts_with("Revolve") || feature_type.starts_with("Draft") {
                     Some("angle")
-                } else if ["LinearPattern", "CircularPattern", "CurvePattern"].iter().any(|t| feature_type.starts_with(t)) {
+                } else if ["LinearPattern", "CircularPattern", "CurvePattern"].iter().any(|t| feature_type.starts_with(*t)) {
                     Some("count")
                 } else {
                     None
@@ -2705,33 +2727,54 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                 .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node && matches!(n.node_type, CADNodeType::MaterialNode)))
                 .filter_map(|m| m.material_name.clone())
                 .collect();
-            let part = graph.edges.iter()
+            let parts: Vec<&CADGraphNode> = graph.edges.iter()
                 .filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::Contains))
                 .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.from_node && matches!(n.node_type, CADNodeType::PartNode | CADNodeType::AssemblyNode)))
-                .next();
+                .collect();
             let required_list = required.join(", ");
             let material_check: (&str, String) = if required.is_empty() {
-                ("not applicable", "the feature requires no material".to_string())
+                ("not applicable", "no material requirement of the feature is in the graph".to_string())
+            } else if parts.is_empty() {
+                ("warn", format!("the feature requires {required_list} and no part holding it is in the graph"))
             } else {
-                match part {
-                    None => ("warn", format!("the feature requires {required_list} and no part holding it is in the graph")),
-                    Some(p) => match p.material_name.as_deref() {
-                        None => ("warn", format!("the feature requires {required_list} and its part {} states no material", p.node_id)),
-                        Some(stated) if required.iter().any(|r| r.eq_ignore_ascii_case(stated)) => {
-                            ("pass", format!("the feature requires {required_list} and its part {} states {stated}", p.node_id))
+                // every part holding the feature is judged; a failure anywhere fails, a part stating no material warns
+                let mut judgements: Vec<String> = Vec::new();
+                let mut any_fail = false;
+                let mut any_warn = false;
+                for p in &parts {
+                    match p.material_name.as_deref() {
+                        None => {
+                            any_warn = true;
+                            judgements.push(format!("part {} states no material", p.node_id));
                         }
-                        Some(stated) => ("fail", format!("the feature requires {required_list} and its part {} states {stated}", p.node_id)),
-                    },
+                        Some(stated) if required.iter().any(|r| r.eq_ignore_ascii_case(stated)) => {
+                            judgements.push(format!("part {} states {stated}", p.node_id));
+                        }
+                        Some(stated) => {
+                            any_fail = true;
+                            judgements.push(format!("part {} states {stated}, which is not among those required", p.node_id));
+                        }
+                    }
                 }
+                let outcome = if any_fail { "fail" } else if any_warn { "warn" } else { "pass" };
+                (outcome, format!("the feature requires {required_list}; {}", judgements.join("; ")))
             };
             add(&mut checks, "material", material_check.0, material_check.1);
 
-            // the dimensions on it
+            // the dimensions on it: the nodes at the source of a `DimensionsFeature` edge; one that is not a dimension is named
+            let mut not_dimensions: Vec<String> = Vec::new();
             let dimensions: Vec<&CADGraphNode> = graph.edges.iter()
                 .filter(|e| e.to_node == feature_node_id && matches!(e.edge_type, CADEdgeType::DimensionsFeature))
                 .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.from_node))
+                .filter(|d| {
+                    let is = matches!(d.node_type, CADNodeType::DimensionNode);
+                    if !is {
+                        not_dimensions.push(format!("node {} dimensions the feature and is {:?}, not a dimension", d.node_id, d.node_type));
+                    }
+                    is
+                })
                 .collect();
-            let mut dimension_bad: Vec<String> = Vec::new();
+            let mut dimension_bad: Vec<String> = not_dimensions;
             for d in &dimensions {
                 match d.nominal_value {
                     None => dimension_bad.push(format!("dimension {} states no value", d.node_id)),
@@ -2753,7 +2796,7 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             // the tolerances: on its dimensions, and on the feature itself
             let mut tolerances: Vec<&CADGraphNode> = Vec::new();
             // a tolerance is taken once
-            fn take(c: &CADGraphNode, tolerances: &mut Vec<&CADGraphNode>) {
+            fn take<'a>(c: &'a CADGraphNode, tolerances: &mut Vec<&'a CADGraphNode>) {
                 if matches!(c.node_type, CADNodeType::ToleranceNode) && !tolerances.iter().any(|t| t.node_id == c.node_id) {
                     tolerances.push(c);
                 }
@@ -2817,6 +2860,13 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             // constrained, one left with some is under-constrained, and one taken below none is over-constrained (the constraints
             // beyond six are named). A suppressed constraint removes nothing; a constraint that states no number is counted as
             // unknown, never as zero. Constraints are scoped to the assembly named.
+            // 2026-12-11 (static review): the first version joined constraints to instance nodes only, and the graph builder joins
+            // them to the part or sub-assembly a constraint names — so on every graph the builder makes it found none and called
+            // every component under-constrained. An instance now reaches its constraints through the component it instantiates
+            // (`InstanceOf` / `ChildOf`), with a constraint joined to the instance node itself preferred; where the component is
+            // instantiated more than once the constraints name the component and cannot be assigned to one instance, which is
+            // said. What the assembly node states of its own degrees of freedom is set beside what the constraints account for;
+            // the two are not reconciled here.
             let graph = executor.load_graph(graph_id)?;
             let assembly = graph.nodes.iter().find(|n| n.node_id == assembly_node_id)
                 .ok_or_else(|| format!("SolveConstraints (graph {graph_id}): assembly node {assembly_node_id} is not in the graph"))?;
@@ -2831,26 +2881,36 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             // the assembly's components: the instances it contains
             let members: Vec<&CADGraphNode> = graph.nodes.iter()
                 .filter(|n| matches!(n.node_type, CADNodeType::ComponentInstanceNode)
-                    && graph.edges.iter().any(|e| e.from_node == *assembly_node_id && e.to_node == n.node_id && matches!(e.edge_type, CADEdgeType::Contains)))
+                    && graph.edges.iter().any(|e| e.from_node == assembly_node_id && e.to_node == n.node_id && matches!(e.edge_type, CADEdgeType::Contains)))
                 .collect();
-            // the constraints on them: a constraint node joined to a member by a `ConstrainedBy` or a `ConstrainsComponent` edge
-            let is_constraint = |id: u64| graph.nodes.iter().any(|n| n.node_id == id && matches!(n.node_type, CADNodeType::AssemblyConstraintNode));
-            let is_member = |id: u64| members.iter().any(|m| m.node_id == id);
-            let mut joins: Vec<(u64, &CADGraphNode)> = Vec::new();
-            for e in &graph.edges {
-                if !matches!(e.edge_type, CADEdgeType::ConstrainedBy | CADEdgeType::ConstrainsComponent) {
-                    continue;
-                }
-                if is_member(e.from_node) && is_constraint(e.to_node) {
-                    if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.to_node) {
-                        joins.push((e.from_node, c));
+            // How the builder joins a constraint: the constraint node is joined, by `ConstrainedBy` and `ConstrainsComponent`, to
+            // the part or sub-assembly its two components name, and an instance reaches that component through `InstanceOf` or
+            // `ChildOf`. A constraint added later may be joined to the instance node itself: that is the more exact record.
+            let node_of = |id: u64| graph.nodes.iter().find(|n| n.node_id == id);
+            let component_of = |instance: u64| {
+                graph.edges.iter()
+                    .filter(|e| e.from_node == instance && matches!(e.edge_type, CADEdgeType::InstanceOf | CADEdgeType::ChildOf))
+                    .filter_map(|e| node_of(e.to_node))
+                    .next()
+            };
+            let constraints_of = |id: u64| {
+                let mut found: Vec<&CADGraphNode> = Vec::new();
+                for e in &graph.edges {
+                    let other = if e.from_node == id && matches!(e.edge_type, CADEdgeType::ConstrainedBy) {
+                        e.to_node
+                    } else if e.to_node == id && matches!(e.edge_type, CADEdgeType::ConstrainsComponent) {
+                        e.from_node
+                    } else {
+                        continue;
+                    };
+                    if let Some(c) = node_of(other).filter(|n| matches!(n.node_type, CADNodeType::AssemblyConstraintNode)) {
+                        if !found.iter().any(|f| f.node_id == c.node_id) {
+                            found.push(c);
+                        }
                     }
-                } else if is_member(e.to_node) && is_constraint(e.from_node) {
-                    if let Some(c) = graph.nodes.iter().find(|n| n.node_id == e.from_node) {
-                        joins.push((e.to_node, c));
-                    }
                 }
-            }
+                found
+            };
             // a constraint's live state and the degrees it removes (None when it states no number)
             let live = |c: &CADGraphNode| c.is_suppressed != Some(true) && c.constraint.as_ref().map_or(true, |k| !k.is_suppressed);
             let removes = |c: &CADGraphNode| c.constraint.as_ref().map(|k| k.dof_removed).or(c.dof);
@@ -2859,14 +2919,27 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
             let mut over_constrained = 0usize;
             let mut under_constrained = 0usize;
             let mut fully_constrained = 0usize;
+            // how many instances of this assembly instantiate each component
+            let instances_of = |component: u64| members.iter().filter(|m| component_of(m.node_id).map(|k| k.node_id) == Some(component)).count();
             for m in &members {
-                let mine: Vec<&CADGraphNode> = joins.iter().filter(|(id, _)| *id == m.node_id).map(|(_, c)| *c).collect();
+                // the constraints that hold this instance: those joined to the instance node itself, else those joined to the
+                // component it instantiates
+                let own = constraints_of(m.node_id);
+                let component = component_of(m.node_id);
+                let (used, scope) = if own.is_empty() {
+                    match component {
+                        Some(k) => (constraints_of(k.node_id), "component"),
+                        None => (Vec::new(), "none"),
+                    }
+                } else {
+                    (own, "instance")
+                };
                 let mut seen: Vec<u64> = Vec::new();
                 let mut removed: i64 = 0;
                 let mut suppressed = 0usize;
                 let mut unknown = 0usize;
                 let mut mine_ids: Vec<u64> = Vec::new();
-                for c in mine {
+                for c in used {
                     if seen.contains(&c.node_id) {
                         continue;
                     }
@@ -2881,47 +2954,116 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                         None => unknown += 1,
                     }
                 }
-                // six degrees of freedom less what the live constraints remove; a constraint with an unknown count leaves the rest unknown
+                // six degrees of freedom less what the live constraints remove; a constraint with an unknown count leaves the rest
+                // unknown; an instance whose component is not in the graph cannot be followed to its constraints at all
                 let known = unknown == 0;
                 let remaining = 6 - removed;
-                let state = if removed > 6 { "over-constrained" } else if !known { "not decidable" } else if remaining == 0 { "fully constrained" } else { "under-constrained" };
+                let state = if scope == "none" {
+                    "not decidable"
+                } else if removed > 6 {
+                    "over-constrained"
+                } else if !known {
+                    "not decidable"
+                } else if remaining == 0 {
+                    "fully constrained"
+                } else {
+                    "under-constrained"
+                };
                 match state {
                     "over-constrained" => over_constrained += 1,
                     "under-constrained" => under_constrained += 1,
                     "fully constrained" => fully_constrained += 1,
                     _ => {}
                 }
+                let siblings = component.map(|k| instances_of(k.node_id)).unwrap_or(0);
+                let split = if scope == "component" && siblings > 1 {
+                    Some(format!(
+                        "the constraints name the component, which this assembly instantiates {siblings} times: which instance each holds is not stated, so these are the component's figures and not this instance's alone"
+                    ))
+                } else {
+                    None
+                };
                 components.push(serde_json::json!({
                     "component": m.node_id,
                     "component_name": m.content,
+                    "instantiates": component.map(|k| k.node_id),
+                    "constraint_scope": scope,
+                    "instances_of_the_component": siblings,
+                    "instance_split": split,
                     "constraints": mine_ids,
                     "suppressed_constraints": suppressed,
                     "constraints_without_a_count": unknown,
                     "degrees_removed": removed,
-                    "degrees_remaining": if known { serde_json::json!(remaining.max(0)) } else { serde_json::Value::Null },
+                    "degrees_remaining": if known && scope != "none" { serde_json::json!(remaining.max(0)) } else { serde_json::Value::Null },
                     "degrees_beyond_six": if removed > 6 { serde_json::json!(removed - 6) } else { serde_json::Value::Null },
                     "state": state,
                 }));
             }
-            // each constraint once, with the components it joins
+            // each constraint once: the nodes it is joined to and how they are related to this assembly
+            let mut joins: Vec<(u64, u64, &'static str)> = Vec::new();
+            for m in &members {
+                for c in constraints_of(m.node_id) {
+                    joins.push((m.node_id, c.node_id, "the instance"));
+                }
+                if let Some(k) = component_of(m.node_id) {
+                    for c in constraints_of(k.node_id) {
+                        joins.push((k.node_id, c.node_id, "the component an instance instantiates"));
+                    }
+                }
+            }
+            for c in constraints_of(assembly_node_id) {
+                joins.push((assembly_node_id, c.node_id, "the assembly"));
+            }
             let mut constraint_rows: Vec<serde_json::Value> = Vec::new();
             let mut listed: Vec<u64> = Vec::new();
-            for (_, c) in &joins {
-                if listed.contains(&c.node_id) {
+            for (_, cid, _) in &joins {
+                if listed.contains(cid) {
                     continue;
                 }
-                listed.push(c.node_id);
-                let joined: Vec<u64> = joins.iter().filter(|(_, k)| k.node_id == c.node_id).map(|(id, _)| *id).collect();
+                listed.push(*cid);
+                let c = node_of(*cid);
                 constraint_rows.push(serde_json::json!({
-                    "constraint": c.node_id,
-                    "kind": c.constraint.as_ref().map(|k| format!("{:?}", k.constraint_type)),
-                    "components": joined,
-                    "live": live(c),
-                    "degrees_removed": removes(c),
+                    "constraint": cid,
+                    "kind": c.and_then(|c| c.constraint.as_ref()).map(|k| format!("{:?}", k.constraint_type)),
+                    "names_components": c.and_then(|c| c.constraint.as_ref()).map(|k| serde_json::json!([k.component_a_id, k.component_b_id])),
+                    "joined_to": joins.iter().filter(|(_, k, _)| k == cid).map(|(j, _, how)| serde_json::json!({ "node": j, "as": how })).collect::<Vec<_>>(),
+                    "live": c.map(|c| live(c)),
+                    "degrees_removed": c.and_then(|c| removes(c)),
                 }));
             }
+            // what the constraints account for over the whole assembly, each live constraint once
+            let mut accounted: i64 = 0;
+            let mut uncounted = 0usize;
+            for id in &listed {
+                if let Some(c) = node_of(*id) {
+                    if live(c) {
+                        match removes(c) {
+                            Some(d) => accounted += d as i64,
+                            None => uncounted += 1,
+                        }
+                    }
+                }
+            }
+            // what the assembly node states of itself: its degree of freedom on the node, and `fully=` in its text
+            let stated_dof = assembly.dof;
+            let stated_fully = assembly.content.find("fully=")
+                .and_then(|at| assembly.content[at + 7..].split(|c: char| c == ' ' || c == ';').next())
+                .map(|t| t == "true");
+            let live_count = listed.iter().filter(|id| node_of(**id).map(|c| live(c)).unwrap_or(false)).count();
+            let uncounted_note = if uncounted > 0 { format!(", and {uncounted} state(s) no number") } else { String::new() };
+            let agreement = match stated_dof {
+                None => "the assembly node states no degree of freedom of its own".to_string(),
+                Some(d) if listed.is_empty() => format!(
+                    "the assembly node states dof={d} (fully={stated_fully:?}) and no constraint in the graph touches this assembly: the stated figure is the node's own, and nothing here accounts for it"
+                ),
+                Some(d) => format!(
+                    "the assembly node states dof={d} (fully={stated_fully:?}); the graph's constraints account for {accounted} degree-removal(s) over {live_count} live constraint(s){uncounted_note}. The two are stated side by side and not reconciled: no position was solved to confirm either"
+                ),
+            };
             let status = if members.is_empty() {
                 "no components"
+            } else if listed.is_empty() {
+                "no constraint in the graph touches this assembly"
             } else if over_constrained > 0 {
                 "over-constrained"
             } else if under_constrained > 0 {
@@ -2942,10 +3084,14 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
                     "under_constrained": under_constrained,
                     "over_constrained": over_constrained,
                     "constraints": constraint_rows.len(),
-                    "constraints_checked": constraint_rows.len(),
+                    "constraints_checked": listed.len(),
+                    "assembly_states": { "degrees_of_freedom": stated_dof, "fully_constrained": stated_fully },
+                    "constraints_account_for_degrees": if uncounted > 0 { serde_json::Value::Null } else { serde_json::json!(accounted) },
+                    "constraints_without_a_count": uncounted,
+                    "statement_against_constraints": agreement,
                     "each_component": components,
                     "each_constraint": constraint_rows,
-                    "basis": "decided from the stored graph: each instance has six degrees of freedom, each live constraint removes the number it states; no position was solved (the graph holds constraints, not geometry)",
+                    "basis": "decided from the stored graph: each instance has six degrees of freedom, each live constraint removes the number it states; a constraint is reached through the component the instance instantiates unless it is joined to the instance itself; no position was solved (the graph holds constraints, not geometry)",
                 })),
                 ..Default::default()
             })

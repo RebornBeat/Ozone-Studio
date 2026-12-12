@@ -2771,8 +2771,8 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             // material and a texture set were refused. Now each source is analysed for what it states. The analysis of a
             // metallic-roughness parameter set is the model's own arithmetic — the reflectance at normal incidence, the diffuse
             // albedo, the GGX alpha, the surface class — and a range check on every parameter; a graph material is read from its
-            // node's text; a texture set is read from its maps (decoded with the image crate and scaled down to at most 256
-            // pixels a side for the statistics): the mean albedo, the mean roughness and metallicity by the glTF channel
+            // node's text; a texture set is read from its maps (decoded with the image crate, every statistic over all of its
+            // texels): the mean albedo, the mean roughness and metallicity by the glTF channel
             // convention, the mean occlusion, the mean normal and how flat the map is, the mean emission. A value the source does
             // not state is absent; a map that cannot be read is named with its reason.
             // The metallic-roughness model's arithmetic on the parameters as stated. A parameter the source does not state is None,
@@ -2780,7 +2780,9 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             fn pbr_analysis(base_color: Option<[f32; 4]>, metallic: Option<f32>, roughness: Option<f32>, alpha: Option<f32>, emissive: Option<[f32; 3]>) -> serde_json::Value {
                 let mut out_of_range: Vec<String> = Vec::new();
                 let mut range = |name: String, v: f32| {
-                    if !(0.0..=1.0).contains(&v) {
+                    if !v.is_finite() {
+                        out_of_range.push(format!("{name} {v} is not a finite number"));
+                    } else if !(0.0..=1.0).contains(&v) {
                         out_of_range.push(format!("{name} {v} is outside [0, 1]"));
                     }
                 };
@@ -2798,10 +2800,17 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                         range(format!("base color component {i}"), *v);
                     }
                 }
-                // a dielectric reflects 0.04 at normal incidence, a metal its base colour, a blend the mix
+                // a value that is not a finite number takes no part in what follows: every figure derived from it would be
+                // absent or wrong (a NaN metallicity is not "a dielectric")
+                let base_color = base_color.filter(|c| c.iter().all(|v| v.is_finite()));
+                let metallic = metallic.filter(|m| m.is_finite());
+                let roughness = roughness.filter(|r| r.is_finite());
+                let alpha = alpha.filter(|a| a.is_finite());
+                let emissive = emissive.filter(|e| e.iter().all(|v| v.is_finite()));
+                // a dielectric reflects 0.04 at normal incidence, a metal its base colour, a blend the mix; with no base
+                // colour stated a metal's reflectance is not known, and is absent
                 let f0 = match (base_color, metallic) {
                     (Some(c), Some(m)) => Some([0.04 * (1.0 - m) + c[0] * m, 0.04 * (1.0 - m) + c[1] * m, 0.04 * (1.0 - m) + c[2] * m]),
-                    (None, Some(m)) => Some([0.04 * (1.0 - m); 3]),
                     _ => None,
                 };
                 // the diffuse albedo is the base colour a metal keeps none of
@@ -2820,58 +2829,71 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                     "out_of_range": out_of_range,
                 })
             }
-            // One texture map read from disk: its size, and its pixels scaled down to at most 256 pixels a side.
-            fn read_map(path: &str) -> Result<(u32, u32, image::DynamicImage), String> {
-                let img = image::open(path).map_err(|e| format!("{path}: {e}"))?;
-                let (w, h) = (img.width(), img.height());
-                Ok((w, h, img.thumbnail(256, 256)))
+            // Every statistic a map can carry, summed over ALL of its texels — never over a subsample (the crate's thumbnail
+            // keeps one source pixel per target pixel): the sum of each 8-bit channel as stored and in linear light, and for a
+            // normal map the mean of its unit normals and the share of texels within 15° of flat (the +Z axis).
+            struct MapStats {
+                width: u32,
+                height: u32,
+                texels: usize,
+                channel_sum: [f64; 4],
+                linear_sum: [f64; 4],
+                normal_texels: usize,
+                mean_normal: [f64; 3],
+                flat: usize,
             }
-            fn mean_rgb(buf: &image::RgbImage) -> [f64; 3] {
-                let n = ((buf.width() * buf.height()) as f64).max(1.0);
-                let mut s = [0f64; 3];
+            // sRGB (IEC 61966-2-1) to linear light
+            fn to_linear(c: f64) -> f64 {
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            }
+            // One texture map read from disk as 8-bit RGBA; the decoded image is not kept beyond its sums.
+            fn read_map(path: &str) -> Result<MapStats, String> {
+                let buf = image::open(path).map_err(|e| format!("{path}: {e}"))?.into_rgba8();
+                let (w, h) = (buf.width(), buf.height());
+                let mut s = MapStats {
+                    width: w, height: h, texels: w as usize * h as usize,
+                    channel_sum: [0.0; 4], linear_sum: [0.0; 4], normal_texels: 0, mean_normal: [0.0; 3], flat: 0,
+                };
+                let mut normal_sum = [0f64; 3];
+                let flat_z = 15f64.to_cos();
                 for p in buf.pixels() {
-                    for a in 0..3 {
-                        s[a] += p.0[a] as f64 / 255.0;
+                    for a in 0..4 {
+                        s.channel_sum[a] += p.0[a] as f64 / 255.0;
                     }
-                }
-                [s[0] / n, s[1] / n, s[2] / n]
-            }
-            fn mean_channel(buf: &image::RgbImage, channel: usize) -> f64 {
-                let n = ((buf.width() * buf.height()) as f64).max(1.0);
-                buf.pixels().map(|p| p.0[channel] as f64 / 255.0).sum::<f64>() / n
-            }
-            // the luminance of a grey map, by the Rec. 709 weights
-            fn mean_luminance(buf: &image::RgbImage) -> f64 {
-                let m = mean_rgb(buf);
-                0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]
-            }
-            // A normal map: the mean of its unit normals, and the share of its texels within 15° of flat (the +Z axis).
-            fn normal_stats(buf: &image::RgbImage) -> serde_json::Value {
-                let mut sum = [0f64; 3];
-                let mut flat = 0usize;
-                let mut texels = 0usize;
-                for p in buf.pixels() {
+                    // alpha is linear as stored; the three colour channels of a glTF colour texture are stored sRGB-encoded
+                    s.linear_sum[0] += to_linear(p.0[0] as f64 / 255.0);
+                    s.linear_sum[1] += to_linear(p.0[1] as f64 / 255.0);
+                    s.linear_sum[2] += to_linear(p.0[2] as f64 / 255.0);
+                    s.linear_sum[3] += p.0[3] as f64 / 255.0;
                     let v = [p.0[0] as f64 / 127.5 - 1.0, p.0[1] as f64 / 127.5 - 1.0, p.0[2] as f64 / 127.5 - 1.0];
                     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                    if len < 1e-6 {
+                    // a texel that encodes a normal decodes to about unit length; one that decodes to less than half of that
+                    // encodes no direction (a grey or a colour where a normal map was expected): counted, not interpreted
+                    if len < 0.5 {
                         continue;
                     }
                     let u = [v[0] / len, v[1] / len, v[2] / len];
                     for a in 0..3 {
-                        sum[a] += u[a];
+                        normal_sum[a] += u[a];
                     }
-                    if u[2] >= 15f64.to_cos() {
-                        flat += 1;
+                    if u[2] >= flat_z {
+                        s.flat += 1;
                     }
-                    texels += 1;
+                    s.normal_texels += 1;
                 }
-                let d = (texels.max(1)) as f64;
-                serde_json::json!({
-                    "mean_normal": [sum[0] / d, sum[1] / d, sum[2] / d],
-                    "texels": texels,
-                    "texels_within_15_deg_of_flat": flat,
-                    "flat_share": flat as f64 / d,
-                })
+                let d = (s.normal_texels.max(1)) as f64;
+                for a in 0..3 {
+                    s.mean_normal[a] = normal_sum[a] / d;
+                }
+                Ok(s)
+            }
+            // the mean of one channel over every texel of the map, as stored
+            fn mean(s: &MapStats, channel: usize) -> f64 {
+                s.channel_sum[channel] / (s.texels.max(1)) as f64
+            }
+            // the mean of one channel over every texel of the map, in linear light
+            fn mean_linear(s: &MapStats, channel: usize) -> f64 {
+                s.linear_sum[channel] / (s.texels.max(1)) as f64
             }
 
             match data {
@@ -2935,7 +2957,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                             "node": material_node_id,
                             "name": name,
                             "material": analysis,
-                            "basis": "read from the material node's own text, at the two decimals the text keeps; the node states no base colour, so the reflectance and the diffuse albedo are absent",
+                            "basis": "read from the material node's own text, at the precision the text carries; the node states no base colour, so the reflectance and the diffuse albedo are absent",
                         })),
                         ..Default::default()
                     })
@@ -2951,13 +2973,13 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                     }
                     let mut maps: Vec<serde_json::Value> = Vec::new();
                     let mut unreadable: Vec<serde_json::Value> = Vec::new();
-                    // a map by its role; one that cannot be read is named and left out
-                    let mut load = |role: &str, path: &Option<String>| -> Option<(u32, u32, image::DynamicImage)> {
+                    // a map by its role; one that cannot be read is named and left out; each is decoded alone and dropped after its sums
+                    let mut load = |role: &str, path: &Option<String>| -> Option<MapStats> {
                         let path = path.as_ref()?;
                         match read_map(path) {
-                            Ok((w, h, img)) => {
-                                maps.push(serde_json::json!({ "map": role, "path": path, "width": w, "height": h }));
-                                Some((w, h, img))
+                            Ok(stats) => {
+                                maps.push(serde_json::json!({ "map": role, "path": path, "width": stats.width, "height": stats.height, "texels": stats.texels }));
+                                Some(stats)
                             }
                             Err(e) => {
                                 unreadable.push(serde_json::json!({ "map": role, "path": path, "reason": e }));
@@ -2979,34 +3001,26 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                             ..Default::default()
                         });
                     }
-                    // the albedo: the mean colour and the mean alpha
-                    let base_color = albedo_img.as_ref().map(|(_, _, img)| {
-                        let b = img.to_rgba8();
-                        let n = ((b.width() * b.height()) as f64).max(1.0);
-                        let mut s = [0f64; 4];
-                        for p in b.pixels() {
-                            for a in 0..4 {
-                                s[a] += p.0[a] as f64 / 255.0;
-                            }
-                        }
-                        [s[0] / n, s[1] / n, s[2] / n, s[3] / n]
-                    });
-                    // glTF's channel convention: in the metallic-roughness map the roughness is the green channel and the
-                    // metallicity the blue, whether or not the set names the map twice; a metallic map given on its own is a grey
-                    // map, read by its luminance
+                    // the albedo: the mean colour in linear light and the mean alpha over every texel
+                    let base_color = albedo_img.as_ref().map(|s| [mean_linear(s, 0), mean_linear(s, 1), mean_linear(s, 2), mean_linear(s, 3)]);
+                    // glTF's channel convention: the roughness is the green channel and the metallicity the blue of the
+                    // metallic-roughness map, whichever map states it (a grey metallic map carries the same value in every channel)
                     let packed = match (&roughness, &metallic) {
                         (Some(a), Some(b)) => a == b,
                         _ => false,
                     };
-                    let roughness_mean = roughness_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 1));
-                    let metallic_mean = if packed || (roughness_img.is_some() && metallic.is_none()) {
-                        roughness_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 2))
-                    } else {
-                        metallic_img.as_ref().map(|(_, _, img)| mean_luminance(&img.to_rgb8()))
-                    };
-                    let ao_mean = ao_img.as_ref().map(|(_, _, img)| mean_channel(&img.to_rgb8(), 0));
-                    let emissive_mean = emissive_img.as_ref().map(|(_, _, img)| mean_rgb(&img.to_rgb8()));
-                    let normal = normal_img.as_ref().map(|(_, _, img)| normal_stats(&img.to_rgb8()));
+                    let roughness_mean = roughness_img.as_ref().map(|s| mean(s, 1));
+                    let metallic_from = if packed || (roughness_img.is_some() && metallic.is_none()) { roughness_img.as_ref() } else { metallic_img.as_ref() };
+                    let metallic_mean = metallic_from.map(|s| mean(s, 2));
+                    let ao_mean = ao_img.as_ref().map(|s| mean(s, 0));
+                    let emissive_mean = emissive_img.as_ref().map(|s| [mean_linear(s, 0), mean_linear(s, 1), mean_linear(s, 2)]);
+                    let normal = normal_img.as_ref().map(|s| serde_json::json!({
+                        "mean_normal": s.mean_normal,
+                        "texels": s.texels,
+                        "texels_without_a_direction": s.texels - s.normal_texels,
+                        "texels_within_15_deg_of_flat": s.flat,
+                        "flat_share": s.flat as f64 / (s.normal_texels.max(1)) as f64,
+                    }));
                     let to_f32 = |v: Option<f64>| v.map(|x| x as f32);
                     let analysis = pbr_analysis(
                         base_color.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]),
@@ -3016,12 +3030,14 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                     );
                     let name = albedo.as_ref().and_then(|p| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()))
                         .unwrap_or_else(|| "texture_set".to_string());
+                    // where no map states a value, the glTF 2.0 default stands (base colour [1,1,1,1], metallic 1, roughness 1,
+                    // emission [0,0,0]) — a specification's default, named in the note, never a measurement
                     let mat = MaterialInfo {
                         material_id: executor.generate_id(), name,
-                        base_color: base_color.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]).unwrap_or([0.0; 4]),
-                        metallic: metallic_mean.unwrap_or(0.0) as f32,
-                        roughness: roughness_mean.unwrap_or(0.0) as f32,
-                        alpha: base_color.map(|c| c[3] as f32).unwrap_or(0.0),
+                        base_color: base_color.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]).unwrap_or([1.0; 4]),
+                        metallic: metallic_mean.unwrap_or(1.0) as f32,
+                        roughness: roughness_mean.unwrap_or(1.0) as f32,
+                        alpha: base_color.map(|c| c[3] as f32).unwrap_or(1.0),
                         emission: emissive_mean.map(|e| [e[0] as f32, e[1] as f32, e[2] as f32]).unwrap_or([0.0; 3]),
                         ..Default::default()
                     };
@@ -3031,7 +3047,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                             materials: vec![mat],
                             processing_notes: vec![
                                 format!("{given} map(s) given, {} read, {} not", maps.len(), unreadable.len()),
-                                "means over each map scaled down to at most 256 pixels a side; MaterialInfo fields no map states are 0, and query_result states which are absent".to_string(),
+                                "means over every texel of each map, in linear light for the albedo and the emission; where no map states a value MaterialInfo takes the glTF 2.0 default (base colour [1,1,1,1], metallic 1, roughness 1, emission [0,0,0]) and query_result states which are absent".to_string(),
                             ],
                             ..Default::default()
                         }),
@@ -3040,15 +3056,15 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                             "maps": maps,
                             "unreadable": unreadable,
                             "statistics": {
-                                "albedo_mean_rgba": base_color,
+                                "albedo_mean_rgba_linear": base_color,
                                 "roughness_mean": roughness_mean,
                                 "metallic_mean": metallic_mean,
                                 "occlusion_mean": ao_mean,
-                                "emissive_mean_rgb": emissive_mean,
+                                "emissive_mean_rgb_linear": emissive_mean,
                                 "normal": normal,
                             },
                             "material": analysis,
-                            "basis": "each map decoded and scaled down to at most 256 pixels a side; glTF's channel convention: in the metallic-roughness map the roughness is the green channel and the metallicity the blue; a metallic map given on its own is read by its luminance (Rec. 709); a normal map's texels are counted flat within 15 degrees of the +Z axis",
+                            "basis": "each map decoded in full as 8-bit RGBA, every statistic over all of its texels; the albedo and the emission are means in linear light (each texel decoded from sRGB, IEC 61966-2-1, before it is averaged) and the other maps are linear as stored; glTF's channel convention: the roughness is the green channel and the metallicity the blue, of the metallic-roughness map or of whichever map states it; a normal map's texels are counted flat within 15 degrees of the +Z axis, and a texel that decodes to less than half a unit of length encodes no direction",
                         })),
                         ..Default::default()
                     })
@@ -3806,11 +3822,12 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                 });
             }
             let centroid = [sum[0] / kept as f64, sum[1] / kept as f64, sum[2] / kept as f64];
+            // in f64: two finite f32 extents can differ by more than f32 holds, and the difference would overflow to infinity
             let box3d = BoundingBox3D {
                 min: [min[0] as f64, min[1] as f64, min[2] as f64],
                 max: [max[0] as f64, max[1] as f64, max[2] as f64],
-                center: [(min[0] + max[0]) as f64 / 2.0, (min[1] + max[1]) as f64 / 2.0, (min[2] + max[2]) as f64 / 2.0],
-                size: [(max[0] - min[0]) as f64, (max[1] - min[1]) as f64, (max[2] - min[2]) as f64],
+                center: [(min[0] as f64 + max[0] as f64) / 2.0, (min[1] as f64 + max[1] as f64) / 2.0, (min[2] as f64 + max[2] as f64) / 2.0],
+                size: [max[0] as f64 - min[0] as f64, max[1] as f64 - min[1] as f64, max[2] as f64 - min[2] as f64],
             };
             graph.nodes.push(ThreeDGraphNode {
                 node_id: pc_nid, node_type: ThreeDNodeType::Mesh,
@@ -3836,6 +3853,8 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                 "depth" => ThreeDEdgeType::FusedFromDepth,
                 _ => ThreeDEdgeType::FusedFromSensor,
             };
+            // the type's name is taken before the type itself is moved into the edge
+            let source_edge = format!("{etype:?}");
             let mut source_properties = HashMap::new();
             if matches!(etype, ThreeDEdgeType::FusedFromSensor) {
                 source_properties.insert("source".to_string(), serde_json::json!(source));
@@ -3885,7 +3904,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                 query_result: Some(serde_json::json!({
                     "node": pc_nid,
                     "source": source_modality,
-                    "source_edge": format!("{etype:?}"),
+                    "source_edge": source_edge,
                     "points": point_cloud_data.len(),
                     "points_kept": kept,
                     "points_not_a_finite_number": not_numbers,
