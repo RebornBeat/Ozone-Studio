@@ -3820,8 +3820,9 @@ const KERNEL_RX_PIXEL_BOUND: usize = 2000;
 /// whole deviation). 2026-12-12: the 2026-12-11 build inverted the UNcentred K, which is not this
 /// form. K̂ has rank ≤ N − 1, where the paper uses the pseudo-inverse from an eigendecomposition;
 /// this implementation ridges the diagonal by λ = 1e-6·trace(K)/N (stated) and inverts by Gauss–Jordan.
-/// The work is ≈ 2·N³ arithmetic operations and 2·N²·8 bytes held at once (the matrix and its
-/// augmented copy): above `KERNEL_RX_PIXEL_BOUND` pixels the run is refused with the count instead of
+/// The work is ≈ 3·N³ arithmetic operations (2·N³ to invert the augmented matrix, N³ for the scores)
+/// and, at the peak, the gram matrix, its centred copy and the augmented copy the inverter builds:
+/// 4·N²·8 bytes. Above `KERNEL_RX_PIXEL_BOUND` pixels the run is refused with both counts instead of
 /// silently running for hours — tile the scene.
 fn kernel_rx_scores(pixels: &[Vec<f64>], bands: usize, gamma: f64) -> Result<Vec<f64>, String> {
     let npx = pixels.len();
@@ -3829,9 +3830,11 @@ fn kernel_rx_scores(pixels: &[Vec<f64>], bands: usize, gamma: f64) -> Result<Vec
     if !(gamma.is_finite() && gamma > 0.0) { return Err(format!("the RBF kernel needs a finite positive γ (got {gamma}): exp(−γ‖x−z‖²) is a kernel for no other value")); }
     if npx > KERNEL_RX_PIXEL_BOUND {
         return Err(format!(
-            "the kernel RX needs the {npx}×{npx} gram matrix centred and inverted: ≈ {:.2e} arithmetic operations (2·N³) and {:.1} MiB held at once (2·N²·8 bytes) — above this implementation's computability bound ({KERNEL_RX_PIXEL_BOUND} pixels = 1.6e10 operations, 64 MiB); no score was computed. Tile the scene",
-            2.0 * (npx as f64).powi(3),
-            npx as f64 * npx as f64 * 16.0 / 1048576.0,
+            "the kernel RX needs the {npx}×{npx} gram matrix centred and inverted: ≈ {:.2e} arithmetic operations (3·N³: 2·N³ to invert the augmented matrix, N³ for the scores) and {:.1} MiB held at once (4·N²·8 bytes) — above this implementation's computability bound ({KERNEL_RX_PIXEL_BOUND} pixels = {:.1e} operations, {:.1} MiB); no score was computed. Tile the scene",
+            3.0 * (npx as f64).powi(3),
+            npx as f64 * npx as f64 * 32.0 / 1048576.0,
+            3.0 * (KERNEL_RX_PIXEL_BOUND as f64).powi(3),
+            KERNEL_RX_PIXEL_BOUND as f64 * KERNEL_RX_PIXEL_BOUND as f64 * 32.0 / 1048576.0,
         ));
     }
     let mut k = vec![vec![0.0f64; npx]; npx];
