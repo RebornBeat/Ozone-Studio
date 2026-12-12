@@ -80,3 +80,9 @@ explicitly absent, and it is counted by a script kept here.
 |---|---|
 | `note_add.py <kind> <title> <body-file> [file …]` | sends one note to the shared-context server over stdio (initialize, initialized, `note_add`) — for a session where the MCP tools are not exposed; run from the repository root |
 | `thermal_fuse_apply.py` | the guarded, bottom-up edit that applied the thermal fusion (BUILD 2c part 1); kept as the record of that edit, not to be run again |
+
+## Added 2026-12-12
+
+| script | what it does |
+|---|---|
+| `record_batch.py --recount <text> --real-list <text> --hash <hash> --row-file <file> --tests-file <file> --checklist-file <file> [--new-hash <text>] [apply]` | records one reviewed batch by script: rebuilds the register's totals paragraph from its table (a compound label counts by its first word, as every count there has), fills the ledger's one open placeholder with the hash, inserts the batch's ledger row after it, and appends the TEST_ROWS section and the CHECKLIST entry — additively, nothing rewritten; dry run unless `apply`. First used for the eeg and network review (`6918732`) |

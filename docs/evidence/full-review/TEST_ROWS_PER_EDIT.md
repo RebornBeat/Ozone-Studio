@@ -600,3 +600,19 @@ Reviewed by ONE read-through of the coordinating agent — not the three-pass re
 | network `PathAnalysis` — a request that cannot be answered | success false with what was found | EDITED | `unknown_node_id_unreachable_target_fail_with_what_was_found` |
 | network `PathAnalysis` — more paths than one run enumerates | `EVERY_PATH_ENUMERATION_LIMIT` | EDITED | none written: it needs a graph with more than 10 000 loopless paths between two nodes, which was not built for a unit test — this path is UNTESTED |
 | real data to try both on | — | REAL-DATA | a `.set` or `.edf` recording with its events; a stored network graph with `avg_latency_ms` on its service edges |
+
+## Rows 2026-12-12 — BUILD 2c part 2, biology reviewed. Levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA.
+
+Reviewed by ONE read-through of the coordinating agent — not the three-pass review the earlier batches had. The tests exist in the file and none has been run. Nothing is compiled.
+
+| what | the edit | level | tests written in the file — run these first |
+|---|---|---|---|
+| biology `AnalyzeSpatialTranscriptomics` — Moran's I, its variance, z and p | `gene_moran`, `morans_i_value`, `erfc_nonneg` | EDITED | `four_spots_in_a_row_clustered_vs_checkerboarded` (every figure re-derived by hand 2026-12-12: I = +1/3 and −1, E[I] = −1/3, variance 88/216, z = ±1.04447, p ≈ 0.2963) |
+| biology — the permutation p-value | `permutation_p_value`, `next_random` | EDITED | the same test, corrected 2026-12-12: BOTH genes ≈ 2/3 (four of the six arrangements stand 2/3 from E[I]), band 0.60–0.73; the five-spot chain case `x = [0,1,0,1,0]`: I = −1 and p ≈ 0.101, band ±0.04. The first version of this test asserted 1/3 for the clustered gene and would have failed |
+| biology — Getis–Ord Gi* per spot | `getis_ord_star` | EDITED | the same test: +√3, +1, −1, −√3 for the clustered gene (hand-derived by the implementer, re-derived 2026-12-12) |
+| biology — the neighbourhood rule | `resolve_neighbourhood`, `neighbourhood_pairs_knn`, `neighbourhood_pairs_radius` | EDITED | `tiny_grid_knn_and_default_clamp` (a 2×2 grid, k = 2 gives the square's four edges; no rule stated gives k = 3, the method's 6 clamped); `single_spot_has_no_statistics_and_says_why` |
+| biology — a spot or a count that is not finite | dropped and counted | EDITED | `single_spot_has_no_statistics_and_says_why` (one NaN coordinate, one NaN count entry: 1 kept, 1 and 1 dropped) |
+| biology — the measurement as optional input | `#[serde(default)]` on `SpatialTxMeasurement` | EDITED | none written: deserialization is not unit-tested here; check at the gate that `{"data": {…}, "project_id": 1}` and a measurement naming only `spots` both parse |
+| biology — spatial domains by k-means | `spatial_domain_clusters`, `domain_info` | EDITED | none written: the clustering has no test of its own — UNTESTED; try four spots in two pairs of identical profiles: two domains of two |
+| biology — the graph the measurement builds | `spatial_tx_graph` | EDITED | none written (it saves and persists); check at the gate on a real measurement |
+| real data to try it on | — | REAL-DATA | a Visium or Slide-seq count table with spot coordinates, read into `measurement.spots`; a neighbourhood radius from the spot pitch |

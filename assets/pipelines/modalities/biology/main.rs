@@ -856,7 +856,11 @@ pub struct SpatialTranscriptomicsData {
 /// Everything numeric lives here. Every field is optional/defaulted (serde convention:
 /// `#[serde(default)]`, as `judge` on `ReadRegulatoryNetwork`) so callers that only carry `data`
 /// keep deserializing — but with no spots the action fails naming what it needs.
+/// 2026-12-12: `#[serde(default)]` on the struct itself — the comment above promised that every
+/// field is optional, and `spots`/`getis_ord_genes` were not: a measurement naming only `spots`
+/// did not parse. A missing field is now the struct's default.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct SpatialTxMeasurement {
     /// One measured capture spot per entry: coordinates in the measurement's units and the
     /// per-gene counts as measured (raw; never derived from a description).
@@ -2123,7 +2127,10 @@ async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscripto
         "basis": format!("every number here is computed from measurement.spots ({} kept of {} carried; coordinates and per-gene counts) — the description fields of `data` are kept as the graph's source text only and no number comes from them", spots.len(), measurement.spots.len()),
         "source": { "file_path": data.file_path, "tissue": data.tissue, "species": data.species,
             "declared": { "spot_count": data.spot_count, "gene_count": data.gene_count,
-                "note": "declared metadata from the caller; read and reported, never used as a number" } },
+                "note": "declared metadata from the caller; read and reported, never used as a number",
+                "against_the_measurement": if data.spot_count as usize != measurement.spots.len() {
+                    Some(format!("the description declares {} spot(s); the measurement carries {}", data.spot_count, measurement.spots.len()))
+                } else { None } } },
         "spots_kept": spots.len(),
         "spots_dropped_nonfinite_coordinates": bad_coords,
         "count_entries_dropped_nonfinite": bad_counts,
@@ -2215,7 +2222,7 @@ fn resolve_neighbourhood(spots: &[MeasuredSpot], stated: Option<&SpatialNeighbou
             let max_k = n.saturating_sub(1);
             let k_used = if max_k == 0 { 0 } else { k_stated.unwrap_or(6).clamp(1, max_k) };
             if max_k == 0 { notes.push("a single spot has no other spot to neighbour".to_string()); }
-            else if Some(k_used) != k_stated { notes.push(format!("k = {} exceeds the {max_k} other spot(s) a spot can have; k = {k_used} is used", k_stated.unwrap_or(6))); }
+            else if Some(k_used) != k_stated { notes.push(format!("k = {} is outside 1..={max_k}, the range a spot can have among {n} spot(s); k = {k_used} is used", k_stated.unwrap_or(6))); }
             neighbourhood_pairs_knn(spots, k_used)
         }
     };
@@ -2367,13 +2374,18 @@ fn permutation_p_value(x: &[f64], mean: f64, den: f64, pairs: &[(usize, usize)],
     let mut y: Vec<f64> = x.to_vec();
     let mut extreme = 0_u32;
     let obs = (observed - expected).abs();
+    // an arrangement as far from E[I] as the observed one counts. The comparison carries a tolerance
+    // relative to that distance, so a tie is decided by the arithmetic and not by a rounding
+    // difference in the last digit of I (2026-12-12: two arrangements both at |I − E[I]| = 2/3 were
+    // being told apart by 1.6e-16).
+    let tol = 1e-12 * obs.abs().max(1.0);
     for _ in 0..count {
         for i in (1..n).rev() {
             let j = (next_random(&mut state) % (i as u64 + 1)) as usize;
             y.swap(i, j);
         }
         let i_star = morans_i_value(&y, mean, den, pairs);
-        if i_star.is_finite() && (i_star - expected).abs() >= obs { extreme += 1; }
+        if i_star.is_finite() && (i_star - expected).abs() >= obs - tol { extreme += 1; }
     }
     (1.0 + extreme as f64) / (1.0 + count as f64)
 }
@@ -3986,18 +3998,41 @@ mod spatial_tx_tests {
         // at N = 4 none of these Gi* scores passes the two-sided 5% critical value
         assert!(z.iter().all(|z| z.map(|v| v.abs() < 1.96).unwrap_or(false)));
 
-        // permutation p-values: seeded, deterministic, and in the hand-derived neighbourhoods.
-        // Of the 6 distinct arrangements of the multiset {10,10,0,0}: CLUSTERED (observed I = +1/3)
-        // is matched/exceeded in |I−E| only by itself and its mirror → p ≈ 2/6 ≈ 1/3; CHECKER
-        // (observed I = −1) by itself, its mirror AND the two block arrangements → p ≈ 4/6 ≈ 2/3.
+        // permutation p-values: seeded, deterministic, two-sided on |I − E[I]|. Of the 6 distinct
+        // arrangements of the multiset {10,10,0,0}, FOUR stand as far from E[I] = −1/3 as these two
+        // genes do: the two block arrangements at I = +1/3 and the two checkerboards at I = −1
+        // (both distances are 2/3); the two arrangements with a count at each end sit at I = −1/3,
+        // distance 0. So the expected p is (1 + 999·4/6)/1000 ≈ 0.667 for EITHER gene. (2026-12-12:
+        // this test first expected 1/3 for the clustered gene, overlooking that a checkerboard is as
+        // far from E[I] as a block is; and without the comparison tolerance the two were being told
+        // apart by a rounding difference of 1.6e-16.) 999 seeded shuffles: the band is the expectation
+        // ± 4 standard deviations (σ ≈ 0.015).
         let p_cl_1 = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CLUSTERED")).collect::<Vec<_>>(), "CLUSTERED", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
         let p_cl_2 = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CLUSTERED")).collect::<Vec<_>>(), "CLUSTERED", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
         assert_eq!(p_cl_1, p_cl_2, "the same seed must give the same p");
-        assert!(p_cl_1 > 0.15 && p_cl_1 < 0.5, "clustered p ≈ 1/3, got {p_cl_1}");
+        assert!(p_cl_1 > 0.60 && p_cl_1 < 0.73, "clustered p ≈ 2/3, got {p_cl_1}");
         let p_ck = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CHECKER")).collect::<Vec<_>>(), "CHECKER", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
-        assert!(p_ck > 0.5 && p_ck < 0.85, "checkerboard p ≈ 2/3, got {p_ck}");
+        assert!(p_ck > 0.60 && p_ck < 0.73, "checkerboard p ≈ 2/3, got {p_ck}");
 
-        // the ranking is by |z| (equal here) with ties broken by gene name — no gene left out
+        // a chain of five spots (x = 0..4, radius 1) with the gene at spots 1 and 3, x = [0,1,0,1,0]:
+        // mean 2/5, deviations [−2/5, 3/5, −2/5, 3/5, −2/5], Σ(x−x̄)² = 30/25 = 1.2; each of the
+        // four edge products is −6/25, so I = (5/8)·(2·(−24/25))/1.2 = −1, E[I] = −1/4, distance 3/4.
+        // Of its 10 arrangements only this one reaches 3/4 (the end pair and its mirror reach 17/24),
+        // so only a shuffle that lands on the same arrangement counts: expected p = (1 + 999/10)/1000
+        // = 0.101; the band is ± 4 standard deviations (σ ≈ 0.0095).
+        let chain: Vec<MeasuredSpot> = (0..5).map(|i| MeasuredSpot {
+            label: format!("s{i}"), x: i as f64, y: 0.0,
+            counts: vec![("ALT".to_string(), if i == 1 || i == 3 { 1.0 } else { 0.0 })],
+            total: if i == 1 || i == 3 { 1.0 } else { 0.0 },
+        }).collect();
+        let nb5 = resolve_neighbourhood(&chain, Some(&SpatialNeighbourhood::Radius { radius: 1.0 }));
+        assert_eq!(nb5.pairs.len(), 4);
+        let row5 = gene_moran(&[0.0, 1.0, 0.0, 1.0, 0.0], "ALT", &nb5.pairs, Some((999, 42)));
+        assert!((row5.morans_i.unwrap() + 1.0).abs() < 1e-9);
+        let p5 = row5.p_permutation.unwrap();
+        assert!((p5 - 0.101).abs() < 0.04, "alternating p ≈ 0.101, got {p5}");
+
+        // the ranking is by |z| (equal to within a rounding step here, CHECKER first) — no gene left out
         let mut ranked: Vec<&GeneSpatialStats> = rows.values().filter(|r| r.z.is_some()).collect();
         ranked.sort_by(|a, b| b.z.unwrap_or(0.0).abs().total_cmp(&a.z.unwrap_or(0.0).abs()).then(a.gene.cmp(&b.gene)));
         assert_eq!(ranked.len(), 2);
