@@ -616,3 +616,22 @@ Reviewed by ONE read-through of the coordinating agent — not the three-pass re
 | biology — spatial domains by k-means | `spatial_domain_clusters`, `domain_info` | EDITED | none written: the clustering has no test of its own — UNTESTED; try four spots in two pairs of identical profiles: two domains of two |
 | biology — the graph the measurement builds | `spatial_tx_graph` | EDITED | none written (it saves and persists); check at the gate on a real measurement |
 | real data to try it on | — | REAL-DATA | a Visium or Slide-seq count table with spot coordinates, read into `measurement.spots`; a neighbourhood radius from the spot pitch |
+
+## Rows 2026-12-12 — BUILD 2c part 2, dna reviewed. Levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA.
+
+Reviewed by ONE read-through of the coordinating agent — not the three-pass review the earlier batches had. The tests exist in the file and none has been run. Nothing is compiled. The melting-temperature constants were read in Biopython's `Bio/SeqUtils/MeltingTemp.py` on 2026-12-12, not recalled.
+
+| what | the edit | level | tests written in the file — run these first |
+|---|---|---|---|
+| dna `AnalyzeSequence` — the nearest-neighbour melting temperature | `nn_step_params`, the Tm block of `analyze_sequence` | EDITED | `analyze_sequence_acgt_statistics_by_hand`: ACGT (self-complementary, k = 25 nM) gives −48.94 °C — corrected 2026-12-12 from −17.95 °C (the concentration had been entered as 50 µM, not 50 nM) |
+| dna — a sequence longer than 60 nt | the GC-content rule for a long duplex (Biopython `Tm_GC`) | EDITED | `codon_usage_counts_every_codon_of_every_found_orf`: 96 nt, %GC 63.5417, [Na+] 0.05 M → 79.70 °C (hand-derived 2026-12-12; the test first expected the value absent) |
+| dna — a stated salt that is not positive | absent with the reason | EDITED | none written: call with `salt_molar = Some(0.0)` and expect `melting_temp` None and a note |
+| dna — molecular weights | `dna_residue_mw`, `rna_residue_mw`, `protein_residue_mw` | EDITED | `analyze_sequence_acgt_statistics_by_hand` (1235.8, 2471.6, 617.9 Da); `rna_and_protein_molecular_weights_from_published_residue_masses` (1285.8; 243.2624 with X left out and named) |
+| dna — letters outside the alphabet, entropy | `alphabet_for`, `ambiguity_codes_for` | EDITED | `unknown_letters_are_named_and_entropy_includes_them` (acgtN: N named, entropy log2 5) |
+| dna — codon usage and the six-frame scan | `scan_orfs` (pre-existing), the codon-usage block | EDITED | `six_frame_orf_scan_on_a_single_start_stop_pair` (read through 2026-12-12: ATGTAA, min 1 aa, one ORF 1..6); the 96-nt ORF test above |
+| dna — GC-skew windows and k-mers | the optional inputs `gc_skew_window_bp`, `kmer_k` | EDITED | in `analyze_sequence_acgt_statistics_by_hand` (windows of 2: −1 and +1; 2-mers AC, CG, GT) |
+| dna `FindMotifs` — the database is consulted | `parse_motif_db`, `scan_consensus`, `iupac_bases` | EDITED | `iupac_consensus_searched_on_both_strands_with_positions` (coordinates corrected 2026-12-12 to the file's 1-based inclusive: 2..4 reverse, 1..3 forward); `mismatch_allowance_reports_each_matchs_mismatch_count`; `empty_database_or_empty_sequence_fails_instead_of_zero_matches`; the pre-existing assertion (CGT at 2..4 in ACGTACGT) restored |
+| dna `FindMotifs` — matrices | `build_pwm`, `parse_background`, `number_row` | EDITED | `pwm_log_odds_scored_by_hand_and_threshold_rules_stated` (log2 3.2 ≈ 1.6781 bit; a count matrix normalized) |
+| dna `FindMotifs` — a letter outside the nucleocode | named; its windows skipped | EDITED | `unknown_sequence_letters_are_named_and_their_windows_skipped` (corrected 2026-12-12: 6 skipped windows, three on each strand) |
+| dna — the superseded algorithms | `molecular_weight_length_rule`, `exact_pattern_search` | EDITED | none: kept, not called. A check to write if they are ever called again — `exact_pattern_search("ACGTACGT", rc, "CGT")` gives (2, 4) and (6, 8) on the forward strand |
+| real data to try both on | — | REAL-DATA | a primer pair with its supplier's Tm (nearest-neighbour, 50 nM salt stated); a JASPAR PFM as `motif_db` against a promoter sequence |

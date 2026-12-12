@@ -674,7 +674,8 @@ pub struct MotifResult {
     pub motifs: Vec<MotifMatch>,
     pub total_matches: usize,
     /// 2026-12-11: what was searched and how — which database forms were consulted, the PWM background and threshold rules, and the
-    /// coordinate convention (0-based half-open on the forward strand; matched_sequence reads 5'→3' on the match's own strand)
+    /// coordinate convention (1-based inclusive on the forward strand — the file's own convention, the one its ORF positions use;
+    /// matched_sequence reads 5'→3' on the match's own strand)
     #[serde(default)]
     pub basis: String,
     /// 2026-12-11: letters outside the IUPAC nucleocode found in the sequence (U is read as T), counted and named — never silently skipped
@@ -693,7 +694,9 @@ pub struct MotifMatch {
     pub motif_id: String,
     pub motif_name: String,
     pub pattern: String,
-    /// 2026-12-11: 0-based half-open, on the FORWARD strand (a reverse-strand match reports the forward window it covers)
+    /// 1-based INCLUSIVE on the FORWARD strand — the convention this pipeline has always reported for a motif and the one its
+    /// ORF positions use (2026-12-12: the first version of the 2026-12-11 rewrite switched it to 0-based half-open, a change
+    /// to what callers already read; reverted). A reverse-strand match reports the forward window it covers.
     pub start: usize,
     pub end: usize,
     pub strand: Strand,
@@ -1444,17 +1447,56 @@ fn nn_step_params(step: [char; 2]) -> Option<(f64, f64)> {
     }
 }
 
+// 2026-12-12: superseded (kept, not removed) by the residue-mass sums in analyze_sequence — the first molecular
+// weight this pipeline reported was the length times 330 Da, for every molecule type. Not called.
+#[allow(dead_code)]
+fn molecular_weight_length_rule(length: usize) -> f64 { length as f64 * 330.0 }
+
+// 2026-12-12: superseded (kept, not removed) by `scan_consensus` in find_motifs — the exact substring search on both
+// strands that answered every pattern before 2026-12-11 (audit D5 had made it real). A plain A C G T pattern gives
+// the same matches through the IUPAC scan, in the same 1-based inclusive forward-strand coordinates; this stays as the
+// record of the earlier algorithm and is not called. Returns (start, end, strand, matched text), 1-based inclusive on
+// the forward strand.
+#[allow(dead_code)]
+fn exact_pattern_search(seq: &str, rc: &str, pattern: &str) -> Vec<(usize, usize, Strand, String)> {
+    let len = seq.len();
+    let pat = pattern.trim().to_uppercase();
+    let mut out = Vec::new();
+    if pat.is_empty() {
+        return out;
+    }
+    for (strand, text) in [(Strand::Forward, seq), (Strand::Reverse, rc)] {
+        let mut from = 0usize;
+        while let Some(pos) = text[from..].find(&pat) {
+            let p0 = from + pos;
+            let (start, end) = match strand {
+                Strand::Reverse => (len - (p0 + pat.len()) + 1, len - p0),
+                _ => (p0 + 1, p0 + pat.len()),
+            };
+            out.push((start, end, strand, text[p0..p0 + pat.len()].to_string()));
+            from = p0 + 1;
+            if from >= text.len() {
+                break;
+            }
+        }
+    }
+    out
+}
+
 // 2026-12-11 (register: an invented constant and silently skipped letters). The statistics block multiplied the length by 330.0 and
 // called the result a molecular weight for EVERY molecule type (protein included), and the melting temperature came from an inline
-// GC-percent approximation (64.9 + 41·(GC−16.4)/100 — superseded, kept in git history); letters outside the molecule's alphabet
+// GC-percent approximation (64.9 + 41·(GC−16.4)/100 — superseded, kept, not removed: the length rule as
+// `molecular_weight_length_rule`, the GC rule in its published form as the long-duplex estimate; the first code fed it the GC
+// percentage where the formula takes the G+C count); letters outside the molecule's alphabet
 // (N, IUPAC codes, whitespace, other scripts) were counted into the composition but never named. Now every value is computed from
 // published constants for the type the input states: ssDNA / dsDNA / RNA / protein residue masses (tables above, sources named),
-// the SantaLucia 1998 nearest-neighbour melting temperature for primer-length oligos (≤ 60 nt; longer sequences state that the
-// value is not meaningful and it is NOT computed), GC skew (whole sequence, or per window when the input states one — the optional
+// the SantaLucia 1998 nearest-neighbour melting temperature for oligomers of up to 60 nt (2026-12-12: the first version reported
+// a longer sequence absent; it now gets the GC-content rule for a long duplex, Biopython Tm_GC, named in the method), GC skew
+// (whole sequence, or per window when the input states one — the optional
 // field `gc_skew_window_bp`), codon usage over the codons of the ORFs the existing six-frame scan found, k-mer counts when the
 // input states a k (optional field `kmer_k`), and Shannon entropy in bits. Unknown letters are counted and named (validation
 // metadata + statistics.non_alphabet_letters), and a datum the input does not carry is absent WITH the reason (metadata
-// `statistic_notes`), or uses a default the output NAMES ([Na+] 0.05 M, C_T 50 nM).
+// `statistic_notes`), or uses a default the output NAMES ([Na+] 0.05 M; strand concentrations 25 nM and 25 nM).
 async fn analyze_sequence(
     sequence: &SequenceData,
     sequence_type: SequenceType,
@@ -1730,18 +1772,42 @@ async fn analyze_sequence(
             if steps == 0 {
                 notes.push("melting_temp absent: no dinucleotide step with a known SantaLucia parameter was scoreable (shorter than 2 known bases, or every step contains a letter outside A C G T)".to_string());
                 (None, None)
-            } else if chars.len() > 60 {
-                notes.push(format!("melting_temp absent: the sequence is {} nt long — the nearest-neighbour value is NOT meaningful for a sequence this long (the two-state oligo model the table is built on applies to primer-length oligos, ≤ 60 nt here), so it was not computed", chars.len()));
-                (None, None)
             } else if salt_molar.map_or(false, |s| s <= 0.0) {
                 notes.push("melting_temp absent: a stated salt concentration must be > 0 M".to_string());
                 (None, None)
+            } else if chars.len() > 60 {
+                // Longer than an oligo: the nearest-neighbour two-state model does not describe a long duplex, so the
+                // GC-content rule for long DNA is the estimate given — Biopython Tm_GC, its default valueset 7 (the
+                // Primer3Plus form), read in Bio/SeqUtils/MeltingTemp.py on 2026-12-12:
+                // Tm = 81.5 + 0.41·(%GC) − 600/N + 16.6·log10[Na+], N = the sequence's length, %GC as `gc_content` has it.
+                // (2026-12-12: this branch first reported the value absent. The rule is the published form of the
+                // GC-percent formula the first statistics block misapplied — kept as a real method, not removed.)
+                let na = salt_molar.unwrap_or(0.05);
+                let tm = 81.5 + 0.41 * gc_content.unwrap_or(0.0) - 600.0 / chars.len() as f64 + 16.6 * na.log10();
+                if tm.is_finite() {
+                    let method = format!(
+                        "GC-content rule for a long duplex (Biopython Tm_GC, default valueset 7): Tm = 81.5 + 0.41*(%GC) - 600/N + 16.6*log10[Na+]; N = {} letter(s) — longer than the 60 nt up to which the nearest-neighbour oligo model is used; %GC = {} as `gc_content` has it; [Na+] = {} M ({})",
+                        chars.len(),
+                        gc_content.unwrap_or(0.0),
+                        na,
+                        if salt_molar.is_some() { "stated by the input" } else { "DEFAULT 0.05 M — the action carries no salt concentration" }
+                    );
+                    (Some(tm), Some(method))
+                } else {
+                    notes.push("melting_temp absent: the computation produced a non-finite value — reported absent, never NaN".to_string());
+                    (None, None)
+                }
             } else {
                 let na = salt_molar.unwrap_or(0.05); // [Na+] — default 0.05 M NAMED in melting_temp_method (the action carries no salt concentration)
                 // salt correction (SantaLucia 1998): ΔS += 0.368·(N−1)·ln[Na⁺], N = nucleotides of the scored backbone (steps + 1)
                 let salt_term = 0.368 * steps as f64 * na.ln();
-                // C_T = 50 nM total strand concentration (Biopython Tm_NN's default 25 nM + 25 nM) — NAMED in melting_temp_method
-                let denom = ds + salt_term + 1.987 * (5.0e-5 / 4.0).ln();
+                // The strand-concentration term as Biopython's Tm_NN computes it (Bio/SeqUtils/MeltingTemp.py, read
+                // 2026-12-12): k = (dnac1 − dnac2/2) for a duplex that is not self-complementary, k = dnac1 for a
+                // self-complementary one, with that function's defaults dnac1 = 25 nM and dnac2 = 25 nM — 12.5 nM and
+                // 25 nM. (2026-12-12: the first version entered 5e-5 M — 50 µM, a thousand times the 50 nM its own
+                // comment named, which put every melting temperature about 10 °C high — and always divided by 4.)
+                let k = if self_comp { 25.0e-9 } else { 12.5e-9 };
+                let denom = ds + salt_term + 1.987 * k.ln();
                 if denom >= -1e-9 {
                     notes.push("melting_temp absent: the entropy denominator was not negative — no physical melting temperature exists for these parameters (division guarded)".to_string());
                     (None, None)
@@ -1749,7 +1815,7 @@ async fn analyze_sequence(
                     let tm = 1000.0 * dh / denom - 273.15;
                     if tm.is_finite() {
                         let method = format!(
-                            "SantaLucia 1998 unified nearest-neighbour (PNAS 95:1460-1465 Table 1); Tm = 1000*DH/(DS + 0.368*(N-1)*ln[Na+] + R*ln(C_T/4)) - 273.15; {} dinucleotide step(s) scored, {} skipped (letters outside A C G T), {} terminal initiation term(s) skipped; [Na+] = {} M ({}); C_T = 5e-5 M (default 50 nM, Biopython Tm_NN's 25 nM + 25 nM); R = 1.987 cal/(mol K); self-complementary = {} (symmetry correction -1.4 cal/(mol K) {})",
+                            "SantaLucia 1998 unified nearest-neighbour (PNAS 95:1460-1465 Table 1); Tm = 1000*DH/(DS + 0.368*(N-1)*ln[Na+] + R*ln(k)) - 273.15; {} dinucleotide step(s) scored, {} skipped (letters outside A C G T), {} terminal initiation term(s) skipped; [Na+] = {} M ({}); strand concentration k = 25 nM (dnac1) for a self-complementary sequence, else dnac1 - dnac2/2 = 12.5 nM — Biopython Tm_NN's defaults of 25 nM and 25 nM; R = 1.987 cal/(mol K); self-complementary = {} (symmetry correction -1.4 cal/(mol K) {})",
                             steps,
                             steps_skipped,
                             init_skipped,
@@ -1907,7 +1973,7 @@ async fn analyze_sequence(
             }));
             m.insert("statistic_notes".to_string(), serde_json::json!(notes));
             if compute_statistics {
-                m.insert("statistics_basis".to_string(), serde_json::json!("composition from the letters as read (upper-cased); GC% = (G+C)/length*100; GC skew = (G-C)/(G+C), whole sequence or per stated window; molecular weight = sum of published average residue masses (ssDNA 313.2*A + 289.2*C + 329.2*G + 304.2*T Da; RNA 329.2*A + 305.2*C + 345.2*G + 306.2*U Da; protein ExPASy ProtParam average residue masses + 18.015 Da terminal water; dsDNA per molecule = both strands' actual composition, per bp = that mass / bp); melting temperature = SantaLucia 1998 unified nearest-neighbour (Table 1), salt correction 0.368*(N-1)*ln[Na+], computed for primer-length oligos (<= 60 nt) with named defaults [Na+] 0.05 M and C_T 50 nM; entropy = -sum(p*log2 p) bits over the observed composition; codon usage over the codons of every ORF the six-frame scan found; k-mer counts for the stated k"));
+                m.insert("statistics_basis".to_string(), serde_json::json!("composition from the letters as read (upper-cased); GC% = (G+C)/length*100; GC skew = (G-C)/(G+C), whole sequence or per stated window; molecular weight = sum of published average residue masses (ssDNA 313.2*A + 289.2*C + 329.2*G + 304.2*T Da; RNA 329.2*A + 305.2*C + 345.2*G + 306.2*U Da; protein ExPASy ProtParam average residue masses + 18.015 Da terminal water; dsDNA per molecule = both strands' actual composition, per bp = that mass / bp); melting temperature = SantaLucia 1998 unified nearest-neighbour (Table 1), salt correction 0.368*(N-1)*ln[Na+], for sequences of up to 60 nt, with the named defaults [Na+] 0.05 M and strand concentrations 25 nM and 25 nM; a longer sequence = the GC-content rule for a long duplex (81.5 + 0.41*%GC - 600/N + 16.6*log10[Na+], Biopython Tm_GC); entropy = -sum(p*log2 p) bits over the observed composition; codon usage over the codons of every ORF the six-frame scan found; k-mer counts for the stated k"));
             }
             m
         },
@@ -2219,8 +2285,8 @@ fn parse_background(v: Option<&Value>) -> Result<Option<[f64; 4]>, String> {
     if provided.iter().any(|p| !p) {
         return Err("\"background\" must provide all four bases A C G T".to_string());
     }
-    if bg.iter().any(|&p| p <= 0.0) {
-        return Err("\"background\" probabilities must all be > 0 — a zero background makes log2(p/q) undefined".to_string());
+    if bg.iter().any(|p| !p.is_finite() || *p <= 0.0) {
+        return Err("\"background\" probabilities must all be finite numbers > 0 — a zero background makes log2(p/q) undefined".to_string());
     }
     let sum: f64 = bg.iter().sum();
     if (sum - 1.0).abs() > 1e-6 {
@@ -2358,7 +2424,9 @@ fn number_row(name: &str, label: &str, val: &Value) -> Result<Vec<f64>, String> 
 // the same IUPAC definition (a plain A C G T pattern behaves exactly as the old exact search did). An empty database or an empty
 // sequence is an ERROR naming what is missing — not a success with zero matches; letters outside the nucleocode (U read as T)
 // are named in `unknown_letters`, and windows containing one are skipped and counted (a match is never asserted over an
-// undefined letter). Coordinates are 0-based HALF-OPEN on the forward strand, for both strands' matches.
+// undefined letter). Coordinates are 1-based INCLUSIVE on the forward strand for both strands' matches — the convention
+// the exact search always reported. Every character outside the nucleocode after whitespace is removed is named in
+// `unknown_letters`.
 async fn find_motifs(
     sequence: &SequenceData,
     motif_db: Option<String>,
@@ -2371,7 +2439,9 @@ async fn find_motifs(
     }
     let mut unknown_letters: HashMap<char, usize> = HashMap::new();
     for &c in &chars {
-        if iupac_bases(c).is_none() && c.is_alphabetic() {
+        // every character outside the nucleocode is named (2026-12-12: the first version named alphabetic ones only, so
+        // a digit or a punctuation mark in the sequence poisoned its windows without being named anywhere)
+        if iupac_bases(c).is_none() {
             *unknown_letters.entry(c).or_insert(0) += 1;
         }
     }
@@ -2419,8 +2489,8 @@ async fn find_motifs(
                     windows_skipped += skipped;
                     for (i, matched, mism) in hits {
                         let (start, end) = match strand {
-                            Strand::Reverse => (len - i - cons.len(), len - i),
-                            _ => (i, i + cons.len()),
+                            Strand::Reverse => (len - i - cons.len() + 1, len - i),
+                            _ => (i + 1, i + cons.len()),
                         };
                         motifs.push(MotifMatch {
                             motif_id: format!("motif_{}_{}", motif_no, motifs.len() + 1),
@@ -2483,8 +2553,8 @@ async fn find_motifs(
                                 }
                                 if score >= threshold_used && score.is_finite() {
                                     let (start, end) = match strand {
-                                        Strand::Reverse => (len - i - width, len - i),
-                                        _ => (i, i + width),
+                                        Strand::Reverse => (len - i - width + 1, len - i),
+                                        _ => (i + 1, i + width),
                                     };
                                     motifs.push(MotifMatch {
                                         motif_id: format!("motif_{}_{}", motif_no, motifs.len() + 1),
@@ -2507,7 +2577,7 @@ async fn find_motifs(
         }
     }
     let basis = format!(
-        "both strands searched; coordinates 0-based half-open on the FORWARD strand (a reverse-strand match reports the forward window it covers; matched_sequence reads 5'->3' on the match's own strand); consensus motifs scan every window through the IUPAC code (U read as T) and report their mismatch count; matrix motifs score log2(p/background) per column; matrix background {}; thresholds {}; windows with a letter outside A C G T were skipped and counted ({}, never asserted over); {}",
+        "both strands searched; coordinates 1-based INCLUSIVE on the FORWARD strand, counted in the sequence after whitespace was removed (a reverse-strand match reports the forward window it covers; matched_sequence reads 5'->3' on the match's own strand); consensus motifs scan every window through the IUPAC code (U read as T) and report their mismatch count — a letter of the sequence that is itself an ambiguity code counts as a mismatch at that position, never as a match; matrix motifs score log2(p/background) per column; matrix background {}; thresholds {}; matrix windows holding a letter outside A C G T were skipped and counted on both strands ({}, never asserted over); {}",
         if background.is_some() { "from the input" } else { "uniform 0.25 (default — the input states none)" },
         if pwm_notes.is_empty() { "n/a (no matrix motifs)".to_string() } else { pwm_notes.join("; ") },
         if windows_skipped > 0 { format!("{} window(s)", windows_skipped) } else { "none skipped".to_string() },
@@ -3469,8 +3539,9 @@ mod tests {
         let alignment = align_sequences(&[], AlignmentAlgorithm::default(), 0.0, 0.0).await;
         assert!(alignment.is_err());
         let motifs = find_motifs(&SequenceData::Raw("ACGTACGT".into()), None, &["CGT".to_string()]).await.unwrap();
-        // real positions — 0-based half-open 1..4 and 5..8 on the forward strand (2026-12-11 convention) — not the canned 10..20
-        assert!(motifs.motifs.iter().any(|m| m.start == 1 && m.end == 4 && matches!(m.strand, Strand::Forward)));
+        // real positions (2..4 and 6..8 on the forward strand, 1-based inclusive — the file's convention, restored
+        // 2026-12-12) — not the canned 10..20
+        assert!(motifs.motifs.iter().any(|m| m.start == 2 && m.end == 4 && matches!(m.strand, Strand::Forward)));
     }
 
     #[test]
@@ -3491,29 +3562,29 @@ mod tests {
     #[tokio::test]
     async fn iupac_consensus_searched_on_both_strands_with_positions() {
         // "GATTAAC" (len 7): its reverse complement is "GTTAATC" (G←C, T←A, T←A, A←T, A←T, T←A, C←G). The consensus
-        // "AAT" occurs only on the reverse strand — in "GTTAATC" at rc offset 3, i.e. forward 0-based half-open 1..4
-        // (start = 7−3−3, end = 7−3); the consensus "GAT" occurs only on the forward strand at 0..3 (the rc text has
+        // "AAT" occurs only on the reverse strand — in "GTTAATC" at rc offset 3, i.e. forward 2..4, 1-based inclusive
+        // (start = 7−3−3+1, end = 7−3); the consensus "GAT" occurs only on the forward strand at 1..3 (the rc text has
         // no GAT, and the forward text no exact AAT).
         let db = r#"{"motifs":[{"name":"aat","consensus":"AAT"},{"name":"gat","consensus":"GAT"}]}"#.to_string();
         let r = find_motifs(&SequenceData::Raw("GATTAAC".into()), Some(db), &[]).await.unwrap();
         assert_eq!(r.total_matches, 2);
         let rev = r.motifs.iter().find(|m| m.motif_name == "aat").unwrap();
-        assert_eq!((rev.start, rev.end), (1, 4)); // 0-based half-open on the forward strand
+        assert_eq!((rev.start, rev.end), (2, 4)); // 1-based inclusive on the forward strand
         assert!(matches!(rev.strand, Strand::Reverse));
         assert_eq!(rev.matched_sequence, "AAT"); // as read 5'→3' on the reverse strand
         assert_eq!(rev.mismatches, Some(0));
         assert_eq!(rev.pattern, "AAT");
         let fwd = r.motifs.iter().find(|m| m.motif_name == "gat").unwrap();
-        assert_eq!((fwd.start, fwd.end), (0, 3));
+        assert_eq!((fwd.start, fwd.end), (1, 3));
         assert!(matches!(fwd.strand, Strand::Forward));
         assert_eq!(fwd.matched_sequence, "GAT");
         assert!(r.unknown_letters.is_empty());
         assert_eq!(r.windows_skipped, 0);
         // custom_patterns are scanned by the same IUPAC definition (no allowance stated → exact):
-        // "GTY" (G, T, {C,T}) matches "GTT" at 1..4 of "CGTT" (rc "AACG" has no GTY)
+        // "GTY" (G, T, {C,T}) matches "GTT" at 2..4 of "CGTT", 1-based inclusive (rc "AACG" has no GTY)
         let rc = find_motifs(&SequenceData::Raw("CGTT".into()), None, &["GTY".to_string()]).await.unwrap();
         let m = rc.motifs.iter().find(|m| m.motif_name == "Pattern 1").unwrap();
-        assert_eq!((m.start, m.end), (1, 4));
+        assert_eq!((m.start, m.end), (2, 4));
         assert_eq!(m.matched_sequence, "GTT");
         assert_eq!(m.mismatches, Some(0));
     }
@@ -3522,21 +3593,21 @@ mod tests {
     async fn mismatch_allowance_reports_each_matchs_mismatch_count() {
         // Consensus "AAT" on "ATTC" (len 4; its reverse complement is "GAAT"):
         // forward windows: "ATT" (A✓ T≠A T✓ → 1 mismatch) and "TTC" (3 mismatches); rc windows: "GAA" (2) and "AAT" (0).
-        // allowance 0 (none stated): only the exact reverse-strand "AAT" matches — rc offset 1 → forward 0..3.
+        // allowance 0 (none stated): only the exact reverse-strand "AAT" matches — rc offset 1 → forward 1..3, 1-based inclusive.
         let db0 = r#"{"motifs":[{"name":"aat","consensus":"AAT"}]}"#.to_string();
         let r0 = find_motifs(&SequenceData::Raw("ATTC".into()), Some(db0), &[]).await.unwrap();
         assert_eq!(r0.total_matches, 1);
         assert!(matches!(r0.motifs[0].strand, Strand::Reverse));
-        assert_eq!((r0.motifs[0].start, r0.motifs[0].end), (0, 3));
+        assert_eq!((r0.motifs[0].start, r0.motifs[0].end), (1, 3));
         assert_eq!(r0.motifs[0].mismatches, Some(0));
         // global allowance 1: the forward window "ATT" also matches, with ONE mismatch reported
-        // (both matches cover forward 0..3, one per strand — the forward one is scanned first)
+        // (both matches cover forward 1..3, one per strand — the forward one is scanned first)
         let db1 = r#"{"max_mismatches":1,"motifs":[{"name":"aat","consensus":"AAT"}]}"#.to_string();
         let r1 = find_motifs(&SequenceData::Raw("ATTC".into()), Some(db1), &[]).await.unwrap();
         assert_eq!(r1.total_matches, 2);
         let att = r1.motifs.iter().find(|m| matches!(m.strand, Strand::Forward)).unwrap();
         assert_eq!(att.mismatches, Some(1));
-        assert_eq!((att.start, att.end), (0, 3));
+        assert_eq!((att.start, att.end), (1, 3));
         assert_eq!(att.matched_sequence, "ATT");
         // a per-motif allowance overrides a global 0
         let db2 = r#"{"max_mismatches":0,"motifs":[{"name":"aat","consensus":"AAT","max_mismatches":1}]}"#.to_string();
@@ -3549,12 +3620,12 @@ mod tests {
         // Width-1 matrix, columns sum to 1 → used as given; background uniform 0.25 (default, named in the basis).
         // score(A) = log2(0.8/0.25) = log2(3.2) ≈ 1.6781 bit; score(C) = log2(0.4) ≈ −1.3219; score(G) = score(T) = log2(0.2) ≈ −2.3219.
         // No threshold stated → the stated default rule "the matrix's own maximum minus 1.0 bit" → threshold ≈ 0.6781.
-        // On "AC": the A window (1.6781 ≥ 0.6781) matches at 0..1; C and the reverse strand (rc "GT") score below it.
+        // On "AC": the A window (1.6781 ≥ 0.6781) matches at 1..1, 1-based inclusive; C and the reverse strand (rc "GT") score below it.
         let db = r#"{"motifs":[{"name":"a-rich","matrix":{"A":[0.8],"C":[0.1],"G":[0.05],"T":[0.05]}}]}"#.to_string();
         let r = find_motifs(&SequenceData::Raw("AC".into()), Some(db), &[]).await.unwrap();
         assert_eq!(r.total_matches, 1);
         let m = &r.motifs[0];
-        assert_eq!((m.start, m.end), (0, 1));
+        assert_eq!((m.start, m.end), (1, 1));
         assert!(matches!(m.strand, Strand::Forward));
         assert!(m.mismatches.is_none());
         assert!((m.score - 1.678072).abs() < 1e-4, "score was {}", m.score);
@@ -3591,11 +3662,12 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_sequence_letters_are_named_and_their_windows_skipped() {
-        // "ACXGT": X is outside the nucleocode — named once; all three width-3 windows contain X and are skipped,
-        // so "CGT" (which would match 1..4 of "ACGT") has NO match here — reported, not fabricated.
+        // "ACXGT": X is outside the nucleocode — named once; all three width-3 windows contain X and are skipped on
+        // EACH strand (both strands are searched, so 6 windows in all — 2026-12-12: this first expected 3), so
+        // "CGT" (which would match 2..4 of "ACGT") has NO match here — reported, not fabricated.
         let r = find_motifs(&SequenceData::Raw("ACXGT".into()), None, &["CGT".to_string()]).await.unwrap();
         assert_eq!(r.unknown_letters.get(&'X'), Some(&1));
-        assert_eq!(r.windows_skipped, 3);
+        assert_eq!(r.windows_skipped, 6);
         assert_eq!(r.total_matches, 0);
         assert!(r.basis.contains("skipped"));
     }
@@ -3629,10 +3701,14 @@ mod tests {
         // Tm by hand: steps AC≡GT (−8.4, −22.4), CG (−10.6, −27.2), GT (−8.4, −22.4) → Σ ΔH = −27.4, Σ ΔS = −72.0;
         // terminals A and T are both A·T → +2·(2.3, 4.9) → ΔH = −22.8, ΔS = −62.2; "ACGT" equals its reverse complement
         // → symmetry −1.4 → ΔS = −63.6; salt: 0.368·3·ln(0.05) = −3.3071 → ΔS_eff = −66.9071;
-        // concentration: 1.987·ln(5e-5/4) = −22.4345 → denominator = −89.3416;
-        // Tm = 1000·(−22.8)/(−89.3416) − 273.15 = 255.20 − 273.15 = −17.95 °C
+        // concentration (2026-12-12, corrected): "ACGT" is its own reverse complement, so k = dnac1 = 25 nM
+        // (Biopython Tm_NN: k = dnac1 for a self-complementary duplex, else dnac1 − dnac2/2; its defaults are
+        // 25 nM and 25 nM): 1.987·ln(2.5e-8) = −34.7812 → denominator = −63.6 − 3.3073 − 34.7812 = −101.6885;
+        // Tm = 1000·(−22.8)/(−101.6885) − 273.15 = 224.214 − 273.15 = −48.94 °C.
+        // (The first version of this test expected −17.95 °C, from a k entered as 5e-5 M — 50 µM, a thousand
+        // times the 50 nM its own comment named — and divided by 4 for a self-complementary sequence.)
         let tm = r.statistics.melting_temp.unwrap();
-        assert!((tm + 17.95).abs() < 0.2, "tm was {}", tm);
+        assert!((tm + 48.94).abs() < 0.2, "tm was {}", tm);
         assert!(r.statistics.melting_temp_method.unwrap().contains("DEFAULT 0.05 M")); // the default is NAMED
         // no complete ORF (≥ 30 aa) in 4 bp → codon usage absent (the reason is in metadata statistic_notes)
         assert!(r.orfs.is_empty());
@@ -3686,7 +3762,10 @@ mod tests {
     async fn codon_usage_counts_every_codon_of_every_found_orf() {
         // 1 start + 30 alanine codons + stop: the six-frame scan (min 30 aa) finds exactly the forward ORF 1..96;
         // codon usage over its 32 codons: ATG ×1, GCT ×30, TAA ×1 (the stop codon is counted too — it is real usage).
-        // 96 nt > 60: the nearest-neighbour melting temperature is NOT meaningful and is NOT computed.
+        // 96 nt: past the 60 nt up to which the nearest-neighbour oligo model is used, so the long-duplex GC-content
+        // rule answers (81.5 + 0.41·%GC − 600/N + 16.6·log10[Na+]; G 31 + C 30 of 96 → %GC = 63.5417; [Na+] the named
+        // default 0.05 M): 81.5 + 26.0521 − 6.25 − 21.5971 = 79.70 °C (hand-derived 2026-12-12; the first version of
+        // this test expected the value absent).
         let seq = format!("ATG{}TAA", "GCT".repeat(30));
         let r = analyze_sequence(&SequenceData::Raw(seq.clone()), SequenceType::DNA, true, true, None, None, None).await.unwrap();
         assert_eq!(r.orfs.len(), 1);
@@ -3696,7 +3775,9 @@ mod tests {
         assert_eq!(usage.get("ATG"), Some(&1));
         assert_eq!(usage.get("TAA"), Some(&1));
         assert_eq!(usage.values().sum::<usize>(), 32);
-        assert!(r.statistics.melting_temp.is_none());
+        let tm = r.statistics.melting_temp.expect("a long sequence gets the GC-content estimate");
+        assert!((tm - 79.70).abs() < 0.05, "tm was {}", tm);
+        assert!(r.statistics.melting_temp_method.unwrap().contains("GC-content rule"));
     }
 }
 
