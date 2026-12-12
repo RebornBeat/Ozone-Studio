@@ -122,12 +122,45 @@ pub enum HyperspectralModalityAction {
         graph_id: u64,
         method: AnomalyDetectionMethod,
         threshold_sigma: f32,
+        /// 2026-12-11: optional data cube [band][line][sample] — the pixels the NAMED detector is
+        /// computed on. Absent: the stored graph alone supports no named detector, so only the
+        /// robust median/MAD outlier detection of the nodes' anomaly scores runs, reported AS THAT.
+        #[serde(default)]
+        cube: Option<Vec<Vec<Vec<f32>>>>,
+        /// LocalRX / LRX / CBAD: outer window half-width in pixels (default 2, stated in the result).
+        #[serde(default)]
+        outer_window_half: Option<u32>,
+        /// LRX only: guard window half-width in pixels (default 1, stated in the result); the
+        /// background ring is the outer box minus the guard box (dual window).
+        #[serde(default)]
+        guard_window_half: Option<u32>,
+        /// KernelRX: RBF gamma γ of exp(−γ‖x−z‖²) (default 1/bands, stated in the result).
+        #[serde(default)]
+        kernel_gamma: Option<f32>,
     },
     /// Apply atmospheric correction to raw radiance
     AtmosphericCorrection {
         graph_id: u64,
         method: AtmosphericCorrectionMethod,
         atmospheric_params: Option<AtmosphericParams>,
+        /// 2026-12-11: optional radiance cube [band][line][sample] in the caller's radiance units —
+        /// the data DOS / empirical line / QUAC are computed on. Absent: nothing is corrected and
+        /// the action reports success false.
+        #[serde(default)]
+        radiance_cube: Option<Vec<Vec<Vec<f32>>>>,
+        /// 2026-12-11: per-band centre wavelengths in nm (the unit this crate stores everywhere).
+        /// Carried for the methods that need them; none of the implemented methods (DOS, empirical
+        /// line, QUAC) consumes them — the MODTRAN-based ones this pipeline refuses do.
+        #[serde(default)]
+        wavelengths_nm: Option<Vec<f32>>,
+        /// 2026-12-11: empirical-line target pairs — per target, the per-band radiance and the
+        /// per-band reflectance measured over it (at least 2 usable targets are needed per band).
+        #[serde(default)]
+        empirical_line_targets: Option<Vec<EmpiricalLineTarget>>,
+        /// 2026-12-11: DOS-with-scattering form — the corrected band is (L − L_dark)·c with THIS
+        /// stated constant. Absent: plain dark object subtraction (DOS1).
+        #[serde(default)]
+        scattering_constant: Option<f32>,
     },
     /// Band math: compute spectral indices (NDVI, etc.)
     ComputeSpectralIndex {
@@ -265,6 +298,17 @@ pub struct AtmosphericParams {
     pub ozone_atm_cm: f32,
     pub elevation_m: f32,
     pub acquisition_date: String,
+}
+
+/// 2026-12-11: one empirical-line calibration target — the per-band radiance the sensor measured
+/// over it and the per-band reflectance measured for it (both indexed like the cube's bands).
+/// The empirical line fits, per band, reflectance = gain·radiance + offset by least squares over
+/// these pairs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmpiricalLineTarget {
+    pub name: String,
+    pub radiance: Vec<f32>,
+    pub reflectance: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2387,32 +2431,135 @@ impl PipelineExecutor {
                 }
 
                 HyperspectralModalityAction::UnmixPixel { pixel_spectrum, wavelengths_nm, endmember_library, method } => {
-                    // Fully Constrained Least Squares (FCLS) — simplified implementation
-                    let n_endmembers = endmember_library.len();
-                    if n_endmembers == 0 || pixel_spectrum.is_empty() {
-                        return Ok(HyperspectralModalityOutput { success: false, error: Some("Need spectrum and endmembers".into()), ..Default::default() });
+                    // 2026-12-11 (register: an invented detector). The arm computed 1 − angle/π from the
+                    // spectral angles to the endmembers, normalised those proxies to sum to 1, called the
+                    // result "FCLS", and never read `method`. Now the NAMED method is solved on the
+                    // supplied spectra (endmembers whose band count does not match the pixel's are named
+                    // in the result, not silently dropped): UCLS through the normal equations
+                    // (Gauss–Jordan, pivot-checked); NCLS by the Lawson–Hanson active set; FCLS fully
+                    // constrained (Heinz & Chang 2001: the sum-to-one equation appended as the row δ·1ᵀ /
+                    // value δ with this implementation's stated weighting δ = 1e4, then the active set);
+                    // NMF = Lee–Seung multiplicative updates with the endmembers fixed (stated
+                    // iterations); SparseBayesian = the ARD evidence loop (Tipping 2001); VCA/NFINDR are
+                    // scene-based endmember EXTRACTION algorithms and are refused with the reason (a
+                    // single pixel spectrum is no scene); custom names are refused. The abundances, the
+                    // reconstructed spectrum, its RMSE and the spectral angle (as itself) are returned;
+                    // a rank-deficient endmember matrix is stated and the minimum-norm solution labelled.
+                    let bad_bands: Vec<usize> = pixel_spectrum.iter().enumerate().filter(|(_, v)| !v.is_finite()).map(|(i, _)| i).collect();
+                    if !bad_bands.is_empty() {
+                        return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("the pixel spectrum carries non-finite values at band indices {:?}", bad_bands)), ..Default::default() });
                     }
-                    let n_bands = pixel_spectrum.len();
-
-                    // Compute spectral angle distance from each endmember
-                    let mut fractions: Vec<f32> = endmember_library.iter().map(|em| {
-                        if em.reflectance.len() < n_bands { return 0.0; }
-                        let dot: f32 = pixel_spectrum.iter().zip(em.reflectance.iter()).map(|(a, b)| a * b).sum();
-                        let mag_a: f32 = pixel_spectrum.iter().map(|v| v * v).sum::<f32>().sqrt();
-                        let mag_b: f32 = em.reflectance.iter().take(n_bands).map(|v| v * v).sum::<f32>().sqrt();
-                        if mag_a < 1e-8 || mag_b < 1e-8 { 0.0 }
-                        else {
-                            let cos_angle = (dot / (mag_a * mag_b)).clamp(-1.0, 1.0);
-                            let angle = cos_angle.acos();
-                            1.0 - (angle / std::f32::consts::PI) // similarity → fraction proxy
+                    if pixel_spectrum.is_empty() {
+                        return Ok(HyperspectralModalityOutput { success: false, error: Some("the pixel spectrum is empty — nothing to unmix".into()), ..Default::default() });
+                    }
+                    let b_bands = pixel_spectrum.len();
+                    let mut excluded: Vec<serde_json::Value> = Vec::new();
+                    let mut usable: Vec<&Endmember> = Vec::new();
+                    for (i, em) in endmember_library.iter().enumerate() {
+                        if em.reflectance.len() != b_bands {
+                            excluded.push(serde_json::json!({"index": i, "endmember": em.name, "reason": format!("its spectrum carries {} values, the pixel spectrum carries {b_bands} bands", em.reflectance.len())}));
+                        } else if em.reflectance.iter().any(|v| !v.is_finite()) {
+                            excluded.push(serde_json::json!({"index": i, "endmember": em.name, "reason": "its spectrum carries a non-finite value"}));
+                        } else {
+                            usable.push(em);
                         }
-                    }).collect();
-
-                    // Normalize to sum to 1 (simplex constraint)
-                    let total: f32 = fractions.iter().sum();
-                    if total > 1e-6 { fractions.iter_mut().for_each(|f| *f /= total); }
-
-                    let unmixed_maps: Vec<UnmixedMap> = endmember_library.iter().zip(fractions.iter()).enumerate().map(|(i, (em, &frac))| {
+                    }
+                    if usable.is_empty() {
+                        return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("no usable endmember: {} supplied, all excluded (reasons in no result — there is nothing to report them against; band counts must match the pixel's {b_bands} bands)", endmember_library.len())), ..Default::default() });
+                    }
+                    let e = usable.len();
+                    let g: Vec<Vec<f64>> = (0..b_bands).map(|r| usable.iter().map(|em| em.reflectance[r] as f64).collect()).collect();
+                    let s: Vec<f64> = pixel_spectrum.iter().map(|v| *v as f64).collect();
+                    let piv = independent_columns(&g, e);
+                    let full_rank = piv.len() == e;
+                    let dropped_names: Vec<String> = (0..e).filter(|j| !piv.contains(j)).map(|j| usable[*j].name.clone()).collect();
+                    let solve_fail = |what: &str| HyperspectralModalityOutput { success: false, error: Some(format!("{what}: the linear solver failed (numerically singular or non-convergent) — no abundance was computed")), ..Default::default() };
+                    let (abundances, method_applied, rank_note): (Vec<f64>, String, Option<String>) = match &method {
+                        UnmixingMethod::UCLS => {
+                            match ucls_abundances(&g, &s, e, full_rank) {
+                                Some((a, minnorm)) => {
+                                    let note = minnorm.then(|| format!("MINIMUM-NORM: the endmember matrix is rank deficient ({} of {e} endmembers independent; dependent: {}); the reported abundances are the minimum-norm least-squares solution a = G⁺s, computed via the full-rank factorization G = C·R", piv.len(), dropped_names.join(", ")));
+                                    (a, "UCLS (unconstrained least squares through the normal equations (GᵀG)a = Gᵀs, solved by Gauss–Jordan with a pivot check)".to_string(), note)
+                                }
+                                None => return Ok(solve_fail("UCLS")),
+                            }
+                        }
+                        UnmixingMethod::NCLS => {
+                            let (a, note) = if full_rank {
+                                (nnls(&g, &s), None)
+                            } else {
+                                let gr = restrict_columns(&g, &piv);
+                                (nnls(&gr, &s).map(|v| { let mut a = vec![0.0f64; e]; for (k, &j) in piv.iter().enumerate() { a[j] = v[k]; } a }),
+                                 Some(format!("RANK DEFICIENT ({} of {e} endmembers independent): NNLS solved on the retained endmembers; the dependent ones ({}) hold abundance 0 (their least-squares solution is not unique)", piv.len(), dropped_names.join(", "))))
+                            };
+                            match a {
+                                Some(a) => (a, "NCLS (non-negative least squares by the Lawson–Hanson active set)".to_string(), note),
+                                None => return Ok(solve_fail("NCLS")),
+                            }
+                        }
+                        UnmixingMethod::FCLS => {
+                            let (ga, sa) = fcls_augmented(&g, &s, FCLS_DELTA);
+                            let piv_a = independent_columns(&ga, e);
+                            let full_a = piv_a.len() == e;
+                            let (a, note) = if full_a {
+                                (nnls(&ga, &sa), None)
+                            } else {
+                                let gr = restrict_columns(&ga, &piv_a);
+                                (nnls(&gr, &sa).map(|v| { let mut a = vec![0.0f64; e]; for (k, &j) in piv_a.iter().enumerate() { a[j] = v[k]; } a }),
+                                 Some(format!("RANK DEFICIENT even with the sum-to-one row ({} of {e} endmembers independent): FCLS solved on the retained endmembers; the others hold abundance 0", piv_a.len())))
+                            };
+                            match a {
+                                Some(a) => (a, format!("FCLS (fully constrained, Heinz & Chang 2001: the sum-to-one equation appended as the row δ·1ᵀ / value δ with this implementation's stated weighting δ = {FCLS_DELTA:.0e}, then the Lawson–Hanson active set enforces non-negativity)"), note),
+                                None => return Ok(solve_fail("FCLS")),
+                            }
+                        }
+                        UnmixingMethod::NMF => {
+                            (nmf_abundances(&g, &s, e, NMF_ITERATIONS),
+                             format!("NMF (Lee–Seung multiplicative updates a ← a ⊙ (Gᵀs) ⊘ (GᵀG a)) with the endmembers held fixed, started from the uniform vector, {NMF_ITERATIONS} iterations (stated); a denominator ≤ 0 for a component leaves that component unchanged; no sum-to-one constraint is applied"), None)
+                        }
+                        UnmixingMethod::SparseBayesian => {
+                            match sparse_bayesian_abundances(&g, &s, e, SBL_MAX_ITERATIONS) {
+                                Ok(a) => (a, format!("SparseBayesian (evidence-maximising ARD loop, Tipping 2001: Σ = (β GᵀG + diag α)⁻¹, μ = β Σ Gᵀs, αᵢ ← γᵢ/μᵢ² with μ² ≤ 1e-300 mapped to the α cap 1e12 (stated numerical guard), β ← (B − Σγ)/‖s − Gμ‖², β updated only while the numerator is positive; {SBL_MAX_ITERATIONS} iterations max (stated)). μ is the posterior mean and is NOT constrained non-negative"), None),
+                                Err(why) => return Ok(solve_fail(&format!("SparseBayesian ({why})"))),
+                            }
+                        }
+                        UnmixingMethod::VCA | UnmixingMethod::NFINDR => {
+                            return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("{:?} is an endmember-EXTRACTION algorithm: it needs the scene's pixel matrix to search for simplex vertices / pure pixels, and this action carries a single pixel spectrum and no scene — no abundance was computed", method)), ..Default::default() })
+                        }
+                        UnmixingMethod::Custom(name) => {
+                            return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("Custom unmixing method '{name}' is not implemented in this pipeline — no abundance was computed")), ..Default::default() })
+                        }
+                    };
+                    let reconstructed: Vec<f64> = (0..b_bands).map(|r| (0..e).map(|c| g[r][c] * abundances[c]).sum::<f64>()).collect();
+                    let resid_sq: f64 = (0..b_bands).map(|r| { let d = s[r] - reconstructed[r]; d * d }).sum::<f64>();
+                    let rmse = (resid_sq / b_bands as f64).sqrt();
+                    if abundances.iter().any(|v| !v.is_finite()) || reconstructed.iter().any(|v| !v.is_finite()) || !rmse.is_finite() {
+                        return Ok(HyperspectralModalityOutput { success: false, error: Some("the solver produced non-finite abundances / reconstruction for these spectra — no abundance is reported (nothing invented in its place)".to_string()), ..Default::default() });
+                    }
+                    let sam = match spectral_angle_degrees(&s, &reconstructed) {
+                        Some(deg) => serde_json::json!(deg),
+                        None => serde_json::json!({"absent": "the measured or reconstructed spectrum has zero norm — no spectral angle"}),
+                    };
+                    let wl_note = format!("the pixel's wavelengths_nm ({} entries) are echoed but unused: the solvers run on band indices, not wavelengths", wavelengths_nm.len());
+                    let pixel_wl = serde_json::json!(wavelengths_nm);
+                    let basis = format!("solved on the supplied pixel spectrum ({} bands) against {} usable endmember spectra ({} supplied{}); abundances, the reconstructed spectrum G·a, its RMSE and the spectral angle (as itself) are reported", b_bands, e, endmember_library.len(), if excluded.is_empty() { String::new() } else { format!(", {} excluded — reasons in the result", excluded.len()) });
+                    let detail = serde_json::json!({
+                        "action": "UnmixPixel",
+                        "method_requested": format!("{:?}", method),
+                        "method_applied": method_applied,
+                        "basis": basis,
+                        "pixel_wavelengths_nm": pixel_wl,
+                        "pixel_wavelengths_note": wl_note,
+                        "endmembers_used": usable.iter().map(|em| em.name.clone()).collect::<Vec<String>>(),
+                        "endmembers_excluded": excluded,
+                        "abundances": usable.iter().zip(abundances.iter()).map(|(em, a)| serde_json::json!({"endmember": em.name, "abundance": a})).collect::<Vec<serde_json::Value>>(),
+                        "reconstructed_spectrum": reconstructed,
+                        "rmse": rmse,
+                        "spectral_angle_deg": sam,
+                        "rank_note": rank_note,
+                    });
+                    let unmixed_maps: Vec<UnmixedMap> = usable.iter().zip(abundances.iter()).map(|(em, &a)| {
+                        let frac = a as f32;
                         UnmixedMap {
                             map_id: executor.generate_id(),
                             endmember_id: em.endmember_id,
@@ -2422,8 +2569,7 @@ impl PipelineExecutor {
                             high_abundance_pixels: if frac > 0.5 { vec![(0, 0)] } else { vec![] },
                         }
                     }).collect();
-
-                    Ok(HyperspectralModalityOutput { success: true, unmixing_result: Some(unmixed_maps), ..Default::default() })
+                    Ok(HyperspectralModalityOutput { success: true, unmixing_result: Some(unmixed_maps), measured: Some(detail), ..Default::default() })
                 }
 
                 HyperspectralModalityAction::IdentifyMaterial { spectrum, wavelengths_nm, context, library } => {
@@ -2492,34 +2638,208 @@ impl PipelineExecutor {
                     Ok(HyperspectralModalityOutput { success: true, chemical_map: maps.into_iter().next(), ..Default::default() })
                 }
 
-                HyperspectralModalityAction::DetectAnomalies { graph_id, method, threshold_sigma } => {
+                HyperspectralModalityAction::DetectAnomalies { graph_id, method, threshold_sigma, cube, outer_window_half, guard_window_half, kernel_gamma } => {
+                    // 2026-12-11 (register: an echo). The arm filtered the stored nodes' `anomaly_score`
+                    // above `threshold_sigma / 10.0` (a rule no input states) and returned a one-cell
+                    // `score_grid` holding the COUNT, not scores. Now, when the action carries a `cube`
+                    // ([band][line][sample]), the NAMED detector is computed on it: RX = the squared
+                    // Mahalanobis distance of each pixel from the background mean, with the background
+                    // covariance and its inverse computed here (Gauss–Jordan, pivot-checked; constant
+                    // bands are dropped and linearly dependent bands are removed by Gram–Schmidt, so a
+                    // singular covariance — more bands than pixels, a constant band — is reported and
+                    // the distance is computed on the non-degenerate band subspace); LocalRX = the same
+                    // against the stated local window (the pixel itself excluded, fitted per window);
+                    // LRX = the local RX with the DUAL window stated (outer box minus guard box);
+                    // KernelRX = the kernelised RX (Kwon & Nasrabadi form) with the RBF kernel, its
+                    // gamma stated (input or the default 1/bands); CBAD = the cosine of the angle
+                    // between a pixel and its local mean, anomalies being SMALL cosines (threshold
+                    // mean − kσ). The threshold is mean ± threshold_sigma·σ of the COMPUTED scores —
+                    // never sigma/10. A custom method name is refused (success false). With NO cube,
+                    // the stored graph supports no named detector: a robust median/MAD outlier
+                    // detection (modified z-score 0.6745·(x−median)/MAD, threshold in those units)
+                    // runs over the nodes' anomaly_score and is reported AS THAT, not as the named
+                    // detector. The cube path does not read the graph: the computation uses only the
+                    // supplied pixels.
+                    if let Some(c) = cube.as_ref() {
+                        return match detect_anomalies_on_cube(c, &method, threshold_sigma, outer_window_half, guard_window_half, kernel_gamma, executor.generate_id()) {
+                            Ok(run) => Ok(HyperspectralModalityOutput { success: true, anomaly_map: Some(run.anomaly_map), measured: Some(run.detail), ..Default::default() }),
+                            Err(e) => Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }),
+                        };
+                    }
                     let graph = executor.load_graph(graph_id)?;
-                    // RX detector: simplified — flag nodes with anomaly_score > threshold
-                    let anomaly_nodes: Vec<&HyperspectralGraphNode> = graph.nodes.iter()
-                        .filter(|n| n.anomaly_score.map(|s| s > threshold_sigma / 10.0).unwrap_or(false))
+                    let scored: Vec<(u64, f64)> = graph.nodes.iter()
+                        .filter_map(|n| n.anomaly_score.filter(|s| s.is_finite()).map(|s| (n.node_id, s as f64)))
                         .collect();
+                    if scored.is_empty() {
+                        return Ok(HyperspectralModalityOutput { success: false, error: Some("the stored graph's nodes carry no finite anomaly_score — nothing to detect outliers over (supply `cube` to run the named detector on pixels)".into()), ..Default::default() });
+                    }
+                    let values: Vec<f64> = scored.iter().map(|x| x.1).collect();
+                    let (median, mad, z) = match robust_modified_z(&values) {
+                        Some(t) => t,
+                        None => return Ok(HyperspectralModalityOutput { success: false, error: Some(format!("MAD of the {} stored anomaly scores is 0 (all scores identical) — no outlier can be named", scored.len())), ..Default::default() }),
+                    };
+                    let thr = threshold_sigma as f64;
+                    let mut anomaly_count = 0u32;
+                    let mut anomaly_node_ids: Vec<u64> = Vec::new();
+                    let nodes_json: Vec<serde_json::Value> = scored.iter().enumerate().map(|(i, (id, s))| {
+                        let hit = z[i] > thr;
+                        if hit { anomaly_count += 1; anomaly_node_ids.push(*id); }
+                        serde_json::json!({"node_id": id, "anomaly_score": s, "modified_z": z[i], "above_threshold": hit})
+                    }).collect();
                     let amap = AnomalyMap {
                         map_id: executor.generate_id(),
-                        method: format!("{:?}", method),
+                        method: format!("robust median/MAD modified z-score (0.6745·(x−median)/MAD) over the stored nodes' anomaly_score — NOT {method:?}: the graph carries no cube for it"),
                         threshold_sigma,
-                        anomaly_count: anomaly_nodes.len() as u32,
-                        score_grid: vec![vec![anomaly_nodes.len() as f32]],
+                        anomaly_count,
+                        score_grid: vec![z.iter().map(|v| *v as f32).collect::<Vec<f32>>()],
                     };
-                    Ok(HyperspectralModalityOutput { success: true, anomaly_map: Some(amap), ..Default::default() })
+                    let detail = serde_json::json!({
+                        "action": "DetectAnomalies", "graph_id": graph_id,
+                        "method_applied": "robust median/MAD modified z-score (0.6745·(x−median)/MAD)",
+                        "basis": format!("NO cube in the action: the named detector is NOT run. Computed from the stored graph alone: the {} nodes' anomaly_score values → median {}, MAD {}, modified z-scores; the threshold applies in those units", scored.len(), median, mad),
+                        "median": median, "mad": mad,
+                        "threshold_rule": format!("modified z > {threshold_sigma}"),
+                        "nodes": nodes_json,
+                        "anomaly_node_ids": anomaly_node_ids,
+                    });
+                    Ok(HyperspectralModalityOutput { success: true, anomaly_map: Some(amap), measured: Some(detail), ..Default::default() })
                 }
 
-                HyperspectralModalityAction::AtmosphericCorrection { graph_id, method, atmospheric_params } => {
+                HyperspectralModalityAction::AtmosphericCorrection { graph_id, method, atmospheric_params, radiance_cube, wavelengths_nm, empirical_line_targets, scattering_constant } => {
+                    // 2026-12-11 (register: an echo — `success: true` over "requested — NOT applied").
+                    // The arm only wrote a version note recording the request and returned success.
+                    // Now the correction is COMPUTED when the action carries `radiance_cube`
+                    // ([band][line][sample], radiance as supplied): DOS = dark object subtraction,
+                    // per band the darkest pixel of the cube (corrected = L − L_dark; with
+                    // `scattering_constant` supplied, the DOS-with-scattering form
+                    // corrected = (L − L_dark)·c is applied and c is named in the result); Empirical =
+                    // per-band gain/offset fitted by least squares from the radiance/reflectance pairs
+                    // in `empirical_line_targets`; QUAC = the in-scene empirical line with the
+                    // published mean-endmember-reflectance assumption ≈ 0.19 (Bernstein et al.), the
+                    // simplified target-finding implemented (the brightest tenth of the pixels by
+                    // band-mean radiance against the darkest pixel's spectrum) stated in the result.
+                    // FLAASH and ACORN are MODTRAN-based licensed radiative-transfer codes: refused BY
+                    // NAME with success false. SCS is defined nowhere in this crate (no code or
+                    // comment states what it computes): refused with success false. Custom names are
+                    // refused. A call with no cube is refused: nothing is marked corrected that was
+                    // not. Every refusal still records the request in the graph, as before, and
+                    // reports success false.
+                    fn refuse(mut graph: HyperspectralGraph, executor: &PipelineExecutor, method_dbg: &str, reason: String, now: &str) -> Result<HyperspectralModalityOutput, String> {
+                        graph.version += 1;
+                        graph.updated_at = now.to_string();
+                        graph.version_notes.push(VersionNote {
+                            version: graph.version,
+                            note: format!("Atmospheric correction REQUESTED ({method_dbg}) — NOT applied: {reason}"),
+                            step_index: None, timestamp: now.to_string(), change_type: ChangeType::Updated,
+                        });
+                        executor.save_graph(&graph)?;
+                        Ok(HyperspectralModalityOutput { success: false, graph_id: Some(graph.graph_id), graph: Some(graph), error: Some(reason), ..Default::default() })
+                    }
                     let mut graph = executor.load_graph(graph_id)?;
                     let now = executor.now_iso8601();
-                    // HONEST: this records the REQUEST only. No atmospheric model (FLAASH/QUAC/…) exists in this pipeline, so no correction is applied.
-                    graph.version += 1; graph.updated_at = now.clone();
+                    let method_dbg = format!("{:?}", method);
+                    let refused_reason = match &method {
+                        AtmosphericCorrectionMethod::FLAASH => Some("FLAASH is a MODTRAN-based radiative-transfer correction (licensed code): it is not implemented in this pipeline — no correction was applied".to_string()),
+                        AtmosphericCorrectionMethod::ACORN => Some("ACORN is a MODTRAN-based radiative-transfer correction (licensed code): it is not implemented in this pipeline — no correction was applied".to_string()),
+                        AtmosphericCorrectionMethod::SCS => Some("SCS is not defined anywhere in this crate — no code or comment states what it should compute, so it is reported as not implemented and no correction was applied".to_string()),
+                        AtmosphericCorrectionMethod::Custom(name) => Some(format!("Custom atmospheric correction method '{name}' is not implemented in this pipeline — no correction was applied")),
+                        _ => None,
+                    };
+                    if let Some(reason) = refused_reason {
+                        return refuse(graph, &executor, &method_dbg, reason, &now);
+                    }
+                    let Some(cube) = radiance_cube else {
+                        return refuse(graph, &executor, &method_dbg, "the action carries no radiance_cube — the correction has no data to compute on, so nothing is corrected".to_string(), &now);
+                    };
+                    let (pixels, bands, lines, samples) = match cube_pixels(&cube) {
+                        Ok(v) => v,
+                        Err(e) => return refuse(graph, &executor, &method_dbg, format!("the supplied radiance_cube is not a usable [band][line][sample] cube: {e}"), &now),
+                    };
+                    let (fits, method_applied, per_band_notes): (Vec<Option<(f64, f64)>>, String, Vec<serde_json::Value>) = match &method {
+                        AtmosphericCorrectionMethod::DOS => {
+                            let darks = per_band_minima(&pixels, bands);
+                            let applied = match scattering_constant {
+                                Some(c) => format!("DOS with scattering: per band (L − L_dark)·c with the stated scattering constant c = {c}; the dark object is the band's darkest pixel"),
+                                None => "DOS1 dark object subtraction: per band L − L_dark with the dark object = the band's darkest pixel".to_string(),
+                            };
+                            (dos_fits(&darks, scattering_constant), applied, Vec::new())
+                        }
+                        AtmosphericCorrectionMethod::Empirical => {
+                            let mut ok: Vec<&EmpiricalLineTarget> = Vec::new();
+                            let mut notes: Vec<serde_json::Value> = Vec::new();
+                            if let Some(ts) = empirical_line_targets.as_ref() {
+                                for (i, t) in ts.iter().enumerate() {
+                                    if t.radiance.len() != bands || t.reflectance.len() != bands {
+                                        notes.push(serde_json::json!({"target": t.name, "index": i, "reason": format!("target spectra carry radiance {} / reflectance {} values; the cube has {bands} bands", t.radiance.len(), t.reflectance.len())}));
+                                    } else if t.radiance.iter().chain(t.reflectance.iter()).any(|v| !v.is_finite()) {
+                                        notes.push(serde_json::json!({"target": t.name, "index": i, "reason": "a target value is not finite"}));
+                                    } else {
+                                        ok.push(t);
+                                    }
+                                }
+                            }
+                            if ok.len() < 2 {
+                                let reason = format!("the empirical line needs at least 2 usable radiance/reflectance target pairs ({} usable of {} supplied) — no band can be fitted", ok.len(), empirical_line_targets.as_ref().map(|t| t.len()).unwrap_or(0));
+                                return refuse(graph, &executor, &method_dbg, reason, &now);
+                            }
+                            let (fits, failures) = empirical_line_fits(&ok, bands);
+                            let applied = format!("empirical line: per-band least-squares gain/offset from {} radiance/reflectance target pairs", ok.len());
+                            (fits, applied, failures)
+                        }
+                        AtmosphericCorrectionMethod::QUAC => {
+                            let (fits, notes) = quac_gains_offsets(&pixels, bands, lines, samples)?;
+                            let applied = "QUAC (simplified, stated): per-band in-scene empirical line ρ = 0.19·(L − L_shade)/(L̄_em − L_shade); endmember candidates = the brightest tenth of the pixels by band-mean radiance, shade = the darkest pixel's spectrum; the 0.19 is the published mean-endmember-reflectance assumption (Bernstein et al. 2008/2012)".to_string();
+                            (fits, applied, notes)
+                        }
+                        m => return refuse(graph, &executor, &method_dbg, format!("internal dispatch: {m:?} reached no computation branch"), &now),
+                    };
+                    let (corrected, applied_flags) = apply_gains_offsets(&cube, &fits);
+                    let mut not_corrected = per_band_notes.clone();
+                    for b in 0..bands {
+                        if fits[b].is_none() {
+                            not_corrected.push(serde_json::json!({"band": b, "reason": "no gain/offset was fitted for this band (see the per-band notes)"}));
+                        } else if !applied_flags[b] {
+                            not_corrected.push(serde_json::json!({"band": b, "reason": "the corrected values are not finite (the gain/offset overflows this band) — the original radiance is kept"}));
+                        }
+                    }
+                    if applied_flags.iter().all(|ok| !*ok) {
+                        let first = not_corrected.first().and_then(|v| v["reason"].as_str()).unwrap_or("no band could be corrected");
+                        return refuse(graph, &executor, &method_dbg, format!("no band could be corrected: {first}"), &now);
+                    }
+                    let gains_json: Vec<serde_json::Value> = fits.iter().enumerate().map(|(b, f)| match f {
+                        Some((g, o)) => serde_json::json!({"band": b, "gain": g, "offset": o}),
+                        None => serde_json::json!({"band": b, "not_fitted": true}),
+                    }).collect();
+                    let params_note = match atmospheric_params {
+                        Some(_) => "atmospheric_params supplied (aerosol model, water vapour, ozone, elevation, acquisition date) — none of the implemented methods (DOS, empirical line, QUAC) consumes them; the MODTRAN-based methods (FLAASH, ACORN) would".to_string(),
+                        None => "atmospheric_params absent: not supplied — not needed by the implemented methods".to_string(),
+                    };
+                    let corrected_count = applied_flags.iter().filter(|ok| **ok).count();
+                    let note_tail = if not_corrected.is_empty() { String::new() } else { format!("; {} band/entry not corrected — named in the result", not_corrected.len()) };
+                    graph.version += 1;
+                    graph.updated_at = now.clone();
                     graph.version_notes.push(VersionNote {
                         version: graph.version,
-                        note: format!("Atmospheric correction REQUESTED ({:?}) — NOT applied: no atmospheric model in this pipeline", method),
-                        step_index: None, timestamp: now, change_type: ChangeType::Updated,
+                        note: format!("Atmospheric correction APPLIED ({method_applied}) on the supplied {bands}-band radiance cube: per-band gains/offsets computed and the corrected cube returned ({corrected_count} band(s) corrected{note_tail})"),
+                        step_index: None, timestamp: now.clone(), change_type: ChangeType::Updated,
+                    });
+                    let detail = serde_json::json!({
+                        "action": "AtmosphericCorrection", "graph_id": graph_id,
+                        "method_requested": &method_dbg,
+                        "method_applied": method_applied,
+                        "basis": format!("computed from the supplied radiance_cube ({} bands × {} lines × {} samples, values used as supplied); corrected = gain·L + offset per band; the radiance unit is the caller's own (the action carries no unit field)", bands, lines, samples),
+                        "cube_shape_bands_lines_samples": [bands, lines, samples],
+                        "wavelengths_nm": match &wavelengths_nm {
+                            Some(w) => serde_json::json!(w),
+                            None => serde_json::json!({"absent": "not supplied; none of the implemented methods (DOS, empirical line, QUAC) consumes wavelengths (the MODTRAN-based methods this pipeline refuses do)"}),
+                        },
+                        "atmospheric_params_note": params_note,
+                        "gains_offsets_per_band": gains_json,
+                        "corrected_cube": corrected,
+                        "bands_not_corrected": not_corrected,
                     });
                     executor.save_graph(&graph)?;
-                    Ok(HyperspectralModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
+                    Ok(HyperspectralModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), measured: Some(detail), ..Default::default() })
                 }
 
                 HyperspectralModalityAction::ComputeSpectralIndex { graph_id, index, custom_formula } => {
@@ -2999,6 +3319,782 @@ fn measure_absorption_features(spectrum: &[f32], wavelengths: &[f32]) -> Vec<Abs
     out
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 2026-12-11: REAL COMPUTATIONS for the DetectAnomalies / AtmosphericCorrection /
+// UnmixPixel arms. No new dependency (Cargo.toml untouched): the linear algebra
+// is implemented here — Gauss–Jordan with pivot checks, Gram–Schmidt column
+// independence, the Lawson–Hanson active set, the ARD evidence loop.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Pivot tolerance for the Gauss–Jordan solvers below (same order as real.rs's solve_inverse).
+const PIVOT_TOL: f64 = 1e-12;
+/// A column joins the independent basis when its residual keeps a relative norm above this.
+const REL_DEP_TOL: f64 = 1e-9;
+/// FCLS sum-to-one weighting δ (the appended row/column of Heinz & Chang 2001): this
+/// implementation's stated value — large enough that the equality binds; named in every FCLS result.
+const FCLS_DELTA: f64 = 1.0e4;
+/// NMF multiplicative-update iterations (stated in every NMF result).
+const NMF_ITERATIONS: u32 = 200;
+/// Sparse-Bayesian ARD iteration cap (stated in every SparseBayesian result).
+const SBL_MAX_ITERATIONS: u32 = 500;
+
+/// Gauss–Jordan inverse with partial pivoting; None when singular, non-square or empty.
+fn gauss_jordan_inverse(a: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+    let n = a.len();
+    if n == 0 || a.iter().any(|r| r.len() != n) { return None; }
+    let mut m: Vec<Vec<f64>> = a.iter().enumerate()
+        .map(|(i, row)| { let mut r = row.clone(); r.extend((0..n).map(|j| if i == j { 1.0 } else { 0.0 })); r })
+        .collect();
+    for c in 0..n {
+        let p = (c..n).max_by(|&x, &y| m[x][c].abs().partial_cmp(&m[y][c].abs()).unwrap_or(std::cmp::Ordering::Equal))?;
+        if m[p][c].abs() < PIVOT_TOL { return None; }
+        m.swap(c, p);
+        let d = m[c][c];
+        for j in 0..2 * n { m[c][j] /= d; }
+        for i in 0..n {
+            if i != c {
+                let f = m[i][c];
+                if f != 0.0 { for j in 0..2 * n { m[i][j] -= f * m[c][j]; } }
+            }
+        }
+    }
+    Some(m.into_iter().map(|r| r[n..].to_vec()).collect())
+}
+
+/// Solves A x = b by Gauss–Jordan with partial pivoting on the augmented matrix;
+/// None when singular or the shapes do not match.
+fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    let n = a.len();
+    if n == 0 || b.len() != n || a.iter().any(|r| r.len() != n) { return None; }
+    let mut aug: Vec<Vec<f64>> = a.iter().enumerate().map(|(i, row)| { let mut r = row.clone(); r.push(b[i]); r }).collect();
+    for c in 0..n {
+        let p = (c..n).max_by(|&x, &y| aug[x][c].abs().partial_cmp(&aug[y][c].abs()).unwrap_or(std::cmp::Ordering::Equal))?;
+        if aug[p][c].abs() < PIVOT_TOL { return None; }
+        aug.swap(c, p);
+        let d = aug[c][c];
+        for j in c..=n { aug[c][j] /= d; }
+        for i in 0..n {
+            if i != c {
+                let f = aug[i][c];
+                if f != 0.0 { for j in c..=n { aug[i][j] -= f * aug[c][j]; } }
+            }
+        }
+    }
+    Some((0..n).map(|i| aug[i][n]).collect())
+}
+
+/// Indices of a maximal set of linearly independent columns of a row-major matrix (modified
+/// Gram–Schmidt over the columns). Used to rank an endmember matrix and to find the non-degenerate
+/// band subspace when a covariance is singular. Empty when the shape is inconsistent.
+fn independent_columns(m: &[Vec<f64>], n_cols: usize) -> Vec<usize> {
+    let n_rows = m.len();
+    if n_cols == 0 || m.iter().any(|r| r.len() < n_cols) { return Vec::new(); }
+    let mut basis: Vec<Vec<f64>> = Vec::new(); // orthonormalised kept columns
+    let mut kept: Vec<usize> = Vec::new();
+    for c in 0..n_cols {
+        let mut v: Vec<f64> = (0..n_rows).map(|r| m[r][c]).collect();
+        let orig_norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if !orig_norm.is_finite() || orig_norm <= 0.0 { continue; }
+        for b in &basis {
+            let proj: f64 = v.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+            for (x, y) in v.iter_mut().zip(b) { *x -= proj * y; }
+        }
+        let resid: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if resid > REL_DEP_TOL * orig_norm {
+            let inv = 1.0 / resid;
+            for x in v.iter_mut() { *x *= inv; }
+            basis.push(v);
+            kept.push(c);
+        }
+    }
+    kept
+}
+
+/// The rows of `m` restricted to the given column indices.
+fn restrict_columns(m: &[Vec<f64>], cols: &[usize]) -> Vec<Vec<f64>> {
+    m.iter().map(|row| cols.iter().map(|&c| row[c]).collect()).collect()
+}
+
+/// The Mahalanobis background fitted on `pixels` (pixel-major band vectors, all of equal length):
+/// the mean and the covariance over the NON-DEGENERATE band subspace. Zero-variance bands are
+/// dropped first, then bands linearly dependent on the kept ones (Gram–Schmidt over the centred
+/// band columns), so the covariance of the retained bands is positive definite whenever the pixel
+/// count exceeds its width — a singular covariance (more bands than pixels, a constant band) is
+/// thus detected, reported, and the distance computed on the retained subspace.
+#[derive(Debug)]
+struct MahalanobisFit {
+    n_pixels: usize,
+    bands_used: Vec<usize>,
+    constant_bands: Vec<usize>,
+    dependent_bands: Vec<usize>,
+    /// mean over ALL bands (scores index it through `bands_used`)
+    mean: Vec<f64>,
+    inv_cov: Vec<Vec<f64>>,
+}
+
+fn fit_mahalanobis_background(pixels: &[Vec<f64>]) -> Result<MahalanobisFit, String> {
+    let n = pixels.len();
+    let b = pixels.first().map(|p| p.len()).unwrap_or(0);
+    if n < 2 { return Err(format!("a background covariance needs at least 2 pixels (got {n})")); }
+    if b == 0 { return Err("the pixel spectra carry no bands".to_string()); }
+    if pixels.iter().any(|p| p.len() != b) { return Err("pixel spectra of unequal band counts".to_string()); }
+    if pixels.iter().flatten().any(|v| !v.is_finite()) { return Err("a background pixel value is not finite".to_string()); }
+    let mean: Vec<f64> = (0..b).map(|k| pixels.iter().map(|p| p[k]).sum::<f64>() / n as f64).collect();
+    // zero-variance (constant) bands first
+    let mut constant_bands = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
+    for k in 0..b {
+        let var: f64 = pixels.iter().map(|p| { let d = p[k] - mean[k]; d * d }).sum::<f64>() / n as f64;
+        if var <= 1e-30 { constant_bands.push(k); } else { kept.push(k); }
+    }
+    if kept.is_empty() { return Err("every band is constant across the background pixels — no covariance exists".to_string()); }
+    // centred columns of the kept bands, then the independent subset (so the covariance is invertible)
+    let centred: Vec<Vec<f64>> = (0..n).map(|p| kept.iter().map(|&k| pixels[p][k] - mean[k]).collect()).collect();
+    let indep = independent_columns(&centred, kept.len());
+    let dependent_bands: Vec<usize> = (0..kept.len()).filter(|ki| !indep.contains(ki)).map(|ki| kept[*ki]).collect();
+    let bands_used: Vec<usize> = indep.iter().map(|&ki| kept[ki]).collect();
+    let bu = bands_used.len();
+    let mut cov = vec![vec![0.0f64; bu]; bu];
+    for p in pixels {
+        let d: Vec<f64> = bands_used.iter().map(|&k| p[k] - mean[k]).collect();
+        for i in 0..bu { for j in 0..bu { cov[i][j] += d[i] * d[j]; } }
+    }
+    for i in 0..bu { for j in 0..bu { cov[i][j] /= n as f64; } }
+    let inv_cov = gauss_jordan_inverse(&cov).ok_or_else(|| "the background covariance over the retained bands could not be inverted".to_string())?;
+    Ok(MahalanobisFit { n_pixels: n, bands_used, constant_bands, dependent_bands, mean, inv_cov })
+}
+
+/// One-line statement of which bands the background covariance was fitted on.
+fn fit_description(fit: &MahalanobisFit) -> String {
+    if fit.constant_bands.is_empty() && fit.dependent_bands.is_empty() {
+        format!("covariance full rank over all {} bands", fit.bands_used.len())
+    } else {
+        format!("covariance computed on the non-degenerate band subspace {:?} (constant bands dropped {:?}, linearly dependent bands removed {:?})", fit.bands_used, fit.constant_bands, fit.dependent_bands)
+    }
+}
+
+/// RX score per pixel: the squared Mahalanobis distance zᵀΣ⁻¹z of the pixel from the background
+/// mean over the fitted band subspace.
+fn mahalanobis_scores(fit: &MahalanobisFit, pixels: &[Vec<f64>]) -> Result<Vec<f64>, String> {
+    pixels.iter().map(|p| {
+        if p.len() != fit.mean.len() { return Err(format!("pixel spectrum has {} bands, the background was fitted on {}", p.len(), fit.mean.len())); }
+        let mut acc = 0.0f64;
+        for i in 0..fit.bands_used.len() {
+            let di = p[fit.bands_used[i]] - fit.mean[fit.bands_used[i]];
+            for j in 0..fit.bands_used.len() {
+                let dj = p[fit.bands_used[j]] - fit.mean[fit.bands_used[j]];
+                acc += di * fit.inv_cov[i][j] * dj;
+            }
+        }
+        Ok(acc)
+    }).collect()
+}
+
+/// Mean and population standard deviation of the scores, and the threshold mean ± sigma·std
+/// (`above = true` flags large scores; `false` flags small ones — CBAD's small cosines).
+fn sigma_threshold(scores: &[f64], sigma: f32, above: bool) -> (f64, f64, f64) {
+    let n = scores.len() as f64;
+    let mean = scores.iter().sum::<f64>() / n;
+    let var = scores.iter().map(|x| { let d = x - mean; d * d }).sum::<f64>() / n;
+    let std = var.sqrt();
+    let thr = if above { mean + sigma as f64 * std } else { mean - sigma as f64 * std };
+    (mean, std, thr)
+}
+
+fn grid_from_scores(scores: &[f64], lines: usize, samples: usize) -> Vec<Vec<f32>> {
+    (0..lines).map(|l| (0..samples).map(|s| scores[l * samples + s] as f32).collect()).collect()
+}
+
+fn count_anomalies(scores: &[f64], thr: f64, samples: usize, above: bool) -> (u32, Vec<serde_json::Value>) {
+    let mut count = 0u32;
+    let mut out = Vec::new();
+    for (p, &v) in scores.iter().enumerate() {
+        if (above && v >= thr) || (!above && v <= thr) {
+            count += 1;
+            out.push(serde_json::json!({"line": p / samples, "sample": p % samples, "score": v}));
+        }
+    }
+    (count, out)
+}
+
+/// A supplied cube [band][line][sample] → pixel-major band vectors (f64), row-major over
+/// (line, sample). Every band must carry the same lines and every line the same samples;
+/// non-finite cells are refused. Returns (pixels, bands, lines, samples).
+fn cube_pixels(cube: &[Vec<Vec<f32>>]) -> Result<(Vec<Vec<f64>>, usize, usize, usize), String> {
+    let bands = cube.len();
+    if bands == 0 { return Err("the cube carries no bands".to_string()); }
+    let lines = cube[0].len();
+    if lines == 0 { return Err("the cube carries no lines".to_string()); }
+    let samples = cube[0][0].len();
+    if samples == 0 { return Err("the cube carries no samples".to_string()); }
+    for (b, band) in cube.iter().enumerate() {
+        if band.len() != lines { return Err(format!("band {b} carries {} lines, band 0 carries {lines}", band.len())); }
+        for (l, line) in band.iter().enumerate() {
+            if line.len() != samples { return Err(format!("band {b} line {l} carries {} samples, band 0 line 0 carries {samples}", line.len())); }
+            if line.iter().any(|v| !v.is_finite()) { return Err(format!("band {b} line {l} carries a non-finite value")); }
+        }
+    }
+    let mut pixels = vec![vec![0.0f64; bands]; lines * samples];
+    for (b, band) in cube.iter().enumerate() {
+        for (l, line) in band.iter().enumerate() {
+            for (s, &v) in line.iter().enumerate() {
+                pixels[l * samples + s][b] = v as f64;
+            }
+        }
+    }
+    Ok((pixels, bands, lines, samples))
+}
+
+/// Pixel indices in the local neighbourhood of (line, sample): the box of half-width `outer`,
+/// excluding either the guard box of half-width `guard` (dual window) or the pixel alone
+/// (`exclude_pixel_only`). Boxes clip at the scene borders.
+fn local_background_indices(lines: usize, samples: usize, line: usize, sample: usize, outer: u32, guard: u32, exclude_pixel_only: bool) -> Vec<usize> {
+    let outer_i = outer as usize;
+    let guard_i = guard as usize;
+    let lo_l = line.saturating_sub(outer_i);
+    let hi_l = (line + outer_i + 1).min(lines);
+    let lo_s = sample.saturating_sub(outer_i);
+    let hi_s = (sample + outer_i + 1).min(samples);
+    let mut out = Vec::new();
+    for l in lo_l..hi_l {
+        for s in lo_s..hi_s {
+            let keep = if exclude_pixel_only {
+                !(l == line && s == sample)
+            } else {
+                let dl = if l > line { l - line } else { line - l };
+                let ds = if s > sample { s - sample } else { sample - s };
+                dl > guard_i || ds > guard_i
+            };
+            if keep { out.push(l * samples + s); }
+        }
+    }
+    out
+}
+
+/// Scores every pixel against its own neighbourhood. `use_cosine` gives CBAD's cosine to the local
+/// mean (small = anomalous); otherwise the local RX squared Mahalanobis distance, the neighbourhood
+/// fitted per window (constant/dependent bands dropped per window). Returns one score per pixel
+/// (None where the neighbourhood cannot support the statistic) with the per-pixel reasons.
+fn local_neighbourhood_scores(
+    pixels: &[Vec<f64>], lines: usize, samples: usize,
+    outer: u32, guard: u32, exclude_pixel_only: bool, use_cosine: bool,
+) -> (Vec<Option<f64>>, Vec<serde_json::Value>) {
+    let npx = lines * samples;
+    let mut scores: Vec<Option<f64>> = vec![None; npx];
+    let mut failures = Vec::new();
+    for l in 0..lines {
+        for s in 0..samples {
+            let p = l * samples + s;
+            let idx = local_background_indices(lines, samples, l, s, outer, guard, exclude_pixel_only);
+            if use_cosine {
+                if idx.is_empty() {
+                    failures.push(serde_json::json!({"line": l, "sample": s, "reason": format!("no neighbour in the local window (outer half-width {outer})")}));
+                    continue;
+                }
+                let mut mean = vec![0.0f64; pixels[p].len()];
+                for &i in &idx { for (k, v) in pixels[i].iter().enumerate() { mean[k] += v; } }
+                for v in mean.iter_mut() { *v /= idx.len() as f64; }
+                let dot: f64 = pixels[p].iter().zip(&mean).map(|(x, y)| x * y).sum::<f64>();
+                let np = pixels[p].iter().map(|x| x * x).sum::<f64>().sqrt();
+                let nm = mean.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if np <= 1e-12 || nm <= 1e-12 {
+                    failures.push(serde_json::json!({"line": l, "sample": s, "reason": "the pixel spectrum or the local mean has zero norm — the cosine is undefined"}));
+                    continue;
+                }
+                let cos = (dot / (np * nm)).clamp(-1.0, 1.0);
+                if !cos.is_finite() {
+                    failures.push(serde_json::json!({"line": l, "sample": s, "reason": "the cosine is not finite (the dot product overflows on these values)"}));
+                    continue;
+                }
+                scores[p] = Some(cos);
+            } else {
+                if idx.len() < 2 {
+                    failures.push(serde_json::json!({"line": l, "sample": s, "reason": format!("the neighbourhood holds {} background pixel(s); at least 2 are needed for a covariance", idx.len())}));
+                    continue;
+                }
+                let bg: Vec<Vec<f64>> = idx.iter().map(|&i| pixels[i].clone()).collect();
+                let fit = match fit_mahalanobis_background(&bg) {
+                    Ok(f) => f,
+                    Err(e) => { failures.push(serde_json::json!({"line": l, "sample": s, "reason": e})); continue; }
+                };
+                match mahalanobis_scores(&fit, std::slice::from_ref(&pixels[p])) {
+                    Ok(sc) if sc[0].is_finite() => scores[p] = Some(sc[0]),
+                    Ok(_) => failures.push(serde_json::json!({"line": l, "sample": s, "reason": "the local score is not finite (the covariance inverse overflows on this window)"})),
+                    Err(e) => failures.push(serde_json::json!({"line": l, "sample": s, "reason": e})),
+                }
+            }
+        }
+    }
+    (scores, failures)
+}
+
+/// The kernelised RX (Kwon & Nasrabadi form) over all pixels: the RBF kernel gram matrix K
+/// (K[i][j] = exp(−γ‖xᵢ−xⱼ‖²), γ stated), ridged by λ = 1e-6·trace(K)/N (stated), inverted by
+/// Gauss–Jordan; score(r) = (k_r − k̄)ᵀK⁻¹(k_r − k̄) with k̄ = K·1/N.
+fn kernel_rx_scores(pixels: &[Vec<f64>], bands: usize, gamma: f64) -> Result<Vec<f64>, String> {
+    let npx = pixels.len();
+    if npx < 2 { return Err(format!("the kernelised RX needs at least 2 pixels (got {npx})")); }
+    if npx > 8192 {
+        return Err(format!("the kernelised RX needs the {npx}×{npx} kernel gram matrix (≈ {:.1} GiB as f64) inverted in memory — above this implementation's computability bound (8192 pixels); no score was computed", npx as f64 * npx as f64 * 8.0 / 1073741824.0));
+    }
+    let mut k = vec![vec![0.0f64; npx]; npx];
+    for i in 0..npx {
+        for j in (i + 1)..npx {
+            let d2: f64 = (0..bands).map(|b| { let d = pixels[i][b] - pixels[j][b]; d * d }).sum::<f64>();
+            let v = (-gamma * d2).exp();
+            k[i][j] = v;
+            k[j][i] = v;
+        }
+        k[i][i] = 1.0; // exp(0)
+    }
+    let ridge = 1e-6 * (0..npx).map(|i| k[i][i]).sum::<f64>() / npx as f64;
+    for i in 0..npx { k[i][i] += ridge; }
+    let inv = gauss_jordan_inverse(&k).ok_or_else(|| "the kernel gram matrix stays singular under the stated ridge — the kernelised RX is not computable for this cube".to_string())?;
+    let k_mu: Vec<f64> = (0..npx).map(|j| (0..npx).map(|i| k[i][j]).sum::<f64>() / npx as f64).collect();
+    Ok((0..npx).map(|i| {
+        let z: Vec<f64> = (0..npx).map(|a| k[i][a] - k_mu[a]).collect();
+        let mut acc = 0.0f64;
+        for a in 0..npx { for b in 0..npx { acc += z[a] * inv[a][b] * z[b]; } }
+        acc
+    }).collect())
+}
+
+/// Everything one cube run of DetectAnomalies reports.
+struct CubeAnomalyRun {
+    anomaly_map: AnomalyMap,
+    detail: serde_json::Value,
+}
+
+/// Computes the NAMED anomaly detector on a supplied cube. Errors state why the detector could not
+/// run (shape, too few pixels, singular background that even the subspace cannot fix, custom name).
+fn detect_anomalies_on_cube(
+    cube: &[Vec<Vec<f32>>],
+    method: &AnomalyDetectionMethod,
+    threshold_sigma: f32,
+    outer_window_half: Option<u32>,
+    guard_window_half: Option<u32>,
+    kernel_gamma: Option<f32>,
+    map_id: u64,
+) -> Result<CubeAnomalyRun, String> {
+    let (pixels, bands, lines, samples) = cube_pixels(cube)?;
+    let npx = lines * samples;
+    match method {
+        AnomalyDetectionMethod::RXDetector => {
+            let fit = fit_mahalanobis_background(&pixels)?;
+            let scores = mahalanobis_scores(&fit, &pixels)?;
+            if scores.iter().any(|s| !s.is_finite()) {
+                return Err("the RX scores are not finite for this cube (the covariance inverse overflows the arithmetic on these values) — no score is reported".to_string());
+            }
+            let (mean, std, thr) = sigma_threshold(&scores, threshold_sigma, true);
+            let (anomaly_count, anomalies) = count_anomalies(&scores, thr, samples, true);
+            let amap = AnomalyMap {
+                map_id,
+                method: format!("{:?} (global RX: squared Mahalanobis distance of each pixel from the scene background; covariance inverted by Gauss–Jordan with a pivot check)", method),
+                threshold_sigma,
+                anomaly_count,
+                score_grid: grid_from_scores(&scores, lines, samples),
+            };
+            let detail = serde_json::json!({
+                "action": "DetectAnomalies",
+                "method_applied": "global RX (squared Mahalanobis distance zᵀΣ⁻¹z from the background mean)",
+                "basis": format!("computed from the supplied cube ({} bands × {} lines × {} samples): background = all {} pixels; {}", bands, lines, samples, fit.n_pixels, fit_description(&fit)),
+                "bands_used": fit.bands_used,
+                "constant_bands": fit.constant_bands,
+                "dependent_bands": fit.dependent_bands,
+                "threshold_rule": format!("mean + {threshold_sigma}·σ of the computed scores"),
+                "score_mean": mean, "score_std": std, "threshold": thr,
+                "anomaly_count": anomaly_count, "anomalies": anomalies,
+            });
+            Ok(CubeAnomalyRun { anomaly_map: amap, detail })
+        }
+        AnomalyDetectionMethod::KernelRX => {
+            let gamma = kernel_gamma.unwrap_or(1.0 / bands as f32) as f64;
+            let scores = kernel_rx_scores(&pixels, bands, gamma)?;
+            if scores.iter().any(|s| !s.is_finite()) {
+                return Err("the kernelised RX scores are not finite for this cube (the gram inverse overflows the arithmetic on these values) — no score is reported".to_string());
+            }
+            let (mean, std, thr) = sigma_threshold(&scores, threshold_sigma, true);
+            let (anomaly_count, anomalies) = count_anomalies(&scores, thr, samples, true);
+            let amap = AnomalyMap {
+                map_id,
+                method: format!("{:?} (kernelised RX, Kwon & Nasrabadi form, RBF kernel exp(−γ‖x−z‖²))", method),
+                threshold_sigma,
+                anomaly_count,
+                score_grid: grid_from_scores(&scores, lines, samples),
+            };
+            let detail = serde_json::json!({
+                "action": "DetectAnomalies",
+                "method_applied": "kernelised RX (Kwon & Nasrabadi): score(r) = (k_r − k̄)ᵀK⁻¹(k_r − k̄) over the RBF kernel gram matrix K",
+                "basis": format!("computed from the supplied cube ({} bands × {} lines × {} samples): kernel = RBF exp(−γ‖x−z‖²) with γ = {gamma} ({}); gram matrix {npx}×{npx}, ridged by λ = 1e-6·trace(K)/N (stated), inverted by Gauss–Jordan", bands, lines, samples, if kernel_gamma.is_some() { "input kernel_gamma" } else { "the default 1/bands" }),
+                "kernel": "RBF exp(−γ‖x−z‖²)", "gamma": gamma,
+                "gamma_source": if kernel_gamma.is_some() { "input kernel_gamma" } else { "default 1/bands (stated)" },
+                "threshold_rule": format!("mean + {threshold_sigma}·σ of the computed scores"),
+                "score_mean": mean, "score_std": std, "threshold": thr,
+                "anomaly_count": anomaly_count, "anomalies": anomalies,
+            });
+            Ok(CubeAnomalyRun { anomaly_map: amap, detail })
+        }
+        AnomalyDetectionMethod::LocalRX | AnomalyDetectionMethod::LRX | AnomalyDetectionMethod::CBAD => {
+            let use_cosine = matches!(method, AnomalyDetectionMethod::CBAD);
+            let is_lrx = matches!(method, AnomalyDetectionMethod::LRX);
+            let (outer, guard, exclude_pixel_only) = if use_cosine {
+                (outer_window_half.unwrap_or(2), 0u32, true)
+            } else if is_lrx {
+                let outer = outer_window_half.unwrap_or(2);
+                let guard = guard_window_half.unwrap_or(1);
+                if outer <= guard {
+                    return Err(format!("LRX's dual window needs the guard half-width ({guard}) strictly smaller than the outer half-width ({outer}): with outer ≤ guard the background ring is empty"));
+                }
+                (outer, guard, false)
+            } else {
+                (outer_window_half.unwrap_or(2), 0u32, true)
+            };
+            let (scores, failures) = local_neighbourhood_scores(&pixels, lines, samples, outer, guard, exclude_pixel_only, use_cosine);
+            let scored: Vec<(usize, f64)> = scores.iter().enumerate()
+                .filter_map(|(p, s)| match s { Some(v) => Some((p, *v)), None => None })
+                .collect();
+            if scored.is_empty() {
+                let reason = failures.first().and_then(|f| f["reason"].as_str()).unwrap_or("the neighbourhoods cannot support the detector");
+                return Err(format!("no pixel could be scored by {method:?} — first reason: {reason}"));
+            }
+            let vals: Vec<f64> = scored.iter().map(|x| x.1).collect();
+            let (mean, std, thr) = sigma_threshold(&vals, threshold_sigma, !use_cosine);
+            let mut anomaly_count = 0u32;
+            let mut anomalies = Vec::new();
+            for (p, v) in &scored {
+                let hit = if use_cosine { *v <= thr } else { *v >= thr };
+                if hit {
+                    anomaly_count += 1;
+                    anomalies.push(serde_json::json!({"line": p / samples, "sample": p % samples, "score": v}));
+                }
+            }
+            let grid: Vec<Vec<f32>> = (0..lines).map(|l| (0..samples).map(|s| scores[l * samples + s].map(|v| v as f32).unwrap_or(0.0)).collect()).collect();
+            let unscored: Vec<serde_json::Value> = scores.iter().enumerate()
+                .filter_map(|(p, s)| if s.is_none() { Some(serde_json::json!({"line": p / samples, "sample": p % samples})) } else { None })
+                .collect();
+            let method_name = if use_cosine {
+                "CBAD (cosine of the angle between each pixel and its local mean; anomalies are SMALL cosines — the threshold is mean − kσ)"
+            } else if is_lrx {
+                "LRX (local RX against the DUAL window stated: the outer box minus the guard box, fitted per window)"
+            } else {
+                "LocalRX (local RX against the stated local window, the pixel itself excluded, fitted per window)"
+            };
+            let amap = AnomalyMap {
+                map_id,
+                method: format!("{:?}: {method_name}", method),
+                threshold_sigma,
+                anomaly_count,
+                score_grid: grid,
+            };
+            let window_note = if is_lrx { format!("outer half-width {outer}, guard half-width {guard}") } else { format!("outer half-width {outer}") };
+            let detail = serde_json::json!({
+                "action": "DetectAnomalies",
+                "method_applied": method_name,
+                "basis": format!("computed from the supplied cube ({} bands × {} lines × {} samples), each pixel scored against its own neighbourhood ({}; defaults stated because the input names no size); {}", bands, lines, samples, window_note, if use_cosine { "score = cos(pixel, local mean), the mean over the window minus the pixel" } else { "score = squared Mahalanobis distance, covariance fitted per neighbourhood (constant/dependent bands dropped per window)" }),
+                "window": { "outer_half": outer, "guard_half": guard, "note": "defaults stated here when the input names no size" },
+                "threshold_rule": if use_cosine { format!("mean − {threshold_sigma}·σ of the computed scores (small cosines are the anomalies)") } else { format!("mean + {threshold_sigma}·σ of the computed scores") },
+                "score_mean": mean, "score_std": std, "threshold": thr,
+                "anomaly_count": anomaly_count, "anomalies": anomalies,
+                "unscored_pixels": unscored,
+                "unscored_note": "grid cells for these pixels hold 0.0 placeholders; they are excluded from the threshold statistics and the anomaly count",
+                "unscored_reasons": failures,
+            });
+            Ok(CubeAnomalyRun { anomaly_map: amap, detail })
+        }
+        AnomalyDetectionMethod::Custom(name) => Err(format!("Custom anomaly detection method '{name}' is not implemented in this pipeline — no detector was run")),
+    }
+}
+
+/// Median, MAD and the modified z-score 0.6745·(x − median)/MAD per value (the median of an even
+/// list is the average of its middle two). None when the list is empty or the MAD is 0 (all values
+/// identical — no outlier can be named).
+fn robust_modified_z(values: &[f64]) -> Option<(f64, f64, Vec<f64>)> {
+    if values.is_empty() { return None; }
+    let median = |mut v: Vec<f64>| -> f64 {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mid = v.len() / 2;
+        if v.len() % 2 == 1 { v[mid] } else { (v[mid - 1] + v[mid]) / 2.0 }
+    };
+    let med = median(values.to_vec());
+    let devs: Vec<f64> = values.iter().map(|x| (x - med).abs()).collect();
+    let mad = median(devs);
+    if !(mad > 0.0) { return None; }
+    Some((med, mad, values.iter().map(|x| 0.6745 * (x - med) / mad).collect()))
+}
+
+/// Per-band dark object: the minimum radiance of the band over every pixel of the cube.
+fn per_band_minima(pixels: &[Vec<f64>], bands: usize) -> Vec<f64> {
+    (0..bands).map(|b| pixels.iter().map(|p| p[b]).fold(f64::INFINITY, f64::min)).collect()
+}
+
+/// DOS fits: corrected = L − L_dark (gain 1, offset −L_dark); with the stated scattering constant c
+/// the DOS-with-scattering form corrected = (L − L_dark)·c is gain c, offset −c·L_dark. A fit whose
+/// gain or offset is not finite (a huge stated constant) is dropped and the band reported unfitted.
+fn dos_fits(darks: &[f64], scattering_constant: Option<f32>) -> Vec<Option<(f64, f64)>> {
+    darks.iter().map(|&d| {
+        let fit = match scattering_constant {
+            Some(c) => { let cf = c as f64; (cf, -cf * d) }
+            None => (1.0, -d),
+        };
+        fit.is_finite().then_some(fit)
+    }).collect()
+}
+
+/// Empirical line: per-band least-squares gain/offset over the target pairs
+/// (reflectance = gain·radiance + offset). A band with no radiance spread across the targets is
+/// not fitted and the reason is returned with it.
+fn empirical_line_fits(targets: &[&EmpiricalLineTarget], bands: usize) -> (Vec<Option<(f64, f64)>>, Vec<serde_json::Value>) {
+    let mut fits = Vec::with_capacity(bands);
+    let mut failures = Vec::new();
+    for b in 0..bands {
+        let n = targets.len() as f64;
+        let sx: f64 = targets.iter().map(|t| t.radiance[b] as f64).sum::<f64>();
+        let sy: f64 = targets.iter().map(|t| t.reflectance[b] as f64).sum::<f64>();
+        let sxx: f64 = targets.iter().map(|t| { let x = t.radiance[b] as f64; x * x }).sum::<f64>();
+        let sxy: f64 = targets.iter().map(|t| t.radiance[b] as f64 * t.reflectance[b] as f64).sum::<f64>();
+        let det = n * sxx - sx * sx;
+        if det.abs() <= PIVOT_TOL {
+            failures.push(serde_json::json!({"band": b, "reason": format!("{} usable targets with no radiance spread in this band — no line can be fitted", targets.len())}));
+            fits.push(None);
+            continue;
+        }
+        let gain = (n * sxy - sx * sy) / det;
+        let offset = (sy - gain * sx) / n;
+        if gain.is_finite() && offset.is_finite() {
+            fits.push(Some((gain, offset)));
+        } else {
+            failures.push(serde_json::json!({"band": b, "reason": "the fitted gain/offset is not finite (the target values overflow the arithmetic) — no line is reported for this band"}));
+            fits.push(None);
+        }
+    }
+    (fits, failures)
+}
+
+/// Simplified QUAC (Bernstein et al. 2008/2012): the per-band in-scene empirical line
+/// ρ = 0.19·(L − L_shade)/(L̄_em − L_shade). Target finding AS IMPLEMENTED (stated in the result):
+/// endmember candidates = the brightest tenth of the pixels by band-mean radiance (an extreme
+/// projection onto the brightness axis); shade = the spectrum of the single darkest pixel. The 0.19
+/// is the published assumption that a scene's mean endmember reflectance ≈ 0.19. A band where the
+/// endmember mean does not exceed the shade gets no gain and is named. Returns per-band
+/// (gain, offset) fits and the notes.
+fn quac_gains_offsets(pixels: &[Vec<f64>], bands: usize, lines: usize, samples: usize) -> Result<(Vec<Option<(f64, f64)>>, Vec<serde_json::Value>), String> {
+    let npx = lines * samples;
+    let brightness: Vec<f64> = pixels.iter().map(|p| p.iter().sum::<f64>() / bands as f64).collect();
+    let mut order: Vec<usize> = (0..npx).collect();
+    order.sort_by(|&a, &b| brightness[b].partial_cmp(&brightness[a]).unwrap_or(std::cmp::Ordering::Equal)); // descending
+    let n_cand = (npx / 10).max(1);
+    let mean_em: Vec<f64> = (0..bands).map(|b| order[..n_cand].iter().map(|&p| pixels[p][b]).sum::<f64>() / n_cand as f64).collect();
+    let shade_p = order[npx - 1]; // the darkest pixel (npx ≥ 1: the cube is validated)
+    let shade = pixels[shade_p].clone();
+    let mut fits = Vec::with_capacity(bands);
+    let mut notes = Vec::new();
+    for b in 0..bands {
+        let denom = mean_em[b] - shade[b];
+        if denom <= 1e-12 {
+            notes.push(serde_json::json!({"band": b, "reason": "the endmember mean does not exceed the shade in this band — no QUAC gain can be formed"}));
+            fits.push(None);
+            continue;
+        }
+        let gain = 0.19 / denom;
+        let fit = (gain, -gain * shade[b]);
+        if fit.0.is_finite() && fit.1.is_finite() {
+            fits.push(Some(fit));
+        } else {
+            notes.push(serde_json::json!({"band": b, "reason": "the QUAC gain is not finite for this band (the shade/mean radiance overflows the arithmetic)"}));
+            fits.push(None);
+        }
+    }
+    if fits.iter().all(Option::is_none) {
+        return Err("in every band the endmember mean does not exceed the shade — no QUAC gain can be formed for this cube".to_string());
+    }
+    Ok((fits, notes))
+}
+
+/// Applies per-band gain/offset (corrected = gain·L + offset) where a fit is given; bands without a
+/// fit keep the original radiance. Returns the cube and, per band, whether it holds corrected
+/// finite values (a band whose correction overflows reverts to the original radiance).
+fn apply_gains_offsets(cube: &[Vec<Vec<f32>>], fits: &[Option<(f64, f64)>]) -> (Vec<Vec<Vec<f32>>>, Vec<bool>) {
+    let mut corrected = cube.to_vec();
+    let mut flags = Vec::with_capacity(fits.len());
+    for (b, fit) in fits.iter().enumerate() {
+        let Some((g, o)) = *fit else { flags.push(false); continue; };
+        let mut band_ok = true;
+        for line in corrected[b].iter_mut() {
+            for cell in line.iter_mut() {
+                let v = *cell as f64 * g + o;
+                if v.is_finite() { *cell = v as f32; } else { band_ok = false; }
+            }
+        }
+        if !band_ok { corrected[b] = cube[b].clone(); }
+        flags.push(band_ok);
+    }
+    (corrected, flags)
+}
+
+/// Unconstrained least squares through the normal equations. With a full-rank endmember matrix the
+/// solution is unique; a rank-deficient matrix returns the MINIMUM-NORM least-squares solution
+/// (the second tuple member is true): with G = C·R the full-rank factorization (C = the independent
+/// columns, R = (CᵀC)⁻¹CᵀG), a = G⁺s = Rᵀ(R Rᵀ)⁻¹(CᵀC)⁻¹Cᵀ s.
+fn ucls_abundances(g: &[Vec<f64>], s: &[f64], n_cols: usize, full_rank: bool) -> Option<(Vec<f64>, bool)> {
+    let rows = g.len();
+    if full_rank {
+        let ata: Vec<Vec<f64>> = (0..n_cols).map(|i| (0..n_cols).map(|j| (0..rows).map(|r| g[r][i] * g[r][j]).sum::<f64>()).collect()).collect();
+        let atb: Vec<f64> = (0..n_cols).map(|i| (0..rows).map(|r| g[r][i] * s[r]).sum::<f64>()).collect();
+        solve_linear_system(&ata, &atb).map(|x| (x, false))
+    } else {
+        let piv = independent_columns(g, n_cols);
+        if piv.is_empty() { return None; }
+        let r_n = piv.len();
+        let c: Vec<Vec<f64>> = restrict_columns(g, &piv);
+        let ctc: Vec<Vec<f64>> = (0..r_n).map(|i| (0..r_n).map(|j| (0..rows).map(|rr| c[rr][i] * c[rr][j]).sum::<f64>()).collect()).collect();
+        let ctc_inv = gauss_jordan_inverse(&ctc)?;
+        let mut d_mat = vec![vec![0.0f64; n_cols]; r_n]; // D = CᵀG
+        for i in 0..r_n { for j in 0..n_cols { d_mat[i][j] = (0..rows).map(|rr| c[rr][i] * g[rr][j]).sum::<f64>(); } }
+        let mut r_mat = vec![vec![0.0f64; n_cols]; r_n]; // R = (CᵀC)⁻¹D
+        for i in 0..r_n { for j in 0..n_cols { r_mat[i][j] = (0..r_n).map(|k| ctc_inv[i][k] * d_mat[k][j]).sum::<f64>(); } }
+        let rrt: Vec<Vec<f64>> = (0..r_n).map(|i| (0..r_n).map(|j| (0..n_cols).map(|k| r_mat[i][k] * r_mat[j][k]).sum::<f64>()).collect()).collect();
+        let m_inv = gauss_jordan_inverse(&rrt)?;
+        let u: Vec<f64> = (0..r_n).map(|i| (0..rows).map(|rr| c[rr][i] * s[rr]).sum::<f64>()).collect();
+        let v: Vec<f64> = (0..r_n).map(|i| (0..r_n).map(|k| m_inv[i][k] * u[k]).sum::<f64>()).collect();
+        let a: Vec<f64> = (0..n_cols).map(|j| (0..r_n).map(|i| r_mat[i][j] * v[i]).sum::<f64>()).collect();
+        Some((a, true))
+    }
+}
+
+/// The FCLS augmented system (Heinz & Chang 2001): the endmember matrix gains the row δ·1ᵀ and the
+/// pixel spectrum the value δ, so the sum-to-one equality enters the least squares weighted by δ.
+fn fcls_augmented(g: &[Vec<f64>], s: &[f64], delta: f64) -> (Vec<Vec<f64>>, Vec<f64>) {
+    let mut ga = g.to_vec();
+    ga.push(vec![delta; g.first().map(|r| r.len()).unwrap_or(0)]);
+    let mut sa = s.to_vec();
+    sa.push(delta);
+    (ga, sa)
+}
+
+/// Lawson–Hanson active-set non-negative least squares: min ‖A x − b‖₂ with x ≥ 0. The columns of A
+/// must be linearly independent (the caller restricts rank-deficient matrices first), so every
+/// passive-set normal-equation system is invertible. The iteration caps are numerical guards (the
+/// algorithm terminates in finite steps in exact arithmetic); None reports a solver failure.
+fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    let rows = a.len();
+    let n = a.first().map(|r| r.len()).unwrap_or(0);
+    if n == 0 || rows == 0 || b.len() != rows || a.iter().any(|r| r.len() != n) { return None; }
+    let ata: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| (0..rows).map(|r| a[r][i] * a[r][j]).sum::<f64>()).collect()).collect();
+    let atb: Vec<f64> = (0..n).map(|i| (0..rows).map(|r| a[r][i] * b[r]).sum::<f64>()).collect();
+    let eps = 1e-12 * (1.0 + atb.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+    let mut passive = vec![false; n];
+    let mut x = vec![0.0f64; n];
+    let mut optimal = false;
+    for _ in 0..(10 * n + 10) {
+        // w = Aᵀ(b − A x)
+        let ax: Vec<f64> = (0..rows).map(|r| (0..n).map(|j| a[r][j] * x[j]).sum::<f64>()).collect();
+        let w: Vec<f64> = (0..n).map(|i| (0..rows).map(|r| a[r][i] * (b[r] - ax[r])).sum::<f64>()).collect();
+        let mut best: Option<usize> = None;
+        for j in 0..n {
+            if passive[j] { continue; }
+            if best.map_or(true, |bj| w[j] > w[bj]) { best = Some(j); }
+        }
+        match best {
+            Some(j) if w[j] > eps => passive[j] = true,
+            _ => { optimal = true; break; }
+        }
+        // inner active-set adjustment
+        let mut feasible = false;
+        for _ in 0..(4 * n + 8) {
+            let p: Vec<usize> = (0..n).filter(|&j| passive[j]).collect();
+            if p.is_empty() { feasible = true; break; } // everything stepped out; the outer loop reconsiders w
+            let m: Vec<Vec<f64>> = p.iter().map(|&i| p.iter().map(|&j| ata[i][j]).collect()).collect();
+            let rhs: Vec<f64> = p.iter().map(|&i| atb[i]).collect();
+            let z = solve_linear_system(&m, &rhs)?;
+            if z.iter().all(|&v| v > eps) {
+                for (k, &j) in p.iter().enumerate() { x[j] = z[k]; }
+                feasible = true;
+                break;
+            }
+            // step α along (z − x) until a component hits zero
+            let mut alpha = f64::INFINITY;
+            for (k, &j) in p.iter().enumerate() {
+                if z[k] <= eps {
+                    let den = x[j] - z[k];
+                    if den > 0.0 { alpha = alpha.min(x[j] / den); }
+                }
+            }
+            if !alpha.is_finite() { return None; }
+            for (k, &j) in p.iter().enumerate() { x[j] += alpha * (z[k] - x[j]); }
+            let mut removed = false;
+            for &j in p.iter() {
+                if x[j] <= eps { x[j] = 0.0; passive[j] = false; removed = true; }
+            }
+            if !removed { return None; }
+        }
+        if !feasible { return None; }
+    }
+    if !optimal { return None; } // the iteration guard tripped — reported, never returned as a solution
+    Some(x)
+}
+
+/// Lee–Seung multiplicative updates for the abundance vector with the endmembers held fixed (the
+/// NMF factorization of a single pixel reduces to the H update): a ← a ⊙ (Gᵀs) ⊘ (GᵀG a), started
+/// from the uniform vector; a denominator ≤ 0 for a component leaves that component unchanged.
+fn nmf_abundances(g: &[Vec<f64>], s: &[f64], n_cols: usize, iterations: u32) -> Vec<f64> {
+    let rows = g.len();
+    let gtg: Vec<Vec<f64>> = (0..n_cols).map(|i| (0..n_cols).map(|j| (0..rows).map(|r| g[r][i] * g[r][j]).sum::<f64>()).collect()).collect();
+    let gts: Vec<f64> = (0..n_cols).map(|i| (0..rows).map(|r| g[r][i] * s[r]).sum::<f64>()).collect();
+    let mut a = vec![1.0 / n_cols as f64; n_cols];
+    for _ in 0..iterations {
+        let mut next = a.clone();
+        for i in 0..n_cols {
+            let den: f64 = (0..n_cols).map(|j| gtg[i][j] * a[j]).sum::<f64>();
+            if den > 1e-300 { next[i] = (a[i] * gts[i] / den).max(0.0); }
+        }
+        a = next;
+    }
+    a
+}
+
+/// Sparse Bayesian abundances: the evidence-maximising ARD loop (Tipping 2001) on s = G a + ε with
+/// a ~ N(0, diag α⁻¹): Σ = (β GᵀG + diag α)⁻¹, μ = β Σ Gᵀs, γᵢ = max(0, 1 − αᵢΣᵢᵢ), αᵢ ← γᵢ/μᵢ²
+/// (μᵢ² ≤ 1e-300 → αᵢ = 1e12, the stated numerical cap), β ← (B − Σγ)/‖s − Gμ‖² while the
+/// numerator is positive. μ is the posterior mean; it is NOT constrained non-negative.
+fn sparse_bayesian_abundances(g: &[Vec<f64>], s: &[f64], n_cols: usize, max_iter: u32) -> Result<Vec<f64>, String> {
+    let rows = g.len();
+    let gtg: Vec<Vec<f64>> = (0..n_cols).map(|i| (0..n_cols).map(|j| (0..rows).map(|r| g[r][i] * g[r][j]).sum::<f64>()).collect()).collect();
+    let gts: Vec<f64> = (0..n_cols).map(|i| (0..rows).map(|r| g[r][i] * s[r]).sum::<f64>()).collect();
+    let mut alpha = vec![1.0f64; n_cols];
+    let mut beta = 1.0f64;
+    let mut mu = vec![0.0f64; n_cols];
+    for _ in 0..max_iter {
+        let m: Vec<Vec<f64>> = (0..n_cols).map(|i| (0..n_cols).map(|j| beta * gtg[i][j] + if i == j { alpha[i] } else { 0.0 }).collect()).collect();
+        let inv = gauss_jordan_inverse(&m).ok_or_else(|| "the sparse-Bayesian posterior precision matrix could not be inverted".to_string())?;
+        mu = (0..n_cols).map(|i| beta * (0..n_cols).map(|j| inv[i][j] * gts[j]).sum::<f64>()).collect();
+        let mut gamma_sum = 0.0f64;
+        for i in 0..n_cols {
+            let gamma_i = (1.0 - alpha[i] * inv[i][i]).max(0.0);
+            gamma_sum += gamma_i;
+            let mu2 = mu[i] * mu[i];
+            alpha[i] = if mu2 > 1e-300 { gamma_i / mu2 } else { 1e12 };
+        }
+        let resid_sq: f64 = (0..rows).map(|r| { let e = s[r] - (0..n_cols).map(|j| g[r][j] * mu[j]).sum::<f64>(); e * e }).sum::<f64>();
+        if resid_sq <= 1e-300 { break; }
+        let num = rows as f64 - gamma_sum;
+        if num > 0.0 { beta = num / resid_sq; }
+        if alpha.iter().any(|v| !v.is_finite()) || !beta.is_finite() || mu.iter().any(|v| !v.is_finite()) {
+            return Err("the sparse-Bayesian iteration diverged (non-finite hyperparameters)".to_string());
+        }
+    }
+    Ok(mu)
+}
+
+/// Spectral angle in degrees between two equal-length spectra; None when either norm is ~0.
+fn spectral_angle_degrees(a: &[f64], b: &[f64]) -> Option<f64> {
+    if a.len() != b.len() { return None; }
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let na = a.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let nb = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if na <= 1e-12 || nb <= 1e-12 { return None; }
+    Some((dot / (na * nb)).clamp(-1.0, 1.0).acos().to_degrees())
+}
+
 #[cfg(test)]
 mod absorption_tests {
     use super::*;
@@ -3026,5 +4122,164 @@ mod carried_result_tests {
         assert_eq!(a.unmixed_maps.len(), 1);
         assert!(results_as_analysis(HyperspectralModalityOutput { success: false, unmixing_result: Some(vec![UnmixedMap::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(HyperspectralModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+// 2026-12-11: unit tests for the real computations behind the DetectAnomalies /
+// AtmosphericCorrection / UnmixPixel arms. Every expected number below is derived by hand in a
+// comment (this file's test convention; the register runs the build gate later).
+#[cfg(test)]
+mod arm_computation_tests {
+    use super::*;
+
+    #[test]
+    fn inverts_a_2x2_matrix_and_refuses_a_singular_one() {
+        // [[2,1],[1,3]]: det = 5, inverse = (1/5)·[[3, −1], [−1, 2]] = [[0.6, −0.2], [−0.2, 0.4]].
+        let inv = gauss_jordan_inverse(&[vec![2.0, 1.0], vec![1.0, 3.0]]).expect("invertible");
+        assert!((inv[0][0] - 0.6).abs() < 1e-12 && (inv[0][1] + 0.2).abs() < 1e-12);
+        assert!((inv[1][0] + 0.2).abs() < 1e-12 && (inv[1][1] - 0.4).abs() < 1e-12);
+        // [[1,2],[2,4]]: det = 0 → refused.
+        assert!(gauss_jordan_inverse(&[vec![1.0, 2.0], vec![2.0, 4.0]]).is_none());
+    }
+
+    #[test]
+    fn rx_flags_the_pixel_that_differs_and_thresholds_by_sigma_of_the_scores() {
+        // 2 bands × 2 lines × 2 samples; pixel (line 1, sample 1) = [3,2] differs from the rest
+        // ([0,1], [1,0], [1,1]). Hand-derived: mean = [1.25, 1.0]; population covariance
+        // = [[1.1875, 0.5], [0.5, 0.5]], det = 0.34375; scores zᵀΣ⁻¹z = [25/11, 31/11, 1/11, 31/11]
+        // ≈ [2.2727, 2.8182, 0.0909, 2.8182]; score mean = 2.0, σ = √(153/121) ≈ 1.1245, so at
+        // 0.5σ the threshold ≈ 2.5622 and exactly 2 pixels sit above it.
+        let cube = vec![
+            vec![vec![0.0, 1.0], vec![1.0, 3.0]], // band 0, [line][sample]
+            vec![vec![1.0, 0.0], vec![1.0, 2.0]], // band 1
+        ];
+        let run = detect_anomalies_on_cube(&cube, &AnomalyDetectionMethod::RXDetector, 0.5, None, None, None, 1).expect("computed");
+        let g = &run.anomaly_map.score_grid;
+        assert!((g[0][0] - 25.0 / 11.0).abs() < 1e-3, "{}", g[0][0]);
+        assert!((g[0][1] - 31.0 / 11.0).abs() < 1e-3, "{}", g[0][1]);
+        assert!((g[1][0] - 1.0 / 11.0).abs() < 1e-3, "{}", g[1][0]);
+        assert!((g[1][1] - 31.0 / 11.0).abs() < 1e-3, "{}", g[1][1]);
+        assert_eq!(run.anomaly_map.anomaly_count, 2);
+        let thr = run.detail["threshold"].as_f64().expect("threshold");
+        assert!((thr - (2.0 + 0.5 * (153.0f64 / 121.0).sqrt())).abs() < 1e-9, "{thr}");
+    }
+
+    #[test]
+    fn singular_covariance_falls_to_the_independent_band_subspace() {
+        // band 1 repeats band 0 and band 2 is constant, so the covariance is singular (3 bands over
+        // 4 pixels with a constant band). The distance is computed on band 0 alone: var = 1.25,
+        // scores = (x − 1.5)²/1.25 = [1.8, 0.2, 0.2, 1.8].
+        let cube = vec![
+            vec![vec![0.0, 1.0], vec![2.0, 3.0]],
+            vec![vec![0.0, 1.0], vec![2.0, 3.0]],
+            vec![vec![5.0, 5.0], vec![5.0, 5.0]],
+        ];
+        let run = detect_anomalies_on_cube(&cube, &AnomalyDetectionMethod::RXDetector, 1.0, None, None, None, 1).expect("computed on the subspace");
+        assert_eq!(run.detail["bands_used"], serde_json::json!([0]));
+        assert_eq!(run.detail["constant_bands"], serde_json::json!([2]));
+        assert_eq!(run.detail["dependent_bands"], serde_json::json!([1]));
+        assert!((run.anomaly_map.score_grid[0][0] - 1.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn nnls_clips_the_negative_component_the_unconstrained_solve_leaves() {
+        // G = [[1,1],[1,0]], s = [−1,2]: the normal equations give a = [2, −3] (second negative).
+        // NNLS: the passive set {g1} gives z = (g1ᵀs)/(g1ᵀg1) = 1/2 and w2 = g2ᵀ(s − Gx) = −1.5 ≤ 0,
+        // so the solution is [0.5, 0].
+        let g = vec![vec![1.0, 1.0], vec![1.0, 0.0]];
+        let s = vec![-1.0, 2.0];
+        let a = nnls(&g, &s).expect("solved");
+        assert!((a[0] - 0.5).abs() < 1e-12 && a[1].abs() < 1e-12, "{a:?}");
+        let (u, minnorm) = ucls_abundances(&g, &s, 2, true).expect("solved");
+        assert!(!minnorm);
+        assert!((u[0] - 2.0).abs() < 1e-12 && (u[1] + 3.0).abs() < 1e-12, "{u:?}");
+    }
+
+    #[test]
+    fn fcls_abundances_stay_non_negative_and_sum_to_one() {
+        // Endmembers = the identity (2 bands), s = [1.2, −0.1]. With the sum-to-one row δ·[1,1]
+        // (δ = 1e4) appended, the unconstrained augmented solution has a2 < 0 (hand-derived:
+        // a2 = −(0.1 + 0.3δ²)/(1 + 2δ²) < 0), so the active set clips it: a2 = 0 and
+        // a1 = (1.2 + δ²)/(1 + δ²) = 1 + 0.2/(1 + δ²) ≈ 1.000000002; the abundances sum to 1.
+        let g = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let s = vec![1.2, -0.1];
+        let (ga, sa) = fcls_augmented(&g, &s, FCLS_DELTA);
+        assert_eq!(ga.len(), 3);
+        assert_eq!(ga[2], vec![FCLS_DELTA, FCLS_DELTA]);
+        assert_eq!(sa.len(), 3);
+        let a = nnls(&ga, &sa).expect("solved");
+        let sum: f64 = a.iter().sum();
+        assert!(a.iter().all(|&v| v >= -1e-12), "{a:?}");
+        assert!((sum - 1.0).abs() < 1e-6, "sum {sum}");
+        assert!((a[0] - 1.0).abs() < 1e-6 && a[1].abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn minimum_norm_solution_is_reported_for_a_rank_deficient_endmember_matrix() {
+        // G = [[1, 1]] (1 band, 2 endmembers): every a with a1 + a2 = 2 fits exactly; the
+        // minimum-norm one is [1, 1] (G⁺ = Gᵀ(GGᵀ)⁻¹ = [[0.5], [0.5]]).
+        let g = vec![vec![1.0, 1.0]];
+        let (a, minnorm) = ucls_abundances(&g, &[2.0], 2, false).expect("solved");
+        assert!(minnorm);
+        assert!((a[0] - 1.0).abs() < 1e-12 && (a[1] - 1.0).abs() < 1e-12, "{a:?}");
+    }
+
+    #[test]
+    fn dos_subtracts_the_known_dark_object_per_band() {
+        // 1 band, values [3.0, 7.0]: the dark object is the minimum 3.0 → corrected [0.0, 4.0],
+        // gain 1.0, offset −3.0 (3 − 3 = 0 and 7 − 3 = 4 exactly).
+        let cube = vec![vec![vec![3.0f32, 7.0f32]]];
+        let (pixels, bands, _lines, _samples) = cube_pixels(&cube).expect("cube");
+        let darks = per_band_minima(&pixels, bands);
+        assert!((darks[0] - 3.0).abs() < 1e-12);
+        let fits = dos_fits(&darks, None);
+        let (gain, offset) = fits[0].expect("fitted");
+        assert!((gain - 1.0).abs() < 1e-12 && (offset + 3.0).abs() < 1e-12);
+        let (corrected, flags) = apply_gains_offsets(&cube, &fits);
+        assert!(flags[0]);
+        assert_eq!(corrected[0][0][0], 0.0);
+        assert!((corrected[0][0][1] - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn empirical_line_recovers_the_known_gain_and_offset() {
+        // Targets (radiance 2.0, reflectance 0.1) and (4.0, 0.3): the line r = 0.1·L − 0.1 passes
+        // through both, and least squares through two points recovers it exactly. The cube [2, 4]
+        // corrects to [0.1, 0.3].
+        let cube = vec![vec![vec![2.0f32, 4.0f32]]];
+        let targets = [
+            EmpiricalLineTarget { name: "dark".into(), radiance: vec![2.0], reflectance: vec![0.1] },
+            EmpiricalLineTarget { name: "bright".into(), radiance: vec![4.0], reflectance: vec![0.3] },
+        ];
+        let refs: Vec<&EmpiricalLineTarget> = targets.iter().collect();
+        let (fits, failures) = empirical_line_fits(&refs, 1);
+        assert!(failures.is_empty(), "{failures:?}");
+        let (gain, offset) = fits[0].expect("fitted");
+        // the reflectances arrive as f32 (0.1f32 = 0.10000000149…), so the fit recovers 0.1 only to
+        // ~5e-9 — the tolerance is the f32 rounding, not the solver
+        assert!((gain - 0.1).abs() < 1e-6, "{gain}");
+        assert!((offset + 0.1).abs() < 1e-6, "{offset}");
+        let (corrected, flags) = apply_gains_offsets(&cube, &fits);
+        assert!(flags[0]);
+        assert!((corrected[0][0][0] - 0.1).abs() < 1e-5);
+        assert!((corrected[0][0][1] - 0.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn robust_modified_z_flags_only_the_outlier() {
+        // Scores [1, 2, 3, 100]: median = (2+3)/2 = 2.5, MAD = (0.5+1.5)/2 = 1.0, so
+        // z(100) = 0.6745·97.5 ≈ 65.76 while the rest sit within ±1.02 — only the outlier passes
+        // a 3.5 threshold in modified-z units.
+        let (median, mad, z) = robust_modified_z(&[1.0, 2.0, 3.0, 100.0]).expect("computed");
+        assert!((median - 2.5).abs() < 1e-12 && (mad - 1.0).abs() < 1e-12);
+        assert!((z[3] - 0.6745 * 97.5).abs() < 1e-9);
+        assert_eq!(z.iter().filter(|&&v| v > 3.5).count(), 1);
+    }
+
+    #[test]
+    fn independent_columns_finds_the_dependent_column() {
+        // Columns [1,0,1], [0,1,1], [1,1,2]: the third is the sum of the first two.
+        let m = vec![vec![1.0, 0.0, 1.0], vec![0.0, 1.0, 1.0], vec![1.0, 1.0, 2.0]];
+        assert_eq!(independent_columns(&m, 3), vec![0, 1]);
     }
 }

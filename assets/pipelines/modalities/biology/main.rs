@@ -96,9 +96,15 @@ pub enum BiologyModalityAction {
         database: PathwayDatabase,
         significance_threshold: f32,
     },
-    /// Map tissue spatial architecture
+    /// Map tissue spatial architecture.
+    /// 2026-12-11 (register: an echo — "a graph is built from the description; the measurement is not read"): the measurement itself is now an
+    /// optional input (`measurement`: spots with coordinates and per-gene counts, the neighbourhood rule, the Gi* gene list, the permutation
+    /// request). Optional + `#[serde(default)]` (the file's convention, as `judge` on `ReadRegulatoryNetwork`) so callers that only carry `data`
+    /// keep deserializing; without a measurement the action fails naming what it needs instead of reporting an analysis built from words.
     AnalyzeSpatialTranscriptomics {
         data: SpatialTranscriptomicsData,
+        #[serde(default)]
+        measurement: Option<SpatialTxMeasurement>,
         project_id: u64,
     },
     /// Classify cell types from expression profiles
@@ -843,6 +849,54 @@ pub struct SpatialTranscriptomicsData {
     pub spot_count: u32, pub gene_count: u32,
 }
 
+/// 2026-12-11 (register: an echo — the old arm graphed `SpatialTranscriptomicsData`'s description
+/// words and never read a measurement): the MEASUREMENT the spatial action computes from.
+/// `SpatialTranscriptomicsData` stays what it is — a description of a file (path, tissue, species,
+/// declared counts); it is kept as the graph's source text and no number may come from it.
+/// Everything numeric lives here. Every field is optional/defaulted (serde convention:
+/// `#[serde(default)]`, as `judge` on `ReadRegulatoryNetwork`) so callers that only carry `data`
+/// keep deserializing — but with no spots the action fails naming what it needs.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpatialTxMeasurement {
+    /// One measured capture spot per entry: coordinates in the measurement's units and the
+    /// per-gene counts as measured (raw; never derived from a description).
+    pub spots: Vec<SpatialSpotCounts>,
+    /// The spot-neighbourhood rule for the spatial weight matrix: k nearest neighbours or a
+    /// radius — the one the input states. None → k = 6 (the method's parameter, named as such
+    /// in the output).
+    pub neighbourhood: Option<SpatialNeighbourhood>,
+    /// The genes the Getis–Ord Gi* hot/cold-spot statistic is computed for. Empty → no Gi*
+    /// rows, and the output says so. A named gene no spot carries a count for is reported with
+    /// that reason, not dropped.
+    pub getis_ord_genes: Vec<String>,
+    /// Label permutations for the permutation p-value of Moran's I (a deterministic seeded
+    /// shuffle). None / 0 → no permutation p-value; the two-sided normal approximation is
+    /// stated instead, and the output says so.
+    pub permutations: Option<u32>,
+    /// The seed of that shuffle. None → 20261211. Whatever seed is used is stated in the output.
+    pub permutation_seed: Option<u64>,
+}
+
+/// One measured capture spot: its barcode as the file states it (None → `spot_<input index>`),
+/// its coordinates, and the measured count of each gene at this spot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpatialSpotCounts {
+    pub barcode: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub counts: HashMap<String, f64>,
+}
+
+/// The stated spot-neighbourhood rule. Either form is union-symmetrized into a binary symmetric
+/// weight matrix (w_ij = 1 for a neighbour pair, w_ii = 0) before any statistic uses it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum SpatialNeighbourhood {
+    /// k nearest neighbours by Euclidean distance, per spot (distance ties by input order)
+    Knn { k: usize },
+    /// every other spot within this radius, in the coordinate units of the measurement (inclusive)
+    Radius { radius: f64 },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SpeciesObservation {
     pub species_name: String,
@@ -880,6 +934,8 @@ pub enum BiologyNodeType {
     SignalingEventNode, OrganelleNode,
     // TISSUE
     TissueNode, TissueCompartmentNode, SpatialDomainNode, HistologyFeatureNode,
+    /// 2026-12-11: one measured capture location of a spatial-transcriptomics measurement (its coordinates and total/per-gene counts are on the node; AnalyzeSpatialTranscriptomics builds it from the measurement)
+    SpatialSpotNode,
     // ORGAN/SYSTEM
     OrganNode, OrganSystemNode, PhysiologicalStateNode,
     // ORGANISM
@@ -968,6 +1024,8 @@ pub enum BiologyEdgeType {
     ComposedOf,                  // tissue composed of cell types
     AssociatedWith,              // clinical association
     PathologyOf,                 // histological pathology in tissue
+    /// 2026-12-11: two spots are spatial neighbours per the stated neighbourhood rule (k nearest / radius) — the binary symmetric weight matrix the spatial statistics use, undirected
+    AdjacentTo,
 
     // ── ORGAN / SYSTEM ──
     RegulatesOrgan,              // pathway/cell type regulates organ function
@@ -1549,6 +1607,7 @@ fn map_bio_edge_str(s: &str) -> BiologyEdgeType {
         "CommunicatesWith"       => BiologyEdgeType::CommunicatesWith,
         "LigandReceptorOf"       => BiologyEdgeType::LigandReceptorOf,
         "LocatedIn"              => BiologyEdgeType::LocatedIn,
+        "AdjacentTo"             => BiologyEdgeType::AdjacentTo,
         "ComposedOf"             => BiologyEdgeType::ComposedOf,
         "AssociatedWith"         => BiologyEdgeType::AssociatedWith,
         "PathologyOf"            => BiologyEdgeType::PathologyOf,
@@ -1863,6 +1922,581 @@ async fn biopax_graph(executor: &PipelineExecutor, path: &str, project_id: u64) 
     if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
     if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
     BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SPATIAL TRANSCRIPTOMICS (2026-12-11) — the measurement decides the graph and every number
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 2026-12-11 (register: an echo — "a graph is built from the description; the measurement is not
+/// read"). The old arm formatted `data.file_path`/`tissue`/`species` into a source description and
+/// handed it to `create_graph`: a graph of words, with `spot_count`/`gene_count` never read. Now
+/// the graph and every number come from the MEASUREMENT the input carries: one node per spot
+/// (coordinates, total counts, every expressed gene with its count), one gene node per measured
+/// gene (ExpressedIn edges carry the measured count), spatial domains found by deterministic
+/// k-means over the spots' normalized expression, the spot neighbourhood graph (k nearest
+/// neighbours or a radius — the rule the input states; none → k = 6, named), global Moran's I per
+/// gene with its analytical expectation E[I] = −1/(N−1) and its analytical variance under the
+/// normality assumption, the z-score, the two-sided normal-approximation p-value, an optional
+/// seeded permutation p-value, Getis–Ord Gi* z-scores per spot for the genes the input names, and
+/// the spatially variable genes ranked by |z|. The description fields stay the graph's source
+/// text; no number comes from them. Without a measurement the action fails naming what it needs
+/// instead of reporting an analysis built from words. Same shape as the other native builders
+/// (kgml_graph / sbml_graph / gmt_graph / biopax_graph).
+async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscriptomicsData, measurement: &SpatialTxMeasurement, project_id: u64) -> BiologyModalityOutput {
+    let fail = |e: String| BiologyModalityOutput { success: false, error: Some(e), ..Default::default() };
+    let (spots, bad_coords, bad_counts) = measured_spots(&measurement.spots);
+    if spots.is_empty() {
+        return fail(format!(
+            "spatial transcriptomics analysis needs a measurement — `measurement.spots`, each spot with finite `x`/`y` coordinates and its per-gene `counts` — and none of the {} spot(s) the input carried could be used{}; `data` (file_path/tissue/species/declared counts) is kept as the source description only — a graph from its words alone is the echo this row closes — so NO analysis was performed and no graph was built",
+            measurement.spots.len(),
+            if bad_coords > 0 { format!(" ({bad_coords} dropped: non-finite coordinates)") } else { String::new() }));
+    }
+    let genes = measured_genes(&spots);
+    let nb = resolve_neighbourhood(&spots, measurement.neighbourhood.as_ref());
+    // the permutation request, as the input states it (None → the output says the normal approximation is all there is)
+    let permutations: Option<(u32, u64)> = measurement.permutations.filter(|p| *p >= 1).map(|p| (*p, measurement.permutation_seed.unwrap_or(20261211)));
+    let permutation_json = match permutations {
+        Some((count, seed)) => serde_json::json!({
+            "count": count, "seed": seed,
+            "seed_source": if measurement.permutation_seed.is_some() { "stated by the input" } else { "method default 20261211" },
+            "rule": "two-sided: p = (1 + #{|I* − E[I]| ≥ |I − E[I]|}) / (1 + count), I* from a deterministic seeded SplitMix64 Fisher–Yates shuffle of the gene's count vector",
+        }),
+        None => serde_json::Value::Null,
+    };
+    let permutation_absent_reason = if permutations.is_none() {
+        Some("the input does not ask for permutations (permutations absent or 0): only the two-sided normal-approximation p-value is stated".to_string())
+    } else { None };
+
+    // ── the statistics, for EVERY measured gene (no cut) ──
+    let mut gene_rows: Vec<GeneSpatialStats> = Vec::new();
+    for g in &genes {
+        let x: Vec<f64> = spots.iter().map(|s| spot_count_at(s, g)).collect();
+        gene_rows.push(gene_moran(&x, g, &nb.pairs, permutations));
+    }
+
+    // ── Getis–Ord Gi* for exactly the genes the input names ──
+    let mut getis_rows: Vec<serde_json::Value> = Vec::new();
+    let mut getis_absent: Vec<serde_json::Value> = Vec::new();
+    let mut named_done: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for gene in &measurement.getis_ord_genes {
+        if !named_done.insert(gene.clone()) { continue; } // a gene named twice is computed once
+        if !genes.iter().any(|g| g == gene) {
+            getis_absent.push(serde_json::json!({ "gene": gene, "reason": "no spot in the measurement carries a count for this gene" }));
+            continue;
+        }
+        let x: Vec<f64> = spots.iter().map(|s| spot_count_at(s, gene)).collect();
+        let (z, gene_reason) = getis_ord_star(&x, &nb.pairs);
+        let per_spot: Vec<serde_json::Value> = spots.iter().enumerate().map(|(i, s)| {
+            let reason = gene_reason.clone().or_else(|| if z[i].is_none() {
+                Some("the Gi* denominator is 0 for this spot (its neighbourhood, itself included, covers every spot with equal weight), or the score is not finite".to_string())
+            } else { None });
+            let zv = z[i];
+            serde_json::json!({
+                "spot": s.label, "x": s.x, "y": s.y, "count": x[i],
+                "gi_star_z": zv,
+                "class": match zv { Some(v) if v >= 1.96 => "hot", Some(v) if v <= -1.96 => "cold", Some(_) => "not_significant", None => "undefined" },
+                "reason": reason,
+            })
+        }).collect();
+        getis_rows.push(serde_json::json!({ "gene": gene, "spots": per_spot }));
+    }
+    let getis_note = if measurement.getis_ord_genes.is_empty() { Some("the input names no genes: no Getis–Ord Gi* rows were computed".to_string()) } else { None };
+
+    // ── spatial domains: deterministic k-means over the normalized expression ──
+    let profiles = normalized_profiles(&spots, &genes);
+    let (clusters, k_requested) = spatial_domain_clusters(&profiles, &spots);
+    let domains: Vec<DomainInfo> = clusters.iter().map(|m| domain_info(m, &spots, &genes, &profiles)).collect();
+
+    let graph_id = executor.generate_id();
+    let mut nodes: Vec<BiologyGraphNode> = Vec::new();
+    let mut edges: Vec<BiologyGraphEdge> = Vec::new();
+    let organism = (!data.species.is_empty()).then(|| data.species.clone());
+    let add_node = |nodes: &mut Vec<BiologyGraphNode>, node_type: BiologyNodeType, content: String, bio_id: String, keywords: Vec<String>, location: Option<[f64; 2]>, gene_count: Option<u32>, expression_level: Option<f64>| -> u64 {
+        let id = nodes.len() as u64 + 1;
+        nodes.push(BiologyGraphNode {
+            node_id: id, node_type, content, biological_id: Some(bio_id), organism: organism.clone(),
+            scale: Some("tissue".into()), location, gene_count, expression_level,
+            materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/SpatialTx/{}", project_id, graph_id, id)),
+            provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1, keywords, hotness_score: 0.0,
+            ..Default::default()
+        });
+        id
+    };
+    let add_edge = |edges: &mut Vec<BiologyGraphEdge>, from: u64, to: u64, edge_type: BiologyEdgeType, basis: String, extra: Option<(&str, serde_json::Value)>| {
+        let mut properties = HashMap::new();
+        properties.insert("source".to_string(), serde_json::json!("spatial_tx_measurement"));
+        properties.insert("basis".to_string(), serde_json::json!(basis));
+        if let Some((k, v)) = extra { properties.insert(k.to_string(), v); }
+        edges.push(BiologyGraphEdge { edge_id: edges.len() as u64 + 1, from_node: from, to_node: to, edge_type, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, properties, ..Default::default() });
+    };
+
+    // ── ROOT ──
+    let root = add_node(&mut nodes, BiologyNodeType::BiologyScene,
+        format!("SpatialTx [{}|{}] spots={} genes={} domains={} — every number from the measurement", data.tissue, data.species, spots.len(), genes.len(), domains.len()),
+        "spatial_tx".to_string(),
+        vec!["biology".into(), "spatial-transcriptomics".into(), data.tissue.to_lowercase(), data.species.to_lowercase()],
+        None, None, None);
+
+    // ── SPOT NODES ── one per measured spot: coordinates, total counts, and EVERY expressed gene with its count (no cut)
+    let mut spot_nid: Vec<u64> = Vec::new();
+    for s in &spots {
+        let mut top: Vec<(String, f64)> = s.counts.iter().filter(|(_, v)| *v != 0.0).cloned().collect();
+        top.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let expressed = top.len();
+        let detail = top.iter().map(|(g, v)| format!("{g}={v}")).collect::<Vec<_>>().join(",");
+        let id = add_node(&mut nodes, BiologyNodeType::SpatialSpotNode,
+            format!("Spot {} [{}] x={:.4} y={:.4} total_counts={} genes_expressed={} {}", s.label, data.tissue, s.x, s.y, s.total, expressed, detail),
+            s.label.clone(), vec!["spot".into(), s.label.to_lowercase()],
+            Some([s.x, s.y]), Some(expressed as u32), if s.total.is_finite() { Some(s.total) } else { None });
+        spot_nid.push(id);
+        add_edge(&mut edges, root, id, BiologyEdgeType::Contains, "spot of the measured tissue section".into(), None);
+    }
+
+    // ── GENE NODES ── one per distinct measured gene
+    let mut gene_nid: HashMap<String, u64> = HashMap::new();
+    for g in &genes {
+        let total: f64 = spots.iter().map(|s| spot_count_at(s, g)).sum();
+        let spots_with = spots.iter().filter(|s| spot_count_at(s, g) != 0.0).count();
+        let id = add_node(&mut nodes, BiologyNodeType::GeneNode,
+            format!("Gene {g} — total counts {total} over {spots_with} spot(s) (measured)"),
+            g.clone(), vec!["gene".into(), g.to_lowercase()],
+            None, Some(spots_with as u32), if total.is_finite() { Some(total) } else { None });
+        gene_nid.insert(g.clone(), id);
+        add_edge(&mut edges, root, id, BiologyEdgeType::Contains, "gene measured in the spots".into(), None);
+    }
+
+    // ── EXPRESSION EDGES ── gene —ExpressedIn→ spot, one per measured nonzero count
+    for (i, s) in spots.iter().enumerate() {
+        for (g, v) in &s.counts {
+            if *v == 0.0 { continue; }
+            if let Some(&gn) = gene_nid.get(g) {
+                add_edge(&mut edges, gn, spot_nid[i], BiologyEdgeType::ExpressedIn,
+                    format!("the spot's measured count of {g} is {v}"), Some(("count", serde_json::json!(v))));
+            }
+        }
+    }
+
+    // ── NEIGHBOURHOOD EDGES ── the spatial weight matrix as undirected AdjacentTo edges
+    for (a, b) in &nb.pairs {
+        let d = spot_distance(&spots[*a], &spots[*b]);
+        add_edge(&mut edges, spot_nid[*a], spot_nid[*b], BiologyEdgeType::AdjacentTo,
+            format!("spatial neighbours per the {} rule ({})", nb.rule, nb.source), Some(("distance", serde_json::json!(d))));
+    }
+
+    // ── DOMAIN NODES ── one per cluster the k-means found, with its marker genes and its spots
+    for (di, d) in domains.iter().enumerate() {
+        let id = add_node(&mut nodes, BiologyNodeType::SpatialDomainNode,
+            format!("Spatial domain {} [{}] — spots={} centroid=({:.4}, {:.4}) radius={:.4} markers={}", di, data.tissue, d.members.len(), d.cx, d.cy, d.radius, d.markers.join(",")),
+            format!("spatial_domain_{di}"), vec!["spatial-domain".into(), format!("domain_{di}")],
+            None, Some(d.expressed_genes.len() as u32), None);
+        add_edge(&mut edges, root, id, BiologyEdgeType::Contains, "spatial domain found by clustering the measured expression".into(), None);
+        for &m in &d.members {
+            add_edge(&mut edges, spot_nid[m], id, BiologyEdgeType::PartOf,
+                "k-means domain assignment (total-count-normalized expression, farthest-first seeding, ties by input order)".into(), None);
+        }
+        for g in &d.expressed_genes {
+            if let Some(&gn) = gene_nid.get(g) {
+                let mean: f64 = d.members.iter().map(|&i| spot_count_at(&spots[i], g)).sum::<f64>() / d.members.len() as f64;
+                add_edge(&mut edges, gn, id, BiologyEdgeType::ExpressedIn,
+                    format!("the gene is measured (nonzero) in at least one spot of the domain; mean count {mean:.4}"), Some(("mean_count", serde_json::json!(mean))));
+            }
+        }
+        for g in &d.markers {
+            if let Some(&gn) = gene_nid.get(g) {
+                add_edge(&mut edges, gn, id, BiologyEdgeType::MarkerOf,
+                    "marker: mean normalized expression inside the domain exceeds the mean outside it (one-vs-rest)".into(), None);
+            }
+        }
+    }
+
+    // ── the spatially variable genes: every gene with a computed z, |z| descending, ties by name — no cut ──
+    let mut ranked: Vec<&GeneSpatialStats> = gene_rows.iter().filter(|r| r.z.is_some()).collect();
+    ranked.sort_by(|a, b| b.z.unwrap_or(0.0).abs().total_cmp(&a.z.unwrap_or(0.0).abs()).then(a.gene.cmp(&b.gene)));
+    let ranked_json: Vec<serde_json::Value> = ranked.iter().map(|r| serde_json::json!({
+        "gene": r.gene, "abs_z": r.z.map(|z| z.abs()), "morans_i": r.morans_i, "expected": r.expected,
+        "variance_normality": r.variance_normality, "z": r.z,
+        "p_normal_two_sided": r.p_normal_two_sided, "p_permutation": r.p_permutation,
+    })).collect();
+
+    let counts = serde_json::json!({
+        "basis": format!("every number here is computed from measurement.spots ({} kept of {} carried; coordinates and per-gene counts) — the description fields of `data` are kept as the graph's source text only and no number comes from them", spots.len(), measurement.spots.len()),
+        "source": { "file_path": data.file_path, "tissue": data.tissue, "species": data.species,
+            "declared": { "spot_count": data.spot_count, "gene_count": data.gene_count,
+                "note": "declared metadata from the caller; read and reported, never used as a number" } },
+        "spots_kept": spots.len(),
+        "spots_dropped_nonfinite_coordinates": bad_coords,
+        "count_entries_dropped_nonfinite": bad_counts,
+        "genes_measured": genes.len(),
+        "neighbourhood": { "rule": nb.rule, "k_used": nb.k, "radius_used": nb.radius, "source": nb.source, "notes": nb.notes,
+            "symmetrization": "union-symmetrized binary symmetric W, w_ii = 0", "undirected_pairs": nb.pairs.len(), "s0": 2.0 * nb.pairs.len() as f64 },
+        "domains": { "method": "deterministic k-means on total-count-normalized expression (Euclidean); farthest-first seeding, ties by input order; Lloyd sweeps stop on a stable assignment or at 50 (a termination parameter, not a result cut)",
+            "k_rule": "round(sqrt(N/2)) clamped to [1, N]", "k_requested": k_requested, "k_found": domains.len(),
+            "spot_members": domains.iter().map(|d| d.members.len()).collect::<Vec<_>>() },
+        "morans_i": { "definition": "I = (N/S0) · ΣiΣj w_ij (x_i − x̄)(x_j − x̄) / Σ(x_i − x̄)² with the binary symmetric neighbourhood W (Cliff & Ord 1973)",
+            "expected": "E[I] = −1/(N−1) (analytical)",
+            "variance": "analytical variance UNDER THE NORMALITY ASSUMPTION (Cliff & Ord 1973): [N((N²−3N+3)S1 − N·S2 + 3S0²) − b2((N²−N)S1 − 2N·S2 + 6S0²)] / [(N−1)(N−2)(N−3)S0²], S1 = ½ΣΣ(w_ij+w_ji)², S2 = Σi(row_i + col_i)², b2 = N·Σ(x−x̄)⁴/(Σ(x−x̄)²)²",
+            "p_value": "two-sided NORMAL APPROXIMATION: p = erfc(|z|/√2), erfc by Abramowitz–Stegun 26.2.17" },
+        "genes": gene_rows,
+        "spatially_variable_genes": { "ranking": "every gene with a computed z-score, |z| descending, ties by gene name — no cut", "rows": ranked_json },
+        "permutation_test": permutation_json,
+        "permutation_test_absent_reason": permutation_absent_reason,
+        "getis_ord": { "definition": "Gi* per spot: [Σj w_ij x_j − x̄ Σj w_ij] / [s·sqrt((N·Σj w_ij² − (Σj w_ij)²)/(N−1))], s = sqrt(Σ(x−x̄)²/N); the spot ITSELF is in its neighbourhood (the Gi* form; Getis & Ord 1992), weights 1",
+            "classification": "hot = z ≥ 1.96, cold = z ≤ −1.96, else not_significant (two-sided 5% critical values)",
+            "genes_note": getis_note, "genes": getis_rows, "genes_absent": getis_absent },
+        "graph": { "nodes": nodes.len(), "edges": edges.len() },
+    });
+    let mut graph = BiologyGraph { graph_id, project_id, source_description: format!("SpatialTx {}", data.file_path), nodes, edges, root_node_id: root, state: GraphStateType::default(), created_at: executor.now_iso8601(), updated_at: executor.now_iso8601(), version: 1, ..Default::default() };
+    let mut save_errors: Vec<String> = Vec::new();
+    if let Err(e) = executor.save_graph(&graph) { save_errors.push(format!("created: {e}")); }
+    if let Err(e) = persist_biology_graph(&mut graph).await { save_errors.push(format!("persist: {e}")); }
+    BiologyModalityOutput { success: true, graph_id: Some(graph.graph_id), graph: Some(graph), query_result: Some(counts), save_error: (!save_errors.is_empty()).then(|| save_errors.join("; ")), ..Default::default() }
+}
+
+/// One measured spot kept for the computation. Non-finite coordinates and non-finite counts are
+/// removed — each removal counted, never silent — because a non-finite value cannot enter a
+/// mean or a distance. Negative counts are the caller's values and are kept as given.
+#[derive(Debug, Clone)]
+struct MeasuredSpot { label: String, x: f64, y: f64, /// the spot's per-gene counts, gene-name order
+ counts: Vec<(String, f64)>, total: f64 }
+
+/// Keeps the finite part of the measurement: (kept spots, spots dropped for non-finite coordinates, count entries dropped for non-finite values).
+fn measured_spots(spots: &[SpatialSpotCounts]) -> (Vec<MeasuredSpot>, usize, usize) {
+    let mut kept: Vec<MeasuredSpot> = Vec::new();
+    let (mut bad_coords, mut bad_counts) = (0_usize, 0_usize);
+    for (i, s) in spots.iter().enumerate() {
+        if !s.x.is_finite() || !s.y.is_finite() { bad_coords += 1; continue; }
+        let mut counts: Vec<(String, f64)> = Vec::new();
+        for (g, c) in &s.counts {
+            if c.is_finite() { counts.push((g.clone(), *c)); } else { bad_counts += 1; }
+        }
+        counts.sort_by(|a, b| a.0.cmp(&b.0)); // gene-name order (f64 has no Ord, so the sort is by name only)
+        let total = counts.iter().map(|(_, c)| *c).sum();
+        let label = s.barcode.clone().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| format!("spot_{i}"));
+        kept.push(MeasuredSpot { label, x: s.x, y: s.y, counts, total });
+    }
+    (kept, bad_coords, bad_counts)
+}
+
+/// The spot's measured count of one gene (0.0 where the gene is absent — a zero is a measurement too).
+/// `counts` is gene-name sorted, so this is a binary search.
+fn spot_count_at(s: &MeasuredSpot, gene: &str) -> f64 {
+    match s.counts.binary_search_by(|(g, _)| g.as_str().cmp(gene)) { Ok(i) => s.counts[i].1, Err(_) => 0.0 }
+}
+
+/// Every distinct gene any kept spot carries, in name order — the statistics are computed for ALL of them.
+fn measured_genes(spots: &[MeasuredSpot]) -> Vec<String> {
+    let mut genes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for s in spots { for (g, _) in &s.counts { genes.insert(g.clone()); } }
+    genes.into_iter().collect()
+}
+
+fn spot_distance(a: &MeasuredSpot, b: &MeasuredSpot) -> f64 { ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt() }
+
+/// The neighbourhood rule as resolved: the input's rule (or the method default k = 6, named), any
+/// clamp note, and the undirected neighbour pairs it produces (union-symmetrized, w_ii = 0).
+struct ResolvedNeighbourhood { rule: String, k: Option<usize>, radius: Option<f64>, source: String, notes: Vec<String>, pairs: Vec<(usize, usize)> }
+
+fn resolve_neighbourhood(spots: &[MeasuredSpot], stated: Option<&SpatialNeighbourhood>) -> ResolvedNeighbourhood {
+    let n = spots.len();
+    let mut notes: Vec<String> = Vec::new();
+    let (rule, k_stated, radius, source): (String, Option<usize>, Option<f64>, String) = match stated {
+        Some(SpatialNeighbourhood::Knn { k }) => ("knn".to_string(), Some(*k), None, "stated by the input".to_string()),
+        Some(SpatialNeighbourhood::Radius { radius }) if radius.is_finite() && *radius >= 0.0 => ("radius".to_string(), None, Some(*radius), "stated by the input".to_string()),
+        Some(SpatialNeighbourhood::Radius { radius }) => {
+            notes.push(format!("the stated radius {radius} is not a finite non-negative number; the method default k = 6 is used instead"));
+            ("knn".to_string(), Some(6), None, "method default (the stated radius is not a finite non-negative number)".to_string())
+        }
+        None => ("knn".to_string(), Some(6), None, "method default (the input states no neighbourhood rule)".to_string()),
+    };
+    let pairs: Vec<(usize, usize)> = match radius {
+        Some(r) => neighbourhood_pairs_radius(spots, r),
+        None => {
+            let max_k = n.saturating_sub(1);
+            let k_used = if max_k == 0 { 0 } else { k_stated.unwrap_or(6).clamp(1, max_k) };
+            if max_k == 0 { notes.push("a single spot has no other spot to neighbour".to_string()); }
+            else if Some(k_used) != k_stated { notes.push(format!("k = {} exceeds the {max_k} other spot(s) a spot can have; k = {k_used} is used", k_stated.unwrap_or(6))); }
+            neighbourhood_pairs_knn(spots, k_used)
+        }
+    };
+    ResolvedNeighbourhood { rule, k: if radius.is_none() { Some(if n < 2 { 0 } else { k_stated.unwrap_or(6).clamp(1, n - 1) }) } else { None }, radius, source, notes, pairs }
+}
+
+/// k nearest neighbours per spot (ties by input order), union-symmetrized to undirected pairs (a < b), sorted.
+fn neighbourhood_pairs_knn(spots: &[MeasuredSpot], k: usize) -> Vec<(usize, usize)> {
+    let n = spots.len();
+    if k == 0 || n < 2 { return Vec::new(); }
+    let mut undirected: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
+    for i in 0..n {
+        let mut cand: Vec<usize> = (0..n).filter(|&j| j != i).collect();
+        cand.sort_by(|&a, &b| spot_distance(&spots[i], &spots[a]).total_cmp(&spot_distance(&spots[i], &spots[b])).then(a.cmp(&b)));
+        for &j in cand.iter().take(k) { undirected.insert((i.min(j), i.max(j))); }
+    }
+    undirected.into_iter().collect()
+}
+
+/// every other spot within `radius` (inclusive), as sorted undirected pairs (a < b).
+fn neighbourhood_pairs_radius(spots: &[MeasuredSpot], radius: f64) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for i in 0..spots.len() {
+        for j in (i + 1)..spots.len() {
+            if spot_distance(&spots[i], &spots[j]) <= radius { out.push((i, j)); }
+        }
+    }
+    out
+}
+
+/// Global Moran's I of one gene over the kept spots: I = (N / S0) · Σi Σj w_ij (x_i − x̄)(x_j − x̄) / Σ(x_i − x̄)²
+/// with the binary symmetric weight matrix (Cliff & Ord 1973). Callers guard S0 = 0 and Σ(x−x̄)² = 0.
+fn morans_i_value(x: &[f64], mean: f64, den: f64, pairs: &[(usize, usize)]) -> f64 {
+    let mut num = 0.0;
+    for &(a, b) in pairs { num += (x[a] - mean) * (x[b] - mean); }
+    let s0 = 2.0 * pairs.len() as f64; // each undirected pair stands for both ordered weights
+    (x.len() as f64 / s0) * (2.0 * num) / den
+}
+
+/// Everything the output states about one gene's global spatial autocorrelation. Every absent
+/// piece carries its reason in `absent` ("field: why").
+#[derive(Debug, Clone, Serialize)]
+struct GeneSpatialStats {
+    gene: String,
+    spots: usize,
+    total_counts: f64,
+    mean: f64,
+    morans_i: Option<f64>,
+    expected: Option<f64>,
+    variance_normality: Option<f64>,
+    z: Option<f64>,
+    p_normal_two_sided: Option<f64>,
+    p_permutation: Option<f64>,
+    absent: Vec<String>,
+}
+
+/// Moran's I with its analytical expectation E[I] = −1/(N−1), its analytical variance UNDER THE
+/// NORMALITY ASSUMPTION (Cliff & Ord 1973), the z-score, the two-sided normal-approximation
+/// p-value, and — when the input asks for it — the seeded permutation p-value.
+fn gene_moran(x: &[f64], gene: &str, pairs: &[(usize, usize)], permutations: Option<(u32, u64)>) -> GeneSpatialStats {
+    let n = x.len();
+    let mean = x.iter().sum::<f64>() / n.max(1) as f64;
+    let den: f64 = x.iter().map(|v| (v - mean).powi(2)).sum();
+    let mut out = GeneSpatialStats {
+        gene: gene.to_string(), spots: n, total_counts: x.iter().sum(), mean,
+        morans_i: None, expected: None, variance_normality: None,
+        z: None, p_normal_two_sided: None, p_permutation: None, absent: Vec::new(),
+    };
+    if n < 2 {
+        out.absent.push("expected: E[I] = −1/(N−1) is undefined at N = 1".to_string());
+        out.absent.push("morans_i: one spot carries no spatial information".to_string());
+        return out;
+    }
+    out.expected = Some(-1.0 / (n as f64 - 1.0));
+    if den <= 0.0 {
+        out.absent.push("morans_i: the gene is constant across the spots (Σ(x−x̄)² = 0): I is 0/0".to_string());
+        out.absent.push("z and p: no I to standardize".to_string());
+        return out;
+    }
+    if pairs.is_empty() {
+        out.absent.push("morans_i: the neighbourhood graph has no edges (S0 = 0): I is 0/0".to_string());
+        out.absent.push("z and p: no I to standardize".to_string());
+        return out;
+    }
+    let i_val = morans_i_value(x, mean, den, pairs);
+    if !i_val.is_finite() {
+        out.absent.push("morans_i: the computed value is not finite (the counts overflow the arithmetic)".to_string());
+        return out;
+    }
+    out.morans_i = Some(i_val);
+    // the permutation p-value first: it needs only I, so it is stated even where the analytical variance is not
+    if let Some((count, seed)) = permutations {
+        if count >= 1 {
+            out.p_permutation = Some(permutation_p_value(x, mean, den, pairs, count, seed, i_val, out.expected.unwrap_or(0.0)));
+        }
+    }
+    // the analytical variance under normality (Cliff & Ord 1973) — its (N−1)(N−2)(N−3) denominator needs N ≥ 4
+    if n < 4 {
+        out.absent.push("variance_normality: the analytical variance under normality needs N ≥ 4 (its (N−1)(N−2)(N−3) denominator is 0)".to_string());
+        out.absent.push("z and p_normal_two_sided: no variance to standardize with".to_string());
+        return out;
+    }
+    let s0 = 2.0 * pairs.len() as f64;
+    let s1 = 4.0 * pairs.len() as f64; // ½ΣΣ(w_ij + w_ji)² for the symmetric binary W
+    let mut deg = vec![0.0_f64; n];
+    for &(a, b) in pairs { deg[a] += 1.0; deg[b] += 1.0; }
+    let s2: f64 = deg.iter().map(|k| 4.0 * k * k).sum(); // Σ(row + col)², row sum = col sum = degree
+    let b2 = n as f64 * x.iter().map(|v| (v - mean).powi(4)).sum::<f64>() / (den * den);
+    let num = n as f64 * (((n * n - 3 * n + 3) as f64) * s1 - n as f64 * s2 + 3.0 * s0 * s0)
+        - b2 * (((n * n - n) as f64) * s1 - 2.0 * n as f64 * s2 + 6.0 * s0 * s0);
+    let var = num / (((n - 1) * (n - 2) * (n - 3)) as f64 * s0 * s0); // positive denominator for n ≥ 4 with pairs non-empty
+    out.variance_normality = if var.is_finite() { Some(var) } else { None };
+    if !var.is_finite() {
+        out.absent.push("variance_normality: the computed variance is not finite".to_string());
+        out.absent.push("z and p_normal_two_sided: no usable variance".to_string());
+        return out;
+    }
+    if var <= 0.0 {
+        out.absent.push("z: the analytical variance is not positive (degenerate neighbourhood)".to_string());
+        out.absent.push("p_normal_two_sided: no z-score".to_string());
+        return out;
+    }
+    let z = (i_val - out.expected.unwrap_or(0.0)) / var.sqrt();
+    if !z.is_finite() {
+        out.absent.push("z: the z-score is not finite".to_string());
+        out.absent.push("p_normal_two_sided: no z-score".to_string());
+        return out;
+    }
+    out.z = Some(z);
+    out.p_normal_two_sided = Some(normal_two_sided_p(z));
+    out
+}
+
+/// SplitMix64 — a small deterministic PRNG; used only to fix the permutation order (the seed is stated in the output).
+fn next_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The seeded permutation p-value: `count` deterministic Fisher–Yates shuffles of the gene's count
+/// vector (the neighbourhood W and the mean are permutation-invariant), two-sided
+/// p = (1 + #{|I* − E[I]| ≥ |I − E[I]|}) / (1 + count).
+fn permutation_p_value(x: &[f64], mean: f64, den: f64, pairs: &[(usize, usize)], count: u32, seed: u64, observed: f64, expected: f64) -> f64 {
+    let n = x.len();
+    let mut state = seed;
+    let mut y: Vec<f64> = x.to_vec();
+    let mut extreme = 0_u32;
+    let obs = (observed - expected).abs();
+    for _ in 0..count {
+        for i in (1..n).rev() {
+            let j = (next_random(&mut state) % (i as u64 + 1)) as usize;
+            y.swap(i, j);
+        }
+        let i_star = morans_i_value(&y, mean, den, pairs);
+        if i_star.is_finite() && (i_star - expected).abs() >= obs { extreme += 1; }
+    }
+    (1.0 + extreme as f64) / (1.0 + count as f64)
+}
+
+/// erfc(x) for x ≥ 0 — Abramowitz & Stegun 26.2.17 in the complementary form (|error| < 1.5·10⁻⁷).
+fn erfc_nonneg(x: f64) -> f64 {
+    let t = 1.0 / (1.0 + 0.327_591_1 * x);
+    let poly = t * (0.254_829_592 + t * (-0.284_496_736 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+    poly * (-x * x).exp()
+}
+
+/// the two-sided NORMAL-APPROXIMATION p-value of a z-score: p = erfc(|z|/√2).
+fn normal_two_sided_p(z: f64) -> f64 { erfc_nonneg(z.abs() / std::f64::consts::SQRT_2) }
+
+/// Getis–Ord Gi* per spot for one gene: z_i = [Σj w_ij x_j − x̄ Σj w_ij] / [s · sqrt((N·Σj w_ij² − (Σj w_ij)²)/(N−1))],
+/// s = sqrt(Σ(x−x̄)²/N) (Getis & Ord 1992). The spot ITSELF is in its neighbourhood with weight 1 —
+/// that is what makes it Gi* rather than Gi. Returns (per-spot z, gene-level reason); a spot whose
+/// score is 0/0 carries None.
+fn getis_ord_star(x: &[f64], pairs: &[(usize, usize)]) -> (Vec<Option<f64>>, Option<String>) {
+    let n = x.len();
+    if n < 2 { return (vec![None; n], Some("N = 1: the Gi* denominator divides by N − 1 = 0".to_string())); }
+    let mean = x.iter().sum::<f64>() / n as f64;
+    let den: f64 = x.iter().map(|v| (v - mean).powi(2)).sum();
+    if den <= 0.0 { return (vec![None; n], Some("the gene is constant across the spots: Gi* is 0/0".to_string())); }
+    let s = (den / n as f64).sqrt();
+    let mut nbr: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for &(a, b) in pairs { nbr[a].push(b); nbr[b].push(a); }
+    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
+    for (i, xi) in x.iter().enumerate() {
+        let mut sum_w = 1.0_f64; let mut sum_w2 = 1.0_f64; let mut sum_wx = *xi; // the spot itself, weight 1
+        for &j in &nbr[i] { sum_w += 1.0; sum_w2 += 1.0; sum_wx += x[j]; }
+        let inner = (n as f64 * sum_w2 - sum_w * sum_w) / (n as f64 - 1.0);
+        let denom = s * inner.sqrt();
+        if !(inner > 0.0) || !(denom > 0.0) { out.push(None); continue; }
+        let z = (sum_wx - mean * sum_w) / denom;
+        if z.is_finite() { out.push(Some(z)); } else { out.push(None); }
+    }
+    (out, None)
+}
+
+/// total-count-normalized expression per spot (a spot with total 0 stays the zero vector).
+fn normalized_profiles(spots: &[MeasuredSpot], genes: &[String]) -> Vec<Vec<f64>> {
+    spots.iter().map(|s| {
+        let t = if s.total > 0.0 { s.total } else { 1.0 };
+        genes.iter().map(|g| spot_count_at(s, g) / t).collect()
+    }).collect()
+}
+
+/// one found domain: member spot indices, centroid, radius, expressed genes, marker genes
+/// (mean normalized expression inside exceeds the mean outside, one-vs-rest; every marker listed).
+#[derive(Debug, Clone)]
+struct DomainInfo { members: Vec<usize>, cx: f64, cy: f64, radius: f64, markers: Vec<String>, expressed_genes: Vec<String> }
+
+fn domain_info(members: &[usize], spots: &[MeasuredSpot], genes: &[String], profiles: &[Vec<f64>]) -> DomainInfo {
+    let n = members.len() as f64;
+    let cx = members.iter().map(|&i| spots[i].x).sum::<f64>() / n;
+    let cy = members.iter().map(|&i| spots[i].y).sum::<f64>() / n;
+    let radius = members.iter().map(|&i| ((spots[i].x - cx).powi(2) + (spots[i].y - cy).powi(2)).sqrt()).fold(0.0_f64, f64::max);
+    let mut markers = Vec::new();
+    let mut expressed = Vec::new();
+    for (gi, g) in genes.iter().enumerate() {
+        let mut inside = 0.0_f64; let mut inside_n = 0.0_f64; let mut outside = 0.0_f64; let mut outside_n = 0.0_f64; let mut any = false;
+        for (i, p) in profiles.iter().enumerate() {
+            if p[gi] != 0.0 { any = true; }
+            if members.contains(&i) { inside += p[gi]; inside_n += 1.0; } else { outside += p[gi]; outside_n += 1.0; }
+        }
+        if any { expressed.push(g.clone()); }
+        let mean_in = if inside_n > 0.0 { inside / inside_n } else { 0.0 };
+        let mean_out = if outside_n > 0.0 { outside / outside_n } else { 0.0 };
+        if any && mean_in > mean_out { markers.push(g.clone()); }
+    }
+    DomainInfo { members: members.to_vec(), cx, cy, radius, markers, expressed_genes: expressed }
+}
+
+/// Spatial domains: deterministic k-means over the normalized expression (Euclidean), no
+/// randomness. k = round(sqrt(N/2)) clamped to [1, N] (the rule is named in the output). Centers
+/// are seeded by farthest-first traversal (first center = the spot with the highest total counts;
+/// every tie breaks to the lowest input index). Lloyd sweeps stop when the assignment stops
+/// changing or after 50 sweeps (a termination parameter, not a result cut); empty clusters are
+/// dropped and the output reports the actual count.
+fn spatial_domain_clusters(profiles: &[Vec<f64>], spots: &[MeasuredSpot]) -> (Vec<Vec<usize>>, usize) {
+    let n = spots.len();
+    if n == 0 { return (Vec::new(), 0); }
+    let k_req = if n < 2 { 1 } else { ((n as f64 / 2.0).sqrt().round() as usize).clamp(1, n) };
+    let first = (1..n).fold(0_usize, |best, i| if spots[i].total > spots[best].total { i } else { best });
+    let mut centers: Vec<usize> = vec![first];
+    while centers.len() < k_req {
+        let mut best = usize::MAX;
+        let mut best_d = -1.0_f64;
+        for i in 0..n {
+            if centers.contains(&i) { continue; }
+            let dmin = centers.iter().map(|&c| profiles[i].iter().zip(profiles[c].iter()).map(|(u, v)| (u - v) * (u - v)).sum::<f64>()).fold(f64::INFINITY, f64::min);
+            if dmin > best_d { best_d = dmin; best = i; }
+        }
+        if best == usize::MAX { break; }
+        centers.push(best);
+    }
+    let mut centroids: Vec<Vec<f64>> = centers.iter().map(|&c| profiles[c].clone()).collect();
+    let mut assign = vec![0_usize; n];
+    for _sweep in 0..50 {
+        let mut changed = false;
+        for (i, p) in profiles.iter().enumerate() {
+            let mut best_ci = 0_usize;
+            let mut best_d = f64::INFINITY;
+            for (ci, c) in centroids.iter().enumerate() {
+                let d: f64 = c.iter().zip(p.iter()).map(|(u, v)| (u - v) * (u - v)).sum();
+                if d < best_d { best_d = d; best_ci = ci; }
+            }
+            if assign[i] != best_ci { assign[i] = best_ci; changed = true; }
+        }
+        if !changed { break; }
+        for (ci, c) in centroids.iter_mut().enumerate() {
+            let members: Vec<usize> = (0..n).filter(|&i| assign[i] == ci).collect();
+            if members.is_empty() { continue; }
+            for v in c.iter_mut() { *v = 0.0; }
+            for &i in &members { for (dim, val) in profiles[i].iter().enumerate() { c[dim] += val; } }
+            for v in c.iter_mut() { *v /= members.len() as f64; }
+        }
+    }
+    let mut clusters: Vec<Vec<usize>> = vec![Vec::new(); centroids.len()];
+    for (i, a) in assign.iter().enumerate() { clusters[*a].push(i); }
+    clusters.retain(|c| !c.is_empty());
+    (clusters, k_req)
 }
 
 async fn persist_biology_graph(graph: &mut BiologyGraph) -> Result<(), String> {
@@ -2759,15 +3393,18 @@ async fn execute_action(input: BiologyModalityAction) -> Result<BiologyModalityO
             })
         }
 
-        BiologyModalityAction::AnalyzeSpatialTranscriptomics { data, project_id } => {
-            let analysis = BiologyAnalysisResult {
-                analysis_id: executor.generate_id(),
-                source_description: format!("SpatialTx: {} tissue={} species={}", data.file_path, data.tissue, data.species),
-                organism: data.species,
-                biological_scale: BiologicalScale::Tissue,
-                ..Default::default()
-            };
-            Ok(create_graph(&executor, analysis, project_id).await)
+        // 2026-12-11 (register: an echo — "a graph is built from the description; the measurement is not read"). The arm formatted
+        // `data.file_path`/`tissue`/`species` into a source description and handed it to `create_graph`: a graph of words, with
+        // `spot_count`/`gene_count` never read. Now `data` is kept as the graph's source description ONLY, and every node, edge and number
+        // is computed from the MEASUREMENT the input carries (`measurement`: spots with coordinates and per-gene counts, the neighbourhood
+        // rule, the Gi* gene list, the permutation request) — spatial_tx_graph below holds the algorithm and the formulas. Without a
+        // measurement the action does not report a successful analysis built from words: it fails naming exactly what the analysis needs.
+        BiologyModalityAction::AnalyzeSpatialTranscriptomics { data, measurement, project_id } => {
+            match measurement {
+                Some(m) => Ok(spatial_tx_graph(&executor, &data, &m, project_id).await),
+                None => Ok(BiologyModalityOutput { success: false, error: Some(
+                    "spatial transcriptomics analysis needs the measurement: `measurement.spots` — each spot with finite `x`/`y` coordinates and its per-gene `counts` — plus, stated, the neighbourhood rule (`neighbourhood`: k or radius), the genes for Getis–Ord Gi* (`getis_ord_genes`), and a permutation count/seed if a permutation p-value is wanted; the input carried no `measurement`, so NO analysis was performed and no graph was built (`data` is only the description of a file: tissue/species/declared counts are kept as source text, and a graph from its words alone is the echo this row closes)".to_string()), ..Default::default() }),
+            }
         }
 
         BiologyModalityAction::ClassifyCellTypes { expression_profiles, reference_atlas } => {
@@ -3284,5 +3921,140 @@ mod carried_result_tests {
         assert_eq!(a.pathways.len(), 1);
         assert!(results_as_analysis(BiologyModalityOutput { success: false, enrichment_results: Some(vec![BiologicalPathway::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(BiologyModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+// 2026-12-11: tests for the real spatial-transcriptomics computation (AnalyzeSpatialTranscriptomics),
+// every expected value worked by hand in a comment.
+#[cfg(test)]
+mod spatial_tx_tests {
+    use super::*;
+
+    fn row_spots() -> Vec<SpatialSpotCounts> {
+        vec![
+            // four spots in a row at x = 0,1,2,3 (radius 1.0 → the path 0–1–2–3);
+            // CLUSTERED is 10,10,0,0 (two spots hold it), CHECKER is 10,0,10,0
+            SpatialSpotCounts { barcode: Some("A".into()), x: 0.0, y: 0.0, counts: HashMap::from([("CLUSTERED".to_string(), 10.0), ("CHECKER".to_string(), 10.0)]) },
+            SpatialSpotCounts { barcode: Some("B".into()), x: 1.0, y: 0.0, counts: HashMap::from([("CLUSTERED".to_string(), 10.0), ("CHECKER".to_string(), 0.0)]) },
+            SpatialSpotCounts { barcode: Some("C".into()), x: 2.0, y: 0.0, counts: HashMap::from([("CLUSTERED".to_string(), 0.0), ("CHECKER".to_string(), 10.0)]) },
+            SpatialSpotCounts { barcode: Some("D".into()), x: 3.0, y: 0.0, counts: HashMap::from([("CLUSTERED".to_string(), 0.0), ("CHECKER".to_string(), 0.0)]) },
+        ]
+    }
+
+    /// Four spots in a row, radius 1.0 → neighbour pairs (0,1),(1,2),(2,3), S0 = 6.
+    /// CLUSTERED = [10,10,0,0]: mean 5, deviations [5,5,−5,−5], Σz² = 100.
+    ///   num = 2·(25 − 25 + 25) = 50 → I = (4/6)(50/100) = +1/3 (positively autocorrelated: the gene sits in one block)
+    ///   E[I] = −1/3; b2 = 4·(5⁴·4)/100² = 1; S1 = 4·3 = 12; S2 = 4·(1+4+4+1) = 40;
+    ///   Var = [4(7·12 − 4·40 + 3·36) − 1(12·12 − 8·40 + 6·36)] / (3·2·1·36) = (128 − 40)/216 = 88/216 = 0.40740…
+    ///   z = (2/3)/sqrt(12/11) = sqrt(12/11) ≈ 1.0444661; p = erfc(1.0444661/√2) ≈ 0.29628
+    /// CHECKER = [10,0,10,0]: num = 2·(−25−25−25) = −150 → I = (4/6)(−150/100) = −1 (checkerboard)
+    /// Gi* of CLUSTERED (self included): spot A: (20 − 5·2)/(5·sqrt((4·2−4)/3)) = 10/(5·sqrt(4/3)) = √3 ≈ +1.7320508;
+    ///   B: (20 − 15)/(5·sqrt((12−9)/3)) = +1; C: (10 − 15)/5 = −1; D: (0 − 10)/(5·sqrt(4/3)) = −√3.
+    #[test]
+    fn four_spots_in_a_row_clustered_vs_checkerboarded() {
+        let (kept, bad_coords, bad_counts) = measured_spots(&row_spots());
+        assert_eq!((kept.len(), bad_coords, bad_counts), (4, 0, 0));
+        let nb = resolve_neighbourhood(&kept, Some(&SpatialNeighbourhood::Radius { radius: 1.0 }));
+        assert_eq!(nb.rule.as_str(), "radius");
+        assert_eq!(nb.pairs, vec![(0, 1), (1, 2), (2, 3)]);
+
+        let genes = measured_genes(&kept);
+        assert_eq!(genes, vec!["CHECKER".to_string(), "CLUSTERED".to_string()]);
+        let mut rows: HashMap<String, GeneSpatialStats> = HashMap::new();
+        for g in &genes {
+            let x: Vec<f64> = kept.iter().map(|s| spot_count_at(s, g)).collect();
+            rows.insert(g.clone(), gene_moran(&x, g, &nb.pairs, None));
+        }
+        let cl = &rows["CLUSTERED"];
+        let ck = &rows["CHECKER"];
+        assert!((cl.morans_i.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+        assert!((ck.morans_i.unwrap() - (-1.0)).abs() < 1e-12); // the checkerboard's I is exactly −1 up to float rounding
+        assert!((cl.expected.unwrap() - (-1.0 / 3.0)).abs() < 1e-12);
+        assert!((cl.variance_normality.unwrap() - 88.0 / 216.0).abs() < 1e-12);
+        // z = sqrt(12/11) ≈ +1.0444661 for the clustered gene, its negative for the checkerboarded one
+        assert!((cl.z.unwrap() - 1.0444661).abs() < 1e-4);
+        assert!((ck.z.unwrap() - (-1.0444661)).abs() < 1e-4);
+        assert!((cl.p_normal_two_sided.unwrap() - 0.29628).abs() < 0.002); // normal approximation
+        assert!(cl.p_permutation.is_none() && ck.p_permutation.is_none()); // the input asked for none
+
+        // Gi* of the clustered gene, per spot, hand-worked above
+        let x: Vec<f64> = kept.iter().map(|s| spot_count_at(s, "CLUSTERED")).collect();
+        let (z, reason) = getis_ord_star(&x, &nb.pairs);
+        assert!(reason.is_none());
+        let expect = [1.7320508_f64, 1.0, -1.0, -1.7320508];
+        for (i, e) in expect.iter().enumerate() { assert!((z[i].unwrap() - e).abs() < 1e-6, "spot {i}: {:?} vs {e}", z[i]); }
+        // at N = 4 none of these Gi* scores passes the two-sided 5% critical value
+        assert!(z.iter().all(|z| z.map(|v| v.abs() < 1.96).unwrap_or(false)));
+
+        // permutation p-values: seeded, deterministic, and in the hand-derived neighbourhoods.
+        // Of the 6 distinct arrangements of the multiset {10,10,0,0}: CLUSTERED (observed I = +1/3)
+        // is matched/exceeded in |I−E| only by itself and its mirror → p ≈ 2/6 ≈ 1/3; CHECKER
+        // (observed I = −1) by itself, its mirror AND the two block arrangements → p ≈ 4/6 ≈ 2/3.
+        let p_cl_1 = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CLUSTERED")).collect::<Vec<_>>(), "CLUSTERED", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
+        let p_cl_2 = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CLUSTERED")).collect::<Vec<_>>(), "CLUSTERED", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
+        assert_eq!(p_cl_1, p_cl_2, "the same seed must give the same p");
+        assert!(p_cl_1 > 0.15 && p_cl_1 < 0.5, "clustered p ≈ 1/3, got {p_cl_1}");
+        let p_ck = gene_moran(&kept.iter().map(|s| spot_count_at(s, "CHECKER")).collect::<Vec<_>>(), "CHECKER", &nb.pairs, Some((999, 42))).p_permutation.unwrap();
+        assert!(p_ck > 0.5 && p_ck < 0.85, "checkerboard p ≈ 2/3, got {p_ck}");
+
+        // the ranking is by |z| (equal here) with ties broken by gene name — no gene left out
+        let mut ranked: Vec<&GeneSpatialStats> = rows.values().filter(|r| r.z.is_some()).collect();
+        ranked.sort_by(|a, b| b.z.unwrap_or(0.0).abs().total_cmp(&a.z.unwrap_or(0.0).abs()).then(a.gene.cmp(&b.gene)));
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].gene, "CHECKER");
+        assert_eq!(ranked[1].gene, "CLUSTERED");
+    }
+
+    /// One measured spot (plus one input spot with a NaN coordinate and one NaN count entry):
+    /// nothing spatial is defined, every absence names its reason.
+    #[test]
+    fn single_spot_has_no_statistics_and_says_why() {
+        let spots = vec![
+            SpatialSpotCounts { barcode: None, x: 5.0, y: 6.0, counts: HashMap::from([("G".to_string(), 3.0), ("BAD".to_string(), f64::NAN)]) },
+            SpatialSpotCounts { barcode: Some("nan".into()), x: f64::NAN, y: 6.0, counts: HashMap::new() },
+        ];
+        let (kept, bad_coords, bad_counts) = measured_spots(&spots);
+        assert_eq!((kept.len(), bad_coords, bad_counts), (1, 1, 1));
+        assert_eq!(kept[0].label, "spot_0"); // no barcode → the input index names the spot
+        assert_eq!(kept[0].counts, vec![("G".to_string(), 3.0)]); // the NaN count entry is dropped, the gene with it
+        let genes = measured_genes(&kept);
+        assert_eq!(genes, vec!["G".to_string()]);
+
+        let row = gene_moran(&[3.0], "G", &[], None);
+        assert!(row.morans_i.is_none() && row.expected.is_none() && row.z.is_none());
+        assert!(row.absent.iter().any(|a| a.contains("N = 1")), "the reason names the single-spot case: {:?}", row.absent);
+
+        let (z, reason) = getis_ord_star(&[3.0], &[]);
+        assert!(z.iter().all(|v| v.is_none()));
+        assert!(reason.as_deref().unwrap_or("").contains("N − 1 = 0"));
+
+        let nb = resolve_neighbourhood(&kept, Some(&SpatialNeighbourhood::Knn { k: 3 }));
+        assert!(nb.pairs.is_empty()); // one spot: no other spot to neighbour
+        assert!(nb.notes.iter().any(|n| n.contains("no other spot")));
+    }
+
+    /// A 2×2 grid, k = 2: each spot's two nearest are its orthogonal neighbours (distance 1; the
+    /// diagonal is √2), so the union-symmetrized graph is the square's 4 edges. The default rule
+    /// (nothing stated) is k = 6, clamped to N−1 = 3, and the output names both facts.
+    #[test]
+    fn tiny_grid_knn_and_default_clamp() {
+        let spots = vec![
+            SpatialSpotCounts { barcode: None, x: 0.0, y: 0.0, counts: HashMap::from([("G".to_string(), 1.0)]) },
+            SpatialSpotCounts { barcode: None, x: 1.0, y: 0.0, counts: HashMap::from([("G".to_string(), 1.0)]) },
+            SpatialSpotCounts { barcode: None, x: 0.0, y: 1.0, counts: HashMap::from([("G".to_string(), 1.0)]) },
+            SpatialSpotCounts { barcode: None, x: 1.0, y: 1.0, counts: HashMap::from([("G".to_string(), 1.0)]) },
+        ];
+        let (kept, _, _) = measured_spots(&spots);
+        let nb = resolve_neighbourhood(&kept, Some(&SpatialNeighbourhood::Knn { k: 2 }));
+        assert_eq!(nb.k, Some(2));
+        assert_eq!(nb.pairs, vec![(0, 1), (0, 2), (1, 3), (2, 3)]);
+        assert_eq!(nb.pairs.len() * 2, 4 * 2); // S0 = 8, the square
+
+        let nb_default = resolve_neighbourhood(&kept, None);
+        assert_eq!(nb_default.k, Some(3)); // the method's k = 6, clamped to N − 1 = 3
+        assert_eq!(nb_default.rule.as_str(), "knn");
+        assert!(nb_default.source.contains("method default"));
+        assert!(nb_default.notes.iter().any(|n| n.contains("3")), "the clamp is named: {:?}", nb_default.notes);
+        assert_eq!(nb_default.pairs.len(), 6); // with k = N−1 every spot neighbours every other
     }
 }

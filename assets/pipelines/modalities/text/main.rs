@@ -1390,15 +1390,49 @@ pub enum TextModalityAction {
     /// Reconstruct cleaned prompt from processed chunks
     ReconstructFromChunks { chunks: Vec<ProcessedChunk> },
 
-    /// Extract keywords via zero-shot LLM
+    /// Extract keywords (2026-12-11: every candidate is measured in the text —
+    /// occurrence count, term frequency, df/idf over a document set, position
+    /// and spread; the rules and the relevance formula are stated in the
+    /// output's `keyword_analysis.basis`; the invented `frequency: 1` /
+    /// position-ranked relevance / silent `take(max_keywords)` are superseded).
+    /// JSON backward compatible: `text` unchanged; `candidate_terms` and
+    /// `documents` are additive (absent = empty, exactly the old single-text,
+    /// no-supplied-terms behavior); `max_keywords` becomes Option<usize> — an
+    /// explicit number caps the ranked list exactly as before, while an
+    /// omitted or null field (which used to deserialize to the 20 default and
+    /// silently truncate) now honestly means "not set" and returns EVERY
+    /// ranked candidate. No typed constructor of this variant exists anywhere
+    /// in the repo (verified 2026-12-11: only JSON senders), so the field-type
+    /// change breaks no construction site.
     ExtractKeywords {
         text: String,
-        #[serde(default = "default_max_keywords")]
-        max_keywords: usize,
+        /// Caller-supplied candidate terms, measured as given (never filtered
+        /// by the method's stop-word floor or minimum length).
+        #[serde(default)]
+        candidate_terms: Vec<String>,
+        /// The rest of the document set for document frequency / IDF
+        /// (log(N/df)); absent = single-text analysis (df/idf reported absent
+        /// with that reason, the idf factor is neutral 1.0).
+        #[serde(default)]
+        documents: Vec<String>,
+        /// Some(n) = an explicit caller cap applied to the ranked list;
+        /// None (omitted or null) = every ranked candidate, no truncation.
+        #[serde(default)]
+        max_keywords: Option<usize>,
     },
 
-    /// Extract entities via zero-shot LLM
-    ExtractEntities { text: String },
+    /// Extract entities (2026-12-11: every entity is located in the text —
+    /// every occurrence with its char offsets, a count, match mode
+    /// (case-sensitive first, then case-insensitive), a context snippet, and
+    /// `located: false` with the reason when a term does not occur — never
+    /// the invented `unwrap_or(0)` position). `entities` is additive JSON:
+    /// caller-supplied entity surface forms located alongside the model's
+    /// reply; absent = empty, exactly the old behavior.
+    ExtractEntities {
+        text: String,
+        #[serde(default)]
+        entities: Vec<String>,
+    },
 
     /// Extract topics via zero-shot LLM
     ExtractTopics { text: String },
@@ -1461,6 +1495,12 @@ pub enum TextModalityAction {
     },
 }
 
+/// 2026-12-11 — SUPERSEDED, kept (algorithms are superseded, never removed):
+/// this was the silent default for `ExtractKeywords.max_keywords`, whose 20
+/// truncated the ranked list behind the caller's back. The field is now
+/// Option<usize> (absent = every ranked candidate), so nothing references
+/// this default any more.
+#[allow(dead_code)]
 fn default_max_keywords() -> usize {
     20
 }
@@ -1572,6 +1612,22 @@ pub struct TextModalityOutput {
     /// Native document structure (TextModalityAction::StructureDocument).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub document_structure: Option<Value>,
+
+    /// 2026-12-11 (ExtractKeywords): the measurement behind the returned
+    /// keywords — the stated rules, the stop-word floor, token/character
+    /// counts, the document set, and every candidate's measured count,
+    /// term frequency, df/idf, first-occurrence offset, first-share
+    /// membership, spread and relevance. Additive + optional: absent on
+    /// every other action's output, byte-identical to the old shape.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub keyword_analysis: Option<Value>,
+
+    /// 2026-12-11 (ExtractEntities): the full per-entity location report —
+    /// every entity from every source (model reply and caller list), every
+    /// occurrence's char offsets, count, match mode, context snippet, and
+    /// the reason when an entity could not be located. Additive + optional.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub entity_reports: Option<Value>,
 }
 
 impl Default for TextModalityOutput {
@@ -1604,6 +1660,8 @@ impl Default for TextModalityOutput {
             llm_tokens_used: None,
             updated_chunks: None,
             link_metrics: None,
+            keyword_analysis: None,
+            entity_reports: None,
         }
     }
 }
@@ -2331,6 +2389,608 @@ fn fill_spans(text: &str, entities: &mut [ExtractedEntity]) {
     }
 }
 
+// ============================================================================
+// 2026-12-11 — MEASURED KEYWORDS + LOCATED ENTITIES
+//
+// The standalone ExtractKeywords action wrote `frequency: 1` and a relevance
+// read off the list position (`1.0 - i*0.05`) after a silent
+// `take(max_keywords)`; the standalone ExtractEntities action wrote
+// `unwrap_or(0)` offsets (and the model-reply parser never produced offsets,
+// so every entity sat at position 0). Both were invented. Everything in this
+// block is measured or located in the text the action carries, and every rule
+// it applies is stated in the output's `basis`. The old algorithms stay in
+// place (superseded, never removed): derive_keywords_frequency, fill_spans.
+// ============================================================================
+
+/// The keyword measurement method's stop-word floor — applied ONLY to
+/// text-derived candidates (caller-supplied and model terms are measured as
+/// given, never filtered), on lower-cased tokens, and stated verbatim in the
+/// output (`method_stop_words`). Same floor as derive_keywords_frequency's;
+/// that fn keeps its own copy (superseded, not removed).
+const KEYWORD_MEASURE_STOPWORDS: &[&str] = &[
+    "the", "and", "for", "are", "but", "not", "you", "all", "any", "can",
+    "had", "her", "was", "one", "our", "out", "day", "get", "has", "him",
+    "his", "how", "its", "new", "now", "old", "see", "two", "way", "who",
+    "with", "this", "that", "from", "they", "have", "been", "were", "their",
+    "which", "will", "would", "there", "what", "about", "when", "make",
+    "like", "time", "just", "know", "take", "into", "your", "than", "then",
+    "them", "these", "some", "could", "other", "also", "because",
+];
+
+/// Stated minimum token length (characters) for TEXT-DERIVED candidates.
+const KEYWORD_MIN_TOKEN_CHARS: usize = 3;
+
+/// Stated position share: a first occurrence inside the first 20% of the
+/// text's characters counts as early (position_component 1.0, else 0.8).
+const KEYWORD_FIRST_SHARE: f32 = 0.2;
+
+/// Stated spread segmentation: the text is cut into at most this many
+/// equal-length character segments; spread = segments with at least one
+/// occurrence ÷ segment count.
+const KEYWORD_SEGMENT_COUNT: usize = 5;
+
+/// One maximal alphanumeric run ("word boundary" token) in a text, with its
+/// byte offsets — both are char boundaries, they come from char_indices().
+struct KeywordToken {
+    /// The run exactly as written (exact-form matching).
+    orig: String,
+    /// Simple-lowercased run (case-insensitive matching, df presence).
+    lower: String,
+    start_byte: usize,
+    end_byte: usize,
+}
+
+fn keyword_tokens(text: &str) -> Vec<KeywordToken> {
+    let mut tokens: Vec<KeywordToken> = Vec::new();
+    let mut start_byte: Option<usize> = None;
+    let mut run = String::new();
+    for (byte, c) in text.char_indices() {
+        if c.is_alphanumeric() {
+            if start_byte.is_none() {
+                start_byte = Some(byte);
+            }
+            run.push(c);
+        } else if let Some(s) = start_byte.take() {
+            tokens.push(KeywordToken {
+                orig: run.clone(),
+                lower: run.to_lowercase(),
+                start_byte: s,
+                end_byte: byte,
+            });
+            run.clear();
+        }
+    }
+    if let Some(s) = start_byte.take() {
+        tokens.push(KeywordToken {
+            orig: run.clone(),
+            lower: run.to_lowercase(),
+            start_byte: s,
+            end_byte: text.len(),
+        });
+    }
+    tokens
+}
+
+/// Char offset (Unicode scalar units — the file's convention, see
+/// fill_spans) of a byte offset that is guaranteed to be a char boundary:
+/// every `byte` passed here comes from char_indices()/str::len().
+fn char_offset_of(text: &str, byte: usize) -> usize {
+    text[..byte].chars().count()
+}
+
+/// Char-index bounds of up to KEYWORD_SEGMENT_COUNT equal-length segments
+/// (later segments absorb the remainder; every segment is at least one
+/// character whenever the text is non-empty, so the divisor is never 0).
+fn keyword_segment_bounds(total_chars: usize) -> Vec<(usize, usize)> {
+    if total_chars == 0 {
+        return Vec::new();
+    }
+    let s = KEYWORD_SEGMENT_COUNT.min(total_chars);
+    let base = total_chars / s;
+    let rem = total_chars % s;
+    let mut bounds = Vec::with_capacity(s);
+    let mut start = 0usize;
+    for i in 0..s {
+        let len = base + usize::from(i < rem);
+        bounds.push((start, start + len));
+        start += len;
+    }
+    bounds
+}
+
+/// Case-insensitive token-subsequence presence (used for document frequency).
+fn token_sequence_occurs_ci(haystack_lowers: &[String], needle_lowers: &[String]) -> bool {
+    let k = needle_lowers.len();
+    if k == 0 || k > haystack_lowers.len() {
+        return false;
+    }
+    (0..=haystack_lowers.len() - k).any(|i| {
+        haystack_lowers[i..i + k]
+            .iter()
+            .zip(needle_lowers.iter())
+            .all(|(h, n)| h == n)
+    })
+}
+
+/// Every non-overlapping occurrence of the needle token sequence in the
+/// token stream, with char offsets into `text` (start, end exclusive).
+/// Positions are matched on the lower-cased tokens (so a differently-written
+/// occurrence is still found), and each occurrence also records whether it
+/// matched the exact written form. The reported mode states which match the
+/// occurrences had: "case_sensitive" (every occurrence exact),
+/// "case_insensitive" (none exact), "mixed_case" (some), "not_found".
+fn locate_token_sequence(
+    text: &str,
+    tokens: &[KeywordToken],
+    needle: &[KeywordToken],
+) -> (Vec<(usize, usize)>, Vec<bool>, &'static str) {
+    let mut occurrences: Vec<(usize, usize)> = Vec::new();
+    let mut exact: Vec<bool> = Vec::new();
+    let k = needle.len();
+    if k == 0 || k > tokens.len() {
+        return (occurrences, exact, "not_found");
+    }
+    let mut i = 0usize;
+    while i + k <= tokens.len() {
+        let window = &tokens[i..i + k];
+        let is_ci = window
+            .iter()
+            .zip(needle.iter())
+            .all(|(t, n)| t.lower == n.lower);
+        if is_ci {
+            let is_exact = window
+                .iter()
+                .zip(needle.iter())
+                .all(|(t, n)| t.orig == n.orig);
+            let start = char_offset_of(text, window[0].start_byte);
+            let end = char_offset_of(text, window[k - 1].end_byte);
+            occurrences.push((start, end));
+            exact.push(is_exact);
+            i += k; // non-overlapping: resume after the match
+        } else {
+            i += 1;
+        }
+    }
+    if occurrences.is_empty() {
+        return (occurrences, exact, "not_found");
+    }
+    let mode = if exact.iter().all(|e| *e) {
+        "case_sensitive"
+    } else if exact.iter().any(|e| *e) {
+        "mixed_case"
+    } else {
+        "case_insensitive"
+    };
+    (occurrences, exact, mode)
+}
+
+/// Everything measured for one candidate keyword (all rules stated in the
+/// output's `basis`; no value here is assigned by hand).
+struct MeasuredKeyword {
+    term: String,
+    is_phrase: bool,
+    /// "caller" (candidate_terms), "model" (the zero-shot reply), or "text"
+    /// (the text's own words / adjacent word pairs).
+    source: &'static str,
+    count: usize,
+    /// count ÷ token count; None when the text has no word tokens (stated).
+    tf: Option<f32>,
+    match_mode: &'static str,
+    /// Document frequency over the document set (the action's text counts as
+    /// one member); None when no document set was supplied.
+    df: Option<usize>,
+    /// ln(N/df), natural log; None when no document set, or the term occurs
+    /// in no document of the set (ln(N/0) is not a finite number — absent
+    /// with that reason, never NaN).
+    idf: Option<f32>,
+    first_char_offset: Option<usize>,
+    in_first_share: Option<bool>,
+    segments_hit: Option<usize>,
+    segment_count: usize,
+    spread: Option<f32>,
+    relevance: f32,
+}
+
+/// Measure every candidate keyword in `text` and rank them. Candidates: the
+/// caller's `supplied` terms first, then the model reply `llm_terms`, then
+/// the text's own words and adjacent word pairs (deduped on the lower-cased
+/// term, first source wins — no count cap anywhere). Returns the ranked
+/// measurements plus the analysis object (basis, rules, per-candidate
+/// numbers) that the arm returns as `keyword_analysis`.
+fn measured_keywords(
+    text: &str,
+    supplied: &[String],
+    llm_terms: &[String],
+    documents: &[String],
+) -> (Vec<MeasuredKeyword>, serde_json::Value) {
+    let tokens = keyword_tokens(text);
+    let token_count = tokens.len();
+    let total_chars = text.chars().count();
+    let seg_bounds = keyword_segment_bounds(total_chars);
+
+    fn push_candidate(
+        term: &str,
+        is_phrase: bool,
+        source: &'static str,
+        seen: &mut HashSet<String>,
+        cands: &mut Vec<(String, bool, &'static str)>,
+    ) {
+        let t = term.trim();
+        if t.is_empty() {
+            return;
+        }
+        if seen.insert(t.to_lowercase()) {
+            cands.push((t.to_string(), is_phrase, source));
+        }
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cands: Vec<(String, bool, &'static str)> = Vec::new();
+    for t in supplied {
+        push_candidate(
+            t,
+            t.trim().chars().any(char::is_whitespace),
+            "caller",
+            &mut seen,
+            &mut cands,
+        );
+    }
+    for t in llm_terms {
+        push_candidate(
+            t,
+            t.trim().chars().any(char::is_whitespace),
+            "model",
+            &mut seen,
+            &mut cands,
+        );
+    }
+    let qualifies = |lower: &str| {
+        lower.chars().count() >= KEYWORD_MIN_TOKEN_CHARS
+            && !KEYWORD_MEASURE_STOPWORDS.contains(&lower)
+    };
+    for tok in &tokens {
+        if qualifies(&tok.lower) {
+            push_candidate(&tok.orig, false, "text", &mut seen, &mut cands);
+        }
+    }
+    for pair in tokens.windows(2) {
+        if qualifies(&pair[0].lower) && qualifies(&pair[1].lower) {
+            push_candidate(
+                &format!("{} {}", pair[0].orig, pair[1].orig),
+                true,
+                "text",
+                &mut seen,
+                &mut cands,
+            );
+        }
+    }
+
+    // Document set for df/idf: the action's text is one member; `documents`
+    // carries the rest. Empty = single-text analysis (no df/idf, stated).
+    let docs_given = !documents.is_empty();
+    let n_docs = documents.len() + 1;
+    let ln_n = (n_docs as f32).ln();
+    let doc_token_seqs: Vec<Vec<String>> = documents
+        .iter()
+        .map(|d| keyword_tokens(d).into_iter().map(|t| t.lower).collect())
+        .collect();
+
+    let mut measured: Vec<MeasuredKeyword> = Vec::new();
+    for (term, is_phrase, source) in cands {
+        let needle = keyword_tokens(&term);
+        let (occurrences, _exact, mode) = locate_token_sequence(text, &tokens, &needle);
+        let count = occurrences.len();
+        let tf = if token_count > 0 {
+            Some(count as f32 / token_count as f32)
+        } else {
+            None
+        };
+        let first_char_offset = occurrences.first().map(|o| o.0);
+        let in_first_share = first_char_offset
+            .map(|c| (c as f32) < KEYWORD_FIRST_SHARE * (total_chars as f32));
+        let mut hit_segs: HashSet<usize> = HashSet::new();
+        for (start_c, _end_c) in &occurrences {
+            if let Some(idx) = seg_bounds
+                .iter()
+                .position(|(s, e)| *start_c >= *s && *start_c < *e)
+            {
+                hit_segs.insert(idx);
+            }
+        }
+        let segments_hit = (!seg_bounds.is_empty()).then(|| hit_segs.len());
+        let spread = segments_hit.map(|h| h as f32 / seg_bounds.len() as f32);
+
+        let needle_lowers: Vec<String> = needle.iter().map(|t| t.lower.clone()).collect();
+        let mut df: Option<usize> = None;
+        let mut idf: Option<f32> = None;
+        let mut idf_component: f32 = 1.0; // neutral when no document set
+        if docs_given {
+            let mut d = 0usize;
+            if count > 0 {
+                d += 1; // the action's text is a member of the set
+            }
+            for seq in &doc_token_seqs {
+                if token_sequence_occurs_ci(seq, &needle_lowers) {
+                    d += 1;
+                }
+            }
+            df = Some(d);
+            if d > 0 {
+                let raw = (n_docs as f32 / d as f32).ln(); // d <= n_docs, finite
+                idf = Some(raw);
+                if ln_n > 0.0 {
+                    idf_component = raw / ln_n; // in (0, 1]
+                }
+            }
+        }
+
+        let position_component = match in_first_share {
+            Some(true) => 1.0_f32,
+            Some(false) => 0.8,
+            None => 1.0, // does not occur; tf already zeroes the product
+        };
+        let relevance =
+            tf.unwrap_or(0.0) * idf_component * spread.unwrap_or(0.0) * position_component;
+
+        measured.push(MeasuredKeyword {
+            term,
+            is_phrase,
+            source,
+            count,
+            tf,
+            match_mode: mode,
+            df,
+            idf,
+            first_char_offset,
+            in_first_share,
+            segments_hit,
+            segment_count: seg_bounds.len(),
+            spread,
+            relevance,
+        });
+    }
+
+    measured.sort_by(|a, b| {
+        b.relevance
+            .partial_cmp(&a.relevance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.count.cmp(&a.count))
+            .then_with(|| a.term.cmp(&b.term))
+    });
+
+    let measurements: Vec<serde_json::Value> = measured
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "term": m.term,
+                "source": m.source,
+                "is_phrase": m.is_phrase,
+                "occurrence_count": m.count,
+                "match_mode": m.match_mode,
+                "term_frequency": m.tf,
+                "term_frequency_reason": if m.tf.is_none() {
+                    Some("the text has no word tokens; count ÷ token count is undefined and treated as 0")
+                } else {
+                    None
+                },
+                "df": m.df,
+                "idf_natural_log": m.idf,
+                "document_frequency_reason": if !docs_given {
+                    Some("no document set supplied (documents empty); a single text has no document frequency — the idf factor is neutral 1.0")
+                } else if m.idf.is_none() {
+                    Some("the term occurs in no document of the supplied set; ln(N/0) is not a finite number and is not reported")
+                } else {
+                    None
+                },
+                "first_char_offset": m.first_char_offset,
+                "first_occurrence_reason": if m.first_char_offset.is_none() {
+                    Some("the term does not occur in the text; no offset exists")
+                } else {
+                    None
+                },
+                "in_first_share_20pct": m.in_first_share,
+                "segments_hit": m.segments_hit,
+                "segment_count": m.segment_count,
+                "spread": m.spread,
+                "relevance": m.relevance,
+            })
+        })
+        .collect();
+
+    let basis = format!(
+        "every number below is measured in the action's text ({} characters, {} word tokens): tokens are maximal alphanumeric runs; candidates are the caller's terms (measured as given), the model reply's terms, and the text's own words and adjacent word pairs (text-derived only: tokens of at least {} characters outside the method's stop-word floor, listed in method_stop_words), deduped on the lower-cased term, first source wins, no cap anywhere; single words are counted by whole-word token equality and multi-word phrases by consecutive-token equality (non-overlapping, punctuation and whitespace runs between words do not matter), matched case-insensitively with each occurrence also checked against the exact written form (match_mode states which: case_sensitive = every occurrence exact, case_insensitive = none, mixed_case = some); term_frequency = occurrence_count ÷ token count; spread = segments_hit ÷ segment_count over {} equal-length character segments; relevance = term_frequency × idf_component × spread × position_component, a product of factors each in [0,1] so the value is in [0,1] and finite; idf_component = ln(N/df) ÷ ln(N) natural logs over the {}-document set (the action's text is one member; neutral 1.0 when no document set is supplied); position_component = 1.0 when the first occurrence is inside the first {} of the text's characters, else 0.8 (neutral 1.0 when the term does not occur); ranked by relevance, then occurrence_count, then term",
+        total_chars,
+        token_count,
+        KEYWORD_MIN_TOKEN_CHARS,
+        seg_bounds.len(),
+        n_docs,
+        KEYWORD_FIRST_SHARE,
+    );
+
+    let analysis = serde_json::json!({
+        "basis": basis,
+        "method_stop_words": KEYWORD_MEASURE_STOPWORDS,
+        "min_token_chars_text_derived": KEYWORD_MIN_TOKEN_CHARS,
+        "first_share": KEYWORD_FIRST_SHARE,
+        "segment_count": seg_bounds.len(),
+        "text_char_count": total_chars,
+        "token_count": token_count,
+        "document_set_size": if docs_given { Some(n_docs) } else { None },
+        "candidates_considered": measured.len(),
+        "returned_all_ranked": true,
+        "measurements": measurements,
+    });
+    (measured, analysis)
+}
+
+/// Up to `radius` characters either side of [start_char, end_char) in `text`
+/// — sliced only at char boundaries (byte positions come from char_indices).
+fn context_snippet_chars(text: &str, start_char: usize, end_char: usize, radius: usize) -> String {
+    let total = text.chars().count();
+    let s = start_char.saturating_sub(radius);
+    let e = end_char.saturating_add(radius).min(total);
+    let byte_at = |ci: usize| -> usize {
+        text.char_indices()
+            .nth(ci)
+            .map(|(b, _)| b)
+            .unwrap_or(text.len())
+    };
+    text[byte_at(s)..byte_at(e)].to_string()
+}
+
+/// Build the standalone ExtractEntities output. The typed `Entity` list
+/// carries only entities actually located (first-occurrence char offsets —
+/// never a fabricated 0), and EVERY entity from EVERY source (the model
+/// reply and the caller's `supplied` list) is reported with its location
+/// status, every occurrence, a context snippet around the first occurrence,
+/// and the reason when it could not be located. Returns (typed, reports).
+fn build_entity_outputs(
+    text: &str,
+    extracted: Vec<ExtractedEntity>,
+    supplied: &[String],
+) -> (Vec<Entity>, serde_json::Value) {
+    let model_count = extracted.len();
+    let supplied_count = supplied.len();
+    let total_chars = text.chars().count();
+    let tokens = keyword_tokens(text);
+
+    let mut all: Vec<(String, Option<String>, &'static str)> = extracted
+        .into_iter()
+        .map(|e| (e.text, Some(e.entity_type), "model"))
+        .collect();
+    for s in supplied {
+        all.push((s.clone(), None, "caller"));
+    }
+
+    let mut typed: Vec<Entity> = Vec::new();
+    let mut seen_typed: HashSet<String> = HashSet::new();
+    let mut reports: Vec<serde_json::Value> = Vec::new();
+
+    for (raw, etype, source) in all {
+        let trimmed = raw.trim().to_string();
+        let located = if trimmed.is_empty() {
+            None
+        } else {
+            let needle = keyword_tokens(&trimmed);
+            let (occurrences, exact, mode) = locate_token_sequence(text, &tokens, &needle);
+            if occurrences.is_empty() {
+                None
+            } else {
+                Some((occurrences, exact, mode))
+            }
+        };
+        let reason = if trimmed.is_empty() {
+            Some("the entity string is empty; there is nothing to locate".to_string())
+        } else if located.is_none() {
+            Some(
+                "no occurrence of this term in the text (token-sequence equality, case-sensitive checked first via match_mode, then case-insensitive)".to_string(),
+            )
+        } else {
+            None
+        };
+        let etype_known = etype.is_some();
+        let etype_reason = if etype_known {
+            None
+        } else {
+            Some("caller-supplied entity; no type was supplied".to_string())
+        };
+
+        let occ_json: Vec<serde_json::Value> = located
+            .as_ref()
+            .map(|(occ, exact, mode)| {
+                occ.iter()
+                    .zip(exact.iter())
+                    .map(|((s, e), x)| {
+                        serde_json::json!({"start": s, "end": e, "exact": x, "match_mode": mode})
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let context = located.as_ref().and_then(|(occ, _, _)| {
+            occ.first()
+                .map(|(s, e)| context_snippet_chars(text, *s, *e, 30))
+        });
+
+        if let Some((occ, _exact, mode)) = &located {
+            if let Some(&(first_start, first_end)) = occ.first() {
+                if seen_typed.insert(trimmed.to_lowercase()) {
+                    typed.push(Entity {
+                        text: trimmed.clone(),
+                        entity_type: match &etype {
+                            Some(t) => EntityType::from_str(t),
+                            None => EntityType::Custom("SUPPLIED".to_string()),
+                        },
+                        start_offset: first_start,
+                        end_offset: first_end,
+                        metadata: {
+                            let mut m = HashMap::new();
+                            m.insert(
+                                "match_mode".to_string(),
+                                Value::String(mode.to_string()),
+                            );
+                            m.insert(
+                                "occurrence_count".to_string(),
+                                Value::from(occ.len() as u64),
+                            );
+                            m.insert(
+                                "offsets_unit".to_string(),
+                                Value::String("chars".to_string()),
+                            );
+                            m.insert(
+                                "located_from".to_string(),
+                                Value::String(source.to_string()),
+                            );
+                            m
+                        },
+                    });
+                }
+            }
+        }
+
+        reports.push(serde_json::json!({
+            "text": raw,
+            "source": source,
+            "entity_type": etype,
+            "entity_type_reason": etype_reason,
+            "located": located.is_some(),
+            "reason": reason,
+            "offsets_unit": "chars",
+            "occurrence_count": located.as_ref().map(|(occ, _, _)| occ.len()),
+            "occurrences": occ_json,
+            "context": context,
+        }));
+    }
+
+    let reports_value = serde_json::json!({
+        "basis": format!(
+            "every entity from every source ({} from the model reply, {} caller-supplied — none dropped; a model count of 0 may also mean the extraction failed, the helper reports failures as an empty list) was located in the action's text by token-sequence equality over maximal alphanumeric runs, non-overlapping, matched case-insensitively with each occurrence also checked against the exact written form (match_mode: case_sensitive = every occurrence exact, case_insensitive = none, mixed_case = some); offsets are CHARACTER offsets (start, end exclusive) at Unicode scalar boundaries into the action's text of {} characters; every occurrence is listed with its count; context is up to 30 characters either side of the first occurrence; an entity that does not occur is located=false with the reason — never an offset of 0; the typed entities list carries only located entities (first occurrence) so no fabricated position can reach downstream graphs",
+            model_count, supplied_count, total_chars
+        ),
+        "entities": reports,
+    });
+    (typed, reports_value)
+}
+
+/// The first occurrence of each entity located in `text` — case-sensitive
+/// first via the exact-form check inside locate_token_sequence, then
+/// case-insensitive. Char offsets, the same unit as fill_spans, which this
+/// supersedes for the 2026-12-11 entity paths (fill_spans itself stays).
+/// Entities already carrying an offset, and empty strings, are left alone.
+fn locate_first_entity_spans(text: &str, entities: &mut [ExtractedEntity]) {
+    let tokens = keyword_tokens(text);
+    for e in entities.iter_mut() {
+        if e.start_offset.is_some() || e.text.is_empty() {
+            continue;
+        }
+        let needle = keyword_tokens(e.text.trim());
+        let (occurrences, _, _) = locate_token_sequence(text, &tokens, &needle);
+        if let Some(&(start, end)) = occurrences.first() {
+            e.start_offset = Some(start);
+            e.end_offset = Some(end);
+        }
+    }
+}
+
 fn fallback_chain_from_env() -> Vec<FallbackCandidate> {
     let raw = match std::env::var("OZONE_FALLBACK_CHAIN") {
         Ok(s) => s,
@@ -2561,8 +3221,14 @@ impl TextModalityPipeline {
                 self.reconstruct_from_chunks(&chunks)
             }
 
-            TextModalityAction::ExtractKeywords { text, max_keywords } => {
-                self.extract_keywords_llm(&text, max_keywords).await
+            TextModalityAction::ExtractKeywords {
+                text,
+                candidate_terms,
+                documents,
+                max_keywords,
+            } => {
+                self.extract_keywords_llm(&text, &candidate_terms, &documents, max_keywords)
+                    .await
             }
 
             TextModalityAction::ExtractGrammarFromGraphs { chunks } => {
@@ -2588,7 +3254,9 @@ impl TextModalityPipeline {
                 }
             }
 
-            TextModalityAction::ExtractEntities { text } => self.extract_entities_llm(&text).await,
+            TextModalityAction::ExtractEntities { text, entities } => {
+                self.extract_entities_llm(&text, &entities).await
+            }
 
             TextModalityAction::ExtractTopics { text } => self.extract_topics_llm(&text).await,
 
@@ -4604,7 +5272,14 @@ RESPOND ONLY WITH JSON ARRAY."#,
                 .and_then(|json_str| serde_json::from_str::<Vec<serde_json::Value>>(&json_str).ok());
             match parsed {
                 Some(arr) => {
-                    return arr
+                    // 2026-12-11: offsets used to always be None here, so the
+                    // downstream `unwrap_or(0)` wrote position 0 into the
+                    // analysis for every entity — invented. Now each entity's
+                    // FIRST occurrence is located in this helper's own text
+                    // argument (exact-form first, then case-insensitive; char
+                    // offsets, the same unit as fill_spans). A term that does
+                    // not occur stays None — honest absence, never 0.
+                    let mut found: Vec<ExtractedEntity> = arr
                         .iter()
                         .filter_map(|v| {
                             Some(ExtractedEntity {
@@ -4615,6 +5290,8 @@ RESPOND ONLY WITH JSON ARRAY."#,
                             })
                         })
                         .collect();
+                    locate_first_entity_spans(text, &mut found);
+                    return found;
                 }
                 None if attempt < MAX_ATTEMPTS => continue,
                 None => return Vec::new(),
@@ -4740,25 +5417,81 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         accumulated
     }
 
-    /// Extract keywords via zero-shot LLM (public action)
-    async fn extract_keywords_llm(&self, text: &str, max_keywords: usize) -> TextModalityOutput {
-        let keywords_raw = self.extract_keywords_from_text(text).await;
-
-        let keywords: Vec<Keyword> = keywords_raw
+    /// Extract keywords (public action). 2026-12-11 — was: the model's term
+    /// list mapped to `frequency: 1` and relevance `1.0 - (i * 0.05)` read
+    /// off the list position, silently truncated by `take(max_keywords)` —
+    /// invented numbers and a silent cap. Now every candidate (caller-
+    /// supplied `candidate_terms`, the zero-shot model reply, and the text's
+    /// own words and adjacent word pairs) is measured in the text:
+    /// occurrence count, term frequency, df/idf over a supplied document
+    /// set, first-occurrence offset, first-20%-of-the-text membership, and
+    /// spread over equal-length segments; relevance is a stated
+    /// TF·IDF·spread·position product (all rules and the formula are in the
+    /// returned `keyword_analysis.basis`). `max_keywords` is honored ONLY
+    /// when the caller explicitly set it; an omitted or null field returns
+    /// EVERY ranked candidate.
+    async fn extract_keywords_llm(
+        &self,
+        text: &str,
+        candidate_terms: &[String],
+        documents: &[String],
+        max_keywords: Option<usize>,
+    ) -> TextModalityOutput {
+        if text.trim().is_empty() {
+            return TextModalityOutput {
+                success: false,
+                error: Some(
+                    "text is empty — there are no tokens to measure keyword candidates from"
+                        .to_string(),
+                ),
+                ..Default::default()
+            };
+        }
+        // The zero-shot model reply stays a candidate source (this action's
+        // LLM contract); its terms are measured like any other candidate.
+        let llm_terms = self.extract_keywords_from_text(text).await;
+        let (mut ranked, mut analysis) =
+            measured_keywords(text, candidate_terms, &llm_terms, documents);
+        if ranked.is_empty() {
+            return TextModalityOutput {
+                success: false,
+                error: Some(
+                    "no keyword candidates: the text produced no tokens outside the method's stop-word floor and minimum length, and neither the caller (candidate_terms) nor the model supplied any term".to_string(),
+                ),
+                keyword_analysis: Some(analysis),
+                ..Default::default()
+            };
+        }
+        if let Some(0) = max_keywords {
+            return TextModalityOutput {
+                success: false,
+                error: Some(
+                    "max_keywords was explicitly set to 0 — no keyword can be returned, so this is not reported as a successful analysis".to_string(),
+                ),
+                keyword_analysis: Some(analysis),
+                ..Default::default()
+            };
+        }
+        if let Some(n) = max_keywords {
+            // The ONLY truncation, and only because the caller asked for it.
+            ranked.truncate(n);
+            analysis["returned_all_ranked"] = Value::Bool(false);
+            analysis["returned_count"] = Value::from(ranked.len() as u64);
+            analysis["caller_cap"] = Value::from(n as u64);
+        }
+        let keywords: Vec<Keyword> = ranked
             .into_iter()
-            .take(max_keywords)
-            .enumerate()
-            .map(|(i, term)| Keyword {
-                term,
-                frequency: 1,
-                relevance: 1.0 - (i as f32 * 0.05).min(0.9),
-                is_phrase: false,
+            .map(|m| Keyword {
+                term: m.term,
+                frequency: m.count,
+                relevance: m.relevance,
+                is_phrase: m.is_phrase,
             })
             .collect();
-
         TextModalityOutput {
             success: true,
             keywords: Some(keywords),
+            keyword_analysis: Some(analysis),
             ..Default::default()
         }
     }
@@ -4822,24 +5555,32 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         }
     }
 
-    /// Extract entities via zero-shot LLM (public action)
-    async fn extract_entities_llm(&self, text: &str) -> TextModalityOutput {
+    /// Extract entities (public action). 2026-12-11 — was: the model reply
+    /// mapped through `start_offset: e.start_offset.unwrap_or(0)`; since the
+    /// reply parser never produced offsets, EVERY entity was written at
+    /// position 0 — invented. Now every entity (the model reply AND the
+    /// caller's `entities` list) is located in the text: every
+    /// non-overlapping occurrence with its char offsets, a count, the match
+    /// mode (exact-form check first, then case-insensitive — stated), a
+    /// context snippet around the first occurrence, and — when a term does
+    /// not occur — `located: false` with the reason, never offset 0. The
+    /// typed `entities` list carries located entities only, so no fabricated
+    /// position reaches downstream graphs; the full per-entity report (every
+    /// source, every occurrence, every reason) is `entity_reports`.
+    async fn extract_entities_llm(&self, text: &str, supplied: &[String]) -> TextModalityOutput {
+        if text.trim().is_empty() {
+            return TextModalityOutput {
+                success: false,
+                error: Some("text is empty — no entity can be located in it".to_string()),
+                ..Default::default()
+            };
+        }
         let extracted = self.extract_entities_from_text(text).await;
-
-        let entities: Vec<Entity> = extracted
-            .into_iter()
-            .map(|e| Entity {
-                text: e.text,
-                entity_type: EntityType::from_str(&e.entity_type),
-                start_offset: e.start_offset.unwrap_or(0),
-                end_offset: e.end_offset.unwrap_or(0),
-                metadata: HashMap::new(),
-            })
-            .collect();
-
+        let (entities, reports) = build_entity_outputs(text, extracted, supplied);
         TextModalityOutput {
             success: true,
             entities: Some(entities),
+            entity_reports: Some(reports),
             ..Default::default()
         }
     }
@@ -10212,5 +10953,396 @@ mod entity_span_tests {
         fill_spans("é Ada met Ada", &mut e);
         assert_eq!((e[0].start_offset, e[0].end_offset), (Some(2), Some(5)));
         assert_eq!(e[1].start_offset, None);
+    }
+}
+
+// ============================================================================
+// 2026-12-11 — measured keyword + located entity tests. Every expected value
+// below is derived by hand in the comment next to it; all of them run the
+// pure measurement functions (no model call, no runtime needed) except the
+// two end-to-end arm tests, which use the same MockExecutor as the module
+// above.
+// ============================================================================
+#[cfg(test)]
+mod keyword_entity_measure_tests {
+    use super::*;
+
+    /// Keyword prompt canned answer, mirroring the sibling `tests` module's
+    /// MockExecutor (private to that module, so this one stands on its own).
+    struct KeywordMockExecutor;
+
+    #[async_trait::async_trait]
+    impl PipelineExecutor for KeywordMockExecutor {
+        async fn execute(
+            &self,
+            _pipeline_id: u64,
+            input: serde_json::Value,
+        ) -> Result<serde_json::Value, String> {
+            let prompt = input.get("prompt").and_then(|p| p.as_str()).unwrap_or("");
+            if prompt.contains("keywords") {
+                Ok(serde_json::json!({"response": r#"["test", "keyword", "extraction"]"#}))
+            } else {
+                Ok(serde_json::json!({"response": "[]"}))
+            }
+        }
+    }
+
+    /// "Spam filters hate spam because spam grows." — hand tokenisation:
+    /// spam, filters, hate, spam, because, spam, grows = 7 tokens ("because"
+    /// is in the method's stop-word floor, so it is not a text-derived
+    /// candidate). "spam" occurs at token positions 0, 3, 5 → count 3,
+    /// term frequency = 3/7. Its occurrences start at chars 0, 18, 31; the
+    /// 42 characters split into (0,9)(9,17)(17,25)(25,33)(33,42) → segments
+    /// 0, 2 and 4 are hit → spread = 3/5. First occurrence char 0 is inside
+    /// the first 20% (8.4 chars) → position component 1.0. No document set
+    /// → idf factor neutral 1.0. relevance = (3/7)·1.0·(3/5)·1.0 ≈ 0.2571 —
+    /// the highest of any candidate here (every other candidate has count
+    /// 1), so "spam" must rank first.
+    #[test]
+    fn word_occurs_three_times_count_tf_spread_and_rank_are_measured() {
+        let text = "Spam filters hate spam because spam grows.";
+        let (ranked, analysis) = measured_keywords(text, &[], &[], &[]);
+        let spam = ranked
+            .iter()
+            .find(|m| m.term == "spam")
+            .expect("spam must be a text-derived candidate");
+        assert_eq!(spam.count, 3);
+        let tf = spam.tf.expect("the text has word tokens, tf must be Some");
+        assert!((tf - (3.0f32 / 7.0f32)).abs() < 1e-6, "tf = 3/7, got {}", tf);
+        assert_eq!(spam.first_char_offset, Some(0));
+        assert_eq!(spam.in_first_share, Some(true));
+        assert_eq!(spam.segments_hit, Some(3));
+        assert_eq!(spam.segment_count, 5);
+        let spread = spam.spread.expect("non-empty text has segments");
+        assert!((spread - 0.6f32).abs() < 1e-6, "spread = 3/5, got {}", spread);
+        let rel = spam.relevance;
+        assert!((rel - (3.0f32 / 7.0f32) * 0.6f32).abs() < 1e-6, "relevance = tf·1·0.6·1, got {}", rel);
+        assert_eq!(spam.match_mode, "mixed_case", "\"Spam\" vs needle \"spam\": one inexact, two exact");
+        assert_eq!(spam.df, None, "no document set supplied");
+        assert_eq!(ranked[0].term, "spam");
+        // the JSON measurement entry agrees with the struct
+        let measurements = analysis["measurements"].as_array().expect("measurements array");
+        let entry = measurements
+            .iter()
+            .find(|m| m["term"] == "spam")
+            .expect("spam in measurements");
+        assert_eq!(entry["occurrence_count"], serde_json::json!(3));
+        assert_eq!(entry["document_frequency_reason"], serde_json::Value::Null);
+    }
+
+    /// "Machine learning rocks. MACHINE LEARNING rocks." — hand tokens:
+    /// machine(0-7) learning(8-16) rocks(17-22) MACHINE(24-31)
+    /// LEARNING(32-40) rocks(41-46). The text-derived pair candidate
+    /// "Machine learning" (surface from the FIRST occurrence's written
+    /// forms) matches at token windows 0-1 and 3-4 case-insensitively →
+    /// count 2, offsets (0,16) and (24,40); the first is exact, the second
+    /// is a different capitalisation → mode mixed_case.
+    #[test]
+    fn phrase_twice_with_different_capitalisation_counts_both() {
+        let text = "Machine learning rocks. MACHINE LEARNING rocks.";
+        let (ranked, _) = measured_keywords(text, &[], &[], &[]);
+        let phrase = ranked
+            .iter()
+            .find(|m| m.term.eq_ignore_ascii_case("machine learning"))
+            .expect("the adjacent pair is a text-derived candidate");
+        assert_eq!(phrase.count, 2, "both capitalisations are occurrences");
+        assert_eq!(phrase.match_mode, "mixed_case");
+        assert_eq!(phrase.first_char_offset, Some(0));
+        assert!(phrase.is_phrase);
+    }
+
+    /// "Grace Hopper" does not occur in the text: located=false with a
+    /// reason, nothing in the typed list, occurrence_count absent — and
+    /// never an offset of 0.
+    #[test]
+    fn absent_entity_is_located_false_with_reason_never_offset_zero() {
+        let text = "Ada Lovelace wrote the first algorithm.";
+        let extracted = vec![ExtractedEntity {
+            text: "Grace Hopper".to_string(),
+            entity_type: "PERSON".to_string(),
+            start_offset: None,
+            end_offset: None,
+        }];
+        let (typed, reports) = build_entity_outputs(text, extracted, &[]);
+        assert!(typed.is_empty(), "unlocated entities never enter the typed list");
+        let arr = reports["entities"].as_array().expect("reports array");
+        assert_eq!(arr.len(), 1, "nothing from the model reply is dropped");
+        let r = &arr[0];
+        assert_eq!(r["located"], serde_json::json!(false));
+        assert!(r["reason"].as_str().expect("a reason must be stated").contains("no occurrence"));
+        assert_eq!(r["occurrence_count"], serde_json::Value::Null);
+        assert_eq!(r["occurrences"], serde_json::json!([]));
+    }
+
+    /// "Emil ate naan. Čapek waved at Emil." — hand char indices: E0 m1 i2
+    /// l3 ␠4 a5 t6 e7 ␠8 n9 a10 a11 n12 .13 ␠14 Č15 a16 p17 e18 k19 ␠20
+    /// w21 a22 v23 e24 d25 ␠26 a27 t28 ␠29 E30 m31 i32 l33 .34 (35 chars;
+    /// "Č" is the multi-byte character U+010C). "Emil" occurs at (0,4) and
+    /// (30,34); a byte-unit implementation would report 31, so 30 proves
+    /// the offsets are characters. Both occurrences exact → mode
+    /// case_sensitive; count 2; the typed list carries the first occurrence.
+    #[test]
+    fn entity_twice_second_after_multibyte_char_char_offsets() {
+        let text = "Emil ate naan. Čapek waved at Emil.";
+        let extracted = vec![ExtractedEntity {
+            text: "Emil".to_string(),
+            entity_type: "PERSON".to_string(),
+            start_offset: None,
+            end_offset: None,
+        }];
+        let (typed, reports) = build_entity_outputs(text, extracted, &[]);
+        assert_eq!(typed.len(), 1);
+        assert_eq!((typed[0].start_offset, typed[0].end_offset), (0, 4));
+        let meta = &typed[0].metadata;
+        assert_eq!(meta.get("occurrence_count"), Some(&serde_json::json!(2)));
+        assert_eq!(meta.get("offsets_unit"), Some(&serde_json::json!("chars")));
+        let arr = reports["entities"].as_array().expect("reports array");
+        let occ = arr[0]["occurrences"].as_array().expect("occurrences");
+        assert_eq!(occ.len(), 2);
+        assert_eq!(occ[0]["start"], serde_json::json!(0));
+        assert_eq!(occ[0]["end"], serde_json::json!(4));
+        assert_eq!(occ[1]["start"], serde_json::json!(30), "char offset: the Č before it is one character");
+        assert_eq!(occ[1]["end"], serde_json::json!(34));
+        assert_eq!(arr[0]["match_mode"], serde_json::json!("case_sensitive"));
+        assert_eq!(arr[0]["occurrence_count"], serde_json::json!(2));
+        // the context snippet is boundary-safe around the first occurrence
+        assert_eq!(arr[0]["context"], serde_json::json!("Emil ate naan. Čapek waved at Emil"));
+    }
+
+    /// "alpha alpha alpha beta gamma" — 28 chars, 5 tokens. alpha: count 3,
+    /// tf 3/5, starts at chars 0, 6, 12 → segments (0,6)(6,11)(11,17)(17,22)
+    /// (22,28) hit 0,1,2 → spread 3/5, first char 0 < 20%·28 = 5.6 →
+    /// relevance (3/5)·1·(3/5)·1 = 0.36. beta: count 1, tf 1/5, first char
+    /// 18 ≥ 5.6 → position 0.8, spread 1/5 (segment 3) → relevance
+    /// (1/5)·1·(1/5)·0.8 = 0.032. The frequent early term must outrank the
+    /// rare late one — the old code had no such ordering at all.
+    #[test]
+    fn frequent_early_term_outranks_rare_late_term_by_stated_formula() {
+        let text = "alpha alpha alpha beta gamma";
+        let (ranked, _) = measured_keywords(text, &[], &[], &[]);
+        let alpha = ranked.iter().find(|m| m.term == "alpha").expect("alpha candidate");
+        let beta = ranked.iter().find(|m| m.term == "beta").expect("beta candidate");
+        assert_eq!(alpha.count, 3);
+        assert_eq!(beta.count, 1);
+        assert_eq!(alpha.in_first_share, Some(true));
+        assert_eq!(beta.in_first_share, Some(false));
+        assert!(
+            (alpha.relevance - 0.36f32).abs() < 1e-5,
+            "alpha relevance = 0.6·1·0.6·1, got {}",
+            alpha.relevance
+        );
+        assert!(
+            (beta.relevance - 0.032f32).abs() < 1e-5,
+            "beta relevance = 0.2·1·0.2·0.8, got {}",
+            beta.relevance
+        );
+        assert!(alpha.relevance > beta.relevance);
+        assert_eq!(ranked[0].term, "alpha");
+    }
+
+    /// A caller-supplied term that never occurs in the text is measured as
+    /// given (never filtered): count 0, tf 0, no offset (absent WITH its
+    /// reason), spread 0, relevance 0, match_mode not_found.
+    #[test]
+    fn supplied_absent_term_is_measured_to_zero_with_reasons() {
+        let text = "Ada Lovelace wrote the first algorithm.";
+        let supplied = vec!["grawlix".to_string()];
+        let (ranked, analysis) = measured_keywords(text, &supplied, &[], &[]);
+        let m = ranked
+            .iter()
+            .find(|k| k.term == "grawlix")
+            .expect("supplied terms are candidates even when absent");
+        assert_eq!(m.count, 0);
+        assert_eq!(m.tf, Some(0.0));
+        assert_eq!(m.first_char_offset, None, "no offset exists — absent, not 0");
+        assert_eq!(m.in_first_share, None);
+        assert_eq!(m.match_mode, "not_found");
+        assert_eq!(m.relevance, 0.0);
+        assert_eq!(m.source, "caller");
+        let measurements = analysis["measurements"].as_array().expect("measurements array");
+        let entry = measurements
+            .iter()
+            .find(|m| m["term"] == "grawlix")
+            .expect("grawlix in measurements");
+        assert!(
+            entry["first_occurrence_reason"]
+                .as_str()
+                .expect("the missing offset states its reason")
+                .contains("does not occur"),
+        );
+    }
+
+    /// Document set: text "spam and spam" (13 chars, 3 tokens) with
+    /// documents ["spam toast", "eggs"] → N = 3 (the action's text is one
+    /// member). "spam": occurs in the text (+1) and in "spam toast" (+1) →
+    /// df 2, idf = ln(3/2), idf_component = ln(1.5)/ln(3). "eggs" occurs in
+    /// no document of the set for a term absent everywhere → ln(N/0) absent.
+    #[test]
+    fn document_set_gives_df_and_natural_log_idf() {
+        let text = "spam and spam";
+        let documents = vec!["spam toast".to_string(), "eggs".to_string()];
+        let (ranked, _) = measured_keywords(text, &[], &[], &documents);
+        let spam = ranked.iter().find(|m| m.term == "spam").expect("spam candidate");
+        assert_eq!(spam.count, 2);
+        assert_eq!(spam.df, Some(2), "the action's text + \"spam toast\"");
+        let idf = spam.idf.expect("df=2 > 0, idf must be Some");
+        assert!((idf - (1.5f32).ln()).abs() < 1e-6, "idf = ln(3/2), got {}", idf);
+        // tf = 2/3; spread: starts 0 and 9 → segments (0,3)(3,6)(6,9)(9,11)
+        // (11,13) hit 0 and 3 → 2/5; first char 0 → position 1.0;
+        // relevance = (2/3)·(ln1.5/ln3)·(2/5)·1
+        let expected = (2.0f32 / 3.0f32) * ((1.5f32).ln() / (3.0f32).ln()) * (2.0f32 / 5.0f32);
+        assert!((spam.relevance - expected).abs() < 1e-6);
+    }
+
+    /// JSON backward compatibility of the two action shapes: an omitted
+    /// max_keywords deserializes to None (= every ranked candidate; it used
+    /// to become the silent 20 default), an explicit number to Some(n), and
+    /// ExtractEntities without the additive `entities` field deserializes
+    /// exactly as before.
+    #[test]
+    fn action_json_stays_backward_compatible() {
+        let v: TextModalityAction =
+            serde_json::from_str(r#"{"type":"ExtractKeywords","text":"t"}"#).expect("old JSON shape");
+        if let TextModalityAction::ExtractKeywords { max_keywords, .. } = v {
+            assert!(max_keywords.is_none(), "omitted field = not set = every candidate");
+        } else {
+            panic!("wrong variant deserialized");
+        }
+        let v: TextModalityAction = serde_json::from_str(
+            r#"{"type":"ExtractKeywords","text":"t","max_keywords":5}"#,
+        )
+        .expect("explicit cap still accepted");
+        if let TextModalityAction::ExtractKeywords { max_keywords, .. } = v {
+            assert_eq!(max_keywords, Some(5));
+        } else {
+            panic!("wrong variant deserialized");
+        }
+        let v: TextModalityAction =
+            serde_json::from_str(r#"{"type":"ExtractEntities","text":"t"}"#).expect("old JSON shape");
+        if let TextModalityAction::ExtractEntities { entities, .. } = v {
+            assert!(entities.is_empty(), "absent additive field = no supplied entities");
+        } else {
+            panic!("wrong variant deserialized");
+        }
+    }
+
+    /// Lower-case needle against differently-written text: positions are
+    /// found case-insensitively, no occurrence is exact → mode
+    /// case_insensitive (stated), still located with real offsets.
+    #[test]
+    fn case_insensitive_fallback_is_located_and_stated() {
+        let text = "ada wrote code";
+        let extracted = vec![ExtractedEntity {
+            text: "Ada".to_string(),
+            entity_type: "PERSON".to_string(),
+            start_offset: None,
+            end_offset: None,
+        }];
+        let (typed, reports) = build_entity_outputs(text, extracted, &[]);
+        assert_eq!(typed.len(), 1, "a case-insensitive hit is still located");
+        assert_eq!((typed[0].start_offset, typed[0].end_offset), (0, 3));
+        let arr = reports["entities"].as_array().expect("reports array");
+        assert_eq!(arr[0]["match_mode"], serde_json::json!("case_insensitive"));
+        assert_eq!(arr[0]["occurrences"][0]["exact"], serde_json::json!(false));
+    }
+
+    /// End-to-end through the arm (MockExecutor answers the keyword prompt
+    /// with ["test", "keyword", "extraction"]): text "testing tested test"
+    /// has 3 tokens → text-derived candidates testing, tested and the pairs
+    /// "testing tested", "tested test" join the model's three terms = 7
+    /// candidates (whole-word rule: "test" does NOT match inside "testing").
+    /// With no cap, ALL 7 ranked candidates are returned (the old default
+    /// silently truncated at 20 — smaller here, but the contract is what is
+    /// tested: len == candidates_considered). The model's terms are measured
+    /// like any other: "keyword" and "extraction" occur 0 times in the text.
+    #[tokio::test]
+    async fn no_cap_returns_every_ranked_candidate() {
+        let executor = Arc::new(KeywordMockExecutor);
+        let pipeline = TextModalityPipeline::new(executor);
+        let input = TextModalityInput {
+            action: TextModalityAction::ExtractKeywords {
+                text: "testing tested test".to_string(),
+                candidate_terms: vec![],
+                documents: vec![],
+                max_keywords: None,
+            },
+        };
+        let out = pipeline.execute(input).await;
+        assert!(out.success, "{}", out.error.unwrap_or_default());
+        let keywords = out.keywords.expect("keywords present");
+        let analysis = out.keyword_analysis.expect("analysis present");
+        assert_eq!(
+            keywords.len() as u64,
+            analysis["candidates_considered"].as_u64().expect("count"),
+            "no cap: every ranked candidate is returned"
+        );
+        assert_eq!(analysis["returned_all_ranked"], serde_json::json!(true));
+        assert_eq!(keywords.len(), 7);
+        // the model's absent terms are measured to 0, ranked last, not dropped
+        let last = keywords.last().expect("non-empty");
+        assert_eq!(last.frequency, 0);
+        assert!(last.term == "keyword" || last.term == "extraction");
+    }
+
+    /// Same arm with an EXPLICIT cap: exactly the requested number of the
+    /// ranked candidates is returned and the analysis records the cap (the
+    /// only truncation in the arm, and only because the caller asked).
+    /// Hand ranking of the 7 candidates over "testing tested test" (19
+    /// chars, 3 tokens, tf 1/3 each): "testing" 0.3333·0.2·1.0 = 0.0667,
+    /// "testing tested" 0.0667 (first char 0, segment 0), the rest ≤ 0.0533;
+    /// tie-broken by count then term, so the top 2 are deterministic.
+    #[tokio::test]
+    async fn explicit_max_keywords_cap_is_honored_and_stated() {
+        let executor = Arc::new(KeywordMockExecutor);
+        let pipeline = TextModalityPipeline::new(executor);
+        let input = TextModalityInput {
+            action: TextModalityAction::ExtractKeywords {
+                text: "testing tested test".to_string(),
+                candidate_terms: vec![],
+                documents: vec![],
+                max_keywords: Some(2),
+            },
+        };
+        let out = pipeline.execute(input).await;
+        assert!(out.success, "{}", out.error.unwrap_or_default());
+        let keywords = out.keywords.expect("keywords present");
+        assert_eq!(keywords.len(), 2, "the explicit cap is honored");
+        let analysis = out.keyword_analysis.expect("analysis present");
+        assert_eq!(analysis["returned_all_ranked"], serde_json::json!(false));
+        assert_eq!(analysis["returned_count"], serde_json::json!(2));
+        assert_eq!(analysis["caller_cap"], serde_json::json!(2));
+        assert_eq!(keywords[0].term, "testing");
+        assert_eq!(keywords[0].frequency, 1);
+        assert!(!keywords[0].is_phrase);
+    }
+
+    /// An empty text is a failure that says what was missing — never a
+    /// success with an empty analysis.
+    #[tokio::test]
+    async fn empty_text_is_an_honest_failure_for_both_arms() {
+        let executor = Arc::new(KeywordMockExecutor);
+        let pipeline = TextModalityPipeline::new(executor);
+        let kw = pipeline
+            .execute(TextModalityInput {
+                action: TextModalityAction::ExtractKeywords {
+                    text: "   ".to_string(),
+                    candidate_terms: vec![],
+                    documents: vec![],
+                    max_keywords: None,
+                },
+            })
+            .await;
+        assert!(!kw.success);
+        assert!(kw.error.expect("reason stated").contains("text is empty"));
+        let ent = pipeline
+            .execute(TextModalityInput {
+                action: TextModalityAction::ExtractEntities {
+                    text: String::new(),
+                    entities: vec!["Ada".to_string()],
+                },
+            })
+            .await;
+        assert!(!ent.success);
+        assert!(ent.error.expect("reason stated").contains("text is empty"));
     }
 }

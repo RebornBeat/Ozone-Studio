@@ -103,12 +103,25 @@ pub enum NetworkModalityAction {
         graph_id: u64,
         metrics: Vec<ResilienceMetric>,
     },
-    /// Find shortest/critical paths between nodes
+    /// Find shortest/critical paths between nodes. 2026-12-11: `metric`, `requested_paths`, `stretch_factor` and
+    /// `directed` are new and optional (`#[serde(default)]`), so an input that states none still parses and every
+    /// default the method falls back to is named in the output. `path_type` is the request label; the computation
+    /// reported is the same for every variant (shortest path, k loopless alternatives, redundancy, criticality).
     PathAnalysis {
         graph_id: u64,
         source_node_id: u64,
         target_node_id: u64,
         path_type: PathType,
+        /// Cost per link: "hops" (the default: 1 per link), "weight" (the stored edge weight) or
+        /// "avg_latency_ms" (the latency an edge's `properties` state; a link without one is unusable, reported).
+        #[serde(default)] metric: Option<String>,
+        /// How many loopless paths Yen's algorithm reports. Absent → the method's 3, named in the output.
+        #[serde(default)] requested_paths: Option<usize>,
+        /// An alternative counts as redundant when a link- or node-disjoint one costs at most best_cost × this.
+        /// Absent → the method's 1.5, named in the output.
+        #[serde(default)] stretch_factor: Option<f64>,
+        /// The stored graph is walked undirected unless this is Some(true).
+        #[serde(default)] directed: Option<bool>,
     },
     /// Detect topology anomalies (new hosts, unexpected flows, changes)
     DetectAnomalies {
@@ -1237,6 +1250,9 @@ Return ONLY valid JSON array:
         }
     }
 
+    // 2026-12-11: superseded (kept, not removed) by `dijkstra_shortest_path` below — this BFS counted hops
+    // only, read no edge weight, and was the reason `PathAnalysis` returned one path for every `path_type`.
+    #[allow(dead_code)]
     // Breadth-first shortest path between two node IDs in the graph
     fn find_shortest_path(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge], src: u64, dst: u64) -> Option<Vec<u64>> {
         use std::collections::VecDeque;
@@ -1389,6 +1405,444 @@ Return ONLY valid JSON array:
             redundant_path_count: HashMap::new(),
         }
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // PATH ANALYSIS — 2026-12-11 (register: network `PathAnalysis`, an echo: one shortest path was
+    // returned as both redundant and critical). The pieces below compute, on the stored graph:
+    // the shortest path by Dijkstra on a binary heap, the k shortest loopless paths by Yen's
+    // algorithm, the redundancy of the best path against every alternative (link-disjoint and
+    // node-disjoint within a stretch factor), and the criticality of every link of the best path
+    // (exact Dijkstra recompute on the graph without that link). No cap besides the k the input
+    // requests: every best-path link is tested, every path found is returned.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// The cost of one stored link under a metric. The input names the metric when it states one,
+    /// else the method default "hops" (both named in the output):
+    ///   - "hops": 1 per link. Every link has it; nothing can be missing.
+    ///   - "weight": the stored edge `weight` (f32, widened to f64). `create_graph` writes 1.0
+    ///     ("present") on every edge it builds, so on a stored graph this is usually hop count again.
+    ///   - "avg_latency_ms": the measured latency an edge's `properties` map states (written for
+    ///     service-dependency edges). A link that states no value, a non-number, a negative or a
+    ///     non-finite one is NOT silently defaulted: it is reported (the reason is collected in
+    ///     `unusable`) and left out of this run — a missing measurement never pretends to be one.
+    fn link_cost(edge: &NetworkGraphEdge, metric: &str) -> Result<f64, String> {
+        match metric {
+            "hops" => Ok(1.0),
+            "weight" => {
+                if edge.weight.is_finite() && edge.weight >= 0.0 {
+                    Ok(edge.weight as f64)
+                } else {
+                    Err(format!("link {} states weight {}, which is not a usable cost (a finite number of at least zero is required)", edge.edge_id, edge.weight))
+                }
+            }
+            "avg_latency_ms" => match edge.properties.get("avg_latency_ms") {
+                None => Err(format!("link {} states no avg_latency_ms in its properties", edge.edge_id)),
+                Some(v) => match v.as_f64() {
+                    None => Err(format!("link {} states avg_latency_ms that is not a JSON number", edge.edge_id)),
+                    Some(c) if !c.is_finite() => Err(format!("link {} states a non-finite avg_latency_ms", edge.edge_id)),
+                    Some(c) if c < 0.0 => Err(format!("link {} states a negative avg_latency_ms ({c})", edge.edge_id)),
+                    Some(c) => Ok(c),
+                },
+            },
+            other => Err(format!("unknown metric \"{other}\"; this method reads \"hops\", \"weight\" or \"avg_latency_ms\"")),
+        }
+    }
+
+    /// The sum of a list of link costs; None when any link's cost cannot be read (the reason goes
+    /// into `unusable`). Reads the stored edges — a banned link still has its stated cost.
+    fn sum_link_cost(links: &[u64], edges: &[NetworkGraphEdge], metric: &str, unusable: &mut Vec<String>) -> Option<f64> {
+        let mut total = 0.0f64;
+        for link in links {
+            let e = edges.iter().find(|e| e.edge_id == *link)?;
+            match Self::link_cost(e, metric) {
+                Ok(c) => total += c,
+                Err(reason) => { unusable.push(reason); return None; }
+            }
+        }
+        if total.is_finite() { Some(total) } else { None }
+    }
+
+    /// Weighted Dijkstra over the stored graph — undirected unless `directed` — on a
+    /// `BinaryHeap<Reverse<..>>` (no new dependency; the cost is wrapped in `OrderedCost`, which is
+    /// total because every cost is validated finite before it enters). `banned_links` / `banned_nodes`
+    /// are the removals Yen's algorithm and the criticality test apply; the stored graph itself is
+    /// never mutated. Self-loops are skipped (they never shorten a path). Returns None when the
+    /// target is unreachable — which includes a banned source or target.
+    fn dijkstra_shortest_path(
+        nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge],
+        source: u64, target: u64, metric: &str, directed: bool,
+        banned_links: &std::collections::HashSet<u64>, banned_nodes: &std::collections::HashSet<u64>,
+        unusable: &mut Vec<String>,
+    ) -> Option<FoundPath> {
+        let idx: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, n)| (n.node_id, i)).collect();
+        let (s, t) = match (idx.get(&source), idx.get(&target)) {
+            (Some(&s), Some(&t)) => (s, t),
+            _ => return None, // the caller validates ids first; a banned endpoint falls out here too
+        };
+        // adjacency: (neighbour node index, link id, cost per link)
+        let mut adj: Vec<Vec<(usize, u64, f64)>> = vec![Vec::new(); nodes.len()];
+        for e in edges {
+            if e.from_node == e.to_node || banned_links.contains(&e.edge_id) { continue; }
+            if banned_nodes.contains(&e.from_node) || banned_nodes.contains(&e.to_node) { continue; }
+            if let (Some(&a), Some(&b)) = (idx.get(&e.from_node), idx.get(&e.to_node)) {
+                match Self::link_cost(e, metric) {
+                    Ok(cost) => {
+                        adj[a].push((b, e.edge_id, cost));
+                        if !directed { adj[b].push((a, e.edge_id, cost)); }
+                    }
+                    Err(reason) => unusable.push(reason),
+                }
+            }
+        }
+        let mut dist = vec![f64::INFINITY; nodes.len()];
+        let mut parent = vec![None::<usize>; nodes.len()];
+        let mut parent_link = vec![None::<u64>; nodes.len()];
+        let mut done = vec![false; nodes.len()];
+        let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(OrderedCost, usize)>> = std::collections::BinaryHeap::new();
+        dist[s] = 0.0;
+        heap.push(std::cmp::Reverse((OrderedCost(0.0), s)));
+        while let Some(std::cmp::Reverse((OrderedCost(d), u))) = heap.pop() {
+            if done[u] { continue; }
+            done[u] = true;
+            if u == t { break; }
+            for &(v, link, cost) in &adj[u] {
+                if done[v] { continue; }
+                let nd = d + cost;
+                if !nd.is_finite() {
+                    // a finite cost plus a finite cost can only overflow on absurd magnitudes;
+                    // the link is reported and left out rather than a non-finite total reported
+                    unusable.push(format!("a path cost through link {link} overflowed to a non-finite value; the link was left out of this run"));
+                    continue;
+                }
+                if nd < dist[v] {
+                    dist[v] = nd;
+                    parent[v] = Some(u);
+                    parent_link[v] = Some(link);
+                    heap.push(std::cmp::Reverse((OrderedCost(nd), v)));
+                }
+            }
+        }
+        if !dist[t].is_finite() { return None; }
+        // walk the parent chain back to the source (node, the link used to reach it), target → source
+        let mut chain: Vec<(usize, u64)> = Vec::new();
+        let mut cur = t;
+        while cur != s {
+            match (parent[cur], parent_link[cur]) {
+                (Some(p), Some(l)) => { chain.push((cur, l)); cur = p; }
+                _ => return None, // disconnected mid-chain: defensive, dist above already said unreachable
+            }
+        }
+        let mut path_nodes: Vec<u64> = vec![nodes[s].node_id];
+        let mut path_links: Vec<u64> = Vec::new();
+        for (node_i, link) in chain.iter().rev() {
+            path_nodes.push(nodes[*node_i].node_id);
+            path_links.push(*link);
+        }
+        Some(FoundPath { nodes: path_nodes, links: path_links, cost: dist[t] })
+    }
+
+    /// Yen's k shortest loopless paths. The first path is the plain Dijkstra one; each next path is
+    /// grown from a spur: for every prefix of the newest found path, the link each already-found
+    /// path takes out of the spur node is banned and the prefix's inner nodes are removed, a spur
+    /// path is computed exactly on that reduced graph, and the candidate with the lowest cost wins
+    /// (ties broken by the node list, so the result is deterministic). The candidate set ends when
+    /// k paths are found or no loopless candidate is left: no cap besides the k asked for.
+    fn yen_k_shortest_loopless(
+        nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge],
+        source: u64, target: u64, k: usize, metric: &str, directed: bool,
+        unusable: &mut Vec<String>,
+    ) -> Vec<FoundPath> {
+        let empty: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut found: Vec<FoundPath> = Vec::new();
+        match Self::dijkstra_shortest_path(nodes, edges, source, target, metric, directed, &empty, &empty, unusable) {
+            Some(first) => found.push(first),
+            None => return found,
+        }
+        while found.len() < k {
+            let last = match found.last() { Some(p) => p.clone(), None => break };
+            if last.nodes.len() < 2 { break; }
+            let mut candidates: Vec<FoundPath> = Vec::new();
+            for spur_i in 0..last.nodes.len() - 1 {
+                let spur = last.nodes[spur_i];
+                let root: Vec<u64> = last.nodes[..=spur_i].to_vec();
+                let root_links: Vec<u64> = last.links[..spur_i].to_vec();
+                // ban the link every already-found path takes out of the spur node, and the root's inner nodes
+                let mut banned_links: std::collections::HashSet<u64> = std::collections::HashSet::new();
+                for p in &found {
+                    if p.nodes.len() > spur_i && p.nodes[..=spur_i] == root[..] {
+                        if let Some(&l) = p.links.get(spur_i) { banned_links.insert(l); }
+                    }
+                }
+                let banned_nodes: std::collections::HashSet<u64> = last.nodes[..spur_i].iter().copied().collect();
+                let spur_path = Self::dijkstra_shortest_path(nodes, edges, spur, target, metric, directed, &banned_links, &banned_nodes, unusable);
+                let spur_path = match spur_path { Some(p) => p, None => continue };
+                let root_cost = match Self::sum_link_cost(&root_links, edges, metric, unusable) { Some(c) => c, None => continue };
+                // root without its spur node, then the spur path (the spur node enters exactly once)
+                let candidate = FoundPath {
+                    nodes: root[..root.len() - 1].iter().copied().chain(spur_path.nodes.iter().copied()).collect(),
+                    links: root_links.iter().copied().chain(spur_path.links.iter().copied()).collect(),
+                    cost: root_cost + spur_path.cost,
+                };
+                // a candidate the run already holds — as a found path or as a pending candidate — is not added twice
+                if found.iter().any(|p| p.nodes == candidate.nodes) || candidates.iter().any(|p| p.nodes == candidate.nodes) { continue; }
+                candidates.push(candidate);
+            }
+            let next = candidates.into_iter().min_by(|a, b| {
+                a.cost.partial_cmp(&b.cost).unwrap_or(std::cmp::Ordering::Equal).then(a.nodes.cmp(&b.nodes))
+            });
+            match next { Some(p) => found.push(p), None => break }
+        }
+        found
+    }
+
+    /// The whole PathAnalysis computation, independent of the executor so the tests call it directly.
+    /// Every parameter the input may leave out is an Option here; whatever default is used is named
+    /// in the output. Returns the result JSON (with a "basis") and the node lists of the paths for
+    /// the legacy `path_analysis` output field — or Err(reason): an empty graph, an unknown id, an
+    /// unreachable target, an unknown metric or a bad k / stretch factor is a failure, never an
+    /// empty success.
+    fn path_analysis_core(
+        nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge],
+        source_node_id: u64, target_node_id: u64,
+        path_type_label: &str,
+        metric: Option<&str>, requested_paths: Option<usize>, stretch_factor: Option<f64>, directed: Option<bool>,
+    ) -> Result<(serde_json::Value, Vec<Vec<u64>>), String> {
+        if nodes.is_empty() { return Err("the graph holds no node; nothing was computed".to_string()); }
+        if source_node_id == target_node_id {
+            return Err(format!("source and target are the same node ({source_node_id}); a path analysis needs two distinct nodes"));
+        }
+        let metric_name = metric.unwrap_or("hops");
+        if !["hops", "weight", "avg_latency_ms"].iter().any(|m| *m == metric_name) {
+            return Err(format!("unknown metric \"{metric_name}\"; this method reads \"hops\", \"weight\" or \"avg_latency_ms\""));
+        }
+        let k = match requested_paths {
+            Some(k) if k < 1 => return Err("requested_paths must be at least 1".to_string()),
+            Some(k) => k,
+            None => 3, // the method's parameter, named in the output
+        };
+        let stretch = match stretch_factor {
+            Some(s) if !s.is_finite() || s < 1.0 => return Err(format!("stretch_factor must be a finite number of at least 1.0, got {s}")),
+            Some(s) => s,
+            None => 1.5, // the method's parameter, named in the output
+        };
+        let directed_was_named = directed.is_some();
+        let directed = directed.unwrap_or(false);
+        let mut missing: Vec<String> = Vec::new();
+        if !nodes.iter().any(|n| n.node_id == source_node_id) { missing.push(format!("source {source_node_id}")); }
+        if !nodes.iter().any(|n| n.node_id == target_node_id) { missing.push(format!("target {target_node_id}")); }
+        if !missing.is_empty() {
+            return Err(format!(
+                "{} not a node of the stored graph — what was found: {} node(s) and {} link(s); nothing was computed",
+                missing.join(" and "), nodes.len(), edges.len(),
+            ));
+        }
+        let mut unusable: Vec<String> = Vec::new();
+        let found = Self::yen_k_shortest_loopless(nodes, edges, source_node_id, target_node_id, k, metric_name, directed, &mut unusable);
+        let best = match found.first() {
+            Some(p) => p,
+            None => return Err(format!(
+                "no path from {source_node_id} to {target_node_id} on the stored graph — what was found: {} node(s) and {} link(s) walked as {}; nothing was computed",
+                nodes.len(), edges.len(), if directed { "directed" } else { "undirected" },
+            )),
+        };
+        let cost_basis = match metric_name {
+            "hops" => "hop count: each stored link costs 1 (the input named no metric; the method default is hops)".to_string(),
+            "weight" => "the stored edge weight per link, summed over the path (what create_graph writes: 1.0 = present, so on a stored graph this is usually hop count)".to_string(),
+            _ => "the avg_latency_ms each link's properties state, summed over the path in milliseconds; a link stating no value (or a non-number, negative or non-finite one) is reported under unusable_links and left out of this run — no default is substituted".to_string(),
+        };
+
+        // ── the paths: every one Yen found, in cost order ──
+        let paths_json: Vec<serde_json::Value> = found.iter().enumerate().map(|(i, p)| serde_json::json!({
+            "rank": i + 1,
+            "nodes": p.nodes,
+            "links": p.links,
+            "cost": p.cost,
+            "cost_basis": cost_basis,
+        })).collect();
+
+        // ── redundancy: the best path against each alternative, computed per pair, not assumed ──
+        let best_links: std::collections::HashSet<u64> = best.links.iter().copied().collect();
+        let inner = |v: &Vec<u64>| -> Vec<u64> { if v.len() >= 2 { v[1..v.len() - 1].to_vec() } else { Vec::new() } };
+        let best_inner: std::collections::HashSet<u64> = inner(&best.nodes).into_iter().collect();
+        let mut alternatives: Vec<serde_json::Value> = Vec::new();
+        let mut qualifying: Vec<usize> = Vec::new();
+        let mut least_stretch: Option<(f64, usize)> = None;
+        for (i, alt) in found.iter().enumerate().skip(1) {
+            let alt_links: std::collections::HashSet<u64> = alt.links.iter().copied().collect();
+            let alt_inner: std::collections::HashSet<u64> = inner(&alt.nodes).into_iter().collect();
+            let mut shared_links: Vec<u64> = best_links.intersection(&alt_links).copied().collect();
+            shared_links.sort();
+            let mut shared_nodes: Vec<u64> = best_inner.intersection(&alt_inner).copied().collect();
+            shared_nodes.sort();
+            let link_disjoint = shared_links.is_empty();
+            let node_disjoint = shared_nodes.is_empty();
+            let (alt_stretch, stretch_note): (Option<f64>, Option<&str>) = if best.cost > 0.0 {
+                (Some(alt.cost / best.cost), None)
+            } else {
+                (None, Some("the best path costs 0 (zero-cost links), so a stretch ratio is not defined"))
+            };
+            // an alternative qualifies when it shares no link or no inner node with the best path
+            // AND its cost is at most best_cost × stretch_factor (the epsilon keeps a boundary
+            // stretch like exactly 1.5 from failing on float representation)
+            let within = match alt_stretch { Some(s) => s <= stretch + 1e-9, None => false };
+            let qualifies = (link_disjoint || node_disjoint) && within;
+            let rank = i + 1;
+            if qualifies { qualifying.push(rank); }
+            else {
+                let key = alt_stretch.unwrap_or(f64::INFINITY);
+                if least_stretch.map_or(true, |(s, _)| key < s) { least_stretch = Some((key, rank)); }
+            }
+            alternatives.push(serde_json::json!({
+                "rank": rank,
+                "nodes": alt.nodes,
+                "links": alt.links,
+                "cost": alt.cost,
+                "stretch": alt_stretch,
+                "stretch_note": stretch_note,
+                "link_disjoint": link_disjoint,
+                "shared_links": shared_links,
+                "node_disjoint_excluding_endpoints": node_disjoint,
+                "shared_inner_nodes": shared_nodes,
+                "within_stretch_factor": within,
+                "disjoint_alternative_within_stretch": qualifies,
+            }));
+        }
+        let redundancy = serde_json::json!({
+            "redundant": !qualifying.is_empty(),
+            "verdict": if qualifying.is_empty() {
+                "no disjoint alternative within the stretch factor"
+            } else {
+                "a link- or node-disjoint alternative exists within the stretch factor"
+            },
+            "decision_rule": "an alternative counts when it shares no link, or no inner node (endpoints excluded), with the best path AND costs at most best_cost × stretch_factor",
+            "stretch_factor_used": stretch,
+            "stretch_factor_named_by_input": stretch_factor.is_some(),
+            "alternatives": alternatives,
+            "qualifying_alternatives": qualifying,
+            "least_stretch_alternative_rank": least_stretch.map(|(_, r)| r),
+            "least_stretch_note": if least_stretch.is_some() {
+                "the alternative above is the least-stretch one that does NOT qualify: it shares a link or an inner node with the best path, or it is beyond the stretch factor — reported as what it is"
+            } else if qualifying.is_empty() {
+                "no alternative exists to report (the best path is the only loopless path found)"
+            } else {
+                "every alternative qualified, so there is no near-miss to report"
+            },
+        });
+
+        // ── criticality: every link of the best path is tested, no cap ──
+        let link_ends: HashMap<u64, (u64, u64)> = edges.iter().map(|e| (e.edge_id, (e.from_node, e.to_node))).collect();
+        let empty: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut critical_links: Vec<serde_json::Value> = Vec::new();
+        for link_id in &best.links {
+            let mut banned: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            banned.insert(*link_id);
+            let rerun = Self::dijkstra_shortest_path(nodes, edges, source_node_id, target_node_id, metric_name, directed, &banned, &empty, &mut unusable);
+            let ends = match link_ends.get(link_id) {
+                Some(&(f, t)) => serde_json::json!({ "from": f, "to": t }),
+                None => serde_json::json!({ "note": "the link is not in the stored edge list" }),
+            };
+            let (critical, when_removed) = match rerun {
+                None => (true, serde_json::json!({
+                    "reachable": false,
+                    "result": "target unreachable when this link is removed",
+                    "new_cost": serde_json::Value::Null,
+                    "detour_increase": serde_json::Value::Null,
+                })),
+                Some(p2) => {
+                    let increase = p2.cost - best.cost;
+                    let beyond = p2.cost > best.cost * stretch + 1e-9;
+                    (beyond, serde_json::json!({
+                        "reachable": true,
+                        "new_cost": p2.cost,
+                        "detour_increase": increase,
+                        "detour_path_nodes": p2.nodes,
+                        "beyond_stretch_factor": beyond,
+                    }))
+                }
+            };
+            let usage = found.iter().filter(|p| p.links.contains(link_id)).count();
+            critical_links.push(serde_json::json!({
+                "link": link_id,
+                "ends": ends,
+                "used_by_paths_of_k": usage,
+                "critical": critical,
+                "when_removed": when_removed,
+            }));
+        }
+        let single_points: Vec<u64> = best.links.iter().copied()
+            .filter(|l| found.iter().all(|p| p.links.contains(l)))
+            .collect();
+        let criticality = serde_json::json!({
+            "tested_link_count": critical_links.len(),
+            "links": critical_links,
+            "criticality_rule": "a link is critical when removing it makes the target unreachable, or the recomputed shortest path costs more than best_cost × stretch_factor",
+            "single_point_among_found_paths": single_points,
+            "single_point_note": if single_points.is_empty() {
+                "no best-path link is on every path found"
+            } else {
+                format!("these link(s) are on every one of the {} path(s) found — a single point of failure among them, not a graph-wide proof", found.len())
+            },
+        });
+
+        // deduplicated, sorted reasons for the links left out of this run
+        let mut unusable_list: Vec<String> = unusable.into_iter().collect();
+        unusable_list.sort();
+
+        let result = serde_json::json!({
+            "action": "PathAnalysis",
+            "request": {
+                "path_type": path_type_label,
+                "source_node_id": source_node_id,
+                "target_node_id": target_node_id,
+                "metric_requested": metric,
+                "metric_used": metric_name,
+                "metric_named_by_input": metric.is_some(),
+                "requested_paths": requested_paths,
+                "k_used": k,
+                "stretch_factor_requested": stretch_factor,
+                "stretch_factor_used": stretch,
+                "directed": directed,
+                "directed_named_by_input": directed_was_named,
+            },
+            "cost": { "basis": cost_basis, "metric": metric_name },
+            "graph": { "node_count": nodes.len(), "link_count": edges.len(), "walked_as": if directed { "directed" } else { "undirected (the stored links carry a direction but every existing measure walks them both ways; the default)" } },
+            "best_path": { "nodes": best.nodes, "links": best.links, "cost": best.cost },
+            "paths_found": paths_json,
+            "k_used": k,
+            "k_found": found.len(),
+            "k_note": if found.len() < k {
+                format!("only {} loopless path(s) exist from {} to {}; every one is returned", found.len(), source_node_id, target_node_id)
+            } else {
+                format!("all {k} requested paths were found")
+            },
+            "redundancy": redundancy,
+            "criticality": criticality,
+            "unusable_links": unusable_list,
+            "unusable_note": "links with no usable cost for the chosen metric were left out of every run above; no default was substituted for a missing measurement",
+            "basis": format!(
+                "computed on the stored graph ({} node(s), {} link(s)): shortest path by Dijkstra on a binary heap with cost = {}; k = {} shortest loopless paths by Yen's algorithm, every one returned with nodes, links and cost; redundancy per alternative = link-disjointness and node-disjointness (endpoints excluded) against the best path within stretch factor {}; criticality per best-path link = exact Dijkstra recompute on the graph without that link, plus its use count over the paths found; walked as {}",
+                nodes.len(), edges.len(), metric_name, k, stretch, if directed { "directed" } else { "undirected" },
+            ),
+        });
+        let legacy: Vec<Vec<u64>> = found.iter().map(|p| p.nodes.clone()).collect();
+        Ok((result, legacy))
+    }
+}
+
+/// One path found on the stored graph: node ids in order, the link ids in path order, and the summed cost.
+#[derive(Debug, Clone, PartialEq)]
+struct FoundPath { nodes: Vec<u64>, links: Vec<u64>, cost: f64 }
+
+/// f64 ordered for the binary heap. Every cost is validated finite before it enters, so the
+/// `partial_cmp` fallback is never taken on real data (a NaN cannot reach a comparison).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OrderedCost(f64);
+impl Eq for OrderedCost {}
+impl Ord for OrderedCost {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.0.partial_cmp(&other.0).unwrap_or(std::cmp::Ordering::Equal) }
+}
+impl PartialOrd for OrderedCost {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
 }
 
 fn map_net_edge_str(s: &str) -> NetworkEdgeType {
@@ -2646,59 +3100,40 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
             Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), resilience_metrics: Some(resilience), ..Default::default() })
         }
 
-        NetworkModalityAction::PathAnalysis { graph_id, source_node_id, target_node_id, path_type } => {
+        NetworkModalityAction::PathAnalysis { graph_id, source_node_id, target_node_id, path_type, metric, requested_paths, stretch_factor, directed } => {
+            // 2026-12-11 (register: an echo). All four `path_type`s answered the same one BFS path: `Shortest`
+            // returned the shortest path by hop count, `CriticalPath` returned the SAME path under the word
+            // "critical", and `RedundantPaths` returned the SAME path under the word "redundant" — one path, no
+            // alternatives computed, no link ever removed, no edge weight read. Now the stored graph is really
+            // analysed, the same computation for every `path_type` (the request is named in the output): the
+            // shortest path by Dijkstra on a binary heap with the cost the input names — "hops" (1 per link)
+            // when it names none, "weight" or "avg_latency_ms" when it does; a link with no usable cost is
+            // reported under unusable_links and left out, never given a default; the k shortest loopless
+            // paths by Yen's algorithm (k = `requested_paths`, else the method's 3, named in the output;
+            // every path found returned with its nodes, links and cost); redundancy per alternative =
+            // link-disjointness and node-disjointness (endpoints excluded) within the stretch factor
+            // (`stretch_factor`, else the method's 1.5, named); criticality per best-path link = the exact
+            // Dijkstra recompute on the graph without that link, plus its use count over the paths found.
+            // An unknown id, an empty graph, an unreachable target, an unknown metric or a bad k / stretch
+            // factor is success:false with what was found — never an empty success. The old BFS
+            // `find_shortest_path` is superseded (kept, not removed) and no longer called here.
             let graph = executor.load_graph(graph_id)?;
-            let paths: Vec<Vec<u64>> = match path_type {
-                PathType::Shortest => {
-                    PipelineExecutor::find_shortest_path(&graph.nodes, &graph.edges, source_node_id, target_node_id)
-                        .map(|p| vec![p])
-                        .unwrap_or_default()
-                }
-                PathType::AllPaths => {
-                    // BFS up to depth 8 for all simple paths
-                    let mut adj: HashMap<u64, Vec<u64>> = HashMap::new();
-                    for e in &graph.edges {
-                        adj.entry(e.from_node).or_default().push(e.to_node);
-                        adj.entry(e.to_node).or_default().push(e.from_node);
-                    }
-                    let mut found: Vec<Vec<u64>> = Vec::new();
-                    let mut stack: Vec<(Vec<u64>, std::collections::HashSet<u64>)> = Vec::new();
-                    let mut init_visited = std::collections::HashSet::new();
-                    init_visited.insert(source_node_id);
-                    stack.push((vec![source_node_id], init_visited));
-                    while let Some((path, visited)) = stack.pop() {
-                        if path.len() > 8 { continue; }
-                        let last = *path.last().unwrap();
-                        if last == target_node_id { found.push(path.clone()); continue; }
-                        if let Some(nbrs) = adj.get(&last) {
-                            for &nbr in nbrs {
-                                if !visited.contains(&nbr) {
-                                    let mut np = path.clone();
-                                    np.push(nbr);
-                                    let mut nv = visited.clone();
-                                    nv.insert(nbr);
-                                    stack.push((np, nv));
-                                }
-                            }
-                        }
-                    }
-                    found
-                }
-                PathType::CriticalPath => {
-                    // Critical path: longest shortest path considering edge weights
-                    PipelineExecutor::find_shortest_path(&graph.nodes, &graph.edges, source_node_id, target_node_id)
-                        .map(|p| vec![p])
-                        .unwrap_or_default()
-                }
-                PathType::RedundantPaths => {
-                    // Find two edge-disjoint paths (simplified: find 2 shortest)
-                    let p1 = PipelineExecutor::find_shortest_path(&graph.nodes, &graph.edges, source_node_id, target_node_id);
-                    let mut paths = Vec::new();
-                    if let Some(path) = p1 { paths.push(path); }
-                    paths
-                }
-            };
-            Ok(NetworkModalityOutput { success: true, graph_id: Some(graph_id), path_analysis: Some(paths), ..Default::default() })
+            let path_type_label = format!("{:?}", path_type);
+            match PipelineExecutor::path_analysis_core(&graph.nodes, &graph.edges, source_node_id, target_node_id, path_type_label.as_str(), metric.as_deref(), requested_paths, stretch_factor, directed) {
+                Ok((result, node_paths)) => Ok(NetworkModalityOutput {
+                    success: true,
+                    graph_id: Some(graph_id),
+                    path_analysis: Some(node_paths),
+                    query_result: Some(result),
+                    ..Default::default()
+                }),
+                Err(e) => Ok(NetworkModalityOutput {
+                    success: false,
+                    graph_id: Some(graph_id),
+                    error: Some(format!("PathAnalysis (graph {graph_id}): {e}")),
+                    ..Default::default()
+                }),
+            }
         }
 
         NetworkModalityAction::DetectAnomalies { graph_id, baseline_graph_id, anomaly_types } => {
@@ -3329,5 +3764,162 @@ mod traffic_count_tests {
         assert_eq!(talkers.iter().map(|t| (t.ip_address.as_str(), t.bytes_out, t.bytes_in, t.total_flows)).collect::<Vec<_>>(), vec![("10.0.0.1", 300, 100, 2), ("10.0.0.2", 100, 300, 2)]);
         assert_eq!(shares.iter().map(|p| (p.protocol.as_str(), p.byte_count, p.fraction_of_total)).collect::<Vec<_>>(), vec![("TCP", 300, 0.75), ("UDP", 100, 0.25)]);
         assert!(traffic_counts(&[]).0.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod path_analysis_tests {
+    use super::*;
+
+    fn nodes_1_to(n: u64) -> Vec<NetworkGraphNode> {
+        (1..=n).map(|i| NetworkGraphNode { node_id: i, ..Default::default() }).collect()
+    }
+    fn link(id: u64, from: u64, to: u64) -> NetworkGraphEdge {
+        NetworkGraphEdge { edge_id: id, from_node: from, to_node: to, weight: 1.0, ..Default::default() }
+    }
+    fn link_ms(id: u64, from: u64, to: u64, latency_ms: Option<f64>) -> NetworkGraphEdge {
+        let mut e = link(id, from, to);
+        if let Some(ms) = latency_ms { e.properties.insert("avg_latency_ms".into(), serde_json::json!(ms)); }
+        e
+    }
+
+    #[test]
+    fn diamond_two_link_disjoint_paths_are_redundant_and_no_link_is_critical() {
+        // Diamond by hand: 1—2 (link 1), 1—3 (link 2), 2—4 (link 3), 3—4 (link 4), hops = 1 each.
+        // Exactly two loopless paths exist, 1-2-4 and 1-3-4, both cost 2. They share no link and no
+        // inner node (2 vs 3), stretch 2/2 = 1.0 ≤ 1.5 → redundant. Removing any link of the best
+        // path 1-2-4 reroutes over the other side at the same cost 2, increase 0 → no critical link.
+        let nodes = nodes_1_to(4);
+        let edges = vec![link(1, 1, 2), link(2, 1, 3), link(3, 2, 4), link(4, 3, 4)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 4, "Shortest", None, None, None, None).unwrap();
+        assert_eq!(result["request"]["metric_used"], "hops");            // the default, named
+        assert_eq!(result["request"]["metric_named_by_input"], false);
+        assert_eq!(result["request"]["k_used"], 3);                      // the method's k, named
+        assert_eq!(result["request"]["stretch_factor_used"], 1.5);       // the method's factor, named
+        assert_eq!(result["k_found"], 2);
+        assert_eq!(legacy, vec![vec![1, 2, 4], vec![1, 3, 4]]);
+        assert_eq!(result["best_path"]["cost"], 2.0);
+        let alt = &result["redundancy"]["alternatives"][0];
+        assert_eq!(alt["link_disjoint"], true);
+        assert_eq!(alt["node_disjoint_excluding_endpoints"], true);
+        assert_eq!(alt["stretch"], 1.0);
+        assert_eq!(alt["disjoint_alternative_within_stretch"], true);
+        assert_eq!(result["redundancy"]["redundant"], true);
+        assert_eq!(result["redundancy"]["qualifying_alternatives"], serde_json::json!([2]));
+        let links = result["criticality"]["links"].as_array().unwrap();
+        assert_eq!(links.len(), 2);                                      // both best-path links tested
+        assert!(links.iter().all(|l| l["critical"] == false));
+        assert_eq!(result["criticality"]["single_point_among_found_paths"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn bridge_link_is_critical_and_there_is_no_disjoint_alternative() {
+        // Chain by hand: 1—2 (link 1), 2—3 (link 2), 3—4 (link 3). The only loopless path is
+        // 1-2-3-4, cost 3. Removing ANY of its links disconnects the target, so every link is
+        // critical; each is on the single path found, so all are single points of failure among
+        // the paths found. No alternative exists, so redundancy is "no disjoint alternative".
+        let nodes = nodes_1_to(4);
+        let edges = vec![link(1, 1, 2), link(2, 2, 3), link(3, 3, 4)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 4, "CriticalPath", None, Some(2), None, None).unwrap();
+        assert_eq!(result["request"]["k_used"], 2);                      // the input's k, used
+        assert_eq!(result["k_found"], 1);
+        assert_eq!(legacy, vec![vec![1, 2, 3, 4]]);
+        assert_eq!(result["redundancy"]["redundant"], false);
+        assert_eq!(result["redundancy"]["alternatives"].as_array().unwrap().len(), 0);
+        assert_eq!(result["redundancy"]["least_stretch_alternative_rank"], serde_json::Value::Null);
+        let links = result["criticality"]["links"].as_array().unwrap();
+        assert_eq!(links.len(), 3);                                      // every best-path link tested
+        assert!(links.iter().all(|l| l["critical"] == true));
+        assert!(links.iter().all(|l| l["when_removed"]["reachable"] == false));
+        assert_eq!(result["criticality"]["single_point_among_found_paths"], serde_json::json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn alternatives_sharing_one_link_are_not_disjoint_and_that_link_is_a_single_point() {
+        // By hand: 1—2 (link 1), 2—4 (link 2), 2—3 (link 3), 3—4 (link 4). The loopless paths from
+        // 1 to 4 are 1-2-4 (cost 2) and 1-2-3-4 (cost 3). Both go over link 1, so the alternative is
+        // neither link-disjoint (shared link 1) nor node-disjoint (shared inner node 2) from the
+        // best path; it is reported as the least-stretch non-qualifying alternative (3/2 = 1.5).
+        // Link 1 is on every path found: removing it makes the target unreachable → critical.
+        // Removing link 2 reroutes over 1-2-3-4 at cost 3 (increase 1) → not critical.
+        let nodes = nodes_1_to(4);
+        let edges = vec![link(1, 1, 2), link(2, 2, 4), link(3, 2, 3), link(4, 3, 4)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 4, "RedundantPaths", Some(2), None, None, None).unwrap();
+        assert_eq!(result["request"]["k_used"], 2);
+        assert_eq!(legacy, vec![vec![1, 2, 4], vec![1, 2, 3, 4]]);
+        let alt = &result["redundancy"]["alternatives"][0];
+        assert_eq!(alt["link_disjoint"], false);
+        assert_eq!(alt["shared_links"], serde_json::json!([1]));
+        assert_eq!(alt["node_disjoint_excluding_endpoints"], false);
+        assert_eq!(alt["shared_inner_nodes"], serde_json::json!([2]));
+        assert_eq!(alt["stretch"], 1.5);                                 // 3 / 2 by hand
+        assert_eq!(alt["within_stretch_factor"], true);
+        assert_eq!(alt["disjoint_alternative_within_stretch"], false);   // shared link, so it does not qualify
+        assert_eq!(result["redundancy"]["redundant"], false);
+        assert_eq!(result["redundancy"]["least_stretch_alternative_rank"], 2);
+        let links = result["criticality"]["links"].as_array().unwrap();
+        assert_eq!(links.len(), 2);                                      // best path 1-2-4 has two links
+        let link1 = links.iter().find(|l| l["link"] == 1).unwrap();
+        assert_eq!(link1["critical"], true);
+        assert_eq!(link1["when_removed"]["reachable"], false);
+        assert_eq!(link1["used_by_paths_of_k"], 2);                      // on every path found
+        let link2 = links.iter().find(|l| l["link"] == 2).unwrap();
+        assert_eq!(link2["critical"], false);
+        assert_eq!(link2["when_removed"]["new_cost"], 3.0);
+        assert_eq!(link2["when_removed"]["detour_increase"], 1.0);
+        assert_eq!(link2["when_removed"]["detour_path_nodes"], serde_json::json!([1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn unknown_node_id_unreachable_target_fail_with_what_was_found() {
+        let nodes = nodes_1_to(3);
+        let edges = vec![link(1, 1, 2)];
+        let err = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 99, "Shortest", None, None, None, None).unwrap_err();
+        assert!(err.contains("target 99"));
+        assert!(err.contains("3 node(s)"));                              // what was found is stated
+        let err = PipelineExecutor::path_analysis_core(&nodes, &edges, 42, 2, "Shortest", None, None, None, None).unwrap_err();
+        assert!(err.contains("source 42"));
+        // the target exists but is disconnected: also a failure, never an empty success
+        let err = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 3, "Shortest", None, None, None, None).unwrap_err();
+        assert!(err.contains("no path from 1 to 3"));
+        // an empty graph is a failure too
+        let err = PipelineExecutor::path_analysis_core(&[], &edges, 1, 2, "Shortest", None, None, None, None).unwrap_err();
+        assert!(err.contains("no node"));
+    }
+
+    #[test]
+    fn latency_metric_uses_stated_values_and_reports_links_without_one() {
+        // The diamond with stated latencies: 1—2 = 10 ms, 1—3 = 20 ms, 2—4 = 10 ms, 3—4 = 10 ms.
+        // By hand the cheapest path is 1-2-4 (20 ms); the alternative 1-3-4 costs 30 ms, stretch
+        // 30/20 = 1.5 ≤ 1.5 → redundant. Removing either best-path link reroutes at 30 ms,
+        // increase 10 — 30 is not beyond 20 × 1.5, so neither link is critical.
+        let nodes = nodes_1_to(4);
+        let edges_full = vec![link_ms(1, 1, 2, Some(10.0)), link_ms(2, 1, 3, Some(20.0)), link_ms(3, 2, 4, Some(10.0)), link_ms(4, 3, 4, Some(10.0))];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges_full, 1, 4, "AllPaths", Some("avg_latency_ms"), None, None, None).unwrap();
+        assert_eq!(result["request"]["metric_used"], "avg_latency_ms");
+        assert_eq!(result["best_path"]["nodes"], serde_json::json!([1, 2, 4]));
+        assert_eq!(result["best_path"]["cost"], 20.0);
+        assert_eq!(legacy, vec![vec![1, 2, 4], vec![1, 3, 4]]);
+        assert_eq!(result["redundancy"]["alternatives"][0]["stretch"], 1.5);
+        assert_eq!(result["redundancy"]["redundant"], true);
+        let links = result["criticality"]["links"].as_array().unwrap();
+        assert!(links.iter().all(|l| l["critical"] == false));
+        assert!(links.iter().all(|l| l["when_removed"]["detour_increase"] == 10.0));
+        assert_eq!(result["unusable_links"], serde_json::json!([]));
+
+        // Now link 4 states NO latency. It is unusable (reported), the alternative 1-3-4 vanishes
+        // (k_found = 1), and removing link 1 or link 3 now makes the target unreachable — both are
+        // critical, because the graph no longer offers a measurable way around them.
+        let edges_broken = vec![link_ms(1, 1, 2, Some(10.0)), link_ms(2, 1, 3, Some(20.0)), link_ms(3, 2, 4, Some(10.0)), link_ms(4, 3, 4, None)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges_broken, 1, 4, "AllPaths", Some("avg_latency_ms"), None, None, None).unwrap();
+        assert_eq!(result["k_found"], 1);
+        assert_eq!(legacy, vec![vec![1, 2, 4]]);
+        assert_eq!(result["redundancy"]["redundant"], false);
+        let links = result["criticality"]["links"].as_array().unwrap();
+        assert!(links.iter().all(|l| l["critical"] == true));
+        assert!(links.iter().all(|l| l["when_removed"]["reachable"] == false));
+        let unusable = result["unusable_links"].as_array().unwrap();
+        assert_eq!(unusable.len(), 1);
+        assert!(unusable[0].as_str().unwrap().contains("link 4"));
     }
 }

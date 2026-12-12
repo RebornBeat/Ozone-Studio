@@ -101,9 +101,34 @@ pub enum ControlModalityAction {
         form: StateSpaceForm,
     },
     /// Analyze stability of a closed-loop system
+    /// 2026-12-11 (register: an invented verdict): the optional fields below are READ — every model the input
+    /// and the stored graph carry is analysed, and with no model anywhere the action fails and names what a
+    /// stability analysis needs instead of answering `is_stable: false, Unknown` with `success: true`.
     AnalyzeStability {
         system: SystemModel,
         method: StabilityMethod,
+        /// The element in the feedback path H of a single loop. Read only with `close_loop = true`; without it
+        /// the closure is unity feedback. Absent = unity (never assumed when a loop was not declared).
+        #[serde(default)]
+        feedback: Option<TransferFunctionModel>,
+        /// When true, `system.transfer_function` is the OPEN loop L and the closed-loop characteristic polynomial
+        /// D·D_h ± k·N·N_h is analysed. When false the given transfer function is assessed as it stands.
+        #[serde(default)]
+        close_loop: bool,
+        /// Feedback sign: false = negative feedback (the standard convention); true = positive (1 − LH). Read only when `close_loop`.
+        #[serde(default)]
+        feedback_positive: bool,
+        /// Proportional gain swept into the loop before closure (L' = k·L); absent = 1.0 (read, never dropped).
+        #[serde(default)]
+        loop_gain: Option<f64>,
+        /// A stored control graph to read loop models from when the input is thin: PlantNode content parsed as
+        /// StateSpaceModel/TransferFunctionModel JSON (the SimulateResponse precedent), ControllerNode kp/ki/kd,
+        /// FeedbackLoopNode + Controls/ClosedLoopWith edges.
+        #[serde(default)]
+        graph_id: Option<u64>,
+        /// Root-finding step tolerance for Durand–Kerner (default 1e-13, relative to the coefficient scale).
+        #[serde(default)]
+        tolerance: Option<f64>,
     },
     /// Compute frequency response (Bode / Nyquist)
     FrequencyResponse {
@@ -2772,100 +2797,131 @@ Return ONLY valid JSON:
             })
         }
 
-        ControlModalityAction::AnalyzeStability { system, method } => {
+        ControlModalityAction::AnalyzeStability { system, method, feedback, close_loop, feedback_positive, loop_gain, graph_id, tolerance } => {
+            // 2026-12-11 (register: an invented verdict — STATIC_VS_CALL_SITES_2026-12-05, row `AnalyzeStability`).
+            // With no transfer function and no state space in the input the old body answered `is_stable: false`,
+            // type `Unknown`, `success: true` — a verdict about nothing; for Lyapunov/Circle/Popov/… it asked a
+            // language model and presented the reply as an analysis. NOW every model the input carries and every
+            // model a stored graph carries is read and analysed (compute_stability below): loop closure by
+            // polynomial convolution (unity feedback: D + k·N; with H: D·D_h ± k·N·N_h), poles by Durand–Kerner
+            // with a stated tolerance and iteration ceiling (a ceiling hit reports the residual), the
+            // characteristic polynomial of A by Faddeev–LeVerrier, the continuous case cross-checked against the
+            // Routh–Hurwitz array (a zero first element and an all-zero row are distinguished and named), gain/
+            // phase margins on a stated log grid refined by bisection, the steady-state error constants
+            // (Kp/Kv/Ka with the system type), a Nyquist encirclement count when the method asks for one, and a
+            // real Lyapunov certificate (AᵀP + PA = −I / AᵀPA − P = −I, Q = I) for the Lyapunov methods. With no
+            // model anywhere the action FAILS and names what it needs.
             let analysis_id = executor.generate_id();
-            let mut stab = StabilityAnalysis {
-                analysis_id,
-                system_name: system.name.clone(),
-                method: method.clone(),
-                ..Default::default()
-            };
+            let mut notes: Vec<String> = Vec::new();
+            let mut absent: Vec<String> = Vec::new();
+            let mut requests: Vec<StabilityRequest> = Vec::new();
 
-            match method {
-                StabilityMethod::RouthHurwitz => {
-                    if let Some(ref tf) = system.transfer_function {
-                        let (stable, routh_array) = PipelineExecutor::routh_hurwitz(&tf.denominator);
-                        stab.is_stable = stable;
-                        stab.stability_type = if stable { StabilityType::AsymptoticallyStable } else { StabilityType::Unstable };
-                        stab.routh_array = Some(routh_array);
-                        // Count sign changes in first column
-                        let sign_changes = stab.routh_array.as_ref().unwrap().iter()
-                            .map(|row| row[0].signum())
-                            .collect::<Vec<_>>()
-                            .windows(2)
-                            .filter(|w| w[0] != w[1])
-                            .count();
-                        if sign_changes > 0 {
-                            stab.notes.push(format!("{} sign changes in Routh first column → {} unstable poles", sign_changes, sign_changes));
+            // ── every model the action input carries ──
+            let tf_usable = system.transfer_function.as_ref().map_or(false, |t| tf_coeffs(t).is_some());
+            let ss_usable = system.state_space.as_ref().map_or(false, |s| !s.a_matrix.is_empty());
+            if system.transfer_function.is_some() && !tf_usable {
+                notes.push("system.transfer_function carries no usable polynomial (no denominator with a nonzero leading coefficient and no poles with a dc_gain) — see the loop report for what is absent".into());
+            }
+            if system.state_space.is_some() && !ss_usable {
+                notes.push("system.state_space has an empty A matrix — not usable".into());
+            }
+            if tf_usable || ss_usable {
+                requests.push(StabilityRequest {
+                    system_name: system.name.clone(),
+                    tf: system.transfer_function.clone(),
+                    ss: if ss_usable { system.state_space.clone() } else { None },
+                    feedback: feedback.clone(),
+                    close_loop,
+                    feedback_positive,
+                    loop_gain,
+                    discrete: system.is_discrete || system.transfer_function.as_ref().map_or(false, |t| t.is_discrete),
+                    sample_time: system.transfer_function.as_ref().and_then(|t| t.sample_time),
+                    method: method.clone(),
+                    tolerance,
+                    provenance: "the action input (system.transfer_function / system.state_space)".into(),
+                });
+            }
+            // ── every model the stored graph holds (SimulateResponse's precedent: PlantNode content as model JSON) ──
+            if graph_id.is_some() {
+                match graph_id.map(|gid| executor.load_graph(gid)) {
+                    Some(Ok(graph)) => {
+                        if tf_usable || ss_usable { notes.push("a stored graph was named alongside an input model: both are analysed (the input model is the first loop below)".into()); }
+                        let (loop_reqs, mut loop_notes) = loops_from_graph(&graph);
+                        notes.append(&mut loop_notes);
+                        if loop_reqs.is_empty() && (tf_usable || ss_usable) {
+                            absent.push("the stored graph holds no closable loop (see read_notes); the input model still carries the analysis".into());
+                        } else if loop_reqs.is_empty() {
+                            absent.push("the stored graph holds no closable loop (see read_notes)".into());
                         }
-                        // Extract poles
-                        stab.poles = PipelineExecutor::compute_poles_from_denominator(&tf.denominator)
-                            .into_iter()
-                            .map(|p| {
-                                let wn = (p.real * p.real + p.imag * p.imag).sqrt();
-                                let zeta = if wn > 1e-12 { -p.real / wn } else { 0.0 };
-                                Pole { is_stable: p.is_stable_pole(), natural_freq_rad_s: wn, damping_ratio: zeta, decay_rate: -p.real, is_dominant: false, value: p }
-                            }).collect();
+                        requests.extend(loop_reqs);
                     }
+                    Some(Err(e)) => notes.push(format!("the stored graph could not be loaded: {e}")),
+                    None => {}
                 }
-                StabilityMethod::BodeAnalysis | StabilityMethod::NyquistCriterion => {
-                    if let Some(ref tf) = system.transfer_function {
-                        let (freqs, mag, phase) = PipelineExecutor::compute_bode(
-                            &tf.numerator, &tf.denominator, 0.001, 1000.0, 500);
-                        let (gm, pm, gc_freq, pc_freq) = PipelineExecutor::find_margins(&freqs, &mag, &phase);
-                        stab.gain_margin_db = gm;
-                        stab.phase_margin_deg = pm;
-                        stab.gain_crossover_freq_rad_s = gc_freq;
-                        stab.phase_crossover_freq_rad_s = pc_freq;
-                        // A missing crossover means the loop gain never reaches that condition (margin unbounded), not instability.
-                        // Bode margins are a valid stability test only for an open-loop-stable loop transfer function.
-                        stab.is_stable = pm.map(|p| p > 0.0).unwrap_or(true) && gm.map(|g| g > 0.0).unwrap_or(true);
-                        stab.notes.push("Bode/Nyquist margins assume a stable open-loop transfer function; missing crossovers are treated as unbounded margin".into());
-                        stab.stability_type = if stab.is_stable { StabilityType::AsymptoticallyStable } else { StabilityType::Unstable };
-                        stab.notes.push(format!("GM={:?}dB PM={:?}°", gm.map(|v| format!("{:.2}",v)), pm.map(|v| format!("{:.1}",v))));
+            } else if requests.is_empty() {
+                notes.push("no graph_id was given: there is nothing stored to read".into());
+            }
+
+            if requests.is_empty() {
+                return Ok(ControlModalityOutput {
+                    success: false,
+                    error: Some("stability analysis needs a model of the loop dynamics and received none: a transfer function in system.transfer_function (numerator + denominator, or zeros/poles with dc_gain), a square state-space model in system.state_space, or a stored control graph named by graph_id whose PlantNode content holds the StateSpaceModel/TransferFunctionModel JSON and whose FeedbackLoopNode ties plant and controller through ClosedLoopWith/Controls edges. Nothing was invented (the previous body answered is_stable=false, Unknown, success=true here — register row 2026-12-05); pass a model or a graph_id and the analysis runs".to_string()),
+                    ..Default::default()
+                });
+            }
+
+            // ── analyse every request; the first carries the typed result, ALL are reported ──
+            let mut outcomes: Vec<StabilityOutcome> = Vec::new();
+            for req in &requests {
+                let mut oc = compute_stability(req);
+                oc.analysis.analysis_id = if outcomes.is_empty() { analysis_id } else { executor.generate_id() };
+                outcomes.push(oc);
+            }
+            let fatals: Vec<String> = outcomes.iter().filter_map(|o| o.fatal.clone()).collect();
+            let first_had_fatal = outcomes[0].fatal.is_some();
+            let mut stab = std::mem::take(&mut outcomes[0].analysis);
+            let mut all_stable = stab.is_stable && !first_had_fatal;
+            let mut worst = type_rank(stab.stability_type);
+            let mut loop_summaries: Vec<serde_json::Value> = Vec::new();
+            for oc in outcomes.iter() {
+                loop_summaries.push(serde_json::json!({
+                    "system": oc.analysis.system_name,
+                    "fatal": oc.fatal,
+                    "is_stable": if oc.fatal.is_none() { oc.analysis.is_stable } else { false },
+                    "stability_type": format!("{:?}", oc.analysis.stability_type),
+                    "open_loop": oc.open_loop_json,
+                }));
+            }
+            for oc in outcomes.iter().skip(1) {
+                stab.poles.extend(oc.analysis.poles.iter().cloned());
+                match &oc.fatal {
+                    None => {
+                        all_stable = all_stable && oc.analysis.is_stable;
+                        worst = worst.max(type_rank(oc.analysis.stability_type));
+                        stab.notes.push(format!("[{}] is_stable = {} ({:?}); {}", oc.analysis.system_name, oc.analysis.is_stable, oc.analysis.stability_type, oc.analysis.notes.join(" | ")));
                     }
-                }
-                StabilityMethod::EigenvalueAnalysis => {
-                    if let Some(ref ss) = system.state_space {
-                        // Exact characteristic polynomial (Faddeev–LeVerrier) + root finding, any order.
-                        let discrete = system.is_discrete;
-                        match eigenvalues(&ss.a_matrix) {
-                            Some(ev) => {
-                                let mut poles: Vec<Pole> = ev.into_iter().map(|p| pole_from(p, discrete)).collect();
-                                mark_dominant(&mut poles, discrete);
-                                if discrete { stab.notes.push("discrete-time: stable inside the unit circle; ω_n/ζ need the sample time and are left 0".into()); }
-                                stab.poles = poles;
-                            }
-                            None => stab.notes.push("eigenvalues unavailable: A is not square or root finding did not converge (e.g. repeated eigenvalues)".into()),
-                        }
-                        let _n = ss.a_matrix.len();
-                        stab.is_stable = !stab.poles.is_empty() && stab.poles.iter().all(|p| p.is_stable);
-                        stab.stability_type = if stab.poles.is_empty() { StabilityType::Unknown } else if stab.is_stable { StabilityType::AsymptoticallyStable } else { StabilityType::Unstable };
-                    }
-                }
-                _ => {
-                    // LLM-assisted for Lyapunov, Circle, etc. NOT a numerical proof: say so in the output.
-                    stab.notes.push(format!("method {:?} is not implemented numerically; any verdict below is an LLM judgement, not a computed result", method));
-                    let prompt = format!(r#"
-Analyze stability of control system "{}" using {:?} method.
-Return ONLY valid JSON: {{"is_stable": true, "stability_type": "AsymptoticallyStable|Unstable|MarginallyStable", "notes": ["note1"]}}"#,
-                        system.name, method);
-                    if let Ok(raw) = executor.llm_zero_shot(&prompt, semantic_relations::reply_budget_tokens()).await {
-                        let json_str = PipelineExecutor::extract_json_object_static(&raw);
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) {
-                            stab.is_stable = v["is_stable"].as_bool().unwrap_or(false);
-                            stab.stability_type = match v["stability_type"].as_str().unwrap_or("Unknown") {
-                                "AsymptoticallyStable"  => StabilityType::AsymptoticallyStable,
-                                "Unstable"              => StabilityType::Unstable,
-                                "MarginallySatble"      => StabilityType::MarginallySatble,
-                                _                       => StabilityType::Unknown,
-                            };
-                            stab.notes = v["notes"].as_array().map(|arr| arr.iter().filter_map(|n| n.as_str().map(String::from)).collect()).unwrap_or_default();
-                        }
-                    }
+                    Some(f) => stab.notes.push(format!("[{}] FAILED: {}", oc.analysis.system_name, f)),
                 }
             }
-            Ok(ControlModalityOutput { success: true, stability_result: Some(stab), ..Default::default() })
+            if outcomes.len() > 1 {
+                stab.is_stable = all_stable;
+                stab.stability_type = rank_to_type(worst);
+                stab.notes.push(format!("{} models were analysed; is_stable is the conjunction over all of them and stability_type the worst case; the margin fields, the Routh array and any Lyapunov function belong to the first ('{}')", outcomes.len(), stab.system_name));
+            }
+            let basis = outcomes.iter().map(|o| o.basis.as_str()).collect::<Vec<&str>>().join(" || ");
+            Ok(ControlModalityOutput {
+                success: fatals.is_empty(),
+                error: if fatals.is_empty() { None } else { Some(fatals.join(" | ")) },
+                stability_result: Some(stab),
+                query_result: Some(serde_json::json!({
+                    "action": "AnalyzeStability",
+                    "basis": basis,
+                    "loops": loop_summaries,
+                    "read_notes": notes,
+                    "absent": absent,
+                })),
+                ..Default::default()
+            })
         }
 
         ControlModalityAction::FrequencyResponse { system, freq_start_rad_s, freq_end_rad_s, points, response_type } => {
@@ -3680,6 +3736,1066 @@ fn fopdt_from_tf(num: &[f64], den: &[f64]) -> Result<(f64, f64, f64), String> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// STABILITY ANALYSIS HELPERS (2026-12-11, register row `AnalyzeStability`):
+// loop closure by convolution, Durand–Kerner with a stated tolerance and
+// iteration ceiling, Routh–Hurwitz with the degenerate rows distinguished,
+// bisection-refined margins on a stated grid, steady-state error constants,
+// a Nyquist encirclement count and the LTI Lyapunov equation. No new
+// dependency: everything below is hand-rolled on f64 pairs over the existing
+// cx_mul/cx_div, trim_leading_zeros, faddeev_leverrier, mat_mul/mat_transpose
+// and gaussian_elimination helpers.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Durand–Kerner step tolerance relative to the coefficient scale (the same order the superseded
+/// inline finder inside `poly_roots` used).
+const DK_DEFAULT_TOL: f64 = 1e-13;
+/// Durand–Kerner iteration ceiling. An algorithm parameter, not a results cap: when it is reached
+/// the run reports `ceiling_reached` and the max residual |p(z)| at the returned roots.
+const DK_DEFAULT_MAX_ITER: u32 = 3000;
+/// Frequency grid for gain/phase margins (a named algorithm parameter, stated in every report).
+const MARGIN_GRID_START_RAD_S: f64 = 1e-4;
+const MARGIN_GRID_END_RAD_S: f64 = 1e6;
+const MARGIN_GRID_POINTS: u32 = 1201;
+/// Bisection refinement ceiling per crossover (relative half-width target 1e-10).
+const BISECT_MAX_ITER: u32 = 80;
+/// Boundary classification width: a pole within this of Re = 0 (continuous) or |z| = 1 (discrete)
+/// counts as ON the stability boundary (marginal), neither inside nor outside.
+const AXIS_TOL_DEFAULT: f64 = 1e-9;
+/// Relative pivot/zero threshold for the Routh array.
+const EPS_PIVOT_REL: f64 = 1e-12;
+
+/// One Durand–Kerner run: the roots plus the bookkeeping the caller reports verbatim.
+#[derive(Debug, Clone)]
+struct RootSolve {
+    roots: Vec<ComplexNumber>,
+    converged: bool,
+    /// True when convergence came from the backward-error (residual) criterion rather than the
+    /// step tolerance — the case for repeated roots, which f64 attains only to ~eps^(1/multiplicity).
+    residual_converged: bool,
+    ceiling_reached: bool,
+    /// The iteration stopped early because the step became non-finite (divergence).
+    diverged: bool,
+    iterations: u32,
+    /// Max |p(z)| over the returned roots; −1.0 when every residual was non-finite.
+    max_residual: f64,
+}
+
+/// Polynomial roots (coefficients highest power first) by Durand–Kerner with a caller-settable
+/// step tolerance and iteration ceiling; every run reports its iteration count and the max
+/// residual |p(z)| at the returned roots. Supersedes `poly_roots` for AnalyzeStability (which
+/// cannot report a ceiling hit or a residual); `poly_roots` stays for its other callers.
+fn durand_kerner(coeffs: &[f64], tol: f64, max_iter: u32) -> RootSolve {
+    let scale = coeffs.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let strip_eps = 1e-14 * scale.max(1e-300);
+    let mut c = trim_leading_zeros(coeffs.to_vec());
+    let mut zero_roots = 0usize;
+    while c.len() > 1 && c.last().map_or(false, |v| v.abs() < strip_eps) { c.pop(); zero_roots += 1; }
+    let deg = c.len().saturating_sub(1);
+    let mut out: Vec<ComplexNumber> = (0..zero_roots).map(|_| ComplexNumber { real: 0.0, imag: 0.0 }).collect();
+    if deg == 0 {
+        return RootSolve { roots: out, converged: true, residual_converged: false, ceiling_reached: false, diverged: false, iterations: 0, max_residual: 0.0 };
+    }
+    let lead = c[0];
+    if lead.abs() < 1e-300 {
+        return RootSolve { roots: out, converged: false, residual_converged: false, ceiling_reached: true, diverged: false, iterations: 0, max_residual: scale };
+    }
+    let mon: Vec<f64> = c.iter().map(|v| v / lead).collect();
+    let r = 1.0 + mon[1..].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let mut z: Vec<(f64, f64)> = (0..deg).map(|k| {
+        let ang = 2.0 * std::f64::consts::PI * (k as f64) / (deg as f64) + 0.4;
+        (0.5 * r * ang.cos(), 0.5 * r * ang.sin())
+    }).collect();
+    let eval = |x: (f64, f64)| -> (f64, f64) {
+        let mut acc = (1.0f64, 0.0f64);
+        for &co in &mon[1..] { acc = cx_mul(acc, x); acc.0 += co; }
+        acc
+    };
+    let residual_of = |x: (f64, f64)| -> f64 {
+        let p = eval(x);
+        (p.0 * p.0 + p.1 * p.1).sqrt()
+    };
+    let mut converged = false;
+    let mut residual_converged = false;
+    let mut diverged = false;
+    let mut iters_used = 0u32;
+    for it in 1..=max_iter {
+        iters_used = it;
+        let mut maxd = 0.0f64;
+        for i in 0..deg {
+            let p = eval(z[i]);
+            let mut den = (1.0f64, 0.0f64);
+            for j in 0..deg { if j != i { den = cx_mul(den, (z[i].0 - z[j].0, z[i].1 - z[j].1)); } }
+            if den.0.abs() + den.1.abs() < 1e-300 { continue; }
+            let delta = cx_div(p, den);
+            z[i].0 -= delta.0;
+            z[i].1 -= delta.1;
+            maxd = maxd.max(delta.0.abs() + delta.1.abs());
+        }
+        if !maxd.is_finite() { diverged = true; break; }
+        if maxd < tol * r.max(1.0) { converged = true; break; }
+        // Backward-error stop (same criterion as the 2026-11-30 note inside poly_roots): a root of
+        // multiplicity m is attainable only to ~eps^(1/m), so repeated roots meet the residual
+        // criterion, never the step one.
+        if z.iter().all(|&zi| {
+            let p = eval(zi);
+            let az = (zi.0 * zi.0 + zi.1 * zi.1).sqrt();
+            let bound = mon.iter().fold(0.0f64, |acc, co| acc * az + co.abs());
+            (p.0 * p.0 + p.1 * p.1).sqrt() <= 8.0 * f64::EPSILON * bound
+        }) { converged = true; residual_converged = true; break; }
+    }
+    let mut max_residual = 0.0f64;
+    let mut any_finite = false;
+    for &zi in &z {
+        let res = residual_of(zi);
+        if res.is_finite() { max_residual = max_residual.max(res); any_finite = true; }
+    }
+    if !any_finite { max_residual = -1.0; } // every residual non-finite: the iteration diverged
+    if converged {
+        for (re, im) in z {
+            out.push(ComplexNumber {
+                real: if re.abs() < 1e-12 * r { 0.0 } else { re },
+                imag: if im.abs() < 1e-10 * r { 0.0 } else { im },
+            });
+        }
+    } else {
+        // Unconverged (ceiling reached or divergence): return only the finite estimates, flagged —
+        // the caller reports the ceiling, the iteration count and the residual, and never presents
+        // these estimates as a verdict on their own.
+        for (re, im) in z {
+            if re.is_finite() && im.is_finite() { out.push(ComplexNumber { real: re, imag: im }); }
+        }
+    }
+    RootSolve { roots: out, converged, residual_converged, ceiling_reached: !converged, diverged, iterations: iters_used, max_residual }
+}
+
+/// Polynomial helpers (highest power first): convolution product, padded add/sub, scale.
+fn poly_mul(a: &[f64], b: &[f64]) -> Vec<f64> {
+    if a.is_empty() || b.is_empty() { return Vec::new(); }
+    let mut out = vec![0.0f64; a.len() + b.len() - 1];
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() { out[i + j] += x * y; }
+    }
+    out
+}
+
+fn poly_pad_add(a: &[f64], b: &[f64], sign: f64) -> Vec<f64> {
+    let n = a.len().max(b.len());
+    let mut out = vec![0.0f64; n];
+    for (i, &v) in a.iter().enumerate() { out[i + (n - a.len())] += v; }
+    for (i, &v) in b.iter().enumerate() { out[i + (n - b.len())] += sign * v; }
+    out
+}
+
+fn poly_add(a: &[f64], b: &[f64]) -> Vec<f64> { poly_pad_add(a, b, 1.0) }
+fn poly_sub(a: &[f64], b: &[f64]) -> Vec<f64> { poly_pad_add(a, b, -1.0) }
+
+fn poly_scale(a: &[f64], k: f64) -> Vec<f64> { a.iter().map(|v| v * k).collect() }
+
+/// Evaluate a polynomial (highest power first) at a complex point by Horner.
+fn poly_eval_c(coeffs: &[f64], re: f64, im: f64) -> (f64, f64) {
+    let mut acc = (0.0f64, 0.0f64);
+    for &c in coeffs { acc = cx_mul(acc, (re, im)); acc.0 += c; }
+    acc
+}
+
+/// Transfer function N/D evaluated at a complex point; None when D vanishes there (a pole on the
+/// evaluation point is an absence, never an infinite magnitude).
+fn tf_eval(num: &[f64], den: &[f64], re: f64, im: f64) -> Option<(f64, f64)> {
+    let n = poly_eval_c(num, re, im);
+    let d = poly_eval_c(den, re, im);
+    let d2 = d.0 * d.0 + d.1 * d.1;
+    if !(d2 > 1e-300) || !d2.is_finite() { return None; }
+    Some(cx_div(n, d))
+}
+
+/// Π (s − root) expanded into real coefficients (highest power first) through the conjugate
+/// pairs cancelling; None when the roots were not conjugate-symmetric (imaginary leakage).
+fn complex_poly_from_factors(roots: &[ComplexNumber]) -> Option<Vec<f64>> {
+    let mut c: Vec<(f64, f64)> = vec![(1.0, 0.0)];
+    for r in roots {
+        let mut next = vec![(0.0f64, 0.0f64); c.len() + 1];
+        for (k, &ck) in c.iter().enumerate() {
+            next[k].0 += ck.0; next[k].1 += ck.1;              // × s
+            next[k + 1].0 -= ck.0 * r.real - ck.1 * r.imag;    // × (−r)
+            next[k + 1].1 -= ck.0 * r.imag + ck.1 * r.real;
+        }
+        c = next;
+    }
+    let max_abs = c.iter().map(|v| v.0.abs()).fold(0.0f64, f64::max).max(1e-300);
+    let max_imag = c.iter().map(|v| v.1.abs()).fold(0.0f64, f64::max);
+    if max_imag > 1e-9 * max_abs { return None; }
+    Some(c.iter().map(|v| v.0).collect())
+}
+
+/// Zeros/poles/gain form → (numerator, denominator) polynomials, highest power first.
+fn zp_to_tf(zeros: &[ComplexNumber], poles: &[ComplexNumber], gain: f64) -> Option<(Vec<f64>, Vec<f64>)> {
+    let num = complex_poly_from_factors(zeros)?;
+    let den = complex_poly_from_factors(poles)?;
+    Some((poly_scale(&num, gain), den))
+}
+
+/// The polynomial form of a TransferFunctionModel: its numerator/denominator when the denominator
+/// leads with a nonzero coefficient, else the zeros/poles/dc_gain expansion. None (absent — the
+/// caller states the reason) when neither form exists.
+fn tf_coeffs(tf: &TransferFunctionModel) -> Option<(Vec<f64>, Vec<f64>)> {
+    if !tf.denominator.is_empty() && tf.denominator[0].abs() > 1e-300 {
+        let num = if tf.numerator.is_empty() { vec![0.0] } else { tf.numerator.clone() };
+        return Some((num, tf.denominator.clone()));
+    }
+    if !tf.poles.is_empty() {
+        let gain = tf.dc_gain?;
+        if gain.is_finite() { return zp_to_tf(&tf.zeros, &tf.poles, gain); }
+        return None;
+    }
+    None
+}
+
+/// Gain/phase margins of an open loop L on a stated logarithmic grid, each crossover refined by
+/// bisection on the exact L(jω). Every absent margin carries its reason in `absent_reasons`.
+struct MarginReport {
+    gain_margin_db: Option<f64>,
+    phase_margin_deg: Option<f64>,
+    gain_crossover_freq_rad_s: Option<f64>,
+    phase_crossover_freq_rad_s: Option<f64>,
+    delay_margin_sec: Option<f64>,
+    gain_crossovers_found: usize,
+    phase_crossovers_found: usize,
+    grid_note: String,
+    absent_reasons: Vec<String>,
+}
+
+/// Bisect a scalar function on a sign change; None when it fails to evaluate or the ends share a
+/// sign. Ceiling BISECT_MAX_ITER, relative half-width target 1e-10 (algorithm parameters).
+fn bisect_scalar(f: &dyn Fn(f64) -> Option<f64>, mut lo: f64, mut hi: f64) -> Option<f64> {
+    let f_lo = f(lo)?;
+    let f_hi = f(hi)?;
+    if f_lo == 0.0 { return Some(lo); }
+    if f_hi == 0.0 { return Some(hi); }
+    if f_lo * f_hi > 0.0 { return None; }
+    for _ in 0..BISECT_MAX_ITER {
+        let mid = 0.5 * (lo + hi);
+        let f_mid = f(mid)?;
+        if f_mid == 0.0 || (hi - lo).abs() <= 1e-10 * mid.max(1.0) { return Some(mid); }
+        if (f_lo < 0.0) == (f_mid < 0.0) { lo = mid; } else { hi = mid; }
+    }
+    Some(0.5 * (lo + hi))
+}
+
+fn wrap_pm(pm: f64) -> f64 {
+    let mut pm = pm;
+    while pm > 180.0 { pm -= 360.0; }
+    while pm <= -180.0 { pm += 360.0; }
+    pm
+}
+
+fn open_loop_margins(num: &[f64], den: &[f64], discrete: bool, sample_time: Option<f64>) -> MarginReport {
+    let mut rep = MarginReport {
+        gain_margin_db: None, phase_margin_deg: None,
+        gain_crossover_freq_rad_s: None, phase_crossover_freq_rad_s: None,
+        delay_margin_sec: None, gain_crossovers_found: 0, phase_crossovers_found: 0,
+        grid_note: String::new(), absent_reasons: Vec::new(),
+    };
+    let (w_start, w_end): (f64, f64) = if discrete {
+        match sample_time {
+            Some(t) if t > 0.0 && t.is_finite() => { let wn = std::f64::consts::PI / t; (wn * MARGIN_GRID_START_RAD_S, wn) }
+            _ => {
+                rep.absent_reasons.push("margins for a discrete-time loop need the sample time (the grid must stop at the Nyquist frequency π/T); the model carries none".into());
+                return rep;
+            }
+        }
+    } else { (MARGIN_GRID_START_RAD_S, MARGIN_GRID_END_RAD_S) };
+    rep.grid_note = format!(
+        "log-spaced {:.2e}..{:.2e} rad/s, {} points; L evaluated exactly at jω{}; crossovers refined by bisection ({} iterations max, relative half-width 1e-10)",
+        w_start, w_end, MARGIN_GRID_POINTS,
+        if discrete { format!(" = e^(jωT), T = {:.3e} s", sample_time.unwrap_or(1.0)) } else { String::new() },
+        BISECT_MAX_ITER);
+    let eval_at = |w: f64| -> Option<(f64, f64)> {
+        let (sre, sim) = if discrete {
+            let wt = w * sample_time.unwrap_or(1.0);
+            (wt.cos(), wt.sin())
+        } else { (0.0, w) };
+        tf_eval(num, den, sre, sim)
+    };
+    let grid_w = |i: u32| w_start * (w_end / w_start).powf(i as f64 / (MARGIN_GRID_POINTS - 1) as f64);
+
+    // gain crossovers: |L| = 1 → one phase margin per crossing, the smallest reported
+    let mut pm_list: Vec<(f64, f64)> = Vec::new(); // (phase margin deg, ω)
+    let mut prev: Option<(f64, f64)> = None;       // (|L| − 1, ω)
+    for i in 0..MARGIN_GRID_POINTS {
+        let w = grid_w(i);
+        let m = eval_at(w).map(|l| (l.0 * l.0 + l.1 * l.1).sqrt() - 1.0);
+        if let (Some((m0, w0)), Some(m1)) = (prev, m) {
+            if m0 * m1 < 0.0 {
+                let mag = |x: f64| eval_at(x).map(|l| (l.0 * l.0 + l.1 * l.1).sqrt() - 1.0);
+                if let Some(wf) = bisect_scalar(&mag, w0, w) {
+                    if let Some(l) = eval_at(wf) {
+                        pm_list.push((wrap_pm(180.0 + l.1.atan2(l.0).to_degrees()), wf));
+                    }
+                }
+            }
+        }
+        prev = m.map(|mv| (mv, w));
+    }
+    rep.gain_crossovers_found = pm_list.len();
+    if pm_list.is_empty() {
+        rep.absent_reasons.push("no gain crossover: |L(jω)| never crosses 1 on the stated grid — the phase margin is unbounded, reported absent".into());
+    } else {
+        let (pm, wg) = pm_list.iter().copied().fold((f64::INFINITY, 0.0f64), |best, v| if v.0 < best.0 { v } else { best });
+        rep.phase_margin_deg = Some(pm);
+        rep.gain_crossover_freq_rad_s = Some(wg);
+    }
+
+    // phase crossovers: Im L = 0 with Re L ≤ 0 (the −180° crossing, not the 0° one) → one gain margin per crossing
+    let mut gm_list: Vec<(f64, f64)> = Vec::new(); // (gain margin dB, ω)
+    let mut prev: Option<(f64, f64)> = None;       // (Im L, ω)
+    for i in 0..MARGIN_GRID_POINTS {
+        let w = grid_w(i);
+        let im = eval_at(w).map(|l| l.1);
+        if let (Some((i0, w0)), Some(i1)) = (prev, im) {
+            if i0 * i1 < 0.0 {
+                let imf = |x: f64| eval_at(x).map(|l| l.1);
+                if let Some(wf) = bisect_scalar(&imf, w0, w) {
+                    if let Some(l) = eval_at(wf) {
+                        if l.0 <= 0.0 {
+                            let mag = (l.0 * l.0 + l.1 * l.1).sqrt();
+                            if mag > 1e-300 { gm_list.push((-20.0 * mag.log10(), wf)); }
+                            else { rep.absent_reasons.push(format!("the loop magnitude is 0 at the phase crossover ω = {:.3e} rad/s: the gain margin there is unbounded", wf)); }
+                        }
+                    }
+                }
+            }
+        }
+        prev = im.map(|iv| (iv, w));
+    }
+    rep.phase_crossovers_found = gm_list.len();
+    if gm_list.is_empty() {
+        rep.absent_reasons.push("no phase crossover: the phase of L never crosses −180° on the negative real axis within the stated grid — the gain margin is unbounded, reported absent".into());
+    } else {
+        let (gm, wp) = gm_list.iter().copied().fold((f64::INFINITY, 0.0f64), |best, v| if v.0 < best.0 { v } else { best });
+        rep.gain_margin_db = Some(gm);
+        rep.phase_crossover_freq_rad_s = Some(wp);
+    }
+    // delay margin (continuous only): the phase margin expressed as a time at the gain crossover
+    if let (Some(pm), Some(wg)) = (rep.phase_margin_deg, rep.gain_crossover_freq_rad_s) {
+        if discrete {
+            rep.absent_reasons.push("delay margin: computed only for continuous-time loops (a discrete delay is an integer number of samples T, not a continuous phase offset)".into());
+        } else if wg > 0.0 {
+            rep.delay_margin_sec = Some(pm.to_radians().max(0.0) / wg);
+        }
+    }
+    rep
+}
+
+/// Routh–Hurwitz with the degenerate rows handled and NAMED: an all-zero row is replaced by
+/// d/ds of the auxiliary polynomial built from the row above (roots symmetric about the origin),
+/// a zero first element by a small ε. Supersedes `PipelineExecutor::routh_hurwitz` for
+/// AnalyzeStability (which could not say WHICH degenerate case it hit); the old function stays
+/// (algorithms are superseded, never removed).
+struct RouthReport {
+    /// Asymptotic stability per the array: no coefficient or first-column sign changes, no
+    /// special row, no zero in the first column. A special row means symmetric/axis roots.
+    stable: bool,
+    array: Vec<Vec<f64>>,
+    sign_changes: usize,
+    coeff_sign_changes: usize,
+    special: Option<String>,
+    zeros_in_first_col: usize,
+}
+
+fn routh_report(coefficients: &[f64]) -> RouthReport {
+    let scale = coefficients.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let zero_tol = EPS_PIVOT_REL * scale.max(1e-300);
+    let eps = zero_tol * 10.0;
+    let n_deg = coefficients.len().saturating_sub(1);
+    let rows = coefficients.len();
+    let cols = (coefficients.len() + 1) / 2;
+    let nonzero: Vec<f64> = coefficients.iter().copied().filter(|v| v.abs() > zero_tol).collect();
+    let coeff_sign_changes = nonzero.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+    let mut arr = vec![vec![0.0f64; cols]; rows];
+    for (i, &c) in coefficients.iter().enumerate() {
+        if i % 2 == 0 { arr[0][i / 2] = c; } else { arr[1][i / 2] = c; }
+    }
+    let mut special: Option<String> = None;
+    for row in 2..rows {
+        let (r1, r2) = (row - 2, row - 1);
+        if arr[r2].iter().all(|v| v.abs() <= zero_tol) {
+            // all-zero row: continue with d/ds of the auxiliary polynomial from the row above
+            let mut replaced = false;
+            for (j, &v) in arr[r1].iter().enumerate() {
+                let power = n_deg as i64 - r1 as i64 - 2 * j as i64;
+                if v.abs() > zero_tol && power > 0 { arr[r2][j] = power as f64 * v; replaced = true; }
+            }
+            if special.is_none() {
+                special = Some(if replaced {
+                    format!("all-zero row at s^{}: replaced by d/ds of the auxiliary polynomial from the s^{} row — roots symmetric about the origin (an imaginary-axis pair or a symmetric real pair); NOT asymptotically stable", n_deg.saturating_sub(r2), n_deg.saturating_sub(r1))
+                } else {
+                    format!("all-zero row at s^{} and the row above yields no auxiliary polynomial: the array cannot continue", n_deg.saturating_sub(r2))
+                });
+            }
+            if !replaced { break; }
+        } else if arr[r2][0].abs() <= zero_tol {
+            arr[r2][0] = eps;
+            if special.is_none() {
+                special = Some(format!("zero first element at s^{}: replaced by ε = {:.0e} — a root pair symmetric about the origin or on the imaginary axis is indicated", n_deg.saturating_sub(r2), eps));
+            }
+        }
+        if arr[r2][0].abs() <= zero_tol { break; } // the ε/auxiliary replacement failed (degenerate coefficients)
+        for col in 0..cols.saturating_sub(1) {
+            arr[row][col] = (arr[r2][0] * arr[r1][col + 1] - arr[r1][0] * arr[r2][col + 1]) / arr[r2][0];
+        }
+    }
+    let first_col: Vec<f64> = (0..rows).map(|k| arr[k][0]).collect();
+    let zeros_in_first_col = first_col.iter().filter(|v| v.abs() <= zero_tol).count();
+    let seq: Vec<f64> = first_col.iter().copied().filter(|v| v.abs() > zero_tol).collect();
+    let sign_changes = seq.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+    let stable = rows >= 2 && coeff_sign_changes == 0 && sign_changes == 0 && special.is_none() && zeros_in_first_col == 0;
+    RouthReport { stable, array: arr, sign_changes, coeff_sign_changes, special, zeros_in_first_col }
+}
+
+/// The LTI Lyapunov equation solved for the symmetric P: AᵀP + PA = −Q with Q = I (continuous) or
+/// AᵀPA − P = −Q (discrete). The unknowns are the m = n(n+1)/2 entries of the symmetric P; the
+/// operator maps symmetric matrices to symmetric matrices, so those entries give a square system
+/// solved by gaussian_elimination. Err when the system is singular (eigenvalue pairs λ_i + λ_j = 0,
+/// continuous, or products λ_iλ_j = 1, discrete — marginal modes) or when P is not positive
+/// definite (the certificate does not hold). Q = I is the canonical choice of the method.
+fn lyapunov_p(a: &[Vec<f64>], discrete: bool) -> Result<Vec<Vec<f64>>, String> {
+    let n = a.len();
+    if n == 0 || a.iter().any(|r| r.len() != n) { return Err("A must be square and non-empty".into()); }
+    let m = n * (n + 1) / 2;
+    // pair_of enumerates the upper triangle row-major and inverts itself: (i, j) with i ≤ j.
+    let pair_of = |k: usize| -> (usize, usize) {
+        let mut next = 0usize;
+        for j in 0..n { for i in 0..=j { if next == k { return (i, j); } next += 1; } }
+        (0, 0)
+    };
+    let at = mat_transpose(a);
+    let mut mat = vec![vec![0.0f64; m]; m];
+    let mut rhs = vec![0.0f64; m];
+    for r in 0..m { let (ri, rj) = pair_of(r); rhs[r] = if ri == rj { -1.0 } else { 0.0 }; }
+    for col in 0..m {
+        let (i, j) = pair_of(col);
+        let mut e = vec![vec![0.0f64; n]; n];
+        e[i][j] = 1.0; e[j][i] = 1.0;
+        let op: Vec<Vec<f64>> = if discrete {
+            let t = mat_mul(&mat_mul(&at, &e), a);
+            (0..n).map(|r| (0..n).map(|c| t[r][c] - e[r][c]).collect()).collect()
+        } else {
+            let t1 = mat_mul(&at, &e);
+            let t2 = mat_mul(&e, a);
+            (0..n).map(|r| (0..n).map(|c| t1[r][c] + t2[r][c]).collect()).collect()
+        };
+        for r in 0..m { let (ri, rj) = pair_of(r); mat[r][col] = op[ri][rj]; }
+    }
+    let sol = gaussian_elimination(&mat, &rhs).ok_or_else(|| "the Lyapunov equation is singular (eigenvalue pairs summing to zero, continuous, or products equal to 1, discrete — marginal modes): no P".to_string())?;
+    let mut p = vec![vec![0.0f64; n]; n];
+    for col in 0..m {
+        let (i, j) = pair_of(col);
+        p[i][j] = sol[col]; p[j][i] = sol[col];
+    }
+    if p.iter().any(|r| r.iter().any(|v| !v.is_finite())) { return Err("the Lyapunov solve produced non-finite entries".into()); }
+    let (cp, _) = faddeev_leverrier(&p).ok_or_else(|| "the solved P lost its squareness (internal error)".to_string())?;
+    let rs = durand_kerner(&cp, DK_DEFAULT_TOL, DK_DEFAULT_MAX_ITER);
+    if !rs.converged { return Err(format!("the eigenvalues of P did not converge (max residual {:.3e}): positive definiteness is unknown", rs.max_residual)); }
+    let scale_p = p.iter().flat_map(|r| r.iter()).fold(0.0f64, |m0, v| m0.max(v.abs()));
+    let pd_tol = 1e-9 * scale_p.max(1.0);
+    let pd = rs.roots.iter().all(|z| z.imag.abs() <= pd_tol * 1e3 && z.real > pd_tol);
+    if !pd { return Err("P is not positive definite within tolerance: A is not Hurwitz (continuous) / not Schur (discrete) for Q = I".into()); }
+    Ok(p)
+}
+
+/// Value of a polynomial at z = 1 (the sum of the coefficients).
+fn value_at_1(c: &[f64]) -> f64 { c.iter().sum() }
+
+/// Divide by (z − 1) (synthetic division, highest power first); the caller checks |p(1)| first.
+fn poly_div_z_minus_1(c: &[f64]) -> Vec<f64> {
+    if c.len() < 2 { return Vec::new(); }
+    let mut q = Vec::with_capacity(c.len() - 1);
+    q.push(c[0]);
+    for k in 1..c.len() - 1 { q.push(c[k] + q[k - 1]); }
+    q
+}
+
+/// Strip the s^k factors hiding in trailing ~zero coefficients (continuous). Returns (reduced, k).
+fn strip_s_factors(c: &[f64]) -> (Vec<f64>, usize) {
+    let scale = c.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let eps = EPS_PIVOT_REL * scale.max(1e-300);
+    let mut k = 0usize;
+    while k < c.len() && c[c.len() - 1 - k].abs() <= eps { k += 1; }
+    (c[..c.len() - k].to_vec(), k)
+}
+
+/// Steady-state error constants of the open loop L (position Kp = lim L, velocity Kv = lim s·L,
+/// acceleration Ka = lim s²·L for continuous; evaluated at z = 1 with the 1/T, 1/T² factors of the
+/// discrete definitions), with the system type (integrator count). An unbounded ideal limit is
+/// reported absent with that reason, never as an infinite or NaN value; a limit of exactly 0 is a
+/// finite result and is reported as 0.0.
+fn steady_state_constants(num: &[f64], den: &[f64], discrete: bool, sample_time: Option<f64>) -> serde_json::Value {
+    let lim = |m: usize, n_r: &[f64], zc: usize, d_r: &[f64], pc: usize, at1: bool| -> serde_json::Value {
+        // lim s^m·L = lim s^(m+zc−pc)·N_r(0)/D_r(0); D_r(0) ≠ 0 after the reduction
+        let e = (m + zc) as i64 - pc as i64;
+        let n0 = if at1 { value_at_1(n_r) } else { *n_r.last().unwrap_or(&0.0) };
+        let d0 = if at1 { value_at_1(d_r) } else { *d_r.last().unwrap_or(&0.0) };
+        if e > 0 {
+            serde_json::json!({ "value": 0.0, "reason": "the limit is 0 (more poles than (m + zeros) at the origin)" })
+        } else if e < 0 {
+            serde_json::json!({ "value": serde_json::Value::Null, "reason": "unbounded: the ideal limit is infinite (the loop has too few integrators for this input)" })
+        } else if d0.abs() > 1e-300 {
+            serde_json::json!({ "value": n0 / d0, "reason": "the limit evaluated at the reduced origin" })
+        } else {
+            serde_json::json!({ "value": serde_json::Value::Null, "reason": "the reduced denominator vanishes at the origin" })
+        }
+    };
+    if discrete {
+        // reduce both polynomials by their (z − 1) factors (deflation at z = 1)
+        let d_scale = den.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-300);
+        let n_scale = num.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-300);
+        let mut d_r = den.to_vec();
+        let mut pc = 0usize;
+        while d_r.len() > 1 && value_at_1(&d_r).abs() <= EPS_PIVOT_REL * d_scale { d_r = poly_div_z_minus_1(&d_r); pc += 1; }
+        let mut n_r = num.to_vec();
+        let mut zc = 0usize;
+        while n_r.len() > 1 && value_at_1(&n_r).abs() <= EPS_PIVOT_REL * n_scale { n_r = poly_div_z_minus_1(&n_r); zc += 1; }
+        let kp = lim(0, &n_r, zc, &d_r, pc, true);
+        let kv0 = lim(1, &n_r, zc, &d_r, pc, true);
+        let ka0 = lim(2, &n_r, zc, &d_r, pc, true);
+        let rescale = |v: serde_json::Value, power: u32| -> serde_json::Value {
+            match sample_time {
+                Some(t) if t > 0.0 && t.is_finite() => match v.get("value").and_then(|x| x.as_f64()) {
+                    Some(x) => serde_json::json!({ "value": x / t.powi(power as i32), "reason": v["reason"], "note": format!("divided by T^{} (T = {:.3e} s)", power, t) }),
+                    None => v,
+                },
+                _ => if v.get("value").map_or(false, |x| x.is_null()) && v["reason"].as_str().map_or(false, |r| r.contains("unbounded")) {
+                    v
+                } else {
+                    serde_json::json!({ "value": serde_json::Value::Null, "reason": "needs the sample time (the discrete velocity/acceleration constants carry a 1/T, respectively 1/T², factor); the model carries none" })
+                },
+            }
+        };
+        let kv = rescale(kv0, 1);
+        let ka = rescale(ka0, 2);
+        serde_json::json!({ "system_type": pc, "Kp": kp, "Kv": kv, "Ka": ka, "note": "steady-state error constants of the open loop L(z), evaluated at z = 1 (Kv, Ka carry the 1/T, 1/T² factors of the discrete definitions)" })
+    } else {
+        let (n_r, zc) = strip_s_factors(num);
+        let (d_r, pc) = strip_s_factors(den);
+        if d_r.is_empty() {
+            return serde_json::json!({ "value": serde_json::Value::Null, "reason": "the denominator is identically zero: L is not a valid transfer function" });
+        }
+        let kp = lim(0, &n_r, zc, &d_r, pc, false);
+        let kv = lim(1, &n_r, zc, &d_r, pc, false);
+        let ka = lim(2, &n_r, zc, &d_r, pc, false);
+        serde_json::json!({ "system_type": pc, "Kp": kp, "Kv": kv, "Ka": ka, "note": "steady-state error constants of the open loop L(s): e_p = 1/(1+Kp) for a step, e_v = 1/Kv for a ramp, e_a = 1/Ka for a parabola (unity feedback)" })
+    }
+}
+
+/// Wrap an angle difference to (−π, π].
+fn wrap_pi(d: f64) -> f64 {
+    let mut d = d;
+    while d > std::f64::consts::PI { d -= 2.0 * std::f64::consts::PI; }
+    while d < -std::f64::consts::PI { d += 2.0 * std::f64::consts::PI; }
+    d
+}
+
+fn pole_outside(p: &ComplexNumber, discrete: bool, tol: f64) -> bool {
+    if discrete { p.real.hypot(p.imag) > 1.0 + tol } else { p.real > tol }
+}
+
+fn pole_on_axis(p: &ComplexNumber, discrete: bool, tol: f64) -> bool {
+    if discrete { (p.real.hypot(p.imag) - 1.0).abs() <= tol } else { p.real.abs() <= tol }
+}
+
+/// Nyquist encirclement count of −1 by L over the stated grid (positive frequencies, doubled by
+/// the conjugate mirror). Returns (N, P, grid note). Err when the contour cannot be evaluated —
+/// an open-loop pole ON the contour (indentation not implemented) or unconverged poles (P unknown).
+fn nyquist_encirclements(num: &[f64], den: &[f64], discrete: bool, sample_time: Option<f64>) -> Result<(i32, usize, String), String> {
+    let poles = durand_kerner(den, DK_DEFAULT_TOL, DK_DEFAULT_MAX_ITER);
+    if !poles.converged { return Err(format!("the open-loop poles did not converge (max residual {:.3e}): the unstable-pole count P is unknown", poles.max_residual)); }
+    let p_rhp = poles.roots.iter().filter(|p| pole_outside(p, discrete, AXIS_TOL_DEFAULT)).count();
+    if poles.roots.iter().any(|p| pole_on_axis(p, discrete, AXIS_TOL_DEFAULT)) {
+        return Err("an open-loop pole lies on the contour (the imaginary axis / the unit circle): the Nyquist indentation around it is not implemented, so the encirclement count is not computed — the pole verdict stands".into());
+    }
+    let (w_start, w_end) = if discrete {
+        let t = sample_time.filter(|t| *t > 0.0 && t.is_finite()).ok_or_else(|| "discrete-time Nyquist needs the sample time".to_string())?;
+        let wn = std::f64::consts::PI / t;
+        (wn * MARGIN_GRID_START_RAD_S, wn)
+    } else { (MARGIN_GRID_START_RAD_S, MARGIN_GRID_END_RAD_S) };
+    let mut total = 0.0f64;
+    let mut prev: Option<(f64, f64)> = None;
+    for i in 0..MARGIN_GRID_POINTS {
+        let w = w_start * (w_end / w_start).powf(i as f64 / (MARGIN_GRID_POINTS - 1) as f64);
+        let (sre, sim) = if discrete {
+            let wt = w * sample_time.unwrap_or(1.0);
+            (wt.cos(), wt.sin())
+        } else { (0.0, w) };
+        let l = tf_eval(num, den, sre, sim).ok_or_else(|| format!("L has a pole on the grid at ω = {:.6} rad/s: the contour cannot be evaluated", w))?;
+        let pt = (l.0 + 1.0, l.1); // winding of L around −1 ⇔ winding of L+1 around the origin
+        if let Some(p0) = prev { total += wrap_pi(pt.1.atan2(pt.0) - p0.1.atan2(p0.0)); }
+        prev = Some(pt);
+    }
+    let n_enc = (total * 2.0 / std::f64::consts::TAU).round() as i32;
+    let grid_note = format!("encirclements counted over {:.2e}..{:.2e} rad/s ({} log points), doubled by the conjugate mirror; the arc at |ω| → ∞ contributes nothing for a strictly proper L", w_start, w_end, MARGIN_GRID_POINTS);
+    Ok((n_enc, p_rhp, grid_note))
+}
+
+fn type_rank(t: StabilityType) -> u8 {
+    match t { StabilityType::Unstable => 3, StabilityType::MarginallySatble => 2, StabilityType::AsymptoticallyStable => 1, _ => 0 }
+}
+
+fn rank_to_type(r: u8) -> StabilityType {
+    match r { 3 => StabilityType::Unstable, 2 => StabilityType::MarginallySatble, 1 => StabilityType::AsymptoticallyStable, _ => StabilityType::Unknown }
+}
+
+/// Everything AnalyzeStability needs, gathered from the action input and/or a stored graph.
+/// Nothing is defaulted silently: an absent model is an absent field with a stated reason.
+struct StabilityRequest {
+    system_name: String,
+    tf: Option<TransferFunctionModel>,
+    ss: Option<StateSpaceModel>,
+    feedback: Option<TransferFunctionModel>,
+    close_loop: bool,
+    feedback_positive: bool,
+    loop_gain: Option<f64>,
+    discrete: bool,
+    sample_time: Option<f64>,
+    method: StabilityMethod,
+    tolerance: Option<f64>,
+    provenance: String,
+}
+
+/// One analysis outcome: the (id-less) StabilityAnalysis, the open-loop report for query_result,
+/// the basis sentence, and a fatal error when NO verdict could be computed (the action then
+/// fails instead of reporting work it did not do).
+struct StabilityOutcome {
+    analysis: StabilityAnalysis,
+    open_loop_json: serde_json::Value,
+    basis: String,
+    fatal: Option<String>,
+}
+
+/// The AnalyzeStability computation over one gathered request: closure by convolution, poles by
+/// Faddeev–LeVerrier + Durand–Kerner, the Routh cross-check (continuous), margins by bisection on
+/// a stated grid, the error constants, and the method-specific extras (Nyquist count, Lyapunov
+/// certificate). Every absence carries its reason; a fatal means NO verdict was computed.
+fn compute_stability(req: &StabilityRequest) -> StabilityOutcome {
+    let root_tol = req.tolerance.filter(|t| t.is_finite() && *t > 0.0).unwrap_or(DK_DEFAULT_TOL);
+    let axis_tol = AXIS_TOL_DEFAULT;
+    let discrete = req.discrete;
+    let mut notes: Vec<String> = Vec::new();
+    let mut absent: Vec<String> = Vec::new();
+    let mut fatal: Option<String> = None;
+    notes.push(format!("models read from {}", req.provenance));
+    if let Some(t) = req.tolerance {
+        notes.push(format!("the caller tolerance {t} is honoured as the Durand–Kerner step tolerance (default {:.0e} relative to the coefficient scale); the boundary classification width is {:.0e}", DK_DEFAULT_TOL, axis_tol));
+    }
+    if req.ss.as_ref().map_or(false, |s| s.a_matrix.is_empty()) { notes.push("the state-space model has an empty A matrix — not usable".into()); }
+    let ss: Option<&StateSpaceModel> = req.ss.as_ref().filter(|s| !s.a_matrix.is_empty());
+
+    // ── forward path: the transfer function if usable, else the SISO state-space conversion ──
+    let mut fwd: Option<(Vec<f64>, Vec<f64>)> = req.tf.as_ref().and_then(tf_coeffs);
+    if req.tf.is_some() && fwd.is_none() {
+        notes.push("the transfer-function model carries neither a denominator with a nonzero leading coefficient nor poles with a dc_gain to expand — unusable".into());
+    }
+    if fwd.is_none() {
+        if let Some(s) = ss {
+            match ss_siso_to_tf(&s.a_matrix, &s.b_matrix, &s.c_matrix, &s.d_matrix) {
+                Ok((n, d)) => {
+                    fwd = Some((n, d));
+                    notes.push("the state-space model was converted to its SISO transfer function (ss_siso_to_tf: numerator from the Faddeev–LeVerrier adjugate) for the loop algebra".into());
+                }
+                Err(e) => absent.push(format!("no transfer function from the state-space model ({e}): pole analysis on A still runs; margins and error constants are absent")),
+            }
+        }
+    } else if ss.is_some() {
+        notes.push("both a transfer function and a state-space model were given: the loop algebra uses the transfer function; the poles of A are computed as a cross-check".into());
+    }
+
+    // ── the open loop L and the characteristic polynomial ──
+    let k = match req.loop_gain { Some(v) if v.is_finite() => v, Some(_) => { absent.push("loop_gain was not a finite number: treated as absent (k = 1)".into()); 1.0 } None => 1.0 };
+    let h: Option<(Vec<f64>, Vec<f64>)> = req.feedback.as_ref().and_then(tf_coeffs);
+    if req.feedback.is_some() {
+        if h.is_none() {
+            if req.close_loop {
+                fatal = Some("close_loop was declared with a feedback element H, but H carries no usable polynomial (no denominator with a nonzero leading coefficient and no poles with a dc_gain): the closure was not fabricated".into());
+            } else {
+                notes.push("a feedback element H was given but close_loop = false: H was read and NOT applied (set close_loop = true to close the loop through it)".into());
+            }
+        }
+    } else if req.close_loop {
+        notes.push("no feedback element was given: the closure uses unity feedback (H = 1)".into());
+    }
+    let (l_num, l_den) = match (&fwd, &h) {
+        (Some((n, d)), Some((nh, dh))) => (poly_scale(&poly_mul(n, nh), k), poly_mul(d, dh)),
+        (Some((n, d)), None) => (poly_scale(n, k), d.clone()),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let closure_stmt: String;
+    let char_poly: Option<Vec<f64>>;
+    if !req.close_loop {
+        match &fwd {
+            Some((_, d)) => { closure_stmt = "not closed: the poles of the transfer function AS GIVEN are the analysed poles (close_loop = false)".to_string(); char_poly = Some(d.clone()); }
+            None => { closure_stmt = "no forward transfer function: the poles come from the state-space A matrix".to_string(); char_poly = None; }
+        }
+    } else {
+        match (&fwd, &h) {
+            (Some((n, d)), Some((nh, dh))) => {
+                closure_stmt = format!("closed loop through H with {} feedback: characteristic polynomial = D·D_h {} k·N·N_h, with k = {}, all products by convolution", if req.feedback_positive { "POSITIVE" } else { "negative" }, if req.feedback_positive { "−" } else { "+" }, k);
+                let ddh = poly_mul(d, dh);
+                let nnh = poly_scale(&poly_mul(n, nh), k);
+                char_poly = Some(if req.feedback_positive { poly_sub(&ddh, &nnh) } else { poly_add(&ddh, &nnh) });
+            }
+            (Some((n, d)), None) => {
+                closure_stmt = format!("closed loop with unity {} feedback (H = 1): characteristic polynomial = D {} k·N, with k = {}", if req.feedback_positive { "POSITIVE" } else { "negative" }, if req.feedback_positive { "−" } else { "+" }, k);
+                let kn = poly_scale(n, k);
+                char_poly = Some(if req.feedback_positive { poly_sub(d, &kn) } else { poly_add(d, &kn) });
+            }
+            _ => { closure_stmt = "no forward transfer function: the poles come from the state-space A matrix (closing a state-space loop needs a controller model, which was not given)".to_string(); char_poly = None; }
+        }
+    }
+
+    // ── poles: Durand–Kerner on the characteristic polynomial; Faddeev–LeVerrier + Durand–Kerner on A ──
+    let char_roots = char_poly.as_ref().map(|c| durand_kerner(c, root_tol, DK_DEFAULT_MAX_ITER));
+    let ss_roots = ss.and_then(|s| faddeev_leverrier(&s.a_matrix)).map(|(cp, _)| durand_kerner(&cp, root_tol, DK_DEFAULT_MAX_ITER));
+    let mut used_src = "no characteristic polynomial and no state-space A produced roots".to_string();
+    let used: Option<&RootSolve> = if let Some(c) = char_roots.as_ref().filter(|c| c.converged) {
+        used_src = "the roots of the characteristic polynomial".to_string(); Some(c)
+    } else if let Some(s) = ss_roots.as_ref().filter(|s| s.converged) {
+        used_src = "the eigenvalues of A".to_string();
+        if char_roots.is_some() { notes.push("the characteristic-polynomial roots did not converge; the verdict uses the eigenvalues of A".into()); }
+        Some(s)
+    } else if let Some(c) = char_roots.as_ref() { used_src = "the UNCONVERGED roots of the characteristic polynomial".to_string(); Some(c) }
+    else if let Some(s) = ss_roots.as_ref() { used_src = "the UNCONVERGED eigenvalues of A".to_string(); Some(s) }
+    else { None };
+    if let (Some(c), Some(s)) = (char_roots.as_ref(), ss_roots.as_ref()) {
+        if c.converged && s.converged && !c.roots.is_empty() && c.roots.len() == s.roots.len() {
+            let mut matched = 0usize;
+            for a in &s.roots {
+                let scale = 1.0 + a.real.hypot(a.imag);
+                if c.roots.iter().any(|b| (a.real - b.real).hypot(a.imag - b.imag) <= 1e-6 * scale) { matched += 1; }
+            }
+            if matched == s.roots.len() {
+                notes.push(format!("cross-check: all {} eigenvalue(s) of A match the characteristic-polynomial roots within 1e-6 (relative)", matched));
+            } else {
+                notes.push(format!("CROSS-CHECK DISAGREEMENT: only {matched} of {} eigenvalue(s) of A match the characteristic-polynomial roots — the two models differ; the transfer function carries the verdict", s.roots.len()));
+            }
+        }
+    }
+
+    // ── verdict from the computed poles (continuous: Re < 0; discrete: |z| < 1); boundary poles are marginal ──
+    let mut is_stable = false;
+    let mut stype = StabilityType::Unknown;
+    let mut verdict_src = "no verdict: nothing converged".to_string();
+    if let Some(rs) = used {
+        if !rs.converged {
+            let dk_why = if rs.diverged { "the iteration diverged to non-finite values".to_string() }
+                else if rs.max_residual < 0.0 { format!("the {}-iteration ceiling was reached and every residual is non-finite", DK_DEFAULT_MAX_ITER) }
+                else { format!("the {}-iteration ceiling was reached with a max residual |p(z)| of {:.3e}", DK_DEFAULT_MAX_ITER, rs.max_residual) };
+            notes.push(format!("Durand–Kerner did not converge: {dk_why}; the returned pole estimates are flagged, not a verdict"));
+            if discrete && matches!(stype, StabilityType::Unknown) {
+                fatal = Some(format!("no stability verdict could be computed: the discrete-time poles did not converge ({dk_why}), and Routh–Hurwitz does not apply in the z-plane — nothing is invented"));
+            }
+        } else {
+            if rs.residual_converged {
+                notes.push("the roots converged by the backward-error (residual) criterion rather than the step tolerance — repeated roots are attained only to ~eps^(1/multiplicity), the residuals are at rounding level".into());
+            }
+            if rs.roots.is_empty() {
+                is_stable = true;
+                stype = StabilityType::AsymptoticallyStable;
+                verdict_src = "the characteristic polynomial has degree 0 (a static gain, no dynamics): vacuously stable".to_string();
+            } else {
+                let outside = rs.roots.iter().filter(|p| pole_outside(p, discrete, axis_tol)).count();
+                let on_axis = rs.roots.iter().filter(|p| pole_on_axis(p, discrete, axis_tol)).count();
+                if outside > 0 { stype = StabilityType::Unstable; }
+                else if on_axis > 0 { stype = StabilityType::MarginallySatble; }
+                else { is_stable = true; stype = StabilityType::AsymptoticallyStable; }
+                verdict_src = format!("{} computed pole(s) (Durand–Kerner step tolerance {:.0e}, ceiling {} iterations, converged in {} iterations, max residual {:.3e}; {} pole(s) on the stability boundary)", rs.roots.len(), root_tol, DK_DEFAULT_MAX_ITER, rs.iterations, rs.max_residual, on_axis);
+            }
+        }
+    }
+
+    // ── Routh–Hurwitz: the continuous cross-check (primary when the pole iteration failed) ──
+    let mut routh_array: Option<Vec<Vec<f64>>> = None;
+    if discrete {
+        absent.push("Routh–Hurwitz cross-check: it applies to continuous-time s-domain polynomials; this system is discrete-time — the z-plane pole magnitudes carry the verdict".into());
+    } else if let Some(cp) = &char_poly {
+        if cp.len() >= 2 {
+            let rr = routh_report(cp);
+            let special_txt = rr.special.as_deref().map(|s| format!("; {}", s)).unwrap_or_default();
+            let routh_stable = rr.stable;
+            if matches!(stype, StabilityType::Unknown) {
+                if rr.sign_changes > 0 || rr.coeff_sign_changes > 0 { stype = StabilityType::Unstable; }
+                else if rr.special.is_some() || rr.zeros_in_first_col > 0 { stype = StabilityType::MarginallySatble; }
+                else if routh_stable { is_stable = true; stype = StabilityType::AsymptoticallyStable; }
+                verdict_src = format!("the Routh–Hurwitz first column (the pole iteration did not converge: {} first-column sign change(s){})", rr.sign_changes, special_txt);
+            } else if routh_stable != is_stable {
+                notes.push(format!("CROSS-CHECK DISAGREEMENT: the poles say is_stable = {} ({}), the Routh array says asymptotically stable = {} ({} first-column sign change(s){})", is_stable, verdict_src, routh_stable, rr.sign_changes, special_txt));
+                notes.push("the pole verdict stands; the Routh array is attached for inspection".into());
+            } else {
+                notes.push(format!("Routh–Hurwitz cross-check agrees (is_stable = {}{}); the array is attached", is_stable, special_txt));
+            }
+            routh_array = Some(rr.array);
+        }
+    }
+
+    // ── margins on the open loop (bisection-refined) and the steady-state error constants ──
+    let margins = if l_den.len() >= 2 {
+        Some(open_loop_margins(&l_num, &l_den, discrete, req.sample_time))
+    } else {
+        if l_den.is_empty() {
+            absent.push("gain/phase margins absent: no transfer function for the open loop (a state-space model yields one only when it is SISO, and a closure needs a declared loop)".into());
+        } else {
+            absent.push("gain/phase margins absent: the open-loop transfer function has no dynamics (degree 0)".into());
+        }
+        None
+    };
+    let err_consts = if l_den.len() >= 2 {
+        steady_state_constants(&l_num, &l_den, discrete, req.sample_time)
+    } else {
+        serde_json::json!({ "value": serde_json::Value::Null, "reason": "no dynamic open-loop transfer function" })
+    };
+
+    // ── what the caller's method asked for ──
+    let method_name = format!("{:?}", req.method);
+    let mut nyquist_json = serde_json::Value::Null;
+    if matches!(req.method, StabilityMethod::NyquistCriterion) {
+        if l_den.len() >= 2 {
+            match nyquist_encirclements(&l_num, &l_den, discrete, req.sample_time) {
+                Ok((n_enc, p_rhp, grid)) => {
+                    let z_enc = n_enc + p_rhp as i32;
+                    nyquist_json = serde_json::json!({ "encirclements_N": n_enc, "open_loop_unstable_poles_P": p_rhp, "Z_equals_N_plus_P": z_enc, "stable_because_Z_is_zero": z_enc == 0, "grid": grid });
+                    notes.push(format!("Nyquist cross-check: N = {} clockwise encirclement(s) of −1, P = {} open-loop unstable pole(s) → Z = N + P = {} closed-loop unstable root(s): {}", n_enc, p_rhp, z_enc, if z_enc == 0 { "consistent with stability" } else { "consistent with instability" }));
+                    if (z_enc == 0) != is_stable && !matches!(stype, StabilityType::Unknown) {
+                        notes.push("CROSS-CHECK DISAGREEMENT: the Nyquist count and the pole verdict disagree (grid resolution, or a conditionally stable loop); the pole verdict stands".into());
+                    }
+                }
+                Err(e) => { nyquist_json = serde_json::json!({ "not_computed": e }); notes.push(format!("Nyquist encirclements not computed: {e}")); }
+            }
+        } else {
+            notes.push("the Nyquist criterion needs a transfer function for the loop; none is available".into());
+        }
+    }
+    let mut lyapunov_function: Option<String> = None;
+    if matches!(req.method, StabilityMethod::LyapunovDirect | StabilityMethod::LyapunovIndirect) {
+        match ss.map(|s| lyapunov_p(&s.a_matrix, discrete)) {
+            Some(Ok(p)) => {
+                lyapunov_function = Some(format!("V(x) = xᵀ·P·x solves {} with Q = I; P is positive definite (all eigenvalues > 1e-9·scale): {:?}", if discrete { "Aᵀ·P·A − P = −Q" } else { "Aᵀ·P + P·A = −Q" }, p));
+                if matches!(stype, StabilityType::Unknown) {
+                    is_stable = true;
+                    stype = StabilityType::AsymptoticallyStable;
+                    verdict_src = "the Lyapunov certificate (P positive definite)".to_string();
+                } else if !is_stable {
+                    notes.push("CROSS-CHECK DISAGREEMENT: the Lyapunov equation returned a positive-definite P (a stability certificate) while the pole verdict says unstable; the pole verdict stands".into());
+                } else {
+                    notes.push("the Lyapunov certificate agrees with the pole verdict".into());
+                }
+            }
+            Some(Err(e)) => notes.push(format!("the Lyapunov equation produced no certificate: {e}")),
+            None => notes.push("the Lyapunov method needs a square state-space A; the request carries none — no V(x) is claimed".into()),
+        }
+    }
+    match req.method {
+        StabilityMethod::EigenvalueAnalysis | StabilityMethod::RouthHurwitz | StabilityMethod::BodeAnalysis
+        | StabilityMethod::NyquistCriterion | StabilityMethod::LyapunovDirect | StabilityMethod::LyapunovIndirect => {}
+        _ => notes.push(format!("the method {method_name} is not implemented numerically in this pipeline: the verdict above comes from the computed poles/Routh of the given model, NOT from {method_name} (no language model was asked)")),
+    }
+    if matches!(req.method, StabilityMethod::BodeAnalysis) {
+        notes.push("the Bode margin test presupposes an open-loop-stable L; the closed-loop pole verdict is the authoritative one here".into());
+    }
+
+    // ── the result object ──
+    let mut poles: Vec<Pole> = used.map(|rs| rs.roots.iter().cloned().map(|p| pole_from(p, discrete)).collect()).unwrap_or_default();
+    mark_dominant(&mut poles, discrete);
+    if discrete { notes.push("discrete time: stable strictly inside the unit circle; ω_n/ζ are 0 (pole_from leaves them 0 — they need the sample time)".into()); }
+    if matches!(stype, StabilityType::Unknown) && fatal.is_none() {
+        fatal = Some(format!("no stability verdict could be computed from the given models ({}): {}{}", req.provenance, used_src, if discrete { " (discrete time — Routh–Hurwitz does not apply)" } else { "" }));
+    }
+    absent.push("disk margin: not implemented (it needs the peak-sensitivity optimisation); the gain and phase margins are reported instead".into());
+    let routh_attached = routh_array.is_some();
+    let analysis = StabilityAnalysis {
+        analysis_id: 0, // set by the caller (executor id)
+        system_name: req.system_name.clone(),
+        method: req.method.clone(),
+        is_stable,
+        stability_type: stype,
+        poles,
+        gain_margin_db: margins.as_ref().and_then(|m| m.gain_margin_db),
+        phase_margin_deg: margins.as_ref().and_then(|m| m.phase_margin_deg),
+        gain_crossover_freq_rad_s: margins.as_ref().and_then(|m| m.gain_crossover_freq_rad_s),
+        phase_crossover_freq_rad_s: margins.as_ref().and_then(|m| m.phase_crossover_freq_rad_s),
+        delay_margin_sec: margins.as_ref().and_then(|m| m.delay_margin_sec),
+        disk_margin: None,
+        lyapunov_function,
+        routh_array,
+        notes,
+    };
+    let open_loop_json = serde_json::json!({
+        "closure": closure_stmt,
+        "open_loop_tf": if l_den.is_empty() { serde_json::Value::Null } else { serde_json::json!({ "numerator": l_num, "denominator": l_den }) },
+        "margins": margins.map(|m| serde_json::json!({
+            "gain_margin_db": m.gain_margin_db,
+            "phase_margin_deg": m.phase_margin_deg,
+            "gain_crossover_freq_rad_s": m.gain_crossover_freq_rad_s,
+            "phase_crossover_freq_rad_s": m.phase_crossover_freq_rad_s,
+            "delay_margin_sec": m.delay_margin_sec,
+            "gain_crossovers_found": m.gain_crossovers_found,
+            "phase_crossovers_found": m.phase_crossovers_found,
+            "grid": m.grid_note,
+            "absent": m.absent_reasons,
+        })).unwrap_or(serde_json::Value::Null),
+        "steady_state_constants": err_consts,
+        "nyquist": nyquist_json,
+        "absent": absent,
+    });
+    let basis = format!("{} | {} | verdict from {} | routh cross-check {}", req.provenance, closure_stmt, verdict_src, if routh_attached { "attached" } else { "not applicable (discrete time or no polynomial)" });
+    StabilityOutcome { analysis, open_loop_json, basis, fatal }
+}
+
+/// Every stored loop of a control graph, as a StabilityRequest each: PlantNode content parsed as
+/// StateSpaceModel or TransferFunctionModel JSON (the SimulateResponse precedent), ControllerNode
+/// kp/ki/kd read as the ideal PID polynomial C(s) = (kd·s² + kp·s + ki)/s^m, and the loop tie from
+/// the FeedbackLoopNode's ClosedLoopWith (loop → plant) and Controls (controller → loop) edges.
+/// The stored loop is closed with unity feedback because the SensorNodes carry no coefficients
+/// (their content is a textual summary) — stated in the notes. Everything that cannot be read is
+/// reported in the notes, never silently skipped.
+fn loops_from_graph(graph: &ControlGraph) -> (Vec<StabilityRequest>, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut plants: HashMap<u64, (Option<StateSpaceModel>, Option<TransferFunctionModel>, Option<bool>, Option<f64>)> = HashMap::new();
+    for n in &graph.nodes {
+        if !matches!(n.node_type, ControlNodeType::PlantNode) { continue; }
+        let ss = serde_json::from_str::<StateSpaceModel>(&n.content).ok();
+        let tf = serde_json::from_str::<TransferFunctionModel>(&n.content).ok();
+        if ss.is_none() && tf.is_none() {
+            notes.push(format!("PlantNode {}: its content is not a StateSpaceModel/TransferFunctionModel JSON (create_graph writes a textual summary there) — this plant's coefficients are absent", n.node_id));
+        }
+        plants.insert(n.node_id, (ss, tf, n.is_discrete, n.sample_rate_hz.filter(|r| *r > 0.0).map(|r| 1.0 / r)));
+    }
+    let mut ctrls: HashMap<u64, (Option<(Vec<f64>, Vec<f64>)>, Option<bool>)> = HashMap::new();
+    for n in &graph.nodes {
+        if !matches!(n.node_type, ControlNodeType::ControllerNode) { continue; }
+        let (kp, ki, kd) = (n.kp, n.ki, n.kd);
+        if kp.is_none() && ki.is_none() && kd.is_none() {
+            notes.push(format!("ControllerNode {}: stores no kp/ki/kd — no controller polynomial (its transfer_functions live in the analysis result, not in the node)", n.node_id));
+            ctrls.insert(n.node_id, (None, n.is_discrete));
+        } else {
+            // ideal PID structure: C(s) = kd·s + kp + ki/s = (kd·s² + kp·s + ki)/s; without an integral
+            // or derivative term it is the plain gain kp (denominator [1], not [1, 0])
+            let m = if ki.is_some() || kd.is_some() { 1usize } else { 0 };
+            let num = if m == 1 {
+                trim_leading_zeros(vec![kd.unwrap_or(0.0), kp.unwrap_or(0.0), ki.unwrap_or(0.0)])
+            } else {
+                vec![kp.unwrap_or(0.0)]
+            };
+            let mut den = vec![1.0f64];
+            for _ in 0..m { den.push(0.0); }
+            ctrls.insert(n.node_id, (Some((num, den)), n.is_discrete));
+        }
+    }
+    let mut reqs: Vec<StabilityRequest> = Vec::new();
+    for n in &graph.nodes {
+        if !matches!(n.node_type, ControlNodeType::FeedbackLoopNode) { continue; }
+        let label = format!("loop {} ({})", n.node_id, n.content);
+        let plant_edges: Vec<&ControlGraphEdge> = graph.edges.iter().filter(|e| e.to_node == n.node_id && matches!(e.edge_type, ControlEdgeType::ClosedLoopWith)).collect();
+        if plant_edges.len() > 1 {
+            notes.push(format!("{label}: {} ClosedLoopWith edges name several plants; the first stored one is analysed (cascade composition is not performed)", plant_edges.len()));
+        }
+        let ctrl_edge = graph.edges.iter().find(|e| e.to_node == n.node_id && matches!(e.edge_type, ControlEdgeType::Controls));
+        let plant = plant_edges.first().and_then(|e| plants.get(&e.from_node)).cloned();
+        let Some((p_ss, p_tf, p_disc, p_st)) = plant else {
+            notes.push(format!("{label}: no plant reachable through a ClosedLoopWith edge — the loop cannot be analysed"));
+            continue;
+        };
+        let (c_poly, c_disc) = ctrl_edge.and_then(|e| ctrls.get(&e.from_node)).cloned().unwrap_or((None, None));
+        if p_ss.is_none() && p_tf.as_ref().map_or(true, |t| tf_coeffs(t).is_none()) {
+            notes.push(format!("{label}: the plant carries no usable model (no StateSpaceModel/TransferFunctionModel JSON) — the loop is skipped"));
+            continue;
+        }
+        let discrete = p_disc.unwrap_or(false);
+        let mixed_rate = c_disc.map_or(false, |cd| cd != discrete);
+        if mixed_rate { notes.push(format!("{label}: controller and plant disagree on discrete/continuous time (mixed-rate) — the loop is not closed; the plant is analysed as given")); }
+        if c_poly.is_none() && !mixed_rate {
+            notes.push(format!("{label}: no controller gains stored — the plant is analysed as given (no closure); a closure needs a ControllerNode with kp/ki/kd"));
+        }
+        if let Some(pt) = &p_tf {
+            match tf_coeffs(pt) {
+                Some((pn, pd)) => {
+                    let fwd_tf = if !mixed_rate {
+                        c_poly.as_ref().map(|(cn, cdn)| TransferFunctionModel { numerator: poly_mul(cn, &pn), denominator: poly_mul(cdn, &pd), ..Default::default() })
+                    } else { None };
+                    reqs.push(StabilityRequest {
+                        system_name: label,
+                        tf: Some(fwd_tf.unwrap_or_else(|| pt.clone())),
+                        ss: None,
+                        feedback: None,
+                        close_loop: fwd_tf.is_some(),
+                        feedback_positive: false,
+                        loop_gain: None,
+                        discrete,
+                        sample_time: p_st,
+                        method: StabilityMethod::EigenvalueAnalysis,
+                        tolerance: None,
+                        provenance: format!("the stored control graph ({})", graph.source_description),
+                    });
+                }
+                None => notes.push(format!("{label}: the plant's TransferFunctionModel JSON has neither a denominator with a nonzero leading coefficient nor poles with a dc_gain — unusable, the loop is skipped")),
+            }
+        } else if let Some(ps) = &p_ss {
+            match (ss_siso_to_tf(&ps.a_matrix, &ps.b_matrix, &ps.c_matrix, &ps.d_matrix), &c_poly) {
+                (Ok((pn, pd)), Some((cn, cdn))) if !mixed_rate => {
+                    notes.push(format!("{label}: closed with unity feedback — the loop's ClosedLoopWith/Controls edges declare it, and the stored SensorNodes carry no coefficients (their content is a textual summary), so no feedback element H exists to apply"));
+                    reqs.push(StabilityRequest {
+                        system_name: label,
+                        tf: Some(TransferFunctionModel { numerator: poly_mul(cn, &pn), denominator: poly_mul(cdn, &pd), ..Default::default() }),
+                        ss: None,
+                        feedback: None,
+                        close_loop: true,
+                        feedback_positive: false,
+                        loop_gain: None,
+                        discrete,
+                        sample_time: p_st,
+                        method: StabilityMethod::EigenvalueAnalysis,
+                        tolerance: None,
+                        provenance: format!("the stored control graph ({})", graph.source_description),
+                    });
+                }
+                (Ok((pn, pd)), _) => {
+                    notes.push(format!("{label}: no controller gains (or mixed rates) — the plant's SISO transfer function is analysed as given (no closure)"));
+                    reqs.push(StabilityRequest {
+                        system_name: label,
+                        tf: Some(TransferFunctionModel { numerator: pn, denominator: pd, ..Default::default() }),
+                        ss: None,
+                        feedback: None,
+                        close_loop: false,
+                        feedback_positive: false,
+                        loop_gain: None,
+                        discrete,
+                        sample_time: p_st,
+                        method: StabilityMethod::EigenvalueAnalysis,
+                        tolerance: None,
+                        provenance: format!("the stored control graph ({})", graph.source_description),
+                    });
+                }
+                (Err(e), _) => {
+                    notes.push(format!("{label}: the plant state-space model is not SISO ({e}) — poles of A are analysed without loop algebra"));
+                    reqs.push(StabilityRequest {
+                        system_name: label,
+                        tf: None,
+                        ss: Some(ps.clone()),
+                        feedback: None,
+                        close_loop: false,
+                        feedback_positive: false,
+                        loop_gain: None,
+                        discrete,
+                        sample_time: p_st,
+                        method: StabilityMethod::EigenvalueAnalysis,
+                        tolerance: None,
+                        provenance: format!("the stored control graph ({})", graph.source_description),
+                    });
+                }
+            }
+        }
+    }
+    (reqs, notes)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -3858,6 +4974,248 @@ mod math_tests {
         assert!(close(k, 1.0, 1e-3));
         assert!(l > 0.3 && l < 1.2, "L {}", l);
         assert!(t > 1.0 && t < 4.0, "T {}", t);
+    }
+
+    // ── AnalyzeStability (2026-12-11): closure, root finding, Routh, margins, constants ──
+
+    fn req_tf(num: &[f64], den: &[f64], close_loop: bool) -> StabilityRequest {
+        StabilityRequest {
+            system_name: "test".into(),
+            tf: Some(TransferFunctionModel { numerator: num.to_vec(), denominator: den.to_vec(), ..Default::default() }),
+            ss: None, feedback: None, close_loop, feedback_positive: false, loop_gain: None,
+            discrete: false, sample_time: None,
+            method: StabilityMethod::EigenvalueAnalysis, tolerance: None,
+            provenance: "test".into(),
+        }
+    }
+
+    #[test]
+    fn unity_feedback_closure_moves_the_pole() {
+        // L = 1/(s+1), unity negative feedback: char = (s+1) + 1 = s + 2 → pole at −2 (hand-derived)
+        let out = compute_stability(&req_tf(&[1.0], &[1.0, 1.0], true));
+        assert!(out.fatal.is_none());
+        assert!(out.analysis.is_stable);
+        assert!(matches!(out.analysis.stability_type, StabilityType::AsymptoticallyStable));
+        assert_eq!(out.analysis.poles.len(), 1);
+        assert!(close(out.analysis.poles[0].value.real, -2.0, 1e-7), "pole {:?}", out.analysis.poles[0].value);
+        assert!(out.analysis.routh_array.is_some()); // continuous → the Routh cross-check is attached
+    }
+
+    #[test]
+    fn feedback_sign_flips_the_closure() {
+        // L = 1/(s+1), POSITIVE feedback: char = (s+1) − 1 = s → pole at 0 → marginal, not asymptotic
+        let mut req = req_tf(&[1.0], &[1.0, 1.0], true);
+        req.feedback_positive = true;
+        let out = compute_stability(&req);
+        assert!(out.fatal.is_none());
+        assert!(matches!(out.analysis.stability_type, StabilityType::MarginallySatble));
+        assert!(close(out.analysis.poles[0].value.real, 0.0, 1e-7));
+    }
+
+    #[test]
+    fn imaginary_axis_pair_is_marginal_not_stable() {
+        // L = 1/(s²+1), unity feedback: char = s² + 2 → poles ±j√2 on the imaginary axis → marginal
+        let out = compute_stability(&req_tf(&[1.0], &[1.0, 0.0, 1.0], true));
+        assert!(out.fatal.is_none());
+        assert!(!out.analysis.is_stable);
+        assert!(matches!(out.analysis.stability_type, StabilityType::MarginallySatble));
+        // Routh on s²+2 = [1, 0, 2]: the all-zero s¹ row is replaced by d/ds of the auxiliary polynomial
+        let rr = routh_report(&[1.0, 0.0, 2.0]);
+        assert!(!rr.stable);
+        assert!(rr.special.as_ref().unwrap().contains("all-zero row"), "{}", rr.special.as_ref().unwrap());
+    }
+
+    #[test]
+    fn discrete_pole_outside_the_unit_circle_is_unstable() {
+        // char z − 1.5 (transfer function as given, close_loop = false): |1.5| > 1 → unstable
+        let mut req = req_tf(&[1.0], &[1.0, -1.5], false);
+        req.discrete = true;
+        req.tf.as_mut().unwrap().is_discrete = true;
+        let out = compute_stability(&req);
+        assert!(out.fatal.is_none());
+        assert!(!out.analysis.is_stable);
+        assert!(matches!(out.analysis.stability_type, StabilityType::Unstable));
+        assert!(close(out.analysis.poles[0].value.real, 1.5, 1e-9));
+        assert!(out.analysis.routh_array.is_none()); // discrete → Routh absent with the reason
+        assert!(out.analysis.notes.iter().any(|n| n.contains("Routh")));
+    }
+
+    #[test]
+    fn state_space_closure_faddeev_then_durand_kerner() {
+        // A = [[0,1],[−2,−3]] → G = 1/(s²+3s+2); unity feedback: char = s²+3s+3
+        // poles (−3 ± j√3)/2 = −1.5 ± 0.8660j; ωn = √3, ζ = 3/(2√3) ≈ 0.8660 (hand-derived)
+        let req = StabilityRequest {
+            system_name: "ss".into(),
+            tf: None,
+            ss: Some(StateSpaceModel {
+                a_matrix: vec![vec![0.0, 1.0], vec![-2.0, -3.0]],
+                b_matrix: vec![vec![0.0], vec![1.0]],
+                c_matrix: vec![vec![1.0, 0.0]],
+                d_matrix: vec![vec![0.0]],
+                ..Default::default()
+            }),
+            feedback: None, close_loop: true, feedback_positive: false, loop_gain: None,
+            discrete: false, sample_time: None,
+            method: StabilityMethod::EigenvalueAnalysis, tolerance: None,
+            provenance: "test".into(),
+        };
+        let out = compute_stability(&req);
+        assert!(out.fatal.is_none() && out.analysis.is_stable);
+        let p = &out.analysis.poles;
+        assert_eq!(p.len(), 2);
+        assert!(p.iter().all(|z| close(z.value.real, -1.5, 1e-6)), "{:?}", p.iter().map(|z| z.value.real).collect::<Vec<_>>());
+        assert!(p.iter().all(|z| close(z.value.imag.abs(), (3.0f64).sqrt() / 2.0, 1e-6)));
+        assert!(p.iter().all(|z| close(z.natural_freq_rad_s, 3.0f64.sqrt(), 1e-6)));
+        assert!(p.iter().all(|z| close(z.damping_ratio, 3.0 / (2.0 * 3.0f64.sqrt()), 1e-6)));
+    }
+
+    #[test]
+    fn margins_of_twelve_over_cubic_and_error_constants() {
+        // L = 12/(s+2)³ = 12/(s³+6s²+12s+8), assessed as given (close_loop = false)
+        // ω_pc = 2√3 (three equal lags of 60°), |L(ω_pc)| = 12/64 → GM = 20·log10(64/12) ≈ 14.54 dB
+        // |L| = 1 at ω_gc = √(12^{2/3} − 4) ≈ 1.114; PM = 180 − 3·atan(ω_gc/2) ≈ 92.7°
+        // type 0: Kp = 12/8 = 1.5; Kv, Ka finite zeros of 0 (more poles at the origin than asked)
+        let out = compute_stability(&req_tf(&[12.0], &[1.0, 6.0, 12.0, 8.0], false));
+        assert!(out.fatal.is_none() && out.analysis.is_stable); // (s+2)³: triple root, backward-error convergence
+        let gm = out.analysis.gain_margin_db.expect("gm");
+        assert!(close(gm, 20.0 * (64.0f64 / 12.0).log10(), 0.05), "gm {gm}");
+        let wpc = out.analysis.phase_crossover_freq_rad_s.expect("wpc");
+        assert!(close(wpc, 2.0 * 3.0f64.sqrt(), 0.01), "wpc {wpc}");
+        let pm = out.analysis.phase_margin_deg.expect("pm");
+        assert!(pm > 90.0 && pm < 95.0, "pm {pm}");
+        let wg = out.analysis.gain_crossover_freq_rad_s.expect("wg");
+        assert!(close(wg, ((12.0f64).powf(2.0 / 3.0) - 4.0).sqrt(), 0.01), "wg {wg}");
+        let delay = out.analysis.delay_margin_sec.expect("delay");
+        assert!(delay > 0.0);
+        let consts = &out.open_loop_json["steady_state_constants"];
+        assert_eq!(consts["system_type"], 0);
+        assert_eq!(consts["Kp"]["value"].as_f64(), Some(1.5));
+        assert_eq!(consts["Kv"]["value"].as_f64(), Some(0.0));
+        assert_eq!(consts["Ka"]["value"].as_f64(), Some(0.0));
+    }
+
+    #[test]
+    fn type_one_velocity_constant() {
+        // L = 5/(s(s+2)): den = s² + 2s = [1, 2, 0]; one integrator → type 1
+        // Kv = 5/2 = 2.5; Kp unbounded (absent with the reason); Ka = 0 (finite)
+        let out = compute_stability(&req_tf(&[5.0], &[1.0, 2.0, 0.0], false));
+        let c = &out.open_loop_json["steady_state_constants"];
+        assert_eq!(c["system_type"], 1);
+        assert_eq!(c["Kv"]["value"].as_f64(), Some(2.5));
+        assert!(c["Kp"]["value"].is_null(), "Kp {:?}", c["Kp"]);
+        assert_eq!(c["Ka"]["value"].as_f64(), Some(0.0));
+        // the char poly (as given) is s²+2s → poles 0 and −2 → a pole at the origin: marginal
+        assert!(matches!(out.analysis.stability_type, StabilityType::MarginallySatble));
+    }
+
+    #[test]
+    fn routh_reports_which_special_case() {
+        // s³+s²+s+1 = (s+1)(s²+1): the s¹ row pivots on 0 → ε replacement, no sign change → axis pair
+        let rr = routh_report(&[1.0, 1.0, 1.0, 1.0]);
+        assert!(!rr.stable && rr.sign_changes == 0);
+        assert!(rr.special.as_ref().unwrap().contains("zero first element"), "{}", rr.special.as_ref().unwrap());
+        // s⁴+2s²+1 = (s²+1)²: the s³ row vanishes entirely → auxiliary-polynomial replacement
+        let rr2 = routh_report(&[1.0, 0.0, 2.0, 0.0, 1.0]);
+        assert!(!rr2.stable);
+        assert!(rr2.special.as_ref().unwrap().contains("all-zero row"), "{}", rr2.special.as_ref().unwrap());
+        // a plain unstable cubic: 1·2 < 8 → two sign changes in the first column
+        let rr3 = routh_report(&[1.0, 1.0, 2.0, 8.0]);
+        assert!(!rr3.stable && rr3.sign_changes == 2);
+        // and a stable one: 2·3 > 1·4
+        let rr4 = routh_report(&[1.0, 2.0, 3.0, 4.0]);
+        assert!(rr4.stable && rr4.sign_changes == 0 && rr4.special.is_none());
+    }
+
+    #[test]
+    fn durand_kerner_reports_ceiling_and_residual() {
+        // ceiling 1 on the double-root (s+1)²: cannot meet the step tolerance → flagged with a residual
+        let rs = durand_kerner(&[1.0, 2.0, 1.0], 1e-13, 1);
+        assert!(!rs.converged && rs.ceiling_reached);
+        assert_eq!(rs.iterations, 1);
+        assert!(rs.max_residual.is_finite() && rs.max_residual >= 0.0);
+        // with the full ceiling the double root converges by the backward-error criterion
+        let rs2 = durand_kerner(&[1.0, 2.0, 1.0], 1e-13, DK_DEFAULT_MAX_ITER);
+        assert!(rs2.converged);
+        assert!(rs2.roots.iter().all(|z| close(z.real, -1.0, 1e-4) && z.imag.abs() < 1e-4), "{:?}", rs2.roots);
+    }
+
+    #[test]
+    fn lyapunov_direct_solves_for_p() {
+        // AᵀP + PA = −I for A = [[0,1],[−2,−3]], solved by hand: P = [[1.25, 0.25], [0.25, 0.25]]
+        let p = lyapunov_p(&[vec![0.0, 1.0], vec![-2.0, -3.0]], false).unwrap();
+        assert!(close(p[0][0], 1.25, 1e-9) && close(p[0][1], 0.25, 1e-9) && close(p[1][1], 0.25, 1e-9), "{:?}", p);
+        // A = [[1]] (unstable): 2p = −1 → p = −0.5, not positive definite → honest error
+        assert!(lyapunov_p(&[vec![1.0]], false).is_err());
+        // discrete A = [[0.5]]: 0.25p − p = −1 → p = 4/3, positive → certificate
+        let pd = lyapunov_p(&[vec![0.5]], true).unwrap();
+        assert!(close(pd[0][0], 4.0 / 3.0, 1e-9));
+    }
+
+    #[test]
+    fn no_model_anywhere_is_a_failure_not_a_verdict() {
+        let req = StabilityRequest {
+            system_name: "empty".into(),
+            tf: None, ss: None, feedback: None, close_loop: false, feedback_positive: false,
+            loop_gain: None, discrete: false, sample_time: None,
+            method: StabilityMethod::EigenvalueAnalysis, tolerance: None,
+            provenance: "test".into(),
+        };
+        let out = compute_stability(&req);
+        let f = out.fatal.expect("fatal");
+        assert!(f.contains("no stability verdict") && f.contains("state-space"), "{f}");
+        assert!(matches!(out.analysis.stability_type, StabilityType::Unknown));
+    }
+
+    #[test]
+    fn zeros_poles_gain_expand_into_polynomials() {
+        // G = 2(s+3)/((s+1)(s+2)) = (2s+6)/(s²+3s+2) (hand-multiplied)
+        let z = vec![ComplexNumber { real: -3.0, imag: 0.0 }];
+        let p = vec![ComplexNumber { real: -1.0, imag: 0.0 }, ComplexNumber { real: -2.0, imag: 0.0 }];
+        let (num, den) = zp_to_tf(&z, &p, 2.0).unwrap();
+        assert_eq!(num, vec![2.0, 6.0]);
+        assert_eq!(den, vec![1.0, 3.0, 2.0]);
+    }
+
+    #[test]
+    fn nyquist_counts_zero_encirclements_for_a_stable_loop() {
+        // L = 12/(s+2)³: GM > 0, PM > 0 → the Nyquist plot stays off −1 → N = 0, P = 0, Z = 0
+        let (n, p, _grid) = nyquist_encirclements(&[12.0], &[1.0, 6.0, 12.0, 8.0], false, None).unwrap();
+        assert_eq!((n, p), (0, 0));
+    }
+
+    #[test]
+    fn caller_tolerance_is_reported_not_dropped() {
+        let mut req = req_tf(&[1.0], &[1.0, 1.0], true);
+        req.tolerance = Some(1e-10);
+        let out = compute_stability(&req);
+        assert!(out.analysis.notes.iter().any(|n| n.contains("tolerance") && n.contains("honoured")), "{:?}", out.analysis.notes);
+    }
+
+    #[test]
+    fn graph_loop_closure_with_controller_gain() {
+        // PlantNode content = StateSpaceModel JSON for 1/(s+1); ControllerNode kp = 1; one FeedbackLoopNode
+        // → L = 1·1/(s+1) closed with unity feedback: char = s + 2 → stable at −2 (hand-derived)
+        let plant_json = serde_json::to_string(&StateSpaceModel {
+            a_matrix: vec![vec![-1.0]], b_matrix: vec![vec![1.0]], c_matrix: vec![vec![1.0]], d_matrix: vec![vec![0.0]],
+            ..Default::default()
+        }).unwrap();
+        let mut graph = ControlGraph::default();
+        graph.nodes = vec![
+            ControlGraphNode { node_id: 1, node_type: ControlNodeType::FeedbackLoopNode, content: "Loop".into(), ..Default::default() },
+            ControlGraphNode { node_id: 2, node_type: ControlNodeType::PlantNode, content: plant_json, ..Default::default() },
+            ControlGraphNode { node_id: 3, node_type: ControlNodeType::ControllerNode, content: "Controller".into(), kp: Some(1.0), ..Default::default() },
+        ];
+        graph.edges = vec![
+            ControlGraphEdge { edge_id: 1, from_node: 1, to_node: 2, edge_type: ControlEdgeType::ClosedLoopWith, ..Default::default() },
+            ControlGraphEdge { edge_id: 2, from_node: 3, to_node: 1, edge_type: ControlEdgeType::Controls, ..Default::default() },
+        ];
+        let (reqs, notes) = loops_from_graph(&graph);
+        assert!(notes.is_empty(), "{:?}", notes);
+        assert_eq!(reqs.len(), 1);
+        assert!(reqs[0].close_loop);
+        let out = compute_stability(&reqs[0]);
+        assert!(out.fatal.is_none() && out.analysis.is_stable);
+        assert!(close(out.analysis.poles[0].value.real, -2.0, 1e-7));
     }
 }
 

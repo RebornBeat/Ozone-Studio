@@ -152,6 +152,23 @@ pub enum EEGAction {
         pre_event: f32,
         #[serde(default)]
         post_event: f32,
+        /// 2026-12-11 (register: the arm returned empty epoch shells and never touched the recording): baseline window in
+        /// SECONDS relative to the event onset (start, end) — the per-channel mean over it is subtracted from the whole
+        /// epoch (ComputeERP's `baseline` convention). None = no correction, stated as such in the result.
+        #[serde(default)]
+        baseline: Option<(f32, f32)>,
+        /// 2026-12-11: channels to cut, by name (every channel of the recording when None or empty). Requested names not
+        /// in the recording are reported in `channels_not_found`.
+        #[serde(default)]
+        channels: Option<Vec<String>>,
+        /// 2026-12-11: peak-to-peak rejection threshold in the channels' own unit, measured per epoch after baseline
+        /// correction; an exceeding channel rejects the epoch with the measured value.
+        #[serde(default)]
+        amplitude_threshold: Option<f64>,
+        /// 2026-12-11: keep a window that falls partly outside the recording, clipped to it, instead of rejecting it (a
+        /// wholly outside window is always rejected — it holds no sample). The rule applied is stated in the result.
+        #[serde(default)]
+        allow_partial: bool,
     },
 
     /// Compute event-related potentials
@@ -633,18 +650,97 @@ pub struct EpochExtractionResult {
     pub epochs: Vec<Epoch>,
     pub total_epochs: usize,
     pub rejected_epochs: usize,
+    // 2026-12-11 (register: the recording was never touched; empty epoch shells): the facts a cut must state to be checkable.
+    /// the sample rate(s) the epochs were cut at (one per rate group of the recording)
+    #[serde(default)]
+    pub sample_rates: Vec<f64>,
+    /// the applied window (s before, s after the onset — the legacy ≤ 0 defaults 0.2/0.8 when the caller stated those)
+    #[serde(default)]
+    pub window: Option<(f32, f32)>,
+    /// how a window partly or wholly outside the recording was handled: "rejected" or "kept_clipped"
+    #[serde(default)]
+    pub partial_policy: String,
+    /// the baseline handling: the stated window and correction, or the reason none was applied
+    #[serde(default)]
+    pub baseline: Value,
+    /// every rejection: the epoch and event index, the rule, the reason and the measured value
+    #[serde(default)]
+    pub rejections: Vec<Value>,
+    /// channels cut per epoch (after selection, in recording order)
+    #[serde(default)]
+    pub channels: Vec<String>,
+    /// channel → unit, as the recording states it
+    #[serde(default)]
+    pub units: HashMap<String, String>,
+    /// requested channels not present in the recording (absent, with that as the stated reason)
+    #[serde(default)]
+    pub channels_not_found: Vec<String>,
+    /// epochs the stated baseline window could not be applied to (no sample of it inside the epoch, or a non-finite mean)
+    #[serde(default)]
+    pub epochs_without_baseline: usize,
+    /// non-finite samples across all epochs — counted, never passed off as measurements
+    #[serde(default)]
+    pub nonfinite_samples: usize,
+    /// exactly what was computed from what
+    #[serde(default)]
+    pub basis: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Epoch {
     pub epoch_id: String,
+    /// the event's kind as the input's `events` label it (the only kind the input carries)
     pub event_label: String,
+    /// the event onset in seconds from the recording start
     pub event_time: f32,
+    /// requested window start in seconds (event_time − pre); the sample bounds below are what was actually kept
     pub start_time: f32,
+    /// requested window end in seconds (event_time + post)
     pub end_time: f32,
+    /// the recording's own samples, per selected channel (channel name → samples)
     pub data: HashMap<String, Vec<f64>>,
     pub rejected: bool,
     pub rejection_reason: Option<String>,
+    // 2026-12-11 (register: the recording was never touched; empty epoch shells): the fields a cut must report to be checkable.
+    /// 0-based index of this epoch in the result (`epoch_id` is epoch_{epoch_index+1})
+    #[serde(default)]
+    pub epoch_index: usize,
+    /// 0-based index of the event in the input's `events` this epoch was cut around
+    #[serde(default)]
+    pub event_index: usize,
+    /// the sample rate this epoch was cut at (Hz) — one epoch per event per rate group of a multi-rate recording
+    #[serde(default)]
+    pub sample_rate: f64,
+    /// the event onset in samples: round(onset_s × sample_rate); the event's own sample (offset 0) is inside the window
+    #[serde(default)]
+    pub event_onset_sample: i64,
+    /// first sample index of the kept window, inclusive (0 = recording start); a wholly outside rejected window reports its requested bound (which may be negative)
+    #[serde(default)]
+    pub first_sample: i64,
+    /// last sample index of the kept window, INCLUSIVE
+    #[serde(default)]
+    pub last_sample: i64,
+    /// samples per channel (last_sample − first_sample + 1)
+    #[serde(default)]
+    pub duration_samples: usize,
+    /// duration_samples / sample_rate
+    #[serde(default)]
+    pub duration_s: f64,
+    /// the baseline window (s relative to the onset) that was subtracted; None = not applied (the reason is in `baseline_note`)
+    #[serde(default)]
+    pub baseline_applied: Option<(f32, f32)>,
+    /// states the baseline handling: the window subtracted, or exactly why none was
+    #[serde(default)]
+    pub baseline_note: String,
+    /// true when a partly-outside window was kept clipped (allow_partial); the kept bounds are `first_sample`/`last_sample`
+    #[serde(default)]
+    pub clipped: bool,
+    /// the clip facts when kept clipped, None otherwise
+    #[serde(default)]
+    pub clip_note: Option<String>,
+    /// non-finite samples copied into this epoch — counted, never silently propagated as if measured
+    #[serde(default)]
+    pub nonfinite_samples: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1016,13 +1112,37 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             ("StageSleep", EEGResult::Sleep(result))
         }
 
+        // 2026-12-11 (register: an echo). The arm counted the events and returned an empty Epoch shell per one —
+        // `data: HashMap::new()`, nothing rejected, the recording never read. Now every epoch is cut from the recording's
+        // own samples (the raw channels, or a .edf/.bdf/.gdf/.vhdr/.set path read natively whole): per event the window is
+        // [onset − pre, onset + post] at the recording's own sample rate (bounds rounded to the nearest sample, the
+        // event's own sample included, the last index inclusive), the samples of every selected channel are copied, the
+        // stated baseline mean is subtracted per channel, the stated peak-to-peak threshold is applied with the measured
+        // value, and a window outside the recording is rejected — or kept clipped when allow_partial says so — each
+        // rejection with the event index, the window, the recording length and the measured value. Non-finite samples are
+        // counted and named. A recording that cannot be read is an error naming what is needed — never a success with
+        // shells.
         EEGAction::ExtractEpochs {
             eeg_data,
             events,
             pre_event,
             post_event,
+            baseline,
+            channels,
+            amplitude_threshold,
+            allow_partial,
         } => {
-            let result = extract_epochs(&eeg_data, &events, pre_event, post_event).await?;
+            let result = extract_epochs(
+                &eeg_data,
+                &events,
+                pre_event,
+                post_event,
+                baseline,
+                channels.as_deref(),
+                amplitude_threshold,
+                allow_partial,
+            )
+            .await?;
             ("ExtractEpochs", EEGResult::Epochs(result))
         }
 
@@ -1630,35 +1750,411 @@ async fn stage_sleep(
     })
 }
 
+/// 2026-12-11 (ExtractEpochs): one sampling-rate group of the recording, WHOLE (sample index 0 = the recording's first
+/// sample), so the sample indices of a cut are exact. Raw channels are used as carried; the native readers the Measure
+/// action already uses supply file recordings (.edf/.bdf/.gdf/.vhdr/.set).
+struct EpochRecording {
+    sample_rate: f64,
+    channels: Vec<ChannelData>,
+}
+
+/// 2026-12-11 (ExtractEpochs): the recording the epochs are cut from. A URL or an unknown format is an ERROR naming what
+/// is needed — the action cannot cut without samples, and nothing is decoded by guessing. Returns the rate groups (a
+/// multi-rate file is grouped per rate, nothing resampled or dropped) and a source description for the result's basis.
+fn load_epoch_recordings(eeg: &EEGData) -> Result<(Vec<EpochRecording>, String), String> {
+    match eeg {
+        EEGData::Raw { channels, sample_rate, .. } => {
+            if !sample_rate.is_finite() || *sample_rate <= 0.0 {
+                return Err(format!("ExtractEpochs needs a positive sample_rate to place a window in samples; the raw recording states {sample_rate}"));
+            }
+            if channels.is_empty() {
+                return Err("ExtractEpochs needs at least one channel of samples to cut from; the raw recording carries none".to_string());
+            }
+            Ok((vec![EpochRecording { sample_rate: *sample_rate as f64, channels: channels.clone() }], "the raw channels the input carried (EEGData::Raw)".to_string()))
+        }
+        EEGData::Url(_) => Err("ExtractEpochs needs the recording's samples: a URL is not fetched here — decode it to raw channels (EEGData::Raw) or a readable file path first".to_string()),
+        EEGData::FilePath(p) => {
+            let low = p.to_lowercase();
+            if low.ends_with(".edf") || low.ends_with(".bdf") {
+                let e = edf::open(p)?;
+                let raw = e.read_records(0, e.records)?; // whole recording; record 0 starts at sample 0 of every signal
+                let mut groups: std::collections::BTreeMap<u64, EpochRecording> = std::collections::BTreeMap::new();
+                let mut skipped: Vec<String> = Vec::new();
+                for (s, data) in e.signals.iter().zip(raw) {
+                    if s.is_annotation { skipped.push(format!("{} (EDF+ annotation signal, not data)", s.label)); continue; }
+                    if !(s.fs > 0.0) { skipped.push(format!("{} (sample rate {} — no sample can be placed in time)", s.label, s.fs)); continue; }
+                    let g = groups.entry(s.fs.to_bits()).or_insert(EpochRecording { sample_rate: s.fs, channels: Vec::new() });
+                    g.channels.push(ChannelData { name: s.label.clone(), data, unit: s.unit.clone() });
+                }
+                let recordings: Vec<EpochRecording> = groups.into_values().collect();
+                if recordings.is_empty() { return Err(format!("{p}: no data signal with a positive sample rate — nothing to cut epochs from")); }
+                let skipped_note = if skipped.is_empty() { "none".to_string() } else { skipped.join("; ") };
+                return Ok((recordings, format!("{p} read natively (edf.rs), whole recording, {} record(s); signals not cut: {skipped_note}", e.records)));
+            }
+            if low.ends_with(".gdf") {
+                let g = gdf::open(p)?;
+                let raw = g.read_span(0.0, g.duration_s())?; // t0 = 0 → whole records from record 0 → sample 0 of every signal
+                let mut groups: std::collections::BTreeMap<u64, EpochRecording> = std::collections::BTreeMap::new();
+                let mut skipped: Vec<String> = Vec::new();
+                for (s, data) in g.signals.iter().zip(raw) {
+                    if !(s.fs > 0.0) { skipped.push(format!("{} (sample rate {} — no sample can be placed in time)", s.label, s.fs)); continue; }
+                    let gr = groups.entry(s.fs.to_bits()).or_insert(EpochRecording { sample_rate: s.fs, channels: Vec::new() });
+                    gr.channels.push(ChannelData { name: s.label.clone(), data, unit: s.unit.clone() });
+                }
+                let recordings: Vec<EpochRecording> = groups.into_values().collect();
+                if recordings.is_empty() { return Err(format!("{p}: no signal with a positive sample rate — nothing to cut epochs from")); }
+                let skipped_note = if skipped.is_empty() { "none".to_string() } else { skipped.join("; ") };
+                return Ok((recordings, format!("{p} read natively (gdf.rs), whole recording, {} record(s) of {} s; signals not cut: {skipped_note}", g.records, g.record_s)));
+            }
+            if low.ends_with(".vhdr") {
+                let bv = brainvision::open(p)?;
+                if !(bv.fs > 0.0) { return Err(format!("{p}: the BrainVision header states sample rate {} — no sample can be placed in time", bv.fs)); }
+                let raw = bv.read_span(0, bv.n_samples)?; // samples [0, n_samples) — base 0
+                let channels = bv.channels.iter().zip(raw).map(|(c, d)| ChannelData { name: c.name.clone(), data: d, unit: c.unit.clone() }).collect::<Vec<_>>();
+                if channels.is_empty() { return Err(format!("{p}: the BrainVision header lists no channel — nothing to cut epochs from")); }
+                return Ok((vec![EpochRecording { sample_rate: bv.fs, channels }], format!("{p} read natively (brainvision.rs), whole recording, {} samples", bv.n_samples)));
+            }
+            if low.ends_with(".set") {
+                let r = read_eeglab(p)?;
+                if !(r.srate > 0.0) { return Err(format!("{p}: EEGLAB states srate {} — no sample can be placed in time", r.srate)); }
+                let data = r.span(0, r.pnts)?; // samples [0, pnts) — base 0
+                let channels = r.labels.iter().zip(data).map(|(n, d)| ChannelData { name: n.clone(), data: d, unit: "uV".into() }).collect::<Vec<_>>();
+                if channels.is_empty() { return Err(format!("{p}: no channel label for the {} sample row(s) read — nothing to cut epochs from", r.pnts)); }
+                return Ok((vec![EpochRecording { sample_rate: r.srate, channels }], format!("{p} read natively (matfile.rs + .fdt), whole recording, {} samples", r.pnts)));
+            }
+            Err(format!("ExtractEpochs needs raw channel data (EEGData::Raw) or a .edf/.bdf/.gdf/.vhdr/.set path this pipeline reads natively; {p} must be decoded by the reader that owns its format first — nothing is guessed here"))
+        }
+    }
+}
+
+/// 2026-12-11 (register: an echo — "the recording is never touched; empty epoch shells"). Supersedes the shell builder
+/// (which computed a seconds window and returned `data: HashMap::new()` per event, rejecting nothing): every epoch is CUT
+/// from the recording's own samples. The input's `events` list is the selection — every event in it is cut, none is
+/// skipped and nothing is capped. Index arithmetic: onset = round(onset_s × fs); first = onset − round(pre × fs);
+/// last = onset + round(post × fs), INCLUSIVE (so the event's own sample is in the window and the count is
+/// round(pre·fs) + round(post·fs) + 1); .round() is half away from zero; signed arithmetic throughout (onset − pre may
+/// fall before the first sample). A window wholly outside the recording (or a recording of no samples) is rejected; one
+/// partly outside is rejected unless `allow_partial` keeps it clipped. The recording length a window is checked against
+/// is the SHORTEST selected channel's length (a longer channel never makes a window valid for a shorter one).
+#[allow(clippy::unused_async)]
 async fn extract_epochs(
-    _eeg_data: &EEGData,
+    eeg_data: &EEGData,
     events: &[TimeMarker],
     pre_event: f32,
     post_event: f32,
+    baseline: Option<(f32, f32)>,
+    channel_sel: Option<&[String]>,
+    amplitude_threshold: Option<f64>,
+    allow_partial: bool,
 ) -> Result<EpochExtractionResult, String> {
+    // the caller's window; ≤ 0 keeps the legacy default (0.2 s before / 0.8 s after), stated in the result
     let pre = if pre_event <= 0.0 { 0.2 } else { pre_event };
     let post = if post_event <= 0.0 { 0.8 } else { post_event };
+    if !pre.is_finite() || !post.is_finite() {
+        return Err(format!("ExtractEpochs needs finite window times; stated pre_event {pre_event}, post_event {post_event}"));
+    }
+    if let Some((b0, b1)) = baseline {
+        if !b0.is_finite() || !b1.is_finite() { return Err(format!("ExtractEpochs needs a finite baseline window; stated ({b0}, {b1}) s")); }
+    }
+    let (recordings, source) = load_epoch_recordings(eeg_data)?;
 
-    let epochs: Vec<Epoch> = events
-        .iter()
-        .enumerate()
-        .map(|(i, event)| Epoch {
-            epoch_id: format!("epoch_{}", i + 1),
-            event_label: event.label.clone(),
-            event_time: event.time,
-            start_time: event.time - pre,
-            end_time: event.time + post,
-            data: HashMap::new(),
-            rejected: false,
-            rejection_reason: None,
-        })
-        .collect();
+    // per rate group: the selected channels as (data-map key, channel index), and the recording length (shortest selected channel)
+    let mut sels: Vec<Vec<(String, usize)>> = Vec::with_capacity(recordings.len());
+    let mut lens: Vec<usize> = Vec::with_capacity(recordings.len());
+    let mut not_found: Vec<String> = channel_sel.map(|c| c.to_vec()).unwrap_or_default();
+    let mut duplicate_keys: Vec<String> = Vec::new();
+    for rec in &recordings {
+        let mut sel: Vec<(String, usize)> = Vec::new();
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for (idx, ch) in rec.channels.iter().enumerate() {
+            let wanted = match channel_sel { None => true, Some(w) => w.iter().any(|name| name.as_str() == ch.name) };
+            if !wanted { continue; }
+            if channel_sel.is_some() { not_found.retain(|name| name.as_str() != ch.name); }
+            let c = seen.entry(ch.name.clone()).or_insert(0);
+            *c += 1;
+            let key = if *c == 1 { ch.name.clone() } else { let k = format!("{}#{}", ch.name, c); duplicate_keys.push(k.clone()); k };
+            sel.push((key, idx));
+        }
+        lens.push(sel.iter().map(|(_, i)| rec.channels[*i].data.len()).min().unwrap_or(0));
+        sels.push(sel);
+    }
+    if let Some(w) = channel_sel {
+        if sels.iter().all(|s| s.is_empty()) {
+            let available: Vec<String> = recordings.iter().flat_map(|r| r.channels.iter().map(|c| c.name.clone())).collect();
+            return Err(format!("none of the requested channels {w:?} is in the recording (available: {available:?})"));
+        }
+    }
+    let mut units: HashMap<String, String> = HashMap::new();
+    let mut channel_names: Vec<String> = Vec::new();
+    for (gi, rec) in recordings.iter().enumerate() {
+        for (key, idx) in &sels[gi] {
+            units.entry(key.clone()).or_insert_with(|| rec.channels[*idx].unit.clone());
+            if !channel_names.contains(key) { channel_names.push(key.clone()); }
+        }
+    }
+
+    let mut epochs: Vec<Epoch> = Vec::new();
+    let mut rejections: Vec<Value> = Vec::new();
+    let mut nonfinite_total = 0usize;
+    let mut without_baseline = 0usize;
+
+    for (ei, event) in events.iter().enumerate() {
+        for (gi, rec) in recordings.iter().enumerate() {
+            let sel = &sels[gi];
+            if sel.is_empty() { continue; } // this rate group holds none of the requested channels
+            let fs = rec.sample_rate;
+            let n = lens[gi];
+            let epoch_index = epochs.len();
+            let id = if recordings.len() > 1 { format!("epoch_{}@{}Hz", epoch_index + 1, fs) } else { format!("epoch_{}", epoch_index + 1) };
+
+            if !event.time.is_finite() {
+                // a non-finite onset places no window (a cast would silently land at sample 0)
+                let reason = format!("event {ei} (\"{}\") onset {} s is not finite — no window can be placed at {} Hz", event.label, event.time, fs);
+                rejections.push(serde_json::json!({"epoch_index": epoch_index, "event_index": ei, "event": event.label, "rule": "non-finite onset", "reason": reason}));
+                if baseline.is_some() { without_baseline += 1; }
+                epochs.push(Epoch {
+                    epoch_id: id, event_label: event.label.clone(), event_time: event.time,
+                    start_time: event.time, end_time: event.time, data: HashMap::new(),
+                    rejected: true, rejection_reason: Some(reason), epoch_index, event_index: ei,
+                    sample_rate: fs, event_onset_sample: 0, first_sample: 0, last_sample: 0,
+                    duration_samples: 0, duration_s: 0.0, baseline_applied: None,
+                    baseline_note: "no baseline applied — the onset is not finite".to_string(),
+                    clipped: false, clip_note: None, nonfinite_samples: 0,
+                });
+                continue;
+            }
+
+            // the window at the recording's own rate (see the doc comment for the rounding and inclusion rules)
+            let onset = (event.time as f64 * fs).round() as i64;
+            let first = onset - (pre as f64 * fs).round() as i64;
+            let last = onset + (post as f64 * fs).round() as i64; // inclusive
+            let c0 = first.max(0);
+            let c1 = (last + 1).min(n as i64).max(c0);
+            let count = (c1 - c0) as usize;
+            let wholly_outside = n == 0 || last < 0 || first >= n as i64;
+            let clipped_raw = !wholly_outside && (c0 != first || c1 != last + 1);
+
+            let mut rejected = false;
+            let mut rejection_reason: Option<String> = None;
+            if wholly_outside {
+                rejected = true;
+                let reason = format!(
+                    "event {ei} (\"{}\") window [{first}, {last}] samples ({:.6}–{:.6} s) lies wholly outside the recording ({} samples, 0..{n}, {} channel(s) at {} Hz)",
+                    event.label, first as f64 / fs, (last + 1) as f64 / fs, n, sel.len(), fs
+                );
+                rejections.push(serde_json::json!({
+                    "epoch_index": epoch_index, "event_index": ei, "event": event.label,
+                    "rule": "window wholly outside the recording", "requested_window_samples": [first, last],
+                    "recording_samples": n, "sample_rate_hz": fs, "reason": reason
+                }));
+                rejection_reason = Some(reason);
+            } else if clipped_raw && !allow_partial {
+                rejected = true;
+                let reason = format!(
+                    "event {ei} (\"{}\") window [{first}, {last}] samples ({:.6}–{:.6} s) falls partly outside the recording ({} samples, 0..{n}, {} channel(s) at {} Hz); the in-range samples [{c0}, {}] are kept on the epoch but it is rejected (allow_partial is false)",
+                    event.label, first as f64 / fs, (last + 1) as f64 / fs, n, sel.len(), fs, c1 - 1
+                );
+                rejections.push(serde_json::json!({
+                    "epoch_index": epoch_index, "event_index": ei, "event": event.label,
+                    "rule": "partial window rejected (allow_partial is false)", "requested_window_samples": [first, last],
+                    "recording_samples": n, "sample_rate_hz": fs, "available_samples": [c0, c1 - 1], "reason": reason
+                }));
+                rejection_reason = Some(reason);
+            }
+
+            // the samples themselves, per selected channel (a wholly outside window holds none; a rejected partial keeps
+            // its in-range samples so nothing measured is lost)
+            let mut data: HashMap<String, Vec<f64>> = HashMap::with_capacity(sel.len());
+            let mut nf_epoch = 0usize;
+            let mut nonfinite_channels: Vec<String> = Vec::new();
+            if !wholly_outside {
+                for (key, idx) in sel {
+                    let slice = &rec.channels[*idx].data[c0 as usize..c1 as usize];
+                    let nf = slice.iter().filter(|x| !x.is_finite()).count();
+                    if nf > 0 { nonfinite_channels.push(key.clone()); nf_epoch += nf; }
+                    data.insert(key.clone(), slice.to_vec());
+                }
+            }
+            nonfinite_total += nf_epoch;
+
+            // baseline: subtract the per-channel mean over the stated window (clipped to the kept epoch); none stated →
+            // nothing subtracted, and the output says so
+            let mut baseline_applied: Option<(f32, f32)> = None;
+            let baseline_note: String;
+            match baseline {
+                None => baseline_note = "no baseline window was stated in the input — no correction applied".to_string(),
+                Some(_) if wholly_outside => {
+                    baseline_note = "the stated baseline window holds no sample here — the epoch lies wholly outside the recording".to_string();
+                    without_baseline += 1;
+                }
+                Some((b0, b1)) => {
+                    let bf = onset + (b0 as f64 * fs).round() as i64;
+                    let bl = onset + (b1 as f64 * fs).round() as i64;
+                    let b0c = bf.max(c0);
+                    let b1c = bl.min(c1 - 1);
+                    if b1c < b0c {
+                        baseline_note = format!("the stated baseline window [{b0}, {b1}] s (samples [{bf}, {bl}]) holds no sample of the kept epoch [{c0}, {}] — no correction applied", c1 - 1);
+                        without_baseline += 1;
+                    } else {
+                        let cnt = (b1c - b0c + 1) as usize;
+                        let (o0, o1) = ((b0c - c0) as usize, (b1c - c0) as usize);
+                        let mut means: Vec<(String, f64)> = Vec::with_capacity(sel.len());
+                        let mut finite = true;
+                        for (key, _) in sel {
+                            let Some(v) = data.get(key) else { continue };
+                            let m = v[o0..=o1].iter().sum::<f64>() / cnt as f64;
+                            if !m.is_finite() { finite = false; break; }
+                            means.push((key.clone(), m));
+                        }
+                        if finite {
+                            for (key, m) in &means {
+                                if let Some(v) = data.get_mut(key) { for x in v.iter_mut() { *x -= *m; } }
+                            }
+                            baseline_applied = Some((b0, b1));
+                            baseline_note = format!("per-channel mean over [{b0}, {b1}] s (samples [{b0c}, {b1c}], {cnt} sample(s)) subtracted from the whole epoch");
+                        } else {
+                            baseline_note = "the baseline window holds non-finite samples — its mean is not a measurement, no correction applied".to_string();
+                            without_baseline += 1;
+                        }
+                    }
+                }
+            }
+
+            // the caller's amplitude threshold: peak-to-peak per channel, measured after baseline correction
+            if !rejected {
+                if let Some(thr) = amplitude_threshold {
+                    let mut exceeding: Vec<Value> = Vec::new();
+                    let mut worst: Option<(f64, String, String)> = None;
+                    for (key, idx) in sel {
+                        if nonfinite_channels.iter().any(|k| k == key) { continue; } // peak-to-peak is not a measurement there
+                        let Some(v) = data.get(key) else { continue };
+                        let mut mn = f64::INFINITY;
+                        let mut mx = f64::NEG_INFINITY;
+                        for &x in v { if x < mn { mn = x; } if x > mx { mx = x; } }
+                        let ptp = mx - mn;
+                        if ptp > thr {
+                            let unit = rec.channels[*idx].unit.clone();
+                            exceeding.push(serde_json::json!({"channel": key, "peak_to_peak": ptp, "unit": unit}));
+                            if worst.as_ref().map(|(w, _, _)| ptp > *w).unwrap_or(true) {
+                                worst = Some((ptp, key.clone(), rec.channels[*idx].unit.clone()));
+                            }
+                        }
+                    }
+                    if !nonfinite_channels.is_empty() {
+                        rejected = true;
+                        let reason = format!(
+                            "event {ei} (\"{}\"): {} non-finite sample(s) in the epoch on channel(s) {} — peak-to-peak is not a measurement there, the epoch is rejected (stated amplitude threshold {thr})",
+                            event.label, nf_epoch, nonfinite_channels.join(", ")
+                        );
+                        rejections.push(serde_json::json!({
+                            "epoch_index": epoch_index, "event_index": ei, "event": event.label,
+                            "rule": "amplitude threshold", "threshold": thr, "nonfinite_samples": nf_epoch,
+                            "channels": nonfinite_channels, "measured": Value::Null, "reason": reason.clone()
+                        }));
+                        rejection_reason = Some(reason);
+                    } else if !exceeding.is_empty() {
+                        rejected = true;
+                        let (ptp, key, unit) = worst.unwrap_or((f64::NAN, String::new(), String::new()));
+                        let reason = format!(
+                            "event {ei} (\"{}\"): peak-to-peak {ptp:.6} {unit} on \"{key}\" exceeds the stated amplitude threshold {thr} ({} channel(s) exceed; measured after baseline correction)",
+                            event.label, exceeding.len()
+                        );
+                        rejections.push(serde_json::json!({
+                            "epoch_index": epoch_index, "event_index": ei, "event": event.label,
+                            "rule": "amplitude threshold", "threshold": thr, "exceeding_channels": exceeding,
+                            "measured_peak_to_peak": ptp, "unit": unit, "reason": reason.clone()
+                        }));
+                        rejection_reason = Some(reason);
+                    }
+                }
+            }
+
+            let clip_note = if clipped_raw && allow_partial {
+                Some(format!("window [{first}, {last}] samples exceeds the recording ({} samples, 0..{n}); kept clipped to [{c0}, {}] (allow_partial)", n, c1 - 1))
+            } else { None };
+
+            epochs.push(Epoch {
+                epoch_id: id,
+                event_label: event.label.clone(),
+                event_time: event.time,
+                start_time: event.time - pre,
+                end_time: event.time + post,
+                data,
+                rejected,
+                rejection_reason,
+                epoch_index,
+                event_index: ei,
+                sample_rate: fs,
+                event_onset_sample: onset,
+                first_sample: if wholly_outside { first } else { c0 },
+                last_sample: if wholly_outside { last } else { c1 - 1 },
+                duration_samples: if wholly_outside { 0 } else { count },
+                duration_s: if wholly_outside { 0.0 } else { count as f64 / fs },
+                baseline_applied,
+                baseline_note,
+                clipped: clipped_raw && allow_partial,
+                clip_note,
+                nonfinite_samples: nf_epoch,
+            });
+        }
+    }
+
+    let rejected_epochs = epochs.iter().filter(|e| e.rejected).count();
+    let recording_id = match eeg_data {
+        EEGData::FilePath(p) => std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| p.clone()),
+        EEGData::Url(u) => u.clone(),
+        EEGData::Raw { start_time, .. } => start_time.clone().unwrap_or_else(|| "raw_channels".to_string()),
+    };
+    let window_note = if pre_event <= 0.0 || post_event <= 0.0 {
+        format!("the stated pre/post ({pre_event} s / {post_event} s) took the legacy ≤ 0 defaults {pre} s / {post} s")
+    } else {
+        format!("pre {pre} s / post {post} s as stated")
+    };
+    let chan_note = match channel_sel {
+        Some(w) => format!("channels selected by name ({w:?}); not found in the recording: {:?}", not_found),
+        None => "every channel of the recording (no selection stated)".to_string(),
+    };
+    let base_note = match baseline {
+        Some((b0, b1)) => format!("baseline: per-channel mean over [{b0}, {b1}] s relative to the onset subtracted (not applicable to {without_baseline} epoch(s), stated per epoch)"),
+        None => "baseline: none stated in the input, none applied (stated in the result)".to_string(),
+    };
+    let thr_note = match amplitude_threshold {
+        Some(t) => format!("amplitude threshold: peak-to-peak {t} (channel units), measured after baseline correction"),
+        None => "amplitude threshold: none stated, no epoch rejected for amplitude".to_string(),
+    };
+    let dup_note = if duplicate_keys.is_empty() { String::new() } else { format!("; duplicate channel names keyed name#k: {}", duplicate_keys.join(", ")) };
+    let basis = format!(
+        "every epoch was cut from the recording itself ({source}; sample index 0 = the recording's first sample): for each of the {n_events} stated event(s) and each rate group, the window is [onset − pre, onset + post] samples at the group's own sample rate — bounds = onset ± round(window × rate), .round() half away from zero, the event's own sample (offset 0) included, the last index inclusive, onsets in seconds from the recording start; {window_note}; {chan_note}; {base_note}; {thr_note}; a window wholly outside the recording is rejected and one partly outside is rejected unless allow_partial keeps it clipped (the recording length is the shortest selected channel's; each rejection names the event index, the window and the recording length, with the measured peak-to-peak for threshold rejections); multi-rate recordings are grouped by rate, one epoch per event per group (the id carries @rate when grouped); {nonfinite_total} non-finite sample(s) counted across epochs and never passed off as measurements; rejected epochs keep their computed data{dup_note}",
+        n_events = events.len(),
+    );
 
     Ok(EpochExtractionResult {
-        recording_id: format!("rec_{}", generate_graph_id()),
+        recording_id,
         total_epochs: epochs.len(),
-        rejected_epochs: 0,
+        rejected_epochs,
         epochs,
+        sample_rates: recordings.iter().map(|r| r.sample_rate).collect(),
+        window: Some((pre, post)),
+        partial_policy: (if allow_partial { "kept_clipped" } else { "rejected" }).to_string(),
+        baseline: match baseline {
+            Some((b0, b1)) => serde_json::json!({
+                "window_s_relative_to_onset": [b0, b1],
+                "correction": "per-channel mean over the window (clipped to the kept epoch) subtracted from the whole epoch",
+                "epochs_it_could_not_be_applied_to": without_baseline
+            }),
+            None => serde_json::json!({
+                "correction": "none",
+                "reason": "no baseline window was stated in the input",
+                "epochs_it_could_not_be_applied_to": 0
+            }),
+        },
+        rejections,
+        channels: channel_names,
+        units,
+        channels_not_found: not_found,
+        epochs_without_baseline: without_baseline,
+        nonfinite_samples: nonfinite_total,
+        basis,
     })
 }
 
@@ -2392,6 +2888,134 @@ mod tests {
         assert_eq!(bands.len(), 5);
         assert_eq!(bands[0].name, "Delta");
         assert_eq!(bands[2].name, "Alpha");
+    }
+
+    /// 2026-12-11 (ExtractEpochs): a 1-channel ramp 0..9 at 10 Hz, one event at 0.5 s, pre 0.2 / post 0.4 — derived by
+    /// hand: onset = round(0.5·10) = 5, first = 5 − round(0.2·10) = 3, last = 5 + round(0.4·10) = 9 (inclusive; the
+    /// event's own sample, offset 0, is inside). The epoch must hold the recording's own samples [3..=9], not shells.
+    #[tokio::test]
+    async fn extract_epochs_cuts_the_recordings_own_samples() {
+        let eeg = EEGData::Raw { channels: vec![ChannelData { name: "Cz".into(), data: (0..10).map(|i| i as f64).collect(), unit: "uV".into() }], sample_rate: 10.0, start_time: None };
+        let events = vec![TimeMarker { time: 0.5, label: "stim".into(), duration: None }];
+        let r = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, None, false).await.unwrap();
+        assert_eq!(r.total_epochs, 1);
+        assert_eq!(r.rejected_epochs, 0);
+        assert_eq!(r.sample_rates, vec![10.0]);
+        let e = &r.epochs[0];
+        assert_eq!(e.epoch_index, 0);
+        assert_eq!(e.event_index, 0);
+        assert_eq!(e.event_onset_sample, 5);
+        assert_eq!(e.first_sample, 3);
+        assert_eq!(e.last_sample, 9);
+        assert_eq!(e.duration_samples, 7);
+        assert!((e.duration_s - 0.7).abs() < 1e-9);
+        assert!(!e.rejected);
+        assert_eq!(e.sample_rate, 10.0);
+        assert_eq!(e.data["Cz"], vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+        assert_eq!(r.units["Cz"], "uV");
+        assert!(!r.basis.is_empty());
+    }
+
+    /// Event at 0.1 s — derived by hand: onset = round(0.1·10) = 1, first = 1 − 2 = −1, last = 1 + 4 = 5, so the window
+    /// [−1, 5] falls partly outside the 10-sample recording. allow_partial false → REJECTED with the reason naming the
+    /// window and the recording length; allow_partial true → KEPT clipped to [0, 5], the data still the recording's own
+    /// (values 0..=5 at indices 0..=5).
+    #[tokio::test]
+    async fn extract_epochs_rejects_a_window_partly_outside_or_keeps_it_clipped() {
+        let eeg = EEGData::Raw { channels: vec![ChannelData { name: "Cz".into(), data: (0..10).map(|i| i as f64).collect(), unit: "uV".into() }], sample_rate: 10.0, start_time: None };
+        let events = vec![TimeMarker { time: 0.1, label: "early".into(), duration: None }];
+        let r = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, None, false).await.unwrap();
+        assert_eq!(r.partial_policy, "rejected");
+        assert_eq!(r.rejections.len(), 1);
+        let e = &r.epochs[0];
+        assert!(e.rejected);
+        let reason = e.rejection_reason.as_ref().unwrap();
+        assert!(reason.contains("partly outside"), "{reason}");
+        assert!(reason.contains("10 samples"), "{reason}");
+        // a partially rejected epoch keeps its in-range samples, so its bounds are the kept range; the requested
+        // window [−1, 5] is named in the reason and the rejection record
+        assert_eq!(e.first_sample, 0);
+        assert_eq!(e.last_sample, 5);
+        assert_eq!(e.data["Cz"], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(r.rejections[0]["requested_window_samples"], serde_json::json!([-1, 5]));
+        // same cut, partial allowed → kept clipped, first kept sample is the recording's own sample 0
+        let r2 = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, None, true).await.unwrap();
+        assert_eq!(r2.partial_policy, "kept_clipped");
+        assert_eq!(r2.rejections.len(), 0);
+        let e2 = &r2.epochs[0];
+        assert!(!e2.rejected);
+        assert!(e2.clipped);
+        assert!(e2.clip_note.is_some());
+        assert_eq!(e2.first_sample, 0);
+        assert_eq!(e2.last_sample, 5);
+        assert_eq!(e2.duration_samples, 6);
+        assert_eq!(e2.data["Cz"], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    /// Baseline correction over a known offset — derived by hand: flat 7.0 recording, event at 0.5 s (onset 5), baseline
+    /// (−0.2, 0.0) s → samples [5−2, 5+0] = [3, 5], all 7.0 → mean exactly 7.0 → the whole epoch becomes exactly 0.0.
+    /// With no baseline stated the offset stays and the result says no correction was applied.
+    #[tokio::test]
+    async fn extract_epochs_baseline_removes_a_known_offset() {
+        let eeg = EEGData::Raw { channels: vec![ChannelData { name: "Cz".into(), data: vec![7.0; 10], unit: "uV".into() }], sample_rate: 10.0, start_time: None };
+        let events = vec![TimeMarker { time: 0.5, label: "stim".into(), duration: None }];
+        let r = extract_epochs(&eeg, &events, 0.2, 0.4, Some((-0.2, 0.0)), None, None, false).await.unwrap();
+        let e = &r.epochs[0];
+        assert_eq!(e.baseline_applied, Some((-0.2, 0.0)));
+        assert!(e.data["Cz"].iter().all(|x| *x == 0.0), "{:?}", e.data["Cz"]);
+        assert!(e.baseline_note.contains("[3, 5]"), "{}", e.baseline_note);
+        assert_eq!(r.epochs_without_baseline, 0);
+        let r2 = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, None, false).await.unwrap();
+        assert!(r2.epochs[0].baseline_applied.is_none());
+        assert!(r2.epochs[0].data["Cz"].iter().all(|x| *x == 7.0));
+        assert_eq!(r2.baseline.get("correction"), Some(&serde_json::json!("none")));
+        assert!(r2.baseline.get("reason").is_some());
+    }
+
+    /// A two-channel selection — derived by hand: three ramps (Fz = i, Cz = 2i, Oz = 3i, i = 0..9), event at 0.5 s →
+    /// window [3, 9]. Selecting Fz and Cz cuts exactly those two (Fz [3..=9], Cz [6, 8, 10, 12, 14, 16, 18]); Oz is not
+    /// cut; a requested name that is not in the recording is reported in channels_not_found.
+    #[tokio::test]
+    async fn extract_epochs_cuts_only_the_selected_channels() {
+        let eeg = EEGData::Raw { channels: vec![
+            ChannelData { name: "Fz".into(), data: (0..10).map(|i| i as f64).collect(), unit: "uV".into() },
+            ChannelData { name: "Cz".into(), data: (0..10).map(|i| (2 * i) as f64).collect(), unit: "uV".into() },
+            ChannelData { name: "Oz".into(), data: (0..10).map(|i| (3 * i) as f64).collect(), unit: "uV".into() },
+        ], sample_rate: 10.0, start_time: None };
+        let events = vec![TimeMarker { time: 0.5, label: "stim".into(), duration: None }];
+        let sel = vec!["Fz".to_string(), "Cz".to_string()];
+        let r = extract_epochs(&eeg, &events, 0.2, 0.4, None, Some(sel.as_slice()), None, false).await.unwrap();
+        let e = &r.epochs[0];
+        assert_eq!(e.data.len(), 2);
+        assert_eq!(e.data["Fz"], vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+        assert_eq!(e.data["Cz"], vec![6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0]);
+        assert!(r.channels.contains(&"Fz".to_string()) && r.channels.contains(&"Cz".to_string()));
+        assert!(!r.channels.contains(&"Oz".to_string()));
+        let sel2 = vec!["Fz".to_string(), "Xx".to_string()];
+        let r2 = extract_epochs(&eeg, &events, 0.2, 0.4, None, Some(sel2.as_slice()), None, false).await.unwrap();
+        assert_eq!(r2.channels_not_found, vec!["Xx".to_string()]);
+        assert_eq!(r2.epochs[0].data.len(), 1);
+    }
+
+    /// Amplitude threshold — derived by hand: window [3, 9] of [0, 1, 2, 30, 4, 5, 6, 7, 8, 9] holds [30, 4, 5, 6, 7, 8, 9]
+    /// → peak-to-peak 30 − 4 = 26.0. A stated threshold of 10 rejects with the measured value; a threshold of 100 keeps
+    /// the same epoch. And a recording the pipeline cannot read (unknown format, URL) is an error naming what it needs —
+    /// never a success with shells.
+    #[tokio::test]
+    async fn extract_epochs_threshold_rejects_with_the_measured_value() {
+        let eeg = EEGData::Raw { channels: vec![ChannelData { name: "Cz".into(), data: vec![0.0, 1.0, 2.0, 30.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], unit: "uV".into() }], sample_rate: 10.0, start_time: None };
+        let events = vec![TimeMarker { time: 0.5, label: "spike".into(), duration: None }];
+        let r = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, Some(10.0), false).await.unwrap();
+        assert_eq!(r.rejected_epochs, 1);
+        assert!(r.epochs[0].rejected);
+        let reason = r.epochs[0].rejection_reason.as_ref().unwrap();
+        assert!(reason.contains("peak-to-peak"), "{reason}");
+        assert!((r.rejections[0]["measured_peak_to_peak"].as_f64().unwrap() - 26.0).abs() < 1e-9);
+        let r2 = extract_epochs(&eeg, &events, 0.2, 0.4, None, None, Some(100.0), false).await.unwrap();
+        assert!(!r2.epochs[0].rejected);
+        assert_eq!(r2.rejections.len(), 0);
+        assert!(extract_epochs(&EEGData::FilePath("x.fif".into()), &events, 0.2, 0.4, None, None, None, false).await.is_err());
+        assert!(extract_epochs(&EEGData::Url("http://example.com/rec.edf".into()), &events, 0.2, 0.4, None, None, None, false).await.is_err());
     }
 }
 

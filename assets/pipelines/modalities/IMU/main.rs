@@ -145,6 +145,32 @@ pub enum IMUModalityAction {
         distal_samples: Vec<IMUSample>,
         sample_rate_hz: f32,
         joint_type: JointType,
+        /// 2026-12-11 (register row): the joint and its two segments, as the input names them.
+        /// Absent = the caller named none of them; the output says so instead of inventing "joint_0".
+        #[serde(default)]
+        joint_id: Option<String>,
+        #[serde(default)]
+        proximal_segment: Option<String>,
+        #[serde(default)]
+        distal_segment: Option<String>,
+        /// Sensor-to-segment assignment: each segment's longitudinal axis in its OWN sensor frame
+        /// (unit; default [1,0,0] — the stated mounting convention: +Y anterior, +Z mediolateral).
+        #[serde(default)]
+        proximal_longitudinal_axis: Option<[f32; 3]>,
+        #[serde(default)]
+        distal_longitudinal_axis: Option<[f32; 3]>,
+        /// The flexion–extension axis: one unit vector valid in BOTH sensor frames (a hinge's axis
+        /// is the same physical axis in both). Absent = the sagittal default ℓ×+Y per sensor.
+        #[serde(default)]
+        flexion_axis: Option<[f32; 3]>,
+        /// Sign convention: +1 or −1, multiplying (distal tilt − proximal tilt) so FLEXION is positive.
+        /// Absent = the series is unsigned.
+        #[serde(default)]
+        flexion_sign: Option<f32>,
+        /// The complementary filter's cut-off the input states (Hz); τ = 1/(2πf). Absent = the
+        /// filter's own default time constant (0.5 s), reported as a chosen parameter, not a measurement.
+        #[serde(default)]
+        filter_cutoff_hz: Option<f32>,
         initial_angle_deg: Option<f32>,
     },
     /// Query graph
@@ -2084,6 +2110,174 @@ async fn persist_imu_graph(graph: &mut IMUGraph) -> Result<(), String> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// JOINT ANGLE FROM A DUAL IMU PAIR (2026-12-11 — the EstimateJointAngle register row)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Standard gravity — a DEFINITION (9.80665 m/s² exactly), the reference the accelerometer validity
+/// band is measured against. The `IMUSample` contract documents `accel` in m/s², so a stream is used
+/// as-is; a stream delivered in g would be converted by its own unit field (this sample type has none).
+const STANDARD_GRAVITY_M_S2: f32 = 9.80665;
+/// A sample's accelerometer fixes the gravity direction only while it looks like gravity: the
+/// magnitude must sit within ±15 % of the reference. Outside (free fall ‖a‖≈0, impact, spin-up) the
+/// filter coasts on the gyroscope for that sample. A stated rule, not a measured quantity.
+const GRAVITY_BAND_FRACTION: f32 = 0.15;
+/// The complementary filter's time constant when the input states no cut-off — the FILTER'S OWN
+/// parameter, chosen here (alpha = τ/(τ+dt); 0.5 s at 100 Hz is the classic alpha ≈ 0.98), never a
+/// measurement.
+const COMPLEMENTARY_TAU_DEFAULT_SEC: f32 = 0.5;
+/// The rule that finds each peak flexion instant in the joint-angle series.
+const PEAK_RULE: &str = "an interior sample strictly above its predecessor and at or above its successor (a plateau counts at its first sample); the series endpoints are never peaks";
+/// The sagittal convention the estimate uses when the input names no axis, stated so the number can be checked.
+const SAGITTAL_CONVENTION: &str = "each segment's tilt is the signed angle between its longitudinal axis and the vertical (the complementary-filtered accelerometer direction) measured about the flexion axis in the sagittal plane its own accelerometer defines; the default mounting convention is sensor +X = segment longitudinal, +Y anterior, +Z mediolateral (overridable per segment through proximal_/distal_longitudinal_axis); the joint value is distal tilt − proximal tilt, × flexion_sign when the input states one, |·| otherwise; flexion_axis when supplied is one vector valid in BOTH sensor frames (a hinge's axis is the same physical axis in both), otherwise the default ℓ×+Y per sensor; tilts are principal values in (−180°, 180°] — a stream crossing the ±180° branch is reported as measured";
+/// What was computed from what, in one line.
+const JOINT_ANGLE_BASIS: &str = "orientation per segment: the up direction (a static accelerometer reads the support reaction, so accel/‖accel‖ is up) propagated from the integrated gyroscope (u ← normalise(u + dt·(u×ω)), ω in rad/s) and blended each sample with the accelerometer direction by a complementary filter, alpha = τ/(τ+dt); accelerometer corrections only within ±15 % of the 9.80665 m/s² reference; the joint angle is computed per paired sample from the two segments' sagittal tilts — every sample of both streams is processed and none is dropped";
+
+fn v3_dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn v3_cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn v3_norm(a: [f32; 3]) -> f32 { v3_dot(a, a).sqrt() }
+fn v3_all_finite(a: &[f32; 3]) -> bool { a.iter().all(|v| v.is_finite()) }
+/// Unit vector; None when any component is non-finite or the norm is zero / non-finite (a
+/// zero-norm vector — free fall or a missing sample — has no direction, by rule).
+fn v3_normalized(a: [f32; 3]) -> Option<[f32; 3]> {
+    if !v3_all_finite(&a) { return None; }
+    let n = v3_norm(a);
+    if !n.is_finite() || n < 1e-12 { return None; }
+    Some([a[0] / n, a[1] / n, a[2] / n])
+}
+/// Signed angle (rad) of the segment's longitudinal axis `long_axis` from the vertical `up`,
+/// measured about `axis`: atan2(axis·(ℓ×u), ℓ·u). ℓ and u must already be unit; finite out.
+fn signed_tilt_rad(long_axis: [f32; 3], axis: [f32; 3], up: [f32; 3]) -> f32 {
+    v3_dot(axis, v3_cross(long_axis, up)).atan2(v3_dot(long_axis, up))
+}
+/// The sagittal default flexion axis in a sensor frame whose longitudinal axis is `long_axis`:
+/// ℓ×+Y, which for the stated mounting (x longitudinal, y anterior, z mediolateral) is +z. When ℓ is
+/// parallel to +Y the cross product degenerates and ℓ×+Z is used instead. None only for a non-unit input.
+fn default_flexion_axis(long_axis: [f32; 3]) -> Option<[f32; 3]> {
+    v3_normalized(v3_cross(long_axis, [0.0, 1.0, 0.0]))
+        .or_else(|| v3_normalized(v3_cross(long_axis, [0.0, 0.0, 1.0])))
+}
+/// Complementary-filter blend weight for one step: τ/(τ+dt) — the weight carried by the
+/// gyro-propagated state; the accelerometer correction enters with (1−alpha).
+fn complementary_alpha(tau_sec: f32, dt_sec: f32) -> f32 { tau_sec / (tau_sec + dt_sec) }
+/// A caller-supplied axis: Some(unit) when usable; None when absent or unusable (a zero or
+/// non-finite norm is noted, never silently kept).
+fn resolve_axis_optional(supplied: Option<[f32; 3]>, what: &str, notes: &mut Vec<String>) -> Option<[f32; 3]> {
+    match supplied.map(v3_normalized) {
+        None => None,
+        Some(Some(u)) => Some(u),
+        Some(None) => { notes.push(format!("{what} was supplied but has zero or non-finite norm — it was not used")); None }
+    }
+}
+/// A caller-supplied positive scalar (a cut-off): None when absent or unusable (noted, never kept).
+fn resolve_positive_optional(supplied: Option<f32>, what: &str, notes: &mut Vec<String>) -> Option<f32> {
+    match supplied {
+        Some(v) if v.is_finite() && v > 0.0 => Some(v),
+        Some(bad) => { notes.push(format!("{what} was supplied as {bad} — not a positive finite value, so it was not used")); None }
+        None => None,
+    }
+}
+/// Each sample's reportable timestamp: the stream's own timestamps with a non-finite entry carried
+/// forward (0.0 before any finite one); the count of carried entries is returned beside the series.
+fn stream_timestamps(samples: &[IMUSample]) -> (Vec<f64>, usize) {
+    let mut out = Vec::with_capacity(samples.len());
+    let mut carried = 0usize;
+    let mut last = 0.0f64;
+    for s in samples {
+        if s.timestamp_sec.is_finite() { last = s.timestamp_sec; } else { carried += 1; }
+        out.push(last);
+    }
+    (out, carried)
+}
+
+/// One segment's sagittal tilt series from its own IMU stream. State: `u`, the UP direction in the
+/// sensor frame (a static accelerometer reads the support reaction, so accel/‖accel‖ IS up).
+///   propagate   u ← normalise(u + dt·(u×ω))                       (gyroscope, rad/s)
+///   blend       u ← normalise(alpha·u_prop + (1−alpha)·a/‖a‖)     (accelerometer, in-band samples)
+///   tilt        τ = atan2(axis·(ℓ×u), ℓ·u)                        (signed, about the flexion axis)
+/// Rules: dt is the timestamps' own step where finite and > 0, else 1/sample_rate_hz; an
+/// accelerometer out of the ±15 % gravity band (or non-finite, or zero-norm) contributes no
+/// correction for that sample; a non-finite gyroscope holds the orientation for that sample; before
+/// the first in-band accelerometer sample no tilt exists (no orientation is observable).
+struct SegmentTilts {
+    /// Signed tilt (rad) for every sample from the first accelerometer fix on;
+    /// length = n_samples − first_fixed.unwrap_or(n_samples).
+    tilt_rad: Vec<f32>,
+    /// Input-sample index of the first tilt; None when the stream never fixed.
+    first_fixed: Option<usize>,
+    /// Samples whose accelerometer was out of band, zero-norm or non-finite (those coast on the gyro).
+    n_accel_rejected: usize,
+    /// Samples whose gyroscope was non-finite (orientation held: no propagation, no blend).
+    n_gyro_rejected: usize,
+}
+
+fn segment_tilt_series(
+    samples: &[IMUSample],
+    sample_rate_hz: f32,
+    tau_sec: f32,
+    long_axis: [f32; 3],
+    flexion_axis: [f32; 3],
+) -> SegmentTilts {
+    let mut out = SegmentTilts {
+        tilt_rad: Vec::with_capacity(samples.len()),
+        first_fixed: None,
+        n_accel_rejected: 0,
+        n_gyro_rejected: 0,
+    };
+    let mut up: Option<[f32; 3]> = None;
+    let mut prev_ts: Option<f64> = None;
+    for (sample_index, s) in samples.iter().enumerate() {
+        // dt: the timestamps' own step where it is usable, else the nominal sample period
+        let mut dt = 1.0 / sample_rate_hz;
+        if let Some(prev) = prev_ts {
+            let d = (s.timestamp_sec - prev) as f32;
+            if d.is_finite() && d > 0.0 { dt = d; }
+        }
+        if s.timestamp_sec.is_finite() { prev_ts = Some(s.timestamp_sec); }
+        // gyroscope: propagate the held up-direction (u ← u + dt·(u×ω))
+        if v3_all_finite(&s.gyro) {
+            if let Some(u) = up {
+                let du = v3_cross(u, s.gyro);
+                let propagated = [u[0] + dt * du[0], u[1] + dt * du[1], u[2] + dt * du[2]];
+                if let Some(unit) = v3_normalized(propagated) { up = Some(unit); }
+            }
+        } else {
+            out.n_gyro_rejected += 1;
+        }
+        // accelerometer: the low-passed gravity correction, only while the magnitude looks like gravity
+        let accel_ok = v3_all_finite(&s.accel) && {
+            let m = v3_norm(s.accel);
+            m.is_finite() && (m - STANDARD_GRAVITY_M_S2).abs() <= GRAVITY_BAND_FRACTION * STANDARD_GRAVITY_M_S2
+        };
+        if accel_ok {
+            if let Some(u_acc) = v3_normalized(s.accel) {
+                up = match up {
+                    Some(u) => {
+                        let alpha = complementary_alpha(tau_sec, dt);
+                        let blended = [
+                            alpha * u[0] + (1.0 - alpha) * u_acc[0],
+                            alpha * u[1] + (1.0 - alpha) * u_acc[1],
+                            alpha * u[2] + (1.0 - alpha) * u_acc[2],
+                        ];
+                        Some(v3_normalized(blended).unwrap_or(u_acc))
+                    }
+                    None => Some(u_acc),
+                };
+                if out.first_fixed.is_none() { out.first_fixed = Some(sample_index); }
+            }
+        } else {
+            out.n_accel_rejected += 1;
+        }
+        // the tilt exists from the first fix on; before it, nothing is observable and nothing is invented
+        if let Some(u) = up {
+            out.tilt_rad.push(signed_tilt_rad(long_axis, flexion_axis, u));
+        }
+    }
+    out
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // MAIN EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -2737,50 +2931,267 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
             Ok(IMUModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
-        IMUModalityAction::EstimateJointAngle { proximal_samples, distal_samples, sample_rate_hz, joint_type, initial_angle_deg } => {
-            let prox_ahrs = executor.madgwick_ahrs(&proximal_samples, sample_rate_hz, 0.1, Quaternion::identity());
-            let dist_ahrs = executor.madgwick_ahrs(&distal_samples, sample_rate_hz, 0.1, Quaternion::identity());
-
-            let n = prox_ahrs.attitudes.len().min(dist_ahrs.attitudes.len());
-            let mut angle_samples = Vec::with_capacity(n);
-            let mut angle_sum = 0.0f32;
-            let mut prev_angle = initial_angle_deg.unwrap_or(0.0);
-            let mut peak_vel = 0.0f32;
-
-            for i in 0..n {
-                let qp = prox_ahrs.attitudes[i].quaternion;
-                let qd = dist_ahrs.attitudes[i].quaternion;
-                let qp_conj = Quaternion { w: qp.w, x: -qp.x, y: -qp.y, z: -qp.z };
-                let q_rel = qp_conj.multiply(&qd).normalize();
-                let euler = q_rel.to_euler_deg();
-                let angle = euler[0];
-                let dt = 1.0 / sample_rate_hz;
-                let vel = (angle - prev_angle).abs() / dt;
-                if vel > peak_vel { peak_vel = vel; }
-                angle_sum += angle; prev_angle = angle;
-                angle_samples.push(JointAngleSample {
-                    timestamp_sec: prox_ahrs.attitudes[i].timestamp_sec,
-                    angle_deg: angle, angles_3d_deg: Some(euler),
-                    angular_velocity_deg_per_sec: vel,
-                });
+        IMUModalityAction::EstimateJointAngle {
+            proximal_samples, distal_samples, sample_rate_hz, joint_type, initial_angle_deg,
+            joint_id, proximal_segment, distal_segment,
+            proximal_longitudinal_axis, distal_longitudinal_axis, flexion_axis, flexion_sign, filter_cutoff_hz,
+        } => {
+            // 2026-12-11 (register: INVENTED — the joint was "joint_0" whatever the input named). The old arm ran
+            // Madgwick on both streams and reported the ROLL of the relative quaternion as the joint angle — an
+            // axis convention nothing in the input stated — named the joint "joint_0" whatever the input called
+            // it, and seeded the peak angular velocity with `initial_angle_deg` standing in for a previous
+            // sample that does not exist. Now the angle is measured the way a dual-IMU pair actually measures
+            // it: per segment, the up direction (a static accelerometer reads the support reaction) is
+            // propagated from the integrated gyroscope and blended with the low-passed accelerometer direction
+            // by a complementary filter (alpha = τ/(τ+dt); τ from the input's filter_cutoff_hz, else the
+            // filter's own 0.5 s default — reported with the result as the parameter that reproduces the
+            // number); each segment's sagittal tilt is its signed angle from vertical about the flexion axis;
+            // the joint angle is distal tilt − proximal tilt per paired sample, × the input's flexion_sign
+            // when it states one, unsigned otherwise; `initial_angle_deg` is a constant zero offset against
+            // the first sample, not a phantom velocity seed. The joint carries the input's own names
+            // (joint_id / proximal_segment / distal_segment — new optional fields). Every sample of both
+            // streams is processed: an accelerometer outside ±15 % of 9.80665 m/s² (free fall included) coasts
+            // on the gyro, a non-finite gyro holds the orientation, each is counted; samples before the first
+            // gravity fix are reported as absent with that reason. The full series, its range with
+            // timestamps, mean, peak |angular velocity| and every peak-flexion instant are returned; a stream
+            // that never fixes still returns the other segment's tilt series and states every absent value.
+            if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
+                return Ok(IMUModalityOutput { success: false, error: Some(format!("EstimateJointAngle: sample_rate_hz must be finite and > 0; received {sample_rate_hz}")), ..Default::default() });
             }
+            let mut notes: Vec<String> = Vec::new();
+            // the sensor-to-segment assignment: each segment's longitudinal axis in its own sensor frame
+            let long_p = resolve_axis_optional(proximal_longitudinal_axis, "proximal_longitudinal_axis", &mut notes).unwrap_or([1.0, 0.0, 0.0]);
+            let long_d = resolve_axis_optional(distal_longitudinal_axis, "distal_longitudinal_axis", &mut notes).unwrap_or([1.0, 0.0, 0.0]);
+            // the flexion–extension axis: the input's one vector (valid in both sensor frames) or the sagittal default per sensor
+            let axis_given = resolve_axis_optional(flexion_axis, "flexion_axis", &mut notes);
+            let (axis_p, axis_d) = match axis_given {
+                Some(a) => (a, a),
+                None => (
+                    default_flexion_axis(long_p).unwrap_or([0.0, 1.0, 0.0]),
+                    default_flexion_axis(long_d).unwrap_or([0.0, 1.0, 0.0]),
+                ),
+            };
+            // the filter's parameter: τ from the input's cut-off, else the filter's own default (named as a parameter)
+            let (tau_sec, tau_source) = match resolve_positive_optional(filter_cutoff_hz, "filter_cutoff_hz", &mut notes) {
+                Some(fc) => {
+                    let tau = 1.0 / (2.0 * std::f32::consts::PI * fc);
+                    (tau, format!("the input states filter_cutoff_hz = {fc} Hz, so τ = 1/(2πf) = {tau} s"))
+                }
+                None => (COMPLEMENTARY_TAU_DEFAULT_SEC, format!("the input states no cut-off: τ = {COMPLEMENTARY_TAU_DEFAULT_SEC} s is the complementary filter's own default parameter (chosen, not measured)")),
+            };
+            let alpha_nominal = complementary_alpha(tau_sec, 1.0 / sample_rate_hz);
+            // the sign convention: flexion positive only when the input states it
+            let sign = match flexion_sign {
+                Some(s) if s.is_finite() && s != 0.0 => Some(s),
+                Some(bad) => { notes.push(format!("flexion_sign was supplied as {bad} — not +1/−1, so it was not used and the series is unsigned")); None }
+                None => None,
+            };
+            let sign_text = match sign {
+                Some(s) => format!("signed: flexion positive = {s} × (distal tilt − proximal tilt), as the input states"),
+                None => "unsigned: the input states no usable flexion sign".to_string(),
+            };
 
-            let mean_angle = if n > 0 { angle_sum / n as f32 } else { 0.0 };
-            let min_angle = angle_samples.iter().map(|a| a.angle_deg).fold(f32::INFINITY, f32::min);
-            let max_angle = angle_samples.iter().map(|a| a.angle_deg).fold(f32::NEG_INFINITY, f32::max);
+            let prox_tilts = segment_tilt_series(&proximal_samples, sample_rate_hz, tau_sec, long_p, axis_p);
+            let dist_tilts = segment_tilt_series(&distal_samples, sample_rate_hz, tau_sec, long_d, axis_d);
+            let (ts_prox, n_bad_ts_prox) = stream_timestamps(&proximal_samples);
+            let (ts_dist, n_bad_ts_dist) = stream_timestamps(&distal_samples);
 
-            Ok(IMUModalityOutput {
-                success: true,
-                joint_angle_estimate: Some(JointAngleEstimate {
-                    estimate_id: executor.generate_id(),
-                    joint_id: "joint_0".into(),
-                    joint_type, angles_deg: angle_samples,
-                    mean_angle_deg: mean_angle,
-                    range_of_motion_deg: (max_angle - min_angle).max(0.0),
-                    peak_angular_velocity_deg_per_sec: peak_vel,
-                }),
-                ..Default::default()
-            })
+            let joint_name = joint_id.clone().unwrap_or_else(|| "unnamed (the input carried no joint_id)".to_string());
+            let joint_type_text = format!("{joint_type:?}");
+            // pairing is by sample index over the shorter stream; the leftover counts are reported, never dropped silently
+            let n_paired = proximal_samples.len().min(distal_samples.len());
+            let n_unpaired_proximal = proximal_samples.len() - n_paired;
+            let n_unpaired_distal = distal_samples.len() - n_paired;
+
+            let (estimate, result) = match (prox_tilts.first_fixed, dist_tilts.first_fixed) {
+                (Some(pfix), Some(dfix)) if pfix.max(dfix) < n_paired => {
+                    let fj = pfix.max(dfix);
+                    let mut prox_deg: Vec<f32> = Vec::with_capacity(n_paired - fj);
+                    let mut dist_deg: Vec<f32> = Vec::with_capacity(n_paired - fj);
+                    let mut angles: Vec<f32> = Vec::with_capacity(n_paired - fj);
+                    for i in fj..n_paired {
+                        let tp = prox_tilts.tilt_rad[i - pfix].to_degrees();
+                        let td = dist_tilts.tilt_rad[i - dfix].to_degrees();
+                        let signed = td - tp;
+                        prox_deg.push(tp);
+                        dist_deg.push(td);
+                        angles.push(match sign { Some(s) => s * signed, None => signed.abs() });
+                    }
+                    // the input's `initial_angle_deg`: the joint angle it states for the stream's first
+                    // sample, applied as a constant zero offset (a fixed mounting shifts every sample equally)
+                    let zero_offset_deg = match initial_angle_deg {
+                        Some(v) if v.is_finite() => {
+                            let off = v - angles[0];
+                            for a in angles.iter_mut() { *a += off; }
+                            Some(off)
+                        }
+                        Some(v) => { notes.push(format!("initial_angle_deg was supplied as {v} (not finite) — no zero offset was applied")); None }
+                        None => None,
+                    };
+                    let n = angles.len();
+                    let mut angle_samples = Vec::with_capacity(n);
+                    let mut peaks: Vec<serde_json::Value> = Vec::new();
+                    let mut n_velocity_skipped = 0usize;
+                    let mut peak_ang_vel = 0.0f32;
+                    let mut sum = 0.0f32;
+                    let mut min_a = angles[0];
+                    let mut max_a = angles[0];
+                    let mut min_t = ts_prox[fj];
+                    let mut max_t = ts_prox[fj];
+                    for k in 0..n {
+                        let t = ts_prox[fj + k];
+                        let a = angles[k];
+                        sum += a;
+                        if a < min_a { min_a = a; min_t = t; }
+                        if a > max_a { max_a = a; max_t = t; }
+                        let vel = if k == 0 { 0.0 } else {
+                            let dt = (ts_prox[fj + k] - ts_prox[fj + k - 1]) as f32;
+                            if dt.is_finite() && dt > 1e-9 {
+                                let v = (a - angles[k - 1]) / dt;
+                                if v.is_finite() { v } else { n_velocity_skipped += 1; 0.0 }
+                            } else { n_velocity_skipped += 1; 0.0 }
+                        };
+                        if vel.abs() > peak_ang_vel { peak_ang_vel = vel.abs(); }
+                        angle_samples.push(JointAngleSample {
+                            timestamp_sec: t,
+                            angle_deg: a,
+                            // [proximal tilt from vertical, distal tilt from vertical, the joint value after the sign convention and zero offset]
+                            angles_3d_deg: Some([prox_deg[k], dist_deg[k], a]),
+                            angular_velocity_deg_per_sec: vel,
+                        });
+                        if k > 0 && k + 1 < n && a > angles[k - 1] && a >= angles[k + 1] {
+                            peaks.push(serde_json::json!({ "sample_index": fj + k, "timestamp_sec": t, "angle_deg": a }));
+                        }
+                    }
+                    let mean = sum / n as f32;
+                    let rom = max_a - min_a;
+                    let mut absent: Vec<serde_json::Value> = Vec::new();
+                    if n_unpaired_proximal > 0 { absent.push(serde_json::json!({ "value": format!("{n_unpaired_proximal} trailing proximal samples"), "reason": "pairing is by sample index over the shorter stream" })); }
+                    if n_unpaired_distal > 0 { absent.push(serde_json::json!({ "value": format!("{n_unpaired_distal} trailing distal samples"), "reason": "pairing is by sample index over the shorter stream" })); }
+                    if n_velocity_skipped > 0 { absent.push(serde_json::json!({ "value": format!("the angular velocity at {n_velocity_skipped} samples (recorded as 0)"), "reason": "the timestamp step between neighbours was not usable there" })); }
+                    let estimate = JointAngleEstimate {
+                        estimate_id: executor.generate_id(),
+                        joint_id: joint_name.clone(),
+                        joint_type,
+                        angles_deg: angle_samples,
+                        mean_angle_deg: mean,
+                        range_of_motion_deg: rom,
+                        peak_angular_velocity_deg_per_sec: peak_ang_vel,
+                    };
+                    let result = serde_json::json!({
+                        "action": "EstimateJointAngle",
+                        "joint_id_input": joint_id,
+                        "proximal_segment_input": proximal_segment,
+                        "distal_segment_input": distal_segment,
+                        "joint_id_used": joint_name,
+                        "joint_type": joint_type_text,
+                        "n_proximal_samples": proximal_samples.len(),
+                        "n_distal_samples": distal_samples.len(),
+                        "n_paired_by_index": n_paired,
+                        "n_proximal_unpaired": n_unpaired_proximal,
+                        "n_distal_unpaired": n_unpaired_distal,
+                        "first_fix_sample": { "proximal": pfix, "distal": dfix },
+                        "n_joint_samples_before_first_fix": fj,
+                        "n_accel_rejected": { "proximal": prox_tilts.n_accel_rejected, "distal": dist_tilts.n_accel_rejected },
+                        "n_gyro_rejected": { "proximal": prox_tilts.n_gyro_rejected, "distal": dist_tilts.n_gyro_rejected },
+                        "n_nonfinite_timestamps": { "proximal": n_bad_ts_prox, "distal": n_bad_ts_dist },
+                        "series": { "n": n, "where": "JointAngleEstimate.angles_deg holds the full per-sample series (timestamp_sec, angle_deg, angles_3d_deg = [proximal tilt from vertical, distal tilt from vertical, the joint value after the sign convention and zero offset]) — no truncation" },
+                        "series_timestamps": "the proximal stream's timestamps; a non-finite entry is carried forward (0.0 before any finite one) and counted",
+                        "min_angle_deg": min_a, "min_at_sec": min_t,
+                        "max_angle_deg": max_a, "max_at_sec": max_t,
+                        "mean_angle_deg": mean,
+                        "range_of_motion_deg": rom,
+                        "peak_angular_velocity_deg_per_sec": peak_ang_vel,
+                        "peak_flexion_instants": peaks,
+                        "peak_rule": PEAK_RULE,
+                        "zero_offset_deg_applied": zero_offset_deg,
+                        "initial_angle_deg_input": initial_angle_deg,
+                        "sign_convention": sign_text,
+                        "complementary_filter": {
+                            "tau_sec": tau_sec,
+                            "alpha_at_nominal_sample_rate": alpha_nominal,
+                            "input_cutoff_hz": filter_cutoff_hz,
+                            "parameter_source": tau_source,
+                        },
+                        "gravity_reference_m_s2": STANDARD_GRAVITY_M_S2,
+                        "accel_units": "m/s² (the IMUSample contract) — no conversion applied",
+                        "gyro_units": "rad/s (the IMUSample contract)",
+                        "convention": SAGITTAL_CONVENTION,
+                        "absent": absent,
+                        "basis": JOINT_ANGLE_BASIS,
+                        "notes": notes,
+                    });
+                    (Some(estimate), result)
+                }
+                _ => {
+                    // the work the remaining data allows: each fixed segment's full tilt series and its range
+                    let mut segments_computed: Vec<serde_json::Value> = Vec::new();
+                    let mut absent: Vec<serde_json::Value> = Vec::new();
+                    let seg_json = |name: &str, t: &SegmentTilts, ts: &[f64]| -> serde_json::Value {
+                        let fix = t.first_fixed.unwrap_or(0);
+                        let mut arr = Vec::with_capacity(t.tilt_rad.len());
+                        let mut sum = 0.0f32;
+                        let mut min = f32::INFINITY;
+                        let mut max = f32::NEG_INFINITY;
+                        for (k, tr) in t.tilt_rad.iter().enumerate() {
+                            let d = tr.to_degrees();
+                            sum += d;
+                            if d < min { min = d; }
+                            if d > max { max = d; }
+                            arr.push(serde_json::json!({ "sample_index": fix + k, "timestamp_sec": ts[fix + k], "tilt_deg": d }));
+                        }
+                        let n = t.tilt_rad.len();
+                        serde_json::json!({
+                            "segment": name,
+                            "n_samples": n,
+                            "first_fix_sample": t.first_fixed,
+                            "n_accel_rejected": t.n_accel_rejected,
+                            "n_gyro_rejected": t.n_gyro_rejected,
+                            "series": arr,
+                            "min_tilt_deg": if n > 0 { serde_json::json!(min) } else { serde_json::Value::Null },
+                            "max_tilt_deg": if n > 0 { serde_json::json!(max) } else { serde_json::Value::Null },
+                            "mean_tilt_deg": if n > 0 { serde_json::json!(sum / n as f32) } else { serde_json::Value::Null },
+                            "range_of_motion_deg": if n > 0 { serde_json::json!(max - min) } else { serde_json::Value::Null },
+                        })
+                    };
+                    if prox_tilts.first_fixed.is_some() {
+                        segments_computed.push(seg_json(proximal_segment.as_deref().unwrap_or("proximal (the input named no segment)"), &prox_tilts, &ts_prox));
+                    } else {
+                        absent.push(serde_json::json!({ "value": "the proximal segment's orientation", "reason": if proximal_samples.is_empty() { "the proximal stream is empty".to_string() } else { format!("no proximal accelerometer sample lies within ±15 % of {STANDARD_GRAVITY_M_S2} m/s², so no gravity direction was ever fixed") } }));
+                    }
+                    if dist_tilts.first_fixed.is_some() {
+                        segments_computed.push(seg_json(distal_segment.as_deref().unwrap_or("distal (the input named no segment)"), &dist_tilts, &ts_dist));
+                    } else {
+                        absent.push(serde_json::json!({ "value": "the distal segment's orientation", "reason": if distal_samples.is_empty() { "the distal stream is empty".to_string() } else { format!("no distal accelerometer sample lies within ±15 % of {STANDARD_GRAVITY_M_S2} m/s², so no gravity direction was ever fixed") } }));
+                    }
+                    if prox_tilts.first_fixed.is_some() && dist_tilts.first_fixed.is_some() {
+                        absent.push(serde_json::json!({ "value": "the joint angle series", "reason": format!("both orientations exist only from sample {} on, at or beyond the end of the paired window ({} paired samples)", prox_tilts.first_fixed.unwrap_or(0).max(dist_tilts.first_fixed.unwrap_or(0)), n_paired) }));
+                    }
+                    let result = serde_json::json!({
+                        "action": "EstimateJointAngle",
+                        "no_joint_angle": true,
+                        "joint_id_input": joint_id,
+                        "proximal_segment_input": proximal_segment,
+                        "distal_segment_input": distal_segment,
+                        "joint_id_used": joint_name,
+                        "joint_type": joint_type_text,
+                        "n_proximal_samples": proximal_samples.len(),
+                        "n_distal_samples": distal_samples.len(),
+                        "n_paired_by_index": n_paired,
+                        "segments_computed": segments_computed,
+                        "absent": absent,
+                        "complementary_filter": { "tau_sec": tau_sec, "alpha_at_nominal_sample_rate": alpha_nominal, "input_cutoff_hz": filter_cutoff_hz, "parameter_source": tau_source },
+                        "gravity_reference_m_s2": STANDARD_GRAVITY_M_S2,
+                        "accel_units": "m/s² (the IMUSample contract) — no conversion applied",
+                        "gyro_units": "rad/s (the IMUSample contract)",
+                        "convention": SAGITTAL_CONVENTION,
+                        "basis": JOINT_ANGLE_BASIS,
+                        "notes": notes,
+                    });
+                    (None, result)
+                }
+            };
+            Ok(IMUModalityOutput { success: true, joint_angle_estimate: estimate, query_result: Some(result), ..Default::default() })
         }
 
         IMUModalityAction::QueryGraph { graph_id, query } => {
@@ -3128,5 +3539,265 @@ mod carried_result_tests {
         assert_eq!(a.ahrs_output.is_some(), true);
         assert!(results_as_analysis(IMUModalityOutput { success: false, ahrs_output: Some(AHRSOutput::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(IMUModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+
+    // ── EstimateJointAngle (2026-12-11) — hand-derived expectations ──
+
+    /// A static segment stream: the accelerometer reads the UP direction in the sensor frame
+    /// (the support reaction), the segment held at `tilt_deg` from vertical about +Z, no rotation.
+    fn static_stream(tilt_deg: f32, n: usize) -> Vec<IMUSample> {
+        let r = tilt_deg.to_radians();
+        let accel = [STANDARD_GRAVITY_M_S2 * r.cos(), STANDARD_GRAVITY_M_S2 * r.sin(), 0.0];
+        (0..n).map(|i| IMUSample {
+            sample_id: i as u64,
+            timestamp_sec: i as f64 * 0.01,
+            accel,
+            gyro: [0.0; 3],
+            ..Default::default()
+        }).collect()
+    }
+
+    fn run_joint_angle(input: IMUModalityAction) -> IMUModalityOutput {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        rt.block_on(execute_action(input)).expect("the arm answers")
+    }
+
+    #[test]
+    fn v3_helpers_and_tilt_match_hand_derived_angles() {
+        assert_eq!(v3_cross([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 0.0, 1.0]);
+        assert_eq!(v3_dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), 32.0);
+        // a zero-norm vector (free fall) and non-finite components have no direction — None by rule
+        assert!(v3_normalized([0.0, 0.0, 0.0]).is_none());
+        assert!(v3_normalized([f32::NAN, 1.0, 0.0]).is_none());
+        // the sagittal default flexion axis of an x-longitudinal segment is +z
+        assert_eq!(default_flexion_axis([1.0, 0.0, 0.0]), Some([0.0, 0.0, 1.0]));
+        // a segment whose up-vector sits 30° from the longitudinal axis in the sagittal plane: τ = atan2(sin30, cos30) = 30°
+        let c30 = 30.0f32.to_radians().cos();
+        let s30 = 30.0f32.to_radians().sin();
+        let tau = signed_tilt_rad([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [c30, s30, 0.0]).to_degrees();
+        assert!((tau - 30.0).abs() < 1e-4, "tilt was {tau}");
+        // τ/(τ+dt): the classic ≈0.98 at τ = 0.5 s and 100 Hz
+        let alpha = complementary_alpha(0.5, 0.01);
+        assert!((alpha - 0.5 / 0.51).abs() < 1e-6, "alpha was {alpha}");
+    }
+
+    #[test]
+    fn static_pair_thirty_degrees_measures_thirty() {
+        // thigh vertical (0°), shank held at 30° about the mediolateral axis: every sample reads 30°,
+        // because the filter fixes on the first in-band accelerometer sample and the held direction is constant.
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: static_stream(0.0, 4),
+            distal_samples: static_stream(30.0, 4),
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: None,
+            joint_id: Some("left_knee".into()),
+            proximal_segment: Some("left_thigh".into()),
+            distal_segment: Some("left_shank".into()),
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: None,
+            filter_cutoff_hz: None,
+        };
+        let out = run_joint_angle(input);
+        assert!(out.success);
+        let est = out.joint_angle_estimate.expect("a static pair yields a joint angle");
+        assert_eq!(est.joint_id, "left_knee"); // the input's own name, not "joint_0"
+        assert_eq!(est.angles_deg.len(), 4); // every sample, nothing truncated
+        for s in &est.angles_deg {
+            assert!((s.angle_deg - 30.0).abs() < 1e-3, "angle was {}", s.angle_deg);
+            let a = s.angles_3d_deg.expect("per-sample tilts are reported");
+            assert!(a[0].abs() < 1e-3 && (a[1] - 30.0).abs() < 1e-3, "tilts were [{}, {}]", a[0], a[1]);
+        }
+        assert!((est.mean_angle_deg - 30.0).abs() < 1e-3);
+        assert!((est.range_of_motion_deg - 0.0).abs() < 1e-3);
+        assert!(est.peak_angular_velocity_deg_per_sec.abs() < 1e-3);
+        let qr = out.query_result.expect("the arm reports its basis");
+        assert_eq!(qr["joint_id_input"].as_str(), Some("left_knee"));
+        assert!(qr["basis"].as_str().expect("a basis string").contains("complementary filter"));
+        assert_eq!(qr["complementary_filter"]["tau_sec"].as_f64(), Some(0.5));
+    }
+
+    #[test]
+    fn moving_joint_zero_fortyfive_zero_peaks_once() {
+        // distal tilt 0° for 5 samples, 45° for 5, 0° for 5; proximal 0° throughout. The cut-off is
+        // chosen so α = τ/(τ+dt) = 0.5 exactly (τ = dt = 0.01 s): while the accelerometer holds a
+        // direction the up-vector bisects toward it each sample (equal-length vectors), so the tilt
+        // series is 0,0,0,0,0, 22.5, 33.75, 39.375, 41.875, 43.4375, 21.71875, 10.859375, 5.4296875,
+        // 2.71484375, 1.357421875 (φ ← (φ+45)/2, then (φ+0)/2). One peak: 43.4375° at sample 9.
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: static_stream(0.0, 15),
+            distal_samples: {
+                let mut v = Vec::new();
+                v.extend(static_stream(0.0, 5));
+                v.extend(static_stream(45.0, 5));
+                v.extend(static_stream(0.0, 5));
+                v
+            },
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: None,
+            joint_id: None,
+            proximal_segment: None,
+            distal_segment: None,
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: None,
+            filter_cutoff_hz: Some(100.0 / (2.0 * std::f32::consts::PI)), // τ = 1/(2πf) = 0.01 s
+        };
+        let out = run_joint_angle(input);
+        let est = out.joint_angle_estimate.expect("a moving pair yields a joint angle");
+        assert_eq!(est.angles_deg.len(), 15);
+        assert!(est.angles_deg[4].angle_deg.abs() < 1e-3, "still 0 before the move: {}", est.angles_deg[4].angle_deg);
+        assert!((est.angles_deg[5].angle_deg - 22.5).abs() < 5e-3, "first 45° sample: {}", est.angles_deg[5].angle_deg);
+        assert!((est.angles_deg[9].angle_deg - 43.4375).abs() < 5e-3, "last 45° sample: {}", est.angles_deg[9].angle_deg);
+        assert!((est.range_of_motion_deg - 43.4375).abs() < 5e-3, "ROM was {}", est.range_of_motion_deg);
+        // the fastest joint change is 0° → 22.5° in one 0.01 s step = 2250 °/s (into the move)
+        assert!((est.peak_angular_velocity_deg_per_sec - 2250.0).abs() < 2.0, "peak vel was {}", est.peak_angular_velocity_deg_per_sec);
+        let qr = out.query_result.expect("the arm reports its basis");
+        let peaks = qr["peak_flexion_instants"].as_array().expect("peaks reported");
+        assert_eq!(peaks.len(), 1, "exactly one peak flexion instant");
+        assert_eq!(peaks[0]["sample_index"].as_u64(), Some(9));
+        assert!((peaks[0]["angle_deg"].as_f64().expect("peak angle") - 43.4375).abs() < 5e-3);
+        assert_eq!(qr["min_angle_deg"].as_f64().map(|v| v.abs() < 1e-3), Some(true));
+        assert!((qr["max_at_sec"].as_f64().expect("the maximum's timestamp") - 0.09).abs() < 1e-6);
+        // the input named neither joint nor segments: the output says so instead of inventing names
+        assert!(qr["joint_id_input"].is_null());
+        assert_eq!(qr["joint_id_used"].as_str(), Some("unnamed (the input carried no joint_id)"));
+    }
+
+    #[test]
+    fn flexion_sign_and_initial_angle_zero_reference_apply_as_stated() {
+        // the same static 30° pair; the input states flexion_sign = −1 and initial_angle_deg = 10°:
+        // base angle = −1 × (30 − 0) = −30°, offset = 10 − (−30) = +40°, so every sample reads 10°.
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: static_stream(0.0, 3),
+            distal_samples: static_stream(30.0, 3),
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: Some(10.0),
+            joint_id: Some("right_knee".into()),
+            proximal_segment: None,
+            distal_segment: None,
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: Some(-1.0),
+            filter_cutoff_hz: None,
+        };
+        let out = run_joint_angle(input);
+        let est = out.joint_angle_estimate.expect("a joint angle");
+        assert_eq!(est.angles_deg.len(), 3);
+        for s in &est.angles_deg {
+            assert!((s.angle_deg - 10.0).abs() < 1e-3, "angle was {}", s.angle_deg);
+        }
+        let qr = out.query_result.expect("the arm reports its basis");
+        let off = qr["zero_offset_deg_applied"].as_f64().expect("the applied offset is reported");
+        assert!((off - 40.0).abs() < 1e-3, "offset was {off}");
+        assert_eq!(qr["initial_angle_deg_input"].as_f64(), Some(10.0));
+    }
+
+    #[test]
+    fn zero_norm_and_nonfinite_gyro_follow_the_stated_rules() {
+        // proximal: sample 0 is free fall (‖a‖ = 0 → no direction, by rule), sample 1 carries a
+        // non-finite gyroscope (orientation held, counted), samples 1-2 are vertical.
+        // distal: all three samples vertical. The first joint fix is sample 1, so the series has
+        // 2 samples — nothing is invented for sample 0, and both rejections are counted.
+        let mut prox = static_stream(0.0, 3);
+        prox[0].accel = [0.0; 3];
+        prox[1].gyro = [f32::NAN; 3];
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: prox,
+            distal_samples: static_stream(0.0, 3),
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: None,
+            joint_id: None,
+            proximal_segment: None,
+            distal_segment: None,
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: None,
+            filter_cutoff_hz: None,
+        };
+        let out = run_joint_angle(input);
+        let est = out.joint_angle_estimate.expect("a joint angle from sample 1 on");
+        assert_eq!(est.angles_deg.len(), 2);
+        let qr = out.query_result.expect("the arm reports its basis");
+        assert_eq!(qr["first_fix_sample"]["proximal"].as_u64(), Some(1));
+        assert_eq!(qr["first_fix_sample"]["distal"].as_u64(), Some(0));
+        assert_eq!(qr["n_accel_rejected"]["proximal"].as_u64(), Some(1));
+        assert_eq!(qr["n_gyro_rejected"]["proximal"].as_u64(), Some(1));
+    }
+
+    #[test]
+    fn an_empty_distal_stream_reports_the_proximal_series_and_states_the_absence() {
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: static_stream(12.0, 3),
+            distal_samples: vec![],
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: None,
+            joint_id: Some("knee".into()),
+            proximal_segment: Some("left_thigh".into()),
+            distal_segment: Some("left_shank".into()),
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: None,
+            filter_cutoff_hz: None,
+        };
+        let out = run_joint_angle(input);
+        assert!(out.success);
+        assert!(out.joint_angle_estimate.is_none()); // no joint angle exists — none is invented
+        let qr = out.query_result.expect("the arm reports its basis");
+        assert_eq!(qr["no_joint_angle"].as_bool(), Some(true));
+        // the work the remaining data allows: the proximal tilt series in full (3 samples at 12°)
+        let segs = qr["segments_computed"].as_array().expect("the fixed segment's series is reported");
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0]["segment"].as_str(), Some("left_thigh"));
+        assert_eq!(segs[0]["n_samples"].as_u64(), Some(3));
+        assert!((segs[0]["mean_tilt_deg"].as_f64().expect("the tilt mean") - 12.0).abs() < 1e-3);
+        let absent = qr["absent"].as_array().expect("absent values are stated");
+        assert_eq!(absent.len(), 1);
+        assert_eq!(absent[0]["value"].as_str(), Some("the distal segment's orientation"));
+        assert_eq!(absent[0]["reason"].as_str(), Some("the distal stream is empty"));
+    }
+
+    #[test]
+    fn a_joint_fix_beyond_the_paired_window_is_absent_with_reason() {
+        // proximal: 8 samples, the first 5 in free fall, so it fixes at sample 5;
+        // distal: only 3 samples, fixed from 0. Pairing is by index over the shorter stream
+        // (3 samples), so no paired sample has both orientations — the joint angle is absent with
+        // that reason, and both segments' tilt series are still returned.
+        let mut prox = static_stream(0.0, 8);
+        for s in prox.iter_mut().take(5) { s.accel = [0.0; 3]; }
+        let input = IMUModalityAction::EstimateJointAngle {
+            proximal_samples: prox,
+            distal_samples: static_stream(0.0, 3),
+            sample_rate_hz: 100.0,
+            joint_type: JointType::Hinge,
+            initial_angle_deg: None,
+            joint_id: None,
+            proximal_segment: None,
+            distal_segment: None,
+            proximal_longitudinal_axis: None,
+            distal_longitudinal_axis: None,
+            flexion_axis: None,
+            flexion_sign: None,
+            filter_cutoff_hz: None,
+        };
+        let out = run_joint_angle(input);
+        assert!(out.success);
+        assert!(out.joint_angle_estimate.is_none());
+        let qr = out.query_result.expect("the arm reports its basis");
+        assert_eq!(qr["no_joint_angle"].as_bool(), Some(true));
+        assert_eq!(qr["segments_computed"].as_array().map(Vec::len), Some(2));
+        let absent = qr["absent"].as_array().expect("absent values are stated");
+        assert!(absent.iter().any(|a| a["value"].as_str() == Some("the joint angle series")));
+        assert!(qr["complementary_filter"]["parameter_source"].as_str().expect("the parameter's source is named").contains("chosen"));
     }
 }

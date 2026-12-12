@@ -82,6 +82,8 @@ pub enum DNAAction {
     /// translate a nucleotide sequence with an NCBI genetic-code table (1, 4 or 11)
     Translate { sequence: String, #[serde(default)] table: Option<u32> },
     /// Analyze DNA/RNA/protein sequence
+    /// 2026-12-11: three OPTIONAL analysis inputs added (all read when stated; each names its default in the output when not):
+    /// `gc_skew_window_bp` (GC-skew windows), `kmer_k` (k-mer counts), `salt_molar` ([Na+] for the nearest-neighbour melting temperature).
     AnalyzeSequence {
         sequence: SequenceData,
         #[serde(default)]
@@ -90,6 +92,12 @@ pub enum DNAAction {
         compute_statistics: bool,
         #[serde(default)]
         find_orfs: bool,
+        #[serde(default)]
+        gc_skew_window_bp: Option<usize>,
+        #[serde(default)]
+        kmer_k: Option<usize>,
+        #[serde(default)]
+        salt_molar: Option<f64>,
     },
 
     /// Annotate genes and features
@@ -322,8 +330,36 @@ pub struct SequenceStatistics {
     pub at_content: Option<f64>,
     /// Molecular weight (estimated)
     pub molecular_weight: Option<f64>,
-    /// Melting temperature (DNA)
+    /// 2026-12-11: molecular weight of the DOUBLE-stranded form of a DNA sequence (both strands' actual composition), PER MOLECULE in Da; absent for RNA / protein / Unknown
+    #[serde(default)]
+    pub molecular_weight_ds_molecule: Option<f64>,
+    /// 2026-12-11: the dsDNA mass above DIVIDED BY THE BASE-PAIR COUNT of the actual sequence (not the 650 Da rule of thumb); absent when there is no base pair
+    #[serde(default)]
+    pub molecular_weight_ds_per_bp: Option<f64>,
+    /// Melting temperature (DNA). 2026-12-11: computed by the SantaLucia 1998 nearest-neighbour method (see analyze_sequence); how is in `melting_temp_method`
     pub melting_temp: Option<f64>,
+    /// 2026-12-11: the table, salt correction and the named defaults ([Na+], C_T) behind `melting_temp`; None when melting_temp is absent (the reason is then in metadata `statistic_notes`)
+    #[serde(default)]
+    pub melting_temp_method: Option<String>,
+    /// 2026-12-11: GC skew (G−C)/(G+C) over the whole sequence (DNA/RNA); None when the sequence has no G and no C (division guarded)
+    #[serde(default)]
+    pub gc_skew: Option<f64>,
+    /// 2026-12-11: GC skew per window when the input states a window (`gc_skew_window_bp`); None = no window stated (skew over the whole sequence instead)
+    #[serde(default)]
+    pub gc_skew_windows: Option<Vec<GcSkewWindow>>,
+    /// 2026-12-11: Shannon entropy of the observed composition in bits: −Σ p·log2 p over every letter present (ambiguity codes included)
+    #[serde(default)]
+    pub shannon_entropy_bits: Option<f64>,
+    /// 2026-12-11: counts of every codon (T-normalized) of every ORF the six-frame scan found, incl. the stop; None with the reason when there is no coding region
+    #[serde(default)]
+    pub codon_usage: Option<HashMap<String, usize>>,
+    /// 2026-12-11: counts of every k-mer of the sequence as read, for the k the input states (`kmer_k`); None with the reason when no k was stated
+    #[serde(default)]
+    pub kmer_counts: Option<HashMap<String, usize>>,
+    /// 2026-12-11: letters outside the strict alphabet of the stated molecule type (A C G T / A C G U / the 20 standard amino acids),
+    /// each with its count — counted and named, never silently skipped; IUPAC ambiguity codes land here too and are named as such in metadata validation
+    #[serde(default)]
+    pub non_alphabet_letters: HashMap<char, usize>,
     /// Extinction coefficient (protein)
     pub extinction_coefficient: Option<f64>,
     /// Isoelectric point (protein)
@@ -332,6 +368,15 @@ pub struct SequenceStatistics {
     pub avg_quality: Option<f64>,
     /// N50 (for assemblies)
     pub n50: Option<usize>,
+}
+
+/// 2026-12-11: one GC-skew window (1-based inclusive span over the sequence as read). `gc_skew` is None (null) for a window with no G and no C —
+/// (G−C)/(G+C) would divide by zero, and the absence is the stated fact, not a zero.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GcSkewWindow {
+    pub start: usize,
+    pub end: usize,
+    pub gc_skew: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -628,6 +673,19 @@ pub struct MotifResult {
     pub sequence_id: String,
     pub motifs: Vec<MotifMatch>,
     pub total_matches: usize,
+    /// 2026-12-11: what was searched and how — which database forms were consulted, the PWM background and threshold rules, and the
+    /// coordinate convention (0-based half-open on the forward strand; matched_sequence reads 5'→3' on the match's own strand)
+    #[serde(default)]
+    pub basis: String,
+    /// 2026-12-11: letters outside the IUPAC nucleocode found in the sequence (U is read as T), counted and named — never silently skipped
+    #[serde(default)]
+    pub unknown_letters: HashMap<char, usize>,
+    /// 2026-12-11: windows skipped because they contain such a letter — a match is never asserted over an undefined letter
+    #[serde(default)]
+    pub windows_skipped: usize,
+    /// 2026-12-11: motifs of the database that could not be used, each with its reason
+    #[serde(default)]
+    pub skipped_motifs: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -635,12 +693,17 @@ pub struct MotifMatch {
     pub motif_id: String,
     pub motif_name: String,
     pub pattern: String,
+    /// 2026-12-11: 0-based half-open, on the FORWARD strand (a reverse-strand match reports the forward window it covers)
     pub start: usize,
     pub end: usize,
     pub strand: Strand,
     pub score: f64,
     pub p_value: Option<f64>,
     pub matched_sequence: String,
+    /// 2026-12-11: consensus matches — mismatches against the IUPAC consensus within the stated allowance (0 for an exact match);
+    /// None for matrix matches, which have no mismatch count
+    #[serde(default)]
+    pub mismatches: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -969,9 +1032,20 @@ pub async fn execute(input: Value) -> Result<Value, String> {
             sequence_type,
             compute_statistics,
             find_orfs,
+            gc_skew_window_bp,
+            kmer_k,
+            salt_molar,
         } => {
-            let analysis =
-                analyze_sequence(&sequence, sequence_type, compute_statistics, find_orfs).await?;
+            let analysis = analyze_sequence(
+                &sequence,
+                sequence_type,
+                compute_statistics,
+                find_orfs,
+                gc_skew_window_bp,
+                kmer_k,
+                salt_molar,
+            )
+            .await?;
             ("AnalyzeSequence", DNAResult::Analysis(analysis))
         }
 
@@ -1271,11 +1345,124 @@ fn scan_orfs(seq: &str, min_aa: usize) -> Vec<ORF> {
     out
 }
 
+// ============================================================================
+// ANALYSIS CONSTANTS AND ALPHABETS (2026-12-11) — sources named at each table
+// ============================================================================
+
+/// The strict alphabet of a stated molecule type (2026-12-11); Unknown states none, so nothing is validated against it.
+fn alphabet_for(sequence_type: SequenceType) -> Option<&'static [char]> {
+    match sequence_type {
+        SequenceType::DNA => Some(&['A', 'C', 'G', 'T']),
+        SequenceType::RNA => Some(&['A', 'C', 'G', 'U']),
+        SequenceType::Protein => Some(&['A', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S', 'T', 'V', 'W', 'Y']),
+        SequenceType::Unknown => None,
+    }
+}
+
+/// Ambiguity / extended codes of a molecule type — counted and named as such in validation, never silently skipped (2026-12-11).
+fn ambiguity_codes_for(sequence_type: SequenceType) -> &'static [char] {
+    match sequence_type {
+        SequenceType::DNA | SequenceType::RNA => &['R', 'Y', 'S', 'W', 'K', 'M', 'B', 'D', 'H', 'V', 'N'],
+        SequenceType::Protein => &['B', 'X', 'Z', 'J', 'U', 'O'],
+        SequenceType::Unknown => &[],
+    }
+}
+
+/// Average residue masses (Da), 2026-12-11; the sources are named here and are the constants the molecular weight sums over:
+/// - ssDNA: the common published average nucleotide-residue masses (nucleoside monophosphate − H2O, as used by oligo-supplier
+///   calculators and Biopython's average DNA weights): dAMP 313.2, dCMP 289.2, dGMP 329.2, dTMP 304.2. At this one-decimal
+///   precision the per-nucleotide value already accounts for the phosphodiester backbone and the terminal groups; a strand's
+///   mass is the plain sum over its letters.
+/// - RNA (same convention, ribonucleotide residues): AMP 329.2, CMP 305.2, GMP 345.2, UMP 306.2.
+/// - protein: ExPASy ProtParam average amino-acid residue masses (free amino acid − H2O). The intact polypeptide adds one
+///   terminal water back (+18.015 Da), which the caller adds after the sum.
+fn dna_residue_mw(c: char) -> Option<f64> {
+    match c {
+        'A' => Some(313.2),
+        'C' => Some(289.2),
+        'G' => Some(329.2),
+        'T' => Some(304.2),
+        _ => None,
+    }
+}
+
+fn rna_residue_mw(c: char) -> Option<f64> {
+    match c {
+        'A' => Some(329.2),
+        'C' => Some(305.2),
+        'G' => Some(345.2),
+        'U' => Some(306.2),
+        _ => None,
+    }
+}
+
+fn protein_residue_mw(c: char) -> Option<f64> {
+    match c {
+        'A' => Some(71.0788),
+        'R' => Some(156.1875),
+        'N' => Some(114.1038),
+        'D' => Some(115.0886),
+        'C' => Some(103.1388),
+        'E' => Some(129.1155),
+        'Q' => Some(128.1307),
+        'G' => Some(57.0519),
+        'H' => Some(137.1411),
+        'I' => Some(113.1594),
+        'L' => Some(113.1594),
+        'K' => Some(128.1741),
+        'M' => Some(131.1926),
+        'F' => Some(147.1766),
+        'P' => Some(97.1167),
+        'S' => Some(87.0782),
+        'T' => Some(101.1051),
+        'W' => Some(186.2132),
+        'Y' => Some(163.1760),
+        'V' => Some(99.1326),
+        _ => None,
+    }
+}
+
+/// SantaLucia 1998 (PNAS 95:1460–1465), Table 1 — the unified nearest-neighbour thermodynamic parameters at 1 M NaCl:
+/// (ΔH kcal/mol, ΔS cal mol⁻¹ K⁻¹) per dinucleotide step. A step and its reverse complement share a line
+/// (AA≡TT, AC≡GT, CA≡TG, CT≡AG, GA≡TC, GG≡CC; AT and TA are each self-reverse-complement). The initiation terms
+/// (terminal A·T: +2.3 ΔH / +4.9 ΔS; terminal G·C: +0.1 / −2.8) and the self-complementarity symmetry correction
+/// (−1.4 ΔS) are applied by the caller. The salt correction is the paper's ΔS += 0.368·(N−1)·ln[Na⁺]
+/// (N = nucleotides of the scored backbone); R = 1.987 cal mol⁻¹ K⁻¹.
+fn nn_step_params(step: [char; 2]) -> Option<(f64, f64)> {
+    match step {
+        ['A', 'A'] | ['T', 'T'] => Some((-7.6, -21.3)),
+        ['A', 'T'] => Some((-7.2, -20.4)),
+        ['T', 'A'] => Some((-7.2, -21.3)),
+        ['C', 'A'] | ['T', 'G'] => Some((-8.5, -22.7)),
+        ['G', 'T'] | ['A', 'C'] => Some((-8.4, -22.4)),
+        ['C', 'T'] | ['A', 'G'] => Some((-7.8, -21.0)),
+        ['G', 'A'] | ['T', 'C'] => Some((-8.2, -22.2)),
+        ['C', 'G'] => Some((-10.6, -27.2)),
+        ['G', 'C'] => Some((-9.8, -24.4)),
+        ['G', 'G'] | ['C', 'C'] => Some((-8.0, -19.9)),
+        _ => None,
+    }
+}
+
+// 2026-12-11 (register: an invented constant and silently skipped letters). The statistics block multiplied the length by 330.0 and
+// called the result a molecular weight for EVERY molecule type (protein included), and the melting temperature came from an inline
+// GC-percent approximation (64.9 + 41·(GC−16.4)/100 — superseded, kept in git history); letters outside the molecule's alphabet
+// (N, IUPAC codes, whitespace, other scripts) were counted into the composition but never named. Now every value is computed from
+// published constants for the type the input states: ssDNA / dsDNA / RNA / protein residue masses (tables above, sources named),
+// the SantaLucia 1998 nearest-neighbour melting temperature for primer-length oligos (≤ 60 nt; longer sequences state that the
+// value is not meaningful and it is NOT computed), GC skew (whole sequence, or per window when the input states one — the optional
+// field `gc_skew_window_bp`), codon usage over the codons of the ORFs the existing six-frame scan found, k-mer counts when the
+// input states a k (optional field `kmer_k`), and Shannon entropy in bits. Unknown letters are counted and named (validation
+// metadata + statistics.non_alphabet_letters), and a datum the input does not carry is absent WITH the reason (metadata
+// `statistic_notes`), or uses a default the output NAMES ([Na+] 0.05 M, C_T 50 nM).
 async fn analyze_sequence(
     sequence: &SequenceData,
     sequence_type: SequenceType,
     compute_statistics: bool,
     find_orfs: bool,
+    gc_skew_window_bp: Option<usize>,
+    kmer_k: Option<usize>,
+    salt_molar: Option<f64>,
 ) -> Result<DNAAnalysisResult, String> {
     if let SequenceData::FASTA(s0) = sequence { one_record(s0)?; }
     // SOFT-MASKING (2026-11-26): lowercase bases in genomic FASTA mark repeat / low-complexity regions (RepeatMasker, Ensembl "dna_sm"); the
@@ -1302,6 +1489,31 @@ async fn analyze_sequence(
     };
 
     let length = seq.len();
+    let chars: Vec<char> = seq.chars().collect();
+
+    // 2026-12-11: VALIDATION — the letters are checked against the alphabet of the type the input states (case-insensitively:
+    // the sequence was upper-cased above). Letters outside it — whitespace, IUPAC ambiguity codes, other scripts, digits — are
+    // counted and named below; ambiguity codes are additionally named as such. Nothing is silently skipped: the composition
+    // and the entropy below include every letter.
+    let alphabet = alphabet_for(sequence_type);
+    let ambiguity = ambiguity_codes_for(sequence_type);
+    let (non_alphabet, ambiguity_present) = match alphabet {
+        Some(al) => {
+            let mut na: HashMap<char, usize> = HashMap::new();
+            let mut ambp: HashMap<char, usize> = HashMap::new();
+            for &c in &chars {
+                if al.contains(&c) {
+                    continue;
+                }
+                *na.entry(c).or_insert(0) += 1;
+                if ambiguity.contains(&c) {
+                    *ambp.entry(c).or_insert(0) += 1;
+                }
+            }
+            (na, ambp)
+        }
+        None => (HashMap::new(), HashMap::new()),
+    };
 
     // Compute composition
     let mut composition: HashMap<char, usize> = HashMap::new();
@@ -1314,32 +1526,21 @@ async fn analyze_sequence(
         .map(|(k, v)| (*k, (*v as f64 / length as f64) * 100.0))
         .collect();
 
-    let gc_content = if sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA {
-        let g = *composition.get(&'G').unwrap_or(&0) as f64;
-        let c = *composition.get(&'C').unwrap_or(&0) as f64;
-        Some((g + c) / length as f64 * 100.0)
+    let g_count = composition.get(&'G').copied().unwrap_or(0);
+    let c_count = composition.get(&'C').copied().unwrap_or(0);
+    let a_count = composition.get(&'A').copied().unwrap_or(0);
+    let t_count = composition.get(&'T').copied().unwrap_or(0);
+    let u_count = composition.get(&'U').copied().unwrap_or(0);
+
+    let gc_content = if (sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA) && length > 0 {
+        // 2026-12-11: the empty sequence used to produce 0/0 = NaN here — GC is absent, not NaN (division guarded)
+        Some((g_count + c_count) as f64 / length as f64 * 100.0)
     } else {
         None
     };
 
-    let statistics = if compute_statistics {
-        SequenceStatistics {
-            composition,
-            composition_percent,
-            gc_content,
-            at_content: gc_content.map(|gc| 100.0 - gc),
-            molecular_weight: Some(length as f64 * 330.0), // Approximate for DNA
-            melting_temp: gc_content.map(|gc| 64.9 + 41.0 * (gc - 16.4) / 100.0),
-            extinction_coefficient: None,
-            isoelectric_point: None,
-            avg_quality: None,
-            n50: None,
-        }
-    } else {
-        SequenceStatistics::default()
-    };
-
     // D2 (audit): used to return ONE invented ORF (positions 1..300, protein "MXXX...") for any sequence. Now a real six-frame scan (empty = none found).
+    // (2026-12-11: moved above the statistics block so codon usage can count the ORFs' codons.)
     let mut orfs = if find_orfs && (sequence_type == SequenceType::DNA || sequence_type == SequenceType::RNA) {
         scan_orfs(&seq, 30)
     } else {
@@ -1369,6 +1570,302 @@ async fn analyze_sequence(
         }).collect()
     };
 
+    // 2026-12-11: one line per absent statistic (with its reason) and per named default — reported in metadata `statistic_notes`.
+    let mut notes: Vec<String> = Vec::new();
+    if !compute_statistics {
+        notes.push("compute_statistics = false: statistics were not computed — the statistics object carries only defaults".to_string());
+    }
+
+    let statistics = if compute_statistics {
+        // ---- GC skew: (G−C)/(G+C) over the whole sequence, or per window when the input states one (gc_skew_window_bp) ----
+        let gc_skew = if matches!(sequence_type, SequenceType::DNA | SequenceType::RNA) {
+            if g_count + c_count > 0 {
+                Some((g_count - c_count) as f64 / (g_count + c_count) as f64)
+            } else {
+                notes.push("gc_skew absent: the sequence has no G and no C — (G−C)/(G+C) would divide by zero (guarded)".to_string());
+                None
+            }
+        } else {
+            notes.push("gc_skew absent: GC skew is a nucleic-acid quantity and the stated type is not DNA/RNA".to_string());
+            None
+        };
+        let gc_skew_windows = if matches!(sequence_type, SequenceType::DNA | SequenceType::RNA) {
+            match gc_skew_window_bp {
+                Some(w) if w >= 1 => {
+                    let mut out = Vec::new();
+                    for (k, chunk) in chars.chunks(w).enumerate() {
+                        let g = chunk.iter().filter(|&&c| c == 'G').count();
+                        let c = chunk.iter().filter(|&&c| c == 'C').count();
+                        let skew = if g + c > 0 { Some((g - c) as f64 / (g + c) as f64) } else { None };
+                        out.push(GcSkewWindow { start: k * w + 1, end: k * w + chunk.len(), gc_skew: skew });
+                    }
+                    Some(out)
+                }
+                Some(_) => {
+                    notes.push("gc_skew_windows absent: the stated window size must be at least 1 bp".to_string());
+                    None
+                }
+                None => {
+                    notes.push("gc_skew_windows absent: the action carries no window size (field gc_skew_window_bp) — gc_skew was computed over the whole sequence instead".to_string());
+                    None
+                }
+            }
+        } else {
+            if gc_skew_window_bp.is_some() {
+                notes.push("gc_skew_windows absent: GC-skew windows are a nucleic-acid quantity and the stated type is not DNA/RNA".to_string());
+            }
+            None
+        };
+
+        // ---- molecular weight (constants and their sources: the residue-mass functions above) ----
+        let mass_fn: Option<fn(char) -> Option<f64>> = match sequence_type {
+            SequenceType::DNA => Some(dna_residue_mw),
+            SequenceType::RNA => Some(rna_residue_mw),
+            SequenceType::Protein => Some(protein_residue_mw),
+            SequenceType::Unknown => None,
+        };
+        let mass_counted = match mass_fn {
+            Some(f) => chars.iter().filter(|&&c| f(c).is_some()).count(),
+            None => 0,
+        };
+        if mass_counted < chars.len() {
+            notes.push(format!(
+                "molecular weight covers the {} letter(s) that have a published residue mass; {} letter(s) without one were left out of the sum and are named in validation/letters_outside_alphabet",
+                mass_counted,
+                chars.len() - mass_counted
+            ));
+        }
+        let (molecular_weight, mw_ds_molecule, mw_ds_per_bp) = match (mass_fn, sequence_type) {
+            (Some(_), SequenceType::DNA) => {
+                // ssDNA: 313.2·A + 289.2·C + 329.2·G + 304.2·T — the published approximation, at one decimal (sources above).
+                // dsDNA: the top strand PLUS its ACTUAL complement (A↔T, C↔G, from this sequence's own counts):
+                // 617.4·A + 618.4·C + 618.4·G + 617.4·T per molecule; per base pair = that mass / the base-pair count.
+                let ss = 313.2 * a_count as f64 + 289.2 * c_count as f64 + 329.2 * g_count as f64 + 304.2 * t_count as f64;
+                let ds = 617.4 * a_count as f64 + 618.4 * c_count as f64 + 618.4 * g_count as f64 + 617.4 * t_count as f64;
+                let bp = a_count + c_count + g_count + t_count;
+                notes.push("molecular_weight = single-strand mass of the sequence as read; molecular_weight_ds_molecule = both strands' actual composition, PER MOLECULE; molecular_weight_ds_per_bp = that mass divided by the base-pair count".to_string());
+                (
+                    if bp > 0 { Some(ss) } else { None },
+                    if bp > 0 { Some(ds) } else { None },
+                    if bp > 0 { Some(ds / bp as f64) } else { None },
+                )
+            }
+            (Some(_), SequenceType::RNA) => {
+                // RNA: 329.2·A + 305.2·C + 345.2·G + 306.2·U. A double-stranded RNA mass needs a complement the input does not
+                // state — absent rather than assumed.
+                let mw = 329.2 * a_count as f64 + 305.2 * c_count as f64 + 345.2 * g_count as f64 + 306.2 * u_count as f64;
+                let counted = a_count + c_count + g_count + u_count;
+                (if counted > 0 { Some(mw) } else { None }, None, None)
+            }
+            (Some(f), SequenceType::Protein) => {
+                // ExPASy ProtParam average residue masses; the intact polypeptide adds one terminal water back (+18.015 Da)
+                let mut mw = 0.0f64;
+                for &c in &chars {
+                    if let Some(m) = f(c) {
+                        mw += m;
+                    }
+                }
+                (if mass_counted > 0 { Some(mw + 18.015) } else { None }, None, None)
+            }
+            _ => {
+                notes.push("molecular_weight absent: sequence_type is Unknown — there is no residue set to sum masses over".to_string());
+                (None, None, None)
+            }
+        };
+
+        // ---- melting temperature: SantaLucia 1998 nearest-neighbour (table: nn_step_params above) ----
+        let (melting_temp, melting_temp_method) = if !matches!(sequence_type, SequenceType::DNA | SequenceType::RNA) {
+            notes.push("melting_temp absent: the nearest-neighbour melting temperature is a nucleic-acid property and the stated type is not DNA/RNA".to_string());
+            (None, None)
+        } else {
+            let t_chars: Vec<char> = chars.iter().map(|&c| if c == 'U' { 'T' } else { c }).collect();
+            let mut dh = 0.0f64;
+            let mut ds = 0.0f64;
+            let mut steps = 0usize;
+            let mut steps_skipped = 0usize;
+            for w in t_chars.windows(2) {
+                match nn_step_params([w[0], w[1]]) {
+                    Some((h, s)) => {
+                        dh += h;
+                        ds += s;
+                        steps += 1;
+                    }
+                    None => steps_skipped += 1,
+                }
+            }
+            let mut ends: Vec<char> = Vec::new();
+            if let Some(&f0) = t_chars.first() {
+                ends.push(f0);
+            }
+            if let Some(&l0) = t_chars.last() {
+                ends.push(l0);
+            }
+            let mut init_skipped = 0usize;
+            for term in ends {
+                match term {
+                    'A' | 'T' => {
+                        dh += 2.3;
+                        ds += 4.9;
+                    } // initiation w/ terminal A·T (Table 1)
+                    'G' | 'C' => {
+                        dh += 0.1;
+                        ds += -2.8;
+                    } // initiation w/ terminal G·C (Table 1)
+                    _ => init_skipped += 1,
+                }
+            }
+            let self_comp = !t_chars.is_empty() && {
+                let rcv: Vec<char> = t_chars.iter().rev().map(|&c| match c {
+                    'A' => 'T',
+                    'T' => 'A',
+                    'C' => 'G',
+                    'G' => 'C',
+                    o => o,
+                }).collect();
+                rcv == t_chars
+            };
+            if self_comp {
+                ds -= 1.4; // symmetry correction (Table 1)
+            }
+            if steps == 0 {
+                notes.push("melting_temp absent: no dinucleotide step with a known SantaLucia parameter was scoreable (shorter than 2 known bases, or every step contains a letter outside A C G T)".to_string());
+                (None, None)
+            } else if chars.len() > 60 {
+                notes.push(format!("melting_temp absent: the sequence is {} nt long — the nearest-neighbour value is NOT meaningful for a sequence this long (the two-state oligo model the table is built on applies to primer-length oligos, ≤ 60 nt here), so it was not computed", chars.len()));
+                (None, None)
+            } else if salt_molar.map_or(false, |s| s <= 0.0) {
+                notes.push("melting_temp absent: a stated salt concentration must be > 0 M".to_string());
+                (None, None)
+            } else {
+                let na = salt_molar.unwrap_or(0.05); // [Na+] — default 0.05 M NAMED in melting_temp_method (the action carries no salt concentration)
+                // salt correction (SantaLucia 1998): ΔS += 0.368·(N−1)·ln[Na⁺], N = nucleotides of the scored backbone (steps + 1)
+                let salt_term = 0.368 * steps as f64 * na.ln();
+                // C_T = 50 nM total strand concentration (Biopython Tm_NN's default 25 nM + 25 nM) — NAMED in melting_temp_method
+                let denom = ds + salt_term + 1.987 * (5.0e-5 / 4.0).ln();
+                if denom >= -1e-9 {
+                    notes.push("melting_temp absent: the entropy denominator was not negative — no physical melting temperature exists for these parameters (division guarded)".to_string());
+                    (None, None)
+                } else {
+                    let tm = 1000.0 * dh / denom - 273.15;
+                    if tm.is_finite() {
+                        let method = format!(
+                            "SantaLucia 1998 unified nearest-neighbour (PNAS 95:1460-1465 Table 1); Tm = 1000*DH/(DS + 0.368*(N-1)*ln[Na+] + R*ln(C_T/4)) - 273.15; {} dinucleotide step(s) scored, {} skipped (letters outside A C G T), {} terminal initiation term(s) skipped; [Na+] = {} M ({}); C_T = 5e-5 M (default 50 nM, Biopython Tm_NN's 25 nM + 25 nM); R = 1.987 cal/(mol K); self-complementary = {} (symmetry correction -1.4 cal/(mol K) {})",
+                            steps,
+                            steps_skipped,
+                            init_skipped,
+                            na,
+                            if salt_molar.is_some() { "stated by the input" } else { "DEFAULT 0.05 M — the action carries no salt concentration" },
+                            self_comp,
+                            if self_comp { "applied" } else { "not applied" }
+                        );
+                        (Some(tm), Some(method))
+                    } else {
+                        notes.push("melting_temp absent: the computation produced a non-finite value — reported absent, never NaN".to_string());
+                        (None, None)
+                    }
+                }
+            }
+        };
+
+        // ---- codon usage: every codon (T-normalized) of every ORF the six-frame scan found, incl. the stop codon ----
+        let codon_usage = if !matches!(sequence_type, SequenceType::DNA | SequenceType::RNA) {
+            notes.push("codon_usage absent: codons are a nucleic-acid quantity and the stated type is not DNA/RNA".to_string());
+            None
+        } else if !find_orfs {
+            notes.push("codon_usage absent: find_orfs was false — no ORF scan ran, so there is no coding region to count codons in".to_string());
+            None
+        } else if orfs.is_empty() {
+            notes.push("codon_usage absent: the six-frame scan (ATG…stop, ≥ 30 aa) found no complete ORF to count codons in".to_string());
+            None
+        } else {
+            let mut usage: HashMap<String, usize> = HashMap::new();
+            let mut wrapped_excluded = 0usize;
+            for orf in &orfs {
+                // origin-wrapping ORFs have end < start (their span crosses the sequence origin) and are not sliced here
+                if orf.start < 1 || orf.start > orf.end || orf.end > chars.len() || (orf.end - orf.start + 1) % 3 != 0 {
+                    wrapped_excluded += 1;
+                    continue;
+                }
+                let span: String = chars[orf.start - 1..orf.end].iter().collect();
+                let text = if matches!(orf.strand, Strand::Reverse) { reverse_complement(&span) } else { span };
+                let codons: Vec<char> = text.replace('U', "T").chars().collect();
+                for trio in codons.chunks_exact(3) {
+                    *usage.entry(trio.iter().collect()).or_insert(0) += 1;
+                }
+            }
+            if wrapped_excluded > 0 {
+                notes.push(format!("codon_usage: {} origin-wrapping ORF(s) excluded (their codon span crosses the sequence origin and was not re-joined)", wrapped_excluded));
+            }
+            Some(usage)
+        };
+
+        // ---- k-mer counts for the k the input states (field kmer_k) ----
+        let kmer_counts = match kmer_k {
+            None => {
+                notes.push("kmer_counts absent: the action carries no k (field kmer_k) — state one to get k-mer counts".to_string());
+                None
+            }
+            Some(0) => {
+                notes.push("kmer_counts absent: the stated k must be at least 1".to_string());
+                None
+            }
+            Some(k) if chars.len() < k => {
+                notes.push(format!("kmer_counts absent: k = {} exceeds the sequence length of {} letter(s)", k, chars.len()));
+                None
+            }
+            Some(k) => {
+                // every k-mer of the sequence as read (ambiguity codes included — they are real letters of the composition)
+                let mut m: HashMap<String, usize> = HashMap::new();
+                for w in chars.windows(k) {
+                    *m.entry(w.iter().collect()).or_insert(0) += 1;
+                }
+                Some(m)
+            }
+        };
+
+        // ---- Shannon entropy of the observed composition, in bits: −Σ p·log2 p over every letter present ----
+        let shannon_entropy_bits = if chars.is_empty() {
+            notes.push("shannon_entropy absent: the sequence is empty".to_string());
+            None
+        } else {
+            let n = chars.len() as f64;
+            let h: f64 = composition.values().map(|&cnt| {
+                let p = cnt as f64 / n;
+                -p * p.log2()
+            }).sum();
+            if h.is_finite() {
+                Some(h)
+            } else {
+                notes.push("shannon_entropy absent: the computation produced a non-finite value — reported absent, never NaN".to_string());
+                None
+            }
+        };
+
+        SequenceStatistics {
+            composition,
+            composition_percent,
+            gc_content,
+            at_content: gc_content.map(|gc| 100.0 - gc),
+            molecular_weight,
+            molecular_weight_ds_molecule: mw_ds_molecule,
+            molecular_weight_ds_per_bp: mw_ds_per_bp,
+            melting_temp,
+            melting_temp_method,
+            gc_skew,
+            gc_skew_windows,
+            shannon_entropy_bits,
+            codon_usage,
+            kmer_counts,
+            non_alphabet_letters: non_alphabet.clone(),
+            extinction_coefficient: None,
+            isoelectric_point: None,
+            avg_quality: None,
+            n50: None,
+        }
+    } else {
+        SequenceStatistics::default()
+    };
+
     Ok(DNAAnalysisResult {
         sequence_id: format!("seq_{}", generate_graph_id()),
         name: Some("Analyzed Sequence".to_string()),
@@ -1390,6 +1887,28 @@ async fn analyze_sequence(
             m.insert("circular_header".to_string(), serde_json::json!(circular));
             if circular { m.insert("origin_wrap_scan".to_string(), serde_json::json!("forward strand only (reverse-strand origin-crossing ORFs not scanned yet)")); }
             m.insert("all_lowercase".to_string(), serde_json::json!(!raw_case.is_empty() && soft_bp == raw_case.chars().filter(|c| c.is_ascii_alphabetic()).count()));
+            // 2026-12-11: validation runs ALWAYS (not only with statistics) — every letter outside the alphabet is counted and named
+            m.insert("validation".to_string(), serde_json::json!({
+                "length": length,
+                "length_chars": chars.len(),
+                "sequence_type": format!("{:?}", sequence_type),
+                "alphabet": match alphabet {
+                    Some(a) => format!("{} — letters outside it are counted and named in letters_outside_alphabet", a.iter().collect::<String>()),
+                    None => "undefined: sequence_type is Unknown — only the length is validated".to_string(),
+                },
+                "letters_outside_alphabet": non_alphabet,
+                "ambiguity_codes_present": ambiguity_present,
+                "ambiguity_meaning": if matches!(sequence_type, SequenceType::DNA | SequenceType::RNA) {
+                    "IUPAC nucleotide ambiguity codes (R Y S W K M B D H V N) — counted as such, never skipped"
+                } else {
+                    "extended protein codes (B X Z J U O)"
+                },
+                "case": "the sequence was upper-cased first, so validation is case-insensitive"
+            }));
+            m.insert("statistic_notes".to_string(), serde_json::json!(notes));
+            if compute_statistics {
+                m.insert("statistics_basis".to_string(), serde_json::json!("composition from the letters as read (upper-cased); GC% = (G+C)/length*100; GC skew = (G-C)/(G+C), whole sequence or per stated window; molecular weight = sum of published average residue masses (ssDNA 313.2*A + 289.2*C + 329.2*G + 304.2*T Da; RNA 329.2*A + 305.2*C + 345.2*G + 306.2*U Da; protein ExPASy ProtParam average residue masses + 18.015 Da terminal water; dsDNA per molecule = both strands' actual composition, per bp = that mass / bp); melting temperature = SantaLucia 1998 unified nearest-neighbour (Table 1), salt correction 0.368*(N-1)*ln[Na+], computed for primer-length oligos (<= 60 nt) with named defaults [Na+] 0.05 M and C_T 50 nM; entropy = -sum(p*log2 p) bits over the observed composition; codon usage over the codons of every ORF the six-frame scan found; k-mer counts for the stated k"));
+            }
             m
         },
     })
@@ -1462,51 +1981,540 @@ async fn align_sequences(
     })
 }
 
-async fn find_motifs(
-    sequence: &SequenceData,
-    _motif_db: Option<String>,
-    custom_patterns: &[String],
-) -> Result<MotifResult, String> {
-    // REAL exact-pattern search on both strands (audit D5: used to report every pattern at fixed positions 10..20 with a canned match string).
-    let seq = sequence_text(sequence)?;
-    let rc = reverse_complement(&seq);
-    let len = seq.len();
-    let mut motifs: Vec<MotifMatch> = Vec::new();
-    for (pi, pattern) in custom_patterns.iter().enumerate() {
-        let pat = pattern.trim().to_uppercase();
-        if pat.is_empty() {
-            continue;
-        }
-        for (strand, text) in [(Strand::Forward, &seq), (Strand::Reverse, &rc)] {
-            let mut from = 0usize;
-            while let Some(pos) = text[from..].find(&pat) {
-                let p0 = from + pos;
-                let (start, end) = match strand {
-                    Strand::Reverse => (len - (p0 + pat.len()) + 1, len - p0),
-                    _ => (p0 + 1, p0 + pat.len()),
-                };
-                motifs.push(MotifMatch {
-                    motif_id: format!("motif_{}_{}", pi + 1, motifs.len() + 1),
-                    motif_name: format!("Pattern {}", pi + 1),
-                    pattern: pattern.clone(),
-                    start,
-                    end,
-                    strand: strand.clone(),
-                    score: 0.0, // no model score: an exact match is simply present
-                    p_value: None,
-                    matched_sequence: text[p0..p0 + pat.len()].to_string(),
-                });
-                from = p0 + 1;
-                if from >= text.len() {
+// ============================================================================
+// MOTIF SEARCH HELPERS (2026-12-11) — the IUPAC code, the database reader and the PWM scorer
+// ============================================================================
+
+/// The letters each IUPAC nucleocode stands for (upper case; U is read as T). None for a letter outside the code.
+fn iupac_bases(c: char) -> Option<&'static [char]> {
+    match c {
+        'A' => Some(&['A']),
+        'C' => Some(&['C']),
+        'G' => Some(&['G']),
+        'T' | 'U' => Some(&['T']),
+        'R' => Some(&['A', 'G']),
+        'Y' => Some(&['C', 'T']),
+        'S' => Some(&['C', 'G']),
+        'W' => Some(&['A', 'T']),
+        'K' => Some(&['G', 'T']),
+        'M' => Some(&['A', 'C']),
+        'B' => Some(&['C', 'G', 'T']),
+        'D' => Some(&['A', 'G', 'T']),
+        'H' => Some(&['A', 'C', 'T']),
+        'V' => Some(&['A', 'C', 'G']),
+        'N' => Some(&['A', 'C', 'G', 'T']),
+        _ => None,
+    }
+}
+
+/// The IUPAC complement — what each code pairs with on the other strand.
+fn iupac_complement(c: char) -> Option<char> {
+    match c {
+        'A' => Some('T'),
+        'T' | 'U' => Some('A'),
+        'C' => Some('G'),
+        'G' => Some('C'),
+        'R' => Some('Y'),
+        'Y' => Some('R'),
+        'S' => Some('S'),
+        'W' => Some('W'),
+        'K' => Some('M'),
+        'M' => Some('K'),
+        'B' => Some('V'),
+        'V' => Some('B'),
+        'D' => Some('H'),
+        'H' => Some('D'),
+        'N' => Some('N'),
+        _ => None,
+    }
+}
+
+/// Every window of `text` matching the IUPAC consensus `cons` with at most `max_mm` mismatches. Returns
+/// ((window start 0-based half-open on this strand's text, matched text as read 5'→3' on this strand, mismatch count) …,
+/// windows skipped because they contain a letter outside the nucleocode — a match is never asserted over an undefined letter).
+fn scan_consensus(text: &[char], cons: &[char], max_mm: usize) -> (Vec<(usize, String, usize)>, usize) {
+    let mut hits: Vec<(usize, String, usize)> = Vec::new();
+    let mut skipped = 0usize;
+    let w = cons.len();
+    if w == 0 || text.len() < w {
+        return (hits, skipped);
+    }
+    let sets: Vec<&'static [char]> = cons.iter().map(|&c| iupac_bases(c).unwrap_or(&[])).collect();
+    for i in 0..=(text.len() - w) {
+        let win = &text[i..i + w];
+        let mut mm = 0usize;
+        let mut poisoned = false;
+        for (j, &wc) in win.iter().enumerate() {
+            match iupac_bases(wc) {
+                Some(_) => {
+                    if !sets[j].contains(&wc) {
+                        mm += 1;
+                    }
+                }
+                None => {
+                    poisoned = true;
                     break;
                 }
             }
         }
+        if poisoned {
+            skipped += 1;
+            continue;
+        }
+        if mm <= max_mm {
+            hits.push((i, win.iter().collect(), mm));
+        }
     }
+    (hits, skipped)
+}
+
+/// One motif definition accepted from the `motif_db` string (2026-12-11).
+enum DbMotif {
+    /// an IUPAC consensus (a plain A C G T string is the exact-match special case)
+    Consensus { name: String, consensus: String, max_mismatches: Option<usize> },
+    /// a position weight / frequency matrix, with its optional score threshold
+    Pwm { name: String, matrix: Value, threshold: Option<f64> },
+}
+
+/// Read the `motif_db` string by what it is (2026-12-11). JSON first: an object with optional global "max_mismatches",
+/// "threshold" and "background" {"A":..,"C":..,"G":..,"T":..} plus a "motifs" array — or a single motif object, a bare array
+/// of motifs, or a bare JSON string (one consensus). A motif item is {"name", "consensus"} (optional per-motif
+/// "max_mismatches") or {"name", "matrix"|"pwm"|"pfm", "threshold"?}. Then a readable file path (the same JSON, or lines of
+/// "name consensus" with '#' / '>' comment lines; a comma-separated line is a bare consensus list). Otherwise: bare IUPAC
+/// consensus strings separated by commas / semicolons / whitespace.
+/// Returns (motifs, global mismatch allowance, global threshold, background, warnings for unusable items).
+fn parse_motif_db(raw: &str) -> Result<(Vec<DbMotif>, Option<usize>, Option<f64>, Option<[f64; 4]>, Vec<String>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("the motif database string is empty — there is no motif definition to consult".to_string());
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        return db_from_json(&v);
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_file() {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("motif_db file {}: {}", trimmed, e))?;
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            return db_from_json(&v);
+        }
+        return db_from_lines(&text);
+    }
+    db_from_lines(trimmed)
+}
+
+fn db_from_json(v: &Value) -> Result<(Vec<DbMotif>, Option<usize>, Option<f64>, Option<[f64; 4]>, Vec<String>), String> {
+    let mut motifs: Vec<DbMotif> = Vec::new();
+    let mut global_mm: Option<usize> = None;
+    let mut global_threshold: Option<f64> = None;
+    let mut background: Option<[f64; 4]> = None;
+    let mut warnings: Vec<String> = Vec::new();
+    match v {
+        Value::String(s) => motifs.push(DbMotif::Consensus { name: "db_1".to_string(), consensus: s.trim().to_uppercase(), max_mismatches: None }),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                push_db_motif(item, i + 1, global_mm, &mut motifs, &mut warnings);
+            }
+        }
+        Value::Object(obj) => {
+            global_mm = obj.get("max_mismatches").and_then(|m| m.as_u64()).map(|m| m as usize);
+            global_threshold = obj.get("threshold").and_then(|t| t.as_f64());
+            background = parse_background(obj.get("background"))?;
+            match obj.get("motifs") {
+                Some(Value::Array(items)) => {
+                    for (i, item) in items.iter().enumerate() {
+                        push_db_motif(item, i + 1, global_mm, &mut motifs, &mut warnings);
+                    }
+                }
+                Some(other) => warnings.push(format!("the database's \"motifs\" holds {} instead of an array — ignored", json_kind(other))),
+                None => push_db_motif(v, 1, global_mm, &mut motifs, &mut warnings), // a single motif object
+            }
+        }
+        _ => return Err("the motif database JSON is neither an object, an array, nor a string".to_string()),
+    }
+    Ok((motifs, global_mm, global_threshold, background, warnings))
+}
+
+fn db_from_lines(text: &str) -> Result<(Vec<DbMotif>, Option<usize>, Option<f64>, Option<[f64; 4]>, Vec<String>), String> {
+    let mut motifs: Vec<DbMotif> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('>') {
+            continue;
+        }
+        let tokens: Vec<&str> = line
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            continue;
+        }
+        // a comma / semicolon separated line is a bare consensus LIST; otherwise exactly two whitespace-separated
+        // tokens are read as "name consensus" (the common two-column motif file line)
+        let comma_separated = line.contains(',') || line.contains(';');
+        if !comma_separated && tokens.len() == 2 {
+            motifs.push(DbMotif::Consensus { name: tokens[0].to_uppercase(), consensus: tokens[1].to_uppercase(), max_mismatches: None });
+        } else {
+            for t in tokens {
+                motifs.push(DbMotif::Consensus { name: format!("db_{}", motifs.len() + 1), consensus: t.to_uppercase(), max_mismatches: None });
+            }
+        }
+    }
+    Ok((motifs, None, None, None, Vec::new()))
+}
+
+fn push_db_motif(item: &Value, idx: usize, global_mm: Option<usize>, motifs: &mut Vec<DbMotif>, warnings: &mut Vec<String>) {
+    match motif_from_value(item, idx, global_mm) {
+        Ok(m) => motifs.push(m),
+        Err(reason) => warnings.push(format!("database item {}: {}", idx, reason)),
+    }
+}
+
+fn motif_from_value(v: &Value, idx: usize, global_mm: Option<usize>) -> Result<DbMotif, String> {
+    if let Some(s) = v.as_str() {
+        return Ok(DbMotif::Consensus { name: format!("db_{}", idx), consensus: s.trim().to_uppercase(), max_mismatches: global_mm });
+    }
+    let obj = v.as_object().ok_or_else(|| format!("a motif item must be a string or an object, found {}", json_kind(v)))?;
+    let name = obj.get("name").or_else(|| obj.get("id")).and_then(|n| n.as_str()).map(String::from).unwrap_or_else(|| format!("db_{}", idx));
+    if let Some(cons) = obj.get("consensus").and_then(|c| c.as_str()) {
+        let mm = obj.get("max_mismatches").and_then(|m| m.as_u64()).map(|m| m as usize).or(global_mm);
+        return Ok(DbMotif::Consensus { name, consensus: cons.trim().to_uppercase(), max_mismatches: mm });
+    }
+    let matrix = obj.get("matrix").or_else(|| obj.get("pwm")).or_else(|| obj.get("pfm"));
+    if let Some(mx) = matrix {
+        let threshold = obj.get("threshold").and_then(|t| t.as_f64());
+        return Ok(DbMotif::Pwm { name, matrix: mx.clone(), threshold });
+    }
+    Err(format!("motif '{}': neither a \"consensus\" string nor a \"matrix\" was found", name))
+}
+
+fn json_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// The input's background base frequencies {"A":..,"C":..,"G":..,"T":..} (U folded into T); normalized to sum 1 when they do not.
+fn parse_background(v: Option<&Value>) -> Result<Option<[f64; 4]>, String> {
+    let Some(bv) = v else { return Ok(None) };
+    let obj = bv.as_object().ok_or_else(|| format!("\"background\" must be an object with A C G T keys, found {}", json_kind(bv)))?;
+    let mut bg = [0.0f64; 4];
+    let mut provided = [false; 4];
+    for (k, val) in obj {
+        let p = val.as_f64().ok_or_else(|| format!("\"background\".{} is not a number", k))?;
+        let slot = match k.as_str() {
+            "A" => 0,
+            "C" => 1,
+            "G" => 2,
+            "T" | "U" => 3,
+            other => return Err(format!("\"background\" key '{}' is not a base (A C G T)", other)),
+        };
+        bg[slot] = p;
+        provided[slot] = true;
+    }
+    if provided.iter().any(|p| !p) {
+        return Err("\"background\" must provide all four bases A C G T".to_string());
+    }
+    if bg.iter().any(|&p| p <= 0.0) {
+        return Err("\"background\" probabilities must all be > 0 — a zero background makes log2(p/q) undefined".to_string());
+    }
+    let sum: f64 = bg.iter().sum();
+    if (sum - 1.0).abs() > 1e-6 {
+        for p in &mut bg {
+            *p /= sum;
+        }
+    }
+    Ok(Some(bg))
+}
+
+/// Build a PWM motif's log-odds columns: score(base) = log2(p(base)/q(base)) per position, q = the background (all > 0 —
+/// the caller guarantees it). A column that does not sum to ~1 is normalized to frequencies first (named in the note).
+/// A zero entry p = 0 gives −∞: a window observing that base can never reach a finite threshold. The matrix is given as an
+/// object keyed A/C/G/T (U folded into T), or as an array of 4 rows (JASPAR PFM convention: rows A, C, G, T, columns =
+/// positions), or as an array of per-position rows of 4 numbers (A, C, G, T).
+/// Returns (columns per position as [A, C, G, T], the matrix's own maximum score, a note).
+fn build_pwm(name: &str, matrix: &Value, background: [f64; 4]) -> Result<(Vec<[f64; 4]>, f64, String), String> {
+    let labels = ["A", "C", "G", "T"];
+    let mut rows: [Vec<f64>; 4] = match matrix {
+        Value::Object(obj) => {
+            let mut r: [Option<Vec<f64>>; 4] = [None, None, None, None];
+            for (k, val) in obj {
+                let slot = match k.as_str() {
+                    "A" => 0,
+                    "C" => 1,
+                    "G" => 2,
+                    "T" | "U" => 3,
+                    other => return Err(format!("motif '{}': matrix key '{}' is not a base row (A C G T)", name, other)),
+                };
+                r[slot] = Some(number_row(name, k, val)?);
+            }
+            for (bi, slot) in r.iter().enumerate() {
+                if slot.is_none() {
+                    return Err(format!("motif '{}': the matrix object has no '{}' row", name, labels[bi]));
+                }
+            }
+            [
+                r[0].take().unwrap_or_default(),
+                r[1].take().unwrap_or_default(),
+                r[2].take().unwrap_or_default(),
+                r[3].take().unwrap_or_default(),
+            ]
+        }
+        Value::Array(arr) if arr.len() == 4 => {
+            // JASPAR PFM convention, named: 4 rows are A, C, G, T (columns = positions)
+            let mut out: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            for i in 0..4 {
+                out[i] = number_row(name, labels[i], &arr[i])?;
+            }
+            out
+        }
+        Value::Array(arr) => {
+            // otherwise: one row per position with 4 numbers (columns A, C, G, T) — transposed into base rows here
+            if arr.is_empty() {
+                return Err(format!("motif '{}': the matrix has no rows", name));
+            }
+            let mut cols: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            for (pi, row) in arr.iter().enumerate() {
+                let nums = number_row(name, &format!("row {}", pi + 1), row)?;
+                if nums.len() != 4 {
+                    return Err(format!("motif '{}': matrix row {} has {} number(s), expected 4 (A C G T)", name, pi + 1, nums.len()));
+                }
+                for b in 0..4 {
+                    cols[b].push(nums[b]);
+                }
+            }
+            cols
+        }
+        _ => return Err(format!("motif '{}': the matrix must be an object with A C G T rows or an array", name)),
+    };
+    let width = rows[0].len();
+    if width == 0 {
+        return Err(format!("motif '{}': the matrix has no positions", name));
+    }
+    for (bi, row) in rows.iter().enumerate() {
+        if row.len() != width {
+            return Err(format!("motif '{}': the '{}' row has {} position(s), the first has {}", name, labels[bi], row.len(), width));
+        }
+    }
+    let mut columns: Vec<[f64; 4]> = Vec::with_capacity(width);
+    let mut normalized = false;
+    for j in 0..width {
+        let mut p = [rows[0][j], rows[1][j], rows[2][j], rows[3][j]];
+        if p.iter().any(|&x| x < 0.0) {
+            return Err(format!("motif '{}': position {} has a negative entry", name, j + 1));
+        }
+        let sum: f64 = p.iter().sum();
+        if sum <= 0.0 {
+            return Err(format!("motif '{}': position {} sums to {} — there is no probability there to score with", name, j + 1, sum));
+        }
+        if (sum - 1.0).abs() > 1e-6 {
+            for x in &mut p {
+                *x /= sum;
+            }
+            normalized = true;
+        }
+        let mut col = [0.0f64; 4];
+        for b in 0..4 {
+            col[b] = (p[b] / background[b]).log2(); // p = 0 → −∞: that base can never be part of a reported match
+        }
+        columns.push(col);
+    }
+    let max_score: f64 = columns.iter().map(|col| col.iter().copied().fold(f64::NEG_INFINITY, f64::max)).sum();
+    if !max_score.is_finite() {
+        return Err(format!("motif '{}': the matrix's maximum log-odds is not finite (a zero background entry with a positive matrix entry makes log2 undefined)", name));
+    }
+    let note = if normalized {
+        "columns did not sum to 1 and were normalized to frequencies before the log-odds".to_string()
+    } else {
+        "columns sum to 1 and were used as given".to_string()
+    };
+    Ok((columns, max_score, note))
+}
+
+fn number_row(name: &str, label: &str, val: &Value) -> Result<Vec<f64>, String> {
+    let arr = val.as_array().ok_or_else(|| format!("motif '{}': the '{}' row is not an array of numbers", name, label))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, x) in arr.iter().enumerate() {
+        let n = x.as_f64().ok_or_else(|| format!("motif '{}': the '{}' row has a non-number at position {}", name, label, i + 1))?;
+        out.push(n);
+    }
+    Ok(out)
+}
+
+// 2026-12-11 (register: an echo). `motif_db` was never read — only the caller's `custom_patterns` were searched (exact substring,
+// both strands; audit D5 had already replaced the canned positions with a real exact search), so a call carrying only a motif
+// database succeeded with ZERO matches and no database was ever consulted. Now the database string is consulted by what it is:
+// JSON (object with optional global "max_mismatches" / "threshold" / "background" and a "motifs" array; or one motif object, a
+// bare array, a bare JSON string), or a readable file path (the same JSON, or "name consensus" lines), or bare IUPAC consensus
+// strings separated by commas / semicolons / whitespace. Consensus motifs scan BOTH strands through the IUPAC code — every
+// occurrence, exact, or up to the stated mismatch allowance, the count reported per match; position/frequency matrices score
+// every window on both strands as Σ log2(p/background) with the matrix's own numbers (columns not summing to 1 are normalized
+// to frequencies — stated in `basis`), matching the stated threshold or — when none is stated — the NAMED default rule "the
+// matrix's own maximum minus 1.0 bit" (never a silent zero because no threshold was defined). `custom_patterns` are scanned by
+// the same IUPAC definition (a plain A C G T pattern behaves exactly as the old exact search did). An empty database or an empty
+// sequence is an ERROR naming what is missing — not a success with zero matches; letters outside the nucleocode (U read as T)
+// are named in `unknown_letters`, and windows containing one are skipped and counted (a match is never asserted over an
+// undefined letter). Coordinates are 0-based HALF-OPEN on the forward strand, for both strands' matches.
+async fn find_motifs(
+    sequence: &SequenceData,
+    motif_db: Option<String>,
+    custom_patterns: &[String],
+) -> Result<MotifResult, String> {
+    let seq = sequence_text(sequence)?;
+    let chars: Vec<char> = seq.chars().filter(|c| !c.is_whitespace()).collect();
+    if chars.is_empty() {
+        return Err("empty sequence: after removing whitespace no letters remain to search (a zero-match success would hide the missing input)".to_string());
+    }
+    let mut unknown_letters: HashMap<char, usize> = HashMap::new();
+    for &c in &chars {
+        if iupac_bases(c).is_none() && c.is_alphabetic() {
+            *unknown_letters.entry(c).or_insert(0) += 1;
+        }
+    }
+    let (db_motifs, global_mm, global_threshold, background, db_warnings) = match &motif_db {
+        Some(db) => parse_motif_db(db)?,
+        None => (Vec::new(), None, None, None, Vec::new()),
+    };
+    let custom: Vec<DbMotif> = custom_patterns
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.trim().is_empty())
+        .map(|(i, p)| DbMotif::Consensus { name: format!("Pattern {}", i + 1), consensus: p.trim().to_uppercase(), max_mismatches: None })
+        .collect();
+    if db_motifs.is_empty() && custom.is_empty() {
+        return Err(match &motif_db {
+            Some(db) => format!("no motif was searched: the motif database {:?} yielded 0 usable motif definitions and custom_patterns was empty — reporting success with zero matches would hide the missing input", db),
+            None => "no motif was searched: motif_db is absent and custom_patterns is empty".to_string(),
+        });
+    }
+    let rc_chars: Vec<char> = chars.iter().rev().map(|&c| iupac_complement(c).unwrap_or(c)).collect();
+    let len = chars.len();
+    let mut motifs: Vec<MotifMatch> = Vec::new();
+    let mut skipped_motifs: Vec<String> = db_warnings;
+    let mut pwm_notes: Vec<String> = Vec::new();
+    let mut windows_skipped = 0usize;
+    let all: Vec<&DbMotif> = db_motifs.iter().chain(custom.iter()).collect();
+    for (mi, m) in all.iter().enumerate() {
+        let motif_no = mi + 1;
+        match m {
+            DbMotif::Consensus { name, consensus, max_mismatches } => {
+                let cons: Vec<char> = consensus.chars().collect();
+                if cons.is_empty() || cons.iter().any(|&c| iupac_bases(c).is_none()) {
+                    skipped_motifs.push(format!("motif '{}' ({}): consensus '{}' is empty or has letters outside the IUPAC nucleocode — not searched", name, motif_no, consensus));
+                    continue;
+                }
+                let mm_allowed = max_mismatches.unwrap_or(0);
+                for (strand, text) in [(Strand::Forward, &chars), (Strand::Reverse, &rc_chars)] {
+                    let (hits, skipped) = scan_consensus(text, &cons, mm_allowed);
+                    windows_skipped += skipped;
+                    for (i, matched, mism) in hits {
+                        let (start, end) = match strand {
+                            Strand::Reverse => (len - i - cons.len(), len - i),
+                            _ => (i, i + cons.len()),
+                        };
+                        motifs.push(MotifMatch {
+                            motif_id: format!("motif_{}_{}", motif_no, motifs.len() + 1),
+                            motif_name: name.clone(),
+                            pattern: consensus.clone(),
+                            start,
+                            end,
+                            strand,
+                            score: 0.0, // no model score: a consensus match is present — its mismatch count is in `mismatches`
+                            p_value: None,
+                            matched_sequence: matched,
+                            mismatches: Some(mism),
+                        });
+                    }
+                }
+            }
+            DbMotif::Pwm { name, matrix, threshold } => {
+                let bg = background.unwrap_or([0.25; 4]); // uniform 0.25 when the input states none — named in the notes and basis
+                let effective_threshold = (*threshold).or(global_threshold);
+                match build_pwm(name, matrix, bg) {
+                    Err(reason) => skipped_motifs.push(format!("motif '{}' ({}): {}", name, motif_no, reason)),
+                    Ok((columns, max_score, norm_note)) => {
+                        let (threshold_used, rule) = match effective_threshold {
+                            Some(t) => (t, format!("threshold {} stated by the input", t)),
+                            None => (max_score - 1.0, "no threshold stated: the matrix's own maximum minus 1.0 bit".to_string()),
+                        };
+                        pwm_notes.push(format!(
+                            "motif '{}': {} position(s), {}; background {}; {}",
+                            name,
+                            columns.len(),
+                            norm_note,
+                            if background.is_some() { "from the input" } else { "uniform 0.25 (default — the input states none)" },
+                            rule
+                        ));
+                        let width = columns.len();
+                        for (strand, text) in [(Strand::Forward, &chars), (Strand::Reverse, &rc_chars)] {
+                            if text.len() < width {
+                                continue;
+                            }
+                            for i in 0..=(text.len() - width) {
+                                let win = &text[i..i + width];
+                                let mut score = 0.0f64;
+                                let mut poisoned = false;
+                                for (j, &wc) in win.iter().enumerate() {
+                                    let b = match wc {
+                                        'A' => 0,
+                                        'C' => 1,
+                                        'G' => 2,
+                                        'T' | 'U' => 3,
+                                        _ => {
+                                            poisoned = true;
+                                            break;
+                                        }
+                                    };
+                                    score += columns[j][b];
+                                }
+                                if poisoned {
+                                    windows_skipped += 1;
+                                    continue;
+                                }
+                                if score >= threshold_used && score.is_finite() {
+                                    let (start, end) = match strand {
+                                        Strand::Reverse => (len - i - width, len - i),
+                                        _ => (i, i + width),
+                                    };
+                                    motifs.push(MotifMatch {
+                                        motif_id: format!("motif_{}_{}", motif_no, motifs.len() + 1),
+                                        motif_name: name.clone(),
+                                        pattern: format!("PWM ({} position(s))", width),
+                                        start,
+                                        end,
+                                        strand,
+                                        score,
+                                        p_value: None,
+                                        matched_sequence: win.iter().collect(),
+                                        mismatches: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let basis = format!(
+        "both strands searched; coordinates 0-based half-open on the FORWARD strand (a reverse-strand match reports the forward window it covers; matched_sequence reads 5'->3' on the match's own strand); consensus motifs scan every window through the IUPAC code (U read as T) and report their mismatch count; matrix motifs score log2(p/background) per column; matrix background {}; thresholds {}; windows with a letter outside A C G T were skipped and counted ({}, never asserted over); {}",
+        if background.is_some() { "from the input" } else { "uniform 0.25 (default — the input states none)" },
+        if pwm_notes.is_empty() { "n/a (no matrix motifs)".to_string() } else { pwm_notes.join("; ") },
+        if windows_skipped > 0 { format!("{} window(s)", windows_skipped) } else { "none skipped".to_string() },
+        if unknown_letters.is_empty() { "every letter of the sequence is inside the nucleocode".to_string() } else { format!("letters outside the nucleocode, counted: {:?}", unknown_letters) },
+    );
     Ok(MotifResult {
         sequence_id: format!("seq_{}", generate_graph_id()),
         total_matches: motifs.len(),
         motifs,
+        basis,
+        unknown_letters,
+        windows_skipped,
+        skipped_motifs,
     })
 }
 
@@ -2455,8 +3463,8 @@ mod tests {
         let alignment = align_sequences(&[], AlignmentAlgorithm::default(), 0.0, 0.0).await;
         assert!(alignment.is_err());
         let motifs = find_motifs(&SequenceData::Raw("ACGTACGT".into()), None, &["CGT".to_string()]).await.unwrap();
-        // real positions (2..4 and 6..8 on the forward strand) — not the canned 10..20
-        assert!(motifs.motifs.iter().any(|m| m.start == 2 && m.end == 4 && matches!(m.strand, Strand::Forward)));
+        // real positions — 0-based half-open 1..4 and 5..8 on the forward strand (2026-12-11 convention) — not the canned 10..20
+        assert!(motifs.motifs.iter().any(|m| m.start == 1 && m.end == 4 && matches!(m.strand, Strand::Forward)));
     }
 
     #[test]
@@ -2469,6 +3477,220 @@ mod tests {
         assert!(!pos1.overlaps(&pos3));
         assert!(pos1.contains(150));
         assert!(!pos1.contains(250));
+    }
+
+    // ---- 2026-12-11: tests for the real FindMotifs database consultation and the AnalyzeSequence statistics ----
+    // Every expected number below is derived by hand in the comments.
+
+    #[tokio::test]
+    async fn iupac_consensus_searched_on_both_strands_with_positions() {
+        // "GATTAAC" (len 7): its reverse complement is "GTTAATC" (G←C, T←A, T←A, A←T, A←T, T←A, C←G). The consensus
+        // "AAT" occurs only on the reverse strand — in "GTTAATC" at rc offset 3, i.e. forward 0-based half-open 1..4
+        // (start = 7−3−3, end = 7−3); the consensus "GAT" occurs only on the forward strand at 0..3 (the rc text has
+        // no GAT, and the forward text no exact AAT).
+        let db = r#"{"motifs":[{"name":"aat","consensus":"AAT"},{"name":"gat","consensus":"GAT"}]}"#.to_string();
+        let r = find_motifs(&SequenceData::Raw("GATTAAC".into()), Some(db), &[]).await.unwrap();
+        assert_eq!(r.total_matches, 2);
+        let rev = r.motifs.iter().find(|m| m.motif_name == "aat").unwrap();
+        assert_eq!((rev.start, rev.end), (1, 4)); // 0-based half-open on the forward strand
+        assert!(matches!(rev.strand, Strand::Reverse));
+        assert_eq!(rev.matched_sequence, "AAT"); // as read 5'→3' on the reverse strand
+        assert_eq!(rev.mismatches, Some(0));
+        assert_eq!(rev.pattern, "AAT");
+        let fwd = r.motifs.iter().find(|m| m.motif_name == "gat").unwrap();
+        assert_eq!((fwd.start, fwd.end), (0, 3));
+        assert!(matches!(fwd.strand, Strand::Forward));
+        assert_eq!(fwd.matched_sequence, "GAT");
+        assert!(r.unknown_letters.is_empty());
+        assert_eq!(r.windows_skipped, 0);
+        // custom_patterns are scanned by the same IUPAC definition (no allowance stated → exact):
+        // "GTY" (G, T, {C,T}) matches "GTT" at 1..4 of "CGTT" (rc "AACG" has no GTY)
+        let rc = find_motifs(&SequenceData::Raw("CGTT".into()), None, &["GTY".to_string()]).await.unwrap();
+        let m = rc.motifs.iter().find(|m| m.motif_name == "Pattern 1").unwrap();
+        assert_eq!((m.start, m.end), (1, 4));
+        assert_eq!(m.matched_sequence, "GTT");
+        assert_eq!(m.mismatches, Some(0));
+    }
+
+    #[tokio::test]
+    async fn mismatch_allowance_reports_each_matchs_mismatch_count() {
+        // Consensus "AAT" on "ATTC" (len 4; its reverse complement is "GAAT"):
+        // forward windows: "ATT" (A✓ T≠A T✓ → 1 mismatch) and "TTC" (3 mismatches); rc windows: "GAA" (2) and "AAT" (0).
+        // allowance 0 (none stated): only the exact reverse-strand "AAT" matches — rc offset 1 → forward 0..3.
+        let db0 = r#"{"motifs":[{"name":"aat","consensus":"AAT"}]}"#.to_string();
+        let r0 = find_motifs(&SequenceData::Raw("ATTC".into()), Some(db0), &[]).await.unwrap();
+        assert_eq!(r0.total_matches, 1);
+        assert!(matches!(r0.motifs[0].strand, Strand::Reverse));
+        assert_eq!((r0.motifs[0].start, r0.motifs[0].end), (0, 3));
+        assert_eq!(r0.motifs[0].mismatches, Some(0));
+        // global allowance 1: the forward window "ATT" also matches, with ONE mismatch reported
+        // (both matches cover forward 0..3, one per strand — the forward one is scanned first)
+        let db1 = r#"{"max_mismatches":1,"motifs":[{"name":"aat","consensus":"AAT"}]}"#.to_string();
+        let r1 = find_motifs(&SequenceData::Raw("ATTC".into()), Some(db1), &[]).await.unwrap();
+        assert_eq!(r1.total_matches, 2);
+        let att = r1.motifs.iter().find(|m| matches!(m.strand, Strand::Forward)).unwrap();
+        assert_eq!(att.mismatches, Some(1));
+        assert_eq!((att.start, att.end), (0, 3));
+        assert_eq!(att.matched_sequence, "ATT");
+        // a per-motif allowance overrides a global 0
+        let db2 = r#"{"max_mismatches":0,"motifs":[{"name":"aat","consensus":"AAT","max_mismatches":1}]}"#.to_string();
+        let r2 = find_motifs(&SequenceData::Raw("ATTC".into()), Some(db2), &[]).await.unwrap();
+        assert_eq!(r2.total_matches, 2);
+    }
+
+    #[tokio::test]
+    async fn pwm_log_odds_scored_by_hand_and_threshold_rules_stated() {
+        // Width-1 matrix, columns sum to 1 → used as given; background uniform 0.25 (default, named in the basis).
+        // score(A) = log2(0.8/0.25) = log2(3.2) ≈ 1.6781 bit; score(C) = log2(0.4) ≈ −1.3219; score(G) = score(T) = log2(0.2) ≈ −2.3219.
+        // No threshold stated → the stated default rule "the matrix's own maximum minus 1.0 bit" → threshold ≈ 0.6781.
+        // On "AC": the A window (1.6781 ≥ 0.6781) matches at 0..1; C and the reverse strand (rc "GT") score below it.
+        let db = r#"{"motifs":[{"name":"a-rich","matrix":{"A":[0.8],"C":[0.1],"G":[0.05],"T":[0.05]}}]}"#.to_string();
+        let r = find_motifs(&SequenceData::Raw("AC".into()), Some(db), &[]).await.unwrap();
+        assert_eq!(r.total_matches, 1);
+        let m = &r.motifs[0];
+        assert_eq!((m.start, m.end), (0, 1));
+        assert!(matches!(m.strand, Strand::Forward));
+        assert!(m.mismatches.is_none());
+        assert!((m.score - 1.678072).abs() < 1e-4, "score was {}", m.score);
+        assert!(r.basis.contains("0.25"));
+        // a stated threshold of 2.0 beats every real score here — a TRUE zero: the threshold was defined,
+        // so this is not the old "0 matches because nothing was consulted" echo
+        let db2 = r#"{"motifs":[{"name":"a-rich","matrix":{"A":[0.8],"C":[0.1],"G":[0.05],"T":[0.05]},"threshold":2.0}]}"#.to_string();
+        let r2 = find_motifs(&SequenceData::Raw("AC".into()), Some(db2), &[]).await.unwrap();
+        assert_eq!(r2.total_matches, 0);
+        assert!(r2.basis.contains("stated by the input"));
+        // a COUNT matrix (columns not summing to 1) is normalized to frequencies first — stated in the basis:
+        // p(A) = 8/11 → score = log2((8/11)/0.25) = log2(2.9091) ≈ 1.5411 ≥ max−1 ≈ 0.5411 → the "A" window matches
+        let db3 = r#"{"motifs":[{"name":"counts","matrix":{"A":[8],"C":[1],"G":[1],"T":[1]}}]}"#.to_string();
+        let r3 = find_motifs(&SequenceData::Raw("A".into()), Some(db3), &[]).await.unwrap();
+        assert_eq!(r3.total_matches, 1);
+        assert!(r3.basis.contains("normalized"));
+        let s = (8.0f64 / 11.0 / 0.25).log2();
+        assert!((r3.motifs[0].score - s).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn empty_database_or_empty_sequence_fails_instead_of_zero_matches() {
+        // no database and no patterns → an error, not a success with zero matches
+        assert!(find_motifs(&SequenceData::Raw("ACGT".into()), None, &[]).await.is_err());
+        // empty sequence → an error naming it
+        assert!(find_motifs(&SequenceData::Raw("".into()), Some("TATAAT".into()), &[]).await.is_err());
+        // empty database string → an error naming it
+        assert!(find_motifs(&SequenceData::Raw("ACGT".into()), Some("".into()), &[]).await.is_err());
+        // a database whose only motif is unusable is consulted, named, and reported — not fabricated into matches
+        let r = find_motifs(&SequenceData::Raw("ACGT".into()), Some("no-such-motif-db-anywhere.json".into()), &[]).await.unwrap();
+        assert_eq!(r.total_matches, 0);
+        assert!(r.skipped_motifs.iter().any(|s| s.contains("IUPAC")));
+    }
+
+    #[tokio::test]
+    async fn unknown_sequence_letters_are_named_and_their_windows_skipped() {
+        // "ACXGT": X is outside the nucleocode — named once; all three width-3 windows contain X and are skipped,
+        // so "CGT" (which would match 1..4 of "ACGT") has NO match here — reported, not fabricated.
+        let r = find_motifs(&SequenceData::Raw("ACXGT".into()), None, &["CGT".to_string()]).await.unwrap();
+        assert_eq!(r.unknown_letters.get(&'X'), Some(&1));
+        assert_eq!(r.windows_skipped, 3);
+        assert_eq!(r.total_matches, 0);
+        assert!(r.basis.contains("skipped"));
+    }
+
+    #[tokio::test]
+    async fn analyze_sequence_acgt_statistics_by_hand() {
+        // "ACGT": ssDNA MW = 313.2 + 289.2 + 329.2 + 304.2 = 1235.8 Da (hand-summed);
+        // dsDNA per molecule = 617.4 + 618.4 + 618.4 + 617.4 = 2471.6 Da; per base pair = 2471.6 / 4 = 617.9 Da;
+        // GC content = 2/4 = 50%; GC skew = (1−1)/(1+1) = 0.0; entropy = 4 uniform letters → −4·(0.25·log2 0.25) = 2.0 bits;
+        // skew windows of 2: [1..2] "AC" → (0−1)/1 = −1.0, [3..4] "GT" → (1−0)/1 = +1.0;
+        // k-mer k=2: AC, CG, GT — each once;
+        // Tm by SantaLucia 1998 NN, worked by hand below.
+        let r = analyze_sequence(&SequenceData::Raw("ACGT".into()), SequenceType::DNA, true, true, Some(2), Some(2), None).await.unwrap();
+        assert_eq!(r.length, 4);
+        assert!((r.statistics.molecular_weight.unwrap() - 1235.8).abs() < 1e-9);
+        assert!((r.statistics.molecular_weight_ds_molecule.unwrap() - 2471.6).abs() < 1e-9);
+        assert!((r.statistics.molecular_weight_ds_per_bp.unwrap() - 617.9).abs() < 1e-9);
+        assert!((r.gc_content.unwrap() - 50.0).abs() < 1e-9);
+        assert!(r.statistics.gc_skew.unwrap().abs() < 1e-9);
+        assert!((r.statistics.shannon_entropy_bits.unwrap() - 2.0).abs() < 1e-9);
+        let wins = r.statistics.gc_skew_windows.unwrap();
+        assert_eq!(wins.len(), 2);
+        assert_eq!((wins[0].start, wins[0].end), (1, 2));
+        assert!((wins[0].gc_skew.unwrap() + 1.0).abs() < 1e-9);
+        assert!((wins[1].gc_skew.unwrap() - 1.0).abs() < 1e-9);
+        let kc = r.statistics.kmer_counts.unwrap();
+        assert_eq!(kc.get("AC"), Some(&1));
+        assert_eq!(kc.get("CG"), Some(&1));
+        assert_eq!(kc.get("GT"), Some(&1));
+        assert_eq!(kc.len(), 3);
+        // Tm by hand: steps AC≡GT (−8.4, −22.4), CG (−10.6, −27.2), GT (−8.4, −22.4) → Σ ΔH = −27.4, Σ ΔS = −72.0;
+        // terminals A and T are both A·T → +2·(2.3, 4.9) → ΔH = −22.8, ΔS = −62.2; "ACGT" equals its reverse complement
+        // → symmetry −1.4 → ΔS = −63.6; salt: 0.368·3·ln(0.05) = −3.3071 → ΔS_eff = −66.9071;
+        // concentration: 1.987·ln(5e-5/4) = −22.4345 → denominator = −89.3416;
+        // Tm = 1000·(−22.8)/(−89.3416) − 273.15 = 255.20 − 273.15 = −17.95 °C
+        let tm = r.statistics.melting_temp.unwrap();
+        assert!((tm + 17.95).abs() < 0.2, "tm was {}", tm);
+        assert!(r.statistics.melting_temp_method.unwrap().contains("DEFAULT 0.05 M")); // the default is NAMED
+        // no complete ORF (≥ 30 aa) in 4 bp → codon usage absent (the reason is in metadata statistic_notes)
+        assert!(r.orfs.is_empty());
+        assert!(r.statistics.codon_usage.is_none());
+    }
+
+    #[tokio::test]
+    async fn rna_and_protein_molecular_weights_from_published_residue_masses() {
+        // RNA "ACGU": 329.2 + 305.2 + 345.2 + 306.2 = 1285.8 Da (hand-summed); no ds mass (the complement is not carried by the input)
+        let rna = analyze_sequence(&SequenceData::Raw("ACGU".into()), SequenceType::RNA, true, false, None, None, None).await.unwrap();
+        assert!((rna.statistics.molecular_weight.unwrap() - 1285.8).abs() < 1e-9);
+        assert!(rna.statistics.molecular_weight_ds_molecule.is_none());
+        // Protein "AGPX": A 71.0788 + G 57.0519 + P 97.1167 = 225.2474, + 18.015 terminal water = 243.2624 Da;
+        // X has no residue mass — it is excluded from the sum and NAMED
+        let prot = analyze_sequence(&SequenceData::Raw("AGPX".into()), SequenceType::Protein, true, false, None, None, None).await.unwrap();
+        assert!((prot.statistics.molecular_weight.unwrap() - 243.2624).abs() < 1e-6);
+        assert_eq!(prot.statistics.non_alphabet_letters.get(&'X'), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn unknown_letters_are_named_and_entropy_includes_them() {
+        // "acgtN" → upper-cased ACGTN: N is an IUPAC ambiguity code — counted, named, never skipped.
+        // The composition is uniform over 5 letters → entropy = −5·(0.2·log2 0.2) = log2 5 ≈ 2.3219 bits.
+        // GC content = 2/5 = 40%.
+        let r = analyze_sequence(&SequenceData::Raw("acgtN".into()), SequenceType::DNA, true, false, None, None, None).await.unwrap();
+        assert_eq!(r.length, 5);
+        assert_eq!(r.statistics.non_alphabet_letters.get(&'N'), Some(&1));
+        assert_eq!(r.statistics.composition.get(&'N'), Some(&1));
+        let h = r.statistics.shannon_entropy_bits.unwrap();
+        assert!((h - 2.321928).abs() < 1e-4, "entropy was {h}");
+        assert!((r.gc_content.unwrap() - 40.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn six_frame_orf_scan_on_a_single_start_stop_pair() {
+        // "ATGTAA" (len 6): forward frame 0 holds ATG (1-based 1..3) and TAA (4..6) — one ORF of 1 aa ("M").
+        // The reverse strand reads TTACAT: its ATG (rc offset 3) runs off the end with no stop → not a complete ORF.
+        let orfs = scan_orfs("ATGTAA", 1);
+        assert_eq!(orfs.len(), 1);
+        let o = &orfs[0];
+        assert!(matches!(o.strand, Strand::Forward));
+        assert_eq!(o.frame, 0);
+        assert_eq!((o.start, o.end), (1, 6)); // the scan's own convention: 1-based inclusive
+        assert_eq!(o.start_codon, "ATG");
+        assert_eq!(o.stop_codon, "TAA");
+        assert_eq!(o.protein_sequence, "M");
+        assert_eq!(o.protein_length, 1);
+    }
+
+    #[tokio::test]
+    async fn codon_usage_counts_every_codon_of_every_found_orf() {
+        // 1 start + 30 alanine codons + stop: the six-frame scan (min 30 aa) finds exactly the forward ORF 1..96;
+        // codon usage over its 32 codons: ATG ×1, GCT ×30, TAA ×1 (the stop codon is counted too — it is real usage).
+        // 96 nt > 60: the nearest-neighbour melting temperature is NOT meaningful and is NOT computed.
+        let seq = format!("ATG{}TAA", "GCT".repeat(30));
+        let r = analyze_sequence(&SequenceData::Raw(seq.clone()), SequenceType::DNA, true, true, None, None, None).await.unwrap();
+        assert_eq!(r.orfs.len(), 1);
+        assert_eq!((r.orfs[0].start, r.orfs[0].end), (1, 96));
+        let usage = r.statistics.codon_usage.expect("codon usage present");
+        assert_eq!(usage.get("GCT"), Some(&30));
+        assert_eq!(usage.get("ATG"), Some(&1));
+        assert_eq!(usage.get("TAA"), Some(&1));
+        assert_eq!(usage.values().sum::<usize>(), 32);
+        assert!(r.statistics.melting_temp.is_none());
     }
 }
 

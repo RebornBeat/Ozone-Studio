@@ -52,7 +52,8 @@ mod llm_review;   // 2026-11-27: model replies that cannot be read are captured 
 mod window_batch; // E9: batches sized to the reading model window
 #[path = "../../shared/capture.rs"]
 mod capture;
-mod pointcloud;   // 2026-11-26: native PCD / LAS readers
+#[allow(dead_code)]
+mod pointcloud;   // 2026-11-26: native PCD / LAS readers; 2026-12-11: fit_planes (and Plane) superseded for ExtractPlanes by extract_planes_ransac_ls (bottom of this file) — kept, never deleted
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INPUT TYPES
@@ -139,9 +140,14 @@ pub enum DepthModalityAction {
         min_inlier_count: u32,
         max_distance_m: f32,
         max_planes: u32,
-        /// 2026-12-03: a .pcd / .las file — planes are fitted to its RAW points (without it, to the stored graph's cluster centroids, as before)
+        /// 2026-12-03: a .pcd / .las file — planes are fitted to its RAW points (2026-12-11: without `source_path` or `points` the arm cannot fit planes at all — the stored graph keeps centroids and counts only — and fails naming that; it no longer fits to centroids)
         #[serde(default)]
         source_path: Option<String>,
+        /// 2026-12-11 (register: centroid proxies used without a source path): raw points held in memory — the second way to hand the fitter
+        /// real points. The stored graph keeps only cluster CENTROIDS and COUNTS (DepthGraphNode holds no points), so with neither
+        /// `source_path` nor `points` no plane can be fitted and the arm returns success false naming what it needs.
+        #[serde(default)]
+        points: Option<Vec<[f64; 3]>>,
     },
     /// Detect objects / classify clusters
     ClassifyClusters {
@@ -1290,6 +1296,10 @@ Return ONLY valid JSON array:
     }
 
     // RANSAC plane fitting — returns (normal, d, inlier_indices)
+    /// 2026-12-11 (register: ExtractPlanes no longer fits planes to centroid proxies): SUPERSEDED by `extract_planes_ransac_ls`
+    /// (bottom of this file) — this fit had no least-squares refinement, no residual/share/extents reporting, and its triple
+    /// sweep was a fixed stride, not a stated generator. KEPT (algorithms are superseded, never removed).
+    #[allow(dead_code)]
     fn ransac_plane(
         points: &[[f32; 3]],
         max_iterations: u32,
@@ -2167,61 +2177,75 @@ async fn execute_action(input: DepthModalityAction) -> Result<DepthModalityOutpu
             })), ..Default::default() })
         }
 
-        DepthModalityAction::ExtractPlanes { graph_id, min_inlier_count, max_distance_m, max_planes, source_path } => {
-            if let Some(path) = source_path {
-                let cloud = if path.to_lowercase().ends_with(".las") { pointcloud::read_las(&path) } else { pointcloud::read_pcd(&path) };
-                let cloud = match cloud { Ok(c) => c, Err(e) => return Ok(DepthModalityOutput { success: false, error: Some(e), ..Default::default() }) };
-                if !(max_distance_m > 0.0) { return Ok(DepthModalityOutput { success: false, error: Some("max_distance_m must be > 0".into()), ..Default::default() }); }
-                const TRIALS: usize = 1000;
-                let planes: Vec<ExtractedPlane> = pointcloud::fit_planes(&cloud.points, max_distance_m as f64, min_inlier_count as usize, max_planes as usize, TRIALS).into_iter().map(|p| {
-                    let (mut lo, mut hi, mut sum) = ([f64::MAX; 3], [f64::MIN; 3], [0.0f64; 3]);
-                    for &i in &p.inliers { let q = cloud.points[i]; for a in 0..3 { lo[a] = lo[a].min(q[a]); hi[a] = hi[a].max(q[a]); sum[a] += q[a]; } }
-                    let n = p.inliers.len() as f64;
-                    // the sign of a fitted normal is arbitrary: the angle from horizontal uses its absolute vertical component
-                    let tilt_deg = (p.normal[2].abs().min(1.0).acos() * 180.0 / std::f64::consts::PI) as f32;
-                    ExtractedPlane {
-                        plane_id: executor.generate_id(), normal: p.normal, d: p.d, centroid: [sum[0] / n, sum[1] / n, sum[2] / n], inlier_count: p.inliers.len() as u32, area_m2: None,
-                        bounding_box: BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] },
-                        tilt_angle_deg: tilt_deg, plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
+        DepthModalityAction::ExtractPlanes { graph_id, min_inlier_count, max_distance_m, max_planes, source_path, points } => {
+            // 2026-12-11 (register: centroid proxies used without a source path, with no basis note): the no-source branch ran
+            // `ransac_plane` over the graph node CENTROIDS — one point standing in for a whole cluster, so the "planes" were fitted
+            // to nothing real, and the result carried no basis at all. The stored graph keeps only centroids and counts
+            // (DepthGraphNode holds no points), so plane fitting now REQUIRES raw points: `source_path` (.pcd/.las, since
+            // 2026-12-03) or the new optional `points` — with neither, the arm fails naming what it needs and never fits to
+            // centroids again. Points from either input go through `extract_planes_ransac_ls` (bottom of this file): MINSTD-LCG
+            // three-point RANSAC hypotheses (seed 20261211, stated), each round's winner refined by a least-squares plane (the
+            // centroid plus the covariance's smallest-eigenvalue normal, Jacobi rotations), inliers re-collected by perpendicular
+            // distance within max_distance_m of the refined plane and removed before the next round; every plane is reported with
+            // its oriented unit normal (+z convention), d, centroid, inlier count and share, residual RMS, the axis-aligned box,
+            // the bounding rectangle in the plane's own axes and the inlier indices; leftover points are counted and returned.
+            // The old proxy path and its helpers are superseded (ransac_plane and pointcloud::fit_planes kept, never deleted).
+            if !(max_distance_m > 0.0) { return Ok(DepthModalityOutput { success: false, graph_id: Some(graph_id), error: Some("max_distance_m must be > 0".into()), ..Default::default() }); }
+            let (source_label, pts, reader_notes) = match source_path {
+                Some(path) => {
+                    let cloud = if path.to_lowercase().ends_with(".las") { pointcloud::read_las(&path) } else { pointcloud::read_pcd(&path) };
+                    match cloud {
+                        Ok(c) => (format!("source_path {path}"), c.points, c.notes),
+                        Err(e) => return Ok(DepthModalityOutput { success: false, graph_id: Some(graph_id), error: Some(e), ..Default::default() }),
                     }
-                }).collect();
-                let basis = serde_json::json!({ "source": path, "points": cloud.points.len(), "method": "RANSAC on the raw points, seeded triples, inliers removed per plane", "trials_per_plane": TRIALS, "max_distance_m": max_distance_m, "min_inlier_count": min_inlier_count,
-                    "plane_type_rule": "tilt of the normal from vertical below 10 deg = Floor (a ceiling is not distinguished), above 80 deg = Wall", "notes": cloud.notes });
-                return Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), planes: Some(planes), query_result: Some(basis), ..Default::default() });
+                }
+                None => match points {
+                    Some(pts) => (format!("points carried by the action ({})", pts.len()), pts, vec!["points came with the action (in memory); there are no file reader notes".to_string()]),
+                    None => return Ok(DepthModalityOutput {
+                        success: false, graph_id: Some(graph_id),
+                        error: Some("plane extraction needs raw points and got none: the stored depth graph keeps only cluster CENTROIDS and COUNTS, and a centroid is a point, not a plane's support — planes are no longer fitted to centroids. Pass source_path (a .pcd or .las file) or points (Vec<[f64; 3]>)".to_string()),
+                        ..Default::default()
+                    }),
+                },
+            };
+            const TRIALS: usize = 1000;
+            let ext = extract_planes_ransac_ls(&pts, max_distance_m as f64, min_inlier_count as usize, max_planes as usize, TRIALS);
+            let planes_typed: Vec<ExtractedPlane> = ext.planes.iter().map(|p| {
+                // the sign of a fitted normal is fixed only up to the stated +z convention: the tilt uses the absolute vertical component
+                let tilt_deg = (p.normal[2].abs().min(1.0).acos() * 180.0 / std::f64::consts::PI) as f32;
+                ExtractedPlane {
+                    plane_id: executor.generate_id(), normal: p.normal, d: p.d, centroid: p.centroid, inlier_count: p.inliers.len() as u32,
+                    // the measured extent: the inliers' bounding rectangle in the plane's own axes (an upper bound on the true surface area — stated in the basis)
+                    area_m2: Some(p.rect_area_m2 as f32),
+                    bounding_box: p.axis_box.clone(),
+                    tilt_angle_deg: tilt_deg,
+                    plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
+                }
+            }).collect();
+            // per-plane detail ExtractedPlane has no fields for (inlier indices, share, RMS, extents) — the basis carries it
+            let planes_detail: Vec<serde_json::Value> = ext.planes.iter().zip(planes_typed.iter()).map(|(p, t)| serde_json::json!({
+                "plane_id": t.plane_id, "plane_type": format!("{:?}", t.plane_type), "normal": p.normal, "d": p.d, "centroid": p.centroid,
+                "inlier_count": p.inliers.len(), "share_of_finite_points": p.share, "residual_rms_m": p.rms_m, "inlier_indices": p.inliers.clone(),
+                "axis_aligned_box": { "min": t.bounding_box.min, "max": t.bounding_box.max, "center": t.bounding_box.center, "size": t.bounding_box.size },
+                "bounding_rect_u_m": [p.rect_u.0, p.rect_u.1], "bounding_rect_v_m": [p.rect_v.0, p.rect_v.1], "rect_area_m2": p.rect_area_m2,
+            })).collect();
+            let basis = serde_json::json!({
+                "basis": format!("planes fitted to raw POINTS from {source_label}: {TRIALS} three-point RANSAC hypotheses per round drawn with a Park-Miller MINSTD LCG (x <- 16807*x mod 2147483647, seed 20261211, index = state mod remaining count), the round's best hypothesis refined by a least-squares plane (centroid + covariance smallest-eigenvalue normal via Jacobi rotations, jacobi_eig3), inliers re-collected within max_distance_m of the refined plane and removed before the next round; the whole set is one cluster (no per-cluster points exist: the graph keeps centroids and counts only)"),
+                "source": source_label, "points": pts.len(), "finite_points": ext.finite, "nonfinite_points_excluded": ext.nonfinite,
+                "trials_per_plane": TRIALS, "max_distance_m": max_distance_m,
+                "min_inlier_count_input": min_inlier_count, "effective_min_inliers": ext.effective_min_inliers,
+                "max_planes_input": max_planes, "planes_found": ext.planes.len(), "leftover_points": ext.leftover,
+                "normal_orientation": "each unit normal is oriented +z (a horizontal normal — a vertical plane — is oriented +x); d follows the oriented normal (n·p + d = 0)",
+                "area_note": "area_m2 is the inliers' bounding rectangle in the plane's own axes: a measured extent and an upper bound on the true surface area (an unstructured point set does not define the true area)",
+                "plane_type_rule": "tilt of the normal from vertical below 10 deg = Floor (a ceiling is not distinguished), above 80 deg = Wall",
+                "stop_reason": ext.stop_reason.clone(), "degenerate_note": ext.degenerate_note.clone(), "reader_notes": reader_notes,
+                "planes_detail": planes_detail,
+            });
+            if ext.planes.is_empty() && (ext.degenerate_note.is_some() || ext.finite < 3) {
+                let reason = ext.degenerate_note.clone().unwrap_or_else(|| format!("only {} finite point(s) ({} non-finite excluded): a plane needs at least 3 non-collinear points", ext.finite, ext.nonfinite));
+                return Ok(DepthModalityOutput { success: false, graph_id: Some(graph_id), error: Some(reason), query_result: Some(basis), ..Default::default() });
             }
-            let graph = executor.load_graph(graph_id)?;
-            let mut planes: Vec<ExtractedPlane> = Vec::new();
-            // Use RANSAC on centroid-level proxy points (full point cloud from ZSEI in production)
-            let mut proxy_pts: Vec<[f32; 3]> = graph.nodes.iter()
-                .filter_map(|n| n.centroid.map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]))
-                .collect();
-
-            // 2026-12-03: each plane's inliers are REMOVED before the next search (the same plane could be reported again and again), and the silent cap of 10 is gone
-            while planes.len() < max_planes as usize {
-                if proxy_pts.len() < 3 { break; }
-                if let Some((normal, d, inliers)) = PipelineExecutor::ransac_plane(&proxy_pts, 100, max_distance_m) {
-                    if inliers.len() >= min_inlier_count as usize {
-                        let centroid_pts: Vec<[f32; 3]> = inliers.iter().map(|&i| proxy_pts[i]).collect();
-                        let cx = centroid_pts.iter().map(|p| p[0] as f64).sum::<f64>() / centroid_pts.len() as f64;
-                        let cy = centroid_pts.iter().map(|p| p[1] as f64).sum::<f64>() / centroid_pts.len() as f64;
-                        let cz = centroid_pts.iter().map(|p| p[2] as f64).sum::<f64>() / centroid_pts.len() as f64;
-                        let tilt_deg = (normal[2].acos() * 180.0 / std::f64::consts::PI) as f32;
-                        planes.push(ExtractedPlane {
-                            plane_id: executor.generate_id(),
-                            normal, d, centroid: [cx, cy, cz],
-                            inlier_count: inliers.len() as u32,
-                            area_m2: None,
-                            tilt_angle_deg: tilt_deg,
-                            bounding_box: BoundingBox3D::default(),
-                            plane_type: if tilt_deg < 10.0 { PlaneType::Floor } else if tilt_deg > 80.0 { PlaneType::Wall } else { PlaneType::Unknown },
-                        });
-                        let taken: std::collections::HashSet<usize> = inliers.into_iter().collect();
-                        let mut at = 0;
-                        proxy_pts.retain(|_| { let keep = !taken.contains(&at); at += 1; keep });
-                    } else { break; }
-                } else { break; }
-            }
-            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), planes: Some(planes), ..Default::default() })
+            Ok(DepthModalityOutput { success: true, graph_id: Some(graph_id), planes: Some(planes_typed), query_result: Some(basis), ..Default::default() })
         }
 
         DepthModalityAction::ClassifyClusters { graph_id } => {
@@ -2524,6 +2548,245 @@ fn euclidean_clusters(pts: &[[f64; 3]], d: f64) -> Vec<Vec<usize>> {
     out
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PLANE EXTRACTION ON RAW POINTS (2026-12-11 — register: depth ExtractPlanes fitted planes to
+// cluster-centroid proxies when the action carried no source path, with no basis note). The stored
+// graph keeps only centroids and counts, so fitting now requires raw points (`source_path` or the new
+// `points` input); the fitter below serves both. Supersedes `PipelineExecutor::ransac_plane` (no
+// least-squares refinement, fixed-stride triples, no reporting) and `pointcloud::fit_planes` (no
+// refinement, no residual/share/extents/leftover reporting) for this arm — both kept, never deleted.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Park–Miller "minimal standard" linear congruential generator (Park & Miller 1988):
+/// x ← 16807 · x mod 2147483647, seeded 20261211 — the seed and the parameters are named in every
+/// ExtractPlanes result, so a run repeats exactly. A seed ≡ 0 (mod 2147483647) would stick at 0 and is replaced by 1.
+struct Lcg { state: u64 }
+
+impl Lcg {
+    /// the stated seed (the date of the supersession: 2026-12-11)
+    const SEED: u64 = 20261211;
+
+    fn new(seed: u64) -> Self {
+        let s = seed % 2147483647;
+        Lcg { state: if s == 0 { 1 } else { s } }
+    }
+
+    /// the next 31-bit state: 16807 · state mod 2147483647 (fits u64: state < 2^31, so the product < 2^45)
+    fn next_state(&mut self) -> u64 {
+        self.state = (16807 * self.state) % 2147483647;
+        self.state
+    }
+
+    /// an index in [0, n): the full state mod n — not perfectly uniform when n does not divide
+    /// 2^31 − 1, but deterministic and stated. n = 0 would divide by zero; it returns 0 instead.
+    fn index_below(&mut self, n: usize) -> usize {
+        if n == 0 { return 0; }
+        (self.next_state() % n as u64) as usize
+    }
+}
+
+/// Eigen-decomposition of a symmetric 3×3 matrix by Jacobi rotations — the same two-sided Givens scheme
+/// the 4×4 Horn-quaternion fit in `PipelineExecutor::icp_point_to_point` uses, one size down: the largest
+/// off-diagonal entry is rotated to zero with A ← Gᵀ·A·G and V ← V·G until the off-diagonal mass is below
+/// 1e-15 (or 50 sweeps pass). Returns the eigenvalues ASCENDING and the matching unit eigenvectors
+/// (`vecs[i]` belongs to `vals[i]`; orthonormal up to round-off).
+fn jacobi_eig3(m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut a = m;
+    let mut v = [[0.0f64; 3]; 3];
+    for i in 0..3 { v[i][i] = 1.0; }
+    for _ in 0..50 {
+        let (mut pi, mut pj, mut off) = (0usize, 1usize, 0.0f64);
+        for i in 0..3 { for j in (i + 1)..3 { if a[i][j].abs() > off { off = a[i][j].abs(); pi = i; pj = j; } } }
+        if off < 1e-15 { break; }
+        let th = 0.5 * (2.0 * a[pi][pj]).atan2(a[pj][pj] - a[pi][pi]); let (c, s) = (th.cos(), th.sin());
+        for k in 0..3 { let (x, y) = (a[k][pi], a[k][pj]); a[k][pi] = c * x - s * y; a[k][pj] = s * x + c * y; }
+        for k in 0..3 { let (x, y) = (a[pi][k], a[pj][k]); a[pi][k] = c * x - s * y; a[pj][k] = s * x + c * y; }
+        for k in 0..3 { let (x, y) = (v[k][pi], v[k][pj]); v[k][pi] = c * x - s * y; v[k][pj] = s * x + c * y; }
+    }
+    let mut pairs: Vec<(f64, [f64; 3])> = (0..3).map(|i| (a[i][i], [v[0][i], v[1][i], v[2][i]])).collect();
+    pairs.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut vals = [0.0f64; 3];
+    let mut vecs = [[0.0f64; 3]; 3];
+    for i in 0..3 { vals[i] = pairs[i].0; vecs[i] = pairs[i].1; }
+    (vals, vecs)
+}
+
+/// Least-squares plane n·p + d = 0 through the indexed points: the centroid plus the normal as the
+/// eigenvector of the SMALLEST eigenvalue of the covariance Σ (p−c)(p−c)ᵀ/n (Jacobi, `jacobi_eig3`);
+/// d = −n·c. The normal is ORIENTED +z (a horizontal normal — a vertical plane — is oriented +x); the
+/// convention is stated in every result. Err names the degeneracy when the covariance's two smallest
+/// eigenvalues do not separate (collinear or coincident points: no unique plane exists; the gap must
+/// exceed 1e-9 of the largest eigenvalue, i.e. the in-plane second direction must carry spread).
+fn ls_plane_fit(pts: &[[f64; 3]], idx: &[usize]) -> Result<([f64; 3], f64, [f64; 3]), String> {
+    if idx.len() < 3 { return Err(format!("fewer than 3 points ({}): a plane needs at least 3 non-collinear ones", idx.len())); }
+    let mut c = [0.0f64; 3];
+    for &i in idx { let p = pts[i]; for k in 0..3 { c[k] += p[k]; } }
+    for k in 0..3 { c[k] /= idx.len() as f64; } // idx.len() >= 3: the divisor is never zero
+    let mut cov = [[0.0f64; 3]; 3];
+    for &i in idx {
+        let p = pts[i];
+        let q = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        for a in 0..3 { for b in 0..3 { cov[a][b] += q[a] * q[b]; } }
+    }
+    for a in 0..3 { for b in 0..3 { cov[a][b] /= idx.len() as f64; } }
+    let (lam, vecs) = jacobi_eig3(cov);
+    // negative round-off eigenvalues of a positive-semidefinite covariance are clamped for this comparison only
+    let (l1, l2, l3) = (lam[0].max(0.0), lam[1].max(0.0), lam[2].max(0.0));
+    if l2 - l1 <= 1e-9 * l3 {
+        return Err(format!("degenerate point set: the covariance's two smallest eigenvalues ({l1:.3e}, {l2:.3e}) do not separate (largest {l3:.3e}) — the points are collinear, coincident or otherwise without a unique plane"));
+    }
+    let mut normal = vecs[0]; // the smallest-eigenvalue eigenvector
+    let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if !(len > 1e-12) { return Err(format!("degenerate point set: the smallest-eigenvalue eigenvector collapsed (norm {len:.3e})")); }
+    normal = [normal[0] / len, normal[1] / len, normal[2] / len];
+    if normal[2] < -1e-12 || (normal[2].abs() <= 1e-12 && normal[0] < 0.0) { normal = [-normal[0], -normal[1], -normal[2]]; }
+    let d = -(normal[0] * c[0] + normal[1] * c[1] + normal[2] * c[2]);
+    Ok((normal, d, c))
+}
+
+/// One plane fitted to raw points, with everything the register demands: the oriented unit normal, the
+/// offset d, the centroid of the inliers, the inlier indices into the INPUT array, their share of the
+/// finite points, the residual RMS about the fitted plane, the axis-aligned box of the inliers and the
+/// bounding rectangle in the plane's own u/v axes (with its area).
+#[derive(Debug, Clone)]
+struct FittedPlane {
+    normal: [f64; 3],
+    d: f64,
+    centroid: [f64; 3],
+    inliers: Vec<usize>,
+    rms_m: f64,
+    share: f64,
+    rect_u: (f64, f64),
+    rect_v: (f64, f64),
+    rect_area_m2: f64,
+    axis_box: BoundingBox3D,
+}
+
+/// The full result of an extraction: the planes in extraction order, the point counts (non-finite points
+/// are counted and excluded, said so), the leftover points, the effective inlier minimum, why the loop
+/// stopped, and — when the remaining points are unfittable — the degeneracy evidence.
+#[derive(Debug, Clone)]
+struct PlaneExtraction {
+    planes: Vec<FittedPlane>,
+    finite: usize,
+    nonfinite: usize,
+    leftover: usize,
+    effective_min_inliers: usize,
+    stop_reason: String,
+    degenerate_note: Option<String>,
+}
+
+/// Planes of a RAW point set (2026-12-11): RANSAC over `trials` three-point hypotheses per round, drawn
+/// with the stated `Lcg` (Park–Miller, seed 20261211); the round's largest hypothesis is refined by a
+/// least-squares plane (`ls_plane_fit`), its inliers are RE-COLLECTED by perpendicular distance
+/// ≤ max_distance_m of the refined plane, and removed before the next round. Stops when `max_planes` is
+/// reached, when fewer than `max(min_inlier_count, 3)` points remain (at least 3 non-collinear points
+/// define a plane), when the best hypothesis falls below that minimum, or when the remaining set is
+/// degenerate (reported in `degenerate_note`, never answered with a proxy). Non-finite points are counted
+/// and excluded. The whole set is one cluster: the action carries no per-cluster points (the graph keeps
+/// centroids and counts only), so shares are shares of the finite point set, stated in the result.
+fn extract_planes_ransac_ls(points: &[[f64; 3]], max_distance_m: f64, min_inlier_count: usize, max_planes: usize, trials: usize) -> PlaneExtraction {
+    let finite: Vec<usize> = (0..points.len()).filter(|&i| points[i].iter().all(|v| v.is_finite())).collect();
+    let finite_total = finite.len();
+    let nonfinite = points.len() - finite_total; // cannot underflow: the finite indices are a subset
+    let ext_min = min_inlier_count.max(3);
+    let mut left = finite; // input indices still unclaimed, in input order
+    let mut rng = Lcg::new(Lcg::SEED);
+    let mut planes: Vec<FittedPlane> = Vec::new();
+    let mut stop_reason = String::new();
+    let mut degenerate_note: Option<String> = None;
+    if max_planes == 0 { stop_reason = "max_planes = 0 was given: no plane was requested".to_string(); }
+    while planes.len() < max_planes && left.len() >= ext_min {
+        // ── RANSAC round: the best three-point hypothesis of the remaining set ──
+        let mut best: Option<([f64; 3], f64, usize)> = None;
+        for _ in 0..trials {
+            let t0 = rng.index_below(left.len());
+            let t1 = rng.index_below(left.len());
+            let t2 = rng.index_below(left.len());
+            if t0 == t1 || t1 == t2 || t0 == t2 { continue; }
+            let (pa, pb, pc) = (points[left[t0]], points[left[t1]], points[left[t2]]);
+            let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+            let (cx, cy, cz) = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+            let len = (cx * cx + cy * cy + cz * cz).sqrt();
+            if !(len > 1e-12) { continue; } // repeated or collinear triple
+            let n = [cx / len, cy / len, cz / len];
+            let dh = -(n[0] * pa[0] + n[1] * pa[1] + n[2] * pa[2]);
+            let count = left.iter().filter(|&&i| (n[0] * points[i][0] + n[1] * points[i][1] + n[2] * points[i][2] + dh).abs() <= max_distance_m).count();
+            if best.as_ref().map_or(true, |b| count > b.2) { best = Some((n, dh, count)); }
+        }
+        let Some((hn, hd, hcount)) = best else {
+            stop_reason = format!("no valid three-point hypothesis in {trials} trials (every drawn triple was repeated or collinear)");
+            if left.len() >= 3 {
+                match ls_plane_fit(points, &left) {
+                    Err(e) => degenerate_note = Some(e),
+                    Ok(_) => degenerate_note = Some(format!("the remaining {} points admit a least-squares plane, but no non-collinear triple was drawn in {trials} trials", left.len())),
+                }
+            }
+            break;
+        };
+        if hcount < ext_min {
+            stop_reason = format!("the best remaining three-point plane holds {hcount} inliers, below the effective minimum {ext_min} (input min_inlier_count {min_inlier_count}; at least 3 points are needed to define a plane)");
+            break;
+        }
+        // ── least-squares refinement of the winning hypothesis over its own inliers ──
+        let hyp: Vec<usize> = left.iter().copied().filter(|&i| (hn[0] * points[i][0] + hn[1] * points[i][1] + hn[2] * points[i][2] + hd).abs() <= max_distance_m).collect();
+        let (n2, d2) = match ls_plane_fit(points, &hyp) {
+            Ok((n, d, _c)) => (n, d),
+            Err(e) => {
+                degenerate_note = Some(format!("the winning hypothesis's {hcount} inliers are unfittable: {e}"));
+                stop_reason = "the least-squares refit found the winning inlier set degenerate".to_string();
+                break;
+            }
+        };
+        // ── inliers of the REFINED plane (perpendicular distance ≤ max_distance_m), then removal ──
+        let in_pos: Vec<usize> = left.iter().enumerate().filter(|(_, &i)| (n2[0] * points[i][0] + n2[1] * points[i][1] + n2[2] * points[i][2] + d2).abs() <= max_distance_m).map(|(k, _)| k).collect();
+        let count2 = in_pos.len();
+        if count2 < ext_min {
+            stop_reason = format!("after the least-squares refit the plane holds {count2} inliers, below the effective minimum {ext_min}");
+            break;
+        }
+        let in_idx: Vec<usize> = in_pos.iter().map(|&k| left[k]).collect();
+        let sum_sq: f64 = in_idx.iter().map(|&i| { let dd = n2[0] * points[i][0] + n2[1] * points[i][1] + n2[2] * points[i][2] + d2; dd * dd }).sum();
+        let rms_m = (sum_sq / count2 as f64).sqrt(); // count2 >= 3: the divisor is never zero; sum_sq is a sum of squares, never negative
+        let mut c = [0.0f64; 3];
+        for &i in &in_idx { let p = points[i]; for k in 0..3 { c[k] += p[k]; } }
+        for k in 0..3 { c[k] /= count2 as f64; }
+        let share = count2 as f64 / finite_total as f64;
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for &i in &in_idx { let p = points[i]; for a in 0..3 { lo[a] = lo[a].min(p[a]); hi[a] = hi[a].max(p[a]); } }
+        let axis_box = BoundingBox3D { min: lo, max: hi, center: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] };
+        // the plane's own axes: u from an axis far enough from the normal, v = normal × u
+        let ax = if n2[0].abs() < 0.9 { [1.0f64, 0.0, 0.0] } else { [0.0f64, 1.0, 0.0] };
+        let (ux, uy, uz) = (ax[1] * n2[2] - ax[2] * n2[1], ax[2] * n2[0] - ax[0] * n2[2], ax[0] * n2[1] - ax[1] * n2[0]);
+        let ul = (ux * ux + uy * uy + uz * uz).sqrt();
+        let u = if ul > 1e-12 { [ux / ul, uy / ul, uz / ul] } else { [0.0, 1.0, 0.0] }; // unreachable: the chosen axis is never parallel to the normal
+        let (vx, vy, vz) = (n2[1] * u[2] - n2[2] * u[1], n2[2] * u[0] - n2[0] * u[2], n2[0] * u[1] - n2[1] * u[0]);
+        let vl = (vx * vx + vy * vy + vz * vz).sqrt();
+        let v = if vl > 1e-12 { [vx / vl, vy / vl, vz / vl] } else { [0.0, 0.0, 1.0] }; // unreachable: u is unit and perpendicular to the unit normal, so |v| = 1 up to round-off
+        let (mut smin, mut smax, mut tmin, mut tmax) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        for &i in &in_idx {
+            let q = [points[i][0] - c[0], points[i][1] - c[1], points[i][2] - c[2]];
+            let s = q[0] * u[0] + q[1] * u[1] + q[2] * u[2];
+            let t = q[0] * v[0] + q[1] * v[1] + q[2] * v[2];
+            smin = smin.min(s); smax = smax.max(s); tmin = tmin.min(t); tmax = tmax.max(t);
+        }
+        let rect_area_m2 = (smax - smin) * (tmax - tmin);
+        planes.push(FittedPlane { normal: n2, d: d2, centroid: c, inliers: in_idx, rms_m, share, rect_u: (smin, smax), rect_v: (tmin, tmax), rect_area_m2, axis_box });
+        let taken: std::collections::HashSet<usize> = in_pos.into_iter().collect();
+        let mut at = 0usize;
+        left.retain(|_| { let keep = !taken.contains(&at); at += 1; keep });
+    }
+    if stop_reason.is_empty() {
+        stop_reason = if planes.len() >= max_planes {
+            format!("the input's max_planes ({max_planes}) was reached")
+        } else {
+            format!("fewer than the minimum points remain ({} left; the effective minimum is {ext_min})", left.len())
+        };
+    }
+    PlaneExtraction { planes, finite: finite_total, nonfinite, leftover: left.len(), effective_min_inliers: ext_min, stop_reason, degenerate_note }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -2598,5 +2861,86 @@ mod carried_result_tests {
         assert_eq!(a.reconstructed_meshes.len(), 1);
         assert!(results_as_analysis(DepthModalityOutput { success: false, mesh: Some(ReconstructedMesh::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(DepthModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+
+    // ── 2026-12-11: the plane-extraction primitives behind ExtractPlanes (register: centroid proxies) ──
+
+    /// Park–Miller MINSTD, x ← 16807·x mod 2147483647, seed 20261211. First states derived by hand:
+    /// 16807·20261211 = 340530173277 = 158·2147483647 + 1227757051 → x1 = 1227757051; then
+    /// 16807·1227757051 = 20634912756157 = 9608·2147483647 + 1889875781 → x2 = 1889875781;
+    /// 16807·1889875781 = 31763142251267 = 14790·2147483647 + 1859112137 → x3 = 1859112137;
+    /// 16807·1859112137 = 31246097686559 = 14550·2147483647 + 210622709 → x4 = 210622709.
+    /// The indices below 10 are the last digits: 1, 1, 7, 9.
+    #[test]
+    fn lcg_first_outputs_are_the_stated_ones() {
+        let mut g = Lcg::new(Lcg::SEED);
+        assert_eq!((0..4).map(|_| g.next_state()).collect::<Vec<u64>>(), vec![1227757051, 1889875781, 1859112137, 210622709]);
+        let mut g = Lcg::new(Lcg::SEED);
+        assert_eq!((0..4).map(|_| g.index_below(10)).collect::<Vec<usize>>(), vec![1, 1, 7, 9]);
+    }
+
+    /// diag(3, 1, 2): the largest off-diagonal is 0 < 1e-15, so no rotation runs and the eigen-pairs come
+    /// out exact: (1, e_y), (2, e_z), (3, e_x) in ascending order.
+    #[test]
+    fn jacobi_eig3_on_a_diagonal_matrix_is_exact() {
+        let (vals, vecs) = jacobi_eig3([[3.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]]);
+        assert_eq!(vals, [1.0, 2.0, 3.0]);
+        assert_eq!(vecs[0], [0.0, 1.0, 0.0]);
+        assert_eq!(vecs[1], [0.0, 0.0, 1.0]);
+        assert_eq!(vecs[2], [1.0, 0.0, 0.0]);
+    }
+
+    /// 100 points exactly on z = 0 (a 10×10 grid, coordinates exact in f64): the covariance is exactly
+    /// diagonal (8.25, 8.25, 0), so the fitted normal is exactly +z (the stated orientation), d = 0, all
+    /// 100 points are inliers, RMS = 0, share = 1, the bounding rectangle is 9 m × 9 m and nothing is left over.
+    #[test]
+    fn hundred_points_on_z0_give_one_plane_with_all_inliers() {
+        let mut pts = Vec::new();
+        for i in 0..10 { for j in 0..10 { pts.push([i as f64, j as f64, 0.0]); } }
+        let ext = extract_planes_ransac_ls(&pts, 1e-6, 3, 4, 200);
+        assert_eq!(ext.planes.len(), 1, "stop_reason: {}", ext.stop_reason);
+        let p = &ext.planes[0];
+        assert_eq!(p.normal, [0.0, 0.0, 1.0]);
+        assert_eq!(p.d, 0.0);
+        assert_eq!(p.inliers.len(), 100);
+        assert_eq!(p.rms_m, 0.0);
+        assert_eq!(p.share, 1.0);
+        assert_eq!(p.rect_area_m2, 81.0);
+        assert_eq!(ext.leftover, 0);
+        assert_eq!(ext.nonfinite, 0);
+        assert_eq!(ext.finite, 100);
+        assert!(ext.degenerate_note.is_none());
+    }
+
+    /// A floor z = 0 (36 points) and a wall x = 5 (30 points, z from 0.1 so that no wall point lies in the
+    /// floor): both are found, the floor first (36 > 30 inliers decides the RANSAC round); the wall's
+    /// horizontal normal is oriented +x per the stated convention. Compared within 1e-9: the grid
+    /// covariance's cross terms carry round-off, so the Jacobi rotations are tiny but not zero.
+    #[test]
+    fn two_perpendicular_planes_are_found_with_their_normals() {
+        let mut pts = Vec::new();
+        for i in 0..6 { for j in 0..6 { pts.push([i as f64 * 0.1, j as f64 * 0.1, 0.0]); } }
+        for j in 0..6 { for k in 1..6 { pts.push([5.0, j as f64 * 0.1, k as f64 * 0.1]); } }
+        let ext = extract_planes_ransac_ls(&pts, 1e-6, 3, 4, 500);
+        assert_eq!(ext.planes.len(), 2, "stop_reason: {}", ext.stop_reason);
+        let has_plane = |normal: [f64; 3], count: usize| ext.planes.iter().any(|p| p.inliers.len() == count && (0..3).all(|k| (p.normal[k] - normal[k]).abs() < 1e-9));
+        assert!(has_plane([0.0, 0.0, 1.0], 36), "planes: {:?}", ext.planes.iter().map(|p| (p.normal, p.inliers.len())).collect::<Vec<_>>());
+        assert!(has_plane([1.0, 0.0, 0.0], 30), "planes: {:?}", ext.planes.iter().map(|p| (p.normal, p.inliers.len())).collect::<Vec<_>>());
+        assert_eq!(ext.leftover, 0);
+    }
+
+    /// Three collinear points (plus one non-finite, counted and excluded): no plane is fitted — the RANSAC
+    /// round finds no non-collinear triple and the covariance's two smallest eigenvalues do not separate.
+    /// Reported as degenerate, never answered with a proxy.
+    #[test]
+    fn three_collinear_points_are_reported_degenerate() {
+        let pts = vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [f64::NAN, 0.0, 0.0]];
+        let ext = extract_planes_ransac_ls(&pts, 1e-6, 3, 4, 200);
+        assert!(ext.planes.is_empty());
+        assert_eq!(ext.nonfinite, 1);
+        assert_eq!(ext.finite, 3);
+        assert_eq!(ext.leftover, 3);
+        let note = ext.degenerate_note.expect("collinear points are reported, never fitted");
+        assert!(note.contains("collinear"), "note: {note}");
     }
 }
