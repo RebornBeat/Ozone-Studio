@@ -3624,8 +3624,10 @@ mod carried_result_tests {
         // distal tilt 0° for 5 samples, 45° for 5, 0° for 5; proximal 0° throughout. The cut-off is
         // chosen so α = τ/(τ+dt) = 0.5 exactly (τ = dt = 0.01 s): while the accelerometer holds a
         // direction the up-vector bisects toward it each sample (equal-length vectors), so the tilt
-        // series is 0,0,0,0,0, 22.5, 33.75, 39.375, 41.875, 43.4375, 21.71875, 10.859375, 5.4296875,
-        // 2.71484375, 1.357421875 (φ ← (φ+45)/2, then (φ+0)/2). One peak: 43.4375° at sample 9.
+        // series is 0,0,0,0,0, 22.5, 33.75, 39.375, 42.1875, 43.59375, 21.796875, 10.8984375, 5.44921875,
+        // 2.724609375, 1.3623046875 (φ ← (φ+45)/2, then (φ+0)/2). One peak: 43.59375° at sample 9.
+        // (2026-12-12: the implementing agent's own arithmetic slipped from the fourth step on — 41.875, 43.4375 —
+        // and the assertions below would have failed on a correct arm; recomputed by the coordinating agent.)
         let input = IMUModalityAction::EstimateJointAngle {
             proximal_samples: static_stream(0.0, 15),
             distal_samples: {
@@ -3652,15 +3654,15 @@ mod carried_result_tests {
         assert_eq!(est.angles_deg.len(), 15);
         assert!(est.angles_deg[4].angle_deg.abs() < 1e-3, "still 0 before the move: {}", est.angles_deg[4].angle_deg);
         assert!((est.angles_deg[5].angle_deg - 22.5).abs() < 5e-3, "first 45° sample: {}", est.angles_deg[5].angle_deg);
-        assert!((est.angles_deg[9].angle_deg - 43.4375).abs() < 5e-3, "last 45° sample: {}", est.angles_deg[9].angle_deg);
-        assert!((est.range_of_motion_deg - 43.4375).abs() < 5e-3, "ROM was {}", est.range_of_motion_deg);
+        assert!((est.angles_deg[9].angle_deg - 43.59375).abs() < 5e-3, "last 45° sample: {}", est.angles_deg[9].angle_deg);
+        assert!((est.range_of_motion_deg - 43.59375).abs() < 5e-3, "ROM was {}", est.range_of_motion_deg);
         // the fastest joint change is 0° → 22.5° in one 0.01 s step = 2250 °/s (into the move)
         assert!((est.peak_angular_velocity_deg_per_sec - 2250.0).abs() < 2.0, "peak vel was {}", est.peak_angular_velocity_deg_per_sec);
         let qr = out.query_result.expect("the arm reports its basis");
         let peaks = qr["peak_flexion_instants"].as_array().expect("peaks reported");
         assert_eq!(peaks.len(), 1, "exactly one peak flexion instant");
         assert_eq!(peaks[0]["sample_index"].as_u64(), Some(9));
-        assert!((peaks[0]["angle_deg"].as_f64().expect("peak angle") - 43.4375).abs() < 5e-3);
+        assert!((peaks[0]["angle_deg"].as_f64().expect("peak angle") - 43.59375).abs() < 5e-3);
         assert_eq!(qr["min_angle_deg"].as_f64().map(|v| v.abs() < 1e-3), Some(true));
         assert!((qr["max_at_sec"].as_f64().expect("the maximum's timestamp") - 0.09).abs() < 1e-6);
         // the input named neither joint nor segments: the output says so instead of inventing names

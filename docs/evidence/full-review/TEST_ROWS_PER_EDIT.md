@@ -573,3 +573,13 @@ The section above says this diff had no static review. It has one now: one read-
 | thermal `fuse_with_visible` — a temperature that is not finite | a rim | EDITED | a node at 300 K and a node at NaN: one coloured disk, one rim; the range 300..300 |
 | thermal `lift_edges` — the borrows | plain loops | EDITED | compile only; a 3×3 black canvas with one white centre pixel: the centre's neighbours lighten, the corners stay black |
 | thermal headless `CrossLinkWithVisible` — saved only when something was done | | EDITED | a fusion that fails: the stored file is not rewritten (compare its modification time) |
+
+## Rows 2026-12-12 — BUILD 2c part 2, the first arms reviewed (IMU, depth). Levels: EDITED / BUILT / UNIT-TESTED / LIVE / REAL-DATA.
+
+Reviewed by ONE read-through of the coordinating agent — not the three-pass review the earlier batches had. The tests exist in the files (written by the implementing agents) and none has been run; their expected values are the agents' own unless a line says otherwise. Nothing is compiled.
+
+| what | the edit | level | tests written in the file — run these first |
+|---|---|---|---|
+| IMU `EstimateJointAngle` | a complementary filter per segment, the tilt about the flexion axis, the joint angle as their difference, eight optional inputs | EDITED | `v3_helpers_and_tilt_match_hand_derived_angles`; `static_pair_thirty_degrees_measures_thirty`; `moving_joint_zero_fortyfive_zero_peaks_once` (its expected series corrected by hand 2026-12-12: 22.5, 33.75, 39.375, 42.1875, 43.59375); `flexion_sign_and_initial_angle_zero_reference_apply_as_stated`; `zero_norm_and_nonfinite_gyro_follow_the_stated_rules`; `an_empty_distal_stream_reports_the_proximal_series_and_states_the_absence`; `a_joint_fix_beyond_the_paired_window_is_absent_with_reason` |
+| depth `ExtractPlanes` | RANSAC on raw points with a least-squares refit; an optional `points` input; no centroid is fitted as a plane | EDITED | `lcg_first_outputs_are_the_stated_ones` (the four states re-derived by hand 2026-12-12: 1227757051, 1889875781, 1859112137, 210622709); `jacobi_eig3_on_a_diagonal_matrix_is_exact`; `hundred_points_on_z0_give_one_plane_with_all_inliers`; `two_perpendicular_planes_are_found_with_their_normals`; `three_collinear_points_are_reported_degenerate` |
+| real data to try both on | — | REAL-DATA | a dual-IMU walk recording, with the input naming its own joint and segments; a `.pcd` of a room, with `max_distance_m` taken from the sensor's noise |

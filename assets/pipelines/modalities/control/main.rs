@@ -5210,7 +5210,9 @@ mod math_tests {
             ControlGraphEdge { edge_id: 2, from_node: 3, to_node: 1, edge_type: ControlEdgeType::Controls, ..Default::default() },
         ];
         let (reqs, notes) = loops_from_graph(&graph);
-        assert!(notes.is_empty(), "{:?}", notes);
+        // exactly one note: the unity-feedback statement for the stored loop (the stored SensorNodes carry no coefficients)
+        assert_eq!(notes.len(), 1, "{:?}", notes);
+        assert!(notes[0].contains("unity feedback"), "{}", notes[0]);
         assert_eq!(reqs.len(), 1);
         assert!(reqs[0].close_loop);
         let out = compute_stability(&reqs[0]);

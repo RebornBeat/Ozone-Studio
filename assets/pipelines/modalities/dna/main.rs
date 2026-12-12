@@ -2375,7 +2375,7 @@ async fn find_motifs(
             *unknown_letters.entry(c).or_insert(0) += 1;
         }
     }
-    let (db_motifs, global_mm, global_threshold, background, db_warnings) = match &motif_db {
+    let (db_motifs, _global_mm, global_threshold, background, db_warnings) = match &motif_db {
         Some(db) => parse_motif_db(db)?,
         None => (Vec::new(), None, None, None, Vec::new()),
     };
@@ -2395,6 +2395,12 @@ async fn find_motifs(
     let len = chars.len();
     let mut motifs: Vec<MotifMatch> = Vec::new();
     let mut skipped_motifs: Vec<String> = db_warnings;
+    if db_motifs.is_empty() {
+        // a non-empty database string that yielded nothing, with the custom patterns carrying the search — said, not silent
+        if let Some(db) = &motif_db {
+            skipped_motifs.push(format!("the motif database {:?} yielded 0 usable motif definitions — only the custom patterns were searched", db));
+        }
+    }
     let mut pwm_notes: Vec<String> = Vec::new();
     let mut windows_skipped = 0usize;
     let all: Vec<&DbMotif> = db_motifs.iter().chain(custom.iter()).collect();
