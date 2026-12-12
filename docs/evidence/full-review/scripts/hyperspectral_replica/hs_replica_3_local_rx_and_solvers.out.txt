@@ -1,0 +1,22 @@
+== local RX with the REAL window: 1x5 [5,1,1,1,1], outer 2, pixel excluded
+ pixel 0 neighbours [1.0, 1.0] UNSCORED ValueError
+ pixel 1 neighbours [5.0, 1.0, 1.0] score 0.5000000000000001
+ pixel 2 neighbours [5.0, 1.0, 1.0, 1.0] score 0.3333333333333333
+ pixel 3 neighbours [1.0, 1.0, 1.0] UNSCORED ValueError
+ pixel 4 neighbours [1.0, 1.0] UNSCORED ValueError
+ hand: {5,1,1} mean 7/3 var 8/3 score(1) = 0.5000000000000001  {5,1,1,1}: 0.3333333333333333
+== f32-exact large radiance: does the OLD raw-sum determinant survive?
+ three targets at 1e8, one f32 step apart, true gain 0.01
+  xs [100000000.0, 100000008.0, 100000016.0] old gain 0.010000000086923441 new gain None
+ worst old-vs-new relative difference over 20000 draws: None
+== NMF / SBL on G=[[1,1]], s=[2]
+ NMF -> [1.0, 1.0]
+  it 0 mu [0.6666666666666666, 0.6666666666666666] alpha [0.7500000000000001, 0.7500000000000001] beta 0.7499999999999997
+  it 1 mu [0.6666666666666666, 0.6666666666666665] alpha [0.7499999999999999, 0.7500000000000001] beta 0.7499999999999997
+  it 2 mu [0.6666666666666667, 0.6666666666666664] alpha [0.7499999999999997, 0.7500000000000004] beta 0.7499999999999997
+  it 499 mu [0.6666666666666716, 0.6666666666666697] alpha [0.7499999999999943, 0.7499999999999967] beta 0.7500000000000091
+ SBL -> [0.6666666666666716, 0.6666666666666697] 2/3 = 0.6666666666666666
+== QUAC with f32-exact library [0.25,0.5],[0.5,0.25]
+ avg 0.375 gain 0.075
+== UCLS min-norm / NCLS / FCLS on G=[[1,1]]
+ FCLS retained: 1.00000001

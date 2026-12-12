@@ -5116,8 +5116,10 @@ mod arm_computation_tests {
     // AtmosphericCorrection / UnmixPixel arms. 2026-12-12: extended for the rebuilt methods (CBAD as
     // Carlotto's detector, the centred kernel RX, VCA, N-FINDR, QUAC's published gain rule) and for
     // the scale-free tolerances. Every expected number is derived by hand in its comment, and each
-    // was checked against an independent Python replica of the same formulas before it was written
-    // here (the register runs the build gate later).
+    // was checked against a separately written Python float64 replica of the same formulas before it
+    // was written here (kept as `docs/evidence/full-review/scripts/hyperspectral_replica/`). That is a
+    // second arithmetic, not an independent reference implementation: none of these tests had been
+    // compiled or run when it was written.
 
     #[test]
     fn inverts_a_2x2_matrix_and_refuses_a_singular_one() {

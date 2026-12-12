@@ -1,0 +1,33 @@
+== VCA two-material scene
+ seed 7 override 0.0 -> p-1 snr 0.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 7 override 60.0 -> projective snr 60.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 7 override None -> projective snr nan idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 1 override 0.0 -> p-1 snr 0.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 1 override 60.0 -> projective snr 60.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 1 override None -> projective snr nan idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 12345 override 0.0 -> p-1 snr 0.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 12345 override 60.0 -> projective snr 60.0 idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+ seed 12345 override None -> projective snr nan idx [0, 1] specs [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] repeated []
+== VCA 3-material scene p=3
+ seed 7 override 0.0 -> p-1 snr 0.0 idx [1, 2, 0] repeated []
+ seed 7 override 80.0 -> projective snr 80.0 idx [2, 1, 0] repeated []
+ seed 7 override None -> projective snr nan idx [2, 1, 0] repeated []
+ seed 3 override 0.0 -> p-1 snr 0.0 idx [1, 2, 0] repeated []
+ seed 3 override 80.0 -> projective snr 80.0 idx [2, 1, 0] repeated []
+ seed 3 override None -> projective snr nan idx [2, 1, 0] repeated []
+== VCA 2-pixel QUAC scene A=[10,20] B=[20,10] p=2 no override
+True nan False [0, 1] [[9.999999999999996, 19.999999999999996], [19.999999999999996, 9.999999999999996]]
+== N-FINDR
+ two-material scene p 2 ([0, 1], 1.414213562373095, 1, True)
+ three-material scene p3 ([1, 0, 2], 0.8660254037844385, 1, True, [0, 2], 1)
+== determinant [[1,2],[3,4]] -2.0  [[1,0,2],[1,1,0],[1,3,1]] 5.0
+== QUAC arithmetic: offsets 10 denom 5.0 gain 0.06 fit offset -0.6
+== Planck 4500K on [500,600,650,700,1000] nm
+[0.844079, 0.987907, 1.0, 0.984042, 0.671727] argmax 2 Wien lambda_max nm 643.9493233333334
+== empirical line big radiance [1e8,1e8+1] reflectance [0.25,0.5]
+gain 0.25 offset -24999999.75 old raw-sum det 0.0
+Traceback (most recent call last):
+  File "/home/rebornbeat/Projects/Ozone-Studio/docs/evidence/full-review/scripts/hyperspectral_replica/hs_replica_2_eigensolver_vca_nfindr.py", line 171, in <module>
+    print("old-form gain", (2*sum(x*y for x,y in zip(xs,ys))-sum(xs)*sum(ys))/(2*sum(x*x for x in xs)-sum(xs)**2))
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ZeroDivisionError: float division by zero
