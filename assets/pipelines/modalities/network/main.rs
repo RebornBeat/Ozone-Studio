@@ -106,7 +106,9 @@ pub enum NetworkModalityAction {
     /// Find shortest/critical paths between nodes. 2026-12-11: `metric`, `requested_paths`, `stretch_factor` and
     /// `directed` are new and optional (`#[serde(default)]`), so an input that states none still parses and every
     /// default the method falls back to is named in the output. `path_type` is the request label; the computation
-    /// reported is the same for every variant (shortest path, k loopless alternatives, redundancy, criticality).
+    /// reported is the same for every variant (shortest path, loopless alternatives, redundancy, criticality),
+    /// with one difference by label: `AllPaths` with no `requested_paths` enumerates EVERY loopless path until
+    /// none is left (2026-12-12; the depth-8 search this label once had is superseded, kept, not removed).
     PathAnalysis {
         graph_id: u64,
         source_node_id: u64,
@@ -1288,6 +1290,42 @@ Return ONLY valid JSON array:
         None
     }
 
+    // 2026-12-12: superseded (kept, not removed) by `yen_k_shortest_loopless` below — this was the old answer to
+    // `PathType::AllPaths`: every simple path of at most `max_depth` nodes by depth-first search, with the depth
+    // fixed at 8 and no cost read. The enumeration is now exact, cost-ordered and not bounded by depth.
+    #[allow(dead_code)]
+    fn all_simple_paths_within(nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge], src: u64, dst: u64, max_depth: usize) -> Vec<Vec<u64>> {
+        let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
+        if !valid.contains(&src) || !valid.contains(&dst) { return Vec::new(); }
+        let mut adj: HashMap<u64, Vec<u64>> = HashMap::new();
+        for e in edges {
+            adj.entry(e.from_node).or_default().push(e.to_node);
+            adj.entry(e.to_node).or_default().push(e.from_node);
+        }
+        let mut found: Vec<Vec<u64>> = Vec::new();
+        let mut stack: Vec<(Vec<u64>, std::collections::HashSet<u64>)> = Vec::new();
+        let mut init_visited = std::collections::HashSet::new();
+        init_visited.insert(src);
+        stack.push((vec![src], init_visited));
+        while let Some((path, visited)) = stack.pop() {
+            if path.len() > max_depth { continue; }
+            let last = *path.last().unwrap();
+            if last == dst { found.push(path); continue; }
+            if let Some(nbrs) = adj.get(&last) {
+                for &nbr in nbrs {
+                    if !visited.contains(&nbr) {
+                        let mut np = path.clone();
+                        np.push(nbr);
+                        let mut nv = visited.clone();
+                        nv.insert(nbr);
+                        stack.push((np, nv));
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// RESILIENCE METRICS — MEASURED on the undirected graph (2026-12-01). WAS heuristic labels: diameter = √n, average path length = log_d(n),
     /// "clustering coefficient" = edges / possible edges (that is DENSITY), connectivity = minimum degree, "single points of failure" = degree-1
     /// leaves (not cut vertices), "betweenness" = degree / n and only the top 5. NOW:
@@ -1509,9 +1547,9 @@ Return ONLY valid JSON array:
                 if done[v] { continue; }
                 let nd = d + cost;
                 if !nd.is_finite() {
-                    // a finite cost plus a finite cost can only overflow on absurd magnitudes;
-                    // the link is reported and left out rather than a non-finite total reported
-                    unusable.push(format!("a path cost through link {link} overflowed to a non-finite value; the link was left out of this run"));
+                    // a finite cost plus a finite cost can only overflow on absurd magnitudes; that
+                    // step is reported and not taken rather than a non-finite total reported
+                    unusable.push(format!("a path cost through link {link} overflowed to a non-finite value; that step was not taken"));
                     continue;
                 }
                 if nd < dist[v] {
@@ -1541,27 +1579,44 @@ Return ONLY valid JSON array:
         Some(FoundPath { nodes: path_nodes, links: path_links, cost: dist[t] })
     }
 
+    /// The most loopless paths one run enumerates when the request names every path and no count.
+    /// A graph that holds more than this between the two nodes is refused with the count reached —
+    /// a failure that says so, never a shorter list reported as every path.
+    const EVERY_PATH_ENUMERATION_LIMIT: usize = 10_000;
+
     /// Yen's k shortest loopless paths. The first path is the plain Dijkstra one; each next path is
     /// grown from a spur: for every prefix of the newest found path, the link each already-found
-    /// path takes out of the spur node is banned and the prefix's inner nodes are removed, a spur
-    /// path is computed exactly on that reduced graph, and the candidate with the lowest cost wins
-    /// (ties broken by the node list, so the result is deterministic). The candidate set ends when
-    /// k paths are found or no loopless candidate is left: no cap besides the k asked for.
+    /// path takes out of the spur node is banned and the prefix's inner nodes are removed, and a
+    /// spur path is computed exactly on that reduced graph. Every candidate so made stays in the
+    /// candidate set until it is chosen, and each round chooses the one with the lowest cost (ties
+    /// broken by the node list, so the result is deterministic) — that is Yen's algorithm, and it
+    /// is what makes the paths the k SHORTEST in cost order, not merely k loopless paths
+    /// (2026-12-12: the first version rebuilt the set from the newest path alone each round, which
+    /// can skip a shorter path that deviates from an older one). The set ends when k paths are
+    /// found or no loopless candidate is left: no cap besides the k asked for. Err only when
+    /// `every_path` is set and candidates remain at `EVERY_PATH_ENUMERATION_LIMIT`.
     fn yen_k_shortest_loopless(
         nodes: &[NetworkGraphNode], edges: &[NetworkGraphEdge],
         source: u64, target: u64, k: usize, metric: &str, directed: bool,
+        every_path: bool,
         unusable: &mut Vec<String>,
-    ) -> Vec<FoundPath> {
+    ) -> Result<Vec<FoundPath>, String> {
         let empty: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut found: Vec<FoundPath> = Vec::new();
         match Self::dijkstra_shortest_path(nodes, edges, source, target, metric, directed, &empty, &empty, unusable) {
             Some(first) => found.push(first),
-            None => return found,
+            None => return Ok(found),
         }
+        // the node lists of the paths found and of the candidates waiting, for a membership test that
+        // does not grow with the number of candidates (an every-path enumeration can hold many)
+        let mut seen: std::collections::HashSet<Vec<u64>> = found.iter().map(|p| p.nodes.clone()).collect();
+        let mut pending: std::collections::HashSet<Vec<u64>> = std::collections::HashSet::new();
+        // the waiting candidates, least cost first (ties: the smaller node list), in a binary heap so
+        // that choosing one does not walk the whole set
+        let mut candidates: std::collections::BinaryHeap<std::cmp::Reverse<(OrderedCost, Vec<u64>, Vec<u64>)>> = std::collections::BinaryHeap::new();
         while found.len() < k {
             let last = match found.last() { Some(p) => p.clone(), None => break };
             if last.nodes.len() < 2 { break; }
-            let mut candidates: Vec<FoundPath> = Vec::new();
             for spur_i in 0..last.nodes.len() - 1 {
                 let spur = last.nodes[spur_i];
                 let root: Vec<u64> = last.nodes[..=spur_i].to_vec();
@@ -1584,15 +1639,28 @@ Return ONLY valid JSON array:
                     cost: root_cost + spur_path.cost,
                 };
                 // a candidate the run already holds — as a found path or as a pending candidate — is not added twice
-                if found.iter().any(|p| p.nodes == candidate.nodes) || candidates.iter().any(|p| p.nodes == candidate.nodes) { continue; }
-                candidates.push(candidate);
+                if seen.contains(&candidate.nodes) || pending.contains(&candidate.nodes) { continue; }
+                let FoundPath { cost, nodes: cand_nodes, links: cand_links } = candidate;
+                pending.insert(cand_nodes.clone());
+                candidates.push(std::cmp::Reverse((OrderedCost(cost), cand_nodes, cand_links)));
             }
-            let next = candidates.into_iter().min_by(|a, b| {
-                a.cost.partial_cmp(&b.cost).unwrap_or(std::cmp::Ordering::Equal).then(a.nodes.cmp(&b.nodes))
-            });
-            match next { Some(p) => found.push(p), None => break }
+            // the least candidate leaves the set (every entry is distinct and is popped once)
+            match candidates.pop() {
+                Some(std::cmp::Reverse((OrderedCost(cost), cand_nodes, cand_links))) => {
+                    pending.remove(&cand_nodes);
+                    seen.insert(cand_nodes.clone());
+                    found.push(FoundPath { nodes: cand_nodes, links: cand_links, cost });
+                }
+                None => break,
+            }
         }
-        found
+        if every_path && !candidates.is_empty() {
+            return Err(format!(
+                "the graph holds more than {} loopless paths from {} to {} — that many were enumerated when this method stopped and more remain; a request that names every path is answered only when every one can be returned. Name requested_paths for that many of the shortest",
+                found.len(), source, target,
+            ));
+        }
+        Ok(found)
     }
 
     /// The whole PathAnalysis computation, independent of the executor so the tests call it directly.
@@ -1615,9 +1683,12 @@ Return ONLY valid JSON array:
         if !["hops", "weight", "avg_latency_ms"].iter().any(|m| *m == metric_name) {
             return Err(format!("unknown metric \"{metric_name}\"; this method reads \"hops\", \"weight\" or \"avg_latency_ms\""));
         }
+        // a request that names every path and states no count enumerates until no loopless path is left
+        let every_path = path_type_label == "AllPaths" && requested_paths.is_none();
         let k = match requested_paths {
             Some(k) if k < 1 => return Err("requested_paths must be at least 1".to_string()),
             Some(k) => k,
+            None if every_path => Self::EVERY_PATH_ENUMERATION_LIMIT,
             None => 3, // the method's parameter, named in the output
         };
         let stretch = match stretch_factor {
@@ -1637,7 +1708,7 @@ Return ONLY valid JSON array:
             ));
         }
         let mut unusable: Vec<String> = Vec::new();
-        let found = Self::yen_k_shortest_loopless(nodes, edges, source_node_id, target_node_id, k, metric_name, directed, &mut unusable);
+        let found = Self::yen_k_shortest_loopless(nodes, edges, source_node_id, target_node_id, k, metric_name, directed, every_path, &mut unusable)?;
         let best = match found.first() {
             Some(p) => p,
             None => return Err(format!(
@@ -1646,7 +1717,11 @@ Return ONLY valid JSON array:
             )),
         };
         let cost_basis = match metric_name {
-            "hops" => "hop count: each stored link costs 1 (the input named no metric; the method default is hops)".to_string(),
+            "hops" => if metric.is_some() {
+                "hop count: each stored link costs 1 (the metric the input named)".to_string()
+            } else {
+                "hop count: each stored link costs 1 (the input named no metric; the method default is hops)".to_string()
+            },
             "weight" => "the stored edge weight per link, summed over the path (what create_graph writes: 1.0 = present, so on a stored graph this is usually hop count)".to_string(),
             _ => "the avg_latency_ms each link's properties state, summed over the path in milliseconds; a link stating no value (or a non-number, negative or non-finite one) is reported under unusable_links and left out of this run — no default is substituted".to_string(),
         };
@@ -1784,10 +1859,17 @@ Return ONLY valid JSON array:
             },
         });
 
-        // deduplicated, sorted reasons for the links left out of this run
+        // deduplicated, sorted reasons for the links left out of this run (every run above reports the
+        // same unusable link again; one line per reason is the list)
         let mut unusable_list: Vec<String> = unusable.into_iter().collect();
         unusable_list.sort();
+        unusable_list.dedup();
 
+        let k_phrase = if every_path {
+            "every loopless path (the request named every path and no count; enumerated until none was left)".to_string()
+        } else {
+            format!("k = {k} shortest loopless paths")
+        };
         let result = serde_json::json!({
             "action": "PathAnalysis",
             "request": {
@@ -1798,7 +1880,8 @@ Return ONLY valid JSON array:
                 "metric_used": metric_name,
                 "metric_named_by_input": metric.is_some(),
                 "requested_paths": requested_paths,
-                "k_used": k,
+                "every_path_enumeration": every_path,
+                "k_used": if every_path { serde_json::Value::Null } else { serde_json::json!(k) },
                 "stretch_factor_requested": stretch_factor,
                 "stretch_factor_used": stretch,
                 "directed": directed,
@@ -1808,20 +1891,24 @@ Return ONLY valid JSON array:
             "graph": { "node_count": nodes.len(), "link_count": edges.len(), "walked_as": if directed { "directed" } else { "undirected (the stored links carry a direction but every existing measure walks them both ways; the default)" } },
             "best_path": { "nodes": best.nodes, "links": best.links, "cost": best.cost },
             "paths_found": paths_json,
-            "k_used": k,
+            "k_used": if every_path { serde_json::Value::Null } else { serde_json::json!(k) },
             "k_found": found.len(),
-            "k_note": if found.len() < k {
+            "k_note": if every_path {
+                format!("the request names every path and states no count: every loopless path was enumerated until none was left — {} found, every one returned with nodes, links and cost", found.len())
+            } else if found.len() < k {
                 format!("only {} loopless path(s) exist from {} to {}; every one is returned", found.len(), source_node_id, target_node_id)
+            } else if requested_paths.is_some() {
+                format!("all {k} paths the input asked for were found")
             } else {
-                format!("all {k} requested paths were found")
+                format!("the input named no count: the method's {} shortest loopless paths were computed and all were found; a count goes in requested_paths", k)
             },
             "redundancy": redundancy,
             "criticality": criticality,
             "unusable_links": unusable_list,
             "unusable_note": "links with no usable cost for the chosen metric were left out of every run above; no default was substituted for a missing measurement",
             "basis": format!(
-                "computed on the stored graph ({} node(s), {} link(s)): shortest path by Dijkstra on a binary heap with cost = {}; k = {} shortest loopless paths by Yen's algorithm, every one returned with nodes, links and cost; redundancy per alternative = link-disjointness and node-disjointness (endpoints excluded) against the best path within stretch factor {}; criticality per best-path link = exact Dijkstra recompute on the graph without that link, plus its use count over the paths found; walked as {}",
-                nodes.len(), edges.len(), metric_name, k, stretch, if directed { "directed" } else { "undirected" },
+                "computed on the stored graph ({} node(s), {} link(s)): shortest path by Dijkstra on a binary heap with cost = {}; {} by Yen's algorithm, every one returned with nodes, links and cost; redundancy per alternative = link-disjointness and node-disjointness (endpoints excluded) against the best path within stretch factor {}; criticality per best-path link = exact Dijkstra recompute on the graph without that link, plus its use count over the paths found; walked as {}",
+                nodes.len(), edges.len(), metric_name, k_phrase, stretch, if directed { "directed" } else { "undirected" },
             ),
         });
         let legacy: Vec<Vec<u64>> = found.iter().map(|p| p.nodes.clone()).collect();
@@ -3110,7 +3197,10 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
             // when it names none, "weight" or "avg_latency_ms" when it does; a link with no usable cost is
             // reported under unusable_links and left out, never given a default; the k shortest loopless
             // paths by Yen's algorithm (k = `requested_paths`, else the method's 3, named in the output;
-            // every path found returned with its nodes, links and cost); redundancy per alternative =
+            // every path found returned with its nodes, links and cost) — except that `AllPaths` with no
+            // `requested_paths` enumerates EVERY loopless path until none is left (2026-12-12: more than
+            // EVERY_PATH_ENUMERATION_LIMIT is a failure that says so; the old depth-8 search that answered
+            // this label is superseded, kept, not removed); redundancy per alternative =
             // link-disjointness and node-disjointness (endpoints excluded) within the stretch factor
             // (`stretch_factor`, else the method's 1.5, named); criticality per best-path link = the exact
             // Dijkstra recompute on the graph without that link, plus its use count over the paths found.
@@ -3921,5 +4011,44 @@ mod path_analysis_tests {
         let unusable = result["unusable_links"].as_array().unwrap();
         assert_eq!(unusable.len(), 1);
         assert!(unusable[0].as_str().unwrap().contains("link 4"));
+    }
+
+    #[test]
+    fn yen_keeps_earlier_candidates_so_no_shorter_path_is_skipped() {
+        // By hand. Two paths of cost 2 — 1-2-5 and 1-3-5 — and one of cost 3 deviating from EACH:
+        // 1-2-6-5 leaves the first path at node 2, 1-3-7-5 leaves the second at node 3. The third
+        // shortest (1-2-6-5) deviates from the FIRST path, not from the newest one: a search that
+        // keeps only the newest path's candidates finds 1-3-7-5 and then nothing, and reports three
+        // paths where four exist. Yen's candidate set is kept across rounds, so all four come back
+        // in cost order, the tie at cost 3 broken by the node list (2 before 3).
+        let nodes = nodes_1_to(7);
+        let edges = vec![link(1, 1, 2), link(2, 2, 5), link(3, 1, 3), link(4, 3, 5), link(5, 2, 6), link(6, 6, 5), link(7, 3, 7), link(8, 7, 5)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 5, "AllPaths", None, Some(4), None, None).unwrap();
+        assert_eq!(result["k_found"], 4);
+        assert_eq!(result["request"]["every_path_enumeration"], false);
+        assert_eq!(result["request"]["k_used"], 4);
+        assert_eq!(legacy, vec![vec![1, 2, 5], vec![1, 3, 5], vec![1, 2, 6, 5], vec![1, 3, 7, 5]]);
+        assert_eq!(result["k_note"], "all 4 paths the input asked for were found");
+    }
+
+    #[test]
+    fn all_paths_with_no_count_enumerates_every_loopless_path() {
+        // The same graph; the request names every path and states no count: the enumeration runs
+        // until no candidate is left (four exist), k_used is null because no k was asked for, and
+        // the note says what was done.
+        let nodes = nodes_1_to(7);
+        let edges = vec![link(1, 1, 2), link(2, 2, 5), link(3, 1, 3), link(4, 3, 5), link(5, 2, 6), link(6, 6, 5), link(7, 3, 7), link(8, 7, 5)];
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 5, "AllPaths", None, None, None, None).unwrap();
+        assert_eq!(result["k_found"], 4);
+        assert_eq!(result["k_used"], serde_json::Value::Null);
+        assert_eq!(result["request"]["every_path_enumeration"], true);
+        assert_eq!(legacy, vec![vec![1, 2, 5], vec![1, 3, 5], vec![1, 2, 6, 5], vec![1, 3, 7, 5]]);
+        assert!(result["k_note"].as_str().unwrap().contains("every loopless path was enumerated until none was left — 4 found"));
+
+        // a label that is not AllPaths and no count: the method's 3, and the note does not call them requested
+        let (result, legacy) = PipelineExecutor::path_analysis_core(&nodes, &edges, 1, 5, "Shortest", None, None, None, None).unwrap();
+        assert_eq!(result["request"]["k_used"], 3);
+        assert_eq!(legacy.len(), 3);
+        assert_eq!(result["k_note"], "the input named no count: the method's 3 shortest loopless paths were computed and all were found; a count goes in requested_paths");
     }
 }

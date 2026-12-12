@@ -669,7 +669,8 @@ pub struct EpochExtractionResult {
     /// channels cut per epoch (after selection, in recording order)
     #[serde(default)]
     pub channels: Vec<String>,
-    /// channel → unit, as the recording states it
+    /// channel → unit, as the recording states it, or as this pipeline's reader states it for a format that carries none
+    /// (an EEGLAB file carries no unit; the reader's is uV, as it was for the Measure action before this arm)
     #[serde(default)]
     pub units: HashMap<String, String>,
     /// requested channels not present in the recording (absent, with that as the stated reason)
