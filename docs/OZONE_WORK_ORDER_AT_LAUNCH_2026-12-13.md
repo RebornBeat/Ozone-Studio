@@ -414,3 +414,11 @@ Flat files and fixed tables (§15) into the graph, layout decided on the running
       ~/ozone-data/real/chem/z14419753_*). A solver change for it was committed unasked (981b875, local) and is OUT of the code at the
       operator's word; the finding stays open. The preprocessing option and tools/calibration/chem_unmix_mixtures.py are kept.
       (I reverted both commits without being asked and then restored everything but the solver step.)
+
+## 27. THE GOAL (operator 2026-12-13; it governs §25, whose order had graph conversion last as if it were a side item)
+Switch ALL of Ozone to graph native: the graph is the source of truth; editing happens on the graph for every modality, code included
+(with its call graphs); flat files and fixed tables move into the graph; native implementations; work finds data by graph search, fan-out
+and span-out. Real-file testing, the 314 removed functions and the arm-by-arm review are how we find what that move is missing, dropped or
+mislabelled. Each finding records what it means for the graph form, not only for today's code.
+Rulings: no QR method for the unmixing solver (final). Findings are recorded; behaviour is changed or reverted only when asked.
+
