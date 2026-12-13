@@ -105,6 +105,9 @@ pub struct AggregatedContext {
     pub token_count: u32,
     pub sources: Vec<ContextSource>,
     pub truncated: bool,
+    /// containers the token budget left out, by id: not cut, not forgotten; reachable by span-out or a further pass
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<u64>,
     /// EDIT #503: not computed by this pipeline (the old literal 0.9/1.0 was fabricated) — absent until a real coverage measure exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_score: Option<f32>,
@@ -429,7 +432,7 @@ fn is_infrastructure_container_type(t: &str) -> bool {
     )
 }
 
-fn build_context_from_containers(containers: &[serde_json::Value], budget: u32) -> (String, Vec<ContextSource>, bool) {
+fn build_context_from_containers(containers: &[serde_json::Value], budget: u32, omitted: &mut Vec<u64>) -> (String, Vec<ContextSource>, bool) {
     let mut context_parts: Vec<String> = Vec::new();
     let mut sources: Vec<ContextSource> = Vec::new();
     let mut total_tokens: u32 = 0;
@@ -506,17 +509,13 @@ fn build_context_from_containers(containers: &[serde_json::Value], budget: u32) 
         };
 
         let content_tokens = estimate_tokens(&content);
+        // whole or not at all: what does not fit is named (a later, smaller one may still fit)
         if total_tokens + content_tokens > budget {
             truncated = true;
-            let remaining = budget.saturating_sub(total_tokens);
-            if remaining > 50 {
-                let (trunc_content, _) = truncate_to_budget(&content, remaining);
-                sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: None, tokens_used: estimate_tokens(&trunc_content), snippet: trunc_content.chars().take(100).collect(), source: "keyword-scan".to_string() });
-                context_parts.push(trunc_content);
-            }
-            break;
+            omitted.push(container_id);
+            continue;
         }
-        
+
         context_parts.push(content.clone());
         sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: None, tokens_used: content_tokens, snippet: content.chars().take(100).collect(), source: "traversal".to_string() });
         total_tokens += content_tokens;
@@ -735,7 +734,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                 let consciousness_data = call_consciousness_query()?;
                 build_consciousness_context(&consciousness_data)
             } else { None };
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context, coordination_context: None, omitted: Vec::new() }), error: None })
         }
 
         ContextAggInput::ForQuery { query, token_budget, container_ids, project_id } => {
@@ -744,7 +743,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             let keywords: Vec<String> = query.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).filter(|w| !w.is_empty()).collect();
             let (text, sources, truncated) = match span_out_ctx(&container_ids.unwrap_or_default(), &keywords, token_budget, project_id).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
             let context_text = format!("Query: {}\n\n{}", query, text);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None, omitted: Vec::new() }), error: None })
         }
 
         ContextAggInput::ForProject { project_id, token_budget, include_files, include_urls } => {
@@ -791,7 +790,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             Ok(ContextAggOutput {
                 success: ok,
                 error: if ok { None } else { Some(format!("span-out from {} references packed nothing", seeds.len())) },
-                context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated: budget_filled, coverage_score: None, consciousness_context: None, coordination_context: None }),
+                context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated: budget_filled, coverage_score: None, consciousness_context: None, coordination_context: None, omitted: Vec::new() }),
             })
         }
         // PREVIOUS ForProject arm (kept, not compiled), 2026-11-26:
@@ -805,19 +804,19 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
         //         all_containers.push(project);
         //     }
         //     let (context_text, sources, truncated) = build_context_from_containers(&all_containers, token_budget);
-        //     Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+        //     Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { context_text: context_text.clone(), token_count: estimate_tokens(&context_text), sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None, omitted: Vec::new() }), error: None })
         // }
         ContextAggInput::Custom { container_ids, token_budget, .. } => {
             // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
             let (context_text, sources, truncated) = match span_out_ctx(&container_ids, &[], token_budget, None).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None, omitted: Vec::new() }), error: None })
         }
 
         ContextAggInput::ForBlueprint { blueprint_id, step_index, token_budget } => {
             // 2026-11-26: through the host span-out (shared `span_out_ctx`) instead of the superseded render-and-cut; the previous body is in git (`e81f209`).
             let (text, sources, truncated) = match span_out_ctx(&[blueprint_id], &[], token_budget, None).await { Ok(r) => r, Err(e) => return Ok(ContextAggOutput { success: false, context: None, error: Some(e) }) };
             let context_text = format!("Blueprint step {} context:\n{}", step_index, text);
-            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None }), error: None })
+            Ok(ContextAggOutput { success: true, context: Some(AggregatedContext { token_count: estimate_tokens(&context_text), context_text, sources, truncated, coverage_score: None, consciousness_context: None, coordination_context: None, omitted: Vec::new() }), error: None })
         }
 
         ContextAggInput::ForStep {
@@ -928,8 +927,9 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             // last one is the only one that may be shortened) instead of the old
             // "assemble everything, then chop the string at the budget".
             let remaining_budget = token_budget.saturating_sub(token_count);
+            let mut omitted = Vec::new();
             let (container_text, sources, mut truncated) =
-                build_context_from_containers(&containers, remaining_budget);
+                build_context_from_containers(&containers, remaining_budget, &mut omitted);
             context_text.push_str(&container_text);
             token_count += (container_text.len() as u32) / 4;
             if token_count > token_budget {
@@ -967,6 +967,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
             Ok(ContextAggOutput {
                 success: true,
                 context: Some(AggregatedContext {
+                    omitted: omitted.clone(),
                     context_text,
                     token_count,
                     sources,
@@ -981,13 +982,17 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
 
         ContextAggInput::ReconstructAtLimit { texts, token_budget } => {
             let reconstructed = reconstruct_texts_at_limit(&texts, token_budget);
+            // say what happened: the count is the text's own, and anything left out is reported
+            let truncated = texts.iter().any(|t| !t.trim().is_empty() && !reconstructed.contains(t.trim()));
+            let token_count = estimate_tokens(&reconstructed);
             Ok(ContextAggOutput {
                 success: true,
                 context: Some(AggregatedContext {
+                    omitted: Vec::new(),
                     context_text: reconstructed,
-                    token_count: token_budget,
+                    token_count,
                     sources: vec![],
-                    truncated: false,
+                    truncated,
                     coverage_score: None,
                     consciousness_context: None,
                     coordination_context: None,

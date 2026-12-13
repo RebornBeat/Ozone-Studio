@@ -4037,6 +4037,7 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
         };
 
         let mut previous_round: Option<String> = None;
+        let mut sent_back = false; // the pause judge already asked for one more round
         for iteration in 0..iterations {
             total_iterations = iteration + 1;
 
@@ -4082,6 +4083,9 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             // pipeline's keyword path still runs beside it.
             let span = self.span_out_for_step(state, step).await;
             let span_out_context: Option<String> = if span.text.trim().is_empty() { None } else { Some(span.text.clone()) };
+            if !span.left.is_empty() {
+                super::amt::record_intent_event(state, "context_left_out", serde_json::json!({"step": step.step_index, "layer": "span-out", "ids": span.left, "budget_filled": span.budget_filled}));
+            }
             let context_input = serde_json::json!({
                 "span_out_context": span_out_context,
                 "action": "ForStep",
@@ -4638,12 +4642,31 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                             let strength = crate::shared_contracts::k_validation::configured_strength();
                             let holds = self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false);
                             let again = if until { !holds } else { holds };
-                            // another round that would start from the same result is no progress: pause, do not spin or drop
+                            // A round that gave the same result as the one before would pause the task: a judge rules on that pause first.
+                            //   the work is complete            → no pause, the walk goes on;
+                            //   another round would change it   → one more round (if that one is the same again, the verdict was wrong: pause);
+                            //   neither                         → the pause is right: incomplete and not advancing.
                             if again && previous_round.as_deref() == Some(output_text.as_str()) {
-                                return Err(format!("loop step {} made no progress in round {} (same result as the round before): paused for review, nothing discarded", step.step_index, iteration + 1));
+                                let shown = format!("STEP:\n{}\n\nITS RESULT (the last two rounds were identical):\n{}", step.description, output_text);
+                                let complete = self.confirm_yes_no_batch(state, vec![format!("{shown}\n\nQUESTION: Is the work of this step complete? Answer YES or NO.")], strength).await.first().copied().unwrap_or(false);
+                                if complete {
+                                    super::amt::record_intent_event(state, "loop_pause_overruled", serde_json::json!({"step": step.step_index, "round": iteration + 1, "verdict": "complete"}));
+                                    false
+                                } else {
+                                    let worth = !sent_back && self.confirm_yes_no_batch(state, vec![format!("{shown}\n\nQUESTION: Would running this step once more be likely to change the result? Answer YES or NO.")], strength).await.first().copied().unwrap_or(false);
+                                    if !worth {
+                                        return Err(format!("loop step {} is incomplete and not advancing after round {}: paused for review, nothing discarded", step.step_index, iteration + 1));
+                                    }
+                                    sent_back = true;
+                                    super::amt::record_intent_event(state, "loop_pause_overruled", serde_json::json!({"step": step.step_index, "round": iteration + 1, "verdict": "continue"}));
+                                    previous_round = Some(output_text);
+                                    true
+                                }
+                            } else {
+                                sent_back = false;
+                                previous_round = Some(output_text);
+                                again
                             }
-                            previous_round = Some(output_text);
-                            again
                         }
                         LoopType::ForEach => iteration + 1 < iterations,
                     };

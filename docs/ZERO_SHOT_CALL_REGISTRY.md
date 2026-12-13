@@ -1090,3 +1090,5 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 | `text_semantic_hook` | text `ProcessHook` (walk stage 4b, `OnInferRelationships` / `OnGraphCreated`) | every node of the text graph, in overlapping windows | the model names relations between two shown nodes, of a type the graph has, with evidence verbatim in them (checked by code, no vote) | no edge; the proposal is kept on the graph as rejected with its reason |
 | `text_document_type` | text `Analyze` (document structure) | one of seven offered types, from headings and opening | the label call, then strength-N yes/no | type Unknown |
 | `text_language` | text `Analyze` (document structure) | an ISO 639-1 code | the label call, then strength-N yes/no | language absent |
+| `loop_condition` | host step loop (While / Until) | the step's own continue condition on the last round's output | strength-N yes/no | treated as not holding |
+| `loop_pause_judge` | host step loop, two identical rounds | (a) is the work complete, (b) would another round change it | strength-N yes/no each | neither: the task pauses |

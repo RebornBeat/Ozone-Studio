@@ -85,6 +85,8 @@ pub struct SpanOutResult {
     pub budget_filled: bool,
     pub fetch_cap_hit: bool,
     pub frontier_left: usize,
+    /// the ids still queued when the budget filled: named, so a later pass or re-expansion can read them
+    pub left: Vec<u64>,
     /// Containers reached (keyword seeds / relationship frontier) but skipped because they live under a DIFFERENT project/workspace.
     pub out_of_scope: usize,
 }
@@ -512,6 +514,7 @@ pub async fn span_out_scoped(
         }
     }
     result.frontier_left = heap.len();
+    result.left = heap.into_sorted_vec().into_iter().rev().map(|f| f.id).collect();
     result.text = packed;
     result
 }

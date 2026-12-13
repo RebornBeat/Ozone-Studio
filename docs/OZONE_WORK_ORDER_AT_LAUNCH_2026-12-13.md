@@ -536,7 +536,7 @@ CAPS that drop or stop (existing code):
       (merged elements); data cut before models (chemicals 30, CSP 4, pathways / diseases 10, gene keywords, provider capabilities, triggers,
       outcomes 500, free models 3, hook types 5, error text 500, review ledger 500); UI-document selectors, values, names, imports; spatial
       edge budget; made-up context relevance. Kept: caller page sizes, format sniffing, short log previews, display names, per-DOF outputs.
-- [ ] context aggregation stops at the caller's token budget and does not name what it left out.  - [ ] monitor keeps 500 events (telemetry).
+- [x] context budgets: span-out records the ids it left; aggregation takes items whole or names them in `omitted`; ReconstructAtLimit reports truncation.  - [ ] monitor keeps 500 events (telemetry).
 - [ ] consciousness computations over a recent window (self awareness 20 observations, emotional variance 5): window size is chosen.
 MINE, from today:
 - [x] IGES skin accepted up to 1% unmatched edges without saying: removed (any unmatched edge: no volume).
@@ -545,3 +545,12 @@ MINE, from today:
       only on the six real files.  - [ ] P.528 / P.1546 wiring defaults (receiver height, rural, 50%): stated in the output notes.
   P.528 iteration limits and clamps are those of ITU's own code.
 - [x] uidocument nesting-depth limits lifted: the walks were already iterative; 3,000-level test.
+
+## 33. Context gathering and pauses (operator 2026-12-13): captured
+The budget stop is by design: what is beyond one window is reached by span-out, fan-out, graph search and AMT re-expansion.
+- [x] Left-out items are named (span-out `left`, intent event `context_left_out`; aggregation `omitted`).
+- [ ] Nothing READS the left-out list yet: re-expansion handles new branches, not left context. Wire it (a further pass or the i-loop).
+- [ ] One budget for all layers (session W/8 + span-out W/4 + aggregation W/4 can exceed the input budget, then compaction summarises).
+- [ ] Aggregation's own fan-out should be span-out; its keyword pass is not project-scoped (review 2026-11-26 §4–§5).
+- [x] A no-progress pause is judged first (complete / worth one more round / neither: pause).
+- [ ] Apply the same judge to the other progress stops (step queue, file-role rounds) if wanted.
