@@ -99,7 +99,8 @@ function runProcess(cmd, argv, { stdin, cwd, timeoutMs, env }) {
     child.on("error", (e) => finish({ ok: false, error: `could not start ${cmd}: ${e.message}` }));
     child.on("close", (code) => {
       if (code === 0) finish({ ok: true, text: out });
-      else finish({ ok: false, error: `${path.basename(cmd)} exited ${code}: ${err.trim().split("\n").slice(-3).join(" | ").slice(0, 600)}` });
+      // BOTH streams: `claude -p` prints its usage-limit message on stdout, so keeping stderr alone recorded 371 failures as an empty reason (2026-12-12)
+      else finish({ ok: false, error: `${path.basename(cmd)} exited ${code}: ${[err, out].map((x) => x.trim().split("\n").slice(-3).join(" | ").slice(0, 300)).filter(Boolean).join(" | ") || "no message on stderr or stdout"}` });
     });
     if (stdin !== undefined) { child.stdin.on("error", () => {}); child.stdin.end(stdin); }
   });

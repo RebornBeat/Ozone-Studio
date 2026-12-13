@@ -208,3 +208,11 @@ test("with concurrency 2 two answers run at the same time; with 1 they run one a
   assert.ok(serial >= 1350, `serial ${serial} ms`);
   assert.ok(parallel < serial - 400, `parallel ${parallel} ms vs serial ${serial} ms`);
 });
+
+test("a failure whose message is on stdout (a usage limit) keeps that message", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "responder-test-"));
+  fakeEngine(dir, `process.stdout.write('You have hit your session limit\\n');process.exit(1);`);
+  const r = await ENGINES.custom({ instruction: "x", system: "", context: "" }, { timeoutMs: 20000 });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /exited 1: .*session limit/);
+});
