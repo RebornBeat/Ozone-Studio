@@ -634,6 +634,9 @@ pub struct ReactionAnalysis {
     pub reaction_type: ReactionType,
     /// Is balanced
     pub is_balanced: bool,
+    /// The balanced equation with the smallest whole coefficients, when the given species determine exactly one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balanced_equation: Option<String>,
     /// Atom mapping
     pub atom_mapping: Option<Vec<AtomMapping>>,
     /// Reaction mechanism
@@ -1593,9 +1596,85 @@ fn element_counts_of(m: &MoleculeData) -> Result<(std::collections::BTreeMap<Str
     }
 }
 
+/// Smallest whole coefficients that conserve every element: the null space of the (element × species) matrix, products negated.
+/// `counts[..reactants]` are reactants. Err says why there is no single answer.
+fn balance_coefficients(counts: &[std::collections::BTreeMap<String, u32>], reactants: usize) -> Result<Vec<u64>, String> {
+    fn gcd(a: i128, b: i128) -> i128 { if b == 0 { a.abs() } else { gcd(b, a % b) } }
+    let n = counts.len();
+    let elements: std::collections::BTreeSet<&String> = counts.iter().flat_map(|c| c.keys()).collect();
+    let mut rows: Vec<Vec<i128>> = elements.iter().map(|e| counts.iter().enumerate().map(|(j, c)| {
+        let v = c.get(*e).copied().unwrap_or(0) as i128;
+        if j < reactants { v } else { -v }
+    }).collect()).collect();
+    // fraction-free Gauss–Jordan over the integers, each row reduced by its greatest common divisor
+    let (mut pivots, mut r) = (Vec::new(), 0);
+    for c in 0..n {
+        let Some(p) = (r..rows.len()).find(|&i| rows[i][c] != 0) else { continue };
+        rows.swap(r, p);
+        for i in 0..rows.len() {
+            if i == r || rows[i][c] == 0 { continue; }
+            let (a, b) = (rows[r][c], rows[i][c]);
+            for k in 0..n { rows[i][k] = rows[i][k].checked_mul(a).and_then(|x| rows[r][k].checked_mul(b).and_then(|y| x.checked_sub(y))).ok_or("the element counts are too large to solve exactly")?; }
+            let g = rows[i].iter().fold(0, |g, &x| gcd(g, x));
+            if g > 1 { for x in rows[i].iter_mut() { *x /= g; } }
+        }
+        pivots.push(c);
+        r += 1;
+    }
+    let free: Vec<usize> = (0..n).filter(|c| !pivots.contains(c)).collect();
+    if free.is_empty() { return Err("no coefficients conserve every element: a species is missing".to_string()); }
+    if free.len() > 1 { return Err(format!("the species allow {} independent equations: not one answer", free.len())); }
+    let f = free[0];
+    // x_f = L, and each pivot row gives its variable
+    let mut l: i128 = 1;
+    for (i, &p) in pivots.iter().enumerate() {
+        let (a, b) = (rows[i][p], rows[i][f]);
+        let need = (a / gcd(a, b)).abs();
+        l = l / gcd(l, need) * need;
+    }
+    let mut x = vec![0i128; n];
+    x[f] = l;
+    for (i, &p) in pivots.iter().enumerate() { x[p] = -rows[i][f] * l / rows[i][p]; }
+    if x.iter().any(|&v| v <= 0) { return Err("conserving the elements would need a species on the other side or none of it: check the species".to_string()); }
+    let g = x.iter().fold(0, |g, &v| gcd(g, v));
+    Ok(x.iter().map(|&v| (v / g) as u64).collect())
+}
+
+/// The balanced equation from the species as given; reagents join the reactants only when that is what makes one answer possible.
+fn balanced_equation(reaction: &ReactionData) -> Result<String, String> {
+    let mut why = String::new();
+    for with_reagents in [false, true] {
+        if with_reagents && reaction.reagents.is_empty() { break; }
+        let left: Vec<&MoleculeData> = reaction.reactants.iter().chain(with_reagents.then_some(&reaction.reagents).into_iter().flatten()).collect();
+        let species: Vec<&MoleculeData> = left.iter().copied().chain(reaction.products.iter()).collect();
+        let mut counts = Vec::new();
+        for m in &species {
+            let (c, resolved) = element_counts_of(m)?;
+            if !resolved { return Err("a species has unresolved hydrogens".to_string()); }
+            counts.push(c);
+        }
+        if reaction.reactants.is_empty() || reaction.products.is_empty() { return Err("a side is empty".to_string()); }
+        match balance_coefficients(&counts, left.len()) {
+            Ok(x) => {
+                let name = |m: &MoleculeData, i: usize| {
+                    let text = match m {
+                        MoleculeData::SMILES(s) => s.trim().to_string(),
+                        _ => counts[i].iter().map(|(e, n)| if *n == 1 { e.clone() } else { format!("{e}{n}") }).collect(),
+                    };
+                    if x[i] == 1 { text } else { format!("{} {text}", x[i]) }
+                };
+                let part = |from: usize, to: usize| (from..to).map(|i| name(species[i], i)).collect::<Vec<_>>().join(" + ");
+                return Ok(format!("{} -> {}", part(0, left.len()), part(left.len(), species.len())));
+            }
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
 async fn analyze_reaction(
     reaction: &ReactionData,
-    _balance: bool,
+    balance: bool,
     predict_mechanism: bool,
     compute_thermodynamics: bool,
 ) -> Result<ReactionAnalysis, String> {
@@ -1634,6 +1713,14 @@ async fn analyze_reaction(
             (false, false)
         }
     };
+    let balanced = if balance {
+        match balanced_equation(reaction) {
+            Ok(equation) => { notes.push("balanced equation: whole-number element conservation (charge is not checked)".to_string()); Some(equation) }
+            Err(why) => { notes.push(format!("no balanced equation: {why}")); None }
+        }
+    } else {
+        None
+    };
     let reaction_smiles = match &reaction.reaction_smiles {
         Some(s) => s.clone(),
         None => {
@@ -1660,6 +1747,7 @@ async fn analyze_reaction(
         reaction_name: None,
         reaction_type: ReactionType::Unknown,
         is_balanced,
+        balanced_equation: balanced,
         atom_mapping: None,
         mechanism: None,
         thermodynamics: None,
@@ -2412,6 +2500,19 @@ mod tests {
         let r = execute(serde_json::json!({"action": {"type": "AnalyzeMolecule", "molecule": {"Name": "aspirin"}}})).await;
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("no structure is guessed"));
+    }
+
+    #[test]
+    fn coefficients_are_the_smallest_whole_ones() {
+        let c = |f: &[(&str, u32)]| f.iter().map(|(e, n)| (e.to_string(), *n)).collect::<std::collections::BTreeMap<_, _>>();
+        let h2o = c(&[("H", 2), ("O", 1)]);
+        assert_eq!(balance_coefficients(&[c(&[("H", 2)]), c(&[("O", 2)]), h2o.clone()], 2).unwrap(), vec![2, 1, 2]);
+        // propane burning: C3H8 + 5 O2 -> 3 CO2 + 4 H2O
+        assert_eq!(balance_coefficients(&[c(&[("C", 3), ("H", 8)]), c(&[("O", 2)]), c(&[("C", 1), ("O", 2)]), h2o.clone()], 2).unwrap(), vec![1, 5, 3, 4]);
+        // permanganate and hydrochloric acid: 2 KMnO4 + 16 HCl -> 2 KCl + 2 MnCl2 + 5 Cl2 + 8 H2O
+        let species = [c(&[("K", 1), ("Mn", 1), ("O", 4)]), c(&[("H", 1), ("Cl", 1)]), c(&[("K", 1), ("Cl", 1)]), c(&[("Mn", 1), ("Cl", 2)]), c(&[("Cl", 2)]), h2o.clone()];
+        assert_eq!(balance_coefficients(&species, 2).unwrap(), vec![2, 16, 2, 2, 5, 8]);
+        assert!(balance_coefficients(&[c(&[("H", 2)]), c(&[("O", 2)])], 1).is_err(), "nothing conserves");
     }
 
     #[tokio::test]
