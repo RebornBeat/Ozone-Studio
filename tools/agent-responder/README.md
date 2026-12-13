@@ -1,16 +1,14 @@
 # agent-responder
 
-Answers the host's `mcp:agent:<name>` **model calls** without a chat session open (built 2026-12-12 on the operator's order).
+Answers the host's `mcp:agent:<name>` **model calls** without a chat session open.
 
 ## Why it exists
 
-An `mcp:agent:<name>` model is the tool row `agent_<name>` (registered by `ozone_agent_offer`). Pipeline 9 files a durable request on
-the host and **waits with no timeout** until the agent reports (`src/agent_requests.rs`, `assets/pipelines/general/prompt/main.rs`
+An `mcp:agent:<name>` model is the tool row `agent_<name>` (registered by `ozone_agent_offer`). Pipeline 9 files a durable request on the
+host and **waits with no timeout** until the agent reports (`src/agent_requests.rs`, `assets/pipelines/general/prompt/main.rs`
 `execute_mcp`). The two MCP servers (`ozone-mcp`, `ozone-shared-context`) are pipes with no model, and neither client supports MCP
 sampling (measured 2026-12-12: Claude Code 2.1.346 declares only `roots` and `elicitation`; ZCode builds its client with no capabilities).
 So a request was answered only by an agent running a turn in a chat. This daemon is that turn, started per request.
-
-## How it works
 
 ```
 responder.mjs  --MCP (stdio)-->  tools/ozone-mcp/server.mjs  --device-key session-->  host :50051
@@ -21,43 +19,80 @@ responder.mjs  --MCP (stdio)-->  tools/ozone-mcp/server.mjs  --device-key sessio
 
 It talks to the host **only through the ozone-mcp server** (no internal token, no direct HTTP).
 
-* **Answers** a request whose `input.kind` is `"model_call"` (`instruction`, `system`, `context` from pipeline 9). The engine is the
-  *model*, not an agent doing work: Claude gets `--tools ""`, no MCP servers, no session file, no skills, one turn; ZCode runs in
-  `--mode plan` with Bash/Edit/Write removed. The prompt goes in on stdin (claude) or an attached file (zcode), so there is no argv size limit.
-* **Leaves** every other request (an agent-provider *step* asking the agent to do something) for a live session: that needs tools, file
-  claims and the operator's gates. It is logged once (`left_for_a_live_session`) and stays pending.
-* A failing engine is reported honestly as `{success:false, error}`; the host's chain then falls to the next model. Never an empty or invented answer.
+* **Answers** requests whose `input.kind` is `"model_call"`. The engine is the *model*, not an agent doing work: Claude gets `--tools ""`,
+  no MCP servers, no session file, one turn; ZCode runs in `--mode plan` with Bash/Edit/Write removed.
+* **Leaves** every other request (a provider *step* asking an agent to do something) for a live session (tools, claims, the operator's gates).
+* A failing or hung engine is reported as `{success:false, error}`; the host's chain then falls to the next model. Never an invented answer.
 * Logs carry ids, sizes and durations, never request or answer content.
 
-## Use
+## Set up (any user, any machine)
+
+Run the checker first. It reads, never changes, and tells you what is done and what only **you** can do:
+
+```
+node tools/agent-responder/responder.mjs --setup --agent claude-code     # or: --agent zcode
+```
+
+Each line is `PASS`, `FAIL` (something to fix), `TODO` (a step to do) or **`YOU`** (a step only the account owner can do: signing in to an
+account, unlocking a keyring). The tool never does a `YOU` step for you and never drives a sign-in page. In order:
+
+1. **An engine.** Claude Code installed (`claude`) or ZCode (desktop app or the `zcode` CLI). Found automatically; override with
+   `RESPONDER_CLAUDE_BIN` / `RESPONDER_ZCODE_CMD` (a JSON argv prefix). `--doctor` shows what was found.
+2. **Sign in to the engine, once.**
+   * **Claude:** the Claude Code login you already have is used.
+   * **ZCode (YOU):** `node tools/agent-responder/responder.mjs --agent zcode --login` prints and opens ZCode's own authorization link and waits
+     up to 5 minutes while **you** sign in as the account that owns the plan; it then saves the sign-in and runs a check. Use `--no-open`
+     to only print the link (to open on another machine). Add `--secret-file` on a machine with no unlocked system keyring (see Security).
+3. **Pick the ZCode model** in ZCode's own picker format `providerId/modelId[$reasoningLevel]`, e.g.
+   `account:zai-individual-coding-plan/GLM-5.4$max`, with `RESPONDER_ZCODE_MODEL` or `--zcode-model`. Compare candidates before choosing:
+   `--agent zcode --probe 'sel1,sel2,sel3'` asks each one a one-word question and prints answer, time or error.
+4. **Register the agent on the host:** `--setup --agent <name> --apply` (calls `ozone_agent_offer`).
+5. **Add the model to the host's config** (the file the host was *started from*; `--setup` prints the exact `[[models.available_models]]` entry)
+   and restart the host, or add it in Settings → Models. Only then can a walk (`model: <name>`) or a chain entry reach the agent.
+6. **Start the responder** (nothing starts it for you):
 
 ```
 node tools/agent-responder/responder.mjs --agent claude-code            # engine: claude
 node tools/agent-responder/responder.mjs --agent zcode                  # engine: zcode
-node tools/agent-responder/responder.mjs --agent claude-code --dry-run  # list what it would answer, answer nothing
-node tools/agent-responder/responder.mjs --agent claude-code --once     # one pass, then exit
+   --dry-run   list what it would answer, answer nothing        --once   one pass, then exit
 ```
 
-Start it yourself (nothing starts it automatically). One daemon per agent; the agent's provider row must exist
-(`ozone_agent_offer`) and the host must have the matching model entry (`mcp:agent:<name>`) in its config.
+Keep it running with your service manager. `service/ozone-agent-responder@.service` is a systemd **user** unit template (instance = agent
+name); on macOS use a launchd agent and on Windows a Task Scheduler task that runs the same command at logon.
+
 Env: `OZONE_HOST`, `OZONE_CONTEXT_DIR`, `OZONE_MCP_LINK_ROOTS` (passed to ozone-mcp), `RESPONDER_POLL_MS` (5000),
-`RESPONDER_ENGINE_TIMEOUT_MS` (1800000), `RESPONDER_ZCODE_BIN`, `RESPONDER_CLAUDE_BIN`.
+`RESPONDER_ENGINE_TIMEOUT_MS` (1800000), `RESPONDER_ZCODE_MODEL`, `RESPONDER_ZCODE_CMD`, `RESPONDER_CLAUDE_BIN`, `XDG_STATE_HOME`.
+
+## How the ZCode engine is isolated (and why)
+
+The ZCode CLI runs the way the desktop app runs it: the app's own executable as Node (`ELECTRON_RUN_AS_NODE=1`), because the CLI's SQLite module is
+built for that Node (under a different Node it fails with "SQLite migration initialization failed"). It runs against **the responder's own data
+folder** (`ZCODE_DATA_BASE_DIR` = `$XDG_STATE_HOME/ozone-agent-responder/zcode/data`, default `~/.local/state/...`): its own credentials, database
+and sessions, with a private provider file that holds no personal providers, only the chosen default model. The desktop app's sign-in,
+database and settings are **never read, written or locked** by this tool. The price: the responder signs in on its own (step 2).
+
+## Security notes
+
+* The sign-in happens in your browser, by you. The tool captures only the authorization link the CLI prints.
+* ZCode's credential cipher needs a secret. A desktop session normally supplies one; a plain-Node CLI cannot reach it, and a headless server
+  has none. `--secret-file` creates the responder's own (`credential-secret`, 48 random bytes, mode 0600, never overwritten) and the credentials are
+  then as safe as that file's permissions and this user account. It is a choice you make; nothing creates it unless you pass the flag.
+* An engine runs with **no tools**: it cannot read files, run commands or edit anything; it only returns text. Request content is sent to that
+  engine's provider (Anthropic for Claude, Z.ai for ZCode) under the agent's own terms; the host's jurisdiction gate judged it first.
 
 ## Checked (2026-12-12)
 
-* `node --test tools/agent-responder/test/responder.test.mjs`: **7 / 7** — prompt shape, report shape, answerable rule, one pass answers the
-  model call and leaves the provider step, nothing answered twice, a failing engine is reported as a failure, a hung engine is stopped,
-  `--dry-run` answers nothing. Fake host (a stdio MCP script) and fake engines: no model was called.
-* **Claude engine, real:** one headless run with a one-word question returned `pong` in 1.65 s.
+* `node --test tools/agent-responder/test/responder.test.mjs`: **13 / 13** — prompt and report shape, the answerable rule, a full pass against a
+  fake host and fake engine (answers the model call, leaves the provider step, nothing twice), failure and timeout reported as failures,
+  `--dry-run`, ZCode model parsing, the private provider file, launcher discovery on Linux / macOS / Windows / PATH / override, the error
+  messages (including the person-only ones), the sign-in link extraction and opener, data-folder isolation, the host model entry.
+* **Claude engine, real:** a headless run answered a one-word question in ~1.7 s.
+* **ZCode engine, real:** signed in through the browser flow as the account owner; **GLM-5.4 at reasoning level `max` answered in 17 s**
+  through the app's bundled CLI in the responder's own data folder (probe results of the other models: see the commit message).
 
-## NOT verified
+## Not verified
 
-* **ZCode engine: does not work yet.** Two real attempts, both with the daemon's exact flags:
-  1. the built CLI (`apps/zcode-cli/packages/cli/dist/zcode.cjs`, 0.16.9): starts, then **HTTP 401** — its own login is stale or absent;
-     `zcode login zai` (a browser OAuth) is the operator's step and has not been run;
-  2. the running desktop app's bundled CLI (`/tmp/.mount_ZCode*/resources/glm/zcode.cjs`, 0.18.4, found automatically while the app runs):
-     fails with `SQLite migration initialization failed for ~/.zcode/cli/db/db.sqlite` — the app holds that database. It was not retried
-     or worked around; ZCode's live database is not touched.
-* **No live end-to-end run.** The running host predates the model entries (`claude-code`, `zcode`) and needs a restart; a walk started
-  with `model: claude-code` would then arrive here as a request. Not done.
-* The daemon does not restart itself and has no service unit.
+* **No live end-to-end walk**: the running host predates the `claude-code` / `zcode` model entries and needs a restart to read them.
+* macOS and Windows discovery paths are written from the app layout and unit-tested with injected file systems; **not run on those systems**.
+* The BigModel (China) coding-plan provider was not signed in or tested here.
+* The daemon does not restart itself; the systemd unit is a template, not installed.

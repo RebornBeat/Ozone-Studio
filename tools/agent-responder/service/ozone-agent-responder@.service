@@ -1,0 +1,20 @@
+# systemd USER unit template: one responder per agent; the instance name is the agent (claude-code | zcode).
+#   cp tools/agent-responder/service/ozone-agent-responder@.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now ozone-agent-responder@claude-code
+# Edit WorkingDirectory (this repository) and, for zcode, put RESPONDER_ZCODE_MODEL in a drop-in or an EnvironmentFile.
+# Set up and sign in FIRST (node tools/agent-responder/responder.mjs --setup --agent <name>); a service cannot do the person-only steps.
+[Unit]
+Description=Ozone-Studio agent responder (%i)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/Ozone-Studio
+ExecStart=/usr/bin/env node tools/agent-responder/responder.mjs --agent %i
+Restart=on-failure
+RestartSec=10
+# one bare-model answer at a time; the engine is killed after RESPONDER_ENGINE_TIMEOUT_MS
+MemoryMax=1500M
+
+[Install]
+WantedBy=default.target

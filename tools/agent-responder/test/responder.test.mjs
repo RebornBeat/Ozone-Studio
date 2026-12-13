@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildPrompt, contextText, isAnswerable, modelCallParts, shapeReport, McpClient, processOnce, ENGINES } from "../responder.mjs";
+import { buildPrompt, contextText, isAnswerable, modelCallParts, shapeReport, McpClient, processOnce, ENGINES,
+  parseZcodeSelection, privateProviderConfig, zcodeAppCandidates, zcodeLauncher, classifyZcodeError, extractUrl, openerFor, hostModelEntry, zcodeBaseEnv, zcodeDataDir } from "../responder.mjs";
 
 test("the prompt puts the context first and the instruction last, and the system only when the engine has no system flag", () => {
   const parts = modelCallParts({ kind: "model_call", instruction: "Is this a verb?", system: "Answer yes or no.", context: ["fact one", { k: 1 }] });
@@ -121,4 +122,68 @@ test("--dry-run answers nothing", async () => {
   mcp.stop();
   assert.equal(r.answered, 0);
   assert.equal(fs.existsSync(reports), false);
+});
+
+// ── ZCode: portable discovery, explicit selection, isolation, the person-only steps ───────────────────
+
+test("a model selection is read in ZCode's own picker format, with or without a reasoning level", () => {
+  assert.deepEqual(parseZcodeSelection("account:zai-individual-coding-plan/GLM-5.4$max"), { providerId: "account:zai-individual-coding-plan", modelId: "GLM-5.4", options: { reasoningLevel: "max" } });
+  assert.deepEqual(parseZcodeSelection("account:zai-individual-coding-plan/GLM-5.3-Flash"), { providerId: "account:zai-individual-coding-plan", modelId: "GLM-5.3-Flash" });
+  assert.throws(() => parseZcodeSelection("GLM-5.4"), /providerId\/modelId/);
+  assert.throws(() => parseZcodeSelection(""), /providerId\/modelId/);
+});
+
+test("the private provider file carries no personal providers, only the chosen model", () => {
+  const c = privateProviderConfig({ providerId: "p", modelId: "m", options: { reasoningLevel: "max" } });
+  assert.equal(c.schemaVersion, 1);
+  assert.deepEqual(c.config.providerConfigRules.providerRules, []);
+  assert.deepEqual(c.config.defaultModelSelection, { providerId: "p", modelId: "m", options: { reasoningLevel: "max" } });
+});
+
+test("launcher discovery follows the platform: a Linux AppImage mount, a macOS app bundle, a Windows install, PATH, and an explicit override", () => {
+  const have = new Set();
+  const ex = (f) => have.has(f);
+  const linux = { platform: "linux", env: {}, home: "/home/u", readdir: () => [".mount_ZCode-abc123", "other"], exists: ex, onPath: () => "" };
+  assert.equal(zcodeLauncher(linux), null, "nothing installed: null, not a guess");
+  have.add("/tmp/.mount_ZCode-abc123/zcode"); have.add("/tmp/.mount_ZCode-abc123/resources/glm/zcode.cjs");
+  const l = zcodeLauncher(linux);
+  assert.equal(l.cmd, "/tmp/.mount_ZCode-abc123/zcode");
+  assert.deepEqual(l.prefix, ["/tmp/.mount_ZCode-abc123/resources/glm/zcode.cjs"]);
+  assert.equal(l.env.ELECTRON_RUN_AS_NODE, "1", "run as the app runs it: its own Node, whose SQLite module matches");
+  have.clear(); have.add("/Applications/ZCode.app/Contents/MacOS/ZCode"); have.add("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs");
+  assert.equal(zcodeLauncher({ platform: "darwin", env: {}, home: "/Users/u", readdir: () => [], exists: ex, onPath: () => "" }).cmd, "/Applications/ZCode.app/Contents/MacOS/ZCode");
+  const winExe = ["C:\\Users\\u\\AppData\\Local", "Programs", "ZCode", "ZCode.exe"].join("/");
+  const wc = zcodeAppCandidates({ platform: "win32", env: { LOCALAPPDATA: "C:/Users/u/AppData/Local" }, home: "C:/Users/u", readdir: () => [] });
+  assert.ok(wc.some((c) => c.exe.endsWith("ZCode.exe") && c.cjs.endsWith("zcode.cjs")), JSON.stringify(wc));
+  have.clear();
+  assert.deepEqual(zcodeLauncher({ platform: "linux", env: {}, home: "/h", readdir: () => [], exists: ex, onPath: () => "/usr/bin/zcode" }), { cmd: "/usr/bin/zcode", prefix: [], env: {}, source: "zcode on PATH" });
+  const ov = zcodeLauncher({ platform: "linux", env: { RESPONDER_ZCODE_CMD: JSON.stringify(["node", "/x/zcode.cjs"]) }, home: "/h", readdir: () => [], exists: ex, onPath: () => "" });
+  assert.deepEqual([ov.cmd, ov.prefix], ["node", ["/x/zcode.cjs"]]);
+  assert.throws(() => zcodeLauncher({ platform: "linux", env: { RESPONDER_ZCODE_CMD: "[]" }, home: "/h", readdir: () => [], exists: ex, onPath: () => "" }), /non-empty/);
+});
+
+test("ZCode's own failures become actionable messages, and a person-only step says so", () => {
+  const hint = "sign in once: zcode login zai";
+  assert.match(classifyZcodeError("statusCode: 401 Error: Turn execution failed", hint), /HTTP 401.*not signed in.*sign in once/);
+  assert.match(classifyZcodeError("Error: Select a model before sending a message", hint), /no usable model.*sign in once/);
+  assert.match(classifyZcodeError("Error: System credential storage is unavailable. Unlock the OS credential store", hint), /^NEEDS YOU/);
+  assert.match(classifyZcodeError("SQLite migration initialization failed for x", hint), /wrong Node|holds it/);
+  assert.match(classifyZcodeError("HTTP 429 rate limit", hint), /rate limited or out of quota/);
+});
+
+test("the sign-in link is taken from the CLI's output and opened with the platform's own opener; nothing drives the page", () => {
+  assert.equal(extractUrl("Open this URL to sign in:"), "");
+  assert.equal(extractUrl(">>> https://chat.z.ai/api/oauth/authorize?client_id=a&state=b."), "https://chat.z.ai/api/oauth/authorize?client_id=a&state=b");
+  assert.deepEqual(openerFor("linux", "https://x"), { cmd: "xdg-open", argv: ["https://x"] });
+  assert.deepEqual(openerFor("darwin", "https://x"), { cmd: "open", argv: ["https://x"] });
+  assert.equal(openerFor("win32", "https://x").cmd, "rundll32");
+});
+
+test("the CLI runs against the responder's own data folder, never the user's, and the host entry names the agent as an mcp model", () => {
+  const env = zcodeBaseEnv({ env: { ELECTRON_RUN_AS_NODE: "1" } });
+  assert.equal(env.ZCODE_DATA_BASE_DIR, process.env.ZCODE_DATA_BASE_DIR || zcodeDataDir());
+  assert.ok(!zcodeDataDir().includes(path.join(os.homedir(), ".zcode")), "not the app's ~/.zcode");
+  assert.equal(env.ELECTRON_RUN_AS_NODE, "1");
+  const t = hostModelEntry("zcode");
+  assert.match(t, /model_type = "mcp"/); assert.match(t, /api_endpoint = "mcp:agent:zcode"/); assert.match(t, /identifier = "zcode"/);
 });
