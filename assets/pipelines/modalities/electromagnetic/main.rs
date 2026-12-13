@@ -25,6 +25,7 @@ use std::env;
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod itm; // Longley-Rice (NTIA reference port)
+mod p528; // ITU-R P.528-5 aeronautical paths
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
@@ -1407,6 +1408,14 @@ fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: 
 fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
     if matches!(model, PropagationModel::Longley_Rice) {
         return longley_rice_area(d_m, f_hz, tx_h, rx_h);
+    }
+    if matches!(model, PropagationModel::ITU_R_P528) {
+        let other = rx_h.unwrap_or(1.5);
+        let (low, high) = (tx_h.min(other).max(1.5) as f64, tx_h.max(other).max(1.5) as f64);
+        let r = p528::basic_transmission_loss(d_m as f64 / 1000.0, low, high, f_hz / 1e6, false, 50.0)?;
+        let mut n = vec![format!("P.528: {}, heights {low} and {high} m, horizontal polarisation, 50% of time", r.mode)];
+        if rx_h.is_none() { n.push("receiver height not stated: 1.5 m is used".to_string()); }
+        return Ok((r.a_db as f32, n));
     }
     let notes = std::cell::RefCell::new(Vec::<String>::new());
     let fspl = 20.0 * (d_m as f64).log10() + 20.0 * f_hz.log10() + 20.0 * (4.0 * std::f64::consts::PI / 299_792_458.0).log10();
@@ -2973,7 +2982,7 @@ mod propagation_and_doa_tests {
         assert!(below.iter().any(|n| n.starts_with("extrapolated")), "below 1 km is said: {below:?}");
         let (_, assumed) = path_loss_noted(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, None).unwrap();
         assert!(assumed.iter().any(|n| n.contains("1.5 m")), "the reference height is said: {assumed:?}");
-        assert!(path_loss_db(&PropagationModel::ITU_R_P528, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
+        assert!(path_loss_db(&PropagationModel::ITU_R_P1546, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
     }
     #[test]
     fn a_plane_wave_from_thirty_degrees_is_found() {
