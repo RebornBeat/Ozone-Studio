@@ -1,0 +1,495 @@
+# Functions removed and defined nowhere now — 314 in 88 files
+
+Generated from git by tools/state_capture/dropped_functions.py. A renamed function appears here too: that is a verdict to record, not a reason to skip it.
+Verdict per line: RESTORE (nominator / kept superseded), REPLACED BY <name>, or REMOVED BY OPERATOR ORDER (cite it). None is judged yet.
+Removed RULES inside functions that still exist are not detected by this list; they are the second half of the review.
+
+## assets/pipelines/general/auth/main.rs (2)
+- `create_session` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `invalidate_session` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/blueprint_create/main.rs (1)
+- `gen_id` — removed by 36a1608 2026-09-13 Full end-to-end success — the first complete orchestration run this entire session.
+
+## assets/pipelines/general/blueprint_search/main.rs (4)
+- `rebuild_indices` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `search_by_signature` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `search_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `get_popular` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/browser_navigation/main.rs (6)
+- `start_virtual_display` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `start_vnc` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `stop_virtual_display` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `generate_navigation_script` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `run_puppeteer_script` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `build_semantic_snapshot` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/code_analysis/main.rs (18)
+- `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `call_zsei_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `update_code_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `collect_calls_recursive` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_call_name` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `fallback_extract_calls` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_function_body` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `compute_similarity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `count_structures` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `compute_reverse_dependencies` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `check_file_references` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `parse_structure` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_params` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_return_type` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_parent_class` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `calculate_complexity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `parse_build_output` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/consensus/main.rs (3)
+- `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `ok` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `propose` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/context_aggregation/main.rs (1)
+- `call_zsei_query` — removed by 84f064e 2026-09-13 Graph and AMT persistence
+
+## assets/pipelines/general/context_viewer/main.rs (9)
+- `storage_dir` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_task_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_task_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_cross_modal_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_cross_modal_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_project_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_project_graph_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `modality_to_pipeline_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `rt_block_on_execute` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/device_register/main.rs (4)
+- `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `store_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `machine_key` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `mark_current` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/external_reference/main.rs (4)
+- `get_all` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `refresh` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `check_health` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `add_reference` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/integrity_check/main.rs (1)
+- `check_container` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/methodology_fetch/main.rs (2)
+- `rebuild_indices` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `search_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/package_link/main.rs (1)
+- `gen_id` — removed by a42641c 2026-09-16 living-graph
+
+## assets/pipelines/general/package_relationship/main.rs (2)
+- `all_refs` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `none_out` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/pipeline_creation/main.rs (1)
+- `gen_id` — removed by 6f0f1a9 2026-11-26 CC: remove deprecated pipeline 15 PipelineCreation (operator; stub nothing used) with full feature capture + supersession map; full
+
+## assets/pipelines/general/reordering/main.rs (1)
+- `usage_order` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/sync/main.rs (8)
+- `get_actual_peer_count` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `get_p2p_config_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_peer_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_sync_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_p2p_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_p2p_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_or_generate_peer_id` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+- `generate_random_id` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+
+## assets/pipelines/general/text_analysis/main.rs (15)
+- `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `call_zsei_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `update_text_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `normalize_text` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `count_sentences` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `detect_methodology_hints` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `chunk_text_semantic` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `chunk_text_simple` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `get_overlap_text` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `split_into_sentences` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `calculate_stats` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `calculate_readability` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `extract_basic_entities` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `detect_topics` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/theme_loader/main.rs (6)
+- `get_pipelines_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `get_pipeline_folder_name` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_pipeline_ui_schema` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_pipeline_ui_component` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `list_pipeline_uis` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `get_builtin_themes` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/traversal_ml/main.rs (1)
+- `traverse_semantic` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+
+## assets/pipelines/general/voice/avb.rs (1)
+- `word_units` — removed by f5e15af 2026-11-17 CC: native graphed Lexicon (shards, Lexeme containers on hit, hits, new captures, routes); voice front-end consumes it; planner use
+
+## assets/pipelines/general/voice/main.rs (2)
+- `load_lexicon_dir` — removed by 611e98b 2026-11-23 CC: offline lexicon option removed; voice_render through Ozone; lexicon CLI; native Lexicons for 9 languages imported (WikiPron) + 
+- `speak_locally_spd` — removed by 1bb8dab 2026-11-17 CC: native voice — VoiceProfile graph, voice_profile_select call site #23 + confirmation, voice loop, owned AVB renderer with profi
+
+## assets/pipelines/general/workspace_tab/ui/component.js (1)
+- `ProjectChat` — removed by b4675ce 2026-10-18 Project-view layout fix: viewer owns the dominant middle region (flex 1 1 auto, internal scroll) — content no longer renders below 
+
+## assets/pipelines/general/zero_shot_simulation/main.rs (7)
+- `llm_configured` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `call_prompt_pipeline` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_methodology` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_blueprint` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `validate_with_llm` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `validate_blueprint_with_llm` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `basic_validation` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/zsei_query/main.rs (5)
+- `load_global_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_child_ids` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `load_local_state` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `query_by_type` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `container_exists` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/general/zsei_write/main.rs (8)
+- `zsei_path` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `ensure_dirs` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `atomic_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_global` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `save_local` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `container_exists` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `would_create_cycle` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+- `generate_container_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+
+## assets/pipelines/modalities/3D/main.rs (7)
+- `mean_rgb` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+- `mean_channel` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+- `mean_luminance` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+- `normal_stats` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+- `analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
+- `extract_component` — removed by dd61376 2026-04-05 Add CAD Modality
+- `test_analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
+
+## assets/pipelines/modalities/CAD/main.rs (1)
+- `parameters_of` — removed by 94a5c74 2026-12-06 ZCode 2026-12-06 — BUILD 2c part 1 (step 1, third part): six echo arms made real — EDITED, not compiled, not tested, and NOT static
+
+## assets/pipelines/modalities/audio/main.rs (2)
+- `test_analyze_audio` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+- `test_transcribe` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+
+## assets/pipelines/modalities/chemistry/main.rs (1)
+- `test_analyze_reaction` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+
+## assets/pipelines/modalities/hyperspectral/main.rs (1)
+- `quac_gains_offsets` — removed by 2ddf56a 2026-12-12 Modality Testing Prep
+
+## assets/pipelines/modalities/sound/main.rs (1)
+- `compute_mfcc_simple` — removed by 2e44ea2 2026-11-23 CC: sound/audio engine revamp — native any-format decode, speech descriptors ported (parity), 110 helpers+Analyze real, 103 Describ
+
+## assets/pipelines/modalities/text/main.rs (17)
+- `paragraphs_by_layout` — removed by 4dfeb2d 2026-12-01 CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, correct
+- `llm_execute` — removed by 12a0a5c 2026-11-15 CC: call sites named in the text pipeline (3 uncaptured sites now captured), registry §26 + drift test, related-blueprint step disp
+- `extract_with_retry` — removed by 4830c61 2026-09-19 merge_back_to_main graft logic
+- `default_overlap_tokens` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `chunk_text_semantic` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `get_end_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `resolve_overlap_llm` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `rule_based_overlap_fallback` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `chunk_text_with_llm_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `split_sentences` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `detect_modalities_in_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `detect_modalities_stable` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `extract_structure` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `test_process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `chunk_text_simple` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+- `normalize_text` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+
+## assets/pipelines/modalities/uidocument/src/lib.rs (2)
+- `truncation_is_bounded_and_recorded` — removed by 759b077 2026-11-27 CC: uidocument — invented edge confidence numbers (1.0/0.8/0.5) removed (class -> basis), self-truncation to a host size limit that
+- `unimplemented_and_unknown_flavors_are_honest` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+
+## assets/pipelines/modalities/video/main.rs (1)
+- `test_analyze_video` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+
+## shared/contracts/keyword_model.rs (1)
+- `next_version` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
+
+## src/bootstrap.rs (3)
+- `create_zsei_root_containers` — removed by 36a1608 2026-09-13 Full end-to-end success — the first complete orchestration run this entire session.
+- `initialize_root_container` — removed by 3b7b147 2026-03-27 Update UI Store for Theme Handling
+- `initialize_consciousness_roots` — removed by 3b7b147 2026-03-27 Update UI Store for Theme Handling
+
+## src/consciousness/assistant.rs (1)
+- `no_followup_is_planned_for_an_assistant_made_followup` — removed by d4a365e 2026-12-12 CC 2026-12-12 — assistant follow-ups are ACTED ON; the planner keeps planning (reworks 27254d5, which suppressed it, on the operato
+
+## src/consciousness/store.rs (1)
+- `set_zsei` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+
+## src/file_beacon.rs (1)
+- `history_dir` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+
+## src/grpc/mod.rs (2)
+- `read_json_array_names` — removed by 113bf0b 2026-11-10 CC: marketplace decisions — coalesced publish (one push per drained batch), auto_broadcast_sync split into marketplace_publish / ma
+- `handle_websocketasync` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+
+## src/keyword_program.rs (1)
+- `train_if_data_grew` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
+
+## src/mcp.rs (2)
+- `with_limit` — removed by 3e41e96 2026-11-12 CC: dry_run_first wired (history restore dry_run), quota gating removed (usage ledger = metering), link-pass decisions record; pars
+- `ledger_gate_refuses_over_limit` — removed by 3e41e96 2026-11-12 CC: dry_run_first wired (history restore dry_run), quota gating removed (usage ledger = metering), link-pass decisions record; pars
+
+## src/network/mod.rs (9)
+- `created_tools_tx` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `on_methodology_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `on_blueprint_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `on_item_announced` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `publish_to_marketplace` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `on_container_created` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `process_batch_sync` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `generate_peer_id` — removed by 1978d4f 2026-02-07 Implement P2P
+- `connect_to_peer` — removed by 1978d4f 2026-02-07 Implement P2P
+
+## src/orchestrator/amt.rs (2)
+- `load_methodology_rules_text` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `load_methodology_rules_applicable` — removed by d40ea18 2026-11-10 CC: finalization review fixes — lib.rs compile errors (await in closure, moved value), methodology_create Update data-loss fix (rea
+
+## src/orchestrator/amt_candidates.rs (1)
+- `full_log_evicts_handled_history_before_unhandled` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+
+## src/orchestrator/amt_loop.rs (1)
+- `find_unverified_content` — removed by a42641c 2026-09-16 living-graph
+
+## src/orchestrator/chat_store.rs (1)
+- `chat_session_for` — removed by 278b928 2026-11-11 CC: no-skip D6 — shared durable_write helper (sync-first, ordered retry-until-success) and ~45 best-effort write/store sites conver
+
+## src/orchestrator/decision_review.rs (3)
+- `set_review_model` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+- `review_model` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+- `merge_requires_every_chunk_judged_and_carries_real_confidences` — removed by 7fe1fb4 2026-11-11 CC: D6 follow-up — file_beacon cap removed, zsei local-write memory backpressure, decision_review confidence removed, actors writes
+
+## src/orchestrator/file_reader.rs (2)
+- `malformed_files_are_rejected_at_link_time_with_the_reason` — removed by 5c29eb9 2026-11-26 CC: linking != extraction (operator) — acceptance==readability reverted (not the operator's rule): linkable() + one route() table (
+- `sensor_parameters` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+
+## src/orchestrator/graph_on_link.rs (1)
+- `analyze_input` — removed by 5aac39e 2026-11-11 CC: shared modality file readers (file_reader.rs) used by the walk and graph_on_link — typed by-path inputs per modality, unreadabl
+
+## src/orchestrator/graphs.rs (1)
+- `record_graph_failure` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+
+## src/orchestrator/jurisdiction.rs (9)
+- `resolve_confirmation_reviews_kind` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `resolve_confirmation_reviews` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `categorize_routes_each_action_correctly` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `identical_warnings_from_several_rule_sets_collapse_to_one` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `categorize_with_no_matches_is_a_real_no_op` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `decline_review_sets_blocked` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `proceed_review_does_not_block` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `failed_review_is_held_and_recorded_honestly` — removed by e622e16 2026-11-15 CC: jurisdiction review redesign J0/J3/J4/J5/J6 — keywords only retrieve candidate laws; one action-based, full-context, evidence-c
+- `failed_review_fails_open_but_is_recorded_honestly` — removed by 586e3b9 2026-11-02 Chat Store
+
+## src/orchestrator/keyword_settle.rs (3)
+- `rollup_terms_max` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `graph_terms_max` — removed by 86145d9 2026-11-11 P2P Marketplace and UI Contributions Wired/Tool Creation Wired/Steps Actionable/Task Completion w/ Checklist Wired
+- `settled_means_every_meaning_keyword_has_provenance_and_markers_are_ignored` — removed by e7ed151 2026-11-09 CC: keyword VALIDATION GATE (Pass V): batched strength-N rounds validate every stored keyword and every expansion candidate BEFORE 
+
+## src/orchestrator/mod.rs (21)
+- `gl_p1_golden_stage_sequence_of_todays_walk` — removed by f9a7472 2026-11-15 CC: #565 per-call-site model routing ([models.call_sites]); remove the mock-driven GL-P1 test (no mocks — golden from a real walk)
+- `parse_json_object` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+- `test_parse_json_object` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+- `get_model_context_limit` — removed by 84f064e 2026-09-13 Graph and AMT persistence
+- `stage_2_text_normalization_and_amt` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `process_attached_files` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `get_default_pipelines` — removed by 3a0edd3 2026-04-24 Add Text Modality Engine Draft Guide
+- `extract_coverage_aspects_from_methodologies` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+- `validate_amt` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+- `refine_amt_from_issues` — removed by 82aa425 2026-03-25 Update and Clean Text Normalization and AMT process for propmt processing
+- `stage_2_category_traversal` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_3_methodology_loop` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_4_text_normalization` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_5_blueprint_search` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_6_blueprint_creation` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_7_zero_shot_simulation` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_8_consciousness_gate` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_9_to_11_execute_steps` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_12_result_collection` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_13_post_execution` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `stage_14_response_delivery` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+
+## src/orchestrator/modality_detector.rs (15)
+- `detect_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `detect_from_file` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `detect_from_text` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `detect_from_context` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `detect_from_task_type` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `deduplicate_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `build_extension_map` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `build_text_patterns` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `build_task_patterns` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `all_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `test_file_extension_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `test_text_pattern_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `test_full_request_detection` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `test_deduplication` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+- `test_disabled_modalities` — removed by 10471a2 2026-10-10 Efficiency sweep close-out: shared dispatcher, lanes bound, cross-ref resilience, intent wave, rank-before-truncate, ledger reclass
+
+## src/orchestrator/request_terms.rs (2)
+- `is_stopword` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+- `the_live_failure_is_repaired` — removed by d7127c1 2026-11-08 THE KEYWORD PROGRAM — CC's Nov 7–8 arc captured in full at takeover (ZCode, after CC's weekly limit hit 1:04 PM mid-verification)
+
+## src/orchestrator/stages.rs (3)
+- `duplicate_step_indices` — removed by 5185941 2026-11-11 CC: decisions addendum (redundant meta-loop drafts delete only after canonical bodies live; step index; no-skip; no unreadable)
+- `gate_rule_applicability` — removed by 00b999a 2026-11-10 CC: rule applicability gate AFTER the AMT / before the blueprint (replaces per-rule E14), rules_text_for filters every post-AMT pro
+- `capability_summary_text` — removed by 943597a 2026-10-07 Universal context handling, freeze fixes, free-model policy, ordered admission — full day's work (Ozone-Studio + Claude Code, 2026-
+
+## src/orchestrator/tool_binding.rs (1)
+- `provider_name_without_the_mcp_suffix_resolves_exact_only` — removed by ca74e47 2026-11-16 CC: provider identity — McpProvider containers, one resolver (id / tool / recorded resolution), call site #22 capability_provider_m
+
+## src/orchestrator/tool_routing.rs (1)
+- `cut_chars` — removed by 134ba97 2026-11-07 WIP CAPTURE — CC's Nov 1-7 edit set preserved in git (203 files; documented in docs/EDIT_CAPTURE_2026-11-07.md): capability closure
+
+## src/orchestrator/work_order.rs (1)
+- `offers_for_gap` — removed by e7bbdc5 2026-11-10 CC: tool creation on identified need + published finding (E30 capability_tool_draft, tool_creation.rs, gap provenance, work-order e
+
+## src/pipeline/executor.rs (1)
+- `child_timeout_secs` — removed by 3a14db3 2026-10-08 Watchdog review arc: E8 cross-model adjudication, the system_context key fix (19 sites), ledger-data fixes, UI capture wave
+
+## src/pipeline/mod.rs (3)
+- `register_builtin_into` — removed by c2f88cb 2026-11-26 CC: superseded code cleanly removed + register — voice: align_phones/dtw_align/fit_phone_tables removed (native graph aligner + fit
+- `load_builtin_pipelines` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+- `register_builtin` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+
+## src/task/mod.rs (6)
+- `update_step_full` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+- `start_task` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `get_execution_state` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `list_active` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `list_queued` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+- `list_history` — removed by 5310464 2026-02-18 Orchestrator and Task Management System Corrections
+
+## src/zsei/bootstrap.rs (30)
+- `bootstrap` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_storage` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_network` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_runtime` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_zsei` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `register_general_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `register_consciousness_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `register_modality_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `validate_pipelines` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `load_blueprints` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `load_blueprint` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `load_methodologies` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `load_methodology` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_modalities` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `create_modality_processor` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `create_orchestrator` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `init_consciousness` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `start_self_improvement_loop` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `update_phase` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `set_component_status` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `add_error` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `add_warning` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `get_state` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `bootstrap_default` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `bootstrap_with_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `bootstrap_minimal` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `test_default_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `test_minimal_config` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+- `test_bootstrap_state_tracking` — removed by 5cc47e0 2026-02-15 Update Bootstrap.rs/Create hooks.rs/Create modality_detector.rs/Update lib.rs/Update config/mod.rs
+
+## tools/agent-mcp/server.mjs (2)
+- `refused` — removed by 6583576 2026-10-30 SEAM CORRECTED (library receives data, no LLM provider) + agent-mcp renamed tools/domorpher-agent (16 domorpher_* verbs, re-registe
+- `navAllowed` — removed by 6583576 2026-10-30 SEAM CORRECTED (library receives data, no LLM provider) + agent-mcp renamed tools/domorpher-agent (16 domorpher_* verbs, re-registe
+
+## tools/agent-responder/responder.mjs (2)
+- `zcodeBin` — removed by c535793 2026-12-12 CC 2026-12-12 — agent-responder: the ZCode engine now WORKS, production-portable, on the operator's order (not tied to this machine
+- `zcodeEnv` — removed by c535793 2026-12-12 CC 2026-12-12 — agent-responder: the ZCode engine now WORKS, production-portable, on the operator's order (not tied to this machine
+
+## tools/chemistry-mcp/server.mjs (1)
+- `runRdkitAnalyze` — removed by c3a4f3d 2026-11-25 CC: remove RDKit — chem_analyze + autotool_chem on the native chemistry pipeline (hybridization + SSSR ported, no 200-molecule cap,
+
+## tools/dna-mcp/dna_worker.py (1)
+- `load_record` — removed by df59218 2026-11-25 CC: proteomics native sequence properties (stand-in replaced) + DNA native GenBank/translation; Biopython removed from autotool_pro
+
+## tools/domorpher-agent/server.mjs (2)
+- `refused` — removed by 8d6f0b5 2026-10-30 FRESH START: archive+remove domorpher and domorpher-agent; UiDocument modality README-first (pipeline 127) + rules guide (one modal
+- `navAllowed` — removed by 8d6f0b5 2026-10-30 FRESH START: archive+remove domorpher and domorpher-agent; UiDocument modality README-first (pipeline 127) + rules guide (one modal
+
+## tools/git-mcp/server.mjs (3)
+- `readHistory` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+- `latestSnapshot` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+- `diffText` — removed by 3f6dddc 2026-11-12 CC: native history store (src/history) — one chunked, de-duplicated, durable version store for files + containers; integrity and fi
+
+## tools/graph-mcp/autotool.py (1)
+- `_noise` — removed by 405d8d5 2026-11-25 CC: image native vision (Canny, deterministic Hough, HSV tiles, grain, matte, CIELAB) + VisionStudy; hue/lines/vfx off OpenCV; caps
+
+## tools/state_capture/gen_handoff.py (1)
+- `named_in` — removed by 7682cd1 2026-12-03 CC: nominators for the judged relation types that had none; accurate writer routes in the handoff; clearer no-reader reasons. EDITE
+
+## tools/voicebox-presentation/build_eeg_features.py (1)
+- `eeg_measure` — removed by f6a729e 2026-11-25 CC: Python EEG/hyperspectral .mat reads switched to the native reader (native_mat.py via ReadMat); build_eeg_features measures the 
+
+## ui/src/components/ConnectionBar.tsx (2)
+- `ConnectionBar` — removed by fb4166b 2026-02-07 UI/Backend Connections
+- `fetchStats` — removed by fb4166b 2026-02-07 UI/Backend Connections
+
+## ui/src/components/ThemeArea.tsx (1)
+- `loadTheme` — removed by fb4166b 2026-02-07 UI/Backend Connections
+
+## ui/src/graphkit/GraphNativeSection.tsx (1)
+- `lensFilter` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+
+## ui/src/graphkit/GraphWorld3D.tsx (3)
+- `computeLayout` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+- `cx` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+- `cy` — removed by d1043a5 2026-10-28 GRAPH-NATIVE WORKSPACE POLISH: the 3D world IS the workspace; classic views docked inside it; one component backs the Workspace tab
+
+## ui/src/pipeline-ui/DynamicPipelineUI.tsx (1)
+- `loadAndRender` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+
+## ui/src/pipeline-ui/LibraryTab.tsx (1)
+- `LibraryTab` — removed by 1978d4f 2026-02-07 Implement P2P
+
+## ui/src/pipeline-ui/PipelineUILoader.ts (4)
+- `getPipelineName` — removed by 5dc88b2 2026-02-07 UI Fix
+- `getTabPipelineIds` — removed by 5dc88b2 2026-02-07 UI Fix
+- `getPipelinesWithUI` — removed by 5dc88b2 2026-02-07 UI Fix
+- `listPipelineUIs` — removed by 5dc88b2 2026-02-07 UI Fix
+
+## ui/src/pipeline-ui/PipelineUILoader.tsx (4)
+- `getPipelineName` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+- `getTabPipelineIds` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+- `getPipelinesWithUI` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+- `listPipelineUIs` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+
+## ui/src/pipeline-ui/SettingsTab.tsx (1)
+- `SettingsTab` — removed by 1978d4f 2026-02-07 Implement P2P
+
+## ui/src/pipeline-ui/TasksTab.tsx (1)
+- `TasksTab` — removed by 1978d4f 2026-02-07 Implement P2P
+
+## ui/src/pipeline-ui/WorkspaceTab.tsx (2)
+- `ProjectChat` — removed by 1978d4f 2026-02-07 Implement P2P
+- `WorkspaceTab` — removed by 1978d4f 2026-02-07 Implement P2P
+
+## ui/src/pipeline-ui/index.ts (1)
+- `createTabDefinition` — removed by 48c374d 2026-10-13 O1-O3 shipped: dispatch_bounded retrofit, seed->hop cross-walk retrieval, CrossModalIndex derived read-model; honest-fabrication fi
+
+## ui/src/themes/home_dashboard/HomeDashboard.tsx (1)
+- `loadDashboard` — removed by 7b5159e 2026-02-03 UI/Backend Connections
+
+## ui/src/views/files/VersionHistory.tsx (1)
+- `useBeaconHistory` — removed by f7cd424 2026-11-12 CC: credentials pass (strict-session list, /orchestrate requires credential, callers fixed, token helpers), history integration (re

@@ -127,3 +127,18 @@ self-operation, six modality-verification families, reverse engineering.
 - [ ] Compare each measured value with an independent reference (NumPy / SciPy / SPy / Biopython where they apply).
 - [ ] Call sites: live observation of each, with the captured prompt and reply.
 - [ ] sound `biotic`: route to the EARS detector. sonar signature identification: needs sample rate and a reference library.
+
+## 11. How this becomes the native checklist (this file is intake only, never the record)
+The host's work order (`src/orchestrator/work_order.rs`, `docs/UNIVERSAL_ORDER_GUIDE.md`) is a task tree built while a walk runs: one
+branch per AMT node, one step per blueprint step, one task per capability gap. Items are ticked only by the real event; completed is final.
+- [ ] Host built and started. Register this agent as provider (`ozone_agent_offer`).
+- [ ] One `ozone_orchestrate` walk, workspace/project of Ozone-Studio, `attached_files` = this file and
+  `docs/OZONE_DROPPED_FUNCTIONS_2026-12-13.md`, participants claude-code. (The walk spends model calls on the configured chain.)
+- [ ] Read the tree with `ozone_work_order`; every item here must appear as a branch or step. Anything missing is grafted by a further walk.
+- [ ] From then on the tree is the plan; no new checklist files. `CHECKLIST.md` is retired to history once the tree holds its open items.
+- [ ] ZCode 2026-12-13: two of nine trees had a checklist and the plan was in none. Verify the walk really produced one.
+- [ ] The CHECKLIST.md graph job failed for ever because `text` could not read an input over 100 KB (`@path`); fixed in nine pipelines
+  (edited, not compiled). After the build, confirm that job completes. A job that can never succeed must not be retried blindly.
+- [ ] Removed code to judge: 314 functions removed and defined nowhere now (the second attached file; `tools/state_capture/dropped_functions.py`
+  regenerates it). Each gets RESTORE (nominator / kept superseded), REPLACED BY, or REMOVED BY OPERATOR ORDER. Removed rules inside surviving
+  functions are not listed there and are reviewed per register row.

@@ -208,7 +208,7 @@ fn parse_cli_input() -> Result<WebSearchInput, String> {
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--input" && i + 1 < args.len() {
-            input_json = Some(args[i + 1].clone());
+            input_json = Some(args[i + 1].strip_prefix('@').and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| args[i + 1].clone()) /* `@path`: an input over 100 KB is staged in a file by the host */);
             i += 2;
         } else {
             i += 1;

@@ -175,7 +175,7 @@ async fn speak(text: &str, model_p: &str, language: &str, speaker_class: &str, r
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect(); let mut input = String::new();
-    let mut i = 1; while i < args.len() { if args[i] == "--input" && i + 1 < args.len() { input = args[i + 1].clone(); i += 2; } else { i += 1; } }
+    let mut i = 1; while i < args.len() { if args[i] == "--input" && i + 1 < args.len() { input = args[i + 1].strip_prefix('@').and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| args[i + 1].clone()) /* `@path`: an input over 100 KB is staged in a file by the host */; i += 2; } else { i += 1; } }
     if input.is_empty() { let _ = std::io::stdin().lock().read_to_string(&mut input); }
     let res: Result<Value, String> = match serde_json::from_str::<Input>(&input) {
         Err(e) => Err(format!("bad input: {e}")),
