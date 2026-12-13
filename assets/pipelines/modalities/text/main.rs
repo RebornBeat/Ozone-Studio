@@ -2032,6 +2032,36 @@ pub struct Section {
     pub subsections: Vec<Section>,
 }
 
+/// (start, level, title) in document order → nested sections; each ends where the next of the same or a higher level begins.
+fn nest_sections(found: &[(usize, u8, String)], end: usize) -> Vec<Section> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < found.len() {
+        let (start, level, title) = (found[i].0, found[i].1, found[i].2.clone());
+        let next = found[i + 1..].iter().position(|f| f.1 <= level).map_or(found.len(), |p| i + 1 + p);
+        let stop = found.get(next).map_or(end, |f| f.0);
+        out.push(Section { id: format!("section_{start}"), title: (!title.is_empty()).then_some(title), level, start_offset: start, end_offset: stop, subsections: nest_sections(&found[i + 1..next], stop) });
+        i = next;
+    }
+    out
+}
+
+#[cfg(test)]
+mod section_nesting_tests {
+    use super::*;
+
+    #[test]
+    fn sections_nest_by_level_and_end_at_their_peer() {
+        let found = [(0, 1, "Guide".to_string()), (10, 2, "Setup".to_string()), (20, 3, "Linux".to_string()), (30, 2, "Use".to_string()), (40, 1, "Appendix".to_string())];
+        let s = nest_sections(&found, 50);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].start_offset, s[0].end_offset, s[0].subsections.len()), (0, 40, 2));
+        assert_eq!(s[0].subsections[0].subsections[0].title.as_deref(), Some("Linux"));
+        assert_eq!((s[0].subsections[0].end_offset, s[0].subsections[1].end_offset, s[1].end_offset), (30, 40, 50));
+        assert!(nest_sections(&[], 5).is_empty());
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum DocumentType {
     Article,
@@ -3577,6 +3607,49 @@ impl TextModalityPipeline {
     /// Ask a strict one-word YES/NO question. Returns (answer, tokens_used).
     /// Standardized question/response forms come from the shared K-ALGORITHM
     /// contract (k_validation) — single source for host and pipelines.
+    /// (structure, language). Sections and the title come from the graph's section nodes; "has an abstract", "has a table of
+    /// contents", the document's type and its language are judged, and stay absent when no verdict is reached.
+    async fn document_structure(&self, chunks: &[ProcessedChunk], text: &str) -> (DocumentStructure, Option<String>) {
+        let mut found: Vec<(usize, u8, String)> = chunks.iter().flat_map(|c| c.section_nodes.iter().map(move |n| (c.start_offset as usize + n.position.start_offset, n.level, n.content.clone()))).collect();
+        found.sort_by_key(|f| f.0);
+        found.dedup_by_key(|f| f.0);
+        let sections = nest_sections(&found, text.len());
+        // a top heading that opens the document is its title
+        let has_title = found.first().map(|f| f.1 <= 1 && text.get(..f.0).map_or(false, |before| before.trim().is_empty()));
+        let outline = if found.is_empty() { "(no headings were found)".to_string() } else { found.iter().map(|f| format!("{} {}", "#".repeat(f.1.max(1) as usize), f.2)).collect::<Vec<_>>().join("\n") };
+        // the opening is what says what a document is; its size follows the reading window
+        let mut opening_end = text.len().min(semantic_relations::reply_budget_tokens() as usize * 4);
+        while !text.is_char_boundary(opening_end) { opening_end -= 1; }
+        let shown = format!("HEADINGS:\n{outline}\n\nOPENING OF THE DOCUMENT:\n{}", &text[..opening_end]);
+        let strength = k_validation::configured_strength();
+        let judged = |question: &str| {
+            let prompt = format!("{shown}\n\nQUESTION: {question} Answer YES or NO.");
+            async move {
+                if self.confirm_times_yes(prompt.clone(), strength).await { Some(true) } else if self.confirm_times_no(prompt, strength).await { Some(false) } else { None }
+            }
+        };
+        let has_abstract = judged("Does this document have an abstract or summary section of its own?").await;
+        let has_toc = judged("Does this document have a table of contents?").await;
+        let offered = [("article", DocumentType::Article), ("report", DocumentType::Report), ("email", DocumentType::Email), ("code", DocumentType::Code), ("chat", DocumentType::Chat), ("documentation", DocumentType::Documentation), ("prompt", DocumentType::Prompt)];
+        let mut document_type = DocumentType::Unknown;
+        let ask = serde_json::json!({ "prompt": format!("{shown}\n\nWhich one of these is it: article, report, email, code, chat, documentation, prompt? Answer with that one word, or none."), "max_tokens": 8, "temperature": 0.0 });
+        if let Ok(reply) = self.llm_execute_at("text_document_type", 9, ask).await {
+            let word = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").trim().trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
+            if let Some((name, kind)) = offered.iter().find(|o| o.0 == word) {
+                if self.confirm_times_yes(format!("{shown}\n\nQUESTION: Is this a document of type \"{name}\"? Answer YES or NO."), strength).await { document_type = kind.clone(); }
+            }
+        }
+        let mut language = None;
+        let ask = serde_json::json!({ "prompt": format!("{shown}\n\nWhat language is this written in? Answer with its two-letter ISO 639-1 code only, or none."), "max_tokens": 8, "temperature": 0.0 });
+        if let Ok(reply) = self.llm_execute_at("text_language", 9, ask).await {
+            let code = reply.get("response").and_then(|r| r.as_str()).unwrap_or("").trim().trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
+            if code.len() == 2 && code.chars().all(|c| c.is_ascii_lowercase()) && self.confirm_times_yes(format!("{shown}\n\nQUESTION: Is this written in the language with ISO 639-1 code \"{code}\"? Answer YES or NO."), strength).await {
+                language = Some(code);
+            }
+        }
+        (DocumentStructure { sections, has_title, has_abstract, has_toc, document_type }, language)
+    }
+
     async fn ask_yes_no(&self, prompt: String) -> (Option<bool>, u64) {
         let input = k_validation::yes_no_input(&prompt);
         match self.llm_execute_at("text_yes_no_vote", 9, input).await {
@@ -6166,16 +6239,8 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             // all extracted keywords kept (no top-20 cut — doctrine audit #33)
         }
 
-        // Structure extraction is graph-native now; the rule-based form is
-        // gone in full. Sections live on the chunk nodes; documents are
-        // Phase-4-graph-traversal territory (not tracked here).
-        let structure = DocumentStructure {
-            sections: Vec::new(),
-            has_title: None,
-            has_abstract: None,
-            has_toc: None,
-            document_type: DocumentType::Unknown,
-        };
+        // The document's structure is read from the graph (the chunks' section nodes); what the graph cannot state is judged.
+        let (structure, language) = self.document_structure(&all_processed_chunks, &cleaned_text).await;
 
         // Distribute the document-level keywords/topics back down into each
         // chunk's ProcessedChunk.keywords/topics — previously hardcoded to
@@ -6210,7 +6275,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             topics,
             keywords,
             structure,
-            language: None,
+            language,
             sentiment: if depth == AnalysisDepth::Deep || depth == AnalysisDepth::Comprehensive {
                 self.analyze_sentiment(&cleaned_text).await
             } else {
