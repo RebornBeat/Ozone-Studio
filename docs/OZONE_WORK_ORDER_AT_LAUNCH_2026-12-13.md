@@ -152,3 +152,12 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
   budgets; if one does, derive those budgets from the model's window as well.
 - [ ] Methodologies: 81 bundled files (all files of both stores included; all 91 drafts exist as records). Stores are NOT synced:
   184 records only in the former live store, 24 same-name conflicts -> peer review after launch. EU on the operator's go.
+
+## 13. Lanes (2026-12-13) — speed that is left on this hardware
+- [x] Graph building: one lane per modality, own pools and caps per workspace / project, global otherwise; Settings. EDITED, NOT compiled.
+- [ ] Walk attached files are processed one after another (orchestrator STEP 0): lanes per modality, results kept in attachment order.
+- [ ] Embedded-modality detection asks for one occurrence at a time: independent chunks can run in their own lanes.
+- [ ] The pipeline gate (`max_concurrent_pipelines`, user → batch → loop) is global only: per workspace / project shares.
+- [ ] Meta and background loops share the gate's lowest tier with graph building: own share so neither starves the other.
+- [ ] Model calls are bounded by the provider's quota and, for local bitnet, by 4 cores: width per model entry, not one global width.
+- [ ] Concurrent votes (OZONE_OPT_CONCURRENT_VOTES): confirm what is on and measure it per provider.

@@ -161,6 +161,9 @@ export const SettingsPanel: React.FC = () => {
   const [advanced, setAdvanced] = useState<AdvancedCfg>({});
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [graphLanes, setGraphLanes] = useState<number>(4);
+  const [wsLanes, setWsLanes] = useState<LaneCaps>({});
+  const [projectLanes, setProjectLanes] = useState<LaneCaps>({});
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [addForm, setAddForm] = useState({
@@ -238,6 +241,9 @@ export const SettingsPanel: React.FC = () => {
         const cfg = out?.config ?? out;
         setModels(cfg?.models ?? {});
         setVoice(cfg?.voice ?? {});
+        setGraphLanes(cfg?.pipelines?.graph_lanes ?? 4);
+        setWsLanes(cfg?.pipelines?.graph_lanes_workspace ?? {});
+        setProjectLanes(cfg?.pipelines?.graph_lanes_project ?? {});
         setConsciousness(cfg?.consciousness ?? {});
         setNetwork(cfg?.network ?? {});
         setAdvanced({
@@ -301,6 +307,7 @@ export const SettingsPanel: React.FC = () => {
         openrouter_pool_size: models.openrouter_pool_size,
         workspace_fallbacks: models.workspace_fallbacks,
       },
+      pipelines: { graph_lanes: graphLanes, graph_lanes_workspace: wsLanes, graph_lanes_project: projectLanes },
       voice: {
         enabled: voice.enabled ?? false,
         backend: voice.backend ?? "whisper_rs",
@@ -888,6 +895,18 @@ export const SettingsPanel: React.FC = () => {
               workspaces={models.workspace_fallbacks ?? {}}
               onWorkspaces={(w) => setModels({ ...models, workspace_fallbacks: w })}
             />
+            <div className="ofield">
+              <label>Graph-building lanes at once (one lane per modality; applies at next host start)</label>
+              <input
+                className="oinput"
+                type="number"
+                min={1}
+                value={graphLanes}
+                onChange={(e) => setGraphLanes(Math.max(1, Number(e.target.value) || 1))}
+              />
+            </div>
+            <ScopedLanes scope="Workspace" caps={wsLanes} onChange={setWsLanes} />
+            <ScopedLanes scope="Project" caps={projectLanes} onChange={setProjectLanes} />
           </div>
         )}
 
@@ -1248,5 +1267,29 @@ export const SettingsPanel: React.FC = () => {
     </div>
   );
 };
+
+/** id → own lane cap; null = remove the entry on save */
+type LaneCaps = Record<string, number | null>;
+
+/** A workspace or project that should work in its own graph-building lanes, apart from the global ones. */
+function ScopedLanes({ scope, caps, onChange }: { scope: string; caps: LaneCaps; onChange: (c: LaneCaps) => void }) {
+  const [id, setId] = useState("");
+  return (
+    <div className="ofield">
+      <label>{scope} with its own lanes (otherwise it shares the global ones)</label>
+      {Object.entries(caps)
+        .filter(([, n]) => n !== null)
+        .map(([key, n]) => (
+          <div key={key}>
+            <span>{scope} {key}</span>
+            <input className="oinput" type="number" min={1} value={n ?? 1} onChange={(e) => onChange({ ...caps, [key]: Math.max(1, Number(e.target.value) || 1) })} />
+            <button type="button" onClick={() => onChange({ ...caps, [key]: null })}>Use global</button>
+          </div>
+        ))}
+      <input className="oinput" placeholder={`${scope} id`} value={id} onChange={(e) => setId(e.target.value.replace(/\D/g, ""))} />
+      <button type="button" disabled={!id} onClick={() => { onChange({ ...caps, [id]: 1 }); setId(""); }}>Add</button>
+    </div>
+  );
+}
 
 export default SettingsPanel;

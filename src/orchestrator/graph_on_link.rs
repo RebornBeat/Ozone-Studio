@@ -361,11 +361,13 @@ struct Job {
     container_id: u64,
     path: String,
     project_id: u64,
+    /// the project's parent when that is a Workspace (0 = none)
+    workspace_id: u64,
     reason: &'static str,
 }
 
 /// Boot spawn (lib.rs, beside the ripple actors): the event subscriber, the workspace-load sweep and the single worker.
-pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>) {
+pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>, lanes: crate::config::PipelineConfig) {
     if !enabled() {
         tracing::info!("graph-on-link: OFF (OZONE_GRAPH_ON_LINK) — file links will not create graphs on their own");
         return;
@@ -416,13 +418,33 @@ pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, t
         });
     }
 
-    // 3. the worker: one job at a time, never dropping, waiting while host memory is below the floor
-    let retry_tx = tx.clone();
+    // 3. one lane per (scope pool, modality), made when its first job arrives: arrival order within a lane, one job at a time there. A pool
+    // is the global one, or a workspace's / project's own (`PipelineConfig::lane_pool`); its cap bounds how many of its lanes work together.
+    // Nothing is dropped; a long document holds only its own lane.
+    tokio::spawn(async move {
+        let mut pools: std::collections::HashMap<String, Arc<tokio::sync::Semaphore>> = std::collections::HashMap::new();
+        let mut open: std::collections::HashMap<(String, String), tokio::sync::mpsc::UnboundedSender<Job>> = std::collections::HashMap::new();
+        while let Some(job) = rx.recv().await {
+            let modality = crate::types::modality::ModalityType::from_path(&job.path).path_name().to_string();
+            let (pool, cap) = lanes.lane_pool(job.project_id, job.workspace_id);
+            let slots = pools.entry(pool.clone()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(cap))).clone();
+            let lane = open.entry((pool, modality)).or_insert_with(|| {
+                let (lane_tx, lane_rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
+                spawn_lane(store.clone(), executor.clone(), tasks.clone(), lane_rx, tx.clone(), slots);
+                lane_tx
+            });
+            let _ = lane.send(job);
+        }
+    });
+}
+
+fn spawn_lane(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>, mut rx: tokio::sync::mpsc::UnboundedReceiver<Job>, retry_tx: tokio::sync::mpsc::UnboundedSender<Job>, slots: Arc<tokio::sync::Semaphore>) {
     tokio::spawn(crate::pipeline::gate::with_priority(
         crate::pipeline::gate::CallPriority::Loop,
         crate::keyword_program::with_origin(crate::keyword_program::Origin::actor("graph-on-link"), async move {
             let mut attempts: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
             while let Some(job) = rx.recv().await {
+                let _slot = slots.acquire().await; // never closed; held for this one job
                 wait_for_memory().await;
                 if let Err(e) = process_job(&*store, &*executor, &tasks, &job).await {
                     // NO SKIP (operator 2026-11-11): a job that did not finish is NOT left for "the next trigger". It is re-queued after a growing delay
@@ -456,14 +478,21 @@ async fn job_for(store: &dyn StoreAccess, container_id: u64, reason: &'static st
     // the project is the parent container when that parent is a Project (a no-project ad-hoc link has project 0, like the walk)
     let parent_id = c["global_state"]["parent_id"].as_u64().unwrap_or(0);
     let mut project_id = 0;
+    let mut workspace_id = 0;
     if parent_id != 0 {
         if let Ok(Some(p)) = store.get_container(parent_id).await {
             if p["local_state"]["metadata"]["container_type"].as_str() == Some("Project") {
                 project_id = parent_id;
+                let above = p["global_state"]["parent_id"].as_u64().unwrap_or(0);
+                if let Ok(Some(w)) = store.get_container(above).await {
+                    if w["local_state"]["metadata"]["container_type"].as_str() == Some("Workspace") {
+                        workspace_id = above;
+                    }
+                }
             }
         }
     }
-    Some(Job { container_id, path, project_id, reason })
+    Some(Job { container_id, path, project_id, workspace_id, reason })
 }
 
 // ── hashing ───────────────────────────────────────────────────────────────────────────────────────────

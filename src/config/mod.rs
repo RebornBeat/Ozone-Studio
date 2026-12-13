@@ -490,13 +490,50 @@ impl Default for ZSEIConfig {
     }
 }
 
+fn default_graph_lanes() -> usize { 4 }
+
 /// Pipeline configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineConfig {
     pub builtin_path: String,
     pub custom_path: String,
     pub max_concurrent_pipelines: usize,
+    /// How many graph-building lanes run at once. There is one lane per modality (arrival order within it); this caps how many work together.
+    #[serde(default = "default_graph_lanes")]
+    pub graph_lanes: usize,
+    /// A workspace with its own lane cap works in its own lanes, apart from the global ones (workspace container id → cap).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub graph_lanes_workspace: std::collections::BTreeMap<String, usize>,
+    /// The same per project (project container id → cap); a project entry wins over its workspace's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub graph_lanes_project: std::collections::BTreeMap<String, usize>,
     pub index_path: String,
+}
+
+impl PipelineConfig {
+    /// The lane pool a file belongs to and how many of its lanes may work at once: project, else workspace, else global.
+    pub fn lane_pool(&self, project_id: u64, workspace_id: u64) -> (String, usize) {
+        if let Some(n) = self.graph_lanes_project.get(&project_id.to_string()) {
+            return (format!("project:{project_id}"), (*n).max(1));
+        }
+        if let Some(n) = self.graph_lanes_workspace.get(&workspace_id.to_string()) {
+            return (format!("workspace:{workspace_id}"), (*n).max(1));
+        }
+        ("global".to_string(), self.graph_lanes.max(1))
+    }
+}
+
+#[cfg(test)]
+mod lane_pool_tests {
+    #[test]
+    fn project_wins_over_workspace_and_global() {
+        let mut c = super::PipelineConfig::default();
+        assert_eq!(c.lane_pool(7, 3), ("global".to_string(), 4));
+        c.graph_lanes_workspace.insert("3".into(), 2);
+        assert_eq!(c.lane_pool(7, 3), ("workspace:3".to_string(), 2));
+        c.graph_lanes_project.insert("7".into(), 0);
+        assert_eq!(c.lane_pool(7, 3), ("project:7".to_string(), 1), "a cap of 0 would stop the work: at least one lane");
+    }
 }
 
 impl Default for PipelineConfig {
@@ -505,6 +542,9 @@ impl Default for PipelineConfig {
             builtin_path: "pipelines".into(),
             custom_path: "pipelines/custom".into(),
             max_concurrent_pipelines: 10,
+            graph_lanes: default_graph_lanes(),
+            graph_lanes_workspace: Default::default(),
+            graph_lanes_project: Default::default(),
             index_path: "zsei_data/pipelines/index.json".into(),
         }
     }

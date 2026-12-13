@@ -4919,6 +4919,24 @@ async fn set_config(
         }
 
         // Handle consciousness updates
+        // graph-building lane cap (read when the host starts)
+        if let Some(n) = updates.get("pipelines").and_then(|p| p.get("graph_lanes")).and_then(|v| v.as_u64()).filter(|n| *n >= 1) {
+            runtime.config.pipelines.graph_lanes = n as usize;
+        }
+        // per-workspace / per-project caps: {"<id>": n} sets, {"<id>": null} removes
+        for (key, project) in [("graph_lanes_workspace", false), ("graph_lanes_project", true)] {
+            if let Some(m) = updates.get("pipelines").and_then(|p| p.get(key)).and_then(|v| v.as_object()) {
+                let p = &mut runtime.config.pipelines;
+                let caps = if project { &mut p.graph_lanes_project } else { &mut p.graph_lanes_workspace };
+                for (id, v) in m {
+                    match v.as_u64() {
+                        Some(n) if n >= 1 => { caps.insert(id.clone(), n as usize); }
+                        _ => { caps.remove(id); }
+                    }
+                }
+            }
+        }
+
         if let Some(consciousness) = updates.get("consciousness") {
             let c = &mut runtime.config.consciousness;
             if let Some(v) = consciousness.get("enabled").and_then(|v| v.as_bool()) {

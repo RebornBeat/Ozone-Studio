@@ -1276,6 +1276,7 @@ impl OzoneRuntime {
                 store_adapter.clone(),
                 executor_adapter.clone(),
                 runtime.read().await.task_manager.clone(),
+                runtime.read().await.config.pipelines.clone(),
             );
 
             // KEYWORD PROGRAM ACTORS (2026-11-08): housekeeping (rollup + typed-scope backfill + CONTINUOUS training) and settlement run as their
