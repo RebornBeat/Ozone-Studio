@@ -103,6 +103,10 @@ pub enum HyperspectralModalityAction {
         wavelengths_nm: Vec<f32>,
         endmember_library: Vec<Endmember>,
         method: UnmixingMethod,
+        /// "first_derivative" or "absorbance", applied to the pixel and every endmember before solving; absent = as given.
+        /// The answer states which was used. (On measured plastic mixtures the derivative found far more trace material.)
+        #[serde(default)]
+        preprocessing: Option<String>,
         /// 2026-12-12: the scene the pixel belongs to ([band][line][sample]) — what VCA and NFINDR
         /// extract their endmembers from (they are endmember-EXTRACTION algorithms, not solvers).
         /// Absent for the other methods; absent for VCA / NFINDR → refused by name, nothing computed.
@@ -2462,7 +2466,19 @@ impl PipelineExecutor {
                     Ok(HyperspectralModalityOutput { success: true, graph_id: Some(graph_id), graph: Some(graph), ..Default::default() })
                 }
 
-                HyperspectralModalityAction::UnmixPixel { pixel_spectrum, wavelengths_nm, endmember_library, method, scene_cube, endmember_count, vca_snr_db } => {
+                HyperspectralModalityAction::UnmixPixel { mut pixel_spectrum, mut wavelengths_nm, mut endmember_library, method, preprocessing, mut scene_cube, endmember_count, vca_snr_db } => {
+                    if let Some(kind) = preprocessing.as_deref() {
+                        if scene_cube.take().is_some() { return Ok(HyperspectralModalityOutput { success: false, error: Some("preprocessing is not applied to a scene: give endmembers, or no preprocessing".into()), ..Default::default() }); }
+                        let apply = |v: &[f32]| preprocess(v, kind);
+                        let lengths_agree = endmember_library.iter().all(|e| e.reflectance.len() == pixel_spectrum.len());
+                        if !lengths_agree { return Ok(HyperspectralModalityOutput { success: false, error: Some("preprocessing needs every endmember on the pixel's bands".into()), ..Default::default() }); }
+                        pixel_spectrum = match apply(&pixel_spectrum) { Ok(v) => v, Err(e) => return Ok(HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() }) };
+                        for e in endmember_library.iter_mut() { e.reflectance = match apply(&e.reflectance) { Ok(v) => v, Err(why) => return Ok(HyperspectralModalityOutput { success: false, error: Some(why), ..Default::default() }) }; }
+                        if pixel_spectrum.len() < wavelengths_nm.len() {
+                            let cut = (wavelengths_nm.len() - pixel_spectrum.len()) / 2;
+                            wavelengths_nm = wavelengths_nm[cut..cut + pixel_spectrum.len()].to_vec();
+                        }
+                    }
                     // 2026-12-11 (register: an invented detector). The arm computed 1 − angle/π from the
                     // spectral angles to the endmembers, normalised those proxies to sum to 1, called the
                     // result "FCLS", and never read `method`. Now the NAMED method is solved on the
@@ -4885,6 +4901,21 @@ fn fcls_augmented(g: &[Vec<f64>], s: &[f64], delta: f64) -> (Vec<Vec<f64>>, Vec<
 /// must be linearly independent (the caller restricts rank-deficient matrices first), so every
 /// passive-set normal-equation system is invertible. The iteration caps are numerical guards (the
 /// algorithm terminates in finite steps in exact arithmetic); None reports a solver failure.
+/// A stated preprocessing of one spectrum. first_derivative: Savitzky-Golay, window 15, quadratic (the 7 bands at each end, where
+/// the window does not fit, are dropped). absorbance: −log10 of reflectance.
+fn preprocess(v: &[f32], kind: &str) -> std::result::Result<Vec<f32>, String> {
+    match kind {
+        "first_derivative" => {
+            const HALF: usize = 7;
+            if v.len() < 2 * HALF + 2 { return Err("too few bands for a first derivative".to_string()); }
+            let norm: f64 = (1..=HALF).map(|k| 2.0 * (k * k) as f64).sum();
+            Ok((HALF..v.len() - HALF).map(|i| ((1..=HALF).map(|k| k as f64 * (v[i + k] as f64 - v[i - k] as f64)).sum::<f64>() / norm) as f32).collect())
+        }
+        "absorbance" => v.iter().map(|x| if *x > 0.0 { Ok(-x.log10()) } else { Err("absorbance needs positive reflectance".to_string()) }).collect(),
+        other => Err(format!("preprocessing `{other}` is not one of first_derivative, absorbance")),
+    }
+}
+
 /// Least squares over the chosen columns by Householder QR (not the normal equations, which square the condition number: with the
 /// weighted sum-to-one row of FCLS that lost a real 1551-band problem). None when the chosen columns are not independent.
 fn least_squares(a: &[Vec<f64>], b: &[f64], columns: &[usize]) -> Option<Vec<f64>> {

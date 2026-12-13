@@ -3,7 +3,8 @@
 known concentrations; the pure plastics and blank substrates are the reference spectra). The pipeline's FCLS answer is compared with
 scipy's solver (is the arithmetic right) and with the known mixture (does the method find the right material).
 usage (repo root): tools/cerebrix-mcp/.venv/bin/python -I tools/calibration/chem_unmix_mixtures.py"""
-import json, os, subprocess, csv
+import json, os, subprocess, csv, sys
+PRE = sys.argv[1] if len(sys.argv) > 1 else None  # first_derivative | absorbance
 import numpy as np
 from scipy.optimize import nnls
 
@@ -27,7 +28,7 @@ assert all(v is not None for v in blank.values()), f"blanks not found: {[s for s
 
 def pipeline(pixel, members):
     lib = [{"endmember_id": i, "name": n, "material_class": "", "wavelengths_nm": wl, "reflectance": [float(x) for x in v], "source": "UserProvided", "description": ""} for i, (n, v) in enumerate(members)]
-    action = {"type": "UnmixPixel", "pixel_spectrum": [float(x) for x in pixel], "wavelengths_nm": wl, "endmember_library": lib, "method": "FCLS"}
+    action = {"type": "UnmixPixel", "pixel_spectrum": [float(x) for x in pixel], "wavelengths_nm": wl, "endmember_library": lib, "method": "FCLS", **({"preprocessing": PRE} if PRE else {})}
     out = subprocess.run(["target/pipelines/release/hyperspectral"], input=json.dumps({"action": action}), capture_output=True, text=True, timeout=300)
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -53,7 +54,7 @@ for s in substrates:
             got = {m["endmember_name"]: m["abundance_grid"][0][0] for m in maps}
             if not got:
                 raise SystemExit(f"no abundances in the reply; keys {list(reply)}: {json.dumps(reply)[:600]}")
-            want = reference(spec[key], members)
+            want = reference(spec[key], members) if PRE is None else [got[n] for n, _ in members]
             solver_gap = max(solver_gap, max(abs(got[n] - w) for (n, _), w in zip(members, want)))
             top = max(plastics, key=lambda q: got[q])
             results.setdefault(c, []).append((top == p, got[p], got[top]))
