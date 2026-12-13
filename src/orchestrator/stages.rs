@@ -2313,18 +2313,6 @@ steps this AMT's branch count above actually requires, not necessarily two):
                 mo.api_key = None;
                 mo.api_key_env = None;
             }
-            if let Some(lc) = step.loop_config.as_mut() {
-                const MAX_LOOP_ITERATIONS: u32 = 1_000;
-                if lc.max_iterations > MAX_LOOP_ITERATIONS {
-                    tracing::warn!(
-                        step = step.step_index,
-                        from = lc.max_iterations,
-                        capped = MAX_LOOP_ITERATIONS,
-                        "SECURITY: blueprint loop_config.max_iterations capped (model-authored, was unbounded)"
-                    );
-                    lc.max_iterations = MAX_LOOP_ITERATIONS;
-                }
-            }
         }
 
         // DETERMINISTIC BRANCH-COVERAGE RECONCILIATION: the prompt above
@@ -3532,11 +3520,14 @@ Return JSON:
         // Build dependency order
         let mut step_queue: Vec<&BlueprintStep> =
             steps.iter().filter(|s| !completed.contains(&s.step_index)).collect();
-        let mut iterations = 0;
-        let max_iterations = steps.len() * 2;
-
-        while !step_queue.is_empty() && iterations < max_iterations {
-            iterations += 1;
+        // no round count (it would have skipped steps silently): a round that completes nothing pauses the task, everything kept
+        let mut left_before = usize::MAX;
+        while !step_queue.is_empty() {
+            if step_queue.len() >= left_before {
+                let index = step_queue[0].step_index;
+                return Err(self.pause_on_step_error(&*state, index, "a round completed no step: the plan is not advancing").await);
+            }
+            left_before = step_queue.len();
 
             // Cooperative cancellation: a step already in flight (the
             // .execute_step call below) always runs to completion — this
@@ -4045,6 +4036,7 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
             (1, false)
         };
 
+        let mut previous_round: Option<String> = None;
         for iteration in 0..iterations {
             total_iterations = iteration + 1;
 
@@ -4633,16 +4625,25 @@ Return ONLY valid JSON: {{"sub_queries": ["query 1", "query 2"]}}"#,
                 if let Some(loop_config) = &step.loop_config {
                     let should_continue = match loop_config.loop_type {
                         LoopType::Count => iteration + 1 < loop_config.max_iterations,
-                        LoopType::While => {
-                            // Evaluate condition (simplified - check if output indicates completion)
+                        LoopType::While | LoopType::Until => {
+                            // the step's own condition, judged yes / no (it was a search for the words "complete" / "done")
                             let output_text = self.extract_output_text(&final_output);
-                            !output_text.to_lowercase().contains("complete")
-                                && !output_text.to_lowercase().contains("done")
-                        }
-                        LoopType::Until => {
-                            let output_text = self.extract_output_text(&final_output);
-                            output_text.to_lowercase().contains("continue")
-                                || !output_text.to_lowercase().contains("complete")
+                            let until = matches!(loop_config.loop_type, LoopType::Until);
+                            let condition = if loop_config.continue_condition.trim().is_empty() {
+                                if until { "the work of this step is finished" } else { "work of this step remains to be done" }
+                            } else {
+                                loop_config.continue_condition.as_str()
+                            };
+                            let question = format!("STEP:\n{}\n\nWHAT THE LAST ROUND PRODUCED:\n{}\n\nCONDITION: {}\n\nQUESTION: Is the condition true now? Answer YES or NO.", step.description, output_text, condition);
+                            let strength = crate::shared_contracts::k_validation::configured_strength();
+                            let holds = self.confirm_yes_no_batch(state, vec![question], strength).await.first().copied().unwrap_or(false);
+                            let again = if until { !holds } else { holds };
+                            // another round that would start from the same result is no progress: pause, do not spin or drop
+                            if again && previous_round.as_deref() == Some(output_text.as_str()) {
+                                return Err(format!("loop step {} made no progress in round {} (same result as the round before): paused for review, nothing discarded", step.step_index, iteration + 1));
+                            }
+                            previous_round = Some(output_text);
+                            again
                         }
                         LoopType::ForEach => iteration + 1 < iterations,
                     };
