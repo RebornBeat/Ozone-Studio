@@ -121,7 +121,9 @@ pub struct ContextSource {
     pub container_id: u64, 
     pub container_type: String, 
     pub name: String,
-    pub relevance: f32, 
+    /// the span-out path score where one was computed (ordinal); absent for sources nothing scored
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relevance: Option<f32>, 
     pub tokens_used: u32,
     pub snippet: String,
     /// How this container was found: "keyword-scan", "traversal",
@@ -509,14 +511,14 @@ fn build_context_from_containers(containers: &[serde_json::Value], budget: u32) 
             let remaining = budget.saturating_sub(total_tokens);
             if remaining > 50 {
                 let (trunc_content, _) = truncate_to_budget(&content, remaining);
-                sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: 0.8, tokens_used: estimate_tokens(&trunc_content), snippet: trunc_content.chars().take(100).collect(), source: "keyword-scan".to_string() });
+                sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: None, tokens_used: estimate_tokens(&trunc_content), snippet: trunc_content.chars().take(100).collect(), source: "keyword-scan".to_string() });
                 context_parts.push(trunc_content);
             }
             break;
         }
         
         context_parts.push(content.clone());
-        sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: 0.9, tokens_used: content_tokens, snippet: content.chars().take(100).collect(), source: "traversal".to_string() });
+        sources.push(ContextSource { container_id, container_type: container_type.to_string(), name: name.to_string(), relevance: None, tokens_used: content_tokens, snippet: content.chars().take(100).collect(), source: "traversal".to_string() });
         total_tokens += content_tokens;
     }
     
@@ -715,7 +717,7 @@ async fn span_out_ctx(seeds: &[u64], keywords: &[String], token_budget: u32, pro
         container_id: it.get("id").and_then(|x| x.as_u64()).unwrap_or(0),
         container_type: it.get("container_type").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         name: it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        relevance: it.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, // span-out path score (ordinal), not a confidence
+        relevance: it.get("score").and_then(|x| x.as_f64()).map(|x| x as f32), // span-out path score (ordinal), not a confidence
         tokens_used: it.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
         snippet: String::new(),
         source: format!("span-out {}", it.get("via").and_then(|x| x.as_str()).unwrap_or("")),
@@ -779,7 +781,7 @@ pub async fn execute(input: ContextAggInput) -> Result<ContextAggOutput, String>
                 container_id: it.get("id").and_then(|x| x.as_u64()).unwrap_or(0),
                 container_type: it.get("container_type").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 name: it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                relevance: it.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, // the span-out path score (ordinal), not a confidence
+                relevance: it.get("score").and_then(|x| x.as_f64()).map(|x| x as f32), // the span-out path score (ordinal), not a confidence
                 tokens_used: it.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
                 snippet: String::new(),
                 source: format!("span-out {}", it.get("via").and_then(|x| x.as_str()).unwrap_or("")),

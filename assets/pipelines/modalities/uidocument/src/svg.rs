@@ -1262,7 +1262,7 @@ pub fn inline_paint(style: &str) -> Vec<(&'static str, String)> {
             "stroke-opacity" => "stroke_opacity",
             _ => continue,
         };
-        out.push((name, val.chars().take(200).collect()));
+        out.push((name, val.to_string()));
     }
     out
 }

@@ -76,12 +76,8 @@ impl EmotionalStore {
             let _ = std::fs::write(path.join("emotional_state.json"), content);
         }
         
-        // Keep last 100 history items
-        let recent_history: Vec<_> = self.history.iter()
-            .rev()
-            .take(100)
-            .cloned()
-            .collect();
+        // the whole history is kept (the old write deleted all but the last 100)
+        let recent_history: Vec<_> = self.history.iter().rev().cloned().collect();
         if let Ok(content) = serde_json::to_string_pretty(&recent_history) {
             let _ = std::fs::write(path.join("emotional_history.json"), content);
         }

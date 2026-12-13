@@ -760,7 +760,6 @@ Respond with JSON:
         let mut types: Vec<_> = type_counts.into_iter().collect();
         types.sort_by(|a, b| b.1.cmp(&a.1));
         types.into_iter()
-            .take(5)
             .map(|(t, c)| format!("{}({})", t, c))
             .collect::<Vec<_>>()
             .join(", ")

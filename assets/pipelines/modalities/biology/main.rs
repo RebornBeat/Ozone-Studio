@@ -1378,8 +1378,8 @@ Return ONLY valid JSON array:
 
     async fn infer_disease_pathway_associations_llm(&self, pathways: &[BiologicalPathway], diseases: &[DiseaseAssociation]) -> Vec<(String, String)> {
         if pathways.is_empty() || diseases.is_empty() { return vec![]; }
-        let pw_names: Vec<&str> = pathways.iter().take(10).map(|p| p.name.as_str()).collect();
-        let dis_names: Vec<&str> = diseases.iter().take(10).map(|d| d.disease_name.as_str()).collect();
+        let pw_names: Vec<&str> = pathways.iter().map(|p| p.name.as_str()).collect();
+        let dis_names: Vec<&str> = diseases.iter().map(|d| d.disease_name.as_str()).collect();
 
         let prompt = format!(r#"
 Which pathways are most likely involved in each disease based on known biology?
@@ -2605,7 +2605,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             activity_score: pw.enrichment_pvalue.map(|p| -p.log10()),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Pathway/{}", project_id, graph_id, pw.pathway_id.replace(':', "_"))),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["pathway".into(), pw.database.to_lowercase(), format!("{:?}", pw.category).to_lowercase()]; kw.extend(pw.gene_symbols.iter().take(5).map(|g| g.to_lowercase())); kw },
+            keywords: { let mut kw = vec!["pathway".into(), pw.database.to_lowercase(), format!("{:?}", pw.category).to_lowercase()]; kw.extend(pw.gene_symbols.iter().map(|g| g.to_lowercase())); kw },
             hotness_score: 0.0,
             embedding_hint: Some(format!("pathway {} category: {:?}", pw.name, pw.category)),
             ..Default::default()
@@ -2696,7 +2696,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             tissue: (!ct.tissue_of_origin.is_empty()).then(|| ct.tissue_of_origin.join("; ")),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/CellType/{}", project_id, graph_id, ct.cell_type_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["cell-type".into(), ct.name.to_lowercase()]; kw.extend(ct.marker_genes.iter().take(3).map(|g| g.to_lowercase())); kw },
+            keywords: { let mut kw = vec!["cell-type".into(), ct.name.to_lowercase()]; kw.extend(ct.marker_genes.iter().map(|g| g.to_lowercase())); kw },
             hotness_score: 0.0,
             embedding_hint: Some(format!("cell type: {} state: {:?}", ct.name, ct.functional_state)),
             ..Default::default()
@@ -2719,7 +2719,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BiologyAnalysisResu
             gene_count: Some(cluster.marker_genes.len() as u32),
             materialized_path: Some(format!("/Modalities/Biology/Project_{}/Graph_{}/Cluster/{}", project_id, graph_id, cluster.cluster_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
-            keywords: { let mut kw = vec!["cluster".into()]; kw.extend(cluster.marker_genes.iter().take(3).map(|g| g.to_lowercase())); kw },
+            keywords: { let mut kw = vec!["cluster".into()]; kw.extend(cluster.marker_genes.iter().map(|g| g.to_lowercase())); kw },
             hotness_score: 0.0, ..Default::default()
         });
         edges.push(BiologyGraphEdge { edge_id, from_node: root_id, to_node: clnid, edge_type: BiologyEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });

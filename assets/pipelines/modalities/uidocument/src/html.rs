@@ -97,13 +97,12 @@ pub fn fnv1a(s: &str) -> u64 {
     h
 }
 
-/// A graph-safe key: [A-Za-z0-9_-], max 60 chars.
+/// A graph-safe key: [A-Za-z0-9_-], never shortened (a cut merged different elements).
 pub fn sanitize_key(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .take(60)
-        .collect();
+                .collect();
     if cleaned.is_empty() {
         "x".to_string()
     } else {

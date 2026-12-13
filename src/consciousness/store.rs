@@ -888,7 +888,7 @@ pub fn post_task_experience_with(
 
     let error_text: Option<String> = error
         .filter(|e| !e.is_empty())
-        .map(|e| e.chars().take(500).collect());
+        .map(|e| e.to_string());
     let mut detailed_record = format!(
         "Task {} {}",
         task_id,

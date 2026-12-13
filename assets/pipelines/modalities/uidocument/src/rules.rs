@@ -223,7 +223,6 @@ fn is_safe_ident(s: &str) -> bool {
 fn clean_flag_name(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == ':' || *c == '.')
-        .take(60)
         .collect()
 }
 
@@ -549,7 +548,7 @@ impl<'a> Engine<'a> {
             return n.attrs.get(name).and_then(|v| v.trim().parse::<i64>().ok()).map(|v| json!(v));
         }
         if let Some(name) = spec.strip_prefix("split:attr:") {
-            return n.attrs.get(name).map(|v| json!(v.split_whitespace().take(50).collect::<Vec<_>>()));
+            return n.attrs.get(name).map(|v| json!(v.split_whitespace().collect::<Vec<_>>()));
         }
         if let Some(name) = spec.strip_prefix("url:") {
             return n.attrs.get(name).map(|v| Value::String(resolve_url(dom.url.as_deref(), v)));
@@ -688,7 +687,7 @@ impl<'a> Engine<'a> {
             key: key.clone(),
             parent_key,
             kind: kind.to_string(),
-            label: label.chars().take(200).collect(),
+            label: label.to_string(),
             props,
             rule: rule.id.clone(),
             confidence: rule.confidence.clone(),
@@ -993,15 +992,15 @@ impl<'a> Engine<'a> {
                         .iter()   // 2026-11-26: every declaration (the .take(20) cap removed)
                         .map(|d| {
                             json!({
-                                "prop": d.prop.chars().take(80).collect::<String>(),
-                                "value": d.value.chars().take(120).collect::<String>(),
+                                "prop": d.prop.clone(),
+                                "value": d.value.clone(),
                                 "important": d.important,
                             })
                         })
                         .collect();
                     json!({
                         "index": ri,
-                        "selector": r.selector_src.chars().take(200).collect::<String>(),
+                        "selector": r.selector_src.clone(),
                         "selector_unsupported": r.selector.unsupported,
                         "media": r.media,
                         "layer": r.layer,
@@ -1024,16 +1023,16 @@ impl<'a> Engine<'a> {
                     continue;
                 }
                 let mut p: BTreeMap<String, Value> = BTreeMap::new();
-                p.insert("selector".to_string(), Value::String(r.selector_src.chars().take(200).collect()));
+                p.insert("selector".to_string(), Value::String(r.selector_src.to_string()));
                 p.insert("declaration_count".to_string(), json!(r.decls.len()));
                 let decl_list: Vec<String> = r
                     .decls
                     .iter()   // 2026-11-26: every declaration (the .take(20) cap removed)
-                    .map(|d| format!("{}: {}{}", d.prop, d.value.chars().take(60).collect::<String>(), if d.important { " !important" } else { "" }))
+                    .map(|d| format!("{}: {}{}", d.prop, d.value, if d.important { " !important" } else { "" }))
                     .collect();
                 p.insert("declarations".to_string(), json!(decl_list));
                 if let Some(m) = &r.media {
-                    p.insert("conditional".to_string(), Value::String(m.chars().take(120).collect()));
+                    p.insert("conditional".to_string(), Value::String(m.to_string()));
                     p.insert("merged_into_cascade".to_string(), Value::Bool(false));
                 }
                 if let Some(l) = &r.layer {
@@ -1042,7 +1041,7 @@ impl<'a> Engine<'a> {
                 if r.selector.unsupported {
                     p.insert("selector_unsupported".to_string(), Value::Bool(true));
                 }
-                let key = self.new_extra(sheet_key.clone(), "StyleRule", r.selector_src.chars().take(80).collect(), p, rule);
+                let key = self.new_extra(sheet_key.clone(), "StyleRule", r.selector_src.to_string(), p, rule);
                 self.style_rule_nodes.push(((sheet.index, ri), key));
                 materialized += 1;
             }

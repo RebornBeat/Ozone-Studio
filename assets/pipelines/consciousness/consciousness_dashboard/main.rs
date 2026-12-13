@@ -97,7 +97,7 @@ impl DashboardStore {
                     },
                     secondary_emotions: state.primary_emotions.iter()
                         .skip(1)
-                        .take(2)
+                        
                         .map(|e| (e.emotion.clone(), e.intensity))
                         .collect(),
                     emotional_trend: "stable".to_string(),

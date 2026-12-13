@@ -74,8 +74,8 @@ impl BaselineStore {
             let _ = std::fs::write(path.join("emotional_baseline.json"), content);
         }
         
-        // Keep last 100 snapshots
-        let recent: Vec<_> = self.snapshots.iter().rev().take(100).cloned().collect();
+        // every snapshot is kept (the old write deleted all but the last 100)
+        let recent: Vec<_> = self.snapshots.iter().rev().cloned().collect();
         if let Ok(content) = serde_json::to_string_pretty(&recent) {
             let _ = std::fs::write(path.join("baseline_snapshots.json"), content);
         }

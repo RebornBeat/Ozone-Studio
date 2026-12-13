@@ -1382,7 +1382,7 @@ impl PipelineExecutor {
 
         Return ONLY a valid JSON array of strings:
         ["compound1", "compound2", ...]"#,
-                    serde_json::to_string_pretty(&all_features[..all_features.len().min(30)]).unwrap_or_default(),
+                    serde_json::to_string_pretty(&all_features).unwrap_or_default(),
                     analysis.spectral_range_nm.0, analysis.spectral_range_nm.1,
                     analysis.spectral_signatures.len()
                 );

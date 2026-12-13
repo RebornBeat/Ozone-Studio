@@ -57,7 +57,7 @@ impl Drop for ILoopActiveGuard {
 /// purpose: the budget — not a fixed cap — decides what fits; this only
 /// bounds the in-memory list built from the (already 500-entry-bounded)
 /// candidate log.
-const HANDLED_OUTCOMES_OFFERED: usize = 500;
+const HANDLED_OUTCOMES_OFFERED: usize = usize::MAX; // every handled outcome is offered (the reader chunks to its window)
 
 /// Real safety floor — 1800s (30 min) matches `amt_loop`/`meta_loop`'s own
 /// proven interval exactly, never the documented-but-budget-incompatible

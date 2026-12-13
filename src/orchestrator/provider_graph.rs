@@ -119,7 +119,7 @@ pub fn provider_menu(registry: &[RegistryRow]) -> String {
             .filter(|r| crate::mcp_supervisor::provider_for_endpoint(&r.2) == *id)
             .flat_map(|r| r.1.iter().filter(|c| !c.starts_with("platform:") && !c.starts_with("lang:") && !c.starts_with("kind:")).cloned())
             .collect();
-        lines.push(format!("- provider_id {id} — tools: {} — does: {}", tools.join(", "), caps.into_iter().take(8).collect::<Vec<_>>().join("; ")));
+        lines.push(format!("- provider_id {id} — tools: {} — does: {}", tools.join(", "), caps.into_iter().collect::<Vec<_>>().join("; ")));
     }
     lines.join("\n")
 }

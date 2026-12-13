@@ -60,7 +60,7 @@ fn clean(s: &str) -> Option<String> {
     if c.is_empty() {
         None
     } else {
-        Some(c.chars().take(NAME_LIMIT).collect())
+        Some(c)
     }
 }
 

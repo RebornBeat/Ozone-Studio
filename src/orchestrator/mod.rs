@@ -5055,7 +5055,6 @@ impl PromptOrchestrator {
                         && m.model_type == "api"
                         && m.is_free
                 })
-                .take(3)
                 .cloned()
                 .collect();
             if batch.len() > 1 {

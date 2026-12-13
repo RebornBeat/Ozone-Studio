@@ -849,7 +849,7 @@ Return ONLY valid JSON:
         let dir = format!("{}/model_calls", self.data_dir);
         let path = format!("{}/decision_review.jsonl", dir);
         {
-            let cut = |s: &str| s.chars().take(500).collect::<String>();
+            let cut = |s: &str| s.to_string();
             let mut record = serde_json::json!({
                 "ts": chrono::Utc::now().to_rfc3339(),
                 "model_used": model_used,

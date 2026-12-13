@@ -478,7 +478,7 @@ pub async fn span_out_scoped(
                 nodes: d.nodes,
                 edges: d.edges,
                 entries: d.entries.clone(),
-                sequence_head: d.sequence.iter().take(12).cloned().collect(),
+                sequence_head: d.sequence.iter().cloned().collect(),
                 class_counts: d.class_counts.clone(),
                 lines_total: d.lines.len(),
                 lines_packed: packed_lines,

@@ -282,7 +282,7 @@ fn parse_items(s: &str, sheet: &mut Sheet, media: Option<String>, layer: Option<
             let (name, arg) = at_name(prelude);
             if term == b';' {
                 match name.as_str() {
-                    "import" => push_unique(&mut sheet.imports, arg.chars().take(300).collect()),
+                    "import" => push_unique(&mut sheet.imports, arg.to_string()),
                     "layer" => {
                         for l in arg.split(',') {
                             push_unique(&mut sheet.layers, l.trim().to_string());

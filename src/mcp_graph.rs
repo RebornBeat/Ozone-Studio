@@ -17,8 +17,7 @@
 //! GEOMETRY (shared spatial layer, docs/SPATIAL_GEOMETRY_LAYER.md): a node whose
 //! `attributes.geom` is `{"frame": str, "kind": "box", "x","y","w","h"}` gets its
 //! spatial relations computed HERE, centrally, by `compute_spatial_relations`
-//! (same-frame boxes only; bounded by the host-work spatial_edge_budget; truncation is recorded in the
-//! summary note). Tools emit geometry, not relations.
+//! (same-frame boxes only; every relation is kept). Tools emit geometry, not relations.
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,15 +45,9 @@ pub struct GraphSummary {
 /// Tool output is UNTRUSTED but is NEVER refused or cut by size (no-cap doctrine, operator 2026-11-06: "the tool output graphs limit
 /// should be digesting in chunks"). A graph of any size is DIGESTED: nodes are persisted one container at a time (parents first, in
 /// passes), edges are applied in per-source batches, and each node's FULL label and attributes are written to its content file. Only
-/// the container's display NAME is shortened (recorded in the notes). `spatial_edge_budget` below is a host-WORK guard on the O(n²)
-/// geometry pass, scaled with the graph and reported when it bites — not a limit on tool-supplied nodes/edges.
+/// the container's display NAME is shortened (recorded in the notes). Generated spatial edges are not limited either.
 const MAX_LABEL_CHARS: usize = 200; // display name only (the full label is kept in the content file)
 const MAX_KIND_CHARS: usize = 40;
-
-/// Host-work budget for GENERATED spatial edges (the geometry pass is O(n²) per frame): generous and proportional to the graph.
-fn spatial_edge_budget(n_nodes: usize, n_edges: usize) -> usize {
-    (n_nodes.saturating_mul(64)).max(100_000).saturating_sub(n_edges.min(100_000))
-}
 
 /// Keywords that other subsystems react to. A tool-supplied `kind` must never
 /// be able to forge one (it becomes a container keyword, and graph events
@@ -422,10 +415,10 @@ async fn persist(
     // carry `attributes.geom` get Overlaps/Encloses/Within/NearTo/Above/Below/
     // LeftOf/RightOf computed from their geometry. Runs after key validation
     // (keys are unique and valid) and before edge validation (generated edges
-    // are validated like tool-supplied ones). Generated edges are bounded by a host-work budget (see spatial_edge_budget).
+    // are validated like tool-supplied ones).
     {
-        let room = spatial_edge_budget(nodes.len(), edges.len());
-        let (spatial, spatial_note) = compute_spatial_relations(nodes, room);
+        // every exact spatial relation is kept: there is no edge budget
+        let (spatial, spatial_note) = compute_spatial_relations(nodes, usize::MAX);
         if !spatial.is_empty() {
             edges.extend(spatial);
         }

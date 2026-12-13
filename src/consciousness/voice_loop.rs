@@ -362,7 +362,7 @@ async fn select_voice(
         .and_then(|v| v.get("triggers").and_then(|t| t.as_array()).cloned())
         .unwrap_or_default()
         .iter()
-        .take(8)
+        
         .map(|t| format!("- {} from {} (intensity {})", t["trigger_type"].as_str().unwrap_or("?"), t["source"].as_str().unwrap_or("?"), t["intensity"]))
         .collect();
     // The LINGUISTIC Voice Identity (spec §45: tone/style/vocabulary — how it WORDS things; the same `GetVoice` the response renderer uses) is an input to

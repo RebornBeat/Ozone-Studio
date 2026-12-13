@@ -1295,7 +1295,7 @@ Return ONLY valid JSON array:
             "alpha_power": e.features.alpha_band_power.iter().sum::<f32>() / e.features.alpha_band_power.len().max(1) as f32,
             "beta_power": e.features.beta_band_power.iter().sum::<f32>() / e.features.beta_band_power.len().max(1) as f32,
             "high_gamma": e.features.high_gamma_power.iter().sum::<f32>() / e.features.high_gamma_power.len().max(1) as f32,
-            "csp_features": e.features.csp_features.iter().take(4).collect::<Vec<_>>(),
+            "csp_features": e.features.csp_features,
         })).collect();
         // E9 (2026-12-01): was `.take(N)` — items past N were never sent (a silent cut). Each item here is judged on its own (independent
         // classification), so batches are safe: sized to the READING window (shared/window_batch.rs), split and recursed in order; every item is sent.

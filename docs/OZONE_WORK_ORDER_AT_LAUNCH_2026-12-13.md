@@ -530,13 +530,18 @@ CAPS that drop or stop (existing code):
       lib MAX_PROVIDED_SHEETS 20 (silent), rules style-rule nodes 500 and styled-by edges 8000 (rest only counted), android/xml depth limits.
 - [x] amt_candidates: NOT a cap (my first reading was wrong): handled rows are archived, unhandled never removed.
 - [x] window_chunk 4-level stop removed (each pass must shrink or the call fails).
-- [ ] stages: a methodology loop step is clamped to 1000 iterations (noted on the step) — operator decision.
-- [ ] retry ceilings that mark work failed instead of pausing: graphs completeness 2, meta_loop draft 10, amt_loop re-expand 10.
-- [ ] TO VERIFY: the other `.take(N)` / `truncate(N)` sites and 71 string-slice cuts found by the scan; monitor MAX_EVENTS 500 (telemetry ring).
+- [x] loops: no round count; a round with no progress pauses (operator: confirmed as the oversized-reading rule). While / Until are judged.
+- [x] retry ceilings: park and resume (re-expansion, drafts); file-role classification asks while it advances, else pauses.
+- [x] 207 cut sites read. Removed: history files that deleted all but the last 100 (emotional state, calibration); element keys cut at 60
+      (merged elements); data cut before models (chemicals 30, CSP 4, pathways / diseases 10, gene keywords, provider capabilities, triggers,
+      outcomes 500, free models 3, hook types 5, error text 500, review ledger 500); UI-document selectors, values, names, imports; spatial
+      edge budget; made-up context relevance. Kept: caller page sizes, format sniffing, short log previews, display names, per-DOF outputs.
+- [ ] context aggregation stops at the caller's token budget and does not name what it left out.  - [ ] monitor keeps 500 events (telemetry).
+- [ ] consciousness computations over a recent window (self awareness 20 observations, emotional variance 5): window size is chosen.
 MINE, from today:
 - [x] IGES skin accepted up to 1% unmatched edges without saying: removed (any unmatched edge: no volume).
 - [ ] IGES skin edge matching tolerance 0.2% of the diagonal: a chosen number, now stated in the output; not calibrated.
 - [ ] CAD curve sampling counts (64 / 128 / 180) and iteration counts in surface inversion: fixed accuracy settings, not size limits; checked
       only on the six real files.  - [ ] P.528 / P.1546 wiring defaults (receiver height, rural, 50%): stated in the output notes.
   P.528 iteration limits and clamps are those of ITU's own code.
-- [ ] uidocument and a11y nesting-depth limits (256 / 512): they guard the stack; make those walks iterative, then lift.
+- [x] uidocument nesting-depth limits lifted: the walks were already iterative; 3,000-level test.
