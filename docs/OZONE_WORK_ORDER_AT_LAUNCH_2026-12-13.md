@@ -335,5 +335,8 @@ AFTER THE BUILD, together and monitored:
 - [ ] Exercise graph editing on real projects per modality; monitor through call graphs and the activity feed.
 
 - [x] STEP and IGES solid volume, native (CAD/solid.rs): planes, cylinders, cones, spheres, tori; line and circle edges. NOT compiled.
-      To check after the build against real exported files (IGES orientation convention especially). B-spline, revolution and extrusion
-      surfaces and spline edges are still named as not built.
+      To check after the build against real exported files (IGES orientation convention especially). Later the same day: rational B-spline, revolution and extrusion surfaces and
+      spline / ellipse / SURFACE_CURVE edges added for STEP (CAD/freeform.rs); a spline or swept face closing on a pole is still named.
+- [x] Graph editing: find, outline, move / reorder (shared/source_graph.rs); a code edit lists the files reaching it through the cross-file call
+      layer. NOT compiled. Model-written operations of the text design (GenerateParagraph, ExpandOutline, Summarize, Translate) go through
+      orchestrate, after the build.

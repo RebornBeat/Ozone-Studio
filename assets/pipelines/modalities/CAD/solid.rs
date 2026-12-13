@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+use super::freeform::{Curve, Free};
 use super::step::{Ent, Val};
+use std::rc::Rc;
 
 pub type P = [f64; 3];
 
@@ -31,7 +33,7 @@ impl Frame {
     fn local(&self, p: P) -> P { let q = sub(p, self.o); [dot(q, self.x), dot(q, self.y), dot(q, self.z)] }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Surface {
     Plane(Frame),
     Cylinder(Frame, f64),
@@ -40,19 +42,28 @@ pub enum Surface {
     Sphere(Frame, f64),
     /// major radius, minor radius
     Torus(Frame, f64, f64),
+    /// spline, extrusion or revolution (freeform.rs)
+    Free(Rc<Free>),
 }
 
 impl Surface {
-    fn frame(&self) -> &Frame { match self { Surface::Plane(f) | Surface::Cylinder(f, _) | Surface::Cone(f, _, _) | Surface::Sphere(f, _) | Surface::Torus(f, _, _) => f } }
+    fn frame(&self) -> &Frame {
+        match self {
+            Surface::Plane(f) | Surface::Cylinder(f, _) | Surface::Cone(f, _, _) | Surface::Sphere(f, _) | Surface::Torus(f, _, _) => f,
+            Surface::Free(_) => unreachable!("free surfaces are handled before a frame is asked for"),
+        }
+    }
 
     /// point and both tangents
     fn at(&self, u: f64, v: f64) -> (P, P, P) {
+        if let Surface::Free(s) = self { return s.at(u, v); }
         let f = self.frame();
         let (s, c) = u.sin_cos();
         let radial = [0, 1, 2].map(|i| c * f.x[i] + s * f.y[i]);
         let turn = [0, 1, 2].map(|i| -s * f.x[i] + c * f.y[i]);
         let round = |rho: f64, h: f64| comb(f.o, rho, radial, 0.0, f.y, h, f.z);
         match *self {
+            Surface::Free(_) => unreachable!(),
             Surface::Plane(_) => (comb(f.o, u, f.x, v, f.y, 0.0, f.z), f.x, f.y),
             Surface::Cylinder(_, r) => (round(r, v), turn.map(|t| t * r), f.z),
             Surface::Cone(_, r, a) => {
@@ -76,11 +87,25 @@ impl Surface {
         let rho = (x * x + y * y).sqrt();
         let u = (rho > 1e-9).then(|| y.atan2(x));
         match *self {
+            Surface::Free(_) => unreachable!(),
             Surface::Plane(_) => (Some(x), y),
             Surface::Cylinder(..) | Surface::Cone(..) => (u, z),
             Surface::Sphere(_, r) => (u, (z / r).clamp(-1.0, 1.0).asin()),
             Surface::Torus(_, big, _) => (u, z.atan2(rho - big)),
         }
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        match self {
+            Surface::Plane(_) => (None, None),
+            Surface::Torus(..) => (Some(TAU), Some(TAU)),
+            Surface::Free(s) => s.periods(),
+            _ => (Some(TAU), None),
+        }
+    }
+
+    fn breaks(&self, along_u: bool) -> Vec<f64> {
+        match self { Surface::Free(s) => if along_u { s.breaks_u() } else { s.breaks_v() }, _ => Vec::new() }
     }
 
     fn integrand(&self, u: f64, v: f64) -> f64 {
@@ -100,6 +125,17 @@ fn integrate(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
     }).sum()
 }
 
+/// `integrate`, split at the places the surface is not smooth
+fn integrate_split(a: f64, b: f64, breaks: &[f64], f: impl Fn(f64) -> f64) -> f64 {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let mut cuts: Vec<f64> = breaks.iter().copied().filter(|x| *x > lo && *x < hi).collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    let pts: Vec<f64> = std::iter::once(lo).chain(cuts).chain([hi]).collect();
+    let sum: f64 = pts.windows(2).map(|w| integrate(w[0], w[1], &f)).sum();
+    if a <= b { sum } else { -sum }
+}
+
 /// One trimming loop as points in order along it (closed: the last joins the first).
 pub type Loop = Vec<P>;
 
@@ -111,21 +147,38 @@ pub struct Face {
 }
 
 /// Unwrapped (u, v) along a loop, and how many times it goes round in u and in v.
-fn unwrap(s: &Surface, pts: &[P]) -> (Vec<(f64, f64)>, i32, i32) {
-    let periodic_u = !matches!(s, Surface::Plane(_));
-    let periodic_v = matches!(s, Surface::Torus(..));
-    let raw: Vec<(Option<f64>, f64)> = pts.iter().chain(pts.first()).map(|p| s.uv(*p)).collect();
-    let mut last_u = raw.iter().find_map(|r| r.0).unwrap_or(0.0);
-    let mut last_v = raw.first().map_or(0.0, |r| r.1);
-    let near = |x: f64, prev: f64| x - ((x - prev) / TAU).round() * TAU;
-    let out: Vec<(f64, f64)> = raw.iter().map(|&(u, v)| {
-        if let Some(u) = u { last_u = if periodic_u { near(u, last_u) } else { u }; }
-        last_v = if periodic_v { near(v, last_v) } else { v };
-        (last_u, last_v)
-    }).collect();
-    let turns = |a: f64, b: f64, periodic: bool| if periodic { ((b - a) / TAU).round() as i32 } else { 0 };
+fn unwrap(s: &Surface, pts: &[P]) -> Result<(Vec<(f64, f64)>, i32, i32), String> {
+    let (pu, pv) = s.periods();
+    let closed: Vec<P> = pts.iter().chain(pts.first()).copied().collect();
+    let out: Vec<(f64, f64)> = if let Surface::Free(free) = s {
+        let mut near = closed.first().map_or((0.0, 0.0), |&p| free.guess(p));
+        closed.iter().map(|&p| {
+            near = match free.invert(p, near) {
+                Ok(found) => found,
+                Err(_) => {
+                    // a fresh guess lands in the base range: bring it next to where the loop was
+                    let (u, v) = free.invert(p, free.guess(p))?;
+                    let beside = |x: f64, prev: f64, period: Option<f64>| period.map_or(x, |q| x - ((x - prev) / q).round() * q);
+                    (beside(u, near.0, pu), beside(v, near.1, pv))
+                }
+            };
+            Ok(near)
+        }).collect::<Result<_, String>>()?
+    } else {
+        let raw: Vec<(Option<f64>, f64)> = closed.iter().map(|p| s.uv(*p)).collect();
+        let mut last_u = raw.iter().find_map(|r| r.0).unwrap_or(0.0);
+        let mut last_v = raw.first().map_or(0.0, |r| r.1);
+        let near = |x: f64, prev: f64, period: Option<f64>| period.map_or(x, |p| x - ((x - prev) / p).round() * p);
+        raw.iter().map(|&(u, v)| {
+            if let Some(u) = u { last_u = near(u, last_u, pu); }
+            last_v = near(v, last_v, pv);
+            (last_u, last_v)
+        }).collect()
+    };
+    let turns = |a: f64, b: f64, period: Option<f64>| period.map_or(0, |p| ((b - a) / p).round() as i32);
     let (first, end) = (out.first().copied().unwrap_or((0.0, 0.0)), out.last().copied().unwrap_or((0.0, 0.0)));
-    (out, turns(first.0, end.0, periodic_u), turns(first.1, end.1, periodic_v))
+    let (tu, tv) = (turns(first.0, end.0, pu), turns(first.1, end.1, pv));
+    Ok((out, tu, tv))
 }
 
 /// The face's share of the volume.
@@ -140,7 +193,7 @@ fn flux(face: &Face) -> Result<f64, String> {
             _ => Err("a face with no boundary that is not a whole sphere or torus".to_string()),
         };
     }
-    let loops: Vec<(Vec<(f64, f64)>, i32, i32)> = face.loops.iter().filter(|l| l.len() > 1).map(|l| unwrap(s, l)).collect();
+    let loops: Vec<(Vec<(f64, f64)>, i32, i32)> = face.loops.iter().filter(|l| l.len() > 1).map(|l| unwrap(s, l)).collect::<Result<_, _>>()?;
     let winds_u: i32 = loops.iter().map(|l| l.1).sum();
     let winds_v = loops.iter().any(|l| l.2 != 0);
     // a sphere bounded only by its own seam (one meridian, out and back) is the whole sphere
@@ -149,6 +202,10 @@ fn flux(face: &Face) -> Result<f64, String> {
             return Ok(sense * (4.0 / 3.0 * PI * r.powi(3)));
         }
     }
+    if matches!(s, Surface::Free(_)) && winds_u != 0 {
+        return Err("a spline or swept face that closes on a pole is not built".to_string());
+    }
+    let (breaks_u, breaks_v) = (s.breaks(true), s.breaks(false));
     let base_v = match s {
         // a cap holds a pole: the direction of its rim (seen about the surface's own normal) says which
         Surface::Sphere(..) if winds_u != 0 => if (winds_u as f64) * sense > 0.0 { PI / 2.0 } else { -PI / 2.0 },
@@ -163,10 +220,10 @@ fn flux(face: &Face) -> Result<f64, String> {
             let ((ua, va), (ub, vb)) = (w[0], w[1]);
             let (um, vm) = ((ua + ub) / 2.0, (va + vb) / 2.0);
             if winds_v {
-                let g = |u: f64, v: f64| integrate(base_u, u, |t| s.integrand(t, v));
+                let g = |u: f64, v: f64| integrate_split(base_u, u, &breaks_u, |t| s.integrand(t, v));
                 total += (g(ua, va) + 4.0 * g(um, vm) + g(ub, vb)) / 6.0 * (vb - va);
             } else {
-                let h = |u: f64, v: f64| integrate(base_v, v, |t| s.integrand(u, t));
+                let h = |u: f64, v: f64| integrate_split(base_v, v, &breaks_v, |t| s.integrand(u, t));
                 total -= (h(ua, va) + 4.0 * h(um, vm) + h(ub, vb)) / 6.0 * (ub - ua);
             }
         }
@@ -217,6 +274,64 @@ impl Reader<'_> {
         let x = if id_of(e.args.get(3)).is_some() { self.triple(e.args.get(3))? } else if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         Frame::new(o, z, x).ok_or_else(|| "a placement with no direction".to_string())
     }
+    /// arguments of a named part of a complex entity
+    fn part<'e>(e: &'e Ent, name: &str) -> Option<&'e [Val]> { e.parts.iter().find(|p| p.0 == name).map(|p| p.1.as_slice()) }
+    fn numbers(v: Option<&Val>) -> Vec<f64> { match v { Some(Val::List(l)) => l.iter().filter_map(|x| num(Some(x))).collect(), _ => Vec::new() } }
+    fn knots(mults: Option<&Val>, values: Option<&Val>) -> Vec<f64> {
+        Self::numbers(mults).iter().zip(Self::numbers(values)).flat_map(|(m, k)| std::iter::repeat(k).take(*m as usize)).collect()
+    }
+    fn points(&self, v: Option<&Val>) -> Result<Vec<P>, String> {
+        match v { Some(Val::List(l)) => l.iter().map(|x| self.point(Some(x))).collect(), _ => Err("a list of control points is missing".to_string()) }
+    }
+
+    fn curve(&self, e: &Ent) -> Result<Curve, String> {
+        let spline = |degree: Option<&Val>, ctrl: Option<&Val>, mults: Option<&Val>, knots: Option<&Val>, weights: Option<&Val>| -> Result<Curve, String> {
+            let ctrl = self.points(ctrl)?;
+            let degree = num(degree).ok_or("a spline without its degree")? as usize;
+            let knots = Self::knots(mults, knots);
+            let weights = weights.map_or_else(|| vec![1.0; ctrl.len()], |w| Self::numbers(Some(w)));
+            if knots.len() != ctrl.len() + degree + 1 || weights.len() != ctrl.len() { return Err("a spline curve whose knots do not fit its points".to_string()); }
+            Ok(Curve::Spline { degree, ctrl, weights, knots })
+        };
+        let conic = |a: usize, b: usize| -> Result<Curve, String> {
+            let len = |i: usize| num(e.args.get(i)).map(|x| x * self.k).ok_or_else(|| format!("{} without its radius", e.name));
+            Ok(Curve::Conic { f: self.frame(e.args.get(1))?, a: len(a)?, b: len(b)? })
+        };
+        match e.name.as_str() {
+            "LINE" => {
+                let vector = self.ent(e.args.get(2))?;
+                let d = self.triple(vector.args.get(1))?;
+                let size = num(vector.args.get(2)).unwrap_or(1.0) * self.k;
+                Ok(Curve::Line { o: self.point(e.args.get(1))?, d: d.map(|x| x * size) })
+            }
+            "CIRCLE" => conic(2, 2),
+            "ELLIPSE" => conic(2, 3),
+            "B_SPLINE_CURVE_WITH_KNOTS" => spline(e.args.get(1), e.args.get(2), e.args.get(6), e.args.get(7), None),
+            "COMPLEX" => {
+                let base = Self::part(e, "B_SPLINE_CURVE").ok_or("a complex curve that is not a spline")?;
+                let knots = Self::part(e, "B_SPLINE_CURVE_WITH_KNOTS").ok_or("a spline curve without knots")?;
+                spline(base.first(), base.get(1), knots.first(), knots.get(1), Self::part(e, "RATIONAL_B_SPLINE_CURVE").and_then(|w| w.first()))
+            }
+            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE" => self.curve(self.ent(e.args.get(1))?),
+            other => Err(format!("a {other} curve is not built")),
+        }
+    }
+
+    fn spline_surface(&self, degrees: (Option<&Val>, Option<&Val>), ctrl: Option<&Val>, mults: (Option<&Val>, Option<&Val>), knots: (Option<&Val>, Option<&Val>), weights: Option<&Val>) -> Result<Surface, String> {
+        let control: Vec<Vec<P>> = match ctrl { Some(Val::List(rows)) => rows.iter().map(|r| self.points(Some(r))).collect::<Result<_, _>>()?, _ => return Err("a spline surface without control points".to_string()) };
+        let (du, dv) = (num(degrees.0).ok_or("no u degree")? as usize, num(degrees.1).ok_or("no v degree")? as usize);
+        let (ku, kv) = (Self::knots(mults.0, knots.0), Self::knots(mults.1, knots.1));
+        let weights: Vec<Vec<f64>> = match weights {
+            Some(Val::List(rows)) => rows.iter().map(|r| Self::numbers(Some(r))).collect(),
+            _ => control.iter().map(|r| vec![1.0; r.len()]).collect(),
+        };
+        let nv = control.first().map_or(0, |r| r.len());
+        if nv == 0 || control.iter().any(|r| r.len() != nv) || ku.len() != control.len() + du + 1 || kv.len() != nv + dv + 1 || weights.len() != control.len() || weights.iter().any(|r| r.len() != nv) {
+            return Err("a spline surface whose knots or weights do not fit its points".to_string());
+        }
+        Ok(Surface::Free(Rc::new(Free::Spline { du, dv, control, weights, ku, kv })))
+    }
+
     fn surface(&self, v: Option<&Val>) -> Result<Surface, String> {
         let e = self.ent(v)?;
         let f = || self.frame(e.args.get(1));
@@ -230,6 +345,25 @@ impl Reader<'_> {
             }
             "SPHERICAL_SURFACE" => Ok(Surface::Sphere(f()?, len(2)?)),
             "TOROIDAL_SURFACE" => Ok(Surface::Torus(f()?, len(2)?, len(3)?)),
+            "B_SPLINE_SURFACE_WITH_KNOTS" => self.spline_surface((e.args.get(1), e.args.get(2)), e.args.get(3), (e.args.get(8), e.args.get(9)), (e.args.get(10), e.args.get(11)), None),
+            "COMPLEX" => {
+                let base = Self::part(e, "B_SPLINE_SURFACE").ok_or("a complex surface that is not a spline")?;
+                let k = Self::part(e, "B_SPLINE_SURFACE_WITH_KNOTS").ok_or("a spline surface without knots")?;
+                self.spline_surface((base.first(), base.get(1)), base.get(2), (k.first(), k.get(1)), (k.get(2), k.get(3)), Self::part(e, "RATIONAL_B_SPLINE_SURFACE").and_then(|w| w.first()))
+            }
+            "SURFACE_OF_LINEAR_EXTRUSION" => {
+                let profile = self.curve(self.ent(e.args.get(1))?)?;
+                let vector = self.ent(e.args.get(2))?;
+                Ok(Surface::Free(Rc::new(Free::Extrusion { profile, dir: self.triple(vector.args.get(1))? })))
+            }
+            "SURFACE_OF_REVOLUTION" => {
+                let profile = self.curve(self.ent(e.args.get(1))?)?;
+                let placement = self.ent(e.args.get(2))?;
+                let (origin, axis) = (self.point(placement.args.get(1))?, self.triple(placement.args.get(2))?);
+                let n = dot(axis, axis).sqrt();
+                if n < 1e-12 { return Err("a revolution without an axis".to_string()); }
+                Ok(Surface::Free(Rc::new(Free::Revolution { profile, origin, axis: axis.map(|x| x / n) })))
+            }
             other => Err(format!("a {other} surface is not built")),
         }
     }
@@ -237,7 +371,8 @@ impl Reader<'_> {
         let o = self.ents.get(&oriented).ok_or("an edge is missing")?;
         let ec = self.ent(o.args.get(3))?;
         let (a, b) = (self.vertex(ec.args.get(1))?, self.vertex(ec.args.get(2))?);
-        let curve = self.ent(ec.args.get(3))?;
+        let mut curve = self.ent(ec.args.get(3))?;
+        while matches!(curve.name.as_str(), "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE") { curve = self.ent(curve.args.get(1))?; }
         let along_curve = !no(ec.args.get(4));
         let mut pts = match curve.name.as_str() {
             "LINE" => (0..=64).map(|i| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * i as f64 / 64.0)).collect::<Loop>(),
@@ -246,7 +381,7 @@ impl Reader<'_> {
                 let r = num(curve.args.get(2)).ok_or("a circle without its radius")? * self.k;
                 if along_curve { arc(&f, r, a, b) } else { let mut p = arc(&f, r, b, a); p.reverse(); p }
             }
-            other => return Err(format!("a {other} edge is not built")),
+            _ => self.curve(curve)?.between(a, b, along_curve),
         };
         if no(o.args.get(4)) { pts.reverse(); }
         Ok(pts)

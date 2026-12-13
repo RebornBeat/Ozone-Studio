@@ -42,6 +42,7 @@ mod capture;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
+mod freeform; // 2026-12-13: spline / swept surfaces and curves for the volume
 mod solid; // 2026-12-13: native STEP solid volume (planes, cylinders, cones, spheres, tori)
 mod brep;   // C2b (EDITED 2026-11-25): native OpenCASCADE .brp text reader
 mod iges;   // C3 (EDITED 2026-11-25): native IGES reader

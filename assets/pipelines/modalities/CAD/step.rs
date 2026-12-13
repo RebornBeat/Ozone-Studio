@@ -231,7 +231,7 @@ pub fn brep(text: &str) -> Brep {
     for body in b.bodies.clone() {
         // the general integral (any trim); the earlier closed form for planes and full bands stays as the fallback
         match super::solid::step_volume(&ents, &body.faces, k).or_else(|why| body_volume_mm3(&b, &body).map_err(|_| why)) {
-            Ok(v) if body.closed => b.notes.push(format!("body #{}: volume {v:.3} mm³ (integrated over planes, cylinders, cones, spheres, tori)", body.id)),
+            Ok(v) if body.closed => b.notes.push(format!("body #{}: volume {v:.3} mm³ (integrated over its faces)", body.id)),
             Ok(_) => b.notes.push(format!("body #{}: no volume — the body is not closed", body.id)),
             Err(why) => b.notes.push(format!("body #{}: no volume — {why}", body.id)),
         }
