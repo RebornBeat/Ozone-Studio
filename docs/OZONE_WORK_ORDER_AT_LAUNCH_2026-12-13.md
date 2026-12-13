@@ -228,7 +228,7 @@ Operator asks:
       wrongly marked invented / canned / dropped / real.
 - [ ] Review ZCode's modality work and mine for numbers worked out by hand; replace each expectation with an independent reference.
 - [ ] Review every modality's action arms again, not only the rows the register lists.
-- [ ] Confirmation requests UI: the look and the buttons are dated. The listed ones are from October / November, matched on "child" / "minor"
+- [ ] Confirmation requests UI (restyled 2026-12-13, not type-checked; the matching review is still open): the look and the buttons are dated. The listed ones are from October / November, matched on "child" / "minor"
       for a clock model, and their judgement failed (0 of 1 chunks) — show that, and review the matching.
 - [ ] Link docs/, the source and pipeline folders and the transcript digests into the workspace so they are graphed.
 - [ ] Create or refine methodologies from the project guides (zero-shot expansion, call-site review, live surgery, test guides, span-out,
@@ -242,7 +242,8 @@ Seen live, not fixed:
 - [ ] OpenRouter free daily quota runs out; local bitnet is slow.
 - [ ] audio chords not compared on real music; EKF / UKF noise values not fitted; thresholds of today's rules not calibrated.
 Today's changes not yet checked:
-- [ ] Fields that became absent (null) may still be read as numbers by the UI, the host or other pipelines; `notes` is not shown anywhere.
+- [ ] Fields that became absent: no reader found outside their pipelines (name search of host, UI, general and consciousness crates); `notes` is
+      still not shown anywhere.
 - [ ] The desktop AppImage must be repackaged to carry the connect retry and lane settings (the web build alone does not).
 - [ ] uidocument/py needs the pyo3 crate.
 - [ ] Release the file claims held in the shared context.
