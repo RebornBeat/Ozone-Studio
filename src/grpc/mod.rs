@@ -4923,6 +4923,9 @@ async fn set_config(
         if let Some(n) = updates.get("pipelines").and_then(|p| p.get("graph_lanes")).and_then(|v| v.as_u64()).filter(|n| *n >= 1) {
             runtime.config.pipelines.graph_lanes = n as usize;
         }
+        if let Some(n) = updates.get("pipelines").and_then(|p| p.get("max_concurrent_pipelines")).and_then(|v| v.as_u64()).filter(|n| *n >= 1) {
+            runtime.config.pipelines.max_concurrent_pipelines = n as usize;
+        }
         // per-workspace / per-project caps: {"<id>": n} sets, {"<id>": null} removes
         for (key, project) in [("graph_lanes_workspace", false), ("graph_lanes_project", true)] {
             if let Some(m) = updates.get("pipelines").and_then(|p| p.get(key)).and_then(|v| v.as_object()) {
@@ -5440,7 +5443,10 @@ async fn orchestrate(
             // Build under the guard, DROP it, then walk: a walk must never hold the runtime lock.
             let prepared = { runtime_handle.read().await.prepare_orchestration(pipeline_input, user_id, device_id).await };
             let outcome = match prepared {
-                Ok((orchestrator, request)) => Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await)),
+                Ok((orchestrator, request)) => {
+                    let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
+                    Ok(crate::OzoneRuntime::output_from_response(crate::pipeline::gate::with_scope(project, workspace, orchestrator.orchestrate(request)).await))
+                }
                 Err(e) => Err(e),
             };
             let summary = match &outcome {
@@ -5539,7 +5545,10 @@ async fn orchestrate(
         // Build under the guard, DROP it, then walk: a walk must never hold the runtime lock.
         let prepared = { runtime_handle.read().await.prepare_orchestration(pipeline_input, user_id, device_id).await };
         let outcome = match prepared {
-            Ok((orchestrator, request)) => Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await)),
+            Ok((orchestrator, request)) => {
+                    let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
+                    Ok(crate::OzoneRuntime::output_from_response(crate::pipeline::gate::with_scope(project, workspace, orchestrator.orchestrate(request)).await))
+                }
             Err(e) => Err(e),
         };
         match &outcome {

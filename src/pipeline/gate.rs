@@ -33,7 +33,7 @@
 //! only orders the START. Queue depth and wait times are real metrics
 //! (take_snapshot) for the monitor — never fabricated.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -46,7 +46,41 @@ pub enum CallPriority {
     Loop,
 }
 
+tokio::task_local! {
+    /// (project id, workspace id) the work belongs to; 0 = none. Like the call tier, a `tokio::spawn`ed future does not inherit it.
+    pub static CALL_SCOPE: (u64, u64);
+}
+
+/// Run `f` as work of this project / workspace, so their lane caps apply to the pipeline calls it makes.
+pub async fn with_scope<F: std::future::Future>(project_id: u64, workspace_id: u64, f: F) -> F::Output {
+    CALL_SCOPE.scope((project_id, workspace_id), f).await
+}
+
+/// The lane a call waits in: its task's (the walk's trace), in order of arrival.
+fn current_lane() -> String {
+    crate::trace::current_trace().map(|t| t.trace_id).unwrap_or_else(|| "untraced".to_string())
+}
+
+/// Next waiter of one tier: the head of each lane whose scope has room; among those the lane served longest ago (ties: arrival).
+fn next_in_tier(tier: &VecDeque<Waiter>, served: &HashMap<String, u64>, used: &HashMap<String, usize>, caps: &HashMap<String, usize>) -> Option<usize> {
+    let mut seen = std::collections::HashSet::new();
+    let mut best: Option<(u64, u64, usize)> = None;
+    for (pos, w) in tier.iter().enumerate() {
+        if !seen.insert(w.lane.as_str()) || caps.get(&w.scope).is_some_and(|cap| used.get(&w.scope).copied().unwrap_or(0) >= *cap) {
+            continue;
+        }
+        let key = (served.get(&w.lane).copied().unwrap_or(0), w.seq, pos);
+        if best.map_or(true, |b| key < b) {
+            best = Some(key);
+        }
+    }
+    best.map(|(_, _, pos)| pos)
+}
+
 struct Waiter {
+    lane: String,
+    /// "global", "project:<id>" or "workspace:<id>" — the scope whose cap it counts against
+    scope: String,
     priority: CallPriority,
     seq: u64,
     enqueued_at: Instant,
@@ -66,6 +100,12 @@ pub struct OrderedPipelineGate {
 
 struct GateInner {
     active: usize,
+    /// caps of the scopes that have their own lanes; a scope not listed is bounded by `max_active` only
+    caps: HashMap<String, usize>,
+    used: HashMap<String, usize>,
+    /// lane → grant counter when it was last served (turn-taking between tasks)
+    served: HashMap<String, u64>,
+    grants: u64,
     /// FIFO per tier; User drained before Lane, Lane before Loop.
     waiters: [VecDeque<Waiter>; 3],
     total_enqueued: u64,
@@ -101,6 +141,10 @@ impl OrderedPipelineGate {
             age_grant_ms: AGE_GRANT_DEFAULT_MS,
             inner: Mutex::new(GateInner {
                 active: 0,
+                caps: HashMap::new(),
+                used: HashMap::new(),
+                served: HashMap::new(),
+                grants: 0,
                 waiters: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
                 total_enqueued: 0,
                 total_executed: 0,
@@ -111,94 +155,78 @@ impl OrderedPipelineGate {
         }
     }
 
-    /// Enqueue the call and await its turn. ALWAYS resolves — nothing is
-    /// rejected or skipped; the only delay is the wait for a slot in
-    /// proper order.
-    pub async fn admit(&self, priority: CallPriority) -> AdmissionTicket {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let seq = self
-            .next_seq
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut granted = false;
-        {
-            let mut g = self.inner.lock().unwrap();
-            g.total_enqueued += 1;
-            if g.active < self.max_active && g.waiters.iter().all(|q| q.is_empty()) {
-                g.active += 1;
-                g.total_executed += 1;
-                granted = true;
-            } else {
-                let t = tier_index(priority);
-                g.waiters[t].push_back(Waiter {
-                    priority,
-                    seq,
-                    enqueued_at: Instant::now(),
-                    tx,
-                });
+    /// Lane caps per scope ("project:<id>" / "workspace:<id>"). `max_active` stays the ceiling over all of them.
+    pub fn set_scope_caps(&self, caps: HashMap<String, usize>) {
+        let mut g = self.inner.lock().unwrap();
+        g.caps = caps.into_iter().map(|(k, v)| (k, v.max(1))).collect();
+        self.dispatch(&mut g);
+    }
+
+    fn scope_of(g: &GateInner) -> String {
+        let (project, workspace) = CALL_SCOPE.try_with(|s| *s).unwrap_or((0, 0));
+        [format!("project:{project}"), format!("workspace:{workspace}")].into_iter().find(|k| g.caps.contains_key(k)).unwrap_or_else(|| "global".to_string())
+    }
+
+    fn grant(g: &mut GateInner, w: Waiter) {
+        if w.tx.is_closed() {
+            return; // cancelled while queued: it takes no slot
+        }
+        g.active += 1;
+        g.total_executed += 1;
+        g.grants += 1;
+        *g.used.entry(w.scope.clone()).or_insert(0) += 1;
+        g.served.insert(w.lane, g.grants);
+        g.total_wait_ms_peak = g.total_wait_ms_peak.max(w.enqueued_at.elapsed().as_millis() as u64);
+        let _ = w.tx.send(());
+    }
+
+    /// Fill free slots: User → Lane → Loop; inside a tier one lane per task, turns taken, arrival order kept within a lane.
+    fn dispatch(&self, g: &mut GateInner) {
+        while g.active < self.max_active {
+            // STARVATION BOUND: the oldest aged waiter goes first (it is also the head of its lane)
+            let aged = g.waiters.iter().enumerate()
+                .flat_map(|(t, q)| q.iter().enumerate().map(move |(p, w)| (w.seq, t, p, w.enqueued_at)))
+                .filter(|x| x.3.elapsed() >= self.age_grant())
+                .min_by_key(|x| x.0);
+            if let Some((_, t, pos, _)) = aged {
+                if let Some(w) = g.waiters[t].remove(pos) {
+                    g.total_overflow_grants += 1;
+                    Self::grant(g, w);
+                }
+                continue;
             }
-        }
-        if !granted {
-            let _ = rx.await; // released by release() — lost-wakeup-proof:
-                              // the sender exists in the queue before we
-                              // await, so the ordering can never race.
-        }
-        AdmissionTicket {
-            enqueued_at: Instant::now(),
-            gate: self,
+            let next = (0..3).find_map(|t| next_in_tier(&g.waiters[t], &g.served, &g.used, &g.caps).map(|p| (t, p)));
+            let Some((t, pos)) = next else { return };
+            if let Some(w) = g.waiters[t].remove(pos) {
+                Self::grant(g, w);
+            }
         }
     }
 
-    /// Release a slot and wake the next waiter in proper order (User →
-    /// Lane → Loop, FIFO within tier).
-    pub fn release(&self) {
-        let mut guard = self.inner.lock().unwrap();
-        let g = &mut *guard;
+    /// Enqueue the call and await its turn. ALWAYS resolves — nothing is rejected or skipped; the only delay is the wait for a slot.
+    pub async fn admit(&self, priority: CallPriority) -> AdmissionTicket<'_> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let seq = self.next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let scope = {
+            let mut g = self.inner.lock().unwrap();
+            g.total_enqueued += 1;
+            let scope = Self::scope_of(&g);
+            g.waiters[tier_index(priority)].push_back(Waiter { lane: current_lane(), scope: scope.clone(), priority, seq, enqueued_at: Instant::now(), tx });
+            self.dispatch(&mut g);
+            scope
+        };
+        let _ = rx.await; // the sender is in the queue (or already fired), so the wake-up cannot be lost
+        AdmissionTicket { scope, enqueued_at: Instant::now(), gate: self }
+    }
+
+    /// Release a slot of this scope and hand free slots to the next waiters.
+    fn release(&self, scope: &str) {
+        let mut g = self.inner.lock().unwrap();
         g.active = g.active.saturating_sub(1);
-        // STARVATION BOUND: a waiter older than AGE_GRANT_AFTER is granted
-        // ahead of the tier order (still oldest-first among aged). Under any
-        // turnover faster than the threshold, tier priority is untouched;
-        // past it, no tier starves and no nested-callback chain stays
-        // circularly blocked.
-        let mut aged: Option<(usize, usize)> = None; // (tier, position)
-        let mut oldest: Option<Instant> = None;
-        for (t, tier) in g.waiters.iter().enumerate() {
-            for (pos, w) in tier.iter().enumerate() {
-                if w.enqueued_at.elapsed() >= self.age_grant()
-                    && oldest.map_or(true, |o| w.enqueued_at < o)
-                {
-                    aged = Some((t, pos));
-                    oldest = Some(w.enqueued_at);
-                }
-            }
+        if let Some(n) = g.used.get_mut(scope) {
+            *n = n.saturating_sub(1);
         }
-        if let Some((t, pos)) = aged {
-            if let Some(w) = g.waiters[t].remove(pos) {
-                if !w.tx.is_closed() {
-                    g.active += 1;
-                    g.total_executed += 1;
-                    g.total_overflow_grants += 1;
-                    let _ = w.tx.send(());
-                    return;
-                }
-            }
-        }
-        // Drain in priority order. A waiter whose caller was cancelled while queued
-        // has a closed sender; granting it would take a slot no ticket will ever return.
-        for tier in g.waiters.iter_mut() {
-            while let Some(w) = tier.pop_front() {
-                if w.tx.is_closed() {
-                    continue;
-                }
-                g.active += 1;
-                g.total_executed += 1;
-                let wait = w.enqueued_at.elapsed().as_millis() as u64;
-                if wait > g.total_wait_ms_peak {
-                    g.total_wait_ms_peak = wait;
-                }
-                let _ = w.tx.send(());
-                return;
-            }
-        }
+        self.dispatch(&mut g);
     }
 
     /// Grant every waiter older than AGE_GRANT_AFTER, even past max_active
@@ -222,11 +250,9 @@ impl OrderedPipelineGate {
                 if w.tx.is_closed() {
                     continue; // cancelled while queued: no slot accounting
                 }
-                g.active += 1;
-                g.total_executed += 1;
                 g.total_overflow_grants += 1;
                 granted += 1;
-                let _ = w.tx.send(());
+                Self::grant(g, w);
                 // do not advance pos: the next element shifted into it
             }
         }
@@ -309,6 +335,7 @@ pub struct GateSnapshot {
 /// to the next waiter in order. Forgetting to release would wedge the gate,
 /// so the ticket releases on Drop.
 pub struct AdmissionTicket<'a> {
+    scope: String,
     enqueued_at: Instant,
     gate: &'a OrderedPipelineGate,
 }
@@ -321,13 +348,28 @@ impl AdmissionTicket<'_> {
 
 impl Drop for AdmissionTicket<'_> {
     fn drop(&mut self) {
-        self.gate.release();
+        self.gate.release(&self.scope);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn waiter(lane: &str, scope: &str, seq: u64) -> Waiter {
+        Waiter { lane: lane.into(), scope: scope.into(), priority: CallPriority::User, seq, enqueued_at: Instant::now(), tx: tokio::sync::oneshot::channel().0 }
+    }
+
+    #[test]
+    fn tasks_take_turns_keep_their_order_and_respect_scope_caps() {
+        let q: VecDeque<Waiter> = [waiter("a", "global", 1), waiter("a", "global", 2), waiter("b", "project:7", 3)].into();
+        let (none, caps): (HashMap<String, u64>, HashMap<String, usize>) = (HashMap::new(), [("project:7".to_string(), 1)].into());
+        assert_eq!(next_in_tier(&q, &none, &HashMap::new(), &caps), Some(0), "first come: lane a's head");
+        let served: HashMap<String, u64> = [("a".to_string(), 1)].into();
+        assert_eq!(next_in_tier(&q, &served, &HashMap::new(), &caps), Some(2), "a was just served: b's turn, ahead of a's second call");
+        let full: HashMap<String, usize> = [("project:7".to_string(), 1)].into();
+        assert_eq!(next_in_tier(&q, &served, &full, &caps), Some(0), "b's project is at its cap");
+    }
 
     #[test]
     fn grants_immediately_when_slots_free() {

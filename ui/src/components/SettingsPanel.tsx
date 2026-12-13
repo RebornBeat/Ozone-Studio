@@ -162,6 +162,7 @@ export const SettingsPanel: React.FC = () => {
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [graphLanes, setGraphLanes] = useState<number>(4);
+  const [maxPipelines, setMaxPipelines] = useState<number>(10);
   const [wsLanes, setWsLanes] = useState<LaneCaps>({});
   const [projectLanes, setProjectLanes] = useState<LaneCaps>({});
   const [saved, setSaved] = useState(false);
@@ -242,6 +243,7 @@ export const SettingsPanel: React.FC = () => {
         setModels(cfg?.models ?? {});
         setVoice(cfg?.voice ?? {});
         setGraphLanes(cfg?.pipelines?.graph_lanes ?? 4);
+        setMaxPipelines(cfg?.pipelines?.max_concurrent_pipelines ?? 10);
         setWsLanes(cfg?.pipelines?.graph_lanes_workspace ?? {});
         setProjectLanes(cfg?.pipelines?.graph_lanes_project ?? {});
         setConsciousness(cfg?.consciousness ?? {});
@@ -307,7 +309,7 @@ export const SettingsPanel: React.FC = () => {
         openrouter_pool_size: models.openrouter_pool_size,
         workspace_fallbacks: models.workspace_fallbacks,
       },
-      pipelines: { graph_lanes: graphLanes, graph_lanes_workspace: wsLanes, graph_lanes_project: projectLanes },
+      pipelines: { max_concurrent_pipelines: maxPipelines, graph_lanes: graphLanes, graph_lanes_workspace: wsLanes, graph_lanes_project: projectLanes },
       voice: {
         enabled: voice.enabled ?? false,
         backend: voice.backend ?? "whisper_rs",
@@ -904,6 +906,10 @@ export const SettingsPanel: React.FC = () => {
                 value={graphLanes}
                 onChange={(e) => setGraphLanes(Math.max(1, Number(e.target.value) || 1))}
               />
+            </div>
+            <div className="ofield">
+              <label>Pipelines at once, all scopes together (applies at next host start)</label>
+              <input className="oinput" type="number" min={1} value={maxPipelines} onChange={(e) => setMaxPipelines(Math.max(1, Number(e.target.value) || 1))} />
             </div>
             <ScopedLanes scope="Workspace" caps={wsLanes} onChange={setWsLanes} />
             <ScopedLanes scope="Project" caps={projectLanes} onChange={setProjectLanes} />

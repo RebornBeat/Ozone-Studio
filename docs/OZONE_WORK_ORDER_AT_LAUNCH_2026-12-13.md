@@ -157,7 +157,9 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
 - [x] Graph building: one lane per modality, own pools and caps per workspace / project, global otherwise; Settings. EDITED, NOT compiled.
 - [ ] Walk attached files are processed one after another (orchestrator STEP 0): lanes per modality, results kept in attachment order.
 - [ ] Embedded-modality detection asks for one occurrence at a time: independent chunks can run in their own lanes.
-- [ ] The pipeline gate (`max_concurrent_pipelines`, user → batch → loop) is global only: per workspace / project shares.
+- [x] Pipeline gate: one lane per task (order kept inside it, tasks take turns), project / workspace caps inside the global ceiling. EDITED, NOT compiled.
+- [ ] Scope reaches the gate from /orchestrate only; loops, reruns, attached-file and AMT spawns must carry it too (task-locals do not cross spawn).
+- [ ] Nested model calls come back through the host: confirm they keep the caller's task lane and scope.
 - [ ] Meta and background loops share the gate's lowest tier with graph building: own share so neither starves the other.
 - [ ] Model calls are bounded by the provider's quota and, for local bitnet, by 4 cores: width per model entry, not one global width.
 - [ ] Concurrent votes (OZONE_OPT_CONCURRENT_VOTES): confirm what is on and measure it per provider.

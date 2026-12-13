@@ -363,6 +363,7 @@ impl PipelineExecutor {
                 let g = std::sync::Arc::new(crate::pipeline::gate::OrderedPipelineGate::new(
                     config.max_concurrent_pipelines,
                 ));
+                g.set_scope_caps(config.scope_caps());
                 g.spawn_keeper();
                 g
             },

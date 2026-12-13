@@ -498,10 +498,11 @@ pub struct PipelineConfig {
     pub builtin_path: String,
     pub custom_path: String,
     pub max_concurrent_pipelines: usize,
-    /// How many graph-building lanes run at once. There is one lane per modality (arrival order within it); this caps how many work together.
+    /// Ceiling on graph-building lanes working at once, over every pool. There is one lane per modality (arrival order within it).
     #[serde(default = "default_graph_lanes")]
     pub graph_lanes: usize,
-    /// A workspace with its own lane cap works in its own lanes, apart from the global ones (workspace container id → cap).
+    /// A workspace with its own lane cap (workspace container id → cap): at most that many, inside the global ceiling. Applies to graph
+    /// building and to the pipeline gate.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub graph_lanes_workspace: std::collections::BTreeMap<String, usize>,
     /// The same per project (project container id → cap); a project entry wins over its workspace's.
@@ -511,6 +512,13 @@ pub struct PipelineConfig {
 }
 
 impl PipelineConfig {
+    /// Every scoped cap, keyed as the pipeline gate and the graph lanes name scopes.
+    pub fn scope_caps(&self) -> std::collections::HashMap<String, usize> {
+        self.graph_lanes_project.iter().map(|(id, n)| (format!("project:{id}"), *n))
+            .chain(self.graph_lanes_workspace.iter().map(|(id, n)| (format!("workspace:{id}"), *n)))
+            .collect()
+    }
+
     /// The lane pool a file belongs to and how many of its lanes may work at once: project, else workspace, else global.
     pub fn lane_pool(&self, project_id: u64, workspace_id: u64) -> (String, usize) {
         if let Some(n) = self.graph_lanes_project.get(&project_id.to_string()) {
