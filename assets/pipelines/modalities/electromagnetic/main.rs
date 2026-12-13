@@ -1414,7 +1414,7 @@ fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_
     }
     if matches!(model, PropagationModel::ITU_R_P1546) {
         let h2 = rx_h.unwrap_or(10.0) as f64;
-        let link = p1546::Link { f_mhz: f_hz / 1e6, t: 50.0, heff: tx_h as f64, h2, r2: 10.0, area: p1546::Area::Rural, path: vec![(d_m as f64 / 1000.0, p1546::Zone::Land)], q: 50.0, ha: Some(tx_h as f64), hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, wa: None };
+        let link = p1546::Link { f_mhz: f_hz / 1e6, t: 50.0, heff: tx_h as f64, h2, r2: 10.0, area: p1546::Area::Rural, path: vec![(d_m as f64 / 1000.0, p1546::Zone::Land)], q: 50.0, ha: Some(tx_h as f64), hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, terrain_ends: None, wa: None };
         let r = p1546::field_strength(&link)?;
         let mut n = vec![format!("P.1546: land path, rural, 50% of time and locations, effective height = antenna height {tx_h} m; loss equivalent to {:.1} dB(uV/m) for 1 kW", r.e_dbuv_m)];
         if rx_h.is_none() { n.push("receiver height not stated: the 10 m reference height is used".to_string()); }

@@ -36,6 +36,8 @@ pub struct Link {
     pub theta_eff: Option<(f64, f64)>,
     /// a terrain profile was used to get the heights
     pub terrain_known: bool,
+    /// terrain height above sea level under the transmitter and under the receiver (m): the slant path runs between the antennas
+    pub terrain_ends: Option<(f64, f64)>,
     /// side of the square area for location variability (m), with a terrain profile
     pub wa: Option<f64>,
 }
@@ -191,7 +193,10 @@ fn zone_field(l: &Link, zone: Zone, h1: f64, d: f64, max_here: f64) -> f64 {
     e_sup * (q_inf - q_t) / (q_inf - q_sup) + e_inf * (q_t - q_sup) / (q_inf - q_sup)
 }
 
-fn d_slope(ha: f64, h2: f64, d: f64) -> f64 { (d * d + 1e-6 * (ha - h2).powi(2)).sqrt() }
+fn d_slope(ha: f64, h2: f64, d: f64, ends: Option<(f64, f64)>) -> f64 {
+    let (t, r) = ends.unwrap_or((0.0, 0.0));
+    (d * d + 1e-6 * ((ha + t) - (h2 + r)).powi(2)).sqrt()
+}
 
 pub fn field_strength(l: &Link) -> Result<Field, String> {
     let within = |v: f64, lo: f64, hi: f64, what: &str| if (lo..=hi).contains(&v) { Ok(()) } else { Err(format!("{what} {v} is outside {lo}–{hi}")) };
@@ -210,7 +215,7 @@ pub fn field_strength(l: &Link) -> Result<Field, String> {
     let d_land: f64 = path.iter().filter(|p| p.1 == Zone::Land).map(|p| p.0).sum();
     let d_sea: f64 = path.iter().filter(|p| p.1 != Zone::Land).map(|p| p.0).sum();
     let mut max_here = e_max(l.t, d_land, d_sea);
-    if let Some(ha) = l.ha { max_here += 20.0 * (total / d_slope(ha, l.h2, total)).log10(); }
+    if let Some(ha) = l.ha { max_here += 20.0 * (total / d_slope(ha, l.h2, total, l.terrain_ends)).log10(); }
     // Steps 6–10 per part, then Step 11 (mixed paths)
     let (mut land, mut sea) = (0.0, 0.0);
     for &(d_part, zone) in &path {
@@ -273,14 +278,14 @@ pub fn field_strength(l: &Link) -> Result<Field, String> {
         if nu > -0.7806 { e -= j(nu); }
     }
     if let Some(ha) = l.ha {
-        e += 20.0 * (d / d_slope(ha, l.h2, d)).log10(); // Step 16
+        e += 20.0 * (d / d_slope(ha, l.h2, d, l.terrain_ends)).log10(); // Step 16
         if total < 0.9999999999 {
             // Step 17: below 1 km
-            let slope = d_slope(ha, l.h2, total);
+            let slope = d_slope(ha, l.h2, total, l.terrain_ends);
             e = if total <= 0.04 {
                 106.9 - 20.0 * slope.log10()
             } else {
-                let (lo, hi) = (d_slope(ha, l.h2, 0.04), d_slope(ha, l.h2, 1.0));
+                let (lo, hi) = (d_slope(ha, l.h2, 0.04, l.terrain_ends), d_slope(ha, l.h2, 1.0, l.terrain_ends));
                 log_interp(106.9 - 20.0 * lo.log10(), e, lo, hi, slope)
             };
         }
@@ -305,7 +310,7 @@ mod tests {
     use super::*;
 
     fn link(f: f64, t: f64, heff: f64, d: f64) -> Link {
-        Link { f_mhz: f, t, heff, h2: 10.0, r2: 10.0, area: Area::Rural, path: vec![(d, Zone::Land)], q: 50.0, ha: None, hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, wa: None }
+        Link { f_mhz: f, t, heff, h2: 10.0, r2: 10.0, area: Area::Rural, path: vec![(d, Zone::Land)], q: 50.0, ha: None, hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, terrain_ends: None, wa: None }
     }
 
     /// At nominal frequency, time, height and distance, rural with a 10 m receiver, the result IS the tabulated value.
@@ -330,5 +335,53 @@ mod tests {
         assert!(at(600.0, 150.0, 22.0) > at(600.0, 150.0, 80.0), "weaker farther away");
         assert!(field_strength(&link(20.0, 50.0, 75.0, 10.0)).is_err());
         assert!(field_strength(&link(600.0, 60.0, 75.0, 10.0)).is_err());
+    }
+
+    /// The validation results shipped with the ITU-R approved implementation: inputs and expected outputs. They stay outside the
+    /// repository (~/ozone-data/ref/p1546/results, from github.com/eeveetza/p1546 matlab/validation_results). cargo test -- --ignored
+    #[test]
+    #[ignore = "needs the P.1546 validation result files in ~/ozone-data/ref/p1546/results"]
+    fn matches_the_approved_implementations_validation_results() {
+        let dir = format!("{}/ozone-data/ref/p1546/results", std::env::var("HOME").unwrap());
+        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_string_lossy().ends_with("_log.csv")).collect();
+        names.sort();
+        let (mut checked, mut off) = (0, Vec::new());
+        for path in &names {
+            let text = std::fs::read_to_string(path).unwrap().trim_start_matches('\u{feff}').to_string();
+            let sep = if text.lines().next().map_or(false, |l| l.contains(';')) { ';' } else { ',' }; // the files use either
+            let row = |key: &str| text.lines().find(|l| l.starts_with(key)).map(|l| l.split(sep).map(str::trim).collect::<Vec<_>>());
+            let num = |key: &str| row(key).and_then(|r| r.get(3).and_then(|v| v.parse::<f64>().ok()));
+            let need = |key: &str| num(key).unwrap_or_else(|| panic!("{path:?}: no {key}"));
+            let (mut parts, d) = (Vec::new(), need("Horizontal path length d"));
+            if let Some(v) = num("Land path").filter(|v| *v > 0.0) { parts.push((v, Zone::Land)); }
+            let sea_key = if row("Sea path").is_some() { "Sea path" } else { "See path" }; // spelt so in some files
+            if let Some(v) = num(sea_key).filter(|v| *v > 0.0) {
+                let zone = match row(sea_key).and_then(|r| r.get(1).map(|z| z.to_string())).as_deref() { Some("Warm") => Zone::Warm, _ => Zone::Cold };
+                parts.push((v, zone));
+            }
+            let area = match row("Rx clutter type").and_then(|r| r.get(3).map(|v| v.to_string())).as_deref() {
+                Some("Rural") => Area::Rural, Some("Suburban") => Area::Suburban, Some("Urban") => Area::Urban, Some("Dense Urban") => Area::DenseUrban, Some("Sea") => Area::Sea, other => panic!("{path:?}: area {other:?}"),
+            };
+            let (h1, ha, tca) = (need("Tx antenna height h1"), num("Tx antenna height a. g. ha"), num("Terrain clearance angle tca"));
+            // the end heights of the terrain profile the result was computed from, where that profile is held
+            let stem = path.file_name().unwrap().to_string_lossy().rsplitn(3, '_').nth(2).unwrap_or("").to_string();
+            let terrain_ends = std::fs::read_to_string(format!("{dir}/../profiles/{stem}.csv")).ok().and_then(|p| {
+                let heights: Vec<f64> = p.lines().skip_while(|l| !l.contains("Begin of Profile")).skip(1).take_while(|l| !l.contains("End of Profile"))
+                    .filter(|l| !l.starts_with("Number")).filter_map(|l| l.split(',').nth(1)?.trim().parse().ok()).collect();
+                heights.first().copied().zip(heights.last().copied())
+            });
+            let link = Link {
+                f_mhz: need("Frequency f"), t: need("Percentage time t"), heff: h1, h2: need("Rx antenna height a. g. h2"), r2: need("Rx clutter height R2"), area, path: parts,
+                q: need("Percentage location q"), ha, hb: (d < 15.0).then_some(h1), r1: num("Tx clutter height R1"), tca,
+                theta_eff: num("Tx effective TCA").zip(tca), terrain_known: true, terrain_ends, wa: num("Square area width wa"),
+            };
+            let got = field_strength(&link).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let power = 10.0 * need("Tx Power").log10();
+            let (want_e, want_l) = (need("Resulting field strength for given PTx"), need("Resulting basic transmission loss"));
+            checked += 1;
+            let worst = (got.e_dbuv_m + power - want_e).abs().max((got.loss_db - want_l).abs());
+            if !(worst <= 0.01) { off.push(format!("{}: d={d} got {:.4} / {:.4}, expected {want_e:.4} / {want_l:.4}", path.file_name().unwrap().to_string_lossy(), got.e_dbuv_m + power, got.loss_db)); }
+        }
+        assert!(checked >= 50 && off.is_empty(), "{} of {checked} differ by more than 0.01 dB:\n{}", off.len(), off.join("\n"));
     }
 }

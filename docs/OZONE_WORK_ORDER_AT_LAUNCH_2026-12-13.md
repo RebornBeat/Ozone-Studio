@@ -354,3 +354,10 @@ AFTER THE BUILD, together and monitored:
       geospatial, kinematics, CAD, uidocument. None yet: image, audio, sound, video, 3D, depth, thermal, hyperspectral, radar, sonar,
       electromagnetic, EEG, BCI, IMU, haptic.
 
+## 23. First build and tests of the 2026-12-13 edits
+- 33 changed pipeline crates: check, tests and release build pass. Host: tests pass, release built. UI: type-check passes.
+- P.528 matches ITU's tables (three tables, > 300 values, within 0.15 dB). P.1546 matches all 54 validation results of the approved
+  implementation within 0.01 dB (field strength and loss), terrain end heights included.
+- STEP volume on a real file (608ZZ bearing): 2242.934 mm3, equal to an independent solid-of-revolution calculation; volume_mm3 filled.
+- [ ] IGES volume and STEP spline / swept surfaces: unit-tested only, no real file held. Host NOT yet started or exercised live.
+
