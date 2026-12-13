@@ -557,7 +557,9 @@ mod tests {
         let r = function_flows(src);
         let outer = r.iter().find(|f| f.name == "outer").unwrap();
         assert!(has(outer, "items", "m", "Transformation"));
-        assert!(!outer.flows.iter().any(|x| x.from == "k"), "the arrow parameter shadows and an object key is not a read");
+        // the only real read of the outer `k` is the member write: nothing reaches `m` (arrow parameter shadows) or `o` (object key)
+        let from_k: Vec<&str> = outer.flows.iter().filter(|x| x.from == "k").map(|x| x.to.as_str()).collect();
+        assert_eq!(from_k, vec!["this.v"], "the arrow parameter shadows and an object key is not a read");
         assert!(!outer.flows.iter().any(|x| x.to == "q" || x.to == "v"));
         assert!(has(outer, "k", "this.v", "PassThrough"), "a member write targets the dotted chain");
         assert!(has(outer, "items", "p", "PassThrough"), "a destructured binding receives from the right-hand side");

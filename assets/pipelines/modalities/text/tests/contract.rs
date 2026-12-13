@@ -19,6 +19,7 @@ fn bin_path() -> Option<std::path::PathBuf> {
 }
 
 #[test]
+#[ignore = "needs a model: Analyze votes, and a failed vote retries until a model answers. Run with --ignored and OZONE_PROMPT_PIPELINE_PATH set"]
 fn executor_envelope_contract() {
     let Some(bin) = bin_path() else {
         panic!("pipeline binary not built — run `cargo build -p ozone-pipeline-text`");

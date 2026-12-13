@@ -4942,19 +4942,10 @@ mod tests {
     // of id 7 ("Test-Driven Development"). Fixed 2026-09-16.
     #[test]
     fn test_code_suggests_the_real_test_driven_development_methodology() {
-        let pipeline = CodeModalityPipeline::new();
+        // The substring rules only nominate now (the judge decides, and needs a host): check the nomination.
         let code = "#[test]\nfn it_works() { assert!(true); }";
-        let available_ids = vec![3, 4, 5, 7, 10];
-        let output = pipeline.suggest_methodologies(code, "rust", &available_ids);
-        let suggestions = output.suggested_methodologies.unwrap();
-        assert!(
-            suggestions.iter().any(|s| s.methodology_id == 7),
-            "expected methodology 7 (Test-Driven Development) to be suggested for test code"
-        );
-        assert!(
-            !suggestions.iter().any(|s| s.methodology_id == 10 && s.reason == "Test code detected"),
-            "must not suggest methodology 10 (API Design) for test code"
-        );
+        assert_eq!(rule_nomination(code, 7), "offered; rule: test code in the file");
+        assert_eq!(rule_nomination(code, 10), "offered by the caller", "must not nominate methodology 10 (API Design) for test code");
     }
 
     /// T-C3 (GRAPH_TEST_PLAN §4) — cross-process retrieval. Regression for

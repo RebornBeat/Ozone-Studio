@@ -1948,7 +1948,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         });
         edges.push(ThermalGraphEdge { edge_id, from_node: root_id, to_node: aid, edge_type: ThermalEdgeType::Contains, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1;
-        edges.push(ThermalGraphEdge { edge_id, from_node: aid, to_node: root_id, edge_type: ThermalEdgeType::AnomalyRelativeTo, weight: anomaly.anomaly_score, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
+        edges.push(ThermalGraphEdge { edge_id, from_node: aid, to_node: root_id, edge_type: ThermalEdgeType::AnomalyRelativeTo, weight: 1.0, provenance: EdgeProvenance::DerivedFromPrompt, version: 1, ..Default::default() });
         edge_id += 1; node_id += 1;
     }
 

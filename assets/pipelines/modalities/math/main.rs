@@ -2823,7 +2823,12 @@ async fn verify_step(
         let aspect = format!("Assumption {}", assumption.assumption_id);
         if assumption.scope_start > step.step_number || assumption.scope_end.map(|end| end < step.step_number).unwrap_or(false) {
             let message = format!("its stated range (steps {} to {}) does not cover step {}", assumption.scope_start, assumption.scope_end.map(|e| e.to_string()).unwrap_or_else(|| "the end".into()), step.step_number);
-            errors.push(format!("{aspect}: {message}"));
+            errors.push(ValidationError {
+                error_type: "AssumptionOutOfScope".to_string(),
+                message: format!("{aspect}: {message}"),
+                location: Some(step.step_number),
+                suggestion: None,
+            });
             details.push(ValidationDetail { aspect, status: ValidationStatus::Invalid, message });
             continue;
         }
