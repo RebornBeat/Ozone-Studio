@@ -422,3 +422,9 @@ and span-out. Real-file testing, the 314 removed functions and the arm-by-arm re
 mislabelled. Each finding records what it means for the graph form, not only for today's code.
 Rulings: no QR method for the unmixing solver (final). Findings are recorded; behaviour is changed or reverted only when asked.
 
+## 28. Ruling (operator 2026-12-13): an empty stub or a removed test is a RECORD OF INTENT, not noise
+Review every one in full; capture each thing it asked for; tests that should have stayed are restored and finished with what we have.
+- [x] Restored for the removed modality tests and the 3D stub: tools/calibration/restored_intent_checks.py (real files).
+- [ ] Gaps it shows: transcription / speakers / events chain; video objects; native reaction balancing; camera and material values;
+      ExtractComponent; a rigged, animated, lit 3D file; text ProcessChunk with a real model.
+

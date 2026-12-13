@@ -181,11 +181,11 @@ Removed RULES inside functions that still exist are not detected by this list; t
 - `normal_stats` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
   - VERDICT 2026-12-13: REPLACED BY the same statistics (unit normals, share within 15° of flat)
 - `analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
-  - VERDICT 2026-12-13: REPLACED BY `AnalyzeScene`. The removed one was a stub (empty objects, invented 120 s duration)
+  - VERDICT 2026-12-13 (redone in full): INTENT: objects, meshes, rigs, animations, simulations, materials, lights, cameras, constraints, duration; depth and include_* options. Run on Duck.glb through `AnalyzeScene`: objects, meshes, materials delivered. GAP: camera parameters (the file declares one), material values; lights, rigs, animations, simulations, constraints UNPROVEN (this file has none: need a rigged, animated, lit file).
 - `extract_component` — removed by dd61376 2026-04-05 Add CAD Modality
-  - VERDICT 2026-12-13: REMOVE OK: the removed one returned an empty result. CHECK: whether a component-extraction capability is still wanted on the graph
+  - VERDICT 2026-12-13 (redone in full): INTENT: take one named component out of a scene (Mesh, Rig, Animation, SimulationCache, Material, Light, Camera, Constraint, …). GAP: no `ExtractComponent` action exists. On the graph this is selecting a node and its subgraph and rendering it.
 - `test_analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
-  - VERDICT 2026-12-13: test of the removed stub
+  - VERDICT 2026-12-13 (redone in full): INTENT as above. RESTORED in tools/calibration/restored_intent_checks.py on a real file.
 
 ## assets/pipelines/modalities/CAD/main.rs (1)
 - `parameters_of` — removed by 94a5c74 2026-12-06 ZCode 2026-12-06 — BUILD 2c part 1 (step 1, third part): six echo arms made real — EDITED, not compiled, not tested, and NOT static
@@ -193,13 +193,13 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/modalities/audio/main.rs (2)
 - `test_analyze_audio` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
-  - VERDICT 2026-12-13: test that needed a file that does not exist; behaviour now covered by the audio suite (42 tests)
+  - VERDICT 2026-12-13 (redone in full): INTENT: transcript, speaker separation, events from one call. RESTORED on a real 120 s recording: only measurements and activity segments delivered. GAP: transcript, speakers, events (the pipeline names the model tool to call; the chain through Ozone is not yet exercised).
 - `test_transcribe` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
-  - VERDICT 2026-12-13: same; NOT CHECKED: whether any current test exercises `Transcribe`
+  - VERDICT 2026-12-13 (redone in full): INTENT: transcript with word times and speaker labels. RESTORED: nothing of it delivered by the pipeline. GAP: wire the transcription tool we have, or the native voice alignment, into this arm.
 
 ## assets/pipelines/modalities/chemistry/main.rs (1)
 - `test_analyze_reaction` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
-  - VERDICT 2026-12-13: test only; NOT CHECKED: whether any current test exercises `AnalyzeReaction`
+  - VERDICT 2026-12-13 (redone in full): INTENT: balance, mechanism, thermodynamics. RESTORED: only "not balanced" delivered. GAP: a balanced equation (integer linear algebra, native, no model needed); mechanism and thermodynamics need data or a tool.
 
 ## assets/pipelines/modalities/hyperspectral/main.rs (1)
 - `quac_gains_offsets` — removed by 2ddf56a 2026-12-12 Modality Testing Prep
@@ -239,7 +239,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 - `extract_structure` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY section events (`extract_next_section_event`) instead of a `#` regex
 - `test_process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
-  - VERDICT 2026-12-13: test with a mock executor; mocks are not accepted proof
+  - VERDICT 2026-12-13 (redone in full): INTENT: processing a chunk yields keywords. It used a mock model. GAP: not restored yet; needs a real model through the running host.
 - `chunk_text_simple` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
   - VERDICT 2026-12-13: REPLACED BY window-sized reading
 - `normalize_text` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
@@ -251,7 +251,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/modalities/video/main.rs (1)
 - `test_analyze_video` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
-  - VERDICT 2026-12-13: test that needed a file that does not exist; video arms NOT yet run on a real file (plan A)
+  - VERDICT 2026-12-13 (redone in full): INTENT: scenes, objects, audio, keyframes. RESTORED on a real trailer: scenes 4, keyframes 11, audio delivered. GAP: objects (needs a detector model).
 
 ## shared/contracts/keyword_model.rs (1)
 - `next_version` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
