@@ -1959,7 +1959,7 @@ async fn spatial_tx_graph(executor: &PipelineExecutor, data: &SpatialTranscripto
     let genes = measured_genes(&spots);
     let nb = resolve_neighbourhood(&spots, measurement.neighbourhood.as_ref());
     // the permutation request, as the input states it (None → the output says the normal approximation is all there is)
-    let permutations: Option<(u32, u64)> = measurement.permutations.filter(|p| *p >= 1).map(|p| (*p, measurement.permutation_seed.unwrap_or(20261211)));
+    let permutations: Option<(u32, u64)> = measurement.permutations.filter(|p| *p >= 1).map(|p| (p, measurement.permutation_seed.unwrap_or(20261211)));
     let permutation_json = match permutations {
         Some((count, seed)) => serde_json::json!({
             "count": count, "seed": seed,
