@@ -363,3 +363,12 @@ AFTER THE BUILD, together and monitored:
       match; IGES trimmed-surface hammer within 0.007%; IGES bearing is open (Gmsh agrees) and gets no volume (CAD/iges_skin.rs).
 - [ ] IGES with a solid entity (186): unit-tested only, no real file held. Host NOT yet started or exercised live.
 
+## 24. Data fetched and tried (2026-12-13, later)
+- [x] 27 animal recordings passed download_check and are in ~/ozone-data/real/animal (sources and licences in each manifest).
+- [x] Motor imagery fists / feet (PhysioNet S001 runs 6, 10, 14): 44/45 leave-one-trial-out, one subject (tools/calibration/bci_left_right.py ff).
+- [x] Gait from measured stride intervals (kinematics AnalyzeGait StrideIntervals), run on five PhysioNet walks.
+- [ ] Chemistry: ~/ozone-data/real/chem/z14419753_* (plastics in substrates at known concentrations, CC BY 4.0) — fetched, NOT yet run.
+- [ ] Sonar: ~/ozone-data/real/sonar/z18096214_raw.zip (indoor smartphone active-sonar chirps and echo profiles, CC BY 4.0; not underwater) —
+      fetched, NOT yet run. No underwater sonar waveform set found.
+- [ ] NOT done: judging the 314 removed functions; second review of every modality's arms; graph conversion; anything on the running host.
+
