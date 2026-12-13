@@ -1638,7 +1638,8 @@ async fn analyze_sequence(
                     for (k, chunk) in chars.chunks(w).enumerate() {
                         let g = chunk.iter().filter(|&&c| c == 'G').count();
                         let c = chunk.iter().filter(|&&c| c == 'C').count();
-                        let skew = if g + c > 0 { Some((g - c) as f64 / (g + c) as f64) } else { None };
+                        // 2026-12-12: was (g - c) as f64 on usize — underflows (panic in debug, a huge wrong skew in release) whenever C > G
+                        let skew = if g + c > 0 { Some((g as f64 - c as f64) / (g + c) as f64) } else { None };
                         out.push(GcSkewWindow { start: k * w + 1, end: k * w + chunk.len(), gc_skew: skew });
                     }
                     Some(out)
@@ -1806,7 +1807,7 @@ async fn analyze_sequence(
                 // self-complementary one, with that function's defaults dnac1 = 25 nM and dnac2 = 25 nM — 12.5 nM and
                 // 25 nM. (2026-12-12: the first version entered 5e-5 M — 50 µM, a thousand times the 50 nM its own
                 // comment named, which put every melting temperature about 10 °C high — and always divided by 4.)
-                let k = if self_comp { 25.0e-9 } else { 12.5e-9 };
+                let k: f64 = if self_comp { 25.0e-9 } else { 12.5e-9 };
                 let denom = ds + salt_term + 1.987 * k.ln();
                 if denom >= -1e-9 {
                     notes.push("melting_temp absent: the entropy denominator was not negative — no physical melting temperature exists for these parameters (division guarded)".to_string());
