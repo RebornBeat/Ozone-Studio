@@ -293,3 +293,13 @@ Deferred by the operator (do not start without being told):
 - [ ] Roblox / Cordial fork; the phone over USB diagnosis; the /orchestrate end-to-end walk ZCode was told to hold.
 Operator security (from the ZCode chats):
 - [ ] The EU server password was typed in chat more than once, and is in transcripts: rotate it, then use keys only.
+
+## 18. State before the build (2026-12-13, operator: finish all code that can be written without building; key rotation set aside)
+Written since the last build, never compiled: absent-agent skip, settings-panel guards, lane scope in init_state, attached files graphed
+together, confirmations dialog, Longley-Rice (NTIA port + its cases), everything in §13 after the lanes commits, task gate (tested), executor test.
+Code still NOT written:
+- [ ] ITU-R P.528, P.1546, Winner II, indoor COST231 (P.528 has a public-domain NTIA source; P.1546 needs ITU tables).
+- [ ] Flat stores into the graph (consciousness .json files, host ledgers) and the fixed knowledge tables of §15: needs the graph shape decided per store.
+- [ ] uidocument injection flag judged where the text is consumed; `notes` shown in the UI; CAD solid volume (needs a geometry kernel).
+Data: added haptic/uci_robot_force_torque.zip, gait/gaitndd_* (stride intervals), rf/itm_*.csv. Still none: sonar waveforms, animal sound, a
+sourced body-segment table.
