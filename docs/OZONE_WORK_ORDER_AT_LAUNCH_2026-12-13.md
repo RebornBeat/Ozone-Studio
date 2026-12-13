@@ -433,6 +433,7 @@ Review every one in full; capture each thing it asked for; tests that should hav
 - [ ] Find earlier code by concept and return its code (graph search; no action does it).  - [ ] Concept topics as nominators for a judged call.
 - [ ] Extra similarity nominators: shared imports, shared lines.  - [ ] Per-file measures: comment lines and ratio, totals, dependency count.
 - [ ] Class members and inheritance on the graph.  - [ ] A fallback nominator for calls in unparsed languages.
-- [ ] Verdicts given before this from partial reads (text, 3D, CAD, hyperspectral, sound) to be reread in full.
+- [x] Verdicts given before this from partial reads (text, 3D, CAD, hyperspectral, sound) reread in full.
 - [ ] CANNED, found in the reread: text `DocumentStructure` constants (no sections, false flags, type Unknown), language "en" stated on one
       path, keyword `frequency: 1, relevance: 1.0`. Also check every modality for the same kind of constants (second review, §25 D).
+- [ ] Operator decision: restore library-free QUAC as a labelled approximation beside the library one?

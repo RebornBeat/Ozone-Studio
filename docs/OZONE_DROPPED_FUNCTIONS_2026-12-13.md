@@ -210,12 +210,16 @@ Removed RULES inside functions that still exist are not detected by this list; t
 ## assets/pipelines/modalities/3D/main.rs (7)
 - `mean_rgb` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
   - VERDICT 2026-12-13: REPLACED BY the all-texel map statistics in 3D `main.rs` (linear light, sRGB decoded); the old one averaged stored values
+  - IN FULL: mean stored colour. TODAY: covered.
 - `mean_channel` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
   - VERDICT 2026-12-13: REPLACED BY the same statistics (glTF channel convention: roughness green, metallicity blue)
+  - IN FULL: mean of one channel. TODAY: covered.
 - `mean_luminance` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
   - VERDICT 2026-12-13: REPLACED BY the same statistics (linear albedo and emission means)
+  - IN FULL: Rec. 709 luminance of a map. TODAY: covered; old one did not linearise sRGB.
 - `normal_stats` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
   - VERDICT 2026-12-13: REPLACED BY the same statistics (unit normals, share within 15° of flat)
+  - IN FULL: mean unit normal, texel count, share within 15 degrees of flat. TODAY: in the map statistics (read).
 - `analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
   - VERDICT 2026-12-13 (redone in full): INTENT: objects, meshes, rigs, animations, simulations, materials, lights, cameras, constraints, duration; depth and include_* options. Run on Duck.glb through `AnalyzeScene`: objects, meshes, materials delivered. GAP: camera parameters (the file declares one), material values; lights, rigs, animations, simulations, constraints UNPROVEN (this file has none: need a rigged, animated, lit file).
 - `extract_component` — removed by dd61376 2026-04-05 Add CAD Modality
@@ -226,6 +230,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 ## assets/pipelines/modalities/CAD/main.rs (1)
 - `parameters_of` — removed by 94a5c74 2026-12-06 ZCode 2026-12-06 — BUILD 2c part 1 (step 1, third part): six echo arms made real — EDITED, not compiled, not tested, and NOT static
   - VERDICT 2026-12-13: REPLACED BY `feature_parameters` (CAD `main.rs`), same body
+  - IN FULL: a feature node's parameters, else parsed from its text at two decimals. TODAY: `feature_parameters`, identical.
 
 ## assets/pipelines/modalities/audio/main.rs (2)
 - `test_analyze_audio` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
@@ -240,10 +245,12 @@ Removed RULES inside functions that still exist are not detected by this list; t
 ## assets/pipelines/modalities/hyperspectral/main.rs (1)
 - `quac_gains_offsets` — removed by 2ddf56a 2026-12-12 Modality Testing Prep
   - VERDICT 2026-12-13: REPLACED BY QUAC rebuilt to Bernstein 2012 Eqs. 2–3 (needs a reference library the crate does not ship: CAPABILITY GAP, data)
+  - IN FULL: library-free QUAC: brightest tenth as endmember candidates, darkest pixel as shade, the published 0.19 mean-reflectance assumption, per-band gain and offset with named failures. TODAY: the rebuilt QUAC refuses without a reference library this crate does not ship, so a user with no library has NO QUAC. CANDIDATE TO RESTORE as a stated, labelled approximation: operator decision.
 
 ## assets/pipelines/modalities/sound/main.rs (1)
 - `compute_mfcc_simple` — removed by 2e44ea2 2026-11-23 CC: sound/audio engine revamp — native any-format decode, speech descriptors ported (parity), 110 helpers+Analyze real, 103 Describ
   - VERDICT 2026-12-13: REPLACED BY `shared/align.rs mfcc_frames` / the acoustics engine
+  - IN FULL: 13 mel-band features for a sound (not true MFCCs: no transform step). TODAY: real mel-cepstral frames exist for speech alignment; whether the sound modality outputs them per event is NOT CHECKED.
 
 ## assets/pipelines/modalities/text/main.rs (17)
 - `paragraphs_by_layout` — removed by 4dfeb2d 2026-12-01 CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, correct
