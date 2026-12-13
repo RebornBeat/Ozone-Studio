@@ -479,7 +479,8 @@ pub struct AcousticSignature {
     pub frequency_spectrum: Vec<(f32, f32)>,    // (freq_hz, level_db) at discrete bands
     pub target_strength_vs_aspect: Vec<(f32, f32)>,  // (aspect_deg, ts_db)
     pub dominant_frequency_hz: f32,
-    pub bandwidth_hz: f32,
+    #[serde(default)]
+    pub bandwidth_hz: Option<f32>,
     pub identified_species: Option<String>,
     pub identified_material: Option<String>,
     pub classification_notes: Vec<String>,
@@ -572,7 +573,10 @@ pub struct PropagationModel {
     pub sound_speed_profile: Vec<(f32, f32)>,
     pub bottom_type: BottomType,
     pub transmission_loss_db: Vec<(f32, f32)>,   // (range_m, loss_db)
-    pub critical_angle_deg: f32,
+    #[serde(default)]
+    pub critical_angle_deg: Option<f32>,
+    #[serde(default)]
+    pub basis: String,
     pub convergence_zones: Vec<ConvergenceZone>,
     pub shadow_zones: Vec<ShadowZone>,
 }
@@ -607,9 +611,9 @@ pub struct SonarPlatformData {
 pub struct SonarPingResult {
     pub ping_id: u64,
     pub range_samples: Vec<f32>,
-    pub bearing_deg: f32,
+    pub bearing_deg: Option<f32>,
     pub range_resolution_m: f32,
-    pub timestamp: f64,
+    pub timestamp: Option<f64>,
     pub peak_echo_strength_db: f32,
     pub peak_range_m: f32,
 }
@@ -1533,7 +1537,7 @@ async fn create_graph(
         nodes.push(SonarGraphNode {
             node_id: sid,
             node_type: SonarNodeType::AcousticSignature,
-            content: format!("Acoustic sig: {}Hz bw={:.0}Hz species={:?} material={:?}",
+            content: format!("Acoustic sig: {}Hz bw={:?}Hz species={:?} material={:?}",
                 sig.dominant_frequency_hz, sig.bandwidth_hz, sig.identified_species, sig.identified_material),
             frequency_hz: Some(sig.dominant_frequency_hz),
             species: sig.identified_species.clone(),
@@ -2009,9 +2013,9 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
             for ping in &new_pings {
                 graph.nodes.push(SonarGraphNode {
                     node_id: next_nid, node_type: SonarNodeType::SonarEcho,
-                    content: format!("Echo: bearing={:.1}° peak_range={:.0}m str={:.1}dB", ping.bearing_deg, ping.peak_range_m, ping.peak_echo_strength_db),
-                    range_m: Some(ping.peak_range_m), bearing_deg: Some(ping.bearing_deg),
-                    echo_strength_db: Some(ping.peak_echo_strength_db), timestamp: Some(ping.timestamp),
+                    content: format!("Echo: bearing={:?} peak_range={:.1}m str={:.1}dB", ping.bearing_deg, ping.peak_range_m, ping.peak_echo_strength_db),
+                    range_m: Some(ping.peak_range_m), bearing_deg: ping.bearing_deg,
+                    echo_strength_db: Some(ping.peak_echo_strength_db), timestamp: ping.timestamp,
                     provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
                     keywords: vec!["echo".into(), "ping".into()], hotness_score: 0.0, ..Default::default()
                 });
@@ -2026,7 +2030,8 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
         }
 
         SonarModalityAction::ProcessPing { raw_ping, transmit_freq_hz, transmit_level_db, pulse_length_ms, sample_rate_hz, water_sound_speed_ms } => {
-            let range_resolution_m = water_sound_speed_ms * (1000.0 / sample_rate_hz) / 2.0;
+            // two-way travel: one sample is c / (2 fs) metres (was 1000 times that)
+            let range_resolution_m = sample_range_m(water_sound_speed_ms, sample_rate_hz);
             let n = raw_ping.len();
             let compressed: Vec<f32> = raw_ping.iter().enumerate().map(|(i, &v)| {
                 let taper = (1.0 - (i as f32 / n as f32 - 0.5).powi(2) * 4.0).max(0.0);
@@ -2041,8 +2046,8 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                 success: true,
                 ping_result: Some(SonarPingResult {
                     ping_id: executor.generate_id(), range_samples: compressed,
-                    bearing_deg: 0.0, range_resolution_m,
-                    timestamp: 0.0, peak_echo_strength_db: echo_strength,
+                    bearing_deg: None, range_resolution_m, // one channel carries no bearing; the input states no time
+                    timestamp: None, peak_echo_strength_db: echo_strength,
                     peak_range_m: peak_idx as f32 * range_resolution_m,
                 }),
                 ..Default::default()
@@ -2130,37 +2135,30 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
             let strength_db = if rms > 0.0 { 20.0 * rms.log10() } else { -60.0 };
             let sig_id = executor.generate_id();
 
-            let (species, material) = match context {
-                SignatureContext::MarineBiology => (Some("unknown_species".to_string()), None),
-                SignatureContext::SedimentClassification => (None, Some("sediment".to_string())),
-                SignatureContext::TargetDetection => (None, Some("unknown_material".to_string())),
-                _ => (None, None),
-            };
-
+            // Nothing here identifies a species or a material (it used to write "unknown_species" / "sediment" as findings). One stated
+            // frequency and a level are not evidence for a model to name one from, so none is asked; the notes say what would be needed.
+            let notes = vec![format!("not identified ({context:?}): needs a measured spectrum (samples with their sample rate) and a reference library; level and the stated frequency only")];
             Ok(SonarModalityOutput {
                 success: true,
                 signature_result: Some(AcousticSignature {
                     signature_id: sig_id, target_id: None,
                     frequency_spectrum: vec![(freq_hz, strength_db)],
                     target_strength_vs_aspect: Vec::new(),
-                    dominant_frequency_hz: freq_hz, bandwidth_hz: freq_hz * 0.1,
-                    identified_species: species, identified_material: material,
-                    classification_notes: Vec::new(), reference_library_match: None,
+                    dominant_frequency_hz: freq_hz, bandwidth_hz: None, // not measurable without the sample rate (was 10% of the frequency)
+                    identified_species: None, identified_material: None,
+                    classification_notes: notes, reference_library_match: None,
                 }),
                 ..Default::default()
             })
         }
 
         SonarModalityAction::ModelPropagation { sound_speed_profile, bottom_type, surface_state, frequency_hz, source_depth_m, max_range_m } => {
-            // Simplified ray-trace: compute TL at discrete ranges
-            let mean_c = if sound_speed_profile.is_empty() { 1500.0f32 }
-                else { sound_speed_profile.iter().map(|(_, c)| c).sum::<f32>() / sound_speed_profile.len() as f32 };
-            let absorption_db_km = 0.003 * frequency_hz / 1000.0; // simplified
+            // Spherical spreading 20 log10(r / 1 m) plus Thorp's sea-water absorption. No sound speed is assumed and no ray is traced, so
+            // the critical angle (it needs the bottom's sound speed) and the zones are absent.
+            let absorption = thorp_db_per_km(frequency_hz);
             let tl_vs_range: Vec<(f32, f32)> = (1..=50).map(|i| {
                 let r = (max_range_m / 50.0) * i as f32;
-                let spreading_loss = 20.0 * (r / 1.0f32).log10().max(0.0);
-                let absorption_loss = absorption_db_km * r / 1000.0;
-                (r, spreading_loss + absorption_loss)
+                (r, 20.0 * r.max(1.0).log10() + absorption * r / 1000.0)
             }).collect();
 
             Ok(SonarModalityOutput {
@@ -2168,7 +2166,8 @@ async fn execute_action(input: SonarModalityAction) -> Result<SonarModalityOutpu
                 propagation_model: Some(PropagationModel {
                     model_id: executor.generate_id(), frequency_hz,
                     sound_speed_profile, bottom_type, transmission_loss_db: tl_vs_range,
-                    critical_angle_deg: (mean_c / 1500.0).asin() * 180.0 / std::f32::consts::PI,
+                    critical_angle_deg: None,
+                    basis: "spherical spreading + Thorp absorption (dB/km, f in kHz); refraction, bottom and surface interaction not modelled".to_string(),
                     convergence_zones: Vec::new(), shadow_zones: Vec::new(),
                 }),
                 ..Default::default()
@@ -2405,4 +2404,33 @@ mod carried_result_tests {
         assert!(results_as_analysis(SonarModalityOutput { success: false, bathymetry: Some(BathymetryData::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(SonarModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
+}
+
+/// Range covered by one sample of an active ping: the sound goes out and back.
+fn sample_range_m(sound_speed_ms: f32, sample_rate_hz: f32) -> f32 {
+    sound_speed_ms / (2.0 * sample_rate_hz)
+}
+
+/// Thorp's formula for sea-water absorption, dB/km with the frequency in kHz (W. H. Thorp, 1967, as usually restated).
+fn thorp_db_per_km(frequency_hz: f32) -> f32 {
+    let f2 = (frequency_hz / 1000.0).powi(2);
+    0.11 * f2 / (1.0 + f2) + 44.0 * f2 / (4100.0 + f2) + 2.75e-4 * f2 + 0.003
+}
+
+#[cfg(test)]
+mod ping_physics_tests {
+    #[test]
+    fn sample_spacing_and_absorption() {
+        assert!((super::sample_range_m(1500.0, 100_000.0) - 0.0075).abs() < 1e-7);
+        // at 10 kHz: 0.11*100/101 + 44*100/4200 + 0.0275 + 0.003 = 1.18703
+        assert!((super::thorp_db_per_km(10_000.0) - 1.18703).abs() < 1e-3);
+    }
+}
+
+/// SUPERSEDED 2026-12-13, kept and uncalled: the earlier ModelPropagation loss and "critical angle". Its absorption was linear in
+/// frequency and the angle compared the water's mean speed with 1500 m/s, which is not a bottom interface.
+#[allow(dead_code)]
+fn propagation_simplified_superseded(mean_c: f32, frequency_hz: f32, range_m: f32) -> (f32, f32) {
+    let loss = 20.0 * range_m.log10().max(0.0) + 0.003 * frequency_hz / 1000.0 * range_m / 1000.0;
+    (loss, (mean_c / 1500.0).asin() * 180.0 / std::f32::consts::PI)
 }

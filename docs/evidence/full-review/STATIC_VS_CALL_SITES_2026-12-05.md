@@ -334,6 +334,8 @@ Every row is EDITED, not compiled, not tested.
 
 | BUILD 3, judged rows, first part | 2026-12-13 | closes 4 rows: math `VerifyStep` (scope coverage measured; introduction judged by `math:assumption_introduction`, unconfirmed = Uncertain), text `CreateChunkGraph` (type absent until `text_sentence_type` returns an offered label), sound `DetectSoundEvents` (`biotic` absent: nothing here can determine it), code `SuggestMethodologies` (`code:methodology_applies` yes/no per offered id; no relevance number). With BUILD 2d: 9 of the 47 open rows closed in code, 38 left. EDITED, parse-checked, not compiled, not tested |
 
+| BUILD 3, engineering/sensing rows | 2026-12-13 | closes 9 rows: sonar `ProcessPing` (also a 1000x range error), `ClassifySignature`, `ModelPropagation`; thermal `ComputeEmissivity`, `DetectAnomalies`, `ComputeHeatFlux`; haptic `ClassifyTexture`, `AnalyzeForceTorque`, `DetectSlip`. 18 of 47 closed in code, 29 left. EDITED, parse-checked, not compiled, not run on real or synthetic data |
+
 ## 8. Whose lines these are
 
 Not CC's. `git blame` dates every stand-in line in the register to the draft commits of April 2026 — "Add CAD Modality" `dd613766`, "Add Radar Modality" `ddd555f2`, "Add Sonar Modality" `ada7ded8`, "Modality Draft Inclusions … only drafts" `8da09f7d`, "Add remaining drafts…" `e2b0081d` — whose own messages call them drafts. CC's work of Nov 26 → Dec 4 is the specialist readers, the returned-analysis seam, the judge flag and the honest refusals. What the November audit (`docs/SALVAGE_LEDGER_2026-11-26.md`) did was remove unreachable fabricated bodies and make refusals honest; the arms above are reachable and report success, which that audit did not target.

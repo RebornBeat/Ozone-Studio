@@ -120,3 +120,10 @@ self-operation, six modality-verification families, reverse engineering.
 - [ ] Host model entry `zcode -> mcp:agent:zcode` exists in config; zcode stays out of both chains for now.
 - [ ] Release pipelines current, so walks pass their first text call; then a one-line test walk answered through ozone_agent_report.
 - [ ] Manejard follow-ups, only when the operator asks: domain and certbot SSL, createsuperuser, celery worker and beat units.
+
+## 10. Verification that nothing was dropped — REQUIRED after the build, before any row is called done
+- [ ] Run every changed arm on real files (~/ozone-data/real) and compare each output field with the previous binary's: every field present
+  before is present now, or its absence is explained in the output. Superseded code is kept (uncalled), never deleted.
+- [ ] Compare each measured value with an independent reference (NumPy / SciPy / SPy / Biopython where they apply).
+- [ ] Call sites: live observation of each, with the captured prompt and reply.
+- [ ] sound `biotic`: route to the EARS detector. sonar signature identification: needs sample rate and a reference library.

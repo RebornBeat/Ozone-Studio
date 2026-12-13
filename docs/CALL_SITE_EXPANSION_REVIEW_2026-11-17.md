@@ -128,3 +128,18 @@ Rows 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64.
 
 ## §A rows 87–117 (2026-12-01, EDITED) — see WINDOWS_PER_MODALITY_AND_CALL_SITE_EXPANSION_METHOD_2026-12-01.md §6
 87 host span judgements · 88 tool selection + proposal · 89 blueprint branch coverage · 90 graph-first methodology gather · 91 step-time capability identification · 92 text paragraph boundary (Path 3) · 93 sentence correction on meaning · 94 cross-sentence relation validation · 95 coreference mention check · 96 hyperspectral absorption measured · 97 enrichment yes/no · 98 network resilience measured · 99 invented failure labels removed · 100–117 the 18 §Q sites.
+
+## §A rows 122–130 (2026-12-13, CC; EDITED, not compiled, not run on any data)
+| # | where | static rule | now |
+|---|---|---|---|
+| 122 | math `VerifyStep` assumptions | every one "Valid" | scope coverage MEASURED; introduction judged `math:assumption_introduction`; unconfirmed = Uncertain |
+| 123 | code `SuggestMethodologies` | substring rules decided, fixed scores | rules NOMINATE; `code:methodology_applies` judges each offered id; no score |
+| 124 | text `CreateChunkGraph` sentence type | always Declarative | `text_sentence_type`, offered labels only, absent otherwise |
+| 125 | 18 typed pipelines `OnGraphCreated` | state set, nothing inferred | the validated relation call |
+| 126 | sound `biotic` | false | absent. NEEDS A TOOL PATH: the EARS sound-event detector hears the audio; a text model cannot. Capability gap, not a call site |
+| 127 | sonar `ClassifySignature` | placeholder species / material | absent. NEEDS SITE + DATA: the uncalled `identify_species_from_signatures` needs a measured spectrum (sample rate) and a reference library |
+| 128 | haptic `DetectSlip` kind | always translational | Unknown. NEEDS DATA: two shear axes or torque |
+| 129 | sonar, radar relation edges | self-loops accepted | KEEP STATIC: a self-loop is rejected |
+| 130 | haptic friction, thermal emissivity / background / flux, sonar physics | assumed constants | KEEP STATIC as MEASUREMENTS from the input or graph, absent with the reason otherwise |
+
+Still to do for rows 122–124 (guide §6): drift tests; a live observation of each; rows 126–128 stay open.

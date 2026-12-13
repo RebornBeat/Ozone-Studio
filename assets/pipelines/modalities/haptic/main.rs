@@ -1506,8 +1506,8 @@ Return ONLY valid JSON array:
             .filter(|(_, &fn_)| fn_ > 0.1)
             .map(|(&fs, &fn_)| fs.abs() / fn_)
             .collect();
-        let mu_static = if stable_samples.is_empty() { 0.5 }
-            else { stable_samples.iter().copied().fold(0.0f32, f32::max) };
+        if stable_samples.is_empty() { return vec![]; } // no loaded stable samples: the friction coefficient is unknown (was 0.5)
+        let mu_static = stable_samples.iter().copied().fold(0.0f32, f32::max);
 
         let mut slip_events = Vec::new();
         let mut in_slip = false;
@@ -1535,9 +1535,9 @@ Return ONLY valid JSON array:
                         slip_id: self.generate_id(),
                         start_time_sec: slip_start as f64 / sample_rate_hz as f64,
                         duration_sec: duration,
-                        slip_type: SlipType::TranslationalSlip,
-                        slip_velocity_mm_per_sec: Some((shear_n[i] - shear_n[slip_start]).abs() * 50.0),
-                        slip_direction_deg: Some(shear_n[i].atan2(normal_n[i]).to_degrees()),
+                        slip_type: SlipType::Unknown, // one shear channel cannot tell translation from rotation
+                        slip_velocity_mm_per_sec: None, // a force difference is not a velocity
+                        slip_direction_deg: None, // the shear/normal angle is not a direction on the surface
                         pre_slip_friction_coeff: Some(mu_static),
                         normal_force_at_slip_n: normal_n[slip_start],
                         shear_force_at_slip_n: shear_n[slip_start],
@@ -2408,7 +2408,8 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
                 descriptor_id: executor.generate_id(),
                 method: method.clone(),
                 roughness_ra_um: ra, roughness_rz_um: rz,
-                spatial_period_mm: Some(tactile_scan.sample_rate_hz / spectrum.peak_freq_hz.max(1.0) * tactile_scan.scan_velocity_mm_per_sec.unwrap_or(10.0) / 1000.0),
+                // period = scan speed / frequency; absent without a stated speed (was 10 mm/s assumed, and the formula was inverted)
+                spatial_period_mm: tactile_scan.scan_velocity_mm_per_sec.filter(|_| spectrum.peak_freq_hz > 0.0).map(|v| v / spectrum.peak_freq_hz),
                 dominant_direction_deg: None, anisotropy_ratio: None,
                 feature_vector: spectrum.power_db.iter().step_by(4).cloned().collect(),
                 spectral_centroid_hz: Some(spectrum.peak_freq_hz),
@@ -2639,18 +2640,25 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             let peak_force = ft_sequence.iter().map(|s| s.total_force_n).fold(f32::NEG_INFINITY, f32::max);
             let peak_torque = ft_sequence.iter().map(|s| s.total_torque_nm).fold(f32::NEG_INFINITY, f32::max);
             let mean_force = ft_sequence.iter().map(|s| s.total_force_n).sum::<f32>() / ft_sequence.len() as f32;
+            let first = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::INFINITY, f64::min);
+            let last = ft_sequence.iter().map(|s| s.timestamp_sec).fold(f64::NEG_INFINITY, f64::max);
+            let duration_sec = (last - first).max(0.0) as f32;
+            let sample_rate_hz = if duration_sec > 0.0 { (ft_sequence.len() - 1) as f32 / duration_sec } else { 0.0 };
 
             let analysis = HapticAnalysisResult {
                 analysis_id: executor.generate_id(),
                 source_description: format!("FT analysis [{:?}]: {} samples", task_context, ft_sequence.len()),
                 peak_force_n: peak_force, peak_torque_nm: peak_torque, mean_normal_force_n: mean_force,
                 ft_sequence,
-                duration_sec: 0.0, sample_rate_hz: 1000.0, ..Default::default()
+                duration_sec, sample_rate_hz, ..Default::default() // from the timestamps; 0 = fewer than two distinct times
             };
             Ok(HapticModalityOutput { success: true, analysis: Some(analysis), ..Default::default() })
         }
 
         HapticModalityAction::DetectSlip { shear_force_n, normal_force_n, sample_rate_hz, friction_model } => {
+            if !shear_force_n.iter().zip(normal_force_n.iter()).take(shear_force_n.len().min(normal_force_n.len()) / 4).any(|(_, &f)| f > 0.1) {
+                return Ok(HapticModalityOutput { success: false, error: Some("slip not assessed: the first quarter of the recording has no normal force above 0.1 N, so no friction coefficient can be read from it".into()), ..Default::default() });
+            }
             let slip_events = executor.detect_slip_events(&shear_force_n, &normal_force_n, sample_rate_hz, &friction_model);
             Ok(HapticModalityOutput { success: true, slip_events: Some(slip_events), ..Default::default() })
         }
@@ -2937,4 +2945,11 @@ mod carried_result_tests {
         assert!(results_as_analysis(HapticModalityOutput { success: false, texture_classification: Some(TextureClassification::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(HapticModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
+}
+
+/// SUPERSEDED 2026-12-13, kept and uncalled: the shear-change proxy that was reported as a slip velocity and the shear/normal angle
+/// reported as a slip direction. Neither is that quantity.
+#[allow(dead_code)]
+fn slip_proxies_superseded(shear_start_n: f32, shear_end_n: f32, normal_end_n: f32) -> (f32, f32) {
+    ((shear_end_n - shear_start_n).abs() * 50.0, shear_end_n.atan2(normal_end_n).to_degrees())
 }

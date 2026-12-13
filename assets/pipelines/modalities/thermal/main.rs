@@ -512,7 +512,8 @@ pub struct ThermalAnomaly {
     pub anomaly_temp_k: f32,
     pub background_temp_k: f32,
     pub delta_t_k: f32,
-    pub anomaly_score: f32,                // 0.0–1.0
+    #[serde(default)]
+    pub anomaly_score: Option<f32>,        // absent: exceeding the threshold is yes/no (the old ratio was always 1.0)
     pub anomaly_type: ThermalAnomalyType,
     pub possible_cause: Option<String>,
     pub timestamp: Option<f64>,
@@ -1237,15 +1238,14 @@ Return ONLY valid JSON array:
         for hotspot in &analysis.hotspots {
             let delta = hotspot.peak_temp_k - background_k;
             if delta.abs() > threshold_k {
-                let score = (delta.abs() / threshold_k).min(1.0);
-                anomalies.push(ThermalAnomaly {
+                                anomalies.push(ThermalAnomaly {
                     anomaly_id: hotspot.hotspot_id + 10_000_000,
                     pixel_location: hotspot.pixel_location,
                     geo_location: hotspot.geo_location,
                     anomaly_temp_k: hotspot.peak_temp_k,
                     background_temp_k: background_k,
                     delta_t_k: delta,
-                    anomaly_score: score,
+                    anomaly_score: None,
                     anomaly_type: match hotspot.classification {
                         HotspotClass::ElectricalFault => ThermalAnomalyType::Electrical,
                         HotspotClass::BiologicalMetabolism => ThermalAnomalyType::Biological,
@@ -1931,10 +1931,10 @@ async fn create_graph(executor: &PipelineExecutor, analysis: ThermalAnalysisResu
         let aid = node_id;
         nodes.push(ThermalGraphNode {
             node_id: aid, node_type: ThermalNodeType::ThermalAnomalyNode,
-            content: format!("ThermalAnomaly {:?}: T={:.1}°C ΔT={:.1}K score={:.2} cause={:?}",
+            content: format!("ThermalAnomaly {:?}: T={:.1}°C ΔT={:.1}K cause={:?}",
                 anomaly.anomaly_type,
                 PipelineExecutor::kelvin_to_celsius(anomaly.anomaly_temp_k),
-                anomaly.delta_t_k, anomaly.anomaly_score,
+                anomaly.delta_t_k,
                 anomaly.possible_cause.as_deref().unwrap_or("unknown")),
             temperature_k: Some(anomaly.anomaly_temp_k), delta_t_k: Some(anomaly.delta_t_k),
             pixel_location: Some(anomaly.pixel_location), geo_location: anomaly.geo_location,
@@ -2325,18 +2325,16 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
 
         ThermalModalityAction::ComputeEmissivity { graph_id, reference_temps } => {
             let graph = executor.load_graph(graph_id)?;
-            // Use Stefan-Boltzmann inversion at reference points to compute emissivity
-            let mean_emissivity = if reference_temps.is_empty() { 0.95 }
-            else {
-                let sigma: f64 = 5.670374419e-8;
-                let sum: f64 = reference_temps.iter().map(|r| {
-                    // In practice: ε = measured_radiance / (σ T⁴)
-                    // Here we approximate: ε ≈ 0.9 + deviation from blackbody
-                    let bb_power = sigma * (r.known_temp_k as f64).powi(4);
-                    (1.0 - (r.known_temp_k as f64 / 373.15 - 1.0).abs() * 0.1).clamp(0.7, 1.0)
-                }).sum::<f64>();
-                (sum / reference_temps.len() as f64) as f32
-            };
+            // At a reference pixel of known temperature, ε = (T_read / T_true)^4, reflected ambient neglected (stated). T_read is the
+            // graph's own reading at that pixel; a reference with no reading is left out. Nothing is assumed (was 0.95, or an invented curve).
+            let values: Vec<f32> = reference_temps.iter().filter_map(|r| {
+                let read = graph.nodes.iter().find(|n| n.pixel_location == Some(r.pixel_location))?.temperature_k?;
+                emissivity_from_reading(read, r.known_temp_k)
+            }).collect();
+            if values.is_empty() {
+                return Ok(ThermalModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("emissivity not computed: none of the {} reference pixels has a temperature reading in the graph that is at or below its known temperature", reference_temps.len())), ..Default::default() });
+            }
+            let mean_emissivity = values.iter().sum::<f32>() / values.len() as f32;
             let em_map = EmissivityMap {
                 map_id: executor.generate_id(),
                 width_pixels: 0, height_pixels: 0,
@@ -2351,7 +2349,11 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
             let graph = executor.load_graph(graph_id)?;
             // Extract analysis summary from root node
             let root = graph.nodes.iter().find(|n| matches!(n.node_type, ThermalNodeType::ThermalScene));
-            let background_k = root.and_then(|n| n.temperature_k).unwrap_or(293.15);
+            let readings: Vec<f32> = graph.nodes.iter().filter_map(|n| n.temperature_k).collect();
+            // the scene's own temperature, else the median of its readings; never an assumed room temperature
+            let Some(background_k) = root.and_then(|n| n.temperature_k).or_else(|| median_k(&readings)) else {
+                return Ok(ThermalModalityOutput { success: false, graph_id: Some(graph_id), error: Some("anomalies not assessed: the graph holds no temperature reading".into()), ..Default::default() });
+            };
             let hotspot_nodes: Vec<&ThermalGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, ThermalNodeType::HotspotNode)).collect();
 
             let anomalies: Vec<ThermalAnomaly> = hotspot_nodes.iter().filter_map(|n| {
@@ -2363,7 +2365,7 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
                         pixel_location: n.pixel_location.unwrap_or((0, 0)),
                         geo_location: n.geo_location,
                         anomaly_temp_k: temp_k, background_temp_k: background_k,
-                        delta_t_k: delta, anomaly_score: (delta.abs() / threshold_kelvin).min(1.0),
+                        delta_t_k: delta, anomaly_score: None,
                         anomaly_type: ThermalAnomalyType::Unknown,
                         possible_cause: n.thermal_class.clone(), timestamp: n.timestamp,
                     })
@@ -2458,8 +2460,12 @@ async fn execute_action(input: ThermalModalityAction) -> Result<ThermalModalityO
 
         ThermalModalityAction::ComputeHeatFlux { graph_id, emissivity_map } => {
             let graph = executor.load_graph(graph_id)?;
-            let root_temp = graph.nodes.iter().find(|n| matches!(n.node_type, ThermalNodeType::ThermalScene)).and_then(|n| n.temperature_k).unwrap_or(300.0);
-            let mean_emissivity = emissivity_map.as_ref().map(|em| em.iter().flat_map(|row| row.iter()).sum::<f32>() / emissivity_map.as_ref().map(|em| (em.len() * em.first().map(|r| r.len()).unwrap_or(0)) as f32).unwrap_or(1.0)).unwrap_or(0.9);
+            let root_temp = graph.nodes.iter().find(|n| matches!(n.node_type, ThermalNodeType::ThermalScene)).and_then(|n| n.temperature_k);
+            let cells: Vec<f32> = emissivity_map.iter().flatten().flatten().copied().filter(|e| e.is_finite() && *e > 0.0 && *e <= 1.0).collect();
+            let (Some(root_temp), false) = (root_temp, cells.is_empty()) else {
+                return Ok(ThermalModalityOutput { success: false, graph_id: Some(graph_id), error: Some("heat flux not computed: it needs the scene's temperature in the graph and an emissivity_map with values in (0, 1]; neither is assumed".into()), ..Default::default() });
+            };
+            let mean_emissivity = cells.iter().sum::<f32>() / cells.len() as f32;
             let sigma: f32 = 5.670374419e-8;
             let mean_flux = mean_emissivity * sigma * root_temp.powi(4);
             let hf_map = HeatFluxMap {
@@ -2788,4 +2794,33 @@ mod carried_result_tests {
         assert!(results_as_analysis(ThermalModalityOutput { success: false, emissivity_map: Some(EmissivityMap::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(ThermalModalityOutput { success: true, ..Default::default() }).analysis.is_none());
     }
+}
+
+/// ε = (T_read / T_true)^4; None when the reading exceeds the known temperature (not an emissivity) or either is not positive.
+fn emissivity_from_reading(read_k: f32, true_k: f32) -> Option<f32> {
+    (read_k > 0.0 && true_k > 0.0 && read_k <= true_k).then(|| (read_k / true_k).powi(4))
+}
+
+fn median_k(values: &[f32]) -> Option<f32> {
+    let mut v: Vec<f32> = values.iter().copied().filter(|x| x.is_finite()).collect();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    (n > 0).then(|| if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
+}
+
+#[cfg(test)]
+mod reading_tests {
+    #[test]
+    fn emissivity_and_median() {
+        assert!((super::emissivity_from_reading(300.0, 400.0).unwrap() - 0.31640625).abs() < 1e-6);
+        assert!(super::emissivity_from_reading(401.0, 400.0).is_none());
+        assert_eq!(super::median_k(&[3.0, 1.0, 2.0, 4.0]), Some(2.5));
+        assert_eq!(super::median_k(&[]), None);
+    }
+}
+
+/// SUPERSEDED 2026-12-13, kept and uncalled: the curve that stood in for an emissivity measurement (no reading entered it).
+#[allow(dead_code)]
+fn emissivity_curve_superseded(known_temp_k: f32) -> f32 {
+    (1.0 - (known_temp_k / 373.15 - 1.0).abs() * 0.1).clamp(0.7, 1.0)
 }

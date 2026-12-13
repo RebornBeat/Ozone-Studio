@@ -1261,6 +1261,12 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
 
     /// E9 (2026-12-01): was "the first 25 nodes" (nodes past 25 were never related — a silent cut). Relationship call → the established
     /// overlapping relation windows (semantic_relations::windows_for), sized to the reading model; duplicate (from,to) pairs removed.
+    /// The earlier form (pairs only), kept as in the other pipelines; the validated call below is what runs.
+    #[allow(dead_code)]
+    async fn infer_semantic_relationships(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
+        self.infer_semantic_relationships_validated(nodes).await.0
+    }
+
     async fn infer_semantic_relationships_validated(&self, nodes: &[ControlGraphNode]) -> (Vec<(u64, u64, ControlEdgeType, String)>, semantic_relations::Validated) {
         let mut validated_all = semantic_relations::Validated::default();
         let mut all: Vec<(u64, u64, ControlEdgeType, String)> = Vec::new();
