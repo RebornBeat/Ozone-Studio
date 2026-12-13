@@ -135,7 +135,7 @@ fn flux(face: &Face) -> Result<f64, String> {
     if face.loops.iter().all(|l| l.len() < 2) {
         // no trimming: a closed surface on its own
         return match *s {
-            Surface::Sphere(f, r) => Ok(sense * (4.0 / 3.0 * PI * r.powi(3)) + 0.0 * f.o[0]),
+            Surface::Sphere(_, r) => Ok(sense * (4.0 / 3.0 * PI * r.powi(3))),
             Surface::Torus(_, big, small) => Ok(sense * 2.0 * PI * PI * big * small * small),
             _ => Err("a face with no boundary that is not a whole sphere or torus".to_string()),
         };
@@ -143,9 +143,17 @@ fn flux(face: &Face) -> Result<f64, String> {
     let loops: Vec<(Vec<(f64, f64)>, i32, i32)> = face.loops.iter().filter(|l| l.len() > 1).map(|l| unwrap(s, l)).collect();
     let winds_u: i32 = loops.iter().map(|l| l.1).sum();
     let winds_v = loops.iter().any(|l| l.2 != 0);
+    // a sphere bounded only by its own seam (one meridian, out and back) is the whole sphere
+    if let Surface::Sphere(_, r) = *s {
+        if winds_u == 0 && loops.iter().all(|l| l.0.iter().all(|p| (p.0 - l.0[0].0).abs() < 1e-6)) {
+            return Ok(sense * (4.0 / 3.0 * PI * r.powi(3)));
+        }
+    }
     let base_v = match s {
         // a cap holds a pole: the direction of its rim (seen about the surface's own normal) says which
         Surface::Sphere(..) if winds_u != 0 => if (winds_u as f64) * sense > 0.0 { PI / 2.0 } else { -PI / 2.0 },
+        // a single rim round a cone: the face runs to the apex
+        Surface::Cone(_, r, a) if winds_u != 0 && a.tan().abs() > 1e-12 => -r / a.tan(),
         _ => loops.first().and_then(|l| l.0.first()).map_or(0.0, |p| p.1),
     };
     let base_u = loops.first().and_then(|l| l.0.first()).map_or(0.0, |p| p.0);
@@ -295,6 +303,9 @@ mod tests {
         let a = (-2.0f64 / 3.0).atan();
         let side = Face { surface: Surface::Cone(frame(0.0), 4.0, a), loops: vec![ring(0.0, 4.0, true), ring(3.0, 2.0, false)], reversed: false };
         close(volume(&[side, disc(0.0, 4.0, false), disc(3.0, 2.0, true)]).unwrap(), PI * 3.0 / 3.0 * (16.0 + 8.0 + 4.0));
+        // a whole cone, radius 4 and height 3: one rim, the apex has no edge
+        let tip = Face { surface: Surface::Cone(frame(0.0), 4.0, (-4.0f64 / 3.0).atan()), loops: vec![ring(0.0, 4.0, true)], reversed: false };
+        close(volume(&[tip, disc(0.0, 4.0, false)]).unwrap(), 16.0 * PI);
         // hemisphere radius 2 on its disc
         let dome = Face { surface: Surface::Sphere(frame(0.0), 2.0), loops: vec![ring(0.0, 2.0, true)], reversed: false };
         close(volume(&[dome, disc(0.0, 2.0, false)]).unwrap(), 2.0 / 3.0 * PI * 8.0);
