@@ -752,8 +752,8 @@ pub struct BOMEntry {
     pub material: Option<String>,
     pub supplier: Option<String>,
     pub cost_per_unit: Option<f64>,
-    pub is_purchased: bool,
-    pub is_make: bool,
+    pub is_purchased: Option<bool>,
+    pub is_make: Option<bool>,
     pub level: u32,                    // BOM indentation level
     pub parent_part_number: Option<String>,
     pub part_id: Option<u64>,
@@ -778,10 +778,13 @@ pub enum CADUpdate {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MassPropertiesResult {
     pub part_node_id: u64,
-    pub mass_kg: f64,
-    pub volume_mm3: f64,
-    pub surface_area_mm2: f64,
-    pub cog_mm: [f64; 3],
+    pub mass_kg: Option<f64>,
+    /// solid volume; only from a stated mass and density
+    pub volume_mm3: Option<f64>,
+    /// an upper bound on the volume, not the volume
+    pub bounding_box_volume_mm3: Option<f64>,
+    pub surface_area_mm2: Option<f64>,
+    pub cog_mm: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1944,7 +1947,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: CADAnalysisResult, 
         let bid = node_id;
         nodes.push(CADGraphNode {
             node_id: bid, node_type: CADNodeType::BOMEntryNode,
-            content: format!("BOM[L{}]: {} {} qty={} make={} buy={}",
+            content: format!("BOM[L{}]: {} {} qty={} make={:?} buy={:?}",
                 bom_entry.level, bom_entry.part_number, bom_entry.description,
                 bom_entry.quantity, bom_entry.is_make, bom_entry.is_purchased),
             part_number: Some(bom_entry.part_number.clone()),
@@ -3099,15 +3102,14 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
 
         CADModalityAction::ComputeMassProps { graph_id, part_node_id, material_density_kg_m3 } => {
             let graph = executor.load_graph(graph_id)?;
-            let node = graph.nodes.iter().find(|n| n.node_id == part_node_id);
-            let vol_mm3 = node.and_then(|n| n.bounding_box.as_ref()).map(|bb| {
-                bb.size_mm[0] * bb.size_mm[1] * bb.size_mm[2]
-            }).unwrap_or(1000.0);
-            let vol_m3 = vol_mm3 * 1e-9;
-            let mass_kg = vol_m3 * material_density_kg_m3;
+            let Some(node) = graph.nodes.iter().find(|n| n.node_id == part_node_id) else {
+                return Ok(CADModalityOutput { success: false, error: Some(format!("part node {part_node_id} not found")), ..Default::default() });
+            };
+            let bbox = node.bounding_box.as_ref().map(|bb| bb.size_mm[0] * bb.size_mm[1] * bb.size_mm[2]);
+            let volume = node.mass_kg.filter(|_| material_density_kg_m3 > 0.0).map(|m| m / material_density_kg_m3 * 1e9);
             Ok(CADModalityOutput {
                 success: true,
-                mass_properties: Some(MassPropertiesResult { part_node_id, mass_kg, volume_mm3: vol_mm3, surface_area_mm2: 0.0, cog_mm: [0.0; 3] }),
+                mass_properties: Some(MassPropertiesResult { part_node_id, mass_kg: node.mass_kg, volume_mm3: volume, bounding_box_volume_mm3: bbox, surface_area_mm2: None, cog_mm: None }),
                 ..Default::default()
             })
         }
@@ -3240,16 +3242,8 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
 
         CADModalityAction::GenerateBOM { graph_id, include_sub_assemblies } => {
             let graph = executor.load_graph(graph_id)?;
-            let bom_nodes: Vec<&CADGraphNode> = graph.nodes.iter().filter(|n| matches!(n.node_type, CADNodeType::BOMEntryNode)).collect();
-            let bom: Vec<BOMEntry> = bom_nodes.iter().enumerate().map(|(i, n)| BOMEntry {
-                entry_id: n.node_id, part_number: n.part_number.clone().unwrap_or_else(|| format!("PART-{}", i+1)),
-                description: n.content.clone(), // 2026-12-01: full description (was cut at 60 chars)
-                revision: n.revision.clone().unwrap_or_else(|| "A".into()),
-                quantity: 1, unit_mass_kg: n.mass_kg, total_mass_kg: n.mass_kg,
-                material: n.material_name.clone(), is_make: true, is_purchased: false, level: 0,
-                ..Default::default()
-            }).collect();
-            Ok(CADModalityOutput { success: true, bom: Some(bom), ..Default::default() })
+            let _ = include_sub_assemblies; // BOM entry nodes carry no hierarchy
+            Ok(CADModalityOutput { success: true, bom: Some(bom_from_entries(&graph.nodes)), ..Default::default() })
         }
 
         CADModalityAction::TessellateToMesh { graph_id, part_node_id, chord_tolerance_mm, angle_tolerance_deg } => {
@@ -3501,6 +3495,23 @@ async fn execute_action(input: CADModalityAction) -> Result<CADModalityOutput, S
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// One line per distinct part (number, description, revision, material); quantity is how many entry nodes state it. Nothing is numbered,
+/// revised or classed make / buy when the graph does not say.
+fn bom_from_entries(nodes: &[CADGraphNode]) -> Vec<BOMEntry> {
+    let mut out: Vec<BOMEntry> = Vec::new();
+    for n in nodes.iter().filter(|n| matches!(n.node_type, CADNodeType::BOMEntryNode)) {
+        let (part_number, revision) = (n.part_number.clone().unwrap_or_default(), n.revision.clone().unwrap_or_default());
+        match out.iter_mut().find(|e| e.part_number == part_number && e.revision == revision && e.description == n.content && e.material == n.material_name) {
+            Some(e) => {
+                e.quantity += 1;
+                e.total_mass_kg = e.total_mass_kg.zip(n.mass_kg).map(|(a, b)| a + b);
+            }
+            None => out.push(BOMEntry { entry_id: n.node_id, part_number, description: n.content.clone(), revision, quantity: 1, unit_mass_kg: n.mass_kg, total_mass_kg: n.mass_kg, material: n.material_name.clone(), is_make: None, is_purchased: None, level: 0, ..Default::default() }),
+        }
+    }
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -3740,5 +3751,17 @@ mod carried_result_tests {
         assert_eq!(a.bom_entries.len(), 1);
         assert!(results_as_analysis(CADModalityOutput { success: false, bom: Some(vec![BOMEntry::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(CADModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod bom_tests {
+    use super::*;
+    #[test]
+    fn equal_parts_are_counted_and_nothing_is_made_up() {
+        let n = |id: u64, name: &str, mass: Option<f64>| CADGraphNode { node_id: id, node_type: CADNodeType::BOMEntryNode, content: name.into(), mass_kg: mass, ..Default::default() };
+        let b = bom_from_entries(&[n(1, "bolt", Some(0.01)), n(2, "bolt", Some(0.01)), n(3, "plate", None)]);
+        assert_eq!((b.len(), b[0].quantity, b[0].total_mass_kg), (2, 2, Some(0.02)));
+        assert_eq!((b[0].part_number.as_str(), b[0].revision.as_str(), b[0].is_make, b[1].total_mass_kg), ("", "", None, None));
     }
 }

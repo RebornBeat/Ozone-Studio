@@ -21,8 +21,8 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] kinematics — `CheckSingularities` (INVENTED): a = 100, α = π/2; graph unused — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
 - [x] kinematics — `ComputeWorkspace` (INVENTED): a = 150; `reachable_fraction: 0.8`; `dexterous_volume_mm3: vol * 0.3`; `min_reach_mm: max_reach * 0.1`; sweeps joint 0 only — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
 - [x] kinematics — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
-- [ ] CAD — `ComputeMassProps` (INVENTED): density `.unwrap_or(1000.0)`; `surface_area_mm2: 0.0`, centre of gravity at the origin; volume = the bounding box
-- [ ] CAD — `GenerateBOM` (INVENTED): `PART-{n}`, revision "A", `quantity: 1`, `is_make: true`, `level: 0`
+- [x] CAD — `ComputeMassProps` (INVENTED): density `.unwrap_or(1000.0)`; `surface_area_mm2: 0.0`, centre of gravity at the origin; volume = the bounding box — 2026-12-13: only stated mass/density; bbox volume named as a bound; not run on real data
+- [x] CAD — `GenerateBOM` (INVENTED): `PART-{n}`, revision "A", `quantity: 1`, `is_make: true`, `level: 0` — 2026-12-13: counted from entry nodes; unknown left absent; unit-tested; not run on real data
 - [x] CAD — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
 - [x] 3D — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
 - [x] control — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
@@ -31,10 +31,10 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] sonar — `ClassifySignature` (CANNED): a fixed class; `bandwidth_hz: freq_hz * 0.1` — EDITED 2026-12-13, not compiled, not verified on data
 - [x] sonar — `ModelPropagation` (INVENTED): 1500 m/s assumed; absorption `0.003·f/1000`; the inputs are not used — EDITED 2026-12-13, not compiled, not verified on data
 - [x] radar — `ProcessWeather` (INVENTED): width 2.0, ZDR 0.5, ρhv 0.95 — 2026-12-13: width and ρhv absent; ZDR from stated units; unit-tested; not run on real data
-- [ ] electromagnetic — `EstimateDoA` (INVENTED): "MUSIC (simplified)" is a phase ratio; element spacing 0.5 λ assumed; uncertainty 5.0
-- [ ] electromagnetic — `ModelPropagation` (INVENTED): `hr = 1.5` assumed; P.528 replaced by a line; COST231 applied outside its range
-- [ ] electromagnetic — `DetectInterference` (INVENTED): an arbitrary target node; −100 dBm
-- [ ] electromagnetic — `ComputeCoverage` (INVENTED): every named model silently reduces to free space
+- [x] electromagnetic — `EstimateDoA` (INVENTED): "MUSIC (simplified)" is a phase ratio; element spacing 0.5 λ assumed; uncertainty 5.0 — 2026-12-13: Bartlett over all elements; unit-tested; not run on real data
+- [x] electromagnetic — `ModelPropagation` (INVENTED): `hr = 1.5` assumed; P.528 replaced by a line; COST231 applied outside its range — 2026-12-13: published models inside validity only; others refused; not run on real data
+- [x] electromagnetic — `DetectInterference` (INVENTED): an arbitrary target node; −100 dBm — 2026-12-13: exact target with stated frequency, bandwidth, power; not run on real data
+- [x] electromagnetic — `ComputeCoverage` (INVENTED): every named model silently reduces to free space — 2026-12-13: same models; area only with a stated threshold; not run on real data
 - [x] haptic — `ClassifyTexture` (INVENTED): scan velocity 10 mm/s assumed — EDITED 2026-12-13, not compiled, not verified on data
 - [x] haptic — `AnalyzeForceTorque` (INVENTED): `duration: 0.0`, sample rate 1000 Hz — EDITED 2026-12-13, not compiled, not verified on data
 - [x] haptic — `DetectSlip` (INVENTED): μ = 0.5 assumed; velocity × 50; a fixed slip type — EDITED 2026-12-13, not compiled, not verified on data

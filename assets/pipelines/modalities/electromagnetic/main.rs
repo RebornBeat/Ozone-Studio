@@ -109,6 +109,8 @@ pub enum EMModalityAction {
         frequency_hz: f64,
         max_range_m: f32,
         model: PropagationModel,
+        #[serde(default)]
+        receiver_height_m: Option<f32>,
     },
     /// Analyze antenna pattern from measurement or model
     AnalyzeAntennaPattern {
@@ -128,6 +130,11 @@ pub enum EMModalityAction {
         resolution_m: f32,
         frequency_hz: f64,
         model: PropagationModel,
+        #[serde(default)]
+        receiver_height_m: Option<f32>,
+        /// received power from which a cell counts as covered
+        #[serde(default)]
+        threshold_dbm: Option<f32>,
     },
     /// Query graph
     QueryGraph {
@@ -460,7 +467,7 @@ pub struct DoAEstimate {
     pub signal_id: u64,
     pub azimuth_deg: f32,
     pub elevation_deg: Option<f32>,
-    pub azimuth_uncertainty_deg: f32,
+    pub azimuth_uncertainty_deg: Option<f32>,
     pub method: DoAMethod,
     pub timestamp_utc: f64,
 }
@@ -524,9 +531,9 @@ pub struct CoverageMap {
     pub frequency_hz: f64,
     pub area_extent: GeoExtent,
     pub resolution_m: f32,
-    pub path_loss_grid_db: Vec<Vec<f32>>,  // [row][col] = path loss in dB
-    pub covered_area_km2: f32,             // area above threshold
-    pub threshold_db: f32,
+    pub path_loss_grid_db: Vec<Vec<Option<f32>>>,  // [row][col] = path loss in dB; None = outside the model's validity
+    pub covered_area_km2: Option<f32>,     // area received above the stated threshold
+    pub threshold_db: Option<f32>,
     pub model: String,
 }
 
@@ -1378,6 +1385,63 @@ fn periodogram_db(iq: &[(f32, f32)]) -> Vec<f32> {
 }
 
 /// (median of the values, half-open index runs whose values exceed median + threshold)
+/// Median path loss of the named model at one range. A model outside its published validity, or one that needs inputs or tables not
+/// given, returns the reason instead of a number.
+fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<f32, String> {
+    let fspl = 20.0 * (d_m as f64).log10() + 20.0 * f_hz.log10() + 20.0 * (4.0 * std::f64::consts::PI / 299_792_458.0).log10();
+    let (f_mhz, d_km, f_ghz) = (f_hz / 1e6, d_m as f64 / 1000.0, f_hz / 1e9);
+    let hm = || rx_h.map(f64::from).ok_or_else(|| "the receiver height is not stated".to_string());
+    let within = |v: f64, lo: f64, hi: f64, what: &str| if (lo..=hi).contains(&v) { Ok(()) } else { Err(format!("{what} {v} is outside the model's validity {lo}–{hi}")) };
+    let hata = |base: f64, slope_f: f64| -> Result<f64, String> {
+        let (hb, hm) = (tx_h as f64, hm()?);
+        within(hb, 30.0, 200.0, "base height (m)")?;
+        within(hm, 1.0, 10.0, "receiver height (m)")?;
+        within(d_km, 1.0, 20.0, "range (km)")?;
+        let a_hm = (1.1 * f_mhz.log10() - 0.7) * hm - (1.56 * f_mhz.log10() - 0.8); // small / medium city
+        Ok(base + slope_f * f_mhz.log10() - 13.82 * hb.log10() - a_hm + (44.9 - 6.55 * hb.log10()) * d_km.log10())
+    };
+    let loss = match model {
+        PropagationModel::FreeSpace => fspl,
+        PropagationModel::Okumura_Hata => { within(f_mhz, 150.0, 1500.0, "frequency (MHz)")?; hata(69.55, 26.16)? }
+        PropagationModel::COST231_Hata => { within(f_mhz, 1500.0, 2000.0, "frequency (MHz)")?; hata(46.3, 33.9)? }
+        PropagationModel::Two_Ray => {
+            let (ht, hr) = (tx_h as f64, hm()?);
+            if !(ht > 0.0 && hr > 0.0) { return Err("antenna heights must be positive".to_string()); }
+            let breakpoint = 4.0 * ht * hr * f_hz / 299_792_458.0;
+            if d_m as f64 <= breakpoint { fspl } else { 40.0 * (d_m as f64).log10() - 20.0 * (ht * hr).log10() }
+        }
+        // 3GPP TR 38.901 line-of-sight, first segment (the range is used as the 3D distance)
+        PropagationModel::_3GPP_UMa => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 28.0 + 22.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
+        PropagationModel::_3GPP_UMi => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 32.4 + 21.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
+        other => return Err(format!("{other:?} needs its published tables or inputs that are not loaded: no value")),
+    };
+    Ok(loss as f32)
+}
+
+/// Azimuth from the array broadside by delay-and-sum (Bartlett) over all elements and snapshots: the angle whose steering vector
+/// collects the most power. Elements are taken along x.
+fn bartlett_azimuth(data: &[Vec<(f32, f32)>], positions: &[[f32; 3]], freq_hz: f64) -> Result<f32, String> {
+    let n = data.len();
+    let snapshots = data.iter().map(|e| e.len()).min().unwrap_or(0);
+    if n < 2 || snapshots == 0 { return Err("need at least 2 elements with samples".to_string()); }
+    if positions.len() != n { return Err(format!("{n} elements but {} positions: the spacing is not assumed", positions.len())); }
+    if !(freq_hz > 0.0) { return Err("the carrier frequency must be positive".to_string()); }
+    let k = std::f64::consts::TAU * freq_hz / 299_792_458.0;
+    let power = |deg: f64| -> f64 {
+        let s = deg.to_radians().sin();
+        (0..snapshots).map(|t| {
+            let (re, im) = (0..n).fold((0.0f64, 0.0f64), |(re, im), e| {
+                let (i, q) = (data[e][t].0 as f64, data[e][t].1 as f64);
+                let (sn, cs) = (-k * positions[e][0] as f64 * s).sin_cos();
+                (re + i * cs - q * sn, im + i * sn + q * cs)
+            });
+            re * re + im * im
+        }).sum()
+    };
+    let best = (-900..=900).map(|x| x as f64 / 10.0).max_by(|a, b| power(*a).total_cmp(&power(*b))).unwrap_or(0.0);
+    Ok(best as f32)
+}
+
 fn runs_above_median(values: &[f32], threshold_db: f32) -> (f32, Vec<(usize, usize)>) {
     let mut sorted = values.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
@@ -1655,7 +1719,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         let did = node_id;
         nodes.push(EMGraphNode {
             node_id: did, node_type: EMNodeType::DoAEstimateNode,
-            content: format!("DoA: az={:.1}°±{:.1}° el={:?} method={:?}",
+            content: format!("DoA: az={:.1}° uncertainty={:?} el={:?} method={:?}",
                 doa.azimuth_deg, doa.azimuth_uncertainty_deg, doa.elevation_deg, doa.method),
             azimuth_deg: Some(doa.azimuth_deg), timestamp_utc: Some(doa.timestamp_utc),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/DoA/{}", project_id, graph_id, doa.estimate_id)),
@@ -1676,7 +1740,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: EMAnalysisResult, p
         nodes.push(EMGraphNode {
             node_id: cid, node_type: EMNodeType::CoverageMapNode,
             content: format!("Coverage: {:.1}MHz area={:.1}km² threshold={:.1}dB model={}",
-                cov.frequency_hz / 1e6, cov.covered_area_km2, cov.threshold_db, cov.model),
+                cov.frequency_hz / 1e6, cov.covered_area_km2.unwrap_or(f32::NAN), cov.threshold_db.unwrap_or(f32::NAN), cov.model),
             freq_hz: Some(cov.frequency_hz),
             materialized_path: Some(format!("/Modalities/Electromagnetic/Project_{}/Graph_{}/Coverage/{}", project_id, graph_id, cov.map_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -2018,105 +2082,38 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
         }
 
         EMModalityAction::EstimateDoA { signal_id, array_data, element_positions_m, freq_hz, method } => {
-            // MUSIC (simplified): compute array covariance and find steering vector
-            let n_elements = array_data.len();
-            if n_elements < 2 {
-                return Ok(EMModalityOutput { success: false, error: Some("Need ≥2 elements".into()), ..Default::default() });
-            }
-            let wavelength_m = 3e8 / freq_hz;
-            // Phase differences between element 0 and others
-            let phases: Vec<f32> = array_data.iter().skip(1).map(|elem| {
-                if let (Some(&(i0, q0)), Some(&(i1, q1))) = (array_data[0].first(), elem.first()) {
-                    (q1 * i0 - i1 * q0).atan2(i1 * i0 + q1 * q0)
-                } else { 0.0 }
-            }).collect();
-            let mean_phase = phases.iter().sum::<f32>() / phases.len() as f32;
-            let dx = if element_positions_m.len() > 1 { (element_positions_m[1][0] - element_positions_m[0][0]) as f32 } else { 0.5 * wavelength_m as f32 };
-            let sin_theta = mean_phase * wavelength_m as f32 / (2.0 * std::f32::consts::PI * dx);
-            let azimuth_deg = sin_theta.clamp(-1.0, 1.0).asin() * 180.0 / std::f32::consts::PI;
-
-            Ok(EMModalityOutput {
-                success: true,
-                doa_estimate: Some(DoAEstimate {
-                    estimate_id: executor.generate_id(), signal_id,
-                    azimuth_deg, elevation_deg: None, azimuth_uncertainty_deg: 5.0,
-                    method, timestamp_utc: 0.0,
-                }),
-                ..Default::default()
+            Ok(match bartlett_azimuth(&array_data, &element_positions_m, freq_hz) {
+                Ok(azimuth_deg) => EMModalityOutput {
+                    success: true,
+                    doa_estimate: Some(DoAEstimate {
+                        estimate_id: executor.generate_id(), signal_id,
+                        azimuth_deg, elevation_deg: None, azimuth_uncertainty_deg: None,
+                        method: DoAMethod::Bartlett, timestamp_utc: 0.0,
+                    }),
+                    error: (!matches!(method, DoAMethod::Bartlett)).then(|| format!("{method:?} is not implemented: the estimate is Bartlett beamforming")),
+                    ..Default::default()
+                },
+                Err(e) => EMModalityOutput { success: false, error: Some(e), ..Default::default() },
             })
         }
 
-        EMModalityAction::ModelPropagation { transmitter, environment, frequency_hz, max_range_m, model } => {
-            // Compute path loss vs range using the specified model
-            let tl_vs_range: Vec<(f32, f32)> = (1..=100).map(|i| {
-                let range_m = (max_range_m / 100.0) * i as f32;
-                let fspl = PipelineExecutor::compute_free_space_path_loss(range_m, frequency_hz);
-                let correction = match &model {
-                    PropagationModel::FreeSpace => 0.0f32,
-                    PropagationModel::COST231_Hata => {
-                        // Urban macro correction over free space
-                        let fc_mhz = (frequency_hz / 1e6) as f32;
-                        let hb = transmitter.antenna_height_m;
-                        let a_hm = (1.1 * fc_mhz.log10() - 0.7) * 1.5 - (1.56 * fc_mhz.log10() - 0.8);
-                        46.3 + 33.9 * fc_mhz.log10() - 13.82 * hb.log10() - a_hm
-                            + (44.9 - 6.55 * hb.log10()) * (range_m / 1000.0).max(0.001).log10()
-                            - fspl
-                    }
-                    PropagationModel::Okumura_Hata => {
-                        let fc_mhz = (frequency_hz / 1e6) as f32;
-                        let hb = transmitter.antenna_height_m.max(1.0);
-                        let correction_urban = 69.55 + 26.16 * fc_mhz.log10()
-                            - 13.82 * hb.log10()
-                            + (44.9 - 6.55 * hb.log10()) * (range_m / 1000.0).max(0.001).log10();
-                        correction_urban - fspl
-                    }
-                    PropagationModel::Two_Ray => {
-                        // Two-ray ground reflection model
-                        let ht = transmitter.antenna_height_m;
-                        let hr = 1.5f32; // assumed receiver height
-                        let breakpoint = 4.0 * ht * hr * (frequency_hz as f32 / 3e8);
-                        if range_m > breakpoint {
-                            // ~40 dB/decade beyond breakpoint instead of 20
-                            let extra = 20.0 * (range_m / breakpoint).log10();
-                            extra
-                        } else { 0.0 }
-                    }
-                    PropagationModel::ITU_R_P528 => {
-                        // Aeronautical: frequency-dependent excess loss
-                        let fc_ghz = (frequency_hz / 1e9) as f32;
-                        0.3 * fc_ghz * (range_m / 1000.0)
-                    }
-                    PropagationModel::Winner_II | PropagationModel::_3GPP_UMa => {
-                        let fc_ghz = (frequency_hz / 1e9) as f32;
-                        let d_km = (range_m / 1000.0).max(0.01);
-                        // Winner II UMa LOS: PL = 22*log10(d) + 28 + 20*log10(fc) - FSPL
-                        22.0 * d_km.log10() + 28.0 + 20.0 * fc_ghz.log10() - fspl
-                    }
-                    PropagationModel::_3GPP_UMi => {
-                        let fc_ghz = (frequency_hz / 1e9) as f32;
-                        let d_km = (range_m / 1000.0).max(0.01);
-                        32.4 + 21.0 * d_km.log10() + 20.0 * fc_ghz.log10() - fspl
-                    }
-                    PropagationModel::Indoor_COST231 => {
-                        let fc_mhz = (frequency_hz / 1e6) as f32;
-                        // Indoor COST231 model: L = 37 + 30*log10(d) + 18.3*n^((n+2)/(n+1)) - 0.46
-                        37.0 + 30.0 * (range_m).max(1.0).log10() + 28.0 + 20.0 * fc_mhz.log10() * 0.1 - fspl
-                    }
-                    _ => 0.0,
-                };
-                (range_m, fspl + correction.max(0.0))
-            }).collect();
-
-            // Compute breakpoint (free-space → NLOS transition)
-            let breakpoint_m = match &model {
-                PropagationModel::Two_Ray | PropagationModel::Winner_II | PropagationModel::_3GPP_UMa => {
-                    let ht = transmitter.antenna_height_m;
-                    let hr = 1.5f32;
-                    Some(4.0 * ht * hr * (frequency_hz as f32 / 3e8))
+        EMModalityAction::ModelPropagation { transmitter, environment, frequency_hz, max_range_m, model, receiver_height_m } => {
+            let ranges = (1..=100).map(|i| max_range_m / 100.0 * i as f32);
+            let mut tl_vs_range: Vec<(f32, f32)> = Vec::new();
+            let mut why = String::new();
+            for d in ranges {
+                match path_loss_db(&model, d, frequency_hz, transmitter.antenna_height_m, receiver_height_m) {
+                    Ok(l) => tl_vs_range.push((d, l)),
+                    Err(e) => why = e,
                 }
+            }
+            if tl_vs_range.is_empty() {
+                return Ok(EMModalityOutput { success: false, error: Some(why), ..Default::default() });
+            }
+            let breakpoint_m = match (&model, receiver_height_m) {
+                (PropagationModel::Two_Ray, Some(hr)) => Some(4.0 * transmitter.antenna_height_m * hr * (frequency_hz as f32 / 299_792_458.0)),
                 _ => None,
             };
-
             Ok(EMModalityOutput {
                 success: true,
                 propagation_model: Some(PropagationModelResult {
@@ -2124,7 +2121,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                     model_type: model,
                     frequency_hz,
                     environment,
-                    path_loss_vs_range_db: tl_vs_range,
+                    path_loss_vs_range_db: tl_vs_range, // only ranges inside the model's validity
                     breakpoint_m,
                 }),
                 ..Default::default()
@@ -2325,13 +2322,14 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let graph = executor.load_graph(graph_id)?;
 
             // Find the target signal node
-            let target_node = graph.nodes.iter().find(|n| {
-                n.node_id == target_signal_id || matches!(n.node_type, EMNodeType::DetectedSignalNode)
-            });
+            let target_node = graph.nodes.iter().find(|n| n.node_id == target_signal_id && matches!(n.node_type, EMNodeType::DetectedSignalNode));
+            if target_node.and_then(|n| n.freq_hz.zip(n.bandwidth_hz).zip(n.power_dbm)).is_none() {
+                return Ok(EMModalityOutput { success: false, error: Some(format!("signal {target_signal_id} is not a detected signal with a stated frequency, bandwidth and power")), ..Default::default() });
+            }
 
             let target_freq = target_node.and_then(|n| n.freq_hz).unwrap_or(0.0);
             let target_bw = target_node.and_then(|n| n.bandwidth_hz).unwrap_or(0.0);
-            let target_power = target_node.and_then(|n| n.power_dbm).unwrap_or(-100.0);
+            let target_power = target_node.and_then(|n| n.power_dbm).unwrap_or(f32::NAN); // checked above
 
             // Find candidate interferers: signals near the target frequency
             let mut interference_events: Vec<InterferenceEvent> = graph.nodes.iter()
@@ -2392,7 +2390,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             })
         }
 
-        EMModalityAction::ComputeCoverage { transmitter, area_extent, resolution_m, frequency_hz, model } => {
+        EMModalityAction::ComputeCoverage { transmitter, area_extent, resolution_m, frequency_hz, model, receiver_height_m, threshold_dbm } => {
             // Compute path loss grid over geographic extent
             let lat_span = area_extent.max_lat - area_extent.min_lat;
             let lon_span = area_extent.max_lon - area_extent.min_lon;
@@ -2406,9 +2404,8 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let tx_lat = transmitter.location[0];
             let tx_lon = transmitter.location[1];
             let eirp_dbm = transmitter.power_dbm + transmitter.antenna_gain_dbi;
-            let threshold_db = -90.0f32; // minimum useful signal
-
-            let mut path_loss_grid: Vec<Vec<f32>> = Vec::with_capacity(rows);
+            let mut why = String::new();
+            let mut path_loss_grid: Vec<Vec<Option<f32>>> = Vec::with_capacity(rows);
             let mut covered_cells = 0u32;
 
             for row in 0..rows {
@@ -2422,43 +2419,17 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                     let dlon_m = (lon - tx_lon) * 111000.0 * (tx_lat * std::f64::consts::PI / 180.0).cos();
                     let dist_m = (dlat_m * dlat_m + dlon_m * dlon_m).sqrt() as f32;
 
-                    let fspl = PipelineExecutor::compute_free_space_path_loss(dist_m.max(1.0), frequency_hz);
-                    let extra_loss = match &model {
-                        PropagationModel::FreeSpace => 0.0,
-                        PropagationModel::COST231_Hata => {
-                            let fc_mhz = (frequency_hz / 1e6) as f32;
-                            let hb = transmitter.antenna_height_m;
-                            (44.9 - 6.55 * hb.log10()) * (dist_m / 1000.0).max(0.01).log10()
-                                + 26.16 * fc_mhz.log10() - 13.82 * hb.log10() + 46.3 - fspl
-                        }
-                        PropagationModel::Okumura_Hata => {
-                            let fc_mhz = (frequency_hz / 1e6) as f32;
-                            let hb = transmitter.antenna_height_m.max(1.0);
-                            69.55 + 26.16 * fc_mhz.log10() - 13.82 * hb.log10()
-                                + (44.9 - 6.55 * hb.log10()) * (dist_m / 1000.0).max(0.01).log10() - fspl
-                        }
-                        PropagationModel::Two_Ray => {
-                            let ht = transmitter.antenna_height_m;
-                            let hr = 1.5f32;
-                            let bp = 4.0 * ht * hr * (frequency_hz as f32 / 3e8);
-                            if dist_m > bp { 20.0 * (dist_m / bp.max(1.0)).log10() } else { 0.0 }
-                        }
-                        PropagationModel::Winner_II | PropagationModel::_3GPP_UMa => {
-                            let fc_ghz = (frequency_hz / 1e9) as f32;
-                            22.0 * (dist_m / 1000.0).max(0.001).log10() + 28.0 + 20.0 * fc_ghz.log10() - fspl
-                        }
-                        _ => 0.0,
-                    };
-
-                    let total_loss = fspl + extra_loss.max(0.0);
-                    let received_dbm = eirp_dbm - total_loss;
-                    if received_dbm > threshold_db { covered_cells += 1; }
-                    row_data.push(total_loss);
+                    let loss = path_loss_db(&model, dist_m.max(1.0), frequency_hz, transmitter.antenna_height_m, receiver_height_m).map_err(|e| why = e).ok();
+                    if loss.zip(threshold_dbm).is_some_and(|(l, t)| eirp_dbm - l > t) { covered_cells += 1; }
+                    row_data.push(loss);
                 }
                 path_loss_grid.push(row_data);
             }
 
-            let covered_area_km2 = covered_cells as f32 * (resolution_m / 1000.0).powi(2);
+            if path_loss_grid.iter().flatten().all(|c| c.is_none()) {
+                return Ok(EMModalityOutput { success: false, error: Some(why), ..Default::default() });
+            }
+            let covered_area_km2 = threshold_dbm.map(|_| covered_cells as f32 * (resolution_m / 1000.0).powi(2));
 
             Ok(EMModalityOutput {
                 success: true,
@@ -2470,7 +2441,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                     resolution_m,
                     path_loss_grid_db: path_loss_grid,
                     covered_area_km2,
-                    threshold_db,
+                    threshold_db: threshold_dbm,
                     model: format!("{:?}", model),
                 }),
                 ..Default::default()
@@ -2936,5 +2907,31 @@ mod carried_result_tests {
         assert_eq!(a.detected_signals.len(), 1);
         assert!(results_as_analysis(EMModalityOutput { success: false, detected_signals: Some(vec![DetectedSignal::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(EMModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod propagation_and_doa_tests {
+    use super::*;
+    #[test]
+    fn models_answer_inside_their_validity_only() {
+        // free space at 1 km, 2.4 GHz: the textbook 100.05 dB
+        assert!((path_loss_db(&PropagationModel::FreeSpace, 1000.0, 2.4e9, 30.0, None).unwrap() - 100.05).abs() < 0.05);
+        // Okumura-Hata 900 MHz, 30 m / 1.5 m, 1 km: 126.4 dB
+        assert!((path_loss_db(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, Some(1.5)).unwrap() - 126.4).abs() < 0.1);
+        assert!(path_loss_db(&PropagationModel::Okumura_Hata, 500.0, 900e6, 30.0, Some(1.5)).is_err(), "below 1 km");
+        assert!(path_loss_db(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, None).is_err(), "no assumed receiver height");
+        assert!(path_loss_db(&PropagationModel::ITU_R_P528, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
+    }
+    #[test]
+    fn a_plane_wave_from_thirty_degrees_is_found() {
+        let (f, d) = (1e9, 299_792_458.0 / 1e9 / 2.0);
+        let data: Vec<Vec<(f32, f32)>> = (0..4).map(|e| {
+            let phase = std::f64::consts::TAU * f / 299_792_458.0 * (e as f64 * d) * 30f64.to_radians().sin();
+            vec![(phase.cos() as f32, phase.sin() as f32)]
+        }).collect();
+        let pos: Vec<[f32; 3]> = (0..4).map(|e| [(e as f64 * d) as f32, 0.0, 0.0]).collect();
+        assert!((bartlett_azimuth(&data, &pos, f).unwrap() - 30.0).abs() < 0.2);
+        assert!(bartlett_azimuth(&data, &pos[..2], f).is_err());
     }
 }
