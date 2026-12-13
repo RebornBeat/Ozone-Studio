@@ -28,23 +28,41 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/general/code_analysis/main.rs (18)
 - `call_zsei_query` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the host graph store (it wrote and searched a private JSON index)
 - `call_zsei_write` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the host graph store
 - `update_code_index` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the host graph store and keyword index
 - `collect_calls_recursive` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_call_name` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `fallback_extract_calls` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_function_body` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`)
 - `compute_similarity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY `SimilarityNeighbours` (nominates) and the judged code edges
 - `count_structures` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`)
 - `compute_reverse_dependencies` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY `ComputeReverseDependencies` and the cross-file call layer
 - `check_file_references` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY module-path resolution in the cross-file layer
 - `parse_structure` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_params` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_return_type` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_parent_class` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `calculate_complexity` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: REPLACED BY the native parsers for Rust, Python, JavaScript / TypeScript (code `rustsyn`, `pysyn`, `jsflow`) (complexity per function). GAP for Go / Java / Kotlin (measured on real files): Java 0 functions and 0 imports, Kotlin nothing at all, Go functions found but 0 imports.
 - `extract_keywords` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: NOT CHECKED: it tagged concepts (async, …) by word lists; confirm what names concepts now
 - `parse_build_output` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde
+  - VERDICT 2026-12-13: CHECK: `build_log.rs` exists in the code crate; behaviour not compared
 
 ## assets/pipelines/general/consensus/main.rs (3)
 - `gen_id` — removed by cd89ee6 2026-11-26 CC: superseded general pipelines DONE — ported then removed 1,2,3,4,11,13,16,18,20,24,25,26,27,28,29,33,34,38,55 + rows 35/36 (inde

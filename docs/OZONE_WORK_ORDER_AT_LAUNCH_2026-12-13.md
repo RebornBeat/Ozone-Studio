@@ -427,4 +427,4 @@ Review every one in full; capture each thing it asked for; tests that should hav
 - [x] Restored for the removed modality tests and the 3D stub: tools/calibration/restored_intent_checks.py (real files).
 - [ ] Gaps it shows: transcription / speakers / events chain; video objects; native reaction balancing; camera and material values;
       ExtractComponent; a rigged, animated, lit 3D file; text ProcessChunk with a real model.
-
+- [ ] Code: Go, Java and Kotlin structure (functions, imports, calls) is missing or partial natively; the graph editing cuts them into one segment.
