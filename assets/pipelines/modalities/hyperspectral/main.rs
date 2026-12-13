@@ -2518,7 +2518,7 @@ impl PipelineExecutor {
                             };
                             let mut ext = run.detail.clone();
                             ext["scene_shape_bands_lines_samples"] = serde_json::json!([scene_bands, scene_lines, scene_samples]);
-                            ext["endmembers"] = run.endmembers.iter().map(|em| serde_json::json!({"pixel": em.pixel, "line": em.pixel / scene_samples, "sample": em.pixel % scene_samples, "spectrum": em.spectrum})).collect::<Vec<serde_json::Value>>();
+                            ext["endmembers"] = serde_json::Value::Array(run.endmembers.iter().map(|em| serde_json::json!({"pixel": em.pixel, "line": em.pixel / scene_samples, "sample": em.pixel % scene_samples, "spectrum": em.spectrum})).collect::<Vec<serde_json::Value>>());
                             ext["unmixing_after_extraction"] = serde_json::Value::from("FCLS — this implementation's stated companion (VCA / N-FINDR name how the endmembers are found; the abundance constraint is not part of them)");
                             extraction = Some(ext);
                             library_note = Some(format!("endmember_library ({} supplied) is not read by an extraction method: {:?} derives its endmembers from scene_cube", endmember_library.len(), method));
@@ -3540,7 +3540,7 @@ fn fit_mahalanobis_background(pixels: &[Vec<f64>]) -> Result<MahalanobisFit, Str
     // centred columns of the kept bands, then the independent subset (so the covariance is invertible)
     let centred: Vec<Vec<f64>> = (0..n).map(|p| kept.iter().map(|&k| pixels[p][k] - mean[k]).collect()).collect();
     let indep = independent_columns(&centred, kept.len());
-    let dependent_bands: Vec<usize> = (0..kept.len()).filter(|ki| !indep.contains(ki)).map(|ki| kept[*ki]).collect();
+    let dependent_bands: Vec<usize> = (0..kept.len()).filter(|ki| !indep.contains(ki)).map(|ki| kept[ki]).collect();
     let bands_used: Vec<usize> = indep.iter().map(|&ki| kept[ki]).collect();
     let bu = bands_used.len();
     let mut cov = vec![vec![0.0f64; bu]; bu];
@@ -3873,6 +3873,7 @@ fn kernel_rx_scores(pixels: &[Vec<f64>], bands: usize, gamma: f64) -> Result<Vec
 }
 
 /// Everything one cube run of DetectAnomalies reports.
+#[derive(Debug)]
 struct CubeAnomalyRun {
     anomaly_map: AnomalyMap,
     detail: serde_json::Value,
@@ -4307,12 +4308,14 @@ fn empirical_line_fits(targets: &[&EmpiricalLineTarget], bands: usize) -> (Vec<O
 }
 
 /// One extracted endmember: the scene (or library) spectrum it was taken from and its estimate.
+#[derive(Debug)]
 struct ExtractedEndmember {
     pixel: usize,
     spectrum: Vec<f64>,
 }
 
 /// Everything one endmember-extraction run reports.
+#[derive(Debug)]
 struct ExtractionRun {
     endmembers: Vec<ExtractedEndmember>,
     detail: serde_json::Value,
@@ -4605,7 +4608,7 @@ fn sample_covariance(pixels: &[Vec<f64>], mean: &[f64]) -> Vec<Vec<f64>> {
 /// None when a wavelength is not a finite positive number (named by index in the Err string).
 fn solar_black_body(wavelengths_nm: &[f32], t_k: f64) -> Result<Vec<f64>, String> {
     if !(t_k.is_finite() && t_k > 0.0) { return Err(format!("the solar black-body temperature is not a finite positive number ({t_k})")); }
-    let bad: Vec<usize> = wavelengths_nm.iter().enumerate().filter(|(_, w)| !(w.is_finite() && *w > 0.0)).map(|(i, _)| i).collect();
+    let bad: Vec<usize> = wavelengths_nm.iter().enumerate().filter(|(_, w)| !(w.is_finite() && **w > 0.0)).map(|(i, _)| i).collect();
     if !bad.is_empty() { return Err(format!("wavelengths_nm holds a non-positive or non-finite centre at band indices {bad:?}")); }
     const H: f64 = 6.62607015e-34;
     const C: f64 = 299792458.0;
@@ -4620,6 +4623,7 @@ fn solar_black_body(wavelengths_nm: &[f32], t_k: f64) -> Result<Vec<f64>, String
 }
 
 /// The QUAC material record of one run.
+#[derive(Debug)]
 struct QuacFits {
     fits: Vec<Option<(f64, f64)>>,
     notes: Vec<serde_json::Value>,
@@ -4653,7 +4657,6 @@ fn quac_fits(
     solar_temperature_k: f64,
     library: &[Endmember],
     endmember_count: Option<usize>,
-    solar_temperature_k: f64,
     seed: u64,
 ) -> Result<QuacFits, String> {
     const QUAC_DEFAULT_ENDMEMBERS: usize = 50;
@@ -4997,12 +5000,12 @@ fn unmix_pixel_by_method(
     g: &[Vec<f64>], s: &[f64], e: usize, names: &[&str], piv: &[usize], method: &UnmixingMethod,
 ) -> Result<(Vec<f64>, String, Option<String>), String> {
     let full_rank = piv.len() == e;
-    let dropped_names: Vec<&str> = (0..e).filter(|j| !piv.contains(j)).map(|j| names[*j]).collect();
+    let dropped_names: Vec<&str> = (0..e).filter(|j| !piv.contains(j)).map(|j| names[j]).collect();
     let rank_deficient = |how: &str| Some(format!("RANK DEFICIENT: the endmember matrix has {} of {e} endmembers independent (dependent: {}); {how}", piv.len(), dropped_names.join(", ")));
     let solver_failed = |what: &str| format!("{what}: the linear solver failed (numerically singular or non-convergent) — no abundance was computed");
     match method {
         UnmixingMethod::UCLS => match ucls_abundances(g, s, e, full_rank) {
-            Some((a, minnorm)) => Ok((a, "UCLS (unconstrained least squares through the normal equations (GᵀG)a = Gᵀs, solved by Gauss–Jordan with a relative pivot check)".to_string(), minnorm.then(|| rank_deficient("the reported abundances are the MINIMUM-NORM least-squares solution a = G⁺s, computed via the full-rank factorization G = C·R")))),
+            Some((a, minnorm)) => Ok((a, "UCLS (unconstrained least squares through the normal equations (GᵀG)a = Gᵀs, solved by Gauss–Jordan with a relative pivot check)".to_string(), minnorm.then(|| rank_deficient("the reported abundances are the MINIMUM-NORM least-squares solution a = G⁺s, computed via the full-rank factorization G = C·R")).flatten())),
             None => Err(solver_failed("UCLS")),
         },
         UnmixingMethod::NCLS => {
