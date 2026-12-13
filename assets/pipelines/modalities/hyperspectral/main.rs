@@ -4885,13 +4885,44 @@ fn fcls_augmented(g: &[Vec<f64>], s: &[f64], delta: f64) -> (Vec<Vec<f64>>, Vec<
 /// must be linearly independent (the caller restricts rank-deficient matrices first), so every
 /// passive-set normal-equation system is invertible. The iteration caps are numerical guards (the
 /// algorithm terminates in finite steps in exact arithmetic); None reports a solver failure.
+/// Least squares over the chosen columns by Householder QR (not the normal equations, which square the condition number: with the
+/// weighted sum-to-one row of FCLS that lost a real 1551-band problem). None when the chosen columns are not independent.
+fn least_squares(a: &[Vec<f64>], b: &[f64], columns: &[usize]) -> Option<Vec<f64>> {
+    let (m, n) = (a.len(), columns.len());
+    if m < n { return None; }
+    let mut q: Vec<Vec<f64>> = columns.iter().map(|&j| (0..m).map(|r| a[r][j]).collect()).collect();
+    let mut rhs = b.to_vec();
+    let size: Vec<f64> = q.iter().map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt()).collect();
+    for k in 0..n {
+        let norm = q[k][k..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(norm > 1e-12 * size[k]) { return None; }
+        let alpha = if q[k][k] > 0.0 { -norm } else { norm };
+        let mut v: Vec<f64> = q[k][k..].to_vec();
+        v[0] -= alpha;
+        let vv: f64 = v.iter().map(|x| x * x).sum();
+        let reflect = |column: &mut [f64]| {
+            let s = 2.0 * column.iter().zip(&v).map(|(c, v)| c * v).sum::<f64>() / vv;
+            for (c, v) in column.iter_mut().zip(&v) { *c -= s * v; }
+        };
+        for column in q.iter_mut().skip(k) { reflect(&mut column[k..]); }
+        reflect(&mut rhs[k..]);
+    }
+    let mut x = vec![0.0; n];
+    for k in (0..n).rev() {
+        let tail: f64 = (k + 1..n).map(|j| q[j][k] * x[j]).sum();
+        x[k] = (rhs[k] - tail) / q[k][k];
+    }
+    Some(x)
+}
+
 fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     let rows = a.len();
     let n = a.first().map(|r| r.len()).unwrap_or(0);
     if n == 0 || rows == 0 || b.len() != rows || a.iter().any(|r| r.len() != n) { return None; }
-    let ata: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| (0..rows).map(|r| a[r][i] * a[r][j]).sum::<f64>()).collect()).collect();
     let atb: Vec<f64> = (0..n).map(|i| (0..rows).map(|r| a[r][i] * b[r]).sum::<f64>()).collect();
-    let eps = 1e-12 * (1.0 + atb.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+    // two different quantities, two tolerances: the gradient is at the scale of Aᵀb, the solution is not
+    let gradient_eps = 1e-14 * (1.0 + atb.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+    let eps = 1e-12;
     let mut passive = vec![false; n];
     let mut x = vec![0.0f64; n];
     let mut optimal = false;
@@ -4905,7 +4936,7 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
             if best.map_or(true, |bj| w[j] > w[bj]) { best = Some(j); }
         }
         match best {
-            Some(j) if w[j] > eps => passive[j] = true,
+            Some(j) if w[j] > gradient_eps => passive[j] = true,
             _ => { optimal = true; break; }
         }
         // inner active-set adjustment
@@ -4913,9 +4944,7 @@ fn nnls(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
         for _ in 0..(4 * n + 8) {
             let p: Vec<usize> = (0..n).filter(|&j| passive[j]).collect();
             if p.is_empty() { feasible = true; break; } // everything stepped out; the outer loop reconsiders w
-            let m: Vec<Vec<f64>> = p.iter().map(|&i| p.iter().map(|&j| ata[i][j]).collect()).collect();
-            let rhs: Vec<f64> = p.iter().map(|&i| atb[i]).collect();
-            let z = solve_linear_system(&m, &rhs)?;
+            let z = least_squares(a, b, &p)?;
             if z.iter().all(|&v| v > eps) {
                 for (k, &j) in p.iter().enumerate() { x[j] = z[k]; }
                 feasible = true;
