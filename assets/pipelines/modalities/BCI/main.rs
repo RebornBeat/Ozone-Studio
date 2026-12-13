@@ -1104,6 +1104,9 @@ pub enum BCIHeadlessOp {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BCIModalityOutput {
+    /// how a value was obtained when the input did not state everything: method, default or assumption used
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub success: bool,
     /// Set when a graph save failed. The graph built in this run is still returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2369,9 +2372,20 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
 
         BCIModalityAction::DecodeMotorImagery { features, paradigm, decoder_type, target_dof: _, training } => {
             let trials: Vec<(&str, Vec<f32>)> = training.iter().map(|t| (t.label.as_str(), feature_vector(&t.features))).collect();
-            Ok(match diagonal_lda(&trials, &feature_vector(&features)) {
+            let fitted = diagonal_lda(&trials, &feature_vector(&features));
+            let mut notes = vec![];
+            let decoded = match fitted {
+                Ok(c) => { notes.push(format!("diagonal linear discriminant fitted on the {} given trials ({paradigm:?}); the requested decoder is recorded, not run", trials.len())); Ok(c) }
+                Err(why) if matches!(paradigm, MotorImaginaryParadigm::LeftRight) => erd_left_right(&features).map(|c| {
+                    notes.push(format!("no usable training trials ({why}): decided by the contralateral mu/beta desynchronisation rule on C3 and C4, not by a trained decoder"));
+                    c
+                }),
+                Err(why) => Err(why),
+            };
+            Ok(match decoded {
                 Ok(decoded_class) => BCIModalityOutput {
                     success: true,
+                    notes,
                     decoded_output: Some(DecodedMotorOutput {
                         output_id: executor.generate_id(),
                         epoch_id: features.epoch_id,
@@ -2382,7 +2396,6 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                         decoder_type,
                         is_correct: None,
                     }),
-                    error: Some(format!("decoded by a diagonal linear discriminant fitted on the {} given trials ({paradigm:?}; the requested decoder is recorded, not run)", trials.len())),
                     ..Default::default()
                 },
                 Err(e) => BCIModalityOutput { success: false, error: Some(e), ..Default::default() },
@@ -3069,6 +3082,20 @@ fn diagonal_lda(trials: &[(&str, Vec<f32>)], x: &[f32]) -> Result<String, String
     Ok(means.iter().min_by(|a, b| score(a.1).total_cmp(&score(b.1))).map(|(c, _)| c.to_string()).unwrap_or_default())
 }
 
+/// Imagining a hand lowers mu / beta power over the OPPOSITE motor cortex (Pfurtscheller): less power at C3 than at C4 = right hand.
+fn erd_left_right(f: &MotorImageryFeatures) -> Result<String, String> {
+    let at = |name: &str| -> Option<f32> {
+        let i = f.channel_labels.iter().position(|l| l.eq_ignore_ascii_case(name))?;
+        let parts: Vec<f32> = [f.alpha_band_power.get(i), f.beta_band_power.get(i)].into_iter().flatten().copied().collect();
+        (!parts.is_empty()).then(|| parts.iter().sum())
+    };
+    match (at("C3"), at("C4")) {
+        (Some(c3), Some(c4)) if c3 != c4 => Ok(if c3 < c4 { "Right" } else { "Left" }.to_string()),
+        (Some(_), Some(_)) => Err("C3 and C4 carry the same power: neither side is indicated".to_string()),
+        _ => Err("no labelled trials, and no C3 and C4 band power to apply the desynchronisation rule to".to_string()),
+    }
+}
+
 /// The first `n` decoded values, or nothing when fewer were decoded (no zero padding).
 fn exactly(v: &[f32], n: usize) -> Vec<f32> {
     if v.len() >= n { v[..n].to_vec() } else { Vec::new() }
@@ -3179,5 +3206,7 @@ mod decoder_tests {
         assert_eq!(diagonal_lda(&t, &[3.9, 2.0]).unwrap(), "right");
         assert!(diagonal_lda(&t[..2], &[1.0, 5.0]).is_err() && diagonal_lda(&[], &[1.0]).is_err());
         assert!(exactly(&[1.0], 2).is_empty());
+        let f: MotorImageryFeatures = serde_json::from_value(serde_json::json!({"epoch_id":1,"channel_labels":["C3","C4"],"ersp_db":[],"csp_features":[],"power_bands":{},"high_gamma_power":[],"alpha_band_power":[1.0,4.0],"beta_band_power":[1.0,3.0],"epoch_start_sec":0.0,"epoch_duration_sec":1.0})).unwrap();
+        assert_eq!(erd_left_right(&f).unwrap(), "Right", "less power over the left cortex = right hand");
     }
 }

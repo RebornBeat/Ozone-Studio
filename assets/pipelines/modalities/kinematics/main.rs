@@ -1579,6 +1579,28 @@ fn legacy_muscle_table() -> Vec<MuscleGroup> {
 
 fn failed(e: String) -> KinematicsModalityOutput { KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() } }
 
+/// Every root-to-leaf path of the joint tree the source states (parent link → child link) is a serial chain.
+fn chains_from_tree(joints: &[Joint], mut id: impl FnMut() -> u64) -> Vec<KinematicChain> {
+    let children: std::collections::HashSet<u64> = joints.iter().map(|j| j.child_link_id).filter(|c| *c != 0).collect();
+    let mut out = Vec::new();
+    let mut stack: Vec<Vec<&Joint>> = joints.iter().filter(|j| j.parent_link_id != 0 && !children.contains(&j.parent_link_id)).map(|j| vec![j]).collect();
+    stack.reverse();
+    while let Some(path) = stack.pop() {
+        let tip = path[path.len() - 1];
+        let next: Vec<&Joint> = joints.iter().filter(|j| tip.child_link_id != 0 && j.parent_link_id == tip.child_link_id && !path.iter().any(|p| p.joint_id == j.joint_id)).collect();
+        if next.is_empty() {
+            let dof = path.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
+            out.push(KinematicChain { chain_id: id(), name: format!("{} → {}", path[0].name, tip.name), dof, dof_actuated: dof, joint_ids: path.iter().map(|j| j.joint_id).collect(), ..Default::default() });
+        }
+        for j in next.into_iter().rev() {
+            let mut p = path.clone();
+            p.push(j);
+            stack.push(p);
+        }
+    }
+    out
+}
+
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses"]);
@@ -2402,6 +2424,8 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                 KinematicsDataSource::C3D { .. } =>
                     return Ok(KinematicsModalityOutput { success: false, error: Some(format!("{source_description}: C3D is not read natively yet (URDF, MJCF, SDF, OpenSim and BVH are) — the file was NOT read; no empty analysis is presented as a result")), ..Default::default() }),
             };
+            // a robot description states a tree, not chains: take every path through it, so the chain actions work on it
+            let chains = if chains.is_empty() { chains_from_tree(&joints, || executor.generate_id()) } else { chains };
 
             Ok(KinematicsModalityOutput {
                 success: true,
@@ -3334,5 +3358,17 @@ mod carried_result_tests {
         assert_eq!(a.planned_trajectories.len(), 1);
         assert!(results_as_analysis(KinematicsModalityOutput { success: false, trajectory: Some(PlannedTrajectory::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(KinematicsModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod tree_chain_tests {
+    use super::*;
+    #[test]
+    fn each_leaf_of_the_joint_tree_gives_one_chain() {
+        let j = |id: u64, p: u64, c: u64| Joint { joint_id: id, name: format!("j{id}"), parent_link_id: p, child_link_id: c, joint_type: JointType::Revolute, axis: [0.0, 0.0, 1.0], ..Default::default() };
+        let mut n = 0;
+        let chains = chains_from_tree(&[j(1, 10, 11), j(2, 11, 12), j(3, 11, 13)], || { n += 1; n });
+        assert_eq!(chains.iter().map(|c| c.joint_ids.clone()).collect::<Vec<_>>(), vec![vec![1, 2], vec![1, 3]]);
     }
 }

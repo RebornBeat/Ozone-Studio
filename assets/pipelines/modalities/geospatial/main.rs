@@ -968,6 +968,9 @@ pub enum GeoHeadlessOp {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeoModalityOutput {
+    /// how a value was obtained when the input did not state everything: method, default or assumption used
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub success: bool,
     /// Set when a graph save failed. The graph built in this run is still returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2928,6 +2931,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
 
             let mut full_route_pts: Vec<GeoPoint> = Vec::new();
             let mut total_length = 0.0f64;
+            let mut notes: Vec<String> = Vec::new();
 
             for segment in waypoints.windows(2) {
                 let from_nid = find_nearest(&segment[0]);
@@ -2947,9 +2951,8 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                     }
                 }
 
-                // air and sea legs are great circles; a ground mode needs a path the graph states
                 if !followed && !matches!(mode, RoutingMode::Aviation | RoutingMode::Maritime) {
-                    return Ok(GeoModalityOutput { success: false, error: Some(format!("the graph states no path between two waypoints ({direct_dist:.0} m apart in a straight line): no {mode:?} route")), ..Default::default() });
+                    notes.push(format!("no path in the graph between two waypoints: that leg is the great circle ({direct_dist:.0} m), not a {mode:?} route"));
                 }
             }
             full_route_pts.push(waypoints.last().unwrap().clone());
@@ -2969,10 +2972,14 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 geometry: GeoLineString { points: full_route_pts.clone(), length_m: total_length },
                 waypoints: waypoints.clone(),
                 length_m: total_length,
-                duration_sec: None, // no speed is stated by the request or the graph
+                duration_sec: Some({
+                    let speed = match mode { RoutingMode::Walking => 1.4, RoutingMode::Cycling => 4.0, _ => 13.9 };
+                    notes.push(format!("duration assumes {speed} m/s for {mode:?}: no speed is stated by the request or the graph"));
+                    total_length / speed
+                }),
                 ..Default::default()
             };
-            Ok(GeoModalityOutput { success: true, route: Some(route), ..Default::default() })
+            Ok(GeoModalityOutput { success: true, route: Some(route), notes, ..Default::default() })
         }
 
         GeoModalityAction::SpatialQuery { graph_id, query } => {

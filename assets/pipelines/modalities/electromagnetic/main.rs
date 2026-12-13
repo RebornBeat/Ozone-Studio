@@ -886,6 +886,9 @@ pub enum EMOperation {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct EMModalityOutput {
+    /// how a value was obtained when the input did not state everything: method, default or assumption used
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub success: bool,
     /// Set when a graph save failed. The graph built in this run is still returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1388,10 +1391,22 @@ fn periodogram_db(iq: &[(f32, f32)]) -> Vec<f32> {
 /// Median path loss of the named model at one range. A model outside its published validity, or one that needs inputs or tables not
 /// given, returns the reason instead of a number.
 fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<f32, String> {
+    path_loss_noted(model, d_m, f_hz, tx_h, rx_h).map(|(l, _)| l)
+}
+
+/// The loss and what had to be assumed for it: the standards' reference receiver height (1.5 m) when none is stated, and any input
+/// outside the model's published range (the formula is still evaluated, and said to be extrapolated).
+fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
+    let notes = std::cell::RefCell::new(Vec::<String>::new());
     let fspl = 20.0 * (d_m as f64).log10() + 20.0 * f_hz.log10() + 20.0 * (4.0 * std::f64::consts::PI / 299_792_458.0).log10();
     let (f_mhz, d_km, f_ghz) = (f_hz / 1e6, d_m as f64 / 1000.0, f_hz / 1e9);
-    let hm = || rx_h.map(f64::from).ok_or_else(|| "the receiver height is not stated".to_string());
-    let within = |v: f64, lo: f64, hi: f64, what: &str| if (lo..=hi).contains(&v) { Ok(()) } else { Err(format!("{what} {v} is outside the model's validity {lo}–{hi}")) };
+    let hm = || -> Result<f64, String> {
+        Ok(rx_h.map(f64::from).unwrap_or_else(|| { notes.borrow_mut().push("receiver height not stated: the 1.5 m reference height is used".to_string()); 1.5 }))
+    };
+    let within = |v: f64, lo: f64, hi: f64, what: &str| -> Result<(), String> {
+        if !(lo..=hi).contains(&v) { notes.borrow_mut().push(format!("extrapolated: {what} is outside the model's published range {lo}–{hi}")); }
+        Ok(())
+    };
     let hata = |base: f64, slope_f: f64| -> Result<f64, String> {
         let (hb, hm) = (tx_h as f64, hm()?);
         within(hb, 30.0, 200.0, "base height (m)")?;
@@ -1413,9 +1428,9 @@ fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: 
         // 3GPP TR 38.901 line-of-sight, first segment (the range is used as the 3D distance)
         PropagationModel::_3GPP_UMa => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 28.0 + 22.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
         PropagationModel::_3GPP_UMi => { within(f_ghz, 0.5, 100.0, "frequency (GHz)")?; within(d_m as f64, 10.0, 5000.0, "range (m)")?; 32.4 + 21.0 * (d_m as f64).log10() + 20.0 * f_ghz.log10() }
-        other => return Err(format!("{other:?} needs its published tables or inputs that are not loaded: no value")),
+        other => return Err(format!("{other:?} needs its published tables, which are not installed")),
     };
-    Ok(loss as f32)
+    Ok((loss as f32, notes.into_inner()))
 }
 
 /// Azimuth from the array broadside by delay-and-sum (Bartlett) over all elements and snapshots: the angle whose steering vector
@@ -2082,7 +2097,15 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
         }
 
         EMModalityAction::EstimateDoA { signal_id, array_data, element_positions_m, freq_hz, method } => {
-            Ok(match bartlett_azimuth(&array_data, &element_positions_m, freq_hz) {
+            let mut notes = Vec::new();
+            let positions = if element_positions_m.is_empty() && freq_hz > 0.0 {
+                notes.push("element positions not stated: a half-wavelength line array is assumed".to_string());
+                (0..array_data.len()).map(|i| [(i as f64 * 299_792_458.0 / freq_hz / 2.0) as f32, 0.0, 0.0]).collect()
+            } else {
+                element_positions_m
+            };
+            if !matches!(method, DoAMethod::Bartlett) { notes.push(format!("{method:?} is not built: the estimate is Bartlett beamforming")); }
+            Ok(match bartlett_azimuth(&array_data, &positions, freq_hz) {
                 Ok(azimuth_deg) => EMModalityOutput {
                     success: true,
                     doa_estimate: Some(DoAEstimate {
@@ -2090,7 +2113,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                         azimuth_deg, elevation_deg: None, azimuth_uncertainty_deg: None,
                         method: DoAMethod::Bartlett, timestamp_utc: 0.0,
                     }),
-                    error: (!matches!(method, DoAMethod::Bartlett)).then(|| format!("{method:?} is not implemented: the estimate is Bartlett beamforming")),
+                    notes,
                     ..Default::default()
                 },
                 Err(e) => EMModalityOutput { success: false, error: Some(e), ..Default::default() },
@@ -2101,9 +2124,10 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let ranges = (1..=100).map(|i| max_range_m / 100.0 * i as f32);
             let mut tl_vs_range: Vec<(f32, f32)> = Vec::new();
             let mut why = String::new();
+            let mut notes = std::collections::BTreeSet::new();
             for d in ranges {
-                match path_loss_db(&model, d, frequency_hz, transmitter.antenna_height_m, receiver_height_m) {
-                    Ok(l) => tl_vs_range.push((d, l)),
+                match path_loss_noted(&model, d, frequency_hz, transmitter.antenna_height_m, receiver_height_m) {
+                    Ok((l, n)) => { tl_vs_range.push((d, l)); notes.extend(n); }
                     Err(e) => why = e,
                 }
             }
@@ -2116,6 +2140,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             };
             Ok(EMModalityOutput {
                 success: true,
+                notes: notes.into_iter().collect(),
                 propagation_model: Some(PropagationModelResult {
                     model_id: executor.generate_id(),
                     model_type: model,
@@ -2405,6 +2430,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
             let tx_lon = transmitter.location[1];
             let eirp_dbm = transmitter.power_dbm + transmitter.antenna_gain_dbi;
             let mut why = String::new();
+            let mut notes = std::collections::BTreeSet::new();
             let mut path_loss_grid: Vec<Vec<Option<f32>>> = Vec::with_capacity(rows);
             let mut covered_cells = 0u32;
 
@@ -2419,7 +2445,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
                     let dlon_m = (lon - tx_lon) * 111000.0 * (tx_lat * std::f64::consts::PI / 180.0).cos();
                     let dist_m = (dlat_m * dlat_m + dlon_m * dlon_m).sqrt() as f32;
 
-                    let loss = path_loss_db(&model, dist_m.max(1.0), frequency_hz, transmitter.antenna_height_m, receiver_height_m).map_err(|e| why = e).ok();
+                    let loss = path_loss_noted(&model, dist_m.max(1.0), frequency_hz, transmitter.antenna_height_m, receiver_height_m).map_err(|e| why = e).ok().map(|(l, n)| { notes.extend(n); l });
                     if loss.zip(threshold_dbm).is_some_and(|(l, t)| eirp_dbm - l > t) { covered_cells += 1; }
                     row_data.push(loss);
                 }
@@ -2433,6 +2459,7 @@ async fn execute_action(input: EMModalityAction) -> Result<EMModalityOutput, Str
 
             Ok(EMModalityOutput {
                 success: true,
+                notes: notes.into_iter().collect(),
                 coverage_map: Some(CoverageMap {
                     map_id: executor.generate_id(),
                     transmitter_id: transmitter.transmitter_id,
@@ -2919,8 +2946,10 @@ mod propagation_and_doa_tests {
         assert!((path_loss_db(&PropagationModel::FreeSpace, 1000.0, 2.4e9, 30.0, None).unwrap() - 100.05).abs() < 0.05);
         // Okumura-Hata 900 MHz, 30 m / 1.5 m, 1 km: 126.4 dB
         assert!((path_loss_db(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, Some(1.5)).unwrap() - 126.4).abs() < 0.1);
-        assert!(path_loss_db(&PropagationModel::Okumura_Hata, 500.0, 900e6, 30.0, Some(1.5)).is_err(), "below 1 km");
-        assert!(path_loss_db(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, None).is_err(), "no assumed receiver height");
+        let (_, below) = path_loss_noted(&PropagationModel::Okumura_Hata, 500.0, 900e6, 30.0, Some(1.5)).unwrap();
+        assert!(below.iter().any(|n| n.starts_with("extrapolated")), "below 1 km is said: {below:?}");
+        let (_, assumed) = path_loss_noted(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, None).unwrap();
+        assert!(assumed.iter().any(|n| n.contains("1.5 m")), "the reference height is said: {assumed:?}");
         assert!(path_loss_db(&PropagationModel::ITU_R_P528, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
     }
     #[test]
