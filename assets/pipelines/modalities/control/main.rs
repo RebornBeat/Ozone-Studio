@@ -1052,6 +1052,10 @@ pub struct ControlGraph {
     pub state_history: Vec<GraphStateTransition>,
     pub created_at: String, pub updated_at: String,
     pub version: u32, pub version_notes: Vec<VersionNote>,
+    #[serde(default)]
+    pub zero_shot_relations: Vec<semantic_relations::AcceptedRelation>,
+    #[serde(default)]
+    pub zero_shot_rejected: Vec<semantic_relations::RejectedRelation>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1257,20 +1261,24 @@ Return ONLY the description string, nothing else."#, serde_json::to_string(&summ
 
     /// E9 (2026-12-01): was "the first 25 nodes" (nodes past 25 were never related — a silent cut). Relationship call → the established
     /// overlapping relation windows (semantic_relations::windows_for), sized to the reading model; duplicate (from,to) pairs removed.
-    async fn infer_semantic_relationships(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
-        if nodes.len() < 2 { return vec![]; }
+    async fn infer_semantic_relationships_validated(&self, nodes: &[ControlGraphNode]) -> (Vec<(u64, u64, ControlEdgeType, String)>, semantic_relations::Validated) {
+        let mut validated_all = semantic_relations::Validated::default();
         let mut all: Vec<(u64, u64, ControlEdgeType, String)> = Vec::new();
+        if nodes.len() < 2 { return (all, validated_all); }
         let sizes: Vec<usize> = nodes.iter().map(|n| n.content.len() + 80).collect();
         for (a, b) in semantic_relations::windows_for(&sizes) {
-            for e in self.infer_semantic_relationships_window(&nodes[a..b]).await {
+            let (edges, validated) = self.infer_semantic_relationships_window(&nodes[a..b]).await;
+            for e in edges {
                 if !all.iter().any(|x| x.0 == e.0 && x.1 == e.1) { all.push(e); }
             }
+            validated_all.accepted.extend(validated.accepted);
+            validated_all.rejected.extend(validated.rejected);
         }
-        all
+        (all, validated_all)
     }
 
-    async fn infer_semantic_relationships_window(&self, nodes: &[ControlGraphNode]) -> Vec<(u64, u64, ControlEdgeType, String)> {
-        if nodes.len() < 2 { return vec![]; }
+    async fn infer_semantic_relationships_window(&self, nodes: &[ControlGraphNode]) -> (Vec<(u64, u64, ControlEdgeType, String)>, semantic_relations::Validated) {
+        if nodes.len() < 2 { return (vec![], semantic_relations::Validated::default()); }
         let node_list: Vec<serde_json::Value> = nodes.iter().map(|n| serde_json::json!({
             "node_id": n.node_id, "type": format!("{:?}", n.node_type),
             "content": n.content, // E9 2026-12-01: full content (the relation windows are sized by it; was cut at 80 chars)
@@ -1313,7 +1321,7 @@ Return ONLY valid JSON array:
                 let accepted: std::collections::HashSet<(String, String, String)> = validated.accepted.iter()
                     .map(|a| (a.from.clone(), a.to.clone(), a.domain_relation.clone().unwrap_or_else(|| a.relation.clone())))
                     .collect();
-                items.iter().filter_map(|v| {
+                let edges = items.iter().filter_map(|v| {
                     let from = v["from_node_id"].as_u64()?;
                     let to = v["to_node_id"].as_u64()?;
                     let label = v["relation"].as_str().unwrap_or("").trim().to_string();
@@ -1321,9 +1329,10 @@ Return ONLY valid JSON array:
                     let etype = map_ctrl_edge_str(v["edge_type"].as_str().unwrap_or("Affects"));
                     let reason = v["reason"].as_str().unwrap_or("").to_string();
                     Some((from, to, etype, reason))
-                }).collect()
+                }).collect();
+                (edges, validated)
             }
-            Err(_) => vec![],
+            Err(_) => (vec![], semantic_relations::Validated::default()), // the failed call is captured under its site name
         }
     }
 
@@ -2267,6 +2276,7 @@ async fn create_graph(
     // ── HOOK 1: OnGraphCreated ──
     let mut save_errors: Vec<String> = Vec::new();
     if let Err(e) = executor.save_graph(&ControlGraph {
+        zero_shot_relations: Vec::new(), zero_shot_rejected: Vec::new(), // checkpoint before inference
         graph_id, project_id, source_description: analysis.source_description.clone(),
         nodes: nodes.clone(), edges: edges.clone(), root_node_id: root_id,
         state: GraphStateType::Created,
@@ -2279,7 +2289,7 @@ async fn create_graph(
     }
 
     // ── HOOK 2: OnInferRelationships ──
-    let inferred = executor.infer_semantic_relationships(&nodes).await;
+    let (inferred, zs) = executor.infer_semantic_relationships_validated(&nodes).await;
     let valid: std::collections::HashSet<u64> = nodes.iter().map(|n| n.node_id).collect();
     for (from, to, etype, reason) in inferred {
         if valid.contains(&from) && valid.contains(&to) && from != to {
@@ -2314,6 +2324,7 @@ async fn create_graph(
     );
 
     let mut final_graph = ControlGraph {
+        zero_shot_relations: zs.accepted, zero_shot_rejected: zs.rejected,
         graph_id, project_id, source_description: analysis.source_description,
         nodes, edges, root_node_id: root_id, state: GraphStateType::SemanticEnriched,
         state_history: vec![GraphStateTransition { from: GraphStateType::Created, to: GraphStateType::SemanticEnriched, timestamp: now.clone(), triggered_by_step: None }],
@@ -3199,7 +3210,7 @@ Return ONLY valid JSON:
                     let fails: Vec<_> = vrs.iter().filter(|n| n.is_stable == Some(false)).collect();
                     serde_json::json!({ "results": vrs, "fail_count": fails.len() })
                 }
-                ControlGraphQuery::AGIActivity => serde_json::json!({ "is_active": false }),
+                ControlGraphQuery::AGIActivity => serde_json::json!({ "is_active": serde_json::Value::Null, "basis": "no in-progress operation is tracked; these are the graph's own records", "state": format!("{:?}", graph.state), "version": graph.version, "updated_at": graph.updated_at, "latest_change": graph.version_notes.last().map(|n| n.note.clone()) }),
                 ControlGraphQuery::AllNodes => serde_json::json!({ "nodes": graph.nodes }),
                 ControlGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
@@ -3215,23 +3226,30 @@ Return ONLY valid JSON:
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             match hook {
-                ControlSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
-                ControlSemanticHook::OnInferRelationships => {
-                    let new_edges = executor.infer_semantic_relationships(&graph.nodes).await;
+                // 2026-12-13 (register BUILD 2d): a new graph gets the same validated inference; a repeat run adds no edge or record twice
+                ControlSemanticHook::OnGraphCreated | ControlSemanticHook::OnInferRelationships => {
+                    let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
+                    for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
+                    for r in zs.rejected { if !graph.zero_shot_rejected.contains(&r) { graph.zero_shot_rejected.push(r); } }
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                     for (from, to, etype, reason) in new_edges {
-                        if valid.contains(&from) && valid.contains(&to) && from != to {
+                        if valid.contains(&from) && valid.contains(&to) && from != to && !graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) {
                             graph.edges.push(ControlGraphEdge { edge_id: next_eid, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p }, ..Default::default() });
                             next_eid += 1;
                         }
                     }
+                    graph.state = GraphStateType::SemanticEnriched;
                 }
                 ControlSemanticHook::OnEdgeCompletion => {
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     graph.edges.retain(|e| e.from_node == e.to_node || (valid.contains(&e.from_node) && valid.contains(&e.to_node)));
                 }
                 ControlSemanticHook::OnCrossModalityLink { target_modality, target_graph_id } => {
+                    let linked = link_handler::link_bidirectional(&zsei_query, graph_id, target_graph_id).await.map(|_| ());
+                    if let Err(e) = linked {
+                        return Ok(ControlModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("cross-modal link to {} graph {} was not written: {e}", target_modality, target_graph_id)), ..Default::default() });
+                    }
                     graph.state = GraphStateType::CrossLinked;
                     graph.version += 1;
                     graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to {} (graph {})", target_modality, target_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });

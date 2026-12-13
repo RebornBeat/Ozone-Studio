@@ -380,7 +380,8 @@ pub struct SoundEvent {
     pub peak_amplitude_db: f32,
     pub rms_amplitude_db: f32,
     pub event_type: SoundEventType,
-    pub biotic: bool,               // biotic vs abiotic sound source
+    #[serde(default)]
+    pub biotic: Option<bool>,       // biotic vs abiotic source; absent = not determined (nothing here can tell)
     pub source_direction_deg: Option<f32>,  // if array available
     pub channel: u32,
 }
@@ -1458,7 +1459,7 @@ Return ONLY valid JSON array of groups (each group = one individual):
             start_sec: e.start_s as f32, end_sec: e.end_s as f32, duration_ms: ((e.end_s - e.start_s) * 1000.0) as f32,
             freq_min_hz: lo, freq_max_hz: hi, peak_freq_hz: pk,
             peak_amplitude_db: e.peak_db as f32, rms_amplitude_db: e.rms_db as f32,
-            event_type: SoundEventType::Unknown, biotic: false, source_direction_deg: None, channel: 0,
+            event_type: SoundEventType::Unknown, biotic: None, source_direction_deg: None, channel: 0,
         }
     }
 }
@@ -2059,7 +2060,7 @@ async fn create_graph(
         let eid = node_id;
         nodes.push(SoundGraphNode {
             node_id: eid, node_type: SoundNodeType::SoundEventNode,
-            content: format!("SoundEvent {:?}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={}",
+            content: format!("SoundEvent {:?}: {:.1}–{:.1}s {:.0}–{:.0}Hz peak={:.1}dB biotic={:?}",
                 ev.event_type, ev.start_sec, ev.end_sec, ev.freq_min_hz, ev.freq_max_hz, ev.peak_amplitude_db, ev.biotic),
             start_sec: Some(ev.start_sec), end_sec: Some(ev.end_sec),
             duration_ms: Some(ev.duration_ms), freq_min_hz: Some(ev.freq_min_hz),
@@ -2399,7 +2400,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                                     peak_freq_hz: sample_rate_hz as f32 / 4.0,
                                     peak_amplitude_db: 10.0 * peak.max(1e-10).log10(),
                                     rms_amplitude_db: 10.0 * peak.max(1e-10).log10() - 3.0,
-                                    event_type: SoundEventType::Unknown, biotic: true,
+                                    event_type: SoundEventType::Unknown, biotic: None,
                                     source_direction_deg: None, channel: 0,
                                 });
                             }
@@ -2415,7 +2416,7 @@ async fn execute_action(input: SoundReconstructionAction) -> Result<SoundReconst
                 let seg = &waveform[a..b.max(a)];
                 if let Some(sp) = acoustics::spectral_summary(seg, sample_rate_hz) { e.freq_min_hz = sp.band_lo_hz as f32; e.freq_max_hz = sp.band_hi_hz as f32; e.peak_freq_hz = sp.peak_hz as f32; }
                 if !seg.is_empty() { e.rms_amplitude_db = 10.0 * (seg.iter().map(|v| v * v).sum::<f32>() / seg.len() as f32).max(1e-12).log10(); }
-                e.biotic = false;
+                e.biotic = None;
                 e
             }).collect();
             Ok(SoundReconstructionOutput { success: true, detected_events: Some(events), ..Default::default() })
@@ -2667,7 +2668,7 @@ Return ONLY valid JSON:
                         .collect();
                     serde_json::json!({ "calls": calls })
                 }
-                SoundGraphQuery::AGIActivity => serde_json::json!({ "is_active": false }),
+                SoundGraphQuery::AGIActivity => serde_json::json!({ "is_active": serde_json::Value::Null, "basis": "no in-progress operation is tracked; these are the graph's own records", "state": format!("{:?}", graph.state), "version": graph.version, "updated_at": graph.updated_at, "latest_change": graph.version_notes.last().map(|n| n.note.clone()) }),
                 SoundGraphQuery::AllNodes => serde_json::json!({ "nodes": graph.nodes }),
                 SoundGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
@@ -2683,25 +2684,32 @@ Return ONLY valid JSON:
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             match hook {
-                SoundSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
-                SoundSemanticHook::OnInferRelationships => {
+                // 2026-12-13 (register BUILD 2d): a new graph gets the same validated inference; a repeat run adds no edge or record twice
+                SoundSemanticHook::OnGraphCreated | SoundSemanticHook::OnInferRelationships => {
                     let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
-                    graph.zero_shot_relations.extend(zs.accepted);
-                    graph.zero_shot_rejected.extend(zs.rejected);
+                    for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
+                    for r in zs.rejected { if !graph.zero_shot_rejected.contains(&r) { graph.zero_shot_rejected.push(r); } }
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                     for (from, to, etype, reason) in new_edges {
+                        // no self-loop, and no second copy of an edge already there
+                        if from == to || graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) { continue; }
                         if valid.contains(&from) && valid.contains(&to) && from != to {
                             graph.edges.push(SoundGraphEdge { edge_id: next_eid, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p }, ..Default::default() });
                             next_eid += 1;
                         }
                     }
+                    graph.state = GraphStateType::SemanticEnriched;
                 }
                 SoundSemanticHook::OnEdgeCompletion => {
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     graph.edges.retain(|e| valid.contains(&e.from_node) && valid.contains(&e.to_node));
                 }
                 SoundSemanticHook::OnCrossModalityLink { target_modality, target_graph_id } => {
+                    let linked = link_handler::link_bidirectional(&zsei_query, graph_id, target_graph_id).await.map(|_| ());
+                    if let Err(e) = linked {
+                        return Ok(SoundReconstructionOutput { success: false, graph_id: Some(graph_id), error: Some(format!("cross-modal link to {} graph {} was not written: {e}", target_modality, target_graph_id)), ..Default::default() });
+                    }
                     graph.state = GraphStateType::CrossLinked;
                     graph.version += 1;
                     graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to {} (graph {})", target_modality, target_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });

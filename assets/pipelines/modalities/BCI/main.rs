@@ -2949,7 +2949,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                         .filter(|n| matches!(n.node_type, BCINodeType::FeedbackEventNode)).collect();
                     serde_json::json!({ "feedback_events": fbs })
                 }
-                BCIGraphQuery::AGIActivity => serde_json::json!({ "is_active": false }),
+                BCIGraphQuery::AGIActivity => serde_json::json!({ "is_active": serde_json::Value::Null, "basis": "no in-progress operation is tracked; these are the graph's own records", "state": format!("{:?}", graph.state), "version": graph.version, "updated_at": graph.updated_at, "latest_change": graph.version_notes.last().map(|n| n.note.clone()) }),
                 BCIGraphQuery::AllNodes => serde_json::json!({ "nodes": graph.nodes }),
                 BCIGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
@@ -2965,10 +2965,8 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             match hook {
-                BCISemanticHook::OnGraphCreated => {
-                    graph.state = GraphStateType::SemanticEnriched;
-                }
-                BCISemanticHook::OnInferRelationships => {
+                // 2026-12-13 (register BUILD 2d): a new graph gets the same validated inference; a repeat run adds no edge or record twice
+                BCISemanticHook::OnGraphCreated | BCISemanticHook::OnInferRelationships => {
                     let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
                     // Keep this run's accepted and rejected records; exact repeats are not appended twice.
                     for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
@@ -2976,7 +2974,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                     for (from, to, etype, reason) in new_edges {
-                        if valid.contains(&from) && valid.contains(&to) && from != to {
+                        if valid.contains(&from) && valid.contains(&to) && from != to && !graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) {
                             graph.edges.push(BCIGraphEdge {
                                 edge_id: next_eid, from_node: from, to_node: to,
                                 edge_type: etype, weight: 1.0,
@@ -2987,6 +2985,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                             next_eid += 1;
                         }
                     }
+                    graph.state = GraphStateType::SemanticEnriched;
                 }
                 BCISemanticHook::OnEdgeCompletion => {
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
@@ -3006,6 +3005,10 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                     });
                 }
                 BCISemanticHook::OnCrossModalityLink { target_modality, target_graph_id } => {
+                    let linked = link_handler::link_bidirectional(&zsei_query, graph_id, target_graph_id).await.map(|_| ());
+                    if let Err(e) = linked {
+                        return Ok(BCIModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("cross-modal link to {} graph {} was not written: {e}", target_modality, target_graph_id)), ..Default::default() });
+                    }
                     graph.state = GraphStateType::CrossLinked;
                     graph.version += 1;
                     graph.version_notes.push(VersionNote {

@@ -3162,7 +3162,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     let ees: Vec<_> = graph.nodes.iter().filter(|n| matches!(n.node_type, KinematicsNodeType::EndEffectorNode)).collect();
                     serde_json::json!({ "end_effectors": ees })
                 }
-                KinematicsGraphQuery::AGIActivity => serde_json::json!({ "is_active": false }),
+                KinematicsGraphQuery::AGIActivity => serde_json::json!({ "is_active": serde_json::Value::Null, "basis": "no in-progress operation is tracked; these are the graph's own records", "state": format!("{:?}", graph.state), "version": graph.version, "updated_at": graph.updated_at, "latest_change": graph.version_notes.last().map(|n| n.note.clone()) }),
                 KinematicsGraphQuery::AllNodes => serde_json::json!({ "nodes": graph.nodes }),
                 KinematicsGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
@@ -3252,17 +3252,15 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             match hook {
-                KinematicsSemanticHook::OnGraphCreated => {
-                    graph.state = GraphStateType::SemanticEnriched;
-                }
-                KinematicsSemanticHook::OnInferRelationships => {
+                // 2026-12-13 (register BUILD 2d): a new graph gets the same validated inference; a repeat run adds no edge or record twice
+                KinematicsSemanticHook::OnGraphCreated | KinematicsSemanticHook::OnInferRelationships => {
                     let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
-                    graph.zero_shot_relations.extend(zs.accepted);
-                    graph.zero_shot_rejected.extend(zs.rejected);
+                    for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
+                    for r in zs.rejected { if !graph.zero_shot_rejected.contains(&r) { graph.zero_shot_rejected.push(r); } }
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                     for (from, to, etype, reason) in new_edges {
-                        if valid.contains(&from) && valid.contains(&to) && from != to {
+                        if valid.contains(&from) && valid.contains(&to) && from != to && !graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) {
                             graph.edges.push(KinematicsGraphEdge {
                                 edge_id: next_eid, from_node: from, to_node: to,
                                 edge_type: etype, weight: 1.0,
@@ -3273,12 +3271,17 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                             next_eid += 1;
                         }
                     }
+                    graph.state = GraphStateType::SemanticEnriched;
                 }
                 KinematicsSemanticHook::OnEdgeCompletion => {
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     graph.edges.retain(|e| valid.contains(&e.from_node) && valid.contains(&e.to_node));
                 }
                 KinematicsSemanticHook::OnCrossModalityLink { target_modality, target_graph_id } => {
+                    let linked = match add_cross_modal_relationship(graph_id, target_graph_id).await { Ok(()) => add_cross_modal_relationship(target_graph_id, graph_id).await, e => e };
+                    if let Err(e) = linked {
+                        return Ok(KinematicsModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("cross-modal link to {} graph {} was not written: {e}", target_modality, target_graph_id)), ..Default::default() });
+                    }
                     graph.state = GraphStateType::CrossLinked;
                     graph.version += 1;
                     graph.version_notes.push(VersionNote {

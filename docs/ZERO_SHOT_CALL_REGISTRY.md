@@ -1078,3 +1078,12 @@ All verdicts land in `judgment_samples.jsonl` (host: `record_judgment`; pipeline
 
 #### 2026-12-01 addendum — text entities by traversal
 `text_entity_type` call site (one word from PERSON|ORG|LOCATION|DATE|PRODUCT|EVENT|TECHNOLOGY|OTHER after a strength-N yes/no named-entity vote); nominated by grammar subject / object texts and coreference canonical forms.
+
+## Call sites added 2026-12-13 (edited, not compiled)
+
+| site | pipeline | nominates | decides | on no answer |
+|---|---|---|---|---|
+| `math:assumption_introduction` | math `VerifyStep` | the step states an assumption whose range covers it | strength-N yes/no | Uncertain |
+| `text_sentence_type` | text `CreateChunkGraph` | every sentence of the chunk | one of six offered labels, batched to the reading window | type absent |
+| `code:methodology_applies` | code `SuggestMethodologies` | the ids the caller offers | strength-N yes/no per window of code | not suggested |
+| 17 typed pipelines' relation inference, control included | `OnGraphCreated` | every node, windowed | the validated relation call | no edge; rejections kept |

@@ -2815,12 +2815,31 @@ async fn verify_step(
         }
     }
 
-    // Check assumptions
+    // Check assumptions (2026-12-13; was "Valid" for every one). Whether its stated range covers this step is a measurement; whether it
+    // is properly introduced is a judgement: call site `math:assumption_introduction`, strength-N yes/no. Not confirmed = Uncertain (a
+    // "no" and a call that failed are not told apart by the vote, so neither is reported as Invalid).
+    let executor = SubprocessExecutor;
     for assumption in &step.assumptions {
+        let aspect = format!("Assumption {}", assumption.assumption_id);
+        if assumption.scope_start > step.step_number || assumption.scope_end.map(|end| end < step.step_number).unwrap_or(false) {
+            let message = format!("its stated range (steps {} to {}) does not cover step {}", assumption.scope_start, assumption.scope_end.map(|e| e.to_string()).unwrap_or_else(|| "the end".into()), step.step_number);
+            errors.push(format!("{aspect}: {message}"));
+            details.push(ValidationDetail { aspect, status: ValidationStatus::Invalid, message });
+            continue;
+        }
+        let before = context.previous_steps.iter().map(|s| format!("{}. {}", s.step_number, s.statement)).collect::<Vec<_>>().join("\n");
+        let q = format!("Earlier proof steps:\n{}\n\nStep {} states: {}\nIt relies on the assumption: {}\n\nQUESTION: is this assumption properly introduced here (as a hypothesis, a case, an induction premise or a supposition to be discharged), and not asserted as something already proven?",
+            if before.is_empty() { "(none)".to_string() } else { before }, step.step_number, step.statement, assumption.statement);
+        let ex = &executor;
+        let yes = judge::confirm(move |p: String| async move {
+            let input = serde_json::json!({ "call_site": "math:assumption_introduction", "prompt": p, "max_tokens": 20, "temperature": 0.0 });
+            ex.execute(9, input).await.and_then(|r| r.get("response").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "no response".to_string()))
+        }, &q, true).await;
+        let _ = judge::verdict_record("math:assumption_introduction", "the step states the assumption", &q, yes);
         details.push(ValidationDetail {
-            aspect: format!("Assumption {}", assumption.assumption_id),
-            status: ValidationStatus::Valid,
-            message: "Assumption properly introduced".to_string(),
+            aspect,
+            status: if yes { ValidationStatus::Valid } else { ValidationStatus::Uncertain },
+            message: if yes { "confirmed properly introduced".to_string() } else { "not confirmed as properly introduced".to_string() },
         });
     }
 

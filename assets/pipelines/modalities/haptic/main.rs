@@ -2725,7 +2725,7 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
                     let links: Vec<_> = graph.edges.iter().filter(|e| (e.from_node == node_id || e.to_node == node_id) && matches!(e.edge_type, HapticEdgeType::CorrelatesWithSurface3D | HapticEdgeType::CorrelatesSoundEvent | HapticEdgeType::CorrelatesWithThermal | HapticEdgeType::FeedsControlSystem | HapticEdgeType::LinksToKinematicChain | HapticEdgeType::MaterialCrossValidatedWithSpectral | HapticEdgeType::DeformationFusedWithDepth)).collect();
                     serde_json::json!({ "cross_modal_links": links })
                 }
-                HapticGraphQuery::AGIActivity => serde_json::json!({ "is_active": false }),
+                HapticGraphQuery::AGIActivity => serde_json::json!({ "is_active": serde_json::Value::Null, "basis": "no in-progress operation is tracked; these are the graph's own records", "state": format!("{:?}", graph.state), "version": graph.version, "updated_at": graph.updated_at, "latest_change": graph.version_notes.last().map(|n| n.note.clone()) }),
                 HapticGraphQuery::AllNodes => serde_json::json!({ "nodes": graph.nodes }),
                 HapticGraphQuery::AllEdges => serde_json::json!({ "edges": graph.edges }),
             };
@@ -2741,25 +2741,30 @@ async fn execute_action(input: HapticModalityAction) -> Result<HapticModalityOut
             let mut graph = executor.load_graph(graph_id)?;
             let now = executor.now_iso8601();
             match hook {
-                HapticSemanticHook::OnGraphCreated => { graph.state = GraphStateType::SemanticEnriched; }
-                HapticSemanticHook::OnInferRelationships => {
+                // 2026-12-13 (register BUILD 2d): a new graph gets the same validated inference; a repeat run adds no edge or record twice
+                HapticSemanticHook::OnGraphCreated | HapticSemanticHook::OnInferRelationships => {
                     let (new_edges, zs) = executor.infer_semantic_relationships_validated(&graph.nodes).await;
-                    graph.zero_shot_relations.extend(zs.accepted);
-                    graph.zero_shot_rejected.extend(zs.rejected);
+                    for r in zs.accepted { if !graph.zero_shot_relations.contains(&r) { graph.zero_shot_relations.push(r); } }
+                    for r in zs.rejected { if !graph.zero_shot_rejected.contains(&r) { graph.zero_shot_rejected.push(r); } }
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     let mut next_eid = graph.edges.iter().map(|e| e.edge_id).max().unwrap_or(0) + 1;
                     for (from, to, etype, reason) in new_edges {
-                        if valid.contains(&from) && valid.contains(&to) && from != to {
+                        if valid.contains(&from) && valid.contains(&to) && from != to && !graph.edges.iter().any(|e| e.from_node == from && e.to_node == to && format!("{:?}", e.edge_type) == format!("{:?}", etype)) {
                             graph.edges.push(HapticGraphEdge { edge_id: next_eid, from_node: from, to_node: to, edge_type: etype, weight: 1.0, provenance: EdgeProvenance::DerivedFromHook, version: 1, properties: { let mut p = HashMap::new(); p.insert("reason".into(), serde_json::json!(reason)); p }, ..Default::default() });
                             next_eid += 1;
                         }
                     }
+                    graph.state = GraphStateType::SemanticEnriched;
                 }
                 HapticSemanticHook::OnEdgeCompletion => {
                     let valid: std::collections::HashSet<u64> = graph.nodes.iter().map(|n| n.node_id).collect();
                     graph.edges.retain(|e| valid.contains(&e.from_node) && valid.contains(&e.to_node));
                 }
                 HapticSemanticHook::OnCrossModalityLink { target_modality, target_graph_id } => {
+                    let linked = link_handler::link_bidirectional(&zsei_query, graph_id, target_graph_id).await.map(|_| ());
+                    if let Err(e) = linked {
+                        return Ok(HapticModalityOutput { success: false, graph_id: Some(graph_id), error: Some(format!("cross-modal link to {} graph {} was not written: {e}", target_modality, target_graph_id)), ..Default::default() });
+                    }
                     graph.state = GraphStateType::CrossLinked;
                     graph.version += 1;
                     graph.version_notes.push(VersionNote { version: graph.version, note: format!("Cross-linked to {} (graph {})", target_modality, target_graph_id), step_index: None, timestamp: now.clone(), change_type: ChangeType::CrossLinked });
