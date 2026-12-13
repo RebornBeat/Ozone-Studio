@@ -1724,6 +1724,19 @@ fn frame_magnitudes(x: &[f32], start: usize, win: &[f64], nfft: usize) -> Vec<f6
     (0..=nfft / 2).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).collect()
 }
 
+/// Energy of the spectral PEAKS between 55 and 2000 Hz, by pitch class (a noise floor or a window's skirt is not a note).
+fn peak_chroma(mags: &[f64], bin_hz: f64) -> [f64; 12] {
+    let mut c = [0.0f64; 12];
+    for k in 1..mags.len().saturating_sub(1) {
+        let f = k as f64 * bin_hz;
+        if (55.0..=2000.0).contains(&f) && mags[k] > mags[k - 1] && mags[k] >= mags[k + 1] {
+            let midi = 69.0 + 12.0 * (f / 440.0).log2();
+            c[(midi.round() as i64).rem_euclid(12) as usize] += mags[k] * mags[k];
+        }
+    }
+    c
+}
+
 fn percentile(v: &[f64], p: f64) -> f64 {
     if v.is_empty() {
         return 0.0;
@@ -1749,6 +1762,9 @@ struct Features {
     chroma: [f64; 12],
     /// 2026-11-27: per-FRAME chroma (same bins as `chroma`), for chords and section boundaries
     chroma_frames: Vec<[f64; 12]>,
+    /// 2026-12-13: per-frame chroma for CHORDS, from a long window (~256 ms, peaks only, 55–2000 Hz). The short frames above step ~31 Hz,
+    /// wider than a semitone below 500 Hz, so a clean triad could not be told apart. Same hop, so frame numbers agree.
+    chord_chroma_frames: Vec<[f64; 12]>,
     /// frames x SPEC_ROWS band energies in dB (flattened row-major by frame)
     band_db: Vec<f32>,
     band_edges_hz: Vec<f32>,
@@ -1786,6 +1802,9 @@ fn analyze_signal(pcm: &Pcm) -> Features {
     let mut flux = Vec::new();
     let mut chroma = [0.0f64; 12];
     let mut chroma_frames: Vec<[f64; 12]> = Vec::new();
+    let chord_win = ((sr as f64 * 0.256) as usize).next_power_of_two();
+    let chord_w = hann(chord_win);
+    let mut chord_chroma_frames: Vec<[f64; 12]> = Vec::new();
     let mut band_db: Vec<f32> = Vec::new();
     let mut prev: Option<Vec<f64>> = None;
     let mut start = 0usize;
@@ -1814,6 +1833,7 @@ fn analyze_signal(pcm: &Pcm) -> Features {
             }
         }
         chroma_frames.push(cf);
+        chord_chroma_frames.push(peak_chroma(&frame_magnitudes(&mono, start, &chord_w, chord_win), sr as f64 / chord_win as f64));
         for r in 0..SPEC_ROWS {
             let (lo, hi) = (band_edges[r], band_edges[r + 1]);
             let k0 = (lo / bin_hz).floor() as usize;
@@ -1837,6 +1857,7 @@ fn analyze_signal(pcm: &Pcm) -> Features {
         flux,
         chroma,
         chroma_frames,
+        chord_chroma_frames,
         band_db,
         band_edges_hz: band_edges.iter().map(|&e| e as f32).collect(),
     }
@@ -2118,7 +2139,7 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
     absent.insert("time_signature".to_string(), "meter detection is not implemented".to_string());
     absent.insert("downbeats".to_string(), "needs meter detection, which is not implemented".to_string());
     // 2026-11-27: chords + section boundaries PORTED from ears-mcp music_study.py (chord templates / chroma novelty) — rules, labelled
-    let chords = chords_from_chroma(&f.chroma_frames, hop_s, 0.5);
+    let chords = chords_from_chroma(&f.chord_chroma_frames, hop_s, 0.5);
     if chords.is_empty() {
         absent.insert("chords".to_string(), "no chroma frames (audio too short)".to_string());
     }
@@ -2166,8 +2187,8 @@ fn music_from_features(f: &Features, duration: f32, want_beats: bool) -> MusicAn
 /// CHORDS (port of music_study.chords, 2026-11-27): chroma summed over `seg_s` segments, Pearson-correlated with the 24 major / minor
 /// triad templates; the best template labels the segment when its correlation > 0.6 (the legacy RULE, kept), else "N"; equal adjacent
 /// labels merge. `template_r` carries the MEASURED template correlation of the segment (not a model's self-report); "N" carries the best
-/// correlation that failed the rule. Difference from the legacy: the engine's frame grid (~32 ms window, 60–5000 Hz) instead of a 4096-sample
-/// window over 55–2000 Hz — recorded for the comparison run.
+/// correlation that failed the rule. Difference from the legacy: chroma from `peak_chroma` (long window, 55–2000 Hz, as the legacy
+/// used) since 2026-12-13.
 fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<ChordEvent> {
     const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     if frames.is_empty() || hop_s <= 0.0 { return vec![]; }
@@ -2187,15 +2208,19 @@ fn chords_from_chroma(frames: &[[f64; 12]], hop_s: f64, seg_s: f64) -> Vec<Chord
         for fr in &frames[i..(i + per).min(frames.len())] { for k in 0..12 { c[k] += fr[k]; } }
         let (mut lab, mut best) = ("N".to_string(), f64::MIN);
         if c.iter().sum::<f64>() > 0.0 {
-            for (name, t) in &tmpl { let r = pearson(&c, t); if r > best { best = r; lab = name.clone(); } }
-            if best <= 0.6 { lab = "N".to_string(); }
+            let total: f64 = c.iter().sum();
+            let mut inside = 0.0; // share of the energy on the best template's three notes
+            for (name, t) in &tmpl { let r = pearson(&c, t); if r > best { best = r; lab = name.clone(); inside = c.iter().zip(t).map(|(x, on)| x * on).sum::<f64>() / total; } }
+            // 2026-12-13: correlation ignores how flat the chroma is, so the slight tilt of a broadband click passed r > 0.6. A chord also has to
+            // hold most of the energy on its own notes (flat spectrum: 3 of 12 = 0.25).
+            if best <= 0.6 || inside <= 0.5 { lab = "N".to_string(); }
         }
         let t0 = (i as f64 * hop_s) as f32;
         let t1 = t0 + seg_s as f32;
         match out.last_mut() {
             Some(last) if last.chord == lab => { last.end_time = t1; }
             _ => {
-                let basis = if lab == "N" { "no triad template above Pearson r 0.6 (rule)".to_string() } else { "NOMINATION: best triad template, Pearson r > 0.6 (rule, not judged)".to_string() };
+                let basis = if lab == "N" { "no triad with Pearson r > 0.6 and most of the energy on its notes (rule)".to_string() } else { "NOMINATION: best triad template, Pearson r > 0.6 (rule, not judged)".to_string() };
                 out.push(ChordEvent { chord: lab, start_time: t0, end_time: t1, template_r: if best == f64::MIN { 0.0 } else { best as f32 }, basis, judgement: None })
             }
         }
@@ -3726,6 +3751,18 @@ mod tests {
         // pitch, so the intent of this check stands: no chord is made up — every chord segment is "N"; meter is still not implemented (absent).
         assert!(m.chords.iter().all(|c| c.chord == "N"), "chords on a click train: {:?}", m.chords.iter().map(|c| &c.chord).collect::<Vec<_>>());
         assert!(m.absent.contains_key("time_signature"));
+    }
+
+    #[test]
+    fn a_played_triad_is_still_named() {
+        // C4 E4 G4 with two harmonics each, equal temperament
+        let x: Vec<f32> = (0..16000 * 4).map(|n| {
+            let t = n as f64 / 16000.0;
+            [261.6256f64, 329.6276, 391.9954].iter().map(|f| (1..=2).map(|h| 0.2 / h as f64 * (std::f64::consts::TAU * f * h as f64 * t).sin()).sum::<f64>()).sum::<f64>() as f32
+        }).collect();
+        let pcm = mono_pcm(16000, x);
+        let m = music_from_features(&analyze_signal(&pcm), pcm.duration(), true);
+        assert!(m.chords.iter().any(|c| c.chord == "C"), "{:?}", m.chords.iter().map(|c| (&c.chord, c.template_r)).collect::<Vec<_>>());
     }
 
     #[test]
