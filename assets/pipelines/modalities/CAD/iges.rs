@@ -11,12 +11,33 @@ pub struct IFace { pub de: u64, pub surface: String, pub edges: Vec<(u64, usize)
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Iges { pub type_counts: BTreeMap<u32, usize>, pub faces: Vec<IFace>, pub vertices: Vec<[f64; 3]>, pub solids: usize, pub unit_to_mm: f64, pub notes: Vec<String> }
 fn sec(l: &str) -> char { l.chars().nth(72).unwrap_or(' ') }
+/// Global-section fields in order: `nH…` strings are taken whole, so delimiters inside them (and the declared delimiters themselves) do not split.
+fn global_fields(g: &str) -> Vec<String> {
+    let c: Vec<char> = g.chars().collect();
+    let (mut out, mut cur, mut i) = (Vec::new(), String::new(), 0);
+    while i < c.len() {
+        if c[i] == 'H' && !cur.trim().is_empty() && cur.trim().chars().all(|d| d.is_ascii_digit()) {
+            let n: usize = cur.trim().parse().unwrap_or(0);
+            cur = c[i + 1..c.len().min(i + 1 + n)].iter().collect();
+            i += 1 + n;
+            continue;
+        }
+        match c[i] {
+            ',' => out.push(std::mem::take(&mut cur)),
+            ';' => break,
+            ch => cur.push(ch),
+        }
+        i += 1;
+    }
+    out.push(cur);
+    out
+}
 pub fn read(text: &str) -> Iges {
     let lines: Vec<&str> = text.lines().filter(|l| l.len() >= 73).collect();
     let g: String = lines.iter().filter(|l| sec(l) == 'G').map(|l| &l[..72]).collect();
     let mut out = Iges { unit_to_mm: 1.0, ..Default::default() };
     if !g.starts_with("1H,") && !g.starts_with(",") { out.notes.push("the G section may declare non-default delimiters — parsed with ',' and ';' (stated)".into()); }
-    let gp: Vec<&str> = g.split(',').collect();
+    let gp = global_fields(&g);
     match gp.get(13).map(|x| x.trim()) { Some("1") => out.unit_to_mm = 25.4, Some("2") | None => {}, Some("4") => out.unit_to_mm = 304.8, Some("6") => out.unit_to_mm = 1000.0, Some("10") => out.unit_to_mm = 10.0, Some(o) => out.notes.push(format!("unit flag {o} not mapped — values treated as mm")) }
     let d: Vec<&str> = lines.iter().filter(|l| sec(l) == 'D').copied().collect();
     let mut ent: HashMap<u64, (u32, u32)> = HashMap::new();   // DE number → (type, form)
@@ -188,6 +209,13 @@ mod volume_tests {
         }
         for (i, (t, p)) in entities.iter().enumerate() { out += &card(format!("{:<64}{:>8}", format!("{t},{p};"), 2 * i + 1), 'P', i + 1); }
         out
+    }
+
+    #[test]
+    fn the_unit_flag_is_field_14_with_or_without_declared_delimiters() {
+        for g in ["1H,,1H;,4Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;", ",,4Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;"] {
+            assert_eq!(read(&format!("{g:<72}G      1\n")).unit_to_mm, 25.4, "{g}");
+        }
     }
 
     #[test]
