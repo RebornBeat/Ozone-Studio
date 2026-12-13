@@ -215,3 +215,6 @@ Fine as they are: published constants (key profiles, XML entities, protocol flag
 - [ ] Downloaded, not used yet: sonar/uci_sonar.zip (features, not waveforms), rf/itm_{area,p2p,pfls}.csv (NTIA Longley-Rice reference
       outputs — build ITM against them).
 - [ ] Every other row of 14a.
+- [x] hyperspectral MapChemistry, Indian Pines, release binary: angle map equals numpy to 0.0000 deg; ROC area of "small angle to the
+      class mean" 0.83 / 0.68 / 0.98 (classes 11 / 2 / 14). The reference is the mean of the same labelled pixels, so this is not a held-out score.
+- [x] Store merge (repo zsei_data → host): 428 methodologies added by name (registers at next start); 63 tools.
