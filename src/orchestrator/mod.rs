@@ -1114,6 +1114,25 @@ fn default_step_max_retries() -> u32 {
 // Model Context Limits
 // ============================================================================
 
+/// E9 / W4 (2026-12-06; compile fix 2026-12-12): the READING window for a request, in tokens — the smallest real window among the
+/// models a pipeline call can land on: the model this request resolved to (`base_window`) and every fallback-chain entry that is a
+/// registered model with a known (non-zero) context_length. The same rule as `config::ModelConfig::reading_window_tokens`, which the
+/// orchestrator cannot call: it holds the request (`ModelConfigOverride`, `available_models`, `fallback_order`), not that struct
+/// (the first version called the method on the override and did not compile). Unknown windows (0) are not guessed.
+fn reading_window_for_request(request: &OrchestrationRequest, base_window: u32) -> usize {
+    std::iter::once(base_window as usize)
+        .chain(
+            request
+                .fallback_order
+                .iter()
+                .filter_map(|id| request.available_models.iter().find(|m| &m.identifier == id))
+                .map(|m| m.context_length),
+        )
+        .filter(|w| *w > 0)
+        .min()
+        .unwrap_or(base_window as usize)
+}
+
 /// Resolve a model's context window strictly from what is actually
 /// registered — never a hardcoded guess about a model this system doesn't
 /// know is even present. The old version of this function hardcoded sizes
@@ -2426,7 +2445,7 @@ impl PromptOrchestrator {
                     "action": {
                         "type": "Analyze",
                         "text": state.request.prompt.clone(),
-                        "max_chunk_tokens": (state.request.model_config.as_ref().and_then(|c| c.reading_window_tokens()).unwrap_or(state.model_context_limit as usize) / 4).max(256) as u32,
+                        "max_chunk_tokens": (reading_window_for_request(&state.request, state.model_context_limit) / 4).max(256) as u32,
                         "depth": "Standard",
                         "extract_entities": true,
                         "extract_topics": true,
