@@ -536,7 +536,7 @@ fn transhorizon(t1: &Terminal, t2: &Terminal, d_ml: f64, f: f64, a_dml: f64, mut
         }
         d_search = [d_search[0] + 1.0, d_search[0]];
     }
-    (m_d, a_d0, d_search[1], false)
+    (m_d, a_d0, d_search[1], true) // no hand-over found: diffraction, unless scatter is lower (the source's first case)
 }
 
 // ── the model ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -594,10 +594,8 @@ pub fn basic_transmission_loss(d_km: f64, h_1_m: f64, h_2_m: f64, f_mhz: f64, ve
         let a_fs = 20.0 * ray.r_0.log10() + 20.0 * f_mhz.log10() + 32.45;
         let f_theta = if ray.theta_h1 <= 0.0 { 1.0 } else if ray.theta_h1 >= 1.0 { 0.0 } else { (0.5 - (1.0 / PI) * (20.0 * (32.0 * ray.theta_h1).log10()).atan()).max(0.0) };
         let (y_e, _) = long_term(t1.d_r, t2.d_r, d, f_mhz, p, f_theta, a_los);
-        let (y_e50, a_y) = long_term(t1.d_r, t2.d_r, d, f_mhz, 50.0, f_theta, a_los);
-        let (_, a_y_p) = long_term(t1.d_r, t2.d_r, d, f_mhz, p, f_theta, a_los);
-        let _ = a_y;
-        let f_ay = if a_y_p <= 0.0 { 1.0 } else if a_y_p >= 9.0 { 0.1 } else { (1.1 + 0.9 * (a_y_p / 9.0 * PI).cos()) / 2.0 };
+        let (y_e50, a_y) = long_term(t1.d_r, t2.d_r, d, f_mhz, 50.0, f_theta, a_los); // the median's A_Y is the one used
+        let f_ay = if a_y <= 0.0 { 1.0 } else if a_y >= 9.0 { 0.1 } else { (1.1 + 0.9 * (a_y / 9.0 * PI).cos()) / 2.0 };
         let f_dr = if ray.delta_r >= lambda / 2.0 { 1.0 } else if ray.delta_r <= lambda / 6.0 { 0.1 } else { 0.5 * (1.1 - 0.9 * ((3.0 * PI / lambda) * (ray.delta_r - lambda / 6.0)).cos()) };
         let r_s = r_tg * f_dr * f_ay;
         let y_pi99 = 10.0 * (f_mhz * slant.a.powi(3)).log10() - 84.26;
