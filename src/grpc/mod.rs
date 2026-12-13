@@ -5457,10 +5457,7 @@ async fn orchestrate(
             let prepared = { runtime_handle.read().await.prepare_orchestration(pipeline_input, user_id, device_id).await };
             let outcome = match prepared {
                 Ok((orchestrator, request)) => {
-                    let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
-                    if let Some(t) = crate::trace::current_trace() {
-                        crate::pipeline::gate::bind_trace_scope(&t.trace_id, project, workspace);
-                    }
+                    // the lane scope is bound where every walk starts (orchestrator `init_state`)
                     Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await))
                 }
                 Err(e) => Err(e),
@@ -5562,10 +5559,7 @@ async fn orchestrate(
         let prepared = { runtime_handle.read().await.prepare_orchestration(pipeline_input, user_id, device_id).await };
         let outcome = match prepared {
             Ok((orchestrator, request)) => {
-                    let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
-                    if let Some(t) = crate::trace::current_trace() {
-                        crate::pipeline::gate::bind_trace_scope(&t.trace_id, project, workspace);
-                    }
+                    // the lane scope is bound where every walk starts (orchestrator `init_state`)
                     Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await))
                 }
             Err(e) => Err(e),

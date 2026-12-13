@@ -159,7 +159,10 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
 - [ ] Embedded-modality detection asks for one occurrence at a time: independent chunks can run in their own lanes.
 - [x] Pipeline gate: one lane per task (order kept inside it, tasks take turns), project / workspace caps inside the global ceiling. EDITED, NOT compiled.
 - [x] Hierarchy: global ceiling → workspace → project → task → pipelines and graph jobs; only a nested call-back may pass the ceiling (deadlock breaker). EDITED, NOT compiled.
-- [ ] Scope is bound where /orchestrate starts a walk; reruns, resumes and background loops must bind their trace too.
+- [x] Scope bound in `init_state` (fresh, resumed and re-run walks); background loops have no project and stay global. EDITED, NOT compiled.
+- [x] An agent given up on is not waited for again until it asks; settings panels survive a refused request; follow-up nesting was already fixed
+      (the paused "Resolve overdue item" entries are leftovers). EDITED, NOT compiled.
+- [ ] Stale-code signals for /tmp/e2e_* files that no longer exist: the e2e tests must unlink what they link; the leftover rows are the operator's to clear.
 - [ ] Pipelines spawned directly by a pipeline (SubprocessExecutor to prompt) never reach the gate: they are outside the ceiling.
 - [ ] Meta and background loops share the gate's lowest tier with graph building: own share so neither starves the other.
 - [ ] Model calls are bounded by the provider's quota and, for local bitnet, by 4 cores: width per model entry, not one global width.

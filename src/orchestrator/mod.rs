@@ -2037,6 +2037,8 @@ impl PromptOrchestrator {
     /// (resume rebuilds the state, then overlays the saved checkpoint).
     pub(crate) async fn init_state(&self, request: OrchestrationRequest, trace_id: String) -> OrchestrationState {
         crate::trace::mark_walk(&trace_id); // M2: nested call sites of this walk use the walk's chain
+        // lane scope (2026-12-13): fresh, resumed and re-run walks all come through here, so their project / workspace caps apply
+        crate::pipeline::gate::bind_trace_scope(&trace_id, request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
         crate::trace::set_trace_chain(&trace_id, request.fallback_order.clone(), request.fallback_free_only); // the workspace's own chain reaches nested calls too
         // PER-WALK MODEL (edit #561): make the walk's model override visible to every pipeline this walk spawns.
         if let Some(mc) = request.model_config.as_ref() {
