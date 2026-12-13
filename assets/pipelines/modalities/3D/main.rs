@@ -1820,7 +1820,7 @@ Return ONLY the single classification label."#);
                 let prompt = format!(
                     "These labels were each given to one batch of the object names of ONE 3D scene (label: batches that gave it):\n{}\nChoose the ONE label that best names the whole scene.\nReturn ONLY the single label.",
                     counts.iter().map(|(l, n)| format!("{l}: {n}")).collect::<Vec<_>>().join("\n"));
-                self.scene_label(&prompt).await.or_else(|| labels.remove(0))
+                self.scene_label(&prompt).await.or_else(|| Some(labels.remove(0)))
             }
         }
     }
@@ -2855,7 +2855,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
                     channel_sum: [0.0; 4], linear_sum: [0.0; 4], normal_texels: 0, mean_normal: [0.0; 3], flat: 0,
                 };
                 let mut normal_sum = [0f64; 3];
-                let flat_z = 15f64.to_cos();
+                let flat_z = 15f64.to_radians().cos(); // a normal within 15 degrees of +Z counts as flat (2026-12-12: was the non-existent f64::to_cos)
                 for p in buf.pixels() {
                     for a in 0..4 {
                         s.channel_sum[a] += p.0[a] as f64 / 255.0;
@@ -3867,7 +3867,7 @@ pub async fn execute(input: ThreeDModalityAction) -> Result<ThreeDModalityOutput
             // the objects whose world box holds any of the points
             let mut hit: Vec<serde_json::Value> = Vec::new();
             for obj in graph.nodes.iter().filter(|n| n.node_type == ThreeDNodeType::Object) {
-                let Some(b) = obj.bounding_box else { continue };
+                let Some(ref b) = obj.bounding_box else { continue };
                 let lo = [b.min[0] as f32, b.min[1] as f32, b.min[2] as f32];
                 let hi = [b.max[0] as f32, b.max[1] as f32, b.max[2] as f32];
                 let inside = point_cloud_data.iter()
