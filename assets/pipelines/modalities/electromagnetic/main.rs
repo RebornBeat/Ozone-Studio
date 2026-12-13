@@ -26,6 +26,8 @@ use std::env;
 #[allow(dead_code)]
 mod itm; // Longley-Rice (NTIA reference port)
 mod p528; // ITU-R P.528-5 aeronautical paths
+mod p1546; // ITU-R P.1546-6 point-to-area
+mod p1546_tables; // generated: the tabulated field strengths
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
@@ -1408,6 +1410,14 @@ fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: 
 fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
     if matches!(model, PropagationModel::Longley_Rice) {
         return longley_rice_area(d_m, f_hz, tx_h, rx_h);
+    }
+    if matches!(model, PropagationModel::ITU_R_P1546) {
+        let h2 = rx_h.unwrap_or(10.0) as f64;
+        let link = p1546::Link { f_mhz: f_hz / 1e6, t: 50.0, heff: tx_h as f64, h2, r2: 10.0, area: p1546::Area::Rural, path: vec![(d_m as f64 / 1000.0, p1546::Zone::Land)], q: 50.0, ha: Some(tx_h as f64), hb: None, r1: None, tca: None, theta_eff: None, terrain_known: false, wa: None };
+        let r = p1546::field_strength(&link)?;
+        let mut n = vec![format!("P.1546: land path, rural, 50% of time and locations, effective height = antenna height {tx_h} m; loss equivalent to {:.1} dB(uV/m) for 1 kW", r.e_dbuv_m)];
+        if rx_h.is_none() { n.push("receiver height not stated: the 10 m reference height is used".to_string()); }
+        return Ok((r.loss_db as f32, n));
     }
     if matches!(model, PropagationModel::ITU_R_P528) {
         let other = rx_h.unwrap_or(1.5);
@@ -2982,7 +2992,7 @@ mod propagation_and_doa_tests {
         assert!(below.iter().any(|n| n.starts_with("extrapolated")), "below 1 km is said: {below:?}");
         let (_, assumed) = path_loss_noted(&PropagationModel::Okumura_Hata, 1000.0, 900e6, 30.0, None).unwrap();
         assert!(assumed.iter().any(|n| n.contains("1.5 m")), "the reference height is said: {assumed:?}");
-        assert!(path_loss_db(&PropagationModel::ITU_R_P1546, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
+        assert!(path_loss_db(&PropagationModel::Terrain_Following, 1000.0, 900e6, 30.0, Some(1.5)).is_err());
     }
     #[test]
     fn a_plane_wave_from_thirty_degrees_is_found() {

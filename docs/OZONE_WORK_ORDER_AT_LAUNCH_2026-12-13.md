@@ -319,8 +319,8 @@ Not graph work, still to write (each needs something fetched):
 - [ ] Text modality write actions of the design (InsertSentence, ModifySentence, RenderDocument …) on the same segment graph.
 - [ ] Call-graph-driven editing: an edit to a definition names its callers for review; source segments linked to the code-graph nodes.
 - [x] ITU-R P.528-5 ported (electromagnetic/p528.rs). NOT compiled; its test reads the ITU tables in ~/ozone-data/ref/p528/tables and runs with --ignored.
-- [ ] ITU-R P.1546: ITU serves only the PDF for this Recommendation; the tabulated field strengths were not found for download. Needs the
-      operator to supply ITU's table file, or the curves transcribed from the PDF.
+- [x] ITU-R P.1546-6 ported (p1546.rs) from the WP 3K approved implementation; the 24 tables generated from it (tools/gen_p1546_tables.py).
+      NOT compiled. To check after the build: its validation profiles and results (eeveetza/p1546, validation_results).
 
 ## 21. Graph editing for EVERY modality, and what comes after the build (operator 2026-12-13)
 - [x] One shared editing operation (shared/source_graph.rs `SourceOp`): import, edit, insert, remove, render, sync; an edit names the parts that
