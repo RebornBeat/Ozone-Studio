@@ -1321,6 +1321,9 @@ pub struct TextModalityInput {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TextModalityAction {
+    /// Edit the document on the graph (import, edit, render, sync): shared/source_graph.rs
+    Source { op: source_graph::SourceOp },
+
     /// Analyze text and create structural representation
     Analyze {
         text: String,
@@ -1543,6 +1546,9 @@ pub enum AnalysisDepth {
 pub struct TextModalityOutput {
     pub success: bool,
     pub error: Option<String>,
+    /// a document held on the graph for editing: id, parts, and (Render) the text
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<serde_json::Value>,
 
     // Analysis results
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1659,6 +1665,7 @@ impl Default for TextModalityOutput {
             readability: None,
             document_structure: None,
             error: None,
+            source: None,
             analysis: None,
             graph_id: None,
             graph: None,
@@ -3338,6 +3345,11 @@ impl TextModalityPipeline {
                     ..Default::default()
                 }
             }
+
+            TextModalityAction::Source { op } => match source_graph::run("text", op, |_, _| Vec::new()) {
+                Ok(v) => TextModalityOutput { success: true, source: Some(v), ..Default::default() },
+                Err(e) => TextModalityOutput { success: false, error: Some(e), ..Default::default() },
+            },
 
             TextModalityAction::LinkToModality {
                 source_graph_id,
@@ -10382,6 +10394,8 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
 }
 
 #[path = "../../shared/supplied_records.rs"]
+#[path = "../../shared/source_graph.rs"]
+mod source_graph; // 2026-12-13: graph-first editing
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;

@@ -94,6 +94,119 @@ impl SourceDocument {
     }
 }
 
+// ── the editing capability any modality plugs in (graph-first editing is meant for every modality, operator 2026-12-13) ─────────
+
+/// Where each named part of a document starts (1-based line, name): the modality's own knowledge of its structure.
+pub type Starts = fn(&str, &str) -> Vec<(usize, String)>;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum SourceOp {
+    /// `kind` is what the modality's `Starts` needs (a code language, "markdown", …)
+    Import { file_path: String, #[serde(default)] kind: String },
+    /// replace a node's text; `insert_after` adds one; no text removes it
+    Edit { graph_id: u64, node_id: u64, #[serde(default)] text: Option<String>, #[serde(default)] insert_after: bool },
+    Render { graph_id: u64 },
+    Sync { graph_id: u64 },
+}
+
+fn stored(modality: &str, graph_id: u64) -> std::path::PathBuf {
+    std::path::Path::new(&std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string())).join(format!("graphs/source_{modality}_{graph_id}.json"))
+}
+
+fn load(modality: &str, graph_id: u64) -> Result<SourceDocument, String> {
+    let p = stored(modality, graph_id);
+    serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+fn save(modality: &str, graph_id: u64, d: &SourceDocument) -> Result<(), String> {
+    let p = stored(modality, graph_id);
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// Other parts that mention `name` as a whole word: after an edit these are the ones to look at (a nomination from the text itself;
+/// calls across files come from the project's call graph).
+pub fn mentions(d: &SourceDocument, name: &str, except: u64) -> Vec<u64> {
+    let word = |s: &str| s.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == name);
+    if name.is_empty() {
+        return Vec::new();
+    }
+    d.segments.iter().filter(|s| s.node_id != except && word(&s.text)).map(|s| s.node_id).collect()
+}
+
+/// Run one editing operation and describe the document afterwards. `affected` lists the parts that mention an edited definition.
+pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::Value, String> {
+    let (graph_id, d, rendered, affected) = match op {
+        SourceOp::Import { file_path, kind } => {
+            let text = std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?;
+            // prose is cut into sentences; everything else into the parts its modality names
+            let d = if kind == "text" { build_at(&text, &sentence_starts(&text), Some(file_path.clone())) } else { build(&text, &starts(&text, &kind), Some(file_path.clone())) };
+            let id = hash(&file_path);
+            save(modality, id, &d)?;
+            (id, d, None, Vec::new())
+        }
+        SourceOp::Edit { graph_id, node_id, text, insert_after } => {
+            let mut d = load(modality, graph_id)?;
+            // the definition's plain name (a "struct X" label mentions as X)
+            let name = d.segments.iter().find(|s| s.node_id == node_id).and_then(|s| s.name.clone()).map(|n| n.split_whitespace().last().unwrap_or("").to_string()).unwrap_or_default();
+            let affected = mentions(&d, &name, node_id);
+            match text {
+                Some(t) if insert_after => {
+                    d.insert_after(node_id, None, &t)?;
+                }
+                Some(t) => d.replace(node_id, &t)?,
+                None => {
+                    d.remove(node_id)?;
+                }
+            }
+            save(modality, graph_id, &d)?;
+            (graph_id, d, None, affected)
+        }
+        SourceOp::Render { graph_id } => {
+            let d = load(modality, graph_id)?;
+            let text = d.render();
+            (graph_id, d, Some(text), Vec::new())
+        }
+        SourceOp::Sync { graph_id } => {
+            let mut d = load(modality, graph_id)?;
+            d.sync_to_file()?;
+            save(modality, graph_id, &d)?;
+            (graph_id, d, None, Vec::new())
+        }
+    };
+    Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected }))
+}
+
+/// Text: one segment per sentence or line, losslessly (a cut after `. ! ?` followed by white space, and at every line start).
+pub fn sentence_starts(text: &str) -> Vec<usize> {
+    let b = text.as_bytes();
+    let mut out = vec![0];
+    for i in 1..b.len() {
+        let line = b[i - 1] == b'\n';
+        let sentence = i >= 2 && matches!(b[i - 2], b'.' | b'!' | b'?') && b[i - 1] == b' ' && b[i] != b' ';
+        if line || sentence {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// A document cut at arbitrary byte positions (each must be a character boundary; others are ignored).
+pub fn build_at(text: &str, at: &[usize], file_path: Option<String>) -> SourceDocument {
+    let mut cuts: Vec<usize> = at.iter().copied().filter(|&i| i < text.len() && text.is_char_boundary(i)).chain([0]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let segments = (0..cuts.len())
+        .map(|i| Segment { node_id: i as u64 + 1, name: None, text: text[cuts[i]..cuts.get(i + 1).copied().unwrap_or(text.len())].to_string() })
+        .filter(|s| !s.text.is_empty())
+        .collect();
+    SourceDocument { segments, file_hash: file_path.as_ref().map(|_| hash(text)), file_path }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +222,21 @@ mod tests {
         d.insert_after(0, None, "// head\n").unwrap();
         assert!(d.render().starts_with("// head\nuse x;"));
         assert!(d.replace(99, "").is_err());
+    }
+
+    #[test]
+    fn prose_cuts_at_sentences_and_lines_and_rebuilds_exactly() {
+        let t = "# Title\nOne. Two! Três?  Yes\n\nLast";
+        let d = build_at(t, &sentence_starts(t), None);
+        assert_eq!(d.render(), t);
+        let parts: Vec<&str> = d.segments.iter().map(|s| s.text.as_str()).collect();
+        assert!(parts.contains(&"One. ") && parts.contains(&"Two! "), "{parts:?}");
+    }
+
+    #[test]
+    fn an_edit_names_the_parts_that_mention_it() {
+        let d = build("fn a() {}\nfn b() { a() }\nfn ab() {}\n", &[(1, "a".into()), (2, "b".into()), (3, "ab".into())], None);
+        assert_eq!(mentions(&d, "a", 1), vec![2], "whole words only");
     }
 
     #[test]

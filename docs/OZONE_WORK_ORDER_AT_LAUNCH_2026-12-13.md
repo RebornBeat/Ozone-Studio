@@ -320,3 +320,15 @@ Not graph work, still to write (each needs something fetched):
 - [ ] Text modality write actions of the design (InsertSentence, ModifySentence, RenderDocument …) on the same segment graph.
 - [ ] Call-graph-driven editing: an edit to a definition names its callers for review; source segments linked to the code-graph nodes.
 - [ ] STILL BEFORE THE BUILD: ITU-R P.528 (port), ITU-R P.1546 (tables, then code).
+
+## 21. Graph editing for EVERY modality, and what comes after the build (operator 2026-12-13)
+- [x] One shared editing operation (shared/source_graph.rs `SourceOp`): import, edit, insert, remove, render, sync; an edit names the parts that
+      mention it. Plugged into text (sentences / lines) and code (definitions). EDITED, NOT compiled.
+- [ ] Every other modality: text-shaped files (math, chemistry SMILES/MOL, dna / protein FASTA, control, network configs) get their `Starts`;
+      binary ones (3D, CAD, image, audio, video, signals) need structural edit operations on their own graphs, and a render back to the format.
+      Review each with the testing and build, aligned with the graph layout work.
+- [ ] Edits linked to the project call graph (callers in OTHER files), and source segments linked to the graph nodes the modality builds.
+AFTER THE BUILD, together and monitored:
+- [ ] Live calibration on real data; judge the 314 removed functions; check §16 / §17; create methodologies through Ozone.
+- [ ] Convert flat files and fixed tables to graph (§15), including fetched tables.
+- [ ] Exercise graph editing on real projects per modality; monitor through call graphs and the activity feed.
