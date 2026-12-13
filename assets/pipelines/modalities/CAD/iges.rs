@@ -187,6 +187,105 @@ impl Records {
     }
 }
 
+// ── trimmed-surface files (144 on 128): handed to iges_skin.rs ──────────────────────────────────────────────────────
+
+use super::freeform::{Curve, Free};
+use super::iges_skin::{self, Skin};
+
+impl Records {
+    /// matrix of an entity, identity without one
+    fn matrix(&self, de: u64) -> Result<[f64; 12], String> {
+        let mut m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let t = self.ent.get(&de).map_or(0, |e| e.1);
+        if t != 0 { for (i, v) in m.iter_mut().enumerate() { *v = self.num(t, i + 1)?; } }
+        Ok(m)
+    }
+
+    fn spline_surface(&self, de: u64) -> Result<Free, String> {
+        if self.kind(de) != 128 { return Err(format!("trimmed surface on type {} is not built", self.kind(de))); }
+        let int = |i: usize| -> Result<usize, String> { Ok(self.num(de, i)? as usize) };
+        let (k1, k2, m1, m2) = (int(1)?, int(2)?, int(3)?, int(4)?);
+        let (nu, nv) = (k1 + 1, k2 + 1);
+        let mut at = 10;
+        let mut take = |n: usize| -> Result<Vec<f64>, String> { let v = (at..at + n).map(|i| self.num(de, i)).collect(); at += n; v };
+        let (ku, kv) = (take(k1 + m1 + 2)?, take(k2 + m2 + 2)?);
+        let w = take(nu * nv)?;
+        let pts = take(3 * nu * nv)?;
+        let m = self.matrix(de)?;
+        // the first index runs fastest in the file
+        let control = (0..nu).map(|i| (0..nv).map(|j| { let p = 3 * (j * nu + i); [0, 1, 2].map(|r| (m[4 * r] * pts[p] + m[4 * r + 1] * pts[p + 1] + m[4 * r + 2] * pts[p + 2] + m[4 * r + 3]) * self.k) }).collect()).collect();
+        let weights = (0..nu).map(|i| (0..nv).map(|j| w[j * nu + i]).collect()).collect();
+        Ok(Free::Spline { du: m1, dv: m2, control, weights, ku, kv })
+    }
+
+    /// a parameter-space curve as (u, v) samples, one list per boundary curve (model units are NOT applied: these are parameters)
+    fn parameter_pieces(&self, de: u64, out: &mut Vec<Vec<(f64, f64)>>) -> Result<(), String> {
+        match self.kind(de) {
+            102 => for i in 0..self.num(de, 1)? as usize { self.parameter_pieces(self.ptr(de, 2 + i)?, out)?; },
+            110 => {
+                let (a, b) = (self.triple(de, 1)?, self.triple(de, 4)?);
+                out.push((0..=64).map(|i| { let t = i as f64 / 64.0; (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) }).collect());
+            }
+            126 => {
+                let (k, deg) = (self.num(de, 1)? as usize, self.num(de, 2)? as usize);
+                let mut at = 7;
+                let mut take = |n: usize| -> Result<Vec<f64>, String> { let v = (at..at + n).map(|i| self.num(de, i)).collect(); at += n; v };
+                let knots = take(k + deg + 2)?;
+                let weights = take(k + 1)?;
+                let pts = take(3 * (k + 1))?;
+                let range = take(2)?;
+                let ctrl = pts.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+                out.push(iges_skin::sample(&Curve::Spline { degree: deg, ctrl, weights, knots }, range[0], range[1]));
+            }
+            100 => {
+                let (cx, cy) = (self.num(de, 2)?, self.num(de, 3)?);
+                let angle = |i: usize| -> Result<f64, String> { Ok((self.num(de, i + 1)? - cy).atan2(self.num(de, i)? - cx)) };
+                let r = (self.num(de, 4)? - cx).hypot(self.num(de, 5)? - cy);
+                let from = angle(4)?;
+                let mut sweep = (angle(6)? - from).rem_euclid(std::f64::consts::TAU);
+                if sweep < 1e-9 { sweep = std::f64::consts::TAU; }
+                out.push((0..=128).map(|i| { let t = from + sweep * i as f64 / 128.0; (cx + r * t.cos(), cy + r * t.sin()) }).collect());
+            }
+            other => return Err(format!("boundary curve type {other} is not built")),
+        }
+        Ok(())
+    }
+
+    fn trimmed(&self, de: u64) -> Result<Skin, String> {
+        let surface = self.spline_surface(self.ptr(de, 1)?)?;
+        let (own_outer, inner) = (self.num(de, 2)? != 0.0, self.num(de, 3)? as usize);
+        let boundary = |curve_on_surface: u64| -> Result<Vec<Vec<(f64, f64)>>, String> {
+            let parameter = self.ptr(curve_on_surface, 3)?;
+            if parameter == 0 { return Err("a boundary without its parameter-space curve".to_string()); }
+            let mut pieces = Vec::new();
+            self.parameter_pieces(parameter, &mut pieces)?;
+            Ok(pieces)
+        };
+        let outer = if own_outer {
+            boundary(self.ptr(de, 4)?)?
+        } else {
+            // the whole parameter rectangle
+            let ((u0, u1), (v0, v1)) = surface.domain();
+            let side = |a: (f64, f64), b: (f64, f64)| (0..=64).map(|i| { let t = i as f64 / 64.0; (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) }).collect();
+            vec![side((u0, v0), (u1, v0)), side((u1, v0), (u1, v1)), side((u1, v1), (u0, v1)), side((u0, v1), (u0, v0))]
+        };
+        let mut loops = vec![outer];
+        for i in 0..inner { loops.push(boundary(self.ptr(de, 5 + i)?)?); }
+        Ok(Skin { surface, loops })
+    }
+}
+
+/// Volumes of the closed pieces of a trimmed-surface file (no solid entity), in mm³.
+pub fn skin_volumes(text: &str) -> Vec<Result<f64, String>> {
+    let r = Records::new(text);
+    let mut ids: Vec<u64> = r.ent.iter().filter(|(_, e)| e.0 == 144).map(|(de, _)| *de).collect();
+    ids.sort_unstable();
+    match ids.into_iter().map(|de| r.trimmed(de).map_err(|w| format!("face {de}: {w}"))).collect::<Result<Vec<Skin>, String>>() {
+        Ok(faces) => iges_skin::volumes(&faces),
+        Err(why) => vec![Err(why)],
+    }
+}
+
 /// (solid DE, its volume in mm³ or why there is none)
 pub fn solid_volumes(text: &str) -> Vec<(u64, Result<f64, String>)> {
     let r = Records::new(text);
@@ -207,7 +306,17 @@ mod volume_tests {
             out += &card(format!("{t:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}", i + 1, 0, 0, 0, 0, 0, 0, 0), 'D', 2 * i + 1);
             out += &card(format!("{t:>8}{:>8}{:>8}{:>8}{:>8}", 0, 0, 1, 0), 'D', 2 * i + 2);
         }
-        for (i, (t, p)) in entities.iter().enumerate() { out += &card(format!("{:<64}{:>8}", format!("{t},{p};"), 2 * i + 1), 'P', i + 1); }
+        let mut line = 0;
+        for (i, (t, p)) in entities.iter().enumerate() {
+            // fields are split only at commas, over as many 64-column lines as they need
+            let mut rest = format!("{t},{p};");
+            while !rest.is_empty() {
+                let cut = if rest.len() <= 64 { rest.len() } else { rest[..64].rfind(',').map_or(64, |c| c + 1) };
+                line += 1;
+                out += &card(format!("{:<64}{:>8}", &rest[..cut], 2 * i + 1), 'P', line);
+                rest = rest[cut..].to_string();
+            }
+        }
         out
     }
 
@@ -216,6 +325,33 @@ mod volume_tests {
         for g in ["1H,,1H;,3Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;", ",,3Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;"] {
             assert_eq!(read(&format!("{g:<72}G      1\n")).unit_to_mm, 25.4, "{g}");
         }
+    }
+
+    /// a 2 × 3 × 4 box as six flat 128 surfaces trimmed by nothing (N1 = 0), three of them facing inwards
+    #[test]
+    fn a_box_of_trimmed_surfaces_has_its_volume() {
+        let face = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+            let p: Vec<String> = [a, b, c, d].iter().flat_map(|q| q.iter().map(|x| x.to_string())).collect();
+            format!("1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,{},0,1,0,1", p.join(","))
+        };
+        // corners in the file's order: (u0,v0), (u1,v0), (u0,v1), (u1,v1)
+        let quads = [
+            face([0., 0., 0.], [2., 0., 0.], [0., 3., 0.], [2., 3., 0.]),
+            face([0., 0., 4.], [2., 0., 4.], [0., 3., 4.], [2., 3., 4.]),
+            face([0., 0., 0.], [2., 0., 0.], [0., 0., 4.], [2., 0., 4.]),
+            face([0., 3., 0.], [2., 3., 0.], [0., 3., 4.], [2., 3., 4.]),
+            face([0., 0., 0.], [0., 3., 0.], [0., 0., 4.], [0., 3., 4.]),
+            face([2., 0., 0.], [2., 3., 0.], [2., 0., 4.], [2., 3., 4.]),
+        ];
+        let mut ent: Vec<(u32, String)> = Vec::new();
+        for (i, q) in quads.into_iter().enumerate() {
+            ent.push((128, q));
+            ent.push((144, format!("{},0,0,0", 4 * i + 1)));
+        }
+        let v = skin_volumes(&file(&ent));
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!((v[0].clone().unwrap() - 24.0).abs() < 1e-6, "{v:?}");
+        assert!(skin_volumes(&file(&ent[..10]))[0].is_err(), "one face missing: no volume");
     }
 
     #[test]

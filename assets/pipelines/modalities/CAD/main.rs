@@ -45,6 +45,7 @@ mod step;   // C1 (EDITED 2026-11-25): native STEP Part-21 reader
 mod freeform; // 2026-12-13: spline / swept surfaces and curves for the volume
 mod solid; // 2026-12-13: native STEP solid volume (planes, cylinders, cones, spheres, tori)
 mod brep;   // C2b (EDITED 2026-11-25): native OpenCASCADE .brp text reader
+mod iges_skin; // 2026-12-13: volume of a closed set of trimmed surfaces
 mod iges;   // C3 (EDITED 2026-11-25): native IGES reader
 mod kicad;  // 2026-11-27: native KiCad .kicad_pcb reader (replaces the ee-mcp s-expression reading for the graph tool)
 mod fcstd;  // C2 (EDITED 2026-11-25): native FreeCAD .FCStd reader (zip + Document.xml)
@@ -3746,6 +3747,11 @@ fn native_iges_analysis(executor: &PipelineExecutor, file_path: &str) -> CADModa
     let mut notes = r.notes.clone(); notes.push(format!("engine: native IGES reader; entity types {:?}; {} solids; {} faces; unit ×{} → mm; edge ids = edge-list DE × 10000 + index", r.type_counts, r.solids, r.faces.len(), r.unit_to_mm));
     for (de, v) in iges::solid_volumes(&text) {
         match v { Ok(v) => notes.push(format!("solid {de}: volume {v:.3} mm³ (integrated over its faces)")), Err(why) => notes.push(format!("solid {de}: no volume — {why}")) }
+    }
+    if r.solids == 0 {
+        for (n, v) in iges::skin_volumes(&text).into_iter().enumerate() {
+            match v { Ok(v) => notes.push(format!("closed surface {}: volume {v:.3} mm³ (the file states no solid; faces oriented against each other)", n + 1)), Err(why) => notes.push(format!("surface group {}: no volume — {why}", n + 1)) }
+        }
     }
     notes.push("face areas and centroids are not computed".into());
     let analysis = CADAnalysisResult { analysis_id: executor.generate_id(), source_format: "IGES".into(), source_path: Some(file_path.to_string()), faces, vertices, processing_notes: notes, ..Default::default() };

@@ -359,5 +359,7 @@ AFTER THE BUILD, together and monitored:
 - P.528 matches ITU's tables (three tables, > 300 values, within 0.15 dB). P.1546 matches all 54 validation results of the approved
   implementation within 0.01 dB (field strength and loss), terrain end heights included.
 - STEP volume on a real file (608ZZ bearing): 2242.934 mm3, equal to an independent solid-of-revolution calculation; volume_mm3 filled.
-- [ ] IGES volume and STEP spline / swept surfaces: unit-tested only, no real file held. Host NOT yet started or exercised live.
+- [x] Real files (OpenCASCADE samples in ~/ozone-data/real/cad; reference: Gmsh 4.15.2 in ~/ozone-data/refenv): STEP bearing, screw, link rod
+      match; IGES trimmed-surface hammer within 0.007%; IGES bearing is open (Gmsh agrees) and gets no volume (CAD/iges_skin.rs).
+- [ ] IGES with a solid entity (186): unit-tested only, no real file held. Host NOT yet started or exercised live.
 
