@@ -142,3 +142,13 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
 - [ ] Removed code to judge: 314 functions removed and defined nowhere now (the second attached file; `tools/state_capture/dropped_functions.py`
   regenerates it). Each gets RESTORE (nominator / kept superseded), REPLACED BY, or REMOVED BY OPERATOR ORDER. Removed rules inside surviving
   functions are not listed there and are reviewed per register row.
+
+## 12. Live surgery, testing and MCP readiness (attach the guides to the walk too)
+- [ ] Guides: `docs/MASTER_TEST_GUIDE.md`, `docs/LIVE_SURGERY_TEST_PLAN_2026-11-14.md`, `docs/MCP_TESTING_AND_COORDINATION_GUIDE.md`, `docs/GRAPH_FIRST_TRAINING_AND_TESTING_ALL_MODALITIES_2026-11-24.md`, `docs/AGENT_INTEGRATION_ZCODE_CC.md`.
+- [ ] Each of the 30 MCP servers in tools/: registered, reachable, one positive call and one refusal verified: android-mcp, browser-farm-mcp, browser-mcp, cad-mcp, cerebrix-mcp, chemistry-mcp, code-graph-mcp, code-mcp, connectome-mcp, craft-mcp, dna-mcp, document-mcp, ears-mcp, ee-mcp, gcal-mcp, geospatial-mcp, git-mcp, graph-mcp, mesh-mcp, ozone-mcp, p2p-bridge-mcp, proteomics-mcp, re-mcp, roblox-mcp, security-mcp, terminal-mcp, threed-mcp, visual-mcp, web-mcp, zoom-mcp.
+- [ ] Run the guides' rows against the new binary; add rows for every 2026-12-13 edit (hooks, links, judged sites, chains, agent absence, @path input).
+- [ ] Every modality: unit, independent reference, live, real files (~/ozone-data/real); nothing present before may be missing after.
+- [ ] Uncapped: replies derived from the reading window, batches chunked not cut. Verify no thinking model returns empty on the short yes/no
+  budgets; if one does, derive those budgets from the model's window as well.
+- [ ] Methodologies: 81 bundled files (all files of both stores included; all 91 drafts exist as records). Stores are NOT synced:
+  184 records only in the former live store, 24 same-name conflicts -> peer review after launch. EU on the operator's go.
