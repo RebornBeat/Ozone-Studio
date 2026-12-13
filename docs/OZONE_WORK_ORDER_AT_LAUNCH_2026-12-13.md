@@ -340,3 +340,17 @@ AFTER THE BUILD, together and monitored:
 - [x] Graph editing: find, outline, move / reorder (shared/source_graph.rs); a code edit lists the files reaching it through the cross-file call
       layer. NOT compiled. Model-written operations of the text design (GenerateParagraph, ExpandOutline, Summarize, Translate) go through
       orchestrate, after the build.
+
+## 22. Data check before testing (2026-12-13, at the first build)
+- Animal sound IS on disk (the earlier "none" lines were wrong): ~/ozone-data/quarantine/commons_class, 27 Wikimedia recordings with a manifest
+  each (bat 7, primate 6, songbird 5, insect 3, rodent 2, elephant, corvid, other bird, amphibian 1 each). No cetaceans. Still in quarantine:
+  run download_check and release before use. The large animal corpora of the baseline queue are not downloaded.
+- Sonar: only the UCI feature table. A Mendeley set holds six images, Zenodo gave no small waveform set. Still missing.
+- Body segments: de Leva (1996) tables fetched and wired (kinematics/de_leva.rs); segment lengths still Drillis & Contini proportions.
+- Gait phase reference: PhysioNet gaitndd stride files carry stance / swing intervals; AnalyzeGait's fixed phase list is to be replaced after the build.
+- Haptic: UCI robot force / torque only.
+- [ ] While testing each modality, record where graph editing is MISSING (no Source action) or needs EXPANDING (cuts too coarse, no structural
+      operation), in this file, and add or expand it. Has Source now: text, code, math, chemistry, dna, proteomics, control, network, biology,
+      geospatial, kinematics, CAD, uidocument. None yet: image, audio, sound, video, 3D, depth, thermal, hyperspectral, radar, sonar,
+      electromagnetic, EEG, BCI, IMU, haptic.
+

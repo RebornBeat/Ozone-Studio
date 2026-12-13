@@ -59,6 +59,7 @@ mod models; // 2026-12-03: native SDF and OpenSim readers (same shape as mjcf)
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
 mod chain;     // 2026-12-13: FK / Jacobian / IK / workspace from stated geometry
+mod de_leva; // generated segment parameters
 mod mechanism; // 2026-12-03: gear-train and cam-follower computation
 mod import;    // 2026-12-03: reading CAD / 3D graphs
 
@@ -127,7 +128,8 @@ pub enum GaitDataSource {
 pub enum BiomechanicsDataSource {
     OSIM            { model_path: String, motion_path: String },
     C3D_WithForce   { file_path: String, force_plate_data: Vec<ForcePlateData> },
-    Synthetic       { body_mass_kg: f64, body_height_m: f64, activity: BiomechanicsActivity },
+    /// `sex` selects the segment table ("male" / "female"); not stated: the mean of the two
+    Synthetic       { body_mass_kg: f64, body_height_m: f64, activity: BiomechanicsActivity, #[serde(default)] sex: Option<String> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2524,46 +2526,50 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
             let (source_description, mass_kg, height_m) = match &data {
                 BiomechanicsDataSource::OSIM { model_path, .. } => (format!("OpenSim: {}", model_path), 70.0, 1.75),
                 BiomechanicsDataSource::C3D_WithForce { file_path, .. } => (format!("C3D+Force: {}", file_path), 70.0, 1.75),
-                BiomechanicsDataSource::Synthetic { body_mass_kg, body_height_m, activity } =>
+                BiomechanicsDataSource::Synthetic { body_mass_kg, body_height_m, activity, .. } =>
                     (format!("Synthetic {:?}: {:.1}kg {:.2}m", activity, body_mass_kg, body_height_m), *body_mass_kg, *body_height_m),
             };
 
-            // Build anthropometric body segments (Winter's body segment parameters)
-            let segment_data: Vec<(&str, BodySegmentType, f64, f64)> = vec![
-                ("Head+Neck", BodySegmentType::Head,   0.0814, 0.205),
-                ("Trunk",     BodySegmentType::Torso,  0.4971, 0.520),
-                ("Upper Arm R",BodySegmentType::UpperArm, 0.0280, 0.188),
-                ("Forearm R",  BodySegmentType::ForeArm,  0.0160, 0.145),
-                ("Hand R",     BodySegmentType::Hand,      0.0060, 0.075),
-                ("Upper Arm L",BodySegmentType::UpperArm, 0.0280, 0.188),
-                ("Forearm L",  BodySegmentType::ForeArm,  0.0160, 0.145),
-                ("Hand L",     BodySegmentType::Hand,      0.0060, 0.075),
-                ("Thigh R",    BodySegmentType::Thigh,    0.1000, 0.245),
-                ("Shank R",    BodySegmentType::Shank,    0.0465, 0.246),
-                ("Foot R",     BodySegmentType::Foot,     0.0145, 0.152),
-                ("Thigh L",    BodySegmentType::Thigh,    0.1000, 0.245),
-                ("Shank L",    BodySegmentType::Shank,    0.0465, 0.246),
-                ("Foot L",     BodySegmentType::Foot,     0.0145, 0.152),
+            // Mass, centre of mass and radii of gyration: de Leva (1996), generated into de_leva.rs. Segment LENGTHS are fractions of
+            // body height from the Drillis & Contini proportions reproduced in Winter's text; the data files used do not give lengths.
+            let sex = match &data { BiomechanicsDataSource::Synthetic { sex, .. } => sex.as_deref().map(|s| s.to_ascii_lowercase()), _ => None };
+            let (table, table_note): (Vec<de_leva::Row>, &str) = match sex.as_deref() {
+                Some("male") | Some("m") => (de_leva::MALE.to_vec(), "de Leva male table"),
+                Some("female") | Some("f") => (de_leva::FEMALE.to_vec(), "de Leva female table"),
+                _ => (de_leva::MALE.iter().zip(de_leva::FEMALE.iter()).map(|(m, f)| (m.0, (m.1 + f.1) / 2.0, (m.2 + f.2) / 2.0, (m.3 + f.3) / 2.0, (m.4 + f.4) / 2.0, (m.5 + f.5) / 2.0)).collect(), "sex not stated: mean of the de Leva male and female tables"),
+            };
+            // (label, table row, type, length / body height)
+            let layout: [(&str, &str, BodySegmentType, f64); 14] = [
+                ("Head+Neck", "Head", BodySegmentType::Head, 0.205), ("Trunk", "Trunk", BodySegmentType::Torso, 0.520),
+                ("Upper Arm R", "Upper arm", BodySegmentType::UpperArm, 0.188), ("Forearm R", "Forearm", BodySegmentType::ForeArm, 0.145), ("Hand R", "Hand", BodySegmentType::Hand, 0.075),
+                ("Upper Arm L", "Upper arm", BodySegmentType::UpperArm, 0.188), ("Forearm L", "Forearm", BodySegmentType::ForeArm, 0.145), ("Hand L", "Hand", BodySegmentType::Hand, 0.075),
+                ("Thigh R", "Thigh", BodySegmentType::Thigh, 0.245), ("Shank R", "Shank", BodySegmentType::Shank, 0.246), ("Foot R", "Foot", BodySegmentType::Foot, 0.152),
+                ("Thigh L", "Thigh", BodySegmentType::Thigh, 0.245), ("Shank L", "Shank", BodySegmentType::Shank, 0.246), ("Foot L", "Foot", BodySegmentType::Foot, 0.152),
             ];
 
-            let body_segments: Vec<BodySegment> = segment_data.into_iter().enumerate().map(|(i, (name, seg_type, mass_frac, len_frac))| {
-                BodySegment {
+            let body_segments: Vec<BodySegment> = layout.into_iter().filter_map(|(name, row, segment_type, len_frac)| {
+                let &(_, mass_frac, com, r_sag, r_trans, r_long) = table.iter().find(|r| r.0 == row)?;
+                let (mass, length) = (mass_frac * mass_kg, len_frac * height_m * 1000.0);
+                let i = |r: f64| mass * (r * length).powi(2);
+                Some(BodySegment {
                     segment_id: executor.generate_id(),
                     name: name.to_string(),
-                    segment_type: seg_type,
-                    mass_kg: mass_frac * mass_kg,
-                    length_mm: len_frac * height_m * 1000.0,
-                    cog_fraction: 0.5,
-                    radius_of_gyration_mm: None, // no published per-segment table is loaded
-                    inertia_tensor_kg_mm2: None,
+                    segment_type,
+                    mass_kg: mass,
+                    length_mm: length,
+                    cog_fraction: com,
+                    radius_of_gyration_mm: Some(r_sag * length),
+                    // principal moments about the segment's centre of mass: sagittal, transverse, longitudinal
+                    inertia_tensor_kg_mm2: Some([[i(r_sag), 0.0, 0.0], [0.0, i(r_trans), 0.0], [0.0, 0.0, i(r_long)]]),
                     ..Default::default()
-                }
+                })
             }).collect();
 
             // Muscle parameters are not stated by the input. The fixed table that used to be reported is kept in
             // `legacy_muscle_table` (uncalled) until a sourced table is loaded.
             let muscle_groups: Vec<MuscleGroup> = vec![];
-            let processing_notes: Vec<String> = if compute_muscle_forces { vec!["muscle forces not computed: the input states no muscle parameters".to_string()] } else { vec![] };
+            let mut processing_notes = vec![format!("segment mass, centre of mass and radii of gyration: {table_note} (1996); segment lengths are height proportions (Drillis & Contini, as in Winter), not de Leva's")];
+            if compute_muscle_forces { processing_notes.push("muscle forces not computed: the input states no muscle parameters".to_string()); }
 
             Ok(KinematicsModalityOutput {
                 success: true,
