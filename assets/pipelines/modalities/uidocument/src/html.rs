@@ -26,7 +26,6 @@ pub const MAX_DOM_NODES: usize = usize::MAX; // no size cap (operator 2026-12-13
 /// Hard cap on HTML input size (bytes).
 pub const MAX_HTML_BYTES: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Ancestor-walk guard (cycle / depth safety).
-const MAX_DEPTH: usize = 512;
 
 #[derive(Debug, Clone, Default)]
 pub struct DomNode {
@@ -310,7 +309,7 @@ impl Dom {
         let mut cur = self.nodes[i].parent;
         let mut guard = 0;
         while let Some(p) = cur {
-            if p == 0 || guard > MAX_DEPTH {
+            if p == 0 || guard > self.nodes.len() {
                 break;
             }
             out.push(p);
@@ -664,7 +663,7 @@ fn match_from(dom: &Dom, parts: &[(Comb, Compound)], pi: usize, node: usize) -> 
                 }
                 cur = dom.nodes[p].parent;
                 guard += 1;
-                if guard > MAX_DEPTH {
+                if guard > dom.nodes.len() {
                     break;
                 }
             }

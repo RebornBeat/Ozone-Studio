@@ -469,6 +469,20 @@ pub fn rule_hits(output: &Value) -> BTreeMap<String, u64> {
 mod tests {
     use super::*;
 
+    /// Nesting depth is not limited: the walks keep their own stacks (the old readers refused past 256 / 512 levels).
+    #[test]
+    fn deeply_nested_documents_are_read_whole() {
+        let depth = 3000;
+        let xml = format!("<hierarchy>{}{}</hierarchy>", "<node class=\"a.View\">".repeat(depth), "</node>".repeat(depth));
+        let out = analyze(&json!({"flavor":"android-xml","xml":xml}));
+        assert_eq!(out["success"], true, "{}", out["error"]);
+        assert!(out["graph"]["nodes"].as_array().unwrap().len() > depth);
+        let html = format!("<html><body>{}x{}</body></html>", "<div>".repeat(depth), "</div>".repeat(depth));
+        let out = analyze(&json!({"flavor":"html","html":html}));
+        assert_eq!(out["success"], true, "{}", out["error"]);
+        assert!(out["graph"]["nodes"].as_array().unwrap().len() > 500);
+    }
+
     fn node<'a>(out: &'a Value, pred: impl Fn(&Value) -> bool) -> Option<&'a Value> {
         out["graph"]["nodes"].as_array().and_then(|a| a.iter().find(|n| pred(n)))
     }

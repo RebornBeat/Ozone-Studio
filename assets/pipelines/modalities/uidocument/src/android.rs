@@ -37,7 +37,7 @@ use crate::rules::{self, Facts, Pack};
 
 const ANDROID_PACK: &str = include_str!("../rules/android.json");
 /// Element nesting guard (the XML tokenizer is iterative, but depth is still bounded).
-const MAX_XML_DEPTH: usize = 256;
+const MAX_XML_DEPTH: usize = usize::MAX; // no depth cap: the walk uses its own stack
 /// Attributes kept per element.
 const MAX_ATTRS_PER_ELEMENT: usize = usize::MAX; // no size cap (operator 2026-12-13: uncapped system)
 /// Bound for short attribute strings (class, package, resource-id...).
