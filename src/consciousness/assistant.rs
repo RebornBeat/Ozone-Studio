@@ -376,6 +376,15 @@ pub struct FollowupPlan {
 /// "ended without follow-up" when no task already carries its follow-up key.
 const MEETING_ENDED_HORIZON: u64 = DAY;
 
+/// True for a task this module created itself (`create_followups` stamps `inputs.source = "assistant-followup"`).
+fn is_assistant_followup(t: &TaskData) -> bool {
+    t.inputs
+        .as_ref()
+        .and_then(|i| i.get("source"))
+        .and_then(|v| v.as_str())
+        == Some("assistant-followup")
+}
+
 /// Pure planner. Overdue/today alignment with the Order: "overdue" =
 /// `due_at < now` on an active item, "today" = due within the next 24 h —
 /// the same boundaries `compute_findings` uses, so a follow-up is never
@@ -404,6 +413,13 @@ pub fn plan_followups(all: &[TaskData], findings: &[AssistantFinding], now: u64)
         .collect();
     for f in findings.iter().filter(|f| f.class == "overdue" && f.severity >= 3) {
         if f.project_id.map(|p| cascaded.contains(&p)).unwrap_or(false) {
+            continue;
+        }
+        // 2026-12-12 (measured live on the running host: 151 queued follow-ups, nested six deep, "Resolve overdue item:
+        // \"Resolve overdue item: ...\"", 25 new ones at every level and 25 in 25 seconds at start): a follow-up task is
+        // itself an active item with a due date; it is never run, so a day later it is overdue, gets its own finding and
+        // its own follow-up, one level deeper. A follow-up is therefore never planned FOR an assistant-made follow-up.
+        if all.iter().any(|t| t.task_id == f.task_id && is_assistant_followup(t)) {
             continue;
         }
         out.push(FollowupPlan {
@@ -955,6 +971,23 @@ mod tests {
         let t = task(2, "running", "todo", Some(now - 2 * DAY), None);
         let f = compute_findings(&[t], now);
         assert!(f.iter().any(|x| x.class == "overdue" && x.severity == 3));
+    }
+
+    #[test]
+    fn no_followup_is_planned_for_an_assistant_made_followup() {
+        // 2026-12-12: the loop that nested "Resolve overdue item:" six deep. A follow-up is itself overdue a day later.
+        let now = now_secs();
+        let mut ordinary = task(1, "queued", "task", Some(now - 2 * DAY), None);
+        let mut followup = task(2, "queued", "task", Some(now - 2 * DAY), None);
+        ordinary.project_id = None;
+        followup.project_id = None;
+        followup.inputs = Some(serde_json::json!({"source": "assistant-followup", "finding_key": "overdue:1", "prompt": "Resolve overdue item: x"}));
+        let all = vec![ordinary, followup];
+        let findings = compute_findings(&all, now);
+        assert!(findings.iter().any(|f| f.class == "overdue" && f.severity >= 3 && f.task_id == 2), "the follow-up itself is overdue");
+        let plans = plan_followups(&all, &findings, now);
+        assert!(plans.iter().any(|p| p.key == "overdue:1"), "an ordinary overdue item still gets its follow-up");
+        assert!(!plans.iter().any(|p| p.key == "overdue:2"), "no follow-up for a follow-up: {:?}", plans.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
     }
 
     #[test]
