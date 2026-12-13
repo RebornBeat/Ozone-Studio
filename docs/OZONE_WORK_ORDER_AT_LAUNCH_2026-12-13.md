@@ -520,14 +520,17 @@ W8 operator-only: keys, passwords, deploy, EU, vault (§6, §8, §3).  W9 produc
 
 ## 32. Audit of caps and invented values (operator 2026-12-13: "this is an uncapped system, no sneaking in caps"). Confirmed by reading the line.
 INVENTED values still in the code:
-- [ ] text `main.rs:1527, 6093`: keyword `relevance` made from rank (1.0 − 0.05·i / 0.1·i); `:6125, :6155` relevance 1.0; `frequency: 1`.
-- [ ] text: `DocumentStructure` constants and language "en" (§29).
-- [ ] TO VERIFY each, constant scores: actors.rs:482, 601; amt.rs:406, 2612; run_spans.rs:191; consciousness mod.rs:120, store.rs:752 (1.0),
+- [x] text keyword / topic relevance made from rank or fixed, uncounted frequency 1: absent now.
+- [x] text: structure flags and language "en" absent now (sections are still not derived from the graph: open).
+- [x] ethics gate record confidence 0.85 / 1.0 and score 1.0 when off: absent now.
+- [ ] Stored `confidence` fields that only restate a yes/no (AMT nodes, relations: 1.0 / 0.0): remove the fields across the types. Sites: actors.rs:482, 601; amt.rs:406, 2612; run_spans.rs:191; consciousness mod.rs:120, store.rs:752 (1.0),
       store.rs:827 (0.85). Zero placeholders: amt_loop.rs:971, orchestrator mod.rs:753, consciousness mod.rs:77.
 CAPS that drop or stop (existing code):
-- [ ] uidocument drops data: css MAX_LIST 500 (silent), html MAX_DOM_NODES 20000, html/css byte limits, android MAX_ATTRS_PER_ELEMENT 64,
+- [x] uidocument (lifted; a 15 MB page: 29,459 elements read, before: at most 20,000 of the first 4 MB). Were: css MAX_LIST 500 (silent), html MAX_DOM_NODES 20000, html/css byte limits, android MAX_ATTRS_PER_ELEMENT 64,
       lib MAX_PROVIDED_SHEETS 20 (silent), rules style-rule nodes 500 and styled-by edges 8000 (rest only counted), android/xml depth limits.
-- [ ] amt_candidates log evicts past 500 entries.  - [ ] window_chunk stops at 4 levels.  - [ ] stages: a loop step stops at 1000 iterations.
+- [x] amt_candidates: NOT a cap (my first reading was wrong): handled rows are archived, unhandled never removed.
+- [x] window_chunk 4-level stop removed (each pass must shrink or the call fails).
+- [ ] stages: a methodology loop step is clamped to 1000 iterations (noted on the step) — operator decision.
 - [ ] retry ceilings that mark work failed instead of pausing: graphs completeness 2, meta_loop draft 10, amt_loop re-expand 10.
 - [ ] TO VERIFY: the other `.take(N)` / `truncate(N)` sites and 71 string-slice cuts found by the scan; monitor MAX_EVENTS 500 (telemetry ring).
 MINE, from today:
@@ -536,3 +539,4 @@ MINE, from today:
 - [ ] CAD curve sampling counts (64 / 128 / 180) and iteration counts in surface inversion: fixed accuracy settings, not size limits; checked
       only on the six real files.  - [ ] P.528 / P.1546 wiring defaults (receiver height, rural, 50%): stated in the output notes.
   P.528 iteration limits and clamps are those of ITU's own code.
+- [ ] uidocument and a11y nesting-depth limits (256 / 512): they guard the stack; make those walks iterative, then lift.

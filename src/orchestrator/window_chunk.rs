@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 const OUTPUT_RESERVE_MIN: u64 = 256;
 const OVERHEAD_TOKENS: u64 = 256;
-const MAX_LEVELS: u32 = 4;
 
 fn est(text: &str) -> u64 {
     crate::context_budget::estimate_tokens(text) as u64
@@ -104,7 +103,8 @@ pub(crate) async fn run_chunked(executor: &Arc<dyn PipelineExecutor>, pipeline_i
     let (mut prompt, system, out) = input_parts(input);
     let mut tokens_total: u64 = 0;
     let mut parts_total = 0usize;
-    for level in 1..=MAX_LEVELS {
+    // as many passes as it takes: each must come out shorter than the last or the call fails, so this ends
+    for level in 1u32.. {
         let mut probe = input.clone();
         probe["prompt"] = json!(prompt);
         if fits(&probe, window) {
@@ -148,7 +148,7 @@ pub(crate) async fn run_chunked(executor: &Arc<dyn PipelineExecutor>, pipeline_i
         }
         prompt = next;
     }
-    Err(format!("the context still did not fit after {MAX_LEVELS} passes of reading it in parts — the call fails and the walk goes on"))
+    Err("reading the context in parts did not finish".to_string())
 }
 
 #[cfg(test)]
