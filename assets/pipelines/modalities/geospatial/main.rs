@@ -571,7 +571,12 @@ pub struct GeoTopology {
     pub edge_count: u32,
     pub connected_components: u32,
     pub has_cycles: bool,
-    pub is_planar: bool,
+    /// not tested for region adjacency: absent rather than asserted
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_planar: Option<bool>,
+    /// pairs of region ids whose boundaries share a vertex as the file states it
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjacent: Vec<(u64, u64)>,
     pub longest_path_m: Option<f64>,
     pub diameter_m: Option<f64>,
 }
@@ -2337,6 +2342,47 @@ fn results_as_analysis(mut out: GeoModalityOutput) -> GeoModalityOutput {
     out
 }
 
+/// Region adjacency from the boundaries as stated: two regions are neighbours when they share a vertex (parts of one feature are one
+/// node, by name and feature properties). Boundaries that cross without a shared vertex are not found (the data is taken as noded).
+fn region_topology(regions: &[GeoRegion]) -> GeoTopology {
+    let mut node_of: Vec<usize> = Vec::with_capacity(regions.len());
+    let mut ids: Vec<u64> = Vec::new();
+    let mut keys: HashMap<String, usize> = HashMap::new();
+    for r in regions {
+        let mut props: Vec<String> = r.properties.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        props.sort();
+        let key = if r.name.is_none() && props.is_empty() { format!("#{}", r.region_id) } else { format!("{:?}|{}", r.name, props.join(";")) };
+        let n = *keys.entry(key).or_insert_with(|| { ids.push(r.region_id); ids.len() - 1 });
+        node_of.push(n);
+    }
+    let mut at: HashMap<(u64, u64), std::collections::BTreeSet<usize>> = HashMap::new();
+    for (r, &n) in regions.iter().zip(&node_of) {
+        for p in r.polygon.exterior.iter().chain(r.polygon.holes.iter().flatten()) {
+            at.entry((p.lon.to_bits(), p.lat.to_bits())).or_default().insert(n);
+        }
+    }
+    let mut pairs = std::collections::BTreeSet::new();
+    for set in at.values() {
+        for &a in set { for &b in set { if a < b { pairs.insert((a, b)); } } }
+    }
+    let mut parent: Vec<usize> = (0..ids.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize { while p[i] != i { p[i] = p[p[i]]; i = p[i]; } i }
+    let mut cycles = false;
+    for &(a, b) in &pairs {
+        let (x, y) = (root(&mut parent, a), root(&mut parent, b));
+        if x == y { cycles = true; } else { parent[x] = y; }
+    }
+    let components = (0..ids.len()).filter(|&i| root(&mut parent, i) == i).count();
+    GeoTopology {
+        node_count: ids.len() as u32,
+        edge_count: pairs.len() as u32,
+        connected_components: components as u32,
+        has_cycles: cycles,
+        adjacent: pairs.into_iter().map(|(a, b)| (ids[a], ids[b])).collect(),
+        ..Default::default()
+    }
+}
+
 async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, String> {
     let executor = PipelineExecutor::new();
 
@@ -2385,7 +2431,9 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
             // geodesy GeoStudy uses: Point / MultiPoint → locations; LineString / MultiLineString → routes (geodesic length, Vincenty with the counted haversine fallback);
             // Polygon / MultiPolygon → regions (geodesic area, perimeter, centroid; invalid rings are kept and their reason recorded). Every feature (no cap); feature
             // properties are carried. GPX, KML, KMZ, Shapefile (geographic CRS) and OSM XML are read natively (2026-11-27); OSM PBF keeps the honest refusal below until their readers exist.
-            let _ = (extract_features, build_topology, compute_terrain, extract_routes);
+            // every feature and route the file states is read whatever extract_features / extract_routes say; terrain needs elevation data,
+            // which these vector sources do not carry: asked for, it is said not to have run
+            let _ = (extract_features, extract_routes);
             // GPX and KML (XML) are converted to the same GeoJSON structure first (xml_geo_to_geojson) — only coordinates the file states; then one mapping for all.
             let gj: Option<serde_json::Value> = match &data {
                 GeoDataSource::GeoJSON { file_path } => Some(serde_json::from_str(&std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}"))?).map_err(|e| format!("GeoJSON is not JSON: {e}"))?),
@@ -2444,6 +2492,12 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                         "" => invalid.push(format!("{} ({}): no geometry — {}", f["id"].as_str().unwrap_or("(no id)"), name.clone().unwrap_or_else(|| "(unnamed)".into()), f["geometry_absent"].as_str().unwrap_or("the source gave none"))),
                         other => invalid.push(format!("geometry type '{other}' is not mapped (kept out, counted)")),
                     }
+                }
+                if build_topology && !res.regions.is_empty() {
+                    res.topology = Some(region_topology(&res.regions));
+                }
+                if compute_terrain {
+                    res.processing_notes.push("compute_terrain was asked for: not run, the source states no elevation raster".to_string());
                 }
                 res.feature_count = feats.len() as u64;
                 if lo[0].is_finite() { res.bounding_box = GeoBoundingBox { min_lon: lo[0], min_lat: lo[1], max_lon: hi[0], max_lat: hi[1], min_alt: None, max_alt: None }; }
