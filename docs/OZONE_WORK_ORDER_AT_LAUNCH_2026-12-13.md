@@ -570,3 +570,6 @@ Still open here: GenBank feature annotations are not read; the reply does not na
 |---|---|
 | geospatial (177 countries) | `build_topology` was accepted and ignored: now region adjacency, 314/314 pairs = shapely. Area median 1.4e-4 (worst 4.1e-3, stated edge model), centroid < 5e-5 deg, same invalid polygons. Perimeter includes holes (South Africa), pyproj's does not. `tools/calibration/sweep_geo.py` |
 | 3D (bunny, spot, Duck.glb) | faces, area, watertight, Euler, bodies, extents, hull volume, volume all match trimesh (welded figures). `sweep_mesh.py`. No change |
+| audio (Sintel) | integrated loudness -16.78 LUFS, range 14.95 LU, peak 0.0 dBFS = ffmpeg ebur128; duration / rate / channels = ffprobe. No change |
+| video | 1253 frames at 24 fps = ffprobe; 114 shot boundaries (no labelled reference on disk: not scored) |
+| image (Vermeer) | runs; its art measures have no outside reference: not scored |
