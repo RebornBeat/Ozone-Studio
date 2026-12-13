@@ -155,6 +155,7 @@ fn mentions_elsewhere(modality: &str, name: &str, except_graph: u64) -> Vec<serd
 /// Run one editing operation and describe the document afterwards. `affected` lists the parts that mention an edited definition.
 pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::Value, String> {
     let mut elsewhere = Vec::new();
+    let mut edited = String::new();
     let (graph_id, d, rendered, affected) = match op {
         SourceOp::Import { file_path, kind } => {
             let text = std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?;
@@ -170,6 +171,7 @@ pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::V
             let name = d.segments.iter().find(|s| s.node_id == node_id).and_then(|s| s.name.clone()).map(|n| n.split_whitespace().last().unwrap_or("").to_string()).unwrap_or_default();
             let affected = mentions(&d, &name, node_id);
             elsewhere = mentions_elsewhere(modality, &name, graph_id);
+            edited = name;
             match text {
                 Some(t) if insert_after => {
                     d.insert_after(node_id, None, &t)?;
@@ -194,7 +196,7 @@ pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::V
             (graph_id, d, None, Vec::new())
         }
     };
-    Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected, "affected_elsewhere": elsewhere }))
+    Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected, "affected_elsewhere": elsewhere, "edited": edited }))
 }
 
 /// The parts of a record-shaped file: FASTA records, SDF molecules, otherwise every line (formats whose unit is the line, or XML / JSON

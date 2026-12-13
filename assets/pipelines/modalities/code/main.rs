@@ -2616,7 +2616,14 @@ impl CodeModalityPipeline {
             }
             
             CodeModalityAction::Source { op } => match source_graph::run("code", op, definition_starts) {
-                Ok(v) => CodeModalityOutput { success: true, source: Some(v), ..Default::default() },
+                Ok(mut v) => {
+                    let callers = match (v["file_path"].as_str(), v["edited"].as_str()) {
+                        (Some(file), Some(name)) if !name.is_empty() => callers_through_call_graph(file, name),
+                        _ => Vec::new(),
+                    };
+                    v["callers"] = Value::Array(callers);
+                    CodeModalityOutput { success: true, source: Some(v), ..Default::default() }
+                }
                 Err(e) => CodeModalityOutput { success: false, error: Some(e), ..Default::default() },
             },
 
@@ -4255,6 +4262,27 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let inner = v.get("data").cloned().unwrap_or(v);
     serde_json::from_value(inner).map_err(|e| e.to_string())
+}
+
+/// The files that reach `name` of `file` through an import, as the projects' cross-file call layer resolved it (so an aliased import
+/// is found too). It says what the graph held at its last derivation; a project never linked has no entry here.
+fn callers_through_call_graph(file: &str, name: &str) -> Vec<Value> {
+    let data_dir = env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+    let Ok(dir) = std::fs::read_dir(format!("{data_dir}/graphs")) else { return Vec::new() };
+    let mut paths: Vec<std::path::PathBuf> = dir.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.file_name().and_then(|n| n.to_str()).map_or(false, |n| n.starts_with("code_xfile_") && n.ends_with(".json"))).collect();
+    paths.sort();
+    let target = norm_path(file);
+    let mut out = Vec::new();
+    for path in paths {
+        let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let resolutions: Vec<XfileResolution> = v.get("resolutions").cloned().and_then(|r| serde_json::from_value(r).ok()).unwrap_or_default();
+        for r in resolutions {
+            if r.symbol == name && r.to_file.as_deref().map(norm_path).as_deref() == Some(target.as_str()) {
+                out.push(serde_json::json!({ "file_path": r.from_file, "graph_id": r.from_graph_id, "node_id": r.external_node_id, "kind": r.kind.as_deref().unwrap_or("call"), "project_id": v["project_id"] }));
+            }
+        }
+    }
+    out
 }
 
 /// Where each definition starts, from this crate's own parsers. A language without one gives no names: the file is one segment.
