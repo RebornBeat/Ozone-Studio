@@ -3418,6 +3418,8 @@ const QUAC_SOLAR_TEMPERATURE_K: f64 = 4500.0;
 fn matrix_scale(a: &[Vec<f64>]) -> Option<f64> {
     let n = a.len();
     if n == 0 || a.iter().any(|r| r.len() != n) { return None; }
+    // 2026-12-12 (first test run): f64::max IGNORES a NaN, so a matrix holding NaN passed the scale test and was inverted
+    if a.iter().flatten().any(|v| !v.is_finite()) { return None; }
     let scale = a.iter().flatten().fold(0.0f64, |m, &v| m.max(v.abs()));
     if !scale.is_finite() || scale == 0.0 { return None; }
     Some(scale)
@@ -4406,19 +4408,24 @@ fn vca_extract(pixels: &[Vec<f64>], p: usize, snr_db_override: Option<f64>, seed
     let p_y: f64 = pixels.iter().flatten().map(|x| x * x).sum::<f64>() / n as f64;
     let p_x: f64 = xp.iter().flatten().map(|x| x * x).sum::<f64>() / n as f64 + mean.iter().map(|x| x * x).sum::<f64>();
     let snr_th = 15.0 + 10.0 * (p as f64).log10();
-    let (snr_db, snr_source) = match snr_db_override {
-        Some(s) => (s as f64, "the input vca_snr_db"),
+    // 2026-12-12 (first compile + test run): this refused ("undefined, state vca_snr_db") for an exactly low-rank
+    // scene, while the test written beside it — and the authors' reference code — take the projective branch
+    // there (the comparison `SNR < SNR_th` is false for 0/0 or a negative ratio) and say the SNR is undefined.
+    // The value stays ABSENT (null), the branch is stated, nothing is invented.
+    let (snr_db, snr_source): (Option<f64>, String) = match snr_db_override {
+        Some(s) => (Some(s as f64), "the input vca_snr_db".to_string()),
         None => {
             let num = p_x - p as f64 / l as f64 * p_y;
             let den = p_y - p_x;
             if !(num > 0.0 && den > 0.0) {
-                return Err(format!("the reference SNR estimate is undefined for this scene (its numerator {num} or denominator {den} is not positive) — state vca_snr_db to choose the projection branch"));
+                (None, format!("undefined for this scene (numerator {num}, denominator {den} not both positive; an exactly low-rank scene): the reference code's comparison SNR < SNR_th is then false, so its projective branch is taken — state vca_snr_db to choose the branch"))
+            } else {
+                (Some(10.0 * (num / den).log10()), "estimated from the scene as the reference code does".to_string())
             }
-            (10.0 * (num / den).log10(), "estimated from the scene as the reference code does")
         }
     };
-    if !snr_db.is_finite() { return Err(format!("the SNR used to choose VCA's branch is not finite ({snr_db})")); }
-    let projective = !(snr_db < snr_th); // the reference: "if SNR < SNR_th → projection to p − 1; else projective"
+    if let Some(v) = snr_db { if !v.is_finite() { return Err(format!("the SNR used to choose VCA's branch is not finite ({v})")); } }
+    let projective = match snr_db { Some(v) => !(v < snr_th), None => true }; // the reference: "if SNR < SNR_th → projection to p − 1; else projective"
     let (ud, branch): (Vec<Vec<f64>>, &'static str) = if projective {
         let second_moment: Vec<Vec<f64>> = (0..l).map(|i| (0..l).map(|j| pixels.iter().map(|q| q[i] * q[j]).sum::<f64>() / n as f64).collect()).collect();
         // an exactly low-rank scene has fewer than p directions; their coordinates are 0, so the
@@ -5136,7 +5143,8 @@ mod arm_computation_tests {
         // verdicts (an absolute 1e-12 refused the invertible one at 1e-20 and accepted anything at 1e20)
         for f in [1e-20, 1e20] {
             let tiny = gauss_jordan_inverse(&[vec![2.0 * f, 1.0 * f], vec![1.0 * f, 3.0 * f]]).expect("invertible at any scale");
-            assert!((tiny[0][0] * f - 0.6).abs() < 1e-12 * f && (tiny[0][1] * f + 0.2).abs() < 1e-12 * f);
+            // (f·A)⁻¹ = A⁻¹/f, so the inverse times f is A⁻¹ and the tolerance is dimensionless (2026-12-12: this was `1e-12 * f`, a test error — 1e-32 at f = 1e-20)
+            assert!((tiny[0][0] * f - 0.6).abs() < 1e-12 && (tiny[0][1] * f + 0.2).abs() < 1e-12);
             assert!(gauss_jordan_inverse(&[vec![1.0 * f, 2.0 * f], vec![2.0 * f, 4.0 * f]]).is_none());
         }
         // a matrix holding a non-finite entry has no inverse here
