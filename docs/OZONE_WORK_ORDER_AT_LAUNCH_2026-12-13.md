@@ -246,3 +246,46 @@ Today's changes not yet checked:
 Old repo store (do not delete yet):
 - [ ] Only methodologies, tools, rule sets and pipelines were compared. Graphs, history, tasks, chat, consciousness files and captures in
       zsei_data were NOT compared with the host store.
+
+## 17. From a fresh read of all the operator's messages (1,135 to Claude Code, 562 to ZCode; openings only, pastes left out) — 2026-12-13
+Each line is an ask to CHECK against the code first: it may already be built. None of these was verified in this pass.
+
+Presentation (asked 11-27, again 12-12; not in this intake before):
+- [ ] The full presentation: every modality and cross-modality, the good it can do (including for animals), discoveries beyond the known,
+      what needs files we do not have, nanoflowsim fit, narrated by the system's own voice, shown only from arms proven on real data.
+UI:
+- [ ] Animate fan-out / span-out per modality with the native engines; show every walk stage, step and marker during a prompt.
+- [ ] Meta: an icon that opens the engines section and the call graphs of meta's runs; live call-graph animation while tests run.
+- [ ] Control selections in both project chat and meta chat; one feed for chat, tasks and replies.
+- [ ] Set-up wizard: jurisdiction agreements per requirement; nothing specific to this machine as a default for other users.
+- [ ] Privacy indicator: connected and local-only shown separately.
+- [ ] Whole-UI redesign: use the space, linked files highlighted, every core tab loads, task identifiers per project; native viewers per modality.
+Orchestration and creation:
+- [ ] A missing methodology or tool is CREATED on the spot, from both the orchestrator and the meta loop (pipelines too, no templates).
+- [ ] Each methodology rule becomes a step, validated that the step carries the rule; a checklist completing = the step completing.
+- [ ] Optional steps decided by a yes/no call; per-stage progress and findings per stage recorded in the test guides; raise walk completion.
+- [ ] Never skip a stage; hung stages identified; a failed batch or lane is retried, never dropped.
+- [ ] Re-analysis with a stronger model driven by meta, ripple and file-beacon revisits.
+- [ ] K-algorithms (search / validation strategies) selectable; batched and one-by-one both tried and the best of each combined (text path 1 / 2).
+- [ ] Graph relationships found by one finder feed back into it (seen in the text line finder; check every modality).
+- [ ] Personal assistant actually acts (reminders, notify, ask) alongside the other loops.
+Jurisdiction and peers:
+- [ ] Listings carry jurisdiction tags and requirements; per-instance hardening slot; rules dated so outdated law is known; legal sources
+      expanded from official documents; findings published to peers; non-jurisdiction methodologies shared.
+Voice, sound, language (the microphone stays OFF):
+- [ ] Living baseline per profile and per language; native lexicons for every language; no letter-to-sound filling; own aligner; own audio format.
+- [ ] Human-sounding voice, heard by the operator at each step; voice is the consciousness speaking, not text to speech.
+- [ ] Retrain everything on all graphed real data, uncapped, before live training is switched on; language and species identification after.
+Modalities and data:
+- [ ] All relationship types per modality and across modalities (text grammar included); fan-out search for all training (G1-G24).
+- [ ] EEG linked to words from the recorded study; a sense-of-direction component for meta (magnetism, gravity, geo, as animals have).
+- [ ] Native CAD kernel (studied, not decided); native web indexer used; DOM observer in the browser farm (needs the operator's permission).
+Tools and platform:
+- [ ] Security MCP: container runtime inspection, download review, packages; reverse-engineering per device profile (re-mcp).
+- [ ] Production set-up for any user: agent sign-in flows, handing browser control to the real user, responder install.
+- [ ] Native git-like history merged with the git MCP, per workspace and containers.
+- [ ] Game-development tools as part of Ozone (gamedev MCP), browser-farm / DOMorpher as library + tool + MCP.
+Deferred by the operator (do not start without being told):
+- [ ] Roblox / Cordial fork; the phone over USB diagnosis; the /orchestrate end-to-end walk ZCode was told to hold.
+Operator security (from the ZCode chats):
+- [ ] The EU server password was typed in chat more than once, and is in transcripts: rotate it, then use keys only.
