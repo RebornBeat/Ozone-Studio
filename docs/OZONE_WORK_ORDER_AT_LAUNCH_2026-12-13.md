@@ -41,7 +41,7 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] thermal — `ComputeEmissivity` (INVENTED): ε = 0.95 assumed; an invented formula; `bb_power` unused — EDITED 2026-12-13, not compiled, not verified on data
 - [x] thermal — `DetectAnomalies` (INVENTED): background 293.15 K assumed; `detect_anomalies_adaptive` (`:1176`) exists and is not called — EDITED 2026-12-13, not compiled, not verified on data
 - [x] thermal — `ComputeHeatFlux` (INVENTED): 300 K and 0.9 assumed — EDITED 2026-12-13, not compiled, not verified on data
-- [ ] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants — 2026-12-13: Mahony is a real filter (unit-tested); EKF and UKF now refused, still to build; not run on real data
+- [x] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants — 2026-12-13: Mahony is a real filter (unit-tested); EKF and UKF now refused, still to build; not run on real data — LATER 2026-12-13: EKF and UKF built (unit-tested); noise values are stated defaults, to calibrate
 - [x] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement — 2026-12-13: invented stride length absent; not run on real data
 - [x] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale — 2026-12-13: invented 0.25 s duration absent; thresholds stated as rules; not run on real data
 - [x] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C — 2026-12-13: bias along gravity only; scale and temperature absent unless stated; not run on real data
@@ -164,3 +164,6 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
 - [ ] Meta and background loops share the gate's lowest tier with graph building: own share so neither starves the other.
 - [ ] Model calls are bounded by the provider's quota and, for local bitnet, by 4 cores: width per model entry, not one global width.
 - [ ] Concurrent votes (OZONE_OPT_CONCURRENT_VOTES): confirm what is on and measure it per provider.
+
+## 14. Calibration on real data (operator 2026-12-13)
+Tests on made-up signals can be wrong in the same way as the code. For every modality: real file from ~/ozone-data/real, reference value from an installed library, then calibrate; re-label each register row (real / invented / canned / dropped) from that evidence and judge the 314 removed functions against it.

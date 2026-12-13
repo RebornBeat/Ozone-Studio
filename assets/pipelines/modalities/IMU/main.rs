@@ -2404,11 +2404,11 @@ async fn execute_action(input: IMUModalityAction) -> Result<IMUModalityOutput, S
         IMUModalityAction::RunAHRS { samples, sample_rate_hz, algorithm, initial_orientation, magnetic_declination_deg } => {
             let initial_q = initial_orientation.unwrap_or_else(Quaternion::identity);
             let beta = 0.1f32;  // Madgwick gain — tunable
-            if matches!(algorithm, AHRSAlgorithm::EKF | AHRSAlgorithm::UKF) {
-                return Ok(IMUModalityOutput { success: false, error: Some(format!("{algorithm:?} is not implemented yet: Madgwick, Mahony and the complementary filter are")), ..Default::default() });
-            }
             let ahrs = match algorithm {
                 AHRSAlgorithm::Madgwick => executor.madgwick_ahrs(&samples, sample_rate_hz, beta, initial_q),
+                // gyroscope noise 0.01 rad/s, accelerometer direction noise 0.05 (of g): stated defaults, not fitted to the sensor
+                AHRSAlgorithm::EKF => kalman_ahrs(&samples, sample_rate_hz, false, 0.01, 0.05, initial_q, executor.generate_id()),
+                AHRSAlgorithm::UKF => kalman_ahrs(&samples, sample_rate_hz, true, 0.01, 0.05, initial_q, executor.generate_id()),
                 AHRSAlgorithm::Mahony => mahony(&samples, sample_rate_hz, 1.0, 0.0, initial_q, executor.generate_id()),
                 AHRSAlgorithm::ComplementaryFilter => {
                     // Alpha blend gyro integration (high-pass) with accel tilt (low-pass)
@@ -3404,6 +3404,105 @@ fn static_accel_bias(mean: [f32; 3], g: f32) -> [f32; 3] {
     mean.map(|v| v - v / n * g)
 }
 
+type M4 = [[f64; 4]; 4];
+
+fn predict_q(q: [f64; 4], w: [f64; 3], dt: f64) -> [f64; 4] {
+    let [a, b, c, d] = q;
+    let [x, y, z] = w.map(|v| 0.5 * dt * v);
+    [a - b * x - c * y - d * z, b + a * x + c * z - d * y, c + a * y - b * z + d * x, d + a * z + b * y - c * x]
+}
+fn gravity_of(q: [f64; 4]) -> [f64; 3] {
+    let [w, x, y, z] = q;
+    [2.0 * (x * z - w * y), 2.0 * (w * x + y * z), w * w - x * x - y * y + z * z]
+}
+fn unit4(q: [f64; 4]) -> [f64; 4] {
+    let n = q.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-12);
+    q.map(|v| v / n)
+}
+fn inverse3(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let c = |i: usize, j: usize| m[(i + 1) % 3][(j + 1) % 3] * m[(i + 2) % 3][(j + 2) % 3] - m[(i + 1) % 3][(j + 2) % 3] * m[(i + 2) % 3][(j + 1) % 3];
+    let det: f64 = (0..3).map(|j| m[0][j] * c(0, j)).sum();
+    (det.abs() > 1e-30).then(|| [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det)))
+}
+/// lower Cholesky factor of a symmetric positive 4 x 4 (tiny pivots floored: the quaternion covariance is near singular along q)
+fn cholesky(p: M4) -> M4 {
+    let mut l = [[0.0; 4]; 4];
+    for i in 0..4 {
+        for j in 0..=i {
+            let s: f64 = p[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+            l[i][j] = if i == j { s.max(1e-12).sqrt() } else { s / l[j][j] };
+        }
+    }
+    l
+}
+
+/// Quaternion Kalman filter: the gyroscope predicts, the measured direction of gravity corrects. `unscented` propagates sigma points
+/// through the same two models instead of linearising them.
+fn kalman_ahrs(samples: &[IMUSample], sample_rate_hz: f32, unscented: bool, gyro_sd: f64, accel_sd: f64, initial: Quaternion, output_id: u64) -> AHRSOutput {
+    let dt = 1.0 / sample_rate_hz as f64;
+    let start = initial.normalize();
+    let mut q = [start.w as f64, start.x as f64, start.y as f64, start.z as f64];
+    let mut p: M4 = [[0.0; 4]; 4];
+    for i in 0..4 { p[i][i] = 0.25; }
+    let process = (0.5 * dt * gyro_sd).powi(2);
+    let mut attitudes = Vec::with_capacity(samples.len());
+    for s in samples {
+        let w = s.gyro.map(|v| v as f64);
+        let n = s.accel.iter().map(|a| (*a as f64).powi(2)).sum::<f64>().sqrt();
+        let z = (n > 0.0).then(|| s.accel.map(|a| a as f64 / n));
+        // predict
+        let points = |q: [f64; 4], p: M4| -> Vec<[f64; 4]> {
+            let l = cholesky(p);
+            (0..8).map(|i| { let (k, sign) = (i / 2, if i % 2 == 0 { 2.0 } else { -2.0 }); [0, 1, 2, 3].map(|r| q[r] + sign * l[r][k]) }).collect()
+        };
+        let mean = |v: &[[f64; 4]]| [0, 1, 2, 3].map(|r| v.iter().map(|x| x[r]).sum::<f64>() / v.len() as f64);
+        if unscented {
+            let moved: Vec<[f64; 4]> = points(q, p).into_iter().map(|x| predict_q(x, w, dt)).collect();
+            let m = mean(&moved);
+            for i in 0..4 { for j in 0..4 { p[i][j] = moved.iter().map(|x| (x[i] - m[i]) * (x[j] - m[j])).sum::<f64>() / 8.0 + if i == j { process } else { 0.0 }; } }
+            q = unit4(m);
+        } else {
+            let f: M4 = { let mut f = [[0.0; 4]; 4]; for j in 0..4 { let mut e = [0.0; 4]; e[j] = 1.0; let col = predict_q(e, w, dt); for i in 0..4 { f[i][j] = col[i]; } } f };
+            let fp: M4 = { let mut m = [[0.0; 4]; 4]; for i in 0..4 { for j in 0..4 { m[i][j] = (0..4).map(|k| f[i][k] * p[k][j]).sum(); } } m };
+            for i in 0..4 { for j in 0..4 { p[i][j] = (0..4).map(|k| fp[i][k] * f[j][k]).sum::<f64>() + if i == j { process } else { 0.0 }; } }
+            q = unit4(predict_q(q, w, dt));
+        }
+        // correct
+        if let Some(z) = z {
+            let (mut sm, mut c) = ([[0.0; 3]; 3], [[0.0; 3]; 4]); // innovation covariance, state-measurement covariance
+            let predicted;
+            if unscented {
+                let xs = points(q, p);
+                let hs: Vec<[f64; 3]> = xs.iter().map(|x| gravity_of(*x)).collect();
+                predicted = [0, 1, 2].map(|r| hs.iter().map(|h| h[r]).sum::<f64>() / 8.0);
+                for (x, h) in xs.iter().zip(&hs) {
+                    for i in 0..3 { for j in 0..3 { sm[i][j] += (h[i] - predicted[i]) * (h[j] - predicted[j]) / 8.0; } }
+                    for i in 0..4 { for j in 0..3 { c[i][j] += (x[i] - q[i]) * (h[j] - predicted[j]) / 8.0; } }
+                }
+            } else {
+                let [a, b, cc, d] = q;
+                let h = [[-2.0 * cc, 2.0 * d, -2.0 * a, 2.0 * b], [2.0 * b, 2.0 * a, 2.0 * d, 2.0 * cc], [2.0 * a, -2.0 * b, -2.0 * cc, 2.0 * d]];
+                predicted = gravity_of(q);
+                for i in 0..4 { for j in 0..3 { c[i][j] = (0..4).map(|k| p[i][k] * h[j][k]).sum(); } }
+                for i in 0..3 { for j in 0..3 { sm[i][j] = (0..4).map(|k| h[i][k] * c[k][j]).sum(); } }
+            }
+            for i in 0..3 { sm[i][i] += accel_sd * accel_sd; }
+            if let Some(inv) = inverse3(sm) {
+                let k: [[f64; 3]; 4] = [0, 1, 2, 3].map(|i| [0, 1, 2].map(|j| (0..3).map(|m| c[i][m] * inv[m][j]).sum()));
+                for i in 0..4 { q[i] += (0..3).map(|j| k[i][j] * (z[j] - predicted[j])).sum::<f64>(); }
+                q = unit4(q);
+                // P -= K S Kᵀ  (= K Cᵀ)
+                for i in 0..4 { for j in 0..4 { p[i][j] -= (0..3).map(|m| k[i][m] * c[j][m]).sum::<f64>(); } }
+                for i in 0..4 { for j in 0..i { let v = 0.5 * (p[i][j] + p[j][i]); p[i][j] = v; p[j][i] = v; } }
+            }
+        }
+        let out = Quaternion { w: q[0] as f32, x: q[1] as f32, y: q[2] as f32, z: q[3] as f32 };
+        attitudes.push(AttitudeEstimate { timestamp_sec: s.timestamp_sec, quaternion: out, euler_deg: out.to_euler_deg(), uncertainty_deg: None });
+    }
+    let final_attitude = attitudes.last().map(|a| a.quaternion).unwrap_or(start);
+    AHRSOutput { output_id, algorithm: if unscented { AHRSAlgorithm::UKF } else { AHRSAlgorithm::EKF }, sample_count: samples.len() as u32, attitudes, final_attitude, rms_gyro_bias: None, converged: None, convergence_time_sec: None }
+}
+
 /// Mahony complementary filter on SO(3): the accelerometer's direction corrects the gyroscope through a PI term. Gains are the caller's.
 fn mahony(samples: &[IMUSample], sample_rate_hz: f32, kp: f32, ki: f32, initial: Quaternion, output_id: u64) -> AHRSOutput {
     let dt = 1.0 / sample_rate_hz;
@@ -3832,6 +3931,15 @@ mod mahony_and_bias_tests {
         let out = mahony(&vec![s; 2000], 100.0, 1.0, 0.0, Quaternion::identity(), 1);
         let euler = out.final_attitude.to_euler_deg();
         assert!(euler.iter().any(|a| (a.abs() - 30.0).abs() < 0.5), "{euler:?}");
+        // both Kalman filters find the same tilt, and follow a turn about the level x axis
+        for unscented in [false, true] {
+            let out = kalman_ahrs(&vec![IMUSample { accel: [0.0, g * 0.5, g * 0.866_025_4], ..Default::default() }; 2000], 100.0, unscented, 0.01, 0.05, Quaternion::identity(), 1);
+            let e = out.final_attitude.to_euler_deg();
+            assert!((e[0].abs() - 30.0).abs() < 0.5 && e[1].abs() < 0.5, "unscented={unscented} {e:?}");
+            let turning: Vec<IMUSample> = (0..=100).map(|i| { let a = 0.5 * i as f32 / 100.0; IMUSample { accel: [0.0, g * a.sin(), g * a.cos()], gyro: [0.5, 0.0, 0.0], ..Default::default() } }).collect();
+            let roll = kalman_ahrs(&turning, 100.0, unscented, 0.01, 0.05, Quaternion::identity(), 1).final_attitude.to_euler_deg()[0];
+            assert!((roll - 28.65).abs() < 1.5, "unscented={unscented} roll {roll}");
+        }
         assert!(static_accel_bias([0.0, 0.0, 9.81], 9.81).iter().all(|b| b.abs() < 1e-6));
         assert!((static_accel_bias([0.0, 0.0, 10.0], 9.81)[2] - 0.19).abs() < 1e-5);
     }
