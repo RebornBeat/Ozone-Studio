@@ -554,3 +554,13 @@ The budget stop is by design: what is beyond one window is reached by span-out, 
 - [ ] Aggregation's own fan-out should be span-out; its keyword pass is not project-scoped (review 2026-11-26 §4–§5).
 - [x] A no-progress pause is judged first (complete / worth one more round / neither: pause).
 - [ ] Apply the same judge to the other progress stops (step queue, file-role rounds) if wanted.
+
+## 34. Modality sweep 1 (2026-12-13): network, DNA, proteomics, chemistry — real files against networkx / Biopython / RDKit
+`tools/calibration/sweep_bio_chem_net.py`
+| modality | before | after |
+|---|---|---|
+| network (karate) | edges, components only | + diameter 5, path length 2.408, clustering 0.5706, cut vertices 1, betweenness: all match (native metrics now run by ReadEdgeList) |
+| DNA (phiX174) | GenBank input unreadable; 9/11 genes | GenBank read; 11/11 annotated gene starts listed (`alternative_starts`) |
+| chemistry (caffeine) | 0 aromatic rings from Kekulé input | 2/2 (Hückel perception in molparse, unit test); rest matches |
+| proteomics (HBA) | length, mass match | pI 9.09 (EMBOSS pKa) vs 8.72 (Biopython, Bjellqvist): method choice, unchanged |
+Still open here: GenBank feature annotations are not read; the reply does not name its pI scale; graph form of the network metrics is not recorded as nodes.

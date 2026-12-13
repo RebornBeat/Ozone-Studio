@@ -359,7 +359,56 @@ pub fn parse_molfile(text: &str) -> Result<ParsedMol, String> {
         }
     }
     apply_valence_fill(&mut mol, true);
+    perceive_aromaticity(&mut mol);
     Ok(mol)
+}
+
+/// Aromaticity of structures written with alternating bonds (Hückel 4n+2 on each smallest ring, then on each fused ring system). Only the
+/// aromatic FLAGS change; bond orders stay as written, so hydrogen counts are unaffected. Electrons per ring atom: 1 with a double bond
+/// inside the ring system; 0 with a double bond out of it to O / S / N, or as a cation; 2 for a lone pair (N, P, O, S, Se, carbanion).
+/// Any other atom (sp3 carbon, exocyclic C=C) leaves the ring non-aromatic.
+pub fn perceive_aromaticity(mol: &mut ParsedMol) {
+    let rings = sssr(mol.atoms.len(), &mol.bonds);
+    // fused systems: rings sharing an atom
+    let mut systems: Vec<std::collections::BTreeSet<usize>> = Vec::new();
+    for r in &rings {
+        let mut merged: std::collections::BTreeSet<usize> = r.iter().copied().collect();
+        systems.retain(|s| { let touches = s.iter().any(|a| merged.contains(a)); if touches { merged.extend(s.iter().copied()); } !touches });
+        systems.push(merged);
+    }
+    let electrons = |mol: &ParsedMol, atom: usize, system: &std::collections::BTreeSet<usize>| -> Option<u32> {
+        let a = &mol.atoms[atom];
+        let bonds: Vec<&PBond> = mol.bonds.iter().filter(|b| b.a == atom || b.b == atom).collect();
+        let other = |b: &PBond| if b.a == atom { b.b } else { b.a };
+        if bonds.iter().any(|b| b.order == 2.0 && system.contains(&other(b))) { return Some(1); }
+        if let Some(b) = bonds.iter().find(|b| b.order == 2.0) { return matches!(mol.atoms[other(b)].element.as_str(), "O" | "S" | "N").then_some(0); }
+        if a.aromatic { return Some(1); }
+        match (a.element.as_str(), a.charge) {
+            ("N" | "P", 0) | ("O" | "S" | "Se", 0) | ("C", -1) => Some(2),
+            ("C", 1) | ("B", 0) => Some(0),
+            _ => None,
+        }
+    };
+    let mut aromatic: Vec<std::collections::BTreeSet<usize>> = Vec::new();
+    let mut test = |set: std::collections::BTreeSet<usize>, system: &std::collections::BTreeSet<usize>| {
+        let total: Option<u32> = set.iter().map(|&a| electrons(mol, a, system)).sum();
+        if total.map(|n| n % 4 == 2).unwrap_or(false) { aromatic.push(set); }
+    };
+    for r in &rings {
+        let set: std::collections::BTreeSet<usize> = r.iter().copied().collect();
+        if let Some(system) = systems.iter().find(|s| set.is_subset(s)) { test(set, system); }
+    }
+    for s in &systems { test(s.clone(), s); }
+    for set in aromatic {
+        for &a in &set { mol.atoms[a].aromatic = true; }
+        // the ring's own bonds: those of a smallest ring lying inside the set
+        for r in rings.iter().filter(|r| r.iter().all(|a| set.contains(a))) {
+            for i in 0..r.len() {
+                let (x, y) = (r[i], r[(i + 1) % r.len()]);
+                for b in &mut mol.bonds { if (b.a == x && b.b == y) || (b.a == y && b.b == x) { b.aromatic = true; } }
+            }
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -686,6 +735,7 @@ pub fn parse_smiles(src: &str) -> Result<ParsedMol, String> {
     if mol.atoms.iter().any(|a| a.aromatic) {
         mol.note("aromatic hydrogens are derived from bond-order sums (aromatic bonds = 1.5); they are correct for ordinary rings and should be verified for unusual heteroaromatics");
     }
+    perceive_aromaticity(&mut mol);
     Ok(mol)
 }
 
@@ -1523,4 +1573,21 @@ pub fn sssr(n: usize, bonds: &[PBond]) -> Vec<Vec<usize>> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod aromaticity_tests {
+    use super::*;
+    fn aromatic_atoms(smiles: &str) -> usize { parse_smiles(smiles).unwrap().atoms.iter().filter(|a| a.aromatic).count() }
+    #[test]
+    fn huckel_on_alternating_bond_input() {
+        assert_eq!(aromatic_atoms("C1=CC=CC=C1"), 6);                 // benzene
+        assert_eq!(aromatic_atoms("C1=CC=C2C=CC=CC2=C1"), 10);        // naphthalene
+        assert_eq!(aromatic_atoms("CN1C=NC2=C1C(=O)N(C)C(=O)N2C"), 9); // caffeine
+        assert_eq!(aromatic_atoms("C1=CC=CN1"), 5);                   // pyrrole
+        assert_eq!(aromatic_atoms("O=C1C=CC(=O)C=C1"), 0);            // quinone
+        assert_eq!(aromatic_atoms("C1=CC=CC1"), 0);                   // cyclopentadiene
+        assert_eq!(aromatic_atoms("C1=CC=CC=CC=C1"), 0);              // cyclooctatetraene
+        assert_eq!(aromatic_atoms("C1CCCCC1"), 0);
+    }
 }

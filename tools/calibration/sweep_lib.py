@@ -1,0 +1,30 @@
+"""Run a RELEASE pipeline on one action and return its JSON reply (usage from tools/calibration/*.py, repo root)."""
+import json, os, subprocess
+
+R = os.path.expanduser("~/ozone-data/real")
+
+def run(crate, action, timeout=900, wrap=True):
+    env = {**os.environ, "OZONE_ZSEI_DATA_DIR": "/tmp/ozone-sweep"}
+    env.pop("OZONE_HOST_URL", None)
+    p = subprocess.run([f"target/pipelines/release/{crate}"], input=json.dumps({"action": action} if wrap else action), capture_output=True, text=True, timeout=timeout, env=env)
+    out, start = p.stdout, p.stdout.find("{")
+    while start >= 0:
+        try:
+            v, _ = json.JSONDecoder().raw_decode(out[start:])
+            if "success" in v: return v
+        except ValueError:
+            pass
+        start = out.find("{", start + 1)
+    return {"success": False, "error": "no JSON reply: " + p.stderr[-300:]}
+
+def find(v, key):
+    if isinstance(v, dict):
+        if key in v and v[key] is not None: return v[key]
+        for x in v.values():
+            r = find(x, key)
+            if r is not None: return r
+    elif isinstance(v, list):
+        for x in v:
+            r = find(x, key)
+            if r is not None: return r
+    return None

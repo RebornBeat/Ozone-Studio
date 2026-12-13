@@ -618,6 +618,9 @@ pub struct ORF {
     pub protein_sequence: String,
     /// Length in amino acids
     pub protein_length: usize,
+    /// 1-based positions of later in-frame ATGs that share this stop (other possible start sites)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternative_starts: Vec<usize>,
     /// 2026-11-26 (ported from the graph-tool extractor): true for an ORF of a CIRCULAR sequence that crosses the origin — `end` is then the
     /// position past the origin (end < start); see analyze_sequence.
     #[serde(default)]
@@ -1249,9 +1252,30 @@ fn one_record(fasta: &str) -> Result<(), String> {
     if n > 1 { Err(format!("multi-record FASTA ({n} records): send ONE record per call — the records are separate sequences and are never concatenated")) } else { Ok(()) }
 }
 
+/// A GenBank record as FASTA: the ORIGIN letters (upper-cased: GenBank writes lower case, which is not soft-masking) under a header carrying
+/// the accession and the LOCUS topology. One record per call. Annotated features are not read.
+fn genbank_as_fasta(text: &str) -> Result<String, String> {
+    let records = text.lines().filter(|l| l.starts_with("LOCUS")).count();
+    if records != 1 { return Err(format!("GenBank text with {records} LOCUS records: send exactly one")); }
+    let locus = text.lines().find(|l| l.starts_with("LOCUS")).unwrap_or("");
+    let mut words = locus.split_whitespace().skip(1);
+    let name = words.next().unwrap_or("unnamed");
+    let topology = if words.any(|w| w.eq_ignore_ascii_case("circular")) { "circular" } else { "linear" };
+    let mut seq = String::new();
+    let mut inside = false;
+    for l in text.lines() {
+        if l.starts_with("ORIGIN") { inside = true; continue; }
+        if l.starts_with("//") { break; }
+        if inside { seq.extend(l.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())); }
+    }
+    if seq.is_empty() { return Err("GenBank record has no ORIGIN sequence".into()); }
+    Ok(format!(">{name} {topology}\n{seq}"))
+}
+
 /// Raw / FASTA text only. Anything else would need a real reader — never a substituted placeholder sequence.
 fn sequence_text(sequence: &SequenceData) -> Result<String, String> {
     match sequence {
+        SequenceData::GenBank(s) => sequence_text(&SequenceData::FASTA(genbank_as_fasta(s)?)),
         SequenceData::Raw(s) => Ok(s.to_uppercase()),
         SequenceData::FASTA(s) => { one_record(s)?; Ok(s.lines().filter(|l| !l.starts_with('>')).collect::<String>().to_uppercase()) }
         _ => Err("this sequence source is not readable here: only Raw and FASTA text are supported — no sequence was read (a placeholder sequence is NOT substituted)".to_string()),
@@ -1335,6 +1359,7 @@ fn scan_orfs(seq: &str, min_aa: usize) -> Vec<ORF> {
                                 stop_codon,
                                 protein_length: protein.chars().count(),
                                 protein_sequence: protein,
+                                alternative_starts: (i + 3..j).step_by(3).filter(|&k| chars[k..k + 3] == ['A', 'T', 'G']).map(|k| if matches!(strand, Strand::Reverse) { len - k } else { k + 1 }).collect(),
                                 wraps_origin: false,
                             });
                         }
@@ -1508,6 +1533,9 @@ async fn analyze_sequence(
     kmer_k: Option<usize>,
     salt_molar: Option<f64>,
 ) -> Result<DNAAnalysisResult, String> {
+    // GenBank is read into the same FASTA path (topology from its LOCUS line)
+    let converted;
+    let sequence = match sequence { SequenceData::GenBank(s) => { converted = SequenceData::FASTA(genbank_as_fasta(s)?); &converted } other => other };
     if let SequenceData::FASTA(s0) = sequence { one_record(s0)?; }
     // SOFT-MASKING (2026-11-26): lowercase bases in genomic FASTA mark repeat / low-complexity regions (RepeatMasker, Ensembl "dna_sm"); the
     // analysis upper-cases the sequence, which silently ERASED them. The original case is read FIRST: each lowercase run becomes a RepeatRegion
@@ -1602,6 +1630,7 @@ async fn analyze_sequence(
         let l = seq.chars().count();
         let doubled = format!("{seq}{seq}");
         for mut o in scan_orfs(&doubled, 30).into_iter().filter(|o| matches!(o.strand, Strand::Forward) && o.start <= l && o.end > l) {
+            for p in &mut o.alternative_starts { if *p > l { *p -= l; } }
             o.end -= l; o.wraps_origin = true; o.orf_id = format!("orf_wrap_{}", o.start); orfs.push(o);
         }
         orfs.sort_by_key(|o| o.start);

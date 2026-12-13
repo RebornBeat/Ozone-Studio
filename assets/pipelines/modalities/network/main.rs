@@ -3476,7 +3476,11 @@ async fn execute_action(input: NetworkModalityAction) -> Result<NetworkModalityO
         }
 
         NetworkModalityAction::ReadEdgeList { path } => {
-            let r = edgelist::read_edge_list(&path)?;
+            let mut r = edgelist::read_edge_list(&path)?;
+            // the graph's own measures, from the native metrics (undirected simple graph; node_id = index in `nodes`)
+            let nodes: Vec<NetworkGraphNode> = (0..r["nodes"].as_array().map(Vec::len).unwrap_or(0) as u64).map(|i| NetworkGraphNode { node_id: i, ..Default::default() }).collect();
+            let edges: Vec<NetworkGraphEdge> = r["edges"].as_array().into_iter().flatten().filter_map(|e| Some(NetworkGraphEdge { from_node: e["a"].as_u64()?, to_node: e["b"].as_u64()?, ..Default::default() })).collect();
+            r["metrics"] = serde_json::to_value(PipelineExecutor::compute_resilience_metrics(&nodes, &edges)).map_err(|e| e.to_string())?;
             Ok(NetworkModalityOutput { success: true, query_result: Some(r), ..Default::default() })
         }
 
