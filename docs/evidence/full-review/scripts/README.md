@@ -86,3 +86,12 @@ explicitly absent, and it is counted by a script kept here.
 | script | what it does |
 |---|---|
 | `record_batch.py --recount <text> --real-list <text> --hash <hash> --row-file <file> --tests-file <file> --checklist-file <file> [--new-hash <text>] [apply]` | records one reviewed batch by script: rebuilds the register's totals paragraph from its table (a compound label counts by its first word, as every count there has), fills the ledger's one open placeholder with the hash, inserts the batch's ledger row after it, and appends the TEST_ROWS section and the CHECKLIST entry — additively, nothing rewritten; dry run unless `apply`. First used for the eeg and network review (`6918732`) |
+
+## "Nothing dropped" (print; changes nothing)
+
+| script | what it measures |
+|---|---|
+| `closed_rows_still_defined.py` | for every CLOSED register row, whether the row's action name still occurs in its pipeline's non-test code — a missing name is a dropped action. It answers "was anything removed when its row closed", not "is the arm real" |
+
+The four replica scripts behind the hyperspectral tests' expected numbers, kept with their
+outputs, are in `hyperspectral_replica/` (its README says what a replica is not).
