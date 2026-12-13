@@ -24,6 +24,7 @@ use std::env;
 
 #[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
+mod itm; // Longley-Rice (NTIA reference port)
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
@@ -1390,6 +1391,13 @@ fn periodogram_db(iq: &[(f32, f32)]) -> Vec<f32> {
 /// (median of the values, half-open index runs whose values exceed median + threshold)
 /// Median path loss of the named model at one range. A model outside its published validity, or one that needs inputs or tables not
 /// given, returns the reason instead of a number.
+/// Longley-Rice without a terrain profile: ITM's area mode over average terrain. Every value not stated by the request is named.
+fn longley_rice_area(d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
+    let radio = itm::Radio { h_tx_m: tx_h as f64, h_rx_m: rx_h.unwrap_or(1.5) as f64, climate: 5, n_0: 301.0, f_mhz: f_hz / 1e6, vertical: true, epsilon: 15.0, sigma: 0.005, mdvar: 3, time: 50.0, location: 50.0, situation: 50.0 };
+    let loss = itm::area(&radio, [0, 0], d_m as f64 / 1000.0, 90.0)?;
+    Ok((loss as f32, vec![format!("Longley-Rice area mode with assumed: receiver height {} m, average terrain (delta h 90 m), random siting, continental temperate climate, N0 301, ground e=15 s=0.005, vertical polarisation, 50% time / location / situation", radio.h_rx_m)]))
+}
+
 fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<f32, String> {
     path_loss_noted(model, d_m, f_hz, tx_h, rx_h).map(|(l, _)| l)
 }
@@ -1397,6 +1405,9 @@ fn path_loss_db(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: 
 /// The loss and what had to be assumed for it: the standards' reference receiver height (1.5 m) when none is stated, and any input
 /// outside the model's published range (the formula is still evaluated, and said to be extrapolated).
 fn path_loss_noted(model: &PropagationModel, d_m: f32, f_hz: f64, tx_h: f32, rx_h: Option<f32>) -> Result<(f32, Vec<String>), String> {
+    if matches!(model, PropagationModel::Longley_Rice) {
+        return longley_rice_area(d_m, f_hz, tx_h, rx_h);
+    }
     let notes = std::cell::RefCell::new(Vec::<String>::new());
     let fspl = 20.0 * (d_m as f64).log10() + 20.0 * f_hz.log10() + 20.0 * (4.0 * std::f64::consts::PI / 299_792_458.0).log10();
     let (f_mhz, d_km, f_ghz) = (f_hz / 1e6, d_m as f64 / 1000.0, f_hz / 1e9);
