@@ -56,6 +56,7 @@ mod mjcf;   // 2026-12-03: native MJCF reader
 mod models; // 2026-12-03: native SDF and OpenSim readers (same shape as mjcf)
 mod bvh;    // 2026-11-27: native BVH (motion capture) reader
 mod urdf;   // 2026-11-26: native URDF reader
+mod chain;     // 2026-12-13: FK / Jacobian / IK / workspace from stated geometry
 mod mechanism; // 2026-12-03: gear-train and cam-follower computation
 mod import;    // 2026-12-03: reading CAD / 3D graphs
 
@@ -504,14 +505,14 @@ pub struct WorkspaceVolume {
     pub volume_id: u64,
     pub chain_id: u64,
     pub volume_type: WorkspaceType,
-    pub volume_mm3: f64,
-    pub reachable_fraction: f64,        // 0.0–1.0 of sampled poses
+    pub volume_mm3: Option<f64>,        // absent unless measured
+    pub reachable_fraction: Option<f64>,
     pub dexterous_volume_mm3: Option<f64>, // subset with full orientation control
     pub bounding_sphere_radius_mm: f64,
     pub center_mm: [f64; 3],
     pub max_reach_mm: f64,
     pub min_reach_mm: f64,
-    pub resolution_mm: f32,
+    pub resolution_mm: Option<f32>,
     pub reachable_point_cloud: Vec<[f32; 3]>,  // sampled reachable positions
 }
 
@@ -561,8 +562,8 @@ pub struct GaitCycle {
     pub step_length_m: f64,
     pub stride_length_m: f64,
     pub speed_ms: f64,
-    pub cadence_steps_per_min: f64,
-    pub symmetry_index: f64,            // 0=asymmetric, 1=perfectly symmetric
+    pub cadence_steps_per_min: Option<f64>,
+    pub symmetry_index: Option<f64>,    // 0=asymmetric, 1=perfectly symmetric; absent unless measured
     pub phase_ids: Vec<u64>,
     pub step_event_ids: Vec<u64>,
     pub total_energy_J: Option<f64>,
@@ -638,8 +639,8 @@ pub struct BodySegment {
     pub mass_kg: f64,
     pub length_mm: f64,
     pub cog_fraction: f64,              // COG as fraction of segment length from proximal
-    pub radius_of_gyration_mm: f64,
-    pub inertia_tensor_kg_mm2: [[f64; 3]; 3],
+    pub radius_of_gyration_mm: Option<f64>,
+    pub inertia_tensor_kg_mm2: Option<[[f64; 3]; 3]>,
     pub proximal_joint_id: Option<u64>,
     pub distal_joint_id: Option<u64>,
     pub adjacent_segment_ids: Vec<u64>,
@@ -860,6 +861,9 @@ pub struct KinematicsGraphNode {
     // None when never set.
     pub joint_velocity_rad_s: Option<f64>,
     pub end_effector_pose: Option<Pose6DOF>,
+    /// 2026-12-13: on a chain node, the geometry its source stated, base to tip. Empty = none stated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain_segments: Vec<chain::Segment>,
 
     // UNIVERSAL NODE FIELDS
     pub provisional: bool,
@@ -1529,6 +1533,52 @@ fn mechanism_analysis(executor: &PipelineExecutor, data: MechanismDataSource) ->
     }
 }
 
+/// The chain's stated geometry: its DH table, else its joints' frames. A joint type this solver does not model, or a moving
+/// joint with no axis, leaves the whole chain without geometry (said when an action asks for it).
+fn chain_segments(c: &KinematicChain, joints: &[Joint]) -> Vec<chain::Segment> {
+    let motion = |t: &JointType| match t { JointType::Revolute | JointType::Continuous => Some(chain::Motion::Revolute), JointType::Prismatic => Some(chain::Motion::Prismatic), JointType::Fixed => Some(chain::Motion::Fixed), _ => None };
+    // 0 == 0 is how an unstated limit pair arrives (JointLimits has no absent form)
+    let limits = |l: &JointLimits| if l.upper > l.lower { (Some(l.lower), Some(l.upper)) } else { (None, None) };
+    let segments: Option<Vec<chain::Segment>> = if !c.dh_table.is_empty() {
+        c.dh_table.iter().map(|d| {
+            let (lower, upper) = limits(&d.joint_limits);
+            Some(chain::Segment { name: d.joint_name.clone(), motion: motion(&d.joint_type)?, geometry: chain::Geometry::Dh { a_mm: d.a_mm, d_mm: d.d_mm, alpha_rad: d.alpha_rad, theta_rad: d.theta_rad }, lower, upper })
+        }).collect()
+    } else {
+        c.joint_ids.iter().map(|id| {
+            let j = joints.iter().find(|j| j.joint_id == *id)?;
+            let m = motion(&j.joint_type)?;
+            if m != chain::Motion::Fixed && j.axis == [0.0; 3] { return None; }
+            let (lower, upper) = limits(&j.limits);
+            Some(chain::Segment { name: j.name.clone(), motion: m, geometry: chain::Geometry::Frame { origin_mm: j.origin_mm, rpy_rad: j.orientation_rpy_rad, axis: j.axis }, lower, upper })
+        }).collect()
+    };
+    segments.unwrap_or_default()
+}
+
+fn stored_chain(graph: &KinematicsGraph, chain_node_id: u64) -> Result<Vec<chain::Segment>, String> {
+    let node = graph.nodes.iter().find(|n| n.node_id == chain_node_id).ok_or_else(|| format!("chain node {chain_node_id} not found"))?;
+    if node.chain_segments.is_empty() { return Err(format!("chain node {chain_node_id} states no geometry (no DH table, or a joint without axis or with a type not modelled): nothing is computed from assumed links")); }
+    Ok(node.chain_segments.clone())
+}
+
+/// LEGACY (superseded 2026-12-13, never reported): fixed lower-body muscle values with no stated source.
+#[allow(dead_code)]
+fn legacy_muscle_table() -> Vec<MuscleGroup> {
+            
+                vec![
+                    MuscleGroup { muscle_id: 0, name: "Quadriceps".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 148.0, max_isometric_force_n: 4444.0, optimal_fiber_length_mm: 84.0, tendon_slack_length_mm: 220.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Hamstrings".into(), muscle_type: MuscleType::Biarticular, pcsa_cm2: 78.0, max_isometric_force_n: 2340.0, optimal_fiber_length_mm: 109.0, tendon_slack_length_mm: 360.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Gastrocnemius".into(), muscle_type: MuscleType::Biarticular, pcsa_cm2: 21.0, max_isometric_force_n: 630.0, optimal_fiber_length_mm: 59.0, tendon_slack_length_mm: 390.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Soleus".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 58.0, max_isometric_force_n: 1740.0, optimal_fiber_length_mm: 30.0, tendon_slack_length_mm: 260.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Tibialis Anterior".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 9.0, max_isometric_force_n: 270.0, optimal_fiber_length_mm: 98.0, tendon_slack_length_mm: 223.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Gluteus Maximus".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 60.0, max_isometric_force_n: 1800.0, optimal_fiber_length_mm: 142.0, tendon_slack_length_mm: 120.0, ..Default::default() },
+                    MuscleGroup { muscle_id: 0, name: "Hip Flexors (Iliopsoas)".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 18.0, max_isometric_force_n: 540.0, optimal_fiber_length_mm: 102.0, tendon_slack_length_mm: 100.0, ..Default::default() },
+                ]
+}
+
+fn failed(e: String) -> KinematicsModalityOutput { KinematicsModalityOutput { success: false, error: Some(e), ..Default::default() } }
+
 async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisResult, project_id: u64) -> KinematicsModalityOutput {
     // 2026-12-03: lists no typed node is built for yet: each supplied item is kept in the graph as a SuppliedRecord node
     let supplied = supplied_records::records(&analysis, &["center_of_mass_trajectory", "joint_moments", "reachable_poses"]);
@@ -1694,6 +1744,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
             dof: Some(chain.dof),
             chain_type: Some(format!("{:?}", chain.chain_type)),
             manipulability: chain.manipulability,
+            chain_segments: chain_segments(chain, &analysis.joints),
             materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Chain/{}", project_id, graph_id, chain.chain_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: vec!["chain".into(), chain.name.to_lowercase(), format!("{:?}", chain.chain_type).to_lowercase()],
@@ -1770,9 +1821,9 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         let wid = node_id;
         nodes.push(KinematicsGraphNode {
             node_id: wid, node_type: KinematicsNodeType::WorkspaceVolumeNode,
-            content: format!("Workspace [{:?}]: vol={:.0}mm³ reach={:.0}mm reachable={:.0}%",
-                ws.volume_type, ws.volume_mm3, ws.max_reach_mm, ws.reachable_fraction * 100.0),
-            workspace_volume_mm3: Some(ws.volume_mm3),
+            content: format!("Workspace [{:?}]: vol={:?}mm³ reach={:.0}mm reachable={:?}%",
+                ws.volume_type, ws.volume_mm3, ws.max_reach_mm, ws.reachable_fraction.map(|f| f * 100.0)),
+            workspace_volume_mm3: ws.volume_mm3,
             length_mm: Some(ws.max_reach_mm),
             materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Workspace/{}", project_id, graph_id, ws.volume_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
@@ -1814,7 +1865,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: KinematicsAnalysisR
         let gid = node_id;
         nodes.push(KinematicsGraphNode {
             node_id: gid, node_type: KinematicsNodeType::GaitCycleNode,
-            content: format!("GaitCycle [{:?}]: dur={:.2}s step={:.2}m speed={:.2}m/s sym={:.2}",
+            content: format!("GaitCycle [{:?}]: dur={:.2}s step={:.2}m speed={:.2}m/s sym={:?}",
                 gait.gait_type, gait.duration_sec, gait.step_length_m, gait.speed_ms, gait.symmetry_index),
             gait_type: Some(format!("{:?}", gait.gait_type)),
             materialized_path: Some(format!("/Modalities/Kinematics/Project_{}/Graph_{}/Gait/{}", project_id, graph_id, gait.cycle_id)),
@@ -2222,7 +2273,15 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                         ..Default::default()
                     }).collect();
                     let dof = joints.iter().filter(|j| !matches!(j.joint_type, JointType::Fixed)).count() as u32;
-                    (joints, vec![], vec![], dof)
+                    let dh_chain = KinematicChain {
+                        chain_id: executor.generate_id(),
+                        name: "DH table".to_string(),
+                        dof, dof_actuated: dof,
+                        joint_ids: joints.iter().map(|j| j.joint_id).collect(),
+                        dh_table: params.clone(),
+                        ..Default::default()
+                    };
+                    (joints, vec![], vec![dh_chain], dof)
                 }
                 KinematicsDataSource::JSON_Chain { chain } => {
                     let joints: Vec<Joint> = chain.joints.iter().map(|js| Joint {
@@ -2387,8 +2446,8 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                 speed_ms: match &data { GaitDataSource::Synthetic { speed_ms, .. } => *speed_ms, _ => 1.2 },
                 step_length_m: match &data { GaitDataSource::Synthetic { step_length_m, .. } => *step_length_m, _ => 0.6 },
                 stride_length_m: match &data { GaitDataSource::Synthetic { step_length_m, .. } => step_length_m * 2.0, _ => 1.2 },
-                cadence_steps_per_min: 60.0,
-                symmetry_index: 1.0,
+                cadence_steps_per_min: match &data { GaitDataSource::Synthetic { speed_ms, step_length_m, .. } if *speed_ms > 0.0 && *step_length_m > 0.0 => Some(60.0 * speed_ms / step_length_m), _ => None },
+                symmetry_index: None, // nothing was measured on two sides
                 ..Default::default()
             };
 
@@ -2469,26 +2528,16 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     mass_kg: mass_frac * mass_kg,
                     length_mm: len_frac * height_m * 1000.0,
                     cog_fraction: 0.5,
-                    radius_of_gyration_mm: len_frac * height_m * 1000.0 * 0.3,
-                    inertia_tensor_kg_mm2: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    radius_of_gyration_mm: None, // no published per-segment table is loaded
+                    inertia_tensor_kg_mm2: None,
                     ..Default::default()
                 }
             }).collect();
 
-            // Major lower-body muscle groups
-            let muscle_groups = if compute_muscle_forces {
-                vec![
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Quadriceps".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 148.0, max_isometric_force_n: 4444.0, optimal_fiber_length_mm: 84.0, tendon_slack_length_mm: 220.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Hamstrings".into(), muscle_type: MuscleType::Biarticular, pcsa_cm2: 78.0, max_isometric_force_n: 2340.0, optimal_fiber_length_mm: 109.0, tendon_slack_length_mm: 360.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Gastrocnemius".into(), muscle_type: MuscleType::Biarticular, pcsa_cm2: 21.0, max_isometric_force_n: 630.0, optimal_fiber_length_mm: 59.0, tendon_slack_length_mm: 390.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Soleus".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 58.0, max_isometric_force_n: 1740.0, optimal_fiber_length_mm: 30.0, tendon_slack_length_mm: 260.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Tibialis Anterior".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 9.0, max_isometric_force_n: 270.0, optimal_fiber_length_mm: 98.0, tendon_slack_length_mm: 223.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Gluteus Maximus".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 60.0, max_isometric_force_n: 1800.0, optimal_fiber_length_mm: 142.0, tendon_slack_length_mm: 120.0, ..Default::default() },
-                    MuscleGroup { muscle_id: executor.generate_id(), name: "Hip Flexors (Iliopsoas)".into(), muscle_type: MuscleType::Uniarticular, pcsa_cm2: 18.0, max_isometric_force_n: 540.0, optimal_fiber_length_mm: 102.0, tendon_slack_length_mm: 100.0, ..Default::default() },
-                ]
-            } else {
-                vec![]
-            };
+            // Muscle parameters are not stated by the input. The fixed table that used to be reported is kept in
+            // `legacy_muscle_table` (uncalled) until a sourced table is loaded.
+            let muscle_groups: Vec<MuscleGroup> = vec![];
+            let processing_notes: Vec<String> = if compute_muscle_forces { vec!["muscle forces not computed: the input states no muscle parameters".to_string()] } else { vec![] };
 
             Ok(KinematicsModalityOutput {
                 success: true,
@@ -2498,6 +2547,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     system_type: KinematicsSystemType::HumanBiomechanics,
                     body_segments,
                     muscle_groups,
+                    processing_notes,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -2514,323 +2564,173 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
 
         KinematicsModalityAction::ForwardKinematics { graph_id, chain_node_id, joint_angles_rad } => {
             let graph = executor.load_graph(graph_id)?;
-            // Find chain node and its DH parameters
-            let chain_node = graph.nodes.iter().find(|n| n.node_id == chain_node_id)
-                .ok_or_else(|| format!("Chain node {} not found", chain_node_id))?;
-
-            // Collect joint nodes belonging to this chain (ordered)
-            let joint_nodes: Vec<&KinematicsGraphNode> = graph.edges.iter()
-                .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
-                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node))
-                .collect();
-
-            // Build simplified DH params from joint node data
-            let dh_params: Vec<DHParameters> = joint_nodes.iter().enumerate().map(|(i, n)| {
-                DHParameters {
-                    joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
-                    a_mm: 100.0,        // default link length
-                    d_mm: 0.0,
-                    alpha_rad: 0.0,
-                    theta_rad: 0.0,
-                    joint_type: JointType::Revolute,
-                    joint_limits: JointLimits {
-                        lower: n.limit_lower.unwrap_or(-std::f64::consts::PI),
-                        upper: n.limit_upper.unwrap_or(std::f64::consts::PI),
-                        ..Default::default()
-                    },
-                }
-            }).collect();
-
-            let ee_pose = PipelineExecutor::compute_fk_dh(&dh_params, &joint_angles_rad);
-            let jacobian = PipelineExecutor::compute_jacobian_numeric(&dh_params, &joint_angles_rad, 1e-6);
-            let manipulability = PipelineExecutor::compute_manipulability(&jacobian);
-
-            Ok(KinematicsModalityOutput {
-                success: true,
-                fk_result: Some(FKResult {
-                    chain_id: chain_node_id,
-                    joint_angles_rad: joint_angles_rad.clone(),
-                    end_effector_pose: ee_pose,
-                    link_poses: vec![],
-                    jacobian: Some(jacobian),
-                }),
-                ..Default::default()
+            let run = stored_chain(&graph, chain_node_id).and_then(|c| Ok((chain::forward(&c, &joint_angles_rad)?, chain::jacobian(&c, &joint_angles_rad)?)));
+            Ok(match run {
+                Ok((t, jacobian)) => KinematicsModalityOutput {
+                    success: true,
+                    fk_result: Some(FKResult {
+                        chain_id: chain_node_id,
+                        joint_angles_rad,
+                        end_effector_pose: Pose6DOF { position_mm: chain::position(&t), orientation_rpy_rad: chain::rpy(&t), orientation_quat: None, frame_name: None },
+                        link_poses: vec![],
+                        jacobian: Some(jacobian),
+                    }),
+                    ..Default::default()
+                },
+                Err(e) => failed(e),
             })
         }
 
         KinematicsModalityAction::InverseKinematics { graph_id, chain_node_id, target_pose, method, initial_guess } => {
             let graph = executor.load_graph(graph_id)?;
-
-            // Collect joints for this chain
-            let joint_nodes: Vec<&KinematicsGraphNode> = graph.edges.iter()
-                .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
-                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node))
-                .collect();
-            let n_joints = joint_nodes.len();
-
-            let dh_params: Vec<DHParameters> = joint_nodes.iter().map(|n| DHParameters {
-                joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
-                a_mm: 100.0, d_mm: 0.0, alpha_rad: 0.0, theta_rad: 0.0,
-                joint_type: JointType::Revolute,
-                joint_limits: JointLimits {
-                    lower: n.limit_lower.unwrap_or(-std::f64::consts::PI),
-                    upper: n.limit_upper.unwrap_or(std::f64::consts::PI),
+            let run = stored_chain(&graph, chain_node_id).and_then(|c| {
+                let start = initial_guess.clone().unwrap_or_else(|| vec![0.0; chain::dof(&c)]);
+                let want_rot = (chain::dof(&c) >= 6).then_some(target_pose.orientation_rpy_rad); // fewer than 6 joints cannot set a full orientation
+                chain::inverse(&c, target_pose.position_mm, want_rot, &start)
+            });
+            Ok(match run {
+                Ok(ik) => KinematicsModalityOutput {
+                    success: true,
+                    ik_result: Some(IKResult {
+                        chain_id: chain_node_id,
+                        target_pose,
+                        joint_angles_rad: ik.q,
+                        converged: ik.converged,
+                        iterations: ik.iterations,
+                        position_error_mm: ik.position_error_mm,
+                        orientation_error_rad: ik.orientation_error_rad,
+                        method: format!("damped least squares (requested {method:?})"),
+                        all_solutions: vec![],
+                    }),
                     ..Default::default()
                 },
-            }).collect();
-
-            // Jacobian pseudo-inverse IK (gradient descent)
-            let mut angles = initial_guess.unwrap_or_else(|| vec![0.0f64; n_joints]);
-            let mut converged = false;
-            let max_iter = 200;
-            let step_size = 0.01;
-            let tol_pos = 0.1;   // mm
-            let tol_rot = 0.001; // rad
-            let mut pos_error = f64::MAX;
-            let mut rot_error = f64::MAX;
-            let mut iterations = 0u32;
-
-            for iter in 0..max_iter {
-                let current_pose = PipelineExecutor::compute_fk_dh(&dh_params, &angles);
-                pos_error = ((target_pose.position_mm[0] - current_pose.position_mm[0]).powi(2)
-                    + (target_pose.position_mm[1] - current_pose.position_mm[1]).powi(2)
-                    + (target_pose.position_mm[2] - current_pose.position_mm[2]).powi(2)).sqrt();
-                rot_error = ((target_pose.orientation_rpy_rad[0] - current_pose.orientation_rpy_rad[0]).powi(2)
-                    + (target_pose.orientation_rpy_rad[1] - current_pose.orientation_rpy_rad[1]).powi(2)
-                    + (target_pose.orientation_rpy_rad[2] - current_pose.orientation_rpy_rad[2]).powi(2)).sqrt();
-
-                if pos_error < tol_pos && rot_error < tol_rot {
-                    converged = true;
-                    iterations = iter;
-                    break;
-                }
-
-                // Jacobian pseudo-inverse step
-                let jacobian = PipelineExecutor::compute_jacobian_numeric(&dh_params, &angles, 1e-6);
-                let error = [
-                    target_pose.position_mm[0] - current_pose.position_mm[0],
-                    target_pose.position_mm[1] - current_pose.position_mm[1],
-                    target_pose.position_mm[2] - current_pose.position_mm[2],
-                    target_pose.orientation_rpy_rad[0] - current_pose.orientation_rpy_rad[0],
-                    target_pose.orientation_rpy_rad[1] - current_pose.orientation_rpy_rad[1],
-                    target_pose.orientation_rpy_rad[2] - current_pose.orientation_rpy_rad[2],
-                ];
-
-                // delta_q = J^T * error (Jacobian transpose method, simple and stable)
-                let mut delta_q = vec![0.0f64; n_joints];
-                for j in 0..n_joints {
-                    for i in 0..6 {
-                        if i < jacobian.len() && j < jacobian[i].len() {
-                            delta_q[j] += jacobian[i][j] * error[i];
-                        }
-                    }
-                    delta_q[j] *= step_size;
-                }
-
-                // Apply delta and clamp to joint limits
-                for (j, angle) in angles.iter_mut().enumerate() {
-                    *angle += delta_q.get(j).copied().unwrap_or(0.0);
-                    let lower = dh_params.get(j).map(|d| d.joint_limits.lower).unwrap_or(-std::f64::consts::PI);
-                    let upper = dh_params.get(j).map(|d| d.joint_limits.upper).unwrap_or(std::f64::consts::PI);
-                    *angle = angle.clamp(lower, upper);
-                }
-                iterations = iter + 1;
-            }
-
-            Ok(KinematicsModalityOutput {
-                success: true,
-                ik_result: Some(IKResult {
-                    chain_id: chain_node_id,
-                    target_pose,
-                    joint_angles_rad: angles,
-                    converged,
-                    iterations,
-                    position_error_mm: pos_error,
-                    orientation_error_rad: rot_error,
-                    method: format!("{:?}", method),
-                    all_solutions: vec![],
-                }),
-                ..Default::default()
+                Err(e) => failed(e),
             })
         }
 
         KinematicsModalityAction::ComputeJacobian { graph_id, chain_node_id, joint_angles_rad } => {
             let graph = executor.load_graph(graph_id)?;
-            let joint_count = graph.edges.iter()
-                .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
-                .count();
-
-            let dh_params: Vec<DHParameters> = (0..joint_count).map(|i| DHParameters {
-                joint_name: format!("joint_{}", i),
-                a_mm: 100.0, d_mm: 0.0, alpha_rad: 0.0, theta_rad: 0.0,
-                joint_type: JointType::Revolute,
-                joint_limits: JointLimits { lower: -std::f64::consts::PI, upper: std::f64::consts::PI, ..Default::default() },
-            }).collect();
-
-            let jacobian = PipelineExecutor::compute_jacobian_numeric(&dh_params, &joint_angles_rad, 1e-6);
-            Ok(KinematicsModalityOutput { success: true, jacobian: Some(jacobian), ..Default::default() })
+            Ok(match stored_chain(&graph, chain_node_id).and_then(|c| chain::jacobian(&c, &joint_angles_rad)) {
+                Ok(jacobian) => KinematicsModalityOutput { success: true, jacobian: Some(jacobian), ..Default::default() },
+                Err(e) => failed(e),
+            })
         }
 
         KinematicsModalityAction::PlanTrajectory { graph_id, chain_node_id, waypoints, method, duration_sec } => {
             let graph = executor.load_graph(graph_id)?;
-            let n_waypoints = waypoints.len();
-            if n_waypoints < 2 {
-                return Ok(KinematicsModalityOutput { success: false, error: Some("Need ≥2 waypoints".into()), ..Default::default() });
-            }
-
-            // Time-parameterized trajectory: divide duration equally among segments
-            let dt = duration_sec / (n_waypoints - 1) as f64;
-            let samples_per_segment = 20usize;
-            let mut joint_trajectory: Vec<JointTrajectoryPoint> = Vec::new();
-
-            for seg_idx in 0..(n_waypoints - 1) {
-                let t_start = seg_idx as f64 * dt;
-                for s in 0..samples_per_segment {
-                    let t_local = s as f64 / (samples_per_segment - 1) as f64;
-                    // Cubic blend: smooth start/end
-                    let blend = 3.0 * t_local * t_local - 2.0 * t_local * t_local * t_local;
-
-                    let pos_interp: Vec<f64> = (0..3).map(|k| {
-                        waypoints[seg_idx].position_mm[k] * (1.0 - blend)
-                        + waypoints[seg_idx + 1].position_mm[k] * blend
-                    }).collect();
-
+            if waypoints.len() < 2 { return Ok(failed("Need ≥2 waypoints".into())); }
+            if !(duration_sec > 0.0) { return Ok(failed("duration_sec must be positive".into())); }
+            // each waypoint is solved (position), then each joint follows a rest-to-rest cubic between the solutions
+            let solved = stored_chain(&graph, chain_node_id).and_then(|c| {
+                let mut q = vec![0.0; chain::dof(&c)];
+                waypoints.iter().enumerate().map(|(i, w)| {
+                    let ik = chain::inverse(&c, w.position_mm, None, &q)?;
+                    if !ik.converged { return Err(format!("waypoint {i} is not reached (error {:.3} mm): no trajectory", ik.position_error_mm)); }
+                    q = ik.q;
+                    Ok(q.clone())
+                }).collect::<Result<Vec<_>, String>>()
+            });
+            let solved = match solved { Ok(v) => v, Err(e) => return Ok(failed(e)) };
+            let dt = duration_sec / (solved.len() - 1) as f64;
+            let samples = 20usize;
+            let n = solved[0].len();
+            let mut joint_trajectory = Vec::new();
+            let (mut peak_v, mut peak_a) = (vec![0.0f64; n], vec![0.0f64; n]);
+            for (seg, pair) in solved.windows(2).enumerate() {
+                for i in (if seg == 0 { 0 } else { 1 })..samples {
+                    let u = i as f64 / (samples - 1) as f64;
+                    let (p, v, a) = (3.0 * u * u - 2.0 * u * u * u, (6.0 * u - 6.0 * u * u) / dt, (6.0 - 12.0 * u) / (dt * dt));
+                    let delta: Vec<f64> = (0..n).map(|k| pair[1][k] - pair[0][k]).collect();
                     joint_trajectory.push(JointTrajectoryPoint {
-                        time_sec: t_start + t_local * dt,
-                        positions_rad: pos_interp.iter().map(|&p| p / 100.0).collect(), // simplified
-                        velocities_rad_s: vec![0.0; 3],
-                        accelerations_rad_s2: vec![0.0; 3],
-                        effort_nm: vec![0.0; 3],
+                        time_sec: (seg as f64 + u) * dt,
+                        positions_rad: (0..n).map(|k| pair[0][k] + delta[k] * p).collect(),
+                        velocities_rad_s: delta.iter().map(|d| d * v).collect(),
+                        accelerations_rad_s2: delta.iter().map(|d| d * a).collect(),
+                        effort_nm: vec![], // needs link masses and inertias, which the chain does not state
                     });
                 }
+                for k in 0..n {
+                    let d = (pair[1][k] - pair[0][k]).abs();
+                    peak_v[k] = peak_v[k].max(1.5 * d / dt);
+                    peak_a[k] = peak_a[k].max(6.0 * d / (dt * dt));
+                }
             }
-
-            let traj = PlannedTrajectory {
-                trajectory_id: executor.generate_id(),
-                chain_id: chain_node_id,
-                method: format!("{:?}", method),
-                duration_sec,
-                waypoint_count: n_waypoints as u32,
-                joint_trajectory,
-                task_trajectory: waypoints,
-                max_velocity_rad_s: vec![],
-                max_acceleration_rad_s2: vec![],
-                is_collision_free: None,
-            };
-
-            Ok(KinematicsModalityOutput { success: true, trajectory: Some(traj), ..Default::default() })
-        }
-
-        KinematicsModalityAction::CheckSingularities { graph_id, chain_node_id, joint_angles_rad } => {
-            let graph = executor.load_graph(graph_id)?;
-            let n = joint_angles_rad.len();
-
-            let dh_params: Vec<DHParameters> = (0..n).map(|i| DHParameters {
-                joint_name: format!("joint_{}", i),
-                a_mm: 100.0, d_mm: 0.0, alpha_rad: std::f64::consts::FRAC_PI_2, theta_rad: 0.0,
-                joint_type: JointType::Revolute,
-                joint_limits: JointLimits { lower: -std::f64::consts::PI, upper: std::f64::consts::PI, ..Default::default() },
-            }).collect();
-
-            let jacobian = PipelineExecutor::compute_jacobian_numeric(&dh_params, &joint_angles_rad, 1e-6);
-            let manipulability = PipelineExecutor::compute_manipulability(&jacobian);
-
-            // Minimum singular value proxy: norm of column with smallest magnitude
-            let sigma_min = (0..n).map(|j| {
-                let col_norm: f64 = jacobian.iter().map(|row| row.get(j).copied().unwrap_or(0.0).powi(2)).sum::<f64>().sqrt();
-                col_norm
-            }).fold(f64::INFINITY, f64::min);
-
-            let singular_threshold = 0.01;
-            let is_singular = sigma_min < singular_threshold;
-
             Ok(KinematicsModalityOutput {
                 success: true,
-                singularity_check: Some(SingularityCheckResult {
+                trajectory: Some(PlannedTrajectory {
+                    trajectory_id: executor.generate_id(),
                     chain_id: chain_node_id,
-                    joint_angles_rad,
-                    is_singular,
-                    sigma_min,
-                    manipulability,
-                    singularity_type: if is_singular { Some("Detected (type unknown without full SVD)".into()) } else { None },
-                    distance_to_singularity: Some(sigma_min),
+                    method: format!("joint-space rest-to-rest cubic between solved waypoints (requested {method:?})"),
+                    duration_sec,
+                    waypoint_count: waypoints.len() as u32,
+                    joint_trajectory,
+                    task_trajectory: waypoints,
+                    max_velocity_rad_s: peak_v,
+                    max_acceleration_rad_s2: peak_a,
+                    is_collision_free: None,
                 }),
                 ..Default::default()
             })
         }
 
+        KinematicsModalityAction::CheckSingularities { graph_id, chain_node_id, joint_angles_rad } => {
+            let graph = executor.load_graph(graph_id)?;
+            Ok(match stored_chain(&graph, chain_node_id).and_then(|c| chain::jacobian(&c, &joint_angles_rad)) {
+                Ok(j) => {
+                    let sv = chain::singular_values(&j);
+                    let (max, min) = (sv.first().copied().unwrap_or(0.0), sv.last().copied().unwrap_or(0.0));
+                    let is_singular = min <= max * 1e-6; // rank loss at this configuration (numerical rank, relative to the largest value)
+                    KinematicsModalityOutput {
+                        success: true,
+                        singularity_check: Some(SingularityCheckResult {
+                            chain_id: chain_node_id,
+                            joint_angles_rad,
+                            is_singular,
+                            sigma_min: min,
+                            manipulability: sv.iter().product(),
+                            singularity_type: None,
+                            distance_to_singularity: None,
+                        }),
+                        ..Default::default()
+                    }
+                }
+                Err(e) => failed(e),
+            })
+        }
+
         KinematicsModalityAction::ComputeWorkspace { graph_id, chain_node_id, resolution } => {
             let graph = executor.load_graph(graph_id)?;
-
-            // Workspace sampling: systematic joint space sampling
-            let samples_per_joint = match resolution {
-                WorkspaceResolution::Coarse   => 5usize,
-                WorkspaceResolution::Medium   => 10,
-                WorkspaceResolution::Fine     => 20,
-                WorkspaceResolution::VeryFine => 40,
+            let samples = match resolution {
+                WorkspaceResolution::Coarse   => 1_000usize,
+                WorkspaceResolution::Medium   => 8_000,
+                WorkspaceResolution::Fine     => 32_000,
+                WorkspaceResolution::VeryFine => 128_000,
             };
-
-            // Get joint nodes and their limits
-            let joint_nodes: Vec<&KinematicsGraphNode> = graph.edges.iter()
-                .filter(|e| e.from_node == chain_node_id && matches!(e.edge_type, KinematicsEdgeType::ChainContainsJoint))
-                .filter_map(|e| graph.nodes.iter().find(|n| n.node_id == e.to_node))
-                .collect();
-            let n_joints = joint_nodes.len().max(1);
-
-            let dh_params: Vec<DHParameters> = joint_nodes.iter().map(|n| DHParameters {
-                joint_name: n.content.clone(), // 2026-12-01: full joint name (was cut at 20 chars)
-                a_mm: 150.0, d_mm: 0.0, alpha_rad: std::f64::consts::FRAC_PI_2, theta_rad: 0.0,
-                joint_type: JointType::Revolute,
-                joint_limits: JointLimits {
-                    lower: n.limit_lower.unwrap_or(-std::f64::consts::PI),
-                    upper: n.limit_upper.unwrap_or(std::f64::consts::PI),
-                    ..Default::default()
-                },
-            }).collect();
-
-            // Sample: single joint sweep for first joint (full sweep is exponential)
-            let mut reachable_points: Vec<[f32; 3]> = Vec::new();
-            let total_samples = samples_per_joint.pow(n_joints.min(3) as u32);
-            let step = samples_per_joint;
-
-            // Simplified: sweep joint 0 only for tractable computation
-            for i in 0..step {
-                let t = i as f64 / (step - 1).max(1) as f64;
-                let lower = dh_params.first().map(|d| d.joint_limits.lower).unwrap_or(-std::f64::consts::PI);
-                let upper = dh_params.first().map(|d| d.joint_limits.upper).unwrap_or(std::f64::consts::PI);
-                let angle = lower + (upper - lower) * t;
-                let angles = vec![angle; n_joints];
-                let pose = PipelineExecutor::compute_fk_dh(&dh_params, &angles);
-                reachable_points.push([
-                    pose.position_mm[0] as f32,
-                    pose.position_mm[1] as f32,
-                    pose.position_mm[2] as f32,
-                ]);
-            }
-
-            let max_reach = reachable_points.iter()
-                .map(|p| (p[0]*p[0] + p[1]*p[1] + p[2]*p[2]).sqrt() as f64)
-                .fold(0.0f64, f64::max);
-            let center = [0.0f64; 3];
-            let vol = (4.0 / 3.0) * std::f64::consts::PI * max_reach.powi(3);
-
-            Ok(KinematicsModalityOutput {
-                success: true,
-                workspace: Some(WorkspaceVolume {
-                    volume_id: executor.generate_id(),
-                    chain_id: chain_node_id,
-                    volume_type: WorkspaceType::Reachable,
-                    volume_mm3: vol,
-                    reachable_fraction: 0.8,
-                    dexterous_volume_mm3: Some(vol * 0.3),
-                    bounding_sphere_radius_mm: max_reach,
-                    center_mm: center,
-                    max_reach_mm: max_reach,
-                    min_reach_mm: max_reach * 0.1,
-                    resolution_mm: (max_reach / step as f64) as f32,
-                    reachable_point_cloud: reachable_points,
-                }),
-                ..Default::default()
+            Ok(match stored_chain(&graph, chain_node_id).and_then(|c| chain::sample_workspace(&c, samples)) {
+                Ok(points) => {
+                    let radius = |p: &[f64; 3]| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                    let max_reach = points.iter().map(radius).fold(0.0f64, f64::max);
+                    let min_reach = points.iter().map(radius).fold(f64::INFINITY, f64::min);
+                    KinematicsModalityOutput {
+                        success: true,
+                        workspace: Some(WorkspaceVolume {
+                            volume_id: executor.generate_id(),
+                            chain_id: chain_node_id,
+                            volume_type: WorkspaceType::Reachable,
+                            volume_mm3: None, // not measured by point sampling
+                            reachable_fraction: None,
+                            dexterous_volume_mm3: None,
+                            bounding_sphere_radius_mm: max_reach,
+                            center_mm: [0.0; 3],
+                            max_reach_mm: max_reach,
+                            min_reach_mm: min_reach,
+                            resolution_mm: None,
+                            reachable_point_cloud: points.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect(),
+                        }),
+                        ..Default::default()
+                    }
+                }
+                Err(e) => failed(e),
             })
         }
 

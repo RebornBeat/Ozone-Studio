@@ -12,14 +12,14 @@ For each: build the real behaviour; where a static rule stands in for a judgment
 docs/ZERO_SHOT_CALL_REGISTRY.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md) with its guardrail (window-sized prompt, derived reply budget,
 validated answer, rejections kept, absent over guessed); then test it with expected values from an independent source, then on real data.
 
-- [ ] kinematics — `AnalyzeGait` (INVENTED): `cadence_steps_per_min: 60.0`; a fixed phase list; symmetry 1.0 (synthetic sources only, by design)
-- [ ] kinematics — `AnalyzeBiomechanics` (INVENTED): radius of gyration × 0.3; identity inertia tensor; canned muscle tables
-- [ ] kinematics — `ForwardKinematics` (INVENTED): `a_mm: 100.0 // default link length`; every joint Revolute; manipulability computed and dropped
-- [ ] kinematics — `InverseKinematics` (INVENTED): the same invented chain
-- [ ] kinematics — `ComputeJacobian` (INVENTED): `joint_{i}`, a = 100, every joint Revolute
-- [ ] kinematics — `PlanTrajectory` (INVENTED): `p / 100.0 // simplified` (millimetres used as radians); velocity and effort zero; the graph it loads is unused
-- [ ] kinematics — `CheckSingularities` (INVENTED): a = 100, α = π/2; graph unused
-- [ ] kinematics — `ComputeWorkspace` (INVENTED): a = 150; `reachable_fraction: 0.8`; `dexterous_volume_mm3: vol * 0.3`; `min_reach_mm: max_reach * 0.1`; sweeps joint 0 only
+- [ ] kinematics — `AnalyzeGait` (INVENTED): `cadence_steps_per_min: 60.0`; a fixed phase list; symmetry 1.0 (synthetic sources only, by design) — PART 2026-12-13: cadence derived, symmetry absent; the phase list is still fixed
+- [ ] kinematics — `AnalyzeBiomechanics` (INVENTED): radius of gyration × 0.3; identity inertia tensor; canned muscle tables — PART 2026-12-13: invented gyration, inertia and muscle values removed; the segment mass table still has no stated source
+- [x] kinematics — `ForwardKinematics` (INVENTED): `a_mm: 100.0 // default link length`; every joint Revolute; manipulability computed and dropped — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
+- [x] kinematics — `InverseKinematics` (INVENTED): the same invented chain — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
+- [x] kinematics — `ComputeJacobian` (INVENTED): `joint_{i}`, a = 100, every joint Revolute — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
+- [x] kinematics — `PlanTrajectory` (INVENTED): `p / 100.0 // simplified` (millimetres used as radians); velocity and effort zero; the graph it loads is unused — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
+- [x] kinematics — `CheckSingularities` (INVENTED): a = 100, α = π/2; graph unused — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
+- [x] kinematics — `ComputeWorkspace` (INVENTED): a = 150; `reachable_fraction: 0.8`; `dexterous_volume_mm3: vol * 0.3`; `min_reach_mm: max_reach * 0.1`; sweeps joint 0 only — 2026-12-13: stated geometry only (chain.rs); built, unit-tested (closed form, finite difference); not run on real robot files
 - [x] kinematics — hook `OnGraphCreated` (CANNED): state set, no enrichment — EDITED 2026-12-13, not compiled, not verified on data
 - [ ] CAD — `ComputeMassProps` (INVENTED): density `.unwrap_or(1000.0)`; `surface_area_mm2: 0.0`, centre of gravity at the origin; volume = the bounding box
 - [ ] CAD — `GenerateBOM` (INVENTED): `PART-{n}`, revision "A", `quantity: 1`, `is_make: true`, `level: 0`
