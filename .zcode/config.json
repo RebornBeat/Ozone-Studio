@@ -2,6 +2,7 @@
   "mcp": {
     "servers": {
       "ozone-shared-context": {
+        "type": "stdio",
         "command": "node",
         "args": [
           "/home/rebornbeat/Projects/Ozone-Studio/tools/ozone-shared-context/server.js"
@@ -13,6 +14,7 @@
         }
       },
       "ozone-mcp": {
+        "type": "stdio",
         "command": "node",
         "args": [
           "/home/rebornbeat/Projects/Ozone-Studio/tools/ozone-mcp/server.mjs"
