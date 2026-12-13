@@ -78,6 +78,78 @@ impl SourceDocument {
         Ok(self.segments.remove(at))
     }
 
+    /// (start byte, end byte, first line, last line) of every node, lines 1-based: what a targeted edit of the file needs
+    pub fn positions(&self) -> Vec<(u64, usize, usize, usize, usize)> {
+        let (mut byte, mut line) = (0, 1);
+        self.segments.iter().map(|s| {
+            let (start, first) = (byte, line);
+            byte += s.text.len();
+            line += s.text.matches('\n').count();
+            let last = if s.text.ends_with('\n') { line - 1 } else { line };
+            (s.node_id, start, byte, first, last)
+        }).collect()
+    }
+
+    /// Runs of nodes ending at a blank line.
+    pub fn paragraphs(&self) -> Vec<Vec<u64>> {
+        let (mut out, mut run, mut text) = (Vec::new(), Vec::new(), String::new());
+        for s in &self.segments {
+            run.push(s.node_id);
+            text.push_str(&s.text);
+            let t = text.trim_end_matches([' ', '\t', '\r']);
+            if t.ends_with("\n\n") || t.ends_with("\n\r\n") {
+                out.push(std::mem::take(&mut run));
+                text.clear();
+            }
+        }
+        if !run.is_empty() { out.push(run); }
+        out
+    }
+
+    /// Markdown sections: (heading node, level, every node of the section including its subsections). `#` inside a fence is not a heading.
+    pub fn sections(&self) -> Vec<(u64, usize, Vec<u64>)> {
+        let (mut fenced, mut heads) = (false, Vec::new());
+        for (i, s) in self.segments.iter().enumerate() {
+            let t = s.text.trim_start();
+            if t.starts_with("```") { fenced = !fenced; }
+            let level = t.chars().take_while(|c| *c == '#').count();
+            if !fenced && level > 0 && level <= 6 && t[level..].starts_with(' ') { heads.push((i, level)); }
+        }
+        heads.iter().enumerate().map(|(n, &(at, level))| {
+            let end = heads[n + 1..].iter().find(|h| h.1 <= level).map_or(self.segments.len(), |h| h.0);
+            (self.segments[at].node_id, level, self.segments[at..end].iter().map(|s| s.node_id).collect())
+        }).collect()
+    }
+
+    /// Move an unbroken run of nodes after `after` (0 = the start). If the document's unterminated last part stops being last, it takes
+    /// the separator of the part that ends the document now, so two parts never run together.
+    pub fn move_after(&mut self, node_ids: &[u64], after: u64) -> Result<(), String> {
+        if node_ids.is_empty() { return Err("no nodes to move".to_string()); }
+        let mut at = node_ids.iter().map(|&n| self.position(n)).collect::<Result<Vec<_>, _>>()?;
+        at.sort_unstable();
+        at.dedup();
+        if at.windows(2).any(|w| w[1] != w[0] + 1) { return Err("the nodes to move must be next to each other".to_string()); }
+        if node_ids.contains(&after) { return Err("a run cannot be moved after one of its own nodes".to_string()); }
+        if after != 0 { self.position(after)?; }
+        let open_end = |s: &str| s.len() == s.trim_end().len();
+        let old_last = self.segments.last().filter(|s| open_end(&s.text)).map(|s| s.node_id);
+        let run: Vec<Segment> = self.segments.drain(at[0]..=at[at.len() - 1]).collect();
+        let to = if after == 0 { 0 } else { self.position(after)? + 1 };
+        self.segments.splice(to..to, run);
+        if let Some(id) = old_last {
+            let (was, end) = (self.position(id)?, self.segments.len() - 1);
+            if was != end {
+                let text = &self.segments[end].text;
+                let separator = text[text.trim_end().len()..].to_string();
+                if !separator.is_empty() {
+                    self.segments[end].text.truncate(self.segments[end].text.len() - separator.len());
+                    self.segments[was].text.push_str(&separator);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Write the rendering to its file, only if the file still is what the graph was built from (or last wrote).
     pub fn sync_to_file(&mut self) -> Result<String, String> {
         let path = self.file_path.clone().ok_or("this document has no file")?;
@@ -107,6 +179,12 @@ pub enum SourceOp {
     Edit { graph_id: u64, node_id: u64, #[serde(default)] text: Option<String>, #[serde(default)] insert_after: bool },
     Render { graph_id: u64 },
     Sync { graph_id: u64 },
+    /// the nodes whose text contains `query` (exact), with their byte positions
+    Find { graph_id: u64, query: String },
+    /// paragraphs and markdown sections as runs of nodes, with byte positions
+    Outline { graph_id: u64 },
+    /// move an unbroken run of nodes (a sentence, a paragraph, a section) after another node; 0 = to the start
+    Move { graph_id: u64, node_ids: Vec<u64>, after: u64 },
 }
 
 fn stored(modality: &str, graph_id: u64) -> std::path::PathBuf {
@@ -156,6 +234,8 @@ fn mentions_elsewhere(modality: &str, name: &str, except_graph: u64) -> Vec<serd
 pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::Value, String> {
     let mut elsewhere = Vec::new();
     let mut edited = String::new();
+    let mut found = serde_json::Value::Null;
+    let at = |d: &SourceDocument, id: u64| d.positions().into_iter().find(|p| p.0 == id).map(|p| serde_json::json!({ "node_id": id, "start_byte": p.1, "end_byte": p.2, "start_line": p.3, "end_line": p.4 }));
     let (graph_id, d, rendered, affected) = match op {
         SourceOp::Import { file_path, kind } => {
             let text = std::fs::read_to_string(&file_path).map_err(|e| format!("{file_path}: {e}"))?;
@@ -189,6 +269,27 @@ pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::V
             let text = d.render();
             (graph_id, d, Some(text), Vec::new())
         }
+        SourceOp::Find { graph_id, query } => {
+            let d = load(modality, graph_id)?;
+            if query.is_empty() { return Err("nothing to look for".to_string()); }
+            found = serde_json::Value::Array(d.segments.iter().filter(|s| s.text.contains(&query)).filter_map(|s| at(&d, s.node_id)).collect());
+            (graph_id, d, None, Vec::new())
+        }
+        SourceOp::Outline { graph_id } => {
+            let d = load(modality, graph_id)?;
+            let span = |ids: &[u64]| serde_json::json!({ "node_ids": ids, "from": ids.first().and_then(|&i| at(&d, i)), "to": ids.last().and_then(|&i| at(&d, i)) });
+            found = serde_json::json!({
+                "paragraphs": d.paragraphs().iter().map(|p| span(p)).collect::<Vec<_>>(),
+                "sections": d.sections().iter().map(|(h, level, ids)| serde_json::json!({ "heading_node": h, "level": level, "span": span(ids) })).collect::<Vec<_>>(),
+            });
+            (graph_id, d, None, Vec::new())
+        }
+        SourceOp::Move { graph_id, node_ids, after } => {
+            let mut d = load(modality, graph_id)?;
+            d.move_after(&node_ids, after)?;
+            save(modality, graph_id, &d)?;
+            (graph_id, d, None, Vec::new())
+        }
         SourceOp::Sync { graph_id } => {
             let mut d = load(modality, graph_id)?;
             d.sync_to_file()?;
@@ -196,7 +297,7 @@ pub fn run(modality: &str, op: SourceOp, starts: Starts) -> Result<serde_json::V
             (graph_id, d, None, Vec::new())
         }
     };
-    Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected, "affected_elsewhere": elsewhere, "edited": edited }))
+    Ok(serde_json::json!({ "graph_id": graph_id, "file_path": d.file_path, "nodes": d.segments, "rendered": rendered, "affected": affected, "affected_elsewhere": elsewhere, "edited": edited, "found": found }))
 }
 
 /// The parts of a record-shaped file: FASTA records, SDF molecules, otherwise every line (formats whose unit is the line, or XML / JSON
@@ -291,6 +392,21 @@ mod tests {
     fn an_edit_names_the_parts_that_mention_it() {
         let d = build("fn a() {}\nfn b() { a() }\nfn ab() {}\n", &[(1, "a".into()), (2, "b".into()), (3, "ab".into())], None);
         assert_eq!(mentions(&d, "a", 1), vec![2], "whole words only");
+    }
+
+    #[test]
+    fn paragraphs_and_sections_move_without_running_together() {
+        let t = "# A\none.\n\n# B\ntwo. three.";
+        let mut d = build_at(t, &sentence_starts(t), None);
+        let sections = d.sections();
+        assert_eq!(sections.len(), 2);
+        d.move_after(&sections[1].2, 0).unwrap();
+        assert_eq!(d.render(), "# B\ntwo. three.\n\n# A\none.");
+        assert!(d.move_after(&[1, 3], 0).is_err(), "not next to each other");
+        let p = build_at(t, &sentence_starts(t), None);
+        assert_eq!(p.paragraphs().len(), 2);
+        let last = p.positions().last().copied().unwrap();
+        assert_eq!((last.2, last.4), (t.len(), 5));
     }
 
     #[test]
