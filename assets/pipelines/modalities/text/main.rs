@@ -10393,9 +10393,9 @@ fn parse_cli_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     serde_json::from_value(inner).map_err(|e| e.to_string())
 }
 
-#[path = "../../shared/supplied_records.rs"]
 #[path = "../../shared/source_graph.rs"]
 mod source_graph; // 2026-12-13: graph-first editing
+#[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes
 #[path = "../../shared/ozone_serve.rs"]
 mod ozone_serve;

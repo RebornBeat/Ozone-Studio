@@ -1945,6 +1945,7 @@ impl Default for CodeModalityOutput {
             query_result: None,
             link_metrics: None,
             cross_file: None,
+            source: None,
             // were missing (rust_parse 2026-11-25, similarity 2026-11-26): a compile error, found in review 2026-11-26
             rust_parse: None,
             similarity: None,

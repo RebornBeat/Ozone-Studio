@@ -22,12 +22,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 
-#[path = "../../../../shared/contracts/k_validation.rs"]
 #[allow(dead_code)]
 mod itm; // Longley-Rice (NTIA reference port)
 mod p528; // ITU-R P.528-5 aeronautical paths
 mod p1546; // ITU-R P.1546-6 point-to-area
 mod p1546_tables; // generated: the tabulated field strengths
+#[path = "../../../../shared/contracts/k_validation.rs"]
+#[allow(dead_code)]
 mod k_validation; // the one vote primitive
 #[path = "../../shared/supplied_records.rs"]
 mod supplied_records; // 2026-12-03: unread supplied lists become SuppliedRecord nodes

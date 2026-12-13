@@ -142,7 +142,8 @@ impl SourceDocument {
                 let text = &self.segments[end].text;
                 let separator = text[text.trim_end().len()..].to_string();
                 if !separator.is_empty() {
-                    self.segments[end].text.truncate(self.segments[end].text.len() - separator.len());
+                    let kept = text.len() - separator.len();
+                    self.segments[end].text.truncate(kept);
                     self.segments[was].text.push_str(&separator);
                 }
             }
