@@ -122,6 +122,30 @@ pub enum GaitDataSource {
     C3D             { file_path: String, marker_set: MarkerSet },
     IMU_Sequence    { files: Vec<String>, sensor_placement: Vec<SensorPlacement> },
     Synthetic       { gait_type: GaitType, speed_ms: f64, step_length_m: f64 },
+    /// measured stride timing, one stride per line (the PhysioNet gait-in-neurodegenerative-disease `.ts` layout): elapsed time, left and
+    /// right stride (s), left and right swing (s, %), left and right stance (s, %), double support (s, %)
+    StrideIntervals { file_path: String },
+}
+
+/// Medians over the strides of one walk.
+struct StrideTiming { strides: usize, stride: f64, stride_cv_pct: f64, stance_pct: [f64; 2], double_support_pct: f64, symmetry: f64 }
+
+fn stride_timing(text: &str) -> std::result::Result<StrideTiming, String> {
+    let rows: Vec<Vec<f64>> = text.lines().filter_map(|l| {
+        let v: Vec<f64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        (v.len() == 13).then_some(v)
+    }).collect();
+    if rows.len() < 3 { return Err("fewer than three stride lines of 13 numbers".to_string()); }
+    let median = |column: usize| { let mut v: Vec<f64> = rows.iter().map(|r| r[column]).collect(); v.sort_by(f64::total_cmp); let n = v.len(); (v[(n - 1) / 2] + v[n / 2]) / 2.0 };
+    let (left, right) = (median(1), median(2));
+    let stride = (left + right) / 2.0;
+    if !(stride > 0.0) { return Err("the stride times are not positive".to_string()); }
+    let mean = rows.iter().map(|r| r[1]).sum::<f64>() / rows.len() as f64;
+    let sd = (rows.iter().map(|r| (r[1] - mean).powi(2)).sum::<f64>() / (rows.len() - 1) as f64).sqrt();
+    let (sl, sr) = (median(3), median(4));
+    Ok(StrideTiming { strides: rows.len(), stride, stride_cv_pct: 100.0 * sd / mean, stance_pct: [median(9), median(10)], double_support_pct: median(12),
+        // 1 = the two swing times are equal; 0 = one limb does not swing
+        symmetry: 1.0 - (sl - sr).abs() / ((sl + sr) / 2.0).max(1e-9) })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2450,6 +2474,26 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
 
         KinematicsModalityAction::AnalyzeGait { data, gait_type } => {
             // HONESTY (audit K1/K2): recorded sources (BVH / C3D / IMU) were "analysed" by building a SYNTHETIC gait cycle with default 1.2 m/s — fabricated analysis of data that was never read. Only the explicitly labelled Synthetic generator remains.
+            if let GaitDataSource::StrideIntervals { file_path } = &data {
+                return Ok(match std::fs::read_to_string(file_path).map_err(|e| format!("{file_path}: {e}")).and_then(|t| stride_timing(&t)) {
+                    Ok(m) => {
+                        let cycle_id = executor.generate_id();
+                        let gait_cycle = GaitCycle { cycle_id, gait_type: gait_type.clone(), duration_sec: m.stride, speed_ms: f64::NAN, step_length_m: f64::NAN, stride_length_m: f64::NAN,
+                            cadence_steps_per_min: Some(120.0 / m.stride), symmetry_index: Some(m.symmetry), ..Default::default() };
+                        let phase = |limb: LimbIdentifier, name: &str, kind: GaitPhaseType, from: f64, to: f64| GaitPhase { phase_id: executor.generate_id(), cycle_id, phase_name: name.into(), phase_type: kind, start_percent: from, end_percent: to, limb, duration_sec: m.stride * (to - from) / 100.0, ..Default::default() };
+                        let phases = vec![
+                            phase(LimbIdentifier::Left_Leg, "stance", GaitPhaseType::Stance, 0.0, m.stance_pct[0]), phase(LimbIdentifier::Left_Leg, "swing", GaitPhaseType::Swing, m.stance_pct[0], 100.0),
+                            phase(LimbIdentifier::Right_Leg, "stance", GaitPhaseType::Stance, 0.0, m.stance_pct[1]), phase(LimbIdentifier::Right_Leg, "swing", GaitPhaseType::Swing, m.stance_pct[1], 100.0),
+                        ];
+                        let notes = vec![
+                            format!("measured over {} strides (medians): stride {:.3} s, stride time varies {:.1}%, double support {:.1}%", m.strides, m.stride, m.stride_cv_pct, m.double_support_pct),
+                            "each limb's phases are given from its own heel strike; speed and step length are not in the file".to_string(),
+                        ];
+                        KinematicsModalityOutput { success: true, analysis: Some(KinematicsAnalysisResult { analysis_id: executor.generate_id(), source_description: format!("Stride intervals: {file_path}"), system_type: KinematicsSystemType::HumanBiomechanics, gait_cycles: vec![gait_cycle], gait_phases: phases, processing_notes: notes, ..Default::default() }), ..Default::default() }
+                    }
+                    Err(e) => failed(e),
+                });
+            }
             if !matches!(&data, GaitDataSource::Synthetic { .. }) {
                 return Ok(KinematicsModalityOutput { success: false, error: Some("gait analysis of recorded data (BVH/C3D/IMU) is not implemented: the file was NOT read; only the explicitly synthetic gait generator (GaitDataSource::Synthetic) runs".to_string()), ..Default::default() });
             }
@@ -2458,6 +2502,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                 GaitDataSource::BVH { file_path } => format!("BVH gait: {}", file_path),
                 GaitDataSource::C3D { file_path, .. } => format!("C3D gait: {}", file_path),
                 GaitDataSource::IMU_Sequence { files, .. } => format!("IMU gait: {} sensors", files.len()),
+                GaitDataSource::StrideIntervals { file_path } => format!("Stride intervals: {file_path}"),
                 GaitDataSource::Synthetic { speed_ms, step_length_m, .. } =>
                     format!("Synthetic {:?} gait: {:.1}m/s step={:.2}m", gait_type, speed_ms, step_length_m),
             };
@@ -2511,6 +2556,7 @@ async fn execute_action(input: KinematicsModalityAction) -> Result<KinematicsMod
                     gait_cycles: vec![gait_cycle],
                     gait_phases: phases,
                     step_events,
+                    processing_notes: vec!["the phase boundaries and step events of a synthetic cycle are textbook reference values, not measurements".to_string()],
                     ..Default::default()
                 }),
                 ..Default::default()
