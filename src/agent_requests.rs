@@ -173,6 +173,10 @@ pub async fn request_and_await(
     };
     let waiting_since = now_secs();
     let limit = absent_after_secs();
+    // 2026-12-13: once given up on, an agent is not waited for again until it asks — every call of a walk was paying the limit in full
+    if limit > 0 && target != "*" && given_up().lock().unwrap_or_else(|e| e.into_inner()).contains(&target) {
+        return Err(format!("agent '{target}' is not there: it was given up on and has not asked for its requests since; request {id} stays open"));
+    }
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         if let Some(v) = rx.borrow().clone() {
@@ -187,6 +191,7 @@ pub async fn request_and_await(
             _ = tick.tick() => {
                 if target != "*" {
                     if let Some(silent) = agent_absent(now_secs(), last_poll(&target), waiting_since, limit) {
+                        given_up().lock().unwrap_or_else(|e| e.into_inner()).insert(target.clone());
                         // The request stays open (a late answer is still recorded). The caller treats this as a failed model and takes
                         // the next one of the user's chain.
                         return Err(format!("agent '{target}' is not there: it has not asked for its requests for {silent} s (limit {limit} s, OZONE_AGENT_ABSENT_SECS); request {id} stays open"));
@@ -201,6 +206,7 @@ pub async fn request_and_await(
 pub fn report(id: &str, by: &str, result: Value, device_id: Option<u64>) -> Result<Value, String> {
     // reporting an answer is being there too
     polls().lock().unwrap_or_else(|e| e.into_inner()).insert(by.to_string(), now_secs());
+    given_up().lock().unwrap_or_else(|e| e.into_inner()).remove(by);
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     ensure_loaded(&mut s);
     let e = s
@@ -243,6 +249,12 @@ fn last_poll(agent: &str) -> Option<u64> {
     polls().lock().unwrap_or_else(|e| e.into_inner()).get(agent).copied()
 }
 
+/// Agents a request has already given up on; cleared the moment they ask or report.
+fn given_up() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static G: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    G.get_or_init(Default::default)
+}
+
 /// How long an agent may go without asking for its requests before it counts as not there. `OZONE_AGENT_ABSENT_SECS`, default 300;
 /// 0 = never (the request waits for ever, i.e. no fallback for agents).
 fn absent_after_secs() -> u64 {
@@ -263,6 +275,7 @@ fn agent_absent(now: u64, last_poll: Option<u64>, waiting_since: u64, limit: u64
 /// Pending requests an agent may answer (addressed to it, or `*` for a walk it participates in).
 pub fn pending_for(agent: &str) -> Vec<Value> {
     polls().lock().unwrap_or_else(|e| e.into_inner()).insert(agent.to_string(), now_secs());
+    given_up().lock().unwrap_or_else(|e| e.into_inner()).remove(agent);
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     ensure_loaded(&mut s);
     let mut out: Vec<Value> = s
