@@ -1507,6 +1507,19 @@ async fn resolve_review_route(
 }
 
 async fn execute_pipeline(
+    state: State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    req: Json<PipelineRequest>,
+) -> Json<PipelineResponse> {
+    // the host's internal token = a pipeline calling back: it belongs to the caller's task and may not wait on its own parent
+    if vault_internal_ok(&headers) {
+        let trace = headers.get("x-ozone-trace").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        return crate::pipeline::gate::as_nested(trace, execute_pipeline_inner(state, req)).await;
+    }
+    execute_pipeline_inner(state, req).await
+}
+
+async fn execute_pipeline_inner(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PipelineRequest>,
 ) -> Json<PipelineResponse> {
@@ -5445,7 +5458,10 @@ async fn orchestrate(
             let outcome = match prepared {
                 Ok((orchestrator, request)) => {
                     let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
-                    Ok(crate::OzoneRuntime::output_from_response(crate::pipeline::gate::with_scope(project, workspace, orchestrator.orchestrate(request)).await))
+                    if let Some(t) = crate::trace::current_trace() {
+                        crate::pipeline::gate::bind_trace_scope(&t.trace_id, project, workspace);
+                    }
+                    Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await))
                 }
                 Err(e) => Err(e),
             };
@@ -5547,7 +5563,10 @@ async fn orchestrate(
         let outcome = match prepared {
             Ok((orchestrator, request)) => {
                     let (project, workspace) = (request.project_id.unwrap_or(0), request.workspace_id.unwrap_or(0));
-                    Ok(crate::OzoneRuntime::output_from_response(crate::pipeline::gate::with_scope(project, workspace, orchestrator.orchestrate(request)).await))
+                    if let Some(t) = crate::trace::current_trace() {
+                        crate::pipeline::gate::bind_trace_scope(&t.trace_id, project, workspace);
+                    }
+                    Ok(crate::OzoneRuntime::output_from_response(orchestrator.orchestrate(request).await))
                 }
             Err(e) => Err(e),
         };
@@ -7632,7 +7651,12 @@ mod excluded_chain_id_tests {
 /// Chain: a walk's trace → the walk's user-facing chain (primary = base config, then `[models.fallback]`); any other trace (graph_on_link,
 /// loops) → `[models.meta_fallback]` (lib.rs: detached meta work). Failures are returned as failures (the caller pauses and retries).
 /// Every call is captured under its real call-site name.
-async fn model_call(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+async fn model_call(state: State<Arc<AppState>>, headers: axum::http::HeaderMap, body: Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let trace = body.0.get("trace_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    crate::pipeline::gate::as_nested(trace, model_call_nested(state, headers, body)).await
+}
+
+async fn model_call_nested(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
     if !vault_internal_ok(&headers) {
         return jx_err("this route accepts only the host's internal token (a pipeline's nested call site)");
     }

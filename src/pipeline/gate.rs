@@ -46,19 +46,49 @@ pub enum CallPriority {
     Loop,
 }
 
+// THE HIERARCHY (operator 2026-12-13): global ceiling → workspace → project → task → the calls that task makes (pipelines, graph building).
+// A call is admitted only when EVERY level above it has room; levels without a cap of their own are bounded by what is above them.
 tokio::task_local! {
-    /// (project id, workspace id) the work belongs to; 0 = none. Like the call tier, a `tokio::spawn`ed future does not inherit it.
-    pub static CALL_SCOPE: (u64, u64);
+    /// work with no trace of its own (a graph-building job): its lane and where it belongs
+    static OWN_LANE: (String, u64, u64);
+    /// set for a call that came back from a running pipeline (which already holds a slot): the trace it belongs to
+    static NESTED: String;
 }
 
-/// Run `f` as work of this project / workspace, so their lane caps apply to the pipeline calls it makes.
-pub async fn with_scope<F: std::future::Future>(project_id: u64, workspace_id: u64, f: F) -> F::Output {
-    CALL_SCOPE.scope((project_id, workspace_id), f).await
+/// trace id → (project id, workspace id); 0 = none. Keyed by trace so spawned futures and nested calls of the task keep their place.
+fn trace_scopes() -> &'static Mutex<HashMap<String, (u64, u64)>> {
+    static M: std::sync::OnceLock<Mutex<HashMap<String, (u64, u64)>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
 }
 
-/// The lane a call waits in: its task's (the walk's trace), in order of arrival.
-fn current_lane() -> String {
-    crate::trace::current_trace().map(|t| t.trace_id).unwrap_or_else(|| "untraced".to_string())
+/// Said once where a walk starts: everything under this trace counts against this project and workspace.
+pub fn bind_trace_scope(trace_id: &str, project_id: u64, workspace_id: u64) {
+    trace_scopes().lock().unwrap().insert(trace_id.to_string(), (project_id, workspace_id));
+}
+
+/// Run `f` as one task's lane in this project / workspace (for work that has no trace).
+pub async fn in_lane<F: std::future::Future>(lane: String, project_id: u64, workspace_id: u64, f: F) -> F::Output {
+    OWN_LANE.scope((lane, project_id, workspace_id), f).await
+}
+
+/// Run `f` as a call made from inside a running pipeline of this trace.
+pub async fn as_nested<F: std::future::Future>(trace_id: String, f: F) -> F::Output {
+    NESTED.scope(trace_id, f).await
+}
+
+/// (task lane, project, workspace, nested) of the call being made
+fn current_place() -> (String, u64, u64, bool) {
+    let nested = NESTED.try_with(|t| t.clone()).ok();
+    if let Ok((lane, p, w)) = OWN_LANE.try_with(|v| v.clone()) {
+        return (lane, p, w, nested.is_some());
+    }
+    let lane = nested.clone().filter(|t| !t.is_empty()).or_else(|| crate::trace::current_trace().map(|t| t.trace_id)).unwrap_or_else(|| "untraced".to_string());
+    let (p, w) = trace_scopes().lock().unwrap().get(&lane).copied().unwrap_or((0, 0));
+    (lane, p, w, nested.is_some())
+}
+
+fn has_room(scopes: &[String], used: &HashMap<String, usize>, caps: &HashMap<String, usize>) -> bool {
+    scopes.iter().all(|s| caps.get(s).map_or(true, |cap| used.get(s).copied().unwrap_or(0) < *cap))
 }
 
 /// Next waiter of one tier: the head of each lane whose scope has room; among those the lane served longest ago (ties: arrival).
@@ -66,7 +96,7 @@ fn next_in_tier(tier: &VecDeque<Waiter>, served: &HashMap<String, u64>, used: &H
     let mut seen = std::collections::HashSet::new();
     let mut best: Option<(u64, u64, usize)> = None;
     for (pos, w) in tier.iter().enumerate() {
-        if !seen.insert(w.lane.as_str()) || caps.get(&w.scope).is_some_and(|cap| used.get(&w.scope).copied().unwrap_or(0) >= *cap) {
+        if !seen.insert(w.lane.as_str()) || !has_room(&w.scopes, used, caps) {
             continue;
         }
         let key = (served.get(&w.lane).copied().unwrap_or(0), w.seq, pos);
@@ -79,8 +109,9 @@ fn next_in_tier(tier: &VecDeque<Waiter>, served: &HashMap<String, u64>, used: &H
 
 struct Waiter {
     lane: String,
-    /// "global", "project:<id>" or "workspace:<id>" — the scope whose cap it counts against
-    scope: String,
+    /// every level it counts against below the global ceiling: its workspace, its project
+    scopes: Vec<String>,
+    nested: bool,
     priority: CallPriority,
     seq: u64,
     enqueued_at: Instant,
@@ -162,11 +193,6 @@ impl OrderedPipelineGate {
         self.dispatch(&mut g);
     }
 
-    fn scope_of(g: &GateInner) -> String {
-        let (project, workspace) = CALL_SCOPE.try_with(|s| *s).unwrap_or((0, 0));
-        [format!("project:{project}"), format!("workspace:{workspace}")].into_iter().find(|k| g.caps.contains_key(k)).unwrap_or_else(|| "global".to_string())
-    }
-
     fn grant(g: &mut GateInner, w: Waiter) {
         if w.tx.is_closed() {
             return; // cancelled while queued: it takes no slot
@@ -174,7 +200,9 @@ impl OrderedPipelineGate {
         g.active += 1;
         g.total_executed += 1;
         g.grants += 1;
-        *g.used.entry(w.scope.clone()).or_insert(0) += 1;
+        for s in &w.scopes {
+            *g.used.entry(s.clone()).or_insert(0) += 1;
+        }
         g.served.insert(w.lane, g.grants);
         g.total_wait_ms_peak = g.total_wait_ms_peak.max(w.enqueued_at.elapsed().as_millis() as u64);
         let _ = w.tx.send(());
@@ -183,19 +211,13 @@ impl OrderedPipelineGate {
     /// Fill free slots: User → Lane → Loop; inside a tier one lane per task, turns taken, arrival order kept within a lane.
     fn dispatch(&self, g: &mut GateInner) {
         while g.active < self.max_active {
-            // STARVATION BOUND: the oldest aged waiter goes first (it is also the head of its lane)
+            // STARVATION BOUND: the oldest aged waiter goes first (it is also the head of its lane) — within the ceiling and the caps
             let aged = g.waiters.iter().enumerate()
-                .flat_map(|(t, q)| q.iter().enumerate().map(move |(p, w)| (w.seq, t, p, w.enqueued_at)))
-                .filter(|x| x.3.elapsed() >= self.age_grant())
-                .min_by_key(|x| x.0);
-            if let Some((_, t, pos, _)) = aged {
-                if let Some(w) = g.waiters[t].remove(pos) {
-                    g.total_overflow_grants += 1;
-                    Self::grant(g, w);
-                }
-                continue;
-            }
-            let next = (0..3).find_map(|t| next_in_tier(&g.waiters[t], &g.served, &g.used, &g.caps).map(|p| (t, p)));
+                .flat_map(|(t, q)| q.iter().enumerate().map(move |(p, w)| (t, p, w)))
+                .filter(|(_, _, w)| w.enqueued_at.elapsed() >= self.age_grant() && has_room(&w.scopes, &g.used, &g.caps))
+                .min_by_key(|(_, _, w)| w.seq)
+                .map(|(t, p, _)| (t, p));
+            let next = aged.or_else(|| (0..3).find_map(|t| next_in_tier(&g.waiters[t], &g.served, &g.used, &g.caps).map(|p| (t, p))));
             let Some((t, pos)) = next else { return };
             if let Some(w) = g.waiters[t].remove(pos) {
                 Self::grant(g, w);
@@ -207,24 +229,26 @@ impl OrderedPipelineGate {
     pub async fn admit(&self, priority: CallPriority) -> AdmissionTicket<'_> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let seq = self.next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let scope = {
+        let (lane, project, workspace, nested) = current_place();
+        let scopes = vec![format!("workspace:{workspace}"), format!("project:{project}")];
+        {
             let mut g = self.inner.lock().unwrap();
             g.total_enqueued += 1;
-            let scope = Self::scope_of(&g);
-            g.waiters[tier_index(priority)].push_back(Waiter { lane: current_lane(), scope: scope.clone(), priority, seq, enqueued_at: Instant::now(), tx });
+            g.waiters[tier_index(priority)].push_back(Waiter { lane, scopes: scopes.clone(), nested, priority, seq, enqueued_at: Instant::now(), tx });
             self.dispatch(&mut g);
-            scope
-        };
+        }
         let _ = rx.await; // the sender is in the queue (or already fired), so the wake-up cannot be lost
-        AdmissionTicket { scope, enqueued_at: Instant::now(), gate: self }
+        AdmissionTicket { scopes, enqueued_at: Instant::now(), gate: self }
     }
 
     /// Release a slot of this scope and hand free slots to the next waiters.
-    fn release(&self, scope: &str) {
+    fn release(&self, scopes: &[String]) {
         let mut g = self.inner.lock().unwrap();
         g.active = g.active.saturating_sub(1);
-        if let Some(n) = g.used.get_mut(scope) {
-            *n = n.saturating_sub(1);
+        for s in scopes {
+            if let Some(n) = g.used.get_mut(s) {
+                *n = n.saturating_sub(1);
+            }
         }
         self.dispatch(&mut g);
     }
@@ -241,7 +265,8 @@ impl OrderedPipelineGate {
         for t in 0..3 {
             let mut pos = 0;
             while pos < g.waiters[t].len() {
-                let aged = g.waiters[t][pos].enqueued_at.elapsed() >= self.age_grant();
+                // only a nested call may pass the ceiling: its parent holds a slot and waits for it, so no release can ever come
+                let aged = g.waiters[t][pos].nested && g.waiters[t][pos].enqueued_at.elapsed() >= self.age_grant();
                 if !aged {
                     pos += 1;
                     continue;
@@ -335,7 +360,7 @@ pub struct GateSnapshot {
 /// to the next waiter in order. Forgetting to release would wedge the gate,
 /// so the ticket releases on Drop.
 pub struct AdmissionTicket<'a> {
-    scope: String,
+    scopes: Vec<String>,
     enqueued_at: Instant,
     gate: &'a OrderedPipelineGate,
 }
@@ -348,7 +373,7 @@ impl AdmissionTicket<'_> {
 
 impl Drop for AdmissionTicket<'_> {
     fn drop(&mut self) {
-        self.gate.release(&self.scope);
+        self.gate.release(&self.scopes);
     }
 }
 
@@ -357,7 +382,7 @@ mod tests {
     use super::*;
 
     fn waiter(lane: &str, scope: &str, seq: u64) -> Waiter {
-        Waiter { lane: lane.into(), scope: scope.into(), priority: CallPriority::User, seq, enqueued_at: Instant::now(), tx: tokio::sync::oneshot::channel().0 }
+        Waiter { lane: lane.into(), scopes: vec![scope.into()], nested: false, priority: CallPriority::User, seq, enqueued_at: Instant::now(), tx: tokio::sync::oneshot::channel().0 }
     }
 
     #[test]
@@ -433,10 +458,10 @@ mod tests {
         let held = gate.admit(CallPriority::User).await;
 
         let g = gate.clone();
-        let waiter = tokio::spawn(async move {
+        let waiter = tokio::spawn(as_nested(String::new(), async move {
             let _t = g.admit(CallPriority::Loop).await;
             true
-        });
+        }));
         while gate.snapshot().queued[2] < 1 {
             tokio::task::yield_now().await;
         }

@@ -519,28 +519,24 @@ impl PipelineConfig {
             .collect()
     }
 
-    /// The lane pool a file belongs to and how many of its lanes may work at once: project, else workspace, else global.
-    pub fn lane_pool(&self, project_id: u64, workspace_id: u64) -> (String, usize) {
-        if let Some(n) = self.graph_lanes_project.get(&project_id.to_string()) {
-            return (format!("project:{project_id}"), (*n).max(1));
-        }
-        if let Some(n) = self.graph_lanes_workspace.get(&workspace_id.to_string()) {
-            return (format!("workspace:{workspace_id}"), (*n).max(1));
-        }
-        ("global".to_string(), self.graph_lanes.max(1))
+    /// The capped levels above a piece of work, outermost first: its workspace, then its project (only those with a cap of their own).
+    pub fn levels(&self, project_id: u64, workspace_id: u64) -> Vec<(String, usize)> {
+        [(&self.graph_lanes_workspace, "workspace", workspace_id), (&self.graph_lanes_project, "project", project_id)]
+            .into_iter()
+            .filter_map(|(caps, level, id)| caps.get(&id.to_string()).map(|n| (format!("{level}:{id}"), (*n).max(1))))
+            .collect()
     }
 }
 
 #[cfg(test)]
-mod lane_pool_tests {
+mod lane_level_tests {
     #[test]
-    fn project_wins_over_workspace_and_global() {
+    fn a_project_sits_under_its_workspace() {
         let mut c = super::PipelineConfig::default();
-        assert_eq!(c.lane_pool(7, 3), ("global".to_string(), 4));
-        c.graph_lanes_workspace.insert("3".into(), 2);
-        assert_eq!(c.lane_pool(7, 3), ("workspace:3".to_string(), 2));
+        assert!(c.levels(7, 3).is_empty(), "no own cap: only the global ceiling");
         c.graph_lanes_project.insert("7".into(), 0);
-        assert_eq!(c.lane_pool(7, 3), ("project:7".to_string(), 1), "a cap of 0 would stop the work: at least one lane");
+        c.graph_lanes_workspace.insert("3".into(), 2);
+        assert_eq!(c.levels(7, 3), vec![("workspace:3".to_string(), 2), ("project:7".to_string(), 1)], "both apply, workspace first; 0 would stop the work");
     }
 }
 

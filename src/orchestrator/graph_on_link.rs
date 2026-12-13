@@ -418,20 +418,24 @@ pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, t
         });
     }
 
-    // 3. one lane per (scope pool, modality), made when its first job arrives: arrival order within a lane, one job at a time there. A pool
-    // is the global one, or a workspace's / project's own (`PipelineConfig::lane_pool`); its cap bounds how many of its lanes work together.
-    // Nothing is dropped; a long document holds only its own lane.
+    // 3. one lane per (workspace, project, modality), made when its first job arrives: arrival order within a lane, one job at a time there.
+    // A job holds a permit at each capped level above it (workspace, then project) and one of the graph-job limit, itself never above the
+    // global pipeline ceiling; its pipeline calls pass the gate under the same levels. A long document holds only its own lane.
     tokio::spawn(async move {
-        let ceiling = Arc::new(tokio::sync::Semaphore::new(lanes.graph_lanes.max(1))); // over every pool
+        let ceiling = Arc::new(tokio::sync::Semaphore::new(lanes.graph_lanes.clamp(1, lanes.max_concurrent_pipelines.max(1)))); // graph jobs, never above the global ceiling
         let mut pools: std::collections::HashMap<String, Arc<tokio::sync::Semaphore>> = std::collections::HashMap::new();
-        let mut open: std::collections::HashMap<(String, String), tokio::sync::mpsc::UnboundedSender<Job>> = std::collections::HashMap::new();
+        let mut open: std::collections::HashMap<(u64, u64, String), tokio::sync::mpsc::UnboundedSender<Job>> = std::collections::HashMap::new();
         while let Some(job) = rx.recv().await {
             let modality = crate::types::modality::ModalityType::from_path(&job.path).path_name().to_string();
-            let (pool, cap) = lanes.lane_pool(job.project_id, job.workspace_id);
-            let slots = pools.entry(pool.clone()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(cap))).clone();
-            let lane = open.entry((pool, modality)).or_insert_with(|| {
+            // outermost level first; a job holds a permit at every capped level above it (one order everywhere: no deadlock)
+            let mut levels = Vec::new();
+            for (key, cap) in lanes.levels(job.project_id, job.workspace_id) {
+                levels.push(pools.entry(key).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(cap))).clone());
+            }
+            levels.push(ceiling.clone());
+            let lane = open.entry((job.workspace_id, job.project_id, modality)).or_insert_with(|| {
                 let (lane_tx, lane_rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
-                spawn_lane(store.clone(), executor.clone(), tasks.clone(), lane_rx, tx.clone(), slots, ceiling.clone());
+                spawn_lane(store.clone(), executor.clone(), tasks.clone(), lane_rx, tx.clone(), levels);
                 lane_tx
             });
             let _ = lane.send(job);
@@ -439,16 +443,19 @@ pub fn spawn(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, t
     });
 }
 
-fn spawn_lane(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>, mut rx: tokio::sync::mpsc::UnboundedReceiver<Job>, retry_tx: tokio::sync::mpsc::UnboundedSender<Job>, slots: Arc<tokio::sync::Semaphore>, ceiling: Arc<tokio::sync::Semaphore>) {
+fn spawn_lane(store: Arc<dyn StoreAccess>, executor: Arc<dyn PipelineExecutor>, tasks: Arc<RwLock<TaskManager>>, mut rx: tokio::sync::mpsc::UnboundedReceiver<Job>, retry_tx: tokio::sync::mpsc::UnboundedSender<Job>, levels: Vec<Arc<tokio::sync::Semaphore>>) {
     tokio::spawn(crate::pipeline::gate::with_priority(
         crate::pipeline::gate::CallPriority::Loop,
         crate::keyword_program::with_origin(crate::keyword_program::Origin::actor("graph-on-link"), async move {
             let mut attempts: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
             while let Some(job) = rx.recv().await {
-                let _slot = slots.acquire().await; // the scope's lane, then the global ceiling (always this order: no deadlock); never closed
-                let _global = ceiling.acquire().await;
+                let mut held = Vec::new(); // workspace, project, graph ceiling; never closed
+                for level in &levels {
+                    held.push(level.acquire().await);
+                }
                 wait_for_memory().await;
-                if let Err(e) = process_job(&*store, &*executor, &tasks, &job).await {
+                let lane = format!("graph:{}", job.container_id); // one task per file
+                if let Err(e) = crate::pipeline::gate::in_lane(lane, job.project_id, job.workspace_id, process_job(&*store, &*executor, &tasks, &job)).await {
                     // NO SKIP (operator 2026-11-11): a job that did not finish is NOT left for "the next trigger". It is re-queued after a growing delay
                     // (5 s doubling, held at 60 s) and retried until it succeeds; the failure stays visible in the ledger row (`failed_*`) meanwhile.
                     // Re-queued from a side task so one failing file never blocks the files behind it.
