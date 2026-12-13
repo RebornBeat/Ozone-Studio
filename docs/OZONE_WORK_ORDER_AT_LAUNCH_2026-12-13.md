@@ -167,3 +167,44 @@ branch per AMT node, one step per blueprint step, one task per capability gap. I
 
 ## 14. Calibration on real data (operator 2026-12-13)
 Tests on made-up signals can be wrong in the same way as the code. For every modality: real file from ~/ozone-data/real, reference value from an installed library, then calibrate; re-label each register row (real / invented / canned / dropped) from that evidence and judge the 314 removed functions against it.
+
+### 14a. Real data on disk (~/ozone-data/real, listed in its manifest.tsv) → modality, independent reference
+| files | modality | reference to compare with (installed in a tool venv unless said) |
+|---|---|---|
+| image/, depth/ (Middlebury pairs with disparity) | image, depth, video (video/) | OpenCV; the published disparity |
+| mesh/, cad/ (STEP, FCStd) | 3D, CAD | trimesh; CAD solid volume: no library installed |
+| geo/ (Natural Earth) | geospatial | no pyproj/shapely: published country areas |
+| bio/ (phiX174 GenBank + FASTA, human HBA) | dna, proteomics, biology | biopython |
+| chem/ (caffeine SDF) | chemistry | RDKit |
+| robot/ (r2d2 URDF) | kinematics | URDF's own numbers; no robotics library installed |
+| network/ (karate) | network | networkx (published graph properties) |
+| hyper/ (Indian Pines cube + class map) | hyperspectral — reference spectra = mean of each labelled class, so MapChemistry is testable | numpy; the class map |
+| eeg/ (Kara One) | eeg, BCI | mne; no motor-imagery set on disk, so BCI left/right is NOT testable here |
+| radar/ (S1 sets), antenna/ (NTIA 5G) | radar, electromagnetic | numpy/scipy; the sets' own labels |
+| thermal/ (tids, FLIR tags) | thermal | FLIR metadata |
+| imu/ (UCI HAR) | IMU | numpy; activity labels |
+| control/ (coupled electric drives) | control | numpy/scipy |
+| speech/, librispeech_*/ | audio, sound, voice | scipy.signal; transcripts |
+| pcb/ (KiCad) | CAD / electronics | the file's own netlist |
+No real files for: sonar, haptic, animal sound, math (use published identities), text and code (the repository itself).
+
+Data still needed (nothing is downloaded without the operator's go): path-loss tables for P.528 / P.1546 / Longley-Rice; motor-imagery
+EEG with labels; sonar and haptic recordings; a sourced body-segment table and gait phase reference; tools for CAD solid volume.
+
+## 15. Fixed tables and flat files that belong in the graph (as the voice Lexicon moved) — scanned 2026-12-13, none changed yet
+Rules that judge (must nominate only; add a yes/no call site):
+- [ ] task_manager ethics check: substring list ("harm" also matches "pharmacy") subtracting an invented score. Judge it; no score.
+- [ ] uidocument SUSPICIOUS (8 injection regexes): keep as nominators, judge each hit.
+- [ ] text CUES and TAXONOMY (fixed entity labels): confirm they only nominate; labels extensible from the graph.
+Knowledge that should be graph data with its source, extensible and searchable:
+- [ ] kinematics body-segment mass table (no source stated).
+- [ ] biology ENTITIES / CONVERSIONS, eeg event TYPES, chemistry ELEMENTS, shared AMINO_ACIDS.
+- [ ] voice number words (ONES / TENS) and text / math stopwords: per language, from the Lexicon.
+- [ ] code keyword lists (per language) and uidocument embedded rule files (css / html / svg / a11y / android .json).
+Flat stores still on disk instead of the graph:
+- [ ] consciousness pipelines: experiences, identity, emotional_state / baseline / history, reflections, relationships, core_memories,
+      gate_decisions, feedback_data, playback_data, collective_data (.json), several read by more than one pipeline.
+- [ ] host logs and ledgers (.jsonl, about 40): decide which are append-only logs and which are knowledge to graph (keyword hits,
+      methodology refinement, model ledger, marketplace inbox, judgment samples).
+- [ ] library_tab favorites.json, workspace_tab workspaces.json, spss model.json.
+Fine as they are: published constants (key profiles, XML entities, protocol flags, note names), package manifests read as input.
