@@ -144,7 +144,7 @@ pub fn volumes(faces: &[Skin]) -> Vec<Result<f64, String>> {
         }
         let total_segs = segs.iter().filter(|s| group.contains(&s.0)).count().max(1);
         let lone: usize = group.iter().map(|&f| unpaired[f]).sum();
-        out.push(if lone * 100 > total_segs {
+        out.push(if lone > 0 {
             Err(format!("{} faces do not close: {lone} of {total_segs} boundary segments have no neighbour", group.len()))
         } else if clash {
             Err(format!("{} faces cannot be oriented consistently", group.len()))
