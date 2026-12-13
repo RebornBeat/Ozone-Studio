@@ -324,7 +324,7 @@ pub fn build_ext(dom: &Dom, facts: &Facts, mode: RelationMode, include_context: 
     let mode_name = if mode == RelationMode::Host { "host" } else { "semantic" };
     let bounds = json!({
         "nodes": nodes.len(), "edges": edges.len(),
-        "max_nodes": MAX_NODES, "max_edges": MAX_EDGES,
+        
         "truncated": !truncation.is_empty(), "truncation": truncation,
         "unmapped_relations": unmapped,
         "geometry": {"with": with_geom, "without": without_geom, "reason_when_absent": geometry_reason},
