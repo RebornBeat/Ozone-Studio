@@ -26,7 +26,7 @@
  * USAGE   node tools/agent-responder/responder.mjs --agent claude-code [--engine claude] [--once] [--dry-run]
  *         node tools/agent-responder/responder.mjs --agent zcode        [--engine zcode]
  * ENV     OZONE_HOST, OZONE_CONTEXT_DIR, OZONE_MCP_LINK_ROOTS (passed to ozone-mcp); RESPONDER_POLL_MS (5000);
- *         RESPONDER_ENGINE_TIMEOUT_MS (1800000); RESPONDER_ZCODE_BIN (default: the built ZCode CLI under ~/Projects/ZCode);
+ *         RESPONDER_ENGINE_TIMEOUT_MS (1800000); RESPONDER_CONCURRENCY (1; engine runs at once, 1-8, each is a headless process); RESPONDER_ZCODE_BIN (default: the built ZCode CLI under ~/Projects/ZCode);
  *         RESPONDER_ENGINE_ARGV (JSON array: a custom engine, prompt on stdin, answer on stdout — used by the tests).
  */
 import { spawn } from "node:child_process";
@@ -329,11 +329,11 @@ export class McpClient {
 
 const log = (event, o = {}) => console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...o }));
 
-export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen }) {
+export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen, concurrency = 1 }) {
   let rows;
   try { rows = JSON.parse(await mcp.tool("ozone_agent_requests", {})).requests ?? []; }
   catch (e) { log("poll_failed", { error: String(e.message).slice(0, 300) }); return { answered: 0, polled: false }; }
-  let answered = 0;
+  const work = [];
   for (const row of rows) {
     if (!row?.id || seen.has(row.id)) continue;
     if (!isAnswerable(row)) {
@@ -344,19 +344,28 @@ export async function processOnce({ mcp, agent, engine, timeoutMs, dryRun, seen 
     const parts = modelCallParts(row.input);
     if (!parts.instruction) { seen.add(row.id); log("skipped_empty_instruction", { id: row.id }); continue; }
     if (dryRun) { seen.add(row.id); log("would_answer", { id: row.id, instruction_chars: parts.instruction.length, context_chars: parts.context.length, engine: engine.name }); continue; }
-    log("answering", { id: row.id, engine: engine.name, instruction_chars: parts.instruction.length, context_chars: parts.context.length });
-    const r = await engine.run(parts, { timeoutMs });
-    const result = shapeReport(r.ok ? r.text : "", r.ok ? undefined : r.error);
-    try {
-      await mcp.tool("ozone_agent_report", { id: row.id, result });
-      seen.add(row.id); answered++;
-      log("reported", { id: row.id, success: result.success !== false, answer_chars: result.response?.length ?? 0, ms: r.ms ?? null, error: result.error ?? undefined });
-    } catch (e) {
-      // completed is final: a second report is refused — do not answer it again either way
-      seen.add(row.id);
-      log("report_refused", { id: row.id, error: String(e.message).slice(0, 300) });
-    }
+    seen.add(row.id); // claimed now: a slow answer is not started a second time by the next poll
+    work.push({ row, parts });
   }
+  let answered = 0;
+  // a small worker pool: up to `concurrency` engine runs at once (each is one headless process; mind the memory of the machine)
+  const worker = async () => {
+    while (work.length) {
+      const { row, parts } = work.shift();
+      log("answering", { id: row.id, engine: engine.name, instruction_chars: parts.instruction.length, context_chars: parts.context.length });
+      const r = await engine.run(parts, { timeoutMs });
+      const result = shapeReport(r.ok ? r.text : "", r.ok ? undefined : r.error);
+      try {
+        await mcp.tool("ozone_agent_report", { id: row.id, result });
+        answered++;
+        log("reported", { id: row.id, success: result.success !== false, answer_chars: result.response?.length ?? 0, ms: r.ms ?? null, error: result.error ?? undefined });
+      } catch (e) {
+        // completed is final: a second report is refused — it is never answered again either way
+        log("report_refused", { id: row.id, error: String(e.message).slice(0, 300) });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(work.length, concurrency)) }, worker));
   return { answered, polled: true };
 }
 
@@ -532,11 +541,12 @@ async function main() {
   const pollMs = Number(process.env.RESPONDER_POLL_MS || 5000);
   const timeoutMs = Number(process.env.RESPONDER_ENGINE_TIMEOUT_MS || 1800000);
   const seen = new Set();
-  log("started", { agent: a.agent, engine: engineName, pollMs, once: a.once, dryRun: a.dryRun });
+  const concurrency = Math.max(1, Math.min(8, Number(process.env.RESPONDER_CONCURRENCY || 1) || 1));
+  log("started", { agent: a.agent, engine: engineName, pollMs, concurrency, once: a.once, dryRun: a.dryRun });
   const stop = () => { log("stopping"); mcp.stop(); process.exit(0); };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
   do {
-    await processOnce({ mcp, agent: a.agent, engine, timeoutMs, dryRun: a.dryRun, seen });
+    await processOnce({ mcp, agent: a.agent, engine, timeoutMs, dryRun: a.dryRun, seen, concurrency });
     if (a.once) break;
     await new Promise((r) => setTimeout(r, pollMs));
   } while (true);

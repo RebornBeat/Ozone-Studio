@@ -61,7 +61,7 @@ Keep it running with your service manager. `service/ozone-agent-responder@.servi
 name); on macOS use a launchd agent and on Windows a Task Scheduler task that runs the same command at logon.
 
 Env: `OZONE_HOST`, `OZONE_CONTEXT_DIR`, `OZONE_MCP_LINK_ROOTS` (passed to ozone-mcp), `RESPONDER_POLL_MS` (5000),
-`RESPONDER_ENGINE_TIMEOUT_MS` (1800000), `RESPONDER_ZCODE_MODEL`, `RESPONDER_ZCODE_CMD`, `RESPONDER_CLAUDE_BIN`, `XDG_STATE_HOME`.
+`RESPONDER_ENGINE_TIMEOUT_MS` (1800000), `RESPONDER_CONCURRENCY` (1; 1 to 8 answers at once, each a headless process, mind the memory), `RESPONDER_ZCODE_MODEL`, `RESPONDER_ZCODE_CMD`, `RESPONDER_CLAUDE_BIN`, `XDG_STATE_HOME`.
 
 ## How the ZCode engine is isolated (and why)
 
@@ -89,6 +89,14 @@ database and settings are **never read, written or locked** by this tool. The pr
 * **Claude engine, real:** a headless run answered a one-word question in ~1.7 s.
 * **ZCode engine, real:** signed in through the browser flow as the account owner; **GLM-5.4 at reasoning level `max` answered in 17 s**
   through the app's bundled CLI in the responder's own data folder (probe results of the other models: see the commit message).
+
+## Measured live (2026-12-12, restarted host)
+
+* The host sends **about 40 or more model calls for a one-line prompt** (text normalisation, methodologies, votes, graph work), and each is a separate headless
+  answer (about 2 to 7 s for Claude, longer for a large prompt on GLM-5.4 max), so a walk through this path takes minutes, not seconds. Run two
+  answers at once with `RESPONDER_CONCURRENCY=2` (a timing test shows two 700 ms answers overlap). Calls that exclude `claude-code` by design
+  (the text votes) fall to ZCode, so a ZCode responder on a max-reasoning model answers every one of them: pick the model with that in mind
+  (`--probe` compares them).
 
 ## Not verified
 

@@ -187,3 +187,24 @@ test("the CLI runs against the responder's own data folder, never the user's, an
   const t = hostModelEntry("zcode");
   assert.match(t, /model_type = "mcp"/); assert.match(t, /api_endpoint = "mcp:agent:zcode"/); assert.match(t, /identifier = "zcode"/);
 });
+
+test("with concurrency 2 two answers run at the same time; with 1 they run one after the other", async () => {
+  const mk = async (concurrency) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "responder-test-"));
+    const reqs = ["ar-1111111111111111", "ar-2222222222222222"].map((id) => ({ id, status: "pending", tool: "agent_x", input: { kind: "model_call", instruction: "Say hi." } }));
+    const { script, reports } = fakeHost(dir, reqs);
+    fakeEngine(dir, `process.stdin.on('data',()=>{});process.stdin.on('end',()=>setTimeout(()=>process.stdout.write('ok\\n'),700));`);
+    const mcp = new McpClient(process.execPath, [script], process.env);
+    await mcp.start();
+    const t0 = Date.now();
+    const r = await processOnce({ mcp, agent: "x", engine: { name: "custom", run: ENGINES.custom }, timeoutMs: 20000, dryRun: false, seen: new Set(), concurrency });
+    const ms = Date.now() - t0;
+    mcp.stop();
+    assert.equal(r.answered, 2);
+    assert.equal(fs.readFileSync(reports, "utf8").trim().split("\n").length, 2);
+    return ms;
+  };
+  const serial = await mk(1), parallel = await mk(2);
+  assert.ok(serial >= 1350, `serial ${serial} ms`);
+  assert.ok(parallel < serial - 400, `parallel ${parallel} ms vs serial ${serial} ms`);
+});
