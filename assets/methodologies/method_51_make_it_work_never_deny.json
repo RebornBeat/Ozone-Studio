@@ -1,0 +1,51 @@
+{
+  "name": "make-it-work-never-deny",
+  "description": "When something does not work, build the working behaviour; refusing, stubbing or reporting it as unsupported is not a fix.",
+  "principles": [
+    {
+      "statement": "A failing capability is closed only when it does the real work on real input. Returning 'unsupported', an empty result or a refusal leaves it open.",
+      "rationale": "A modality review was answered by denying each failing case instead of implementing it; the operator rejected that as self-sabotage.",
+      "applicability": [
+        "skip",
+        "stub",
+        "unsupported",
+        "implement"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Name the missing piece",
+      "description": "State which input, decoder, model call or tool is missing, then build or connect it. If only a person can supply it, leave the item open and say exactly what is needed.",
+      "when_to_apply": "A test or action fails or reports not implemented."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A proposed change makes a failure disappear by narrowing what is accepted.",
+      "action": "Reject it. Keep acceptance as it was and implement the case.",
+      "priority": 1,
+      "exceptions": []
+    },
+    {
+      "condition": "The case truly cannot be done now (missing data, device or credential).",
+      "action": "Record it as open with the exact blocker; never mark it done or not applicable.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "A fix is claimed.",
+      "action": "Show the real input, the output and an expected value from an independent source.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "skip",
+    "stub",
+    "unsupported",
+    "implement",
+    "capability",
+    "fix"
+  ]
+}

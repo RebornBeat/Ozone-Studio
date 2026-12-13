@@ -1,0 +1,62 @@
+{
+  "name": "compact-technical-documents-without-loss",
+  "description": "Many status, design and ledger documents are consolidated into current ones without losing any open item, ruling or reason.",
+  "principles": [
+    {
+      "statement": "Compaction is verified by coverage: every open item, decision, constraint and superseded design in the sources maps to a place in the result.",
+      "rationale": "Stale and overlapping documents hide open work; rewriting from memory drops it.",
+      "applicability": [
+        "compaction",
+        "documentation",
+        "ledger",
+        "superseded"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Extract verbatim first",
+      "description": "Collect open-item lines with file and line number by script, then merge; check the count of mapped against collected.",
+      "when_to_apply": "Before rewriting or archiving any document."
+    },
+    {
+      "name": "Current over history",
+      "description": "The newest ruling governs; keep the older one with its date as superseded, never silently merged.",
+      "when_to_apply": "Two documents disagree."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A source line has no home in the compacted result.",
+      "action": "Do not archive the source until it has one.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "tools/state_capture"
+      ]
+    },
+    {
+      "condition": "A claim in a document is checkable in code.",
+      "action": "Verify it against the code graph and tests before carrying it as true.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "ozone_callgraph_system"
+      ]
+    },
+    {
+      "condition": "Sources are archived.",
+      "action": "Keep them in the repository; never delete them as part of compaction.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "compaction",
+    "documentation",
+    "ledger",
+    "superseded",
+    "document",
+    "review"
+  ]
+}

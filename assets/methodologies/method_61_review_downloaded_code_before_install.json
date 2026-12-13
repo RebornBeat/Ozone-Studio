@@ -1,0 +1,56 @@
+{
+  "name": "review-downloaded-code-before-install",
+  "description": "Tools, pipelines and packages from a peer or the internet are quarantined, security-reviewed, shown to the operator and only then installed.",
+  "principles": [
+    {
+      "statement": "Arrival is not trust: a matching hash proves the bytes are the offered bytes, not that they are safe.",
+      "rationale": "Tools and pipelines are recorded but not fetched over P2P until a review step exists.",
+      "applicability": [
+        "security",
+        "download",
+        "quarantine",
+        "p2p"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Quarantine, inspect, report, approve",
+      "description": "Fetch to an isolated folder; inspect source, scripts, network and file access and embedded secrets; never execute during review.",
+      "when_to_apply": "Any incoming executable content."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "Review finds a problem or cannot read the content.",
+      "action": "Do not install; show the finding.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "security-mcp"
+      ]
+    },
+    {
+      "condition": "Review passes.",
+      "action": "Install only on the operator's explicit approval and record hash, source and verdict.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "A new version arrives.",
+      "action": "Review it again; approval does not carry over.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "security",
+    "download",
+    "quarantine",
+    "p2p",
+    "tool",
+    "pipeline",
+    "supply chain",
+    "review"
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "name": "learn-unfamiliar-formats-and-documents",
+  "description": "Reverse-engineering tools may help understand an opaque file or binary and feed documentation, within authority and with findings marked by how they were learned.",
+  "principles": [
+    {
+      "statement": "Inferred structure is a hypothesis until a round trip or an independent reader confirms it.",
+      "rationale": "The operator asked whether reverse engineering can help compaction and understanding; its usefulness is to be measured, not assumed.",
+      "applicability": [
+        "reverse engineering",
+        "format",
+        "binary",
+        "understanding"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Hypothesis, parse, confirm",
+      "description": "Propose the layout, parse many real samples, keep the failures.",
+      "when_to_apply": "A format or legacy artefact has no documentation."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "The target is not owned by or authorised for the operator.",
+      "action": "Stop and ask.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "re-mcp"
+      ]
+    },
+    {
+      "condition": "A finding is written into documentation.",
+      "action": "State whether it was read, inferred or confirmed.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "document-mcp"
+      ]
+    }
+  ],
+  "keywords": [
+    "reverse engineering",
+    "format",
+    "binary",
+    "understanding",
+    "documentation"
+  ]
+}

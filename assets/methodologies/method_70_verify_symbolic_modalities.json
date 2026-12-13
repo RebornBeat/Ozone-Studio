@@ -1,0 +1,60 @@
+{
+  "name": "verify-symbolic-modalities",
+  "description": "Text, math and code: exact parsers measure, models judge meaning, and both are checked against independent tools.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "text",
+        "math",
+        "code",
+        "parser"
+      ]
+    },
+    {
+      "statement": "Text windowing applies to text only; structured input is split along its own structure.",
+      "rationale": "A rule written for prose was at risk of being applied to every modality.",
+      "applicability": [
+        "text",
+        "math",
+        "code",
+        "parser"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Independent parity",
+      "description": "Compare parser or solver output with an independent implementation on the same input.",
+      "when_to_apply": "Changing an extractor, solver or parser."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A list was supplied that no node type represents.",
+      "action": "Keep each item as a supplied record rather than dropping it.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "code-mcp",
+        "code-graph-mcp",
+        "document-mcp"
+      ]
+    },
+    {
+      "condition": "A judged step sits inside a synchronous builder.",
+      "action": "Make the call path asynchronous and pass the judge switch through; do not delete the judged step.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "text",
+    "math",
+    "code",
+    "parser",
+    "proof",
+    "modality"
+  ]
+}

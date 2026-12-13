@@ -1,0 +1,52 @@
+{
+  "name": "ozone-operates-on-itself",
+  "description": "Changes to Ozone-Studio are planned, edited, reviewed and recorded through Ozone-Studio, which is one of the systems under review.",
+  "principles": [
+    {
+      "statement": "Work done around the host leaves it without the record, the graph edges or the training signal.",
+      "rationale": "The operator required reviews and edits to run through the host and not through an agent's private notes.",
+      "applicability": [
+        "self-improvement",
+        "live surgery",
+        "orchestrator",
+        "record"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Order, claim, work, report",
+      "description": "Take a work order from the host, claim files, do the work, report evidence back.",
+      "when_to_apply": "Any change while the host is up."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "The host is down.",
+      "action": "Work may proceed, then record every change and finding into it at launch.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "ozone_work_order",
+        "file_claim",
+        "note_add"
+      ]
+    },
+    {
+      "condition": "A step would use a tool directly that the host governs.",
+      "action": "Route it through the host so it is graphed and gated.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "ozone_orchestrate"
+      ]
+    }
+  ],
+  "keywords": [
+    "self-improvement",
+    "live surgery",
+    "orchestrator",
+    "record",
+    "agents"
+  ]
+}

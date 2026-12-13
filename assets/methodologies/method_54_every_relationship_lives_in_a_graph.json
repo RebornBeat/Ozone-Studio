@@ -1,0 +1,53 @@
+{
+  "name": "every-relationship-lives-in-a-graph",
+  "description": "Each connection between code, documents, data, decisions and results is an edge; an edge that cannot be expressed is a gap to model, not to drop.",
+  "principles": [
+    {
+      "statement": "Retrieval and review traverse edges, so a relationship kept only in prose or in a session's memory is invisible to them.",
+      "rationale": "Flat searching repeatedly lost context that a graph traversal would have returned.",
+      "applicability": [
+        "graph",
+        "edge",
+        "relationship",
+        "traversal"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Capture at write time",
+      "description": "When a change, finding or decision is made, link it to what it affects.",
+      "when_to_apply": "Any edit, finding, ruling or test result."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A needed edge type does not exist.",
+      "action": "Add the type and its producer and consumer together; map it for cross-modal use.",
+      "priority": 1,
+      "exceptions": []
+    },
+    {
+      "condition": "An edge would be a self-loop or points at nothing.",
+      "action": "Reject and record why; never keep a dangling edge.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "A review concludes something is unrelated.",
+      "action": "Say which traversal was run; an unsearched relationship is unknown, not absent.",
+      "priority": 3,
+      "exceptions": [],
+      "tools": [
+        "ozone_query"
+      ]
+    }
+  ],
+  "keywords": [
+    "graph",
+    "edge",
+    "relationship",
+    "traversal",
+    "context"
+  ]
+}

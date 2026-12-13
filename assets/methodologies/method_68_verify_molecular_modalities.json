@@ -1,0 +1,61 @@
+{
+  "name": "verify-molecular-modalities",
+  "description": "DNA, chemistry, proteomics and biology: results are compared with public reference records and arithmetic is safe at the edges.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "dna",
+        "chemistry",
+        "proteomics",
+        "biology"
+      ]
+    },
+    {
+      "statement": "Empty, very short and single-symbol sequences are ordinary inputs, not crashes.",
+      "rationale": "An unsigned subtraction in GC skew underflowed when one base outnumbered the other.",
+      "applicability": [
+        "dna",
+        "chemistry",
+        "proteomics",
+        "biology"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Public record parity",
+      "description": "Run a bundled public record with published annotations and compare field by field.",
+      "when_to_apply": "Adding or reviewing an analysis."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A lookup needs an outside database.",
+      "action": "Record the source and accession with the result.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "dna-mcp",
+        "chemistry-mcp",
+        "proteomics-mcp",
+        "connectome-mcp"
+      ]
+    },
+    {
+      "condition": "Differences or ratios are computed on counts.",
+      "action": "Use signed arithmetic and define the zero-denominator result as absent.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "dna",
+    "chemistry",
+    "proteomics",
+    "biology",
+    "sequence",
+    "modality"
+  ]
+}

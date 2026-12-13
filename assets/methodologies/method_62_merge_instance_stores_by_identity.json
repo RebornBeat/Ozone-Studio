@@ -1,0 +1,58 @@
+{
+  "name": "merge-instance-stores-by-identity",
+  "description": "Stores from different instances are merged by name and body hash through the gated peer path; numeric ids are local and files are never copied over each other.",
+  "principles": [
+    {
+      "statement": "Two stores can use the same id for different records.",
+      "rationale": "7,720 of 7,721 shared local ids between two stores held different records.",
+      "applicability": [
+        "merge",
+        "sync",
+        "instance",
+        "p2p"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Inventory, diff, then offer",
+      "description": "Count both sides, list only-here, only-there and differing, then move items through offers the receiver decides.",
+      "when_to_apply": "Before any merge or sync."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "Same name, different body.",
+      "action": "Keep both, labelled by source, and put it to review.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "tools/sync/store_diff.py"
+      ]
+    },
+    {
+      "condition": "Tool registry entries are missing.",
+      "action": "Add by name only; never change an entry the target has; back up first.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "tools/sync/merge_tool_registry.py"
+      ]
+    },
+    {
+      "condition": "User data, blueprints or secrets are involved.",
+      "action": "They do not travel to peers.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "merge",
+    "sync",
+    "instance",
+    "p2p",
+    "store",
+    "production",
+    "identity"
+  ]
+}

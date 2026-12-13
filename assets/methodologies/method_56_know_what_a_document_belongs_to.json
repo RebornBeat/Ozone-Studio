@@ -1,0 +1,47 @@
+{
+  "name": "know-what-a-document-belongs-to",
+  "description": "Before using or merging a document, decide whether it describes this project, another one, or general knowledge, from its content and links.",
+  "principles": [
+    {
+      "statement": "Membership is a judgment over evidence (names, paths, symbols, links), not over which folder a file sits in.",
+      "rationale": "Personal and unrelated material had been written into the project repository.",
+      "applicability": [
+        "document",
+        "project scope",
+        "membership",
+        "privacy"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Evidence then ask",
+      "description": "Nominate by path and symbol overlap; judge yes/no with the passages; keep unknown as unknown.",
+      "when_to_apply": "A file is linked or considered for compaction."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A document is personal or concerns something else.",
+      "action": "Do not merge it into project records and never commit it here.",
+      "priority": 1,
+      "exceptions": []
+    },
+    {
+      "condition": "The document is large.",
+      "action": "Chunk to the reading model's window and combine; never judge from a truncated head.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "document-mcp"
+      ]
+    }
+  ],
+  "keywords": [
+    "document",
+    "project scope",
+    "membership",
+    "privacy",
+    "text"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "name": "verify-signal-modalities",
+  "description": "Audio, sound, voice, sonar, radar, IMU, EEG and BCI: measurements are native, referenced and labelled with their real units.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "audio",
+        "sound",
+        "voice",
+        "sonar"
+      ]
+    },
+    {
+      "statement": "Sample rate, channel layout, units and window come from the file or an explicit declaration; a measurement without them is absent.",
+      "rationale": "An IMU table without a declared column map cannot be read honestly.",
+      "applicability": [
+        "audio",
+        "sound",
+        "voice",
+        "sonar"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Known signal first",
+      "description": "Synthesise a signal whose answer is analytic (tone, step, impulse), compare with an independent implementation, then run real recordings.",
+      "when_to_apply": "Adding or reviewing a signal measure."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A format is not decoded natively.",
+      "action": "Implement the decoder in the modality engine; an outside script is a parity reference only.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "ears-mcp",
+        "cerebrix-mcp"
+      ]
+    },
+    {
+      "condition": "A reply would carry a placeholder field.",
+      "action": "Omit the field.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "An analysis falls back to a weaker method.",
+      "action": "Report the fallback as an error in the result.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "audio",
+    "sound",
+    "voice",
+    "sonar",
+    "radar",
+    "imu",
+    "eeg",
+    "bci",
+    "electromagnetic",
+    "modality"
+  ]
+}

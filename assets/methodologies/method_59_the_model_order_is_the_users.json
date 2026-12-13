@@ -1,0 +1,60 @@
+{
+  "name": "the-model-order-is-the-users",
+  "description": "Which models answer, in what order, and whether anything follows a failure is the user's setting, globally and per workspace, including no fallback at all.",
+  "principles": [
+    {
+      "statement": "One chain serves every call, including nested and agent-step calls; a path that pins a model must still follow the chain when that model fails.",
+      "rationale": "Nested calls stayed pinned to a limited model and agent steps waited for ever while the configured fallbacks were never used.",
+      "applicability": [
+        "model",
+        "fallback",
+        "chain",
+        "rate limit"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Trace every hop",
+      "description": "Record which model was tried, why it failed and which came next.",
+      "when_to_apply": "Any model call that fails."
+    },
+    {
+      "name": "Read the reason where it is written",
+      "description": "Some command-line agents print limit messages on standard output; keep both streams.",
+      "when_to_apply": "A provider process exits with an error."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "The chain is empty.",
+      "action": "Fail with the model's own reason; do not substitute a model.",
+      "priority": 1,
+      "exceptions": []
+    },
+    {
+      "condition": "A rung reports a usage or rate limit.",
+      "action": "Move on and do not retry it first on every later call.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "An agent provider is still polling but slow.",
+      "action": "Keep waiting; only silence marks it absent. Never end work for taking long.",
+      "priority": 3,
+      "exceptions": [],
+      "tools": [
+        "ozone_agent_requests"
+      ]
+    }
+  ],
+  "keywords": [
+    "model",
+    "fallback",
+    "chain",
+    "rate limit",
+    "workspace",
+    "settings",
+    "agent"
+  ]
+}

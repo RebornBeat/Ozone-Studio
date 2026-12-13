@@ -1,0 +1,122 @@
+# Work order for Ozone-Studio at launch — 2026-12-13
+
+Everything still open, for the orchestrator to take as its own work order (its checklist is the record; this file is only the intake).
+Attach with: `ozone_orchestrate` + `attached_files`. Nothing here is done unless it says so.
+
+## 0. Rules that bind every step
+Nothing is dropped: an algorithm is superseded, never removed. No canned or invented values. A rule may only NOMINATE; a yes/no strength-N
+call JUDGES. No secret, key or personal data goes to a model. One commit per fix with explicit paths, saying what was run and what was not.
+
+## 1. Call-site and register rows not yet real (47 rows, read by script from STATIC_VS_CALL_SITES_2026-12-05.md §7)
+For each: build the real behaviour; where a static rule stands in for a judgment, add the call site (docs/ZERO_SHOT_EXPANSION_GUIDE.md,
+docs/ZERO_SHOT_CALL_REGISTRY.md, docs/CALL_SITE_EXPANSION_REVIEW_2026-11-17.md) with its guardrail (window-sized prompt, derived reply budget,
+validated answer, rejections kept, absent over guessed); then test it with expected values from an independent source, then on real data.
+
+- [ ] kinematics — `AnalyzeGait` (INVENTED): `cadence_steps_per_min: 60.0`; a fixed phase list; symmetry 1.0 (synthetic sources only, by design)
+- [ ] kinematics — `AnalyzeBiomechanics` (INVENTED): radius of gyration × 0.3; identity inertia tensor; canned muscle tables
+- [ ] kinematics — `ForwardKinematics` (INVENTED): `a_mm: 100.0 // default link length`; every joint Revolute; manipulability computed and dropped
+- [ ] kinematics — `InverseKinematics` (INVENTED): the same invented chain
+- [ ] kinematics — `ComputeJacobian` (INVENTED): `joint_{i}`, a = 100, every joint Revolute
+- [ ] kinematics — `PlanTrajectory` (INVENTED): `p / 100.0 // simplified` (millimetres used as radians); velocity and effort zero; the graph it loads is unused
+- [ ] kinematics — `CheckSingularities` (INVENTED): a = 100, α = π/2; graph unused
+- [ ] kinematics — `ComputeWorkspace` (INVENTED): a = 150; `reachable_fraction: 0.8`; `dexterous_volume_mm3: vol * 0.3`; `min_reach_mm: max_reach * 0.1`; sweeps joint 0 only
+- [ ] kinematics — hook `OnGraphCreated` (CANNED): state set, no enrichment
+- [ ] CAD — `ComputeMassProps` (INVENTED): density `.unwrap_or(1000.0)`; `surface_area_mm2: 0.0`, centre of gravity at the origin; volume = the bounding box
+- [ ] CAD — `GenerateBOM` (INVENTED): `PART-{n}`, revision "A", `quantity: 1`, `is_make: true`, `level: 0`
+- [ ] CAD — hook `OnGraphCreated` (CANNED): state set, no enrichment
+- [ ] 3D — hook `OnGraphCreated` (CANNED): state set, no enrichment
+- [ ] control — hook `OnGraphCreated` (CANNED): state set, no enrichment
+- [ ] control — hook `OnInferRelationships` (DROPPED): the legacy `infer_semantic_relationships`: no validator, no kept rejections
+- [ ] sonar — `ProcessPing` (INVENTED): `bearing: 0.0`, `timestamp: 0.0`
+- [ ] sonar — `ClassifySignature` (CANNED): a fixed class; `bandwidth_hz: freq_hz * 0.1`
+- [ ] sonar — `ModelPropagation` (INVENTED): 1500 m/s assumed; absorption `0.003·f/1000`; the inputs are not used
+- [ ] radar — `ProcessWeather` (INVENTED): width 2.0, ZDR 0.5, ρhv 0.95
+- [ ] electromagnetic — `EstimateDoA` (INVENTED): "MUSIC (simplified)" is a phase ratio; element spacing 0.5 λ assumed; uncertainty 5.0
+- [ ] electromagnetic — `ModelPropagation` (INVENTED): `hr = 1.5` assumed; P.528 replaced by a line; COST231 applied outside its range
+- [ ] electromagnetic — `DetectInterference` (INVENTED): an arbitrary target node; −100 dBm
+- [ ] electromagnetic — `ComputeCoverage` (INVENTED): every named model silently reduces to free space
+- [ ] haptic — `ClassifyTexture` (INVENTED): scan velocity 10 mm/s assumed
+- [ ] haptic — `AnalyzeForceTorque` (INVENTED): `duration: 0.0`, sample rate 1000 Hz
+- [ ] haptic — `DetectSlip` (INVENTED): μ = 0.5 assumed; velocity × 50; a fixed slip type
+- [ ] thermal — `ComputeEmissivity` (INVENTED): ε = 0.95 assumed; an invented formula; `bb_power` unused
+- [ ] thermal — `DetectAnomalies` (INVENTED): background 293.15 K assumed; `detect_anomalies_adaptive` (`:1176`) exists and is not called
+- [ ] thermal — `ComputeHeatFlux` (INVENTED): 300 K and 0.9 assumed
+- [ ] IMU — `RunAHRS` (INVENTED): EKF and UKF are the Madgwick filter relabelled; constants
+- [ ] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement
+- [ ] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale
+- [ ] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C
+- [ ] network — `SegmentNetwork` (INVENTED): counts 0, type `Unknown`; a default segment for anything unmatched
+- [ ] hyperspectral — `MapChemistry` (INVENTED): all-zero 1×1 maps; the graph is unused
+- [ ] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed
+- [ ] BCI — `ExtractSSVEP` (INVENTED): channel selection never runs; fixed weights
+- [ ] BCI — `GenerateCommand` (INVENTED): latency 20.0 ms, "typical"
+- [ ] text — `CreateChunkGraph` (CANNED): every sentence `SentenceType::Declarative`
+- [ ] code — `SuggestMethodologies` (INVENTED): relevance constants 0.95 / 0.9 / 0.8; pushes without a condition
+- [ ] math — `VerifyStep` (CANNED): `ValidationStatus::Valid` for every assumption
+- [ ] sound — `DetectSoundEvents` (CANNED): `biotic = false` for every event
+- [ ] sound — `ReconstructScene` (INVENTED): indices 0.73 / 0.61 / 0.45 hard-coded
+- [ ] sound — `ExtractSignatures` (INVENTED): 200 ms, 20 kHz and one unit assumed
+- [ ] sound — `ClassifyEcholocation` (INVENTED): harmonics invented; amplitude 0.0
+- [ ] sound — `AnalyzeRepertoire` (INVENTED): stand-in values
+- [ ] geospatial — `ComputeRoute` (INVENTED): speeds 1.4 / 4.0 / 13.9 assumed; length = the straight-line sum
+
+Edited 2026-12-13 (BUILD 2d, not compiled): the hook, cross-link and activity families of the 18 typed pipelines and control's hook.
+Also: unmapped cross-modal edge strings;
+radar/sonar can create self-loops; 9 uncalled model-judgment functions (STATIC_VS_CALL_SITES §3).
+
+## 2. Model chain (operator, 2026-12-13)
+- [x] Pinned nested calls fall down the chain (general/prompt) — edited, build and test pending.
+- [x] An agent that stops polling is passed over (agent_requests, OZONE_AGENT_ABSENT_SECS=300) — edited, build and test pending.
+- [x] Edited (build/test pending): walk chain, meta chain, per-workspace chains, empty = no fallback (pool too), OpenRouter pool, all in Settings.
+- [x] Already existed: a recently failing model is moved to the back of the chain (health reorder).
+- [ ] One retry cap in settings (default 10) across one call's chain and agent steps.
+- [ ] The configured base model is still asked BEFORE the chain: make the user's first entry the first model, if the operator wants that.
+- [x] Edited: agent steps use the same wait, so an absent agent fails the step; the responder keeps polling while busy.
+- [ ] A failed agent STEP is not re-addressed to the next provider in the chain; it pauses and resumes on the same one.
+- [ ] Workspace chain picker by name (the UI takes a workspace id); per-project chains and model.
+- [ ] Verify live: each combination (global, workspace own, workspace none, meta none) with the hop trace.
+- [ ] zcode is OUT of both chains until the operator says otherwise.
+
+## 3. Production store and instances
+- [ ] Operator: build, then `sudo deploy/install-local-production.sh zsei_data target/release/config.toml target/release/zsei_data`.
+- [ ] Methodologies only in the former live store (184) and rule sets (27): through the peer marketplace, operator decides each; never file copy.
+- [ ] 24 methodologies share a name and differ in body between the two stores: review and choose, keep both.
+- [ ] Check config [general] data_dir and that the model entries claude-code / zcode are present.
+- [ ] EU instance: only on the operator's go (inventory both sides with tools/sync first).
+
+## 4. Tools and pipelines over P2P (operator: allowed, but reviewed first)
+- [ ] Today peer_import records approval and fetches nothing for tool / pipeline. Build: fetch into quarantine only; security review with
+  tools/security-mcp (source review, secrets, network and file behaviour) before anything is installed; show the findings; install only on the
+  operator's explicit approval; never run on arrival; hash checked end to end.
+
+## 5. Ozone-Studio as the reviewer of itself
+- [ ] Link the captured transcripts (.ozone-context/transcripts/, git-ignored, redacted by shape only) and CHECKLIST.md; hold every open item
+  in the host's native work order, superseded designs included, each closed only by evidence.
+- [ ] Methodologies: technical-document compaction that loses nothing and knows project from non-project documents (text modality roles and
+  objectives); dead-code review from the code call graph (an unreferenced item may be a missing wire: connect or record it, never just delete);
+  anti-skip / anti-deny review. Verify methodology creation itself works before relying on it.
+- [ ] Reverse-engineering tools as a help for document compaction: assess.
+- [ ] Full test pass: each modality, unit → independent reference → live → real files (~/ozone-data/real); record what cannot be tested.
+
+## 6. Operator's security items
+- [ ] Rotate the OpenRouter key that was once stored as a vault label (it is in the old vault audit).
+- [ ] Rotate the shared-context device key (committed 2026-09-15, on origin/main); decide on history rewrite.
+- [ ] Move the OpenRouter key from config.toml into the vault.
+
+## 7. Methodologies captured 2026-12-13
+`assets/methodologies/method_51` to `method_72` (22 new): make-it-work, no-skips, dead code, graph edges, document compaction, document
+membership, transcript intake, call-site guardrails, model order, edit-then-build, download review, store merge, secrets, installed paths,
+self-operation, six modality-verification families, reverse engineering.
+- [ ] Confirm at first start that the host logs the adoption (the 15 files never registered plus these 22) and that each is retrievable.
+- [ ] Verify their rules are all used in a walk; a rule that does not apply is a refine/split signal, not a reason to drop it.
+- [ ] Check them against the 31 doctrine drafts in docs/evidence/methodology-from-prompts for overlap; refine, never silently duplicate.
+- [ ] Create more through pipeline 12 from the operator's prompts, which also tests methodology creation itself.
+
+## 8. Found while reading history
+- [ ] Operator: change the EU server root password. It was typed in chat (ZCode session) and sat in the local ZCode database; the
+  captured copy under .ozone-context/transcripts is now redacted; not found in any tracked file or in git history.
+
+## 9. Carried over from ZCode's stored checklists
+- [ ] Host model entry `zcode -> mcp:agent:zcode` exists in config; zcode stays out of both chains for now.
+- [ ] Release pipelines current, so walks pass their first text call; then a one-line test walk answered through ozone_agent_report.
+- [ ] Manejard follow-ups, only when the operator asks: domain and certbot SSL, createsuperuser, celery worker and beat units.

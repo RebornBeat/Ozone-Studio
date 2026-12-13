@@ -85,3 +85,18 @@ The tarball ships the host only. If the VPS should run the modality
 pipeline fleet, also copy `target/pipelines/release/` to
 `/opt/ozone-studio/pipelines/` and re-run `./ozone-studio doctor` — it
 reports how many pipeline binaries it can see.
+
+## Local production install (this machine)
+
+One path for production, the same as the server: **`/opt/ozone-studio`** (binary, `assets/`, `pipelines/`, `zsei_data/`, `config.toml`).
+
+```bash
+tools/build_guarded.sh . build --release        # the host
+scripts/build-pipelines.sh                       # the pipelines
+sudo deploy/install-local-production.sh <base data folder> <config.toml>
+cd /opt/ozone-studio && ./ozone-studio
+```
+
+It copies; the source folders are not changed. Records of another store are **never** brought in by copying files: every store numbers its
+own containers, so the same id is a different record. Bring methodologies over through the peer marketplace (offer, your download decision,
+re-hashed and imported through the normal create path, nothing overwritten); identity is name + body hash (`tools/sync/store_diff.py`).

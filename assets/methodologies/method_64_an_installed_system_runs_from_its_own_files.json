@@ -1,0 +1,47 @@
+{
+  "name": "an-installed-system-runs-from-its-own-files",
+  "description": "A production install must not read binaries, assets, pipelines or data from a source checkout.",
+  "principles": [
+    {
+      "statement": "A compile-time source path silently wins on the build machine and hides a broken install.",
+      "rationale": "The executor's first pipeline candidate was the repository's build folder.",
+      "applicability": [
+        "deployment",
+        "production",
+        "install",
+        "paths"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Test with the checkout out of reach",
+      "description": "Verify the installed program's opened paths are under its own prefix.",
+      "when_to_apply": "After packaging or installing."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "An install would overwrite an existing store.",
+      "action": "Refuse.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "deploy/install-local-production.sh"
+      ]
+    },
+    {
+      "condition": "The base data must be chosen among several stores.",
+      "action": "Decide from measured content, copy, and leave originals untouched.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "deployment",
+    "production",
+    "install",
+    "paths",
+    "packaging"
+  ]
+}

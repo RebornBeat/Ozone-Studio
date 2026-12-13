@@ -1,0 +1,62 @@
+{
+  "name": "verify-spatial-modalities",
+  "description": "3D, CAD, depth, geospatial and kinematics: geometry is checked against shapes with known answers, in declared frames and units.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "3d",
+        "cad",
+        "depth",
+        "geospatial"
+      ]
+    },
+    {
+      "statement": "Frame, handedness, unit and datum travel with every coordinate.",
+      "rationale": "Values from different frames combine silently and look plausible.",
+      "applicability": [
+        "3d",
+        "cad",
+        "depth",
+        "geospatial"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Known solid first",
+      "description": "Cube, sphere, known route or joint chain: check area, volume, distance and angles exactly, then real files.",
+      "when_to_apply": "Adding or reviewing a geometric measure."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A heavy engine is needed.",
+      "action": "Run one at a time and release it after.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "cad-mcp",
+        "threed-mcp",
+        "mesh-mcp",
+        "geospatial-mcp"
+      ]
+    },
+    {
+      "condition": "A unit or frame is unknown.",
+      "action": "Keep it unknown; never assume.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "3d",
+    "cad",
+    "depth",
+    "geospatial",
+    "kinematics",
+    "mesh",
+    "modality"
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "name": "verify-network-control-haptic",
+  "description": "Network, control and haptic: behaviour is checked against analytic systems and nothing is actuated or probed without authority.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "network",
+        "control",
+        "haptic",
+        "security"
+      ]
+    },
+    {
+      "statement": "Analysis of a plant or a network is separate from acting on it; acting is governed and asks first.",
+      "rationale": "These modalities can touch devices and other people's machines.",
+      "applicability": [
+        "network",
+        "control",
+        "haptic",
+        "security"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Analytic system first",
+      "description": "Second-order responses, small graphs with known paths, known waveforms.",
+      "when_to_apply": "Adding or reviewing a measure."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "An action would reach a device or host.",
+      "action": "Require the operator's scope and approval.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "terminal-mcp",
+        "android-mcp",
+        "security-mcp"
+      ]
+    },
+    {
+      "condition": "Only analysis is asked.",
+      "action": "Read only; no probing.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "network",
+    "control",
+    "haptic",
+    "security",
+    "modality"
+  ]
+}

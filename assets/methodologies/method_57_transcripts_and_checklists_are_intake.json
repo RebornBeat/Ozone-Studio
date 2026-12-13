@@ -1,0 +1,57 @@
+{
+  "name": "transcripts-and-checklists-are-intake",
+  "description": "Every instruction given in any agent session becomes a tracked item in Ozone's own work order, including superseded designs that still need finalising.",
+  "principles": [
+    {
+      "statement": "The host's graph-native work order is the record; chat history and checklist files are sources to ingest, redacted, not the place state lives.",
+      "rationale": "Requirements given to one agent were lost when another took over or when context was compacted.",
+      "applicability": [
+        "transcript",
+        "checklist",
+        "requirements",
+        "work order"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Redact then link",
+      "description": "Strip keys, tokens and passwords (including ones typed in prose) before any transcript is linked or sent to a model.",
+      "when_to_apply": "Capturing agent transcripts."
+    },
+    {
+      "name": "Operator words are primary",
+      "description": "Take requirements from what the operator wrote, not from an agent's summary of it.",
+      "when_to_apply": "Building the item list."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A requirement appears in a transcript with no matching work item.",
+      "action": "Create the item with a pointer to the turn.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "ozone_work_order",
+        "ozone_link"
+      ]
+    },
+    {
+      "condition": "An item is closed.",
+      "action": "Require evidence; an agent saying done is not evidence.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "ozone_task_get"
+      ]
+    }
+  ],
+  "keywords": [
+    "transcript",
+    "checklist",
+    "requirements",
+    "work order",
+    "handoff",
+    "superseded"
+  ]
+}

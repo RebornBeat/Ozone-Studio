@@ -1,0 +1,61 @@
+{
+  "name": "dead-code-is-a-missing-wire",
+  "description": "An unreferenced item is first treated as possibly unwired capability, verified on the code graph before anything is removed.",
+  "principles": [
+    {
+      "statement": "Unreferenced does not mean useless: check the call graph, registries, string-dispatched names and tables before judging it.",
+      "rationale": "15 of 59 bundled methodologies were never registered because the index did not list them; a label-based cleanup would have deleted working content.",
+      "applicability": [
+        "dead code",
+        "call graph",
+        "ast",
+        "unused"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Graph before delete",
+      "description": "Build the AST call graph, list items with no incoming edge, then for each search for by-name dispatch, config and docs that intend it to be called.",
+      "when_to_apply": "Any cleanup, refactor or review that finds unused code or files."
+    },
+    {
+      "name": "Ask what it was for",
+      "description": "Read the block; salvage behaviour into the live path; record a verdict per item.",
+      "when_to_apply": "Before moving or removing anything."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "An item has no caller but a design or registry names it.",
+      "action": "Wire it in and test it.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "ozone_callgraph_system",
+        "ozone_callgraph_files"
+      ]
+    },
+    {
+      "condition": "It is superseded in design but the replacement is not built and gated.",
+      "action": "Keep it as legacy; add no new work to it.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "It is replaced by a built, tested path.",
+      "action": "Remove only with a ledger entry naming the replacement.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "dead code",
+    "call graph",
+    "ast",
+    "unused",
+    "wiring",
+    "refactor",
+    "code"
+  ]
+}

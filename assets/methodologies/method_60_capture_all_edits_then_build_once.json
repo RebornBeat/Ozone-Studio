@@ -1,0 +1,57 @@
+{
+  "name": "capture-all-edits-then-build-once",
+  "description": "When several changes are pending, finish the edits first and verify them in one build pass; a build is not progress on the open list.",
+  "principles": [
+    {
+      "statement": "Repeated rebuilds on a small machine consume hours that edits needed; but an unbuilt edit is still unverified and is reported as such.",
+      "rationale": "The operator stopped a rebuild loop and asked for all edits captured before the next build.",
+      "applicability": [
+        "build",
+        "edit",
+        "verification",
+        "compile"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Edit, parse-check, list, then build",
+      "description": "Use a parser check per edit, keep the list of unverified edits, build once under the memory guard, fix, report.",
+      "when_to_apply": "Multi-file work."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A compile error class is found.",
+      "action": "Search the whole tree for the same class before rebuilding.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "tools/edit_check"
+      ]
+    },
+    {
+      "condition": "The build runs on a memory-limited machine.",
+      "action": "One job at a time under a memory limit.",
+      "priority": 2,
+      "exceptions": [],
+      "tools": [
+        "tools/build_guarded.sh"
+      ]
+    },
+    {
+      "condition": "A code hook was added but never compiled.",
+      "action": "Treat it as not existing until built and tested.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "build",
+    "edit",
+    "verification",
+    "compile",
+    "memory",
+    "workflow"
+  ]
+}

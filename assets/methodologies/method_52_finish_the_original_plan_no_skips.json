@@ -1,0 +1,50 @@
+{
+  "name": "finish-the-original-plan-no-skips",
+  "description": "Work follows the whole plan in order; a shortcut that removes planned work is a regression, not progress.",
+  "principles": [
+    {
+      "statement": "A planned step is done, explicitly superseded by a built replacement, or still open. There is no fourth state.",
+      "rationale": "A follow-up handling change was shipped as a skip of the planner and had to be reworked so follow-ups are acted on AND planning continues.",
+      "applicability": [
+        "plan",
+        "checklist",
+        "skip",
+        "completion"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Diff plan against result",
+      "description": "Before reporting completion, walk the original list item by item with its evidence.",
+      "when_to_apply": "At the end of any multi-item run, and after every interruption or context compaction."
+    },
+    {
+      "name": "Do not return after each edit",
+      "description": "Work the whole open list and report once; a report is not a stopping point while items remain.",
+      "when_to_apply": "A long directive with many parts."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A change makes the run shorter by not doing a step.",
+      "action": "Treat as a defect unless the operator ordered it removed.",
+      "priority": 1,
+      "exceptions": []
+    },
+    {
+      "condition": "New work interrupts the plan.",
+      "action": "Capture both; finish or explicitly park the earlier one with its state written down.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "plan",
+    "checklist",
+    "skip",
+    "completion",
+    "work order",
+    "interruption"
+  ]
+}

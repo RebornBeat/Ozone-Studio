@@ -1,0 +1,55 @@
+{
+  "name": "expand-call-sites-with-guardrails",
+  "description": "Where a static rule stands in for a judgment, add a model call that judges, with rails that keep a bad answer from changing data.",
+  "principles": [
+    {
+      "statement": "Rules nominate, calls judge, deterministic code measures. Arithmetic, parsing and identity stay deterministic.",
+      "rationale": "Static word lists decided meaning in several pipelines; an inserted judged block also went unbuilt because it was never compiled.",
+      "applicability": [
+        "zero-shot",
+        "call site",
+        "guardrail",
+        "judgment"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Guardrail checklist",
+      "description": "Real evidence in the prompt; sized to the model window; reply budget derived from the items; validated against the allowed set; yes/no strength-N; rejections stored; no default when unanswered; visible switch default on; registered in the call-site registry.",
+      "when_to_apply": "Adding or reviewing any call site."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "An edit introduces or touches a heuristic that decides meaning.",
+      "action": "Record it in the expansion review and build the call beside the rule.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "docs/ZERO_SHOT_CALL_REGISTRY.md",
+        "docs/STATIC_LOGIC_REGISTRY.md"
+      ]
+    },
+    {
+      "condition": "The answer is garbled, empty or offers several candidates.",
+      "action": "Hold it for review; never drop it and never pick the first.",
+      "priority": 2,
+      "exceptions": []
+    },
+    {
+      "condition": "A faster or cheaper path is added.",
+      "action": "Add it beside the existing one and keep both as training signal.",
+      "priority": 3,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "zero-shot",
+    "call site",
+    "guardrail",
+    "judgment",
+    "static rule",
+    "validation"
+  ]
+}

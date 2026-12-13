@@ -1,0 +1,60 @@
+{
+  "name": "verify-imaging-modalities",
+  "description": "Image, video, thermal, hyperspectral and UI documents: pixel and band values are read correctly for every layout and bit depth before anything is inferred.",
+  "principles": [
+    {
+      "statement": "Each modality claim is tested against a value computed independently of the code under test, then on real files.",
+      "rationale": "Self-consistent tests passed while real input failed.",
+      "applicability": [
+        "image",
+        "video",
+        "thermal",
+        "hyperspectral"
+      ]
+    },
+    {
+      "statement": "Interleave, byte order, bit depth, calibration and band wavelengths are read from the data; temperature or reflectance without calibration is not reported.",
+      "rationale": "A hyperspectral review found cases that were refused instead of read.",
+      "applicability": [
+        "image",
+        "video",
+        "thermal",
+        "hyperspectral"
+      ]
+    }
+  ],
+  "heuristics": [
+    {
+      "name": "Synthetic cube first",
+      "description": "Write a tiny image or cube with chosen values in each layout, read it back exactly, then real captures.",
+      "when_to_apply": "Adding a format or measure."
+    }
+  ],
+  "decision_rules": [
+    {
+      "condition": "A layout is refused.",
+      "action": "Implement it.",
+      "priority": 1,
+      "exceptions": [],
+      "tools": [
+        "visual-mcp",
+        "craft-mcp"
+      ]
+    },
+    {
+      "condition": "A judgment about content is needed.",
+      "action": "Ask a model that can see the data, with the measurements; never infer it from the file name.",
+      "priority": 2,
+      "exceptions": []
+    }
+  ],
+  "keywords": [
+    "image",
+    "video",
+    "thermal",
+    "hyperspectral",
+    "uidocument",
+    "camera",
+    "modality"
+  ]
+}
