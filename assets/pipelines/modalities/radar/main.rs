@@ -539,8 +539,8 @@ pub enum ClutterType {
 pub struct WeatherPattern {
     pub pattern_id: u64,
     pub reflectivity_dbz: f32,                     // Z — rain rate proxy
-    pub radial_velocity_ms: f32,                   // from Doppler
-    pub spectrum_width_ms: f32,                    // turbulence indicator
+    pub radial_velocity_ms: Option<f32>,           // from Doppler; absent when the gate states none
+    pub spectrum_width_ms: Option<f32>,            // turbulence indicator; needs pulse samples
     pub differential_reflectivity_db: Option<f32>, // ZDR — dual-pol
     pub specific_diff_phase_deg_km: Option<f32>,   // KDP — rain rate
     pub correlation_coefficient: Option<f32>,      // RhoHV — hydrometeor type
@@ -694,6 +694,19 @@ pub struct DualPolData {
     pub vv: Vec<Vec<f32>>,
     pub hv: Vec<Vec<f32>>,
     pub vh: Vec<Vec<f32>>,
+    /// what hh/vv/hv/vh hold: "db" or "linear_power". Unstated = no ratio is formed.
+    #[serde(default)]
+    pub units: Option<String>,
+}
+
+/// ZDR of one gate: horizontal over vertical co-polar power, in dB.
+fn zdr_db(d: &DualPolData, r: usize, a: usize) -> Option<f32> {
+    let (h, v) = (*d.hh.get(r)?.get(a)?, *d.vv.get(r)?.get(a)?);
+    match d.units.as_deref()? {
+        "db" => Some(h - v),
+        "linear_power" if h > 0.0 && v > 0.0 => Some(10.0 * (h / v).log10()),
+        _ => None,
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2000,9 +2013,9 @@ async fn create_graph(
             node_type: RadarNodeType::WeatherCell,
             content: format!(
                 "Weather {:?}: Z={:.1}dBZ vel={:.1}m/s",
-                weather.precipitation_type, weather.reflectivity_dbz, weather.radial_velocity_ms
+                weather.precipitation_type, weather.reflectivity_dbz, weather.radial_velocity_ms.map_or("not stated".to_string(), |v| v.to_string())
             ),
-            radial_velocity_ms: Some(weather.radial_velocity_ms),
+            radial_velocity_ms: weather.radial_velocity_ms,
             // 2026-12-06: the measured reflectivity is kept as data, not only in the content text (WeatherCellsAbove reads it)
             properties: HashMap::from([
                 ("reflectivity_dbz".to_string(), serde_json::json!(weather.reflectivity_dbz)),
@@ -2740,21 +2753,17 @@ async fn execute_action(input: RadarModalityAction) -> Result<RadarModalityOutpu
             for (ri, row) in reflectivity_dbz.iter().enumerate() {
                 for (ai, &z) in row.iter().enumerate() {
                     if z > threshold_dbz {
-                        let velocity = doppler_velocity
-                            .get(ri)
-                            .and_then(|r| r.get(ai))
-                            .copied()
-                            .unwrap_or(0.0);
+                        let velocity = doppler_velocity.get(ri).and_then(|r| r.get(ai)).copied();
                         let lat = ri as f64 * range_resolution_m as f64 / 111000.0;
                         let lon = ai as f64 * azimuth_resolution_deg as f64;
                         weather_patterns.push(WeatherPattern {
                             pattern_id: executor.generate_id(),
                             reflectivity_dbz: z,
                             radial_velocity_ms: velocity,
-                            spectrum_width_ms: 2.0,
-                            differential_reflectivity_db: dual_pol_data.as_ref().map(|_| 0.5),
+                            spectrum_width_ms: None,
+                            differential_reflectivity_db: dual_pol_data.as_ref().and_then(|d| zdr_db(d, ri, ai)),
                             specific_diff_phase_deg_km: None,
-                            correlation_coefficient: dual_pol_data.as_ref().map(|_| 0.95),
+                            correlation_coefficient: None, // needs complex (I/Q) samples per channel
                             precipitation_type: if z > 50.0 {
                                 PrecipitationType::Hail
                             } else if z > 35.0 {
@@ -3254,5 +3263,17 @@ mod carried_result_tests {
         assert_eq!(a.pulse_compressed_profiles.len(), 1);
         assert!(results_as_analysis(RadarModalityOutput { success: false, pulse_result: Some(RangeProfile::default()), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(RadarModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod zdr_tests {
+    #[test]
+    fn zdr_is_formed_only_from_stated_units() {
+        let d = |u: Option<&str>, h: f32, v: f32| super::DualPolData { hh: vec![vec![h]], vv: vec![vec![v]], hv: vec![], vh: vec![], units: u.map(str::to_string) };
+        assert_eq!(super::zdr_db(&d(Some("db"), 42.0, 40.5), 0, 0), Some(1.5));
+        assert!((super::zdr_db(&d(Some("linear_power"), 100.0, 10.0), 0, 0).unwrap() - 10.0).abs() < 1e-5, "ten times the power is 10 dB");
+        assert_eq!(super::zdr_db(&d(None, 42.0, 40.5), 0, 0), None);
+        assert_eq!(super::zdr_db(&d(Some("db"), 1.0, 1.0), 1, 0), None, "no such gate");
     }
 }

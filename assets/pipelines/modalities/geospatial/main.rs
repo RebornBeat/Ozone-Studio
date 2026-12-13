@@ -2933,11 +2933,12 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 let from_nid = find_nearest(&segment[0]);
                 let to_nid = find_nearest(&segment[1]);
                 let direct_dist = haversine_distance_m(&segment[0], &segment[1]);
-                total_length += direct_dist;
 
                 full_route_pts.push(segment[0].clone());
+                let mut followed = false;
                 if let (Some(fn_id), Some(tn_id)) = (from_nid, to_nid) {
                     if let Some(path_nodes) = PipelineExecutor::dijkstra_shortest_path(&graph.nodes, &graph.edges, fn_id, tn_id) {
+                        followed = true;
                         for nid in &path_nodes {
                             if let Some(n) = graph.nodes.iter().find(|n| n.node_id == *nid) {
                                 if let Some(ref pt) = n.point { full_route_pts.push(pt.clone()); }
@@ -2945,8 +2946,14 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                         }
                     }
                 }
+
+                // air and sea legs are great circles; a ground mode needs a path the graph states
+                if !followed && !matches!(mode, RoutingMode::Aviation | RoutingMode::Maritime) {
+                    return Ok(GeoModalityOutput { success: false, error: Some(format!("the graph states no path between two waypoints ({direct_dist:.0} m apart in a straight line): no {mode:?} route")), ..Default::default() });
+                }
             }
             full_route_pts.push(waypoints.last().unwrap().clone());
+            total_length += full_route_pts.windows(2).map(|w| haversine_distance_m(&w[0], &w[1])).sum::<f64>(); // along the route
 
             let route = GeoRoute {
                 route_id: executor.generate_id(),
@@ -2962,7 +2969,7 @@ async fn execute_action(input: GeoModalityAction) -> Result<GeoModalityOutput, S
                 geometry: GeoLineString { points: full_route_pts.clone(), length_m: total_length },
                 waypoints: waypoints.clone(),
                 length_m: total_length,
-                duration_sec: Some(total_length / match mode { RoutingMode::Walking => 1.4, RoutingMode::Cycling => 4.0, _ => 13.9 }),
+                duration_sec: None, // no speed is stated by the request or the graph
                 ..Default::default()
             };
             Ok(GeoModalityOutput { success: true, route: Some(route), ..Default::default() })

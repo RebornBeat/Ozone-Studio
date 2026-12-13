@@ -30,7 +30,7 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] sonar — `ProcessPing` (INVENTED): `bearing: 0.0`, `timestamp: 0.0` — EDITED 2026-12-13, not compiled, not verified on data
 - [x] sonar — `ClassifySignature` (CANNED): a fixed class; `bandwidth_hz: freq_hz * 0.1` — EDITED 2026-12-13, not compiled, not verified on data
 - [x] sonar — `ModelPropagation` (INVENTED): 1500 m/s assumed; absorption `0.003·f/1000`; the inputs are not used — EDITED 2026-12-13, not compiled, not verified on data
-- [ ] radar — `ProcessWeather` (INVENTED): width 2.0, ZDR 0.5, ρhv 0.95
+- [x] radar — `ProcessWeather` (INVENTED): width 2.0, ZDR 0.5, ρhv 0.95 — 2026-12-13: width and ρhv absent; ZDR from stated units; unit-tested; not run on real data
 - [ ] electromagnetic — `EstimateDoA` (INVENTED): "MUSIC (simplified)" is a phase ratio; element spacing 0.5 λ assumed; uncertainty 5.0
 - [ ] electromagnetic — `ModelPropagation` (INVENTED): `hr = 1.5` assumed; P.528 replaced by a line; COST231 applied outside its range
 - [ ] electromagnetic — `DetectInterference` (INVENTED): an arbitrary target node; −100 dBm
@@ -45,8 +45,8 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [ ] IMU — `ClassifyMotion` (INVENTED): a stride-length formula presented as a measurement
 - [ ] IMU — `DetectEvents` (INVENTED): a fixed 0.25 s duration; a simplified strong-motion scale
 - [ ] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C
-- [ ] network — `SegmentNetwork` (INVENTED): counts 0, type `Unknown`; a default segment for anything unmatched
-- [ ] hyperspectral — `MapChemistry` (INVENTED): all-zero 1×1 maps; the graph is unused
+- [x] network — `SegmentNetwork` (INVENTED): counts 0, type `Unknown`; a default segment for anything unmatched — 2026-12-13: members from graph edges; unit-tested; not run on real data
+- [x] hyperspectral — `MapChemistry` (INVENTED): all-zero 1×1 maps; the graph is unused — 2026-12-13: spectral angle from a given cube and reference; unit-tested; not run on real data
 - [ ] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed
 - [ ] BCI — `ExtractSSVEP` (INVENTED): channel selection never runs; fixed weights
 - [ ] BCI — `GenerateCommand` (INVENTED): latency 20.0 ms, "typical"
@@ -58,7 +58,7 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [ ] sound — `ExtractSignatures` (INVENTED): 200 ms, 20 kHz and one unit assumed
 - [ ] sound — `ClassifyEcholocation` (INVENTED): harmonics invented; amplitude 0.0
 - [ ] sound — `AnalyzeRepertoire` (INVENTED): stand-in values
-- [ ] geospatial — `ComputeRoute` (INVENTED): speeds 1.4 / 4.0 / 13.9 assumed; length = the straight-line sum
+- [x] geospatial — `ComputeRoute` (INVENTED): speeds 1.4 / 4.0 / 13.9 assumed; length = the straight-line sum — 2026-12-13: route follows the graph, length along it; no assumed speed; built, no new test; not run on real data
 
 Edited 2026-12-13 (BUILD 2d, not compiled): the hook, cross-link and activity families of the 18 typed pipelines and control's hook.
 Also: unmapped cross-modal edge strings;

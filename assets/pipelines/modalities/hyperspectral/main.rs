@@ -129,6 +129,12 @@ pub enum HyperspectralModalityAction {
         graph_id: u64,
         target_chemicals: Vec<String>,
         mapping_method: ChemicalMappingMethod,
+        /// [band][line][sample]; without it there is nothing to map
+        #[serde(default)]
+        cube: Option<Vec<Vec<Vec<f32>>>>,
+        /// one reference spectrum per target chemical, on the cube's bands
+        #[serde(default)]
+        references: Vec<Vec<f64>>,
     },
     /// Detect anomalies relative to background
     DetectAnomalies {
@@ -2654,23 +2660,26 @@ impl PipelineExecutor {
                     })
                 }
 
-                HyperspectralModalityAction::MapChemistry { graph_id, target_chemicals, mapping_method } => {
-                    let graph = executor.load_graph(graph_id)?;
-                    // Produce one ChemicalMap per target chemical
-                    let maps: Vec<ChemicalMap> = target_chemicals.iter().enumerate().map(|(i, chem_name)| {
-                        ChemicalMap {
-                            map_id: executor.generate_id(),
-                            chemical_name: chem_name.clone(),
-                            chemical_formula: None,
-                            unit: "% dry weight".into(),
-                            width_pixels: 1, height_pixels: 1,
-                            concentration_grid: vec![vec![0.0]],
-                            min_value: 0.0, max_value: 0.0, mean_value: 0.0,
-                            mapping_method: format!("{:?}", mapping_method),
-                            validation_r_squared: None,
+                HyperspectralModalityAction::MapChemistry { graph_id: _, target_chemicals, mapping_method, cube, references } => {
+                    Ok(match cube.ok_or_else(|| "no cube is given: nothing can be mapped".to_string()).and_then(|c| angle_map(&c, &target_chemicals, &references)) {
+                        // one map per call, as before: the first target (ask again for the others)
+                        Ok((name, grid)) => {
+                            let all: Vec<f32> = grid.iter().flatten().copied().filter(|v| v.is_finite()).collect();
+                            let (min, max) = (all.iter().copied().fold(f32::INFINITY, f32::min), all.iter().copied().fold(f32::NEG_INFINITY, f32::max));
+                            HyperspectralModalityOutput { success: true, chemical_map: Some(ChemicalMap {
+                                map_id: executor.generate_id(),
+                                chemical_name: name,
+                                chemical_formula: None,
+                                unit: "spectral angle to the reference, degrees (smaller = closer; not a concentration: that needs a calibration)".into(),
+                                width_pixels: grid.first().map_or(0, |r| r.len() as u32), height_pixels: grid.len() as u32,
+                                min_value: min, max_value: max, mean_value: all.iter().sum::<f32>() / all.len().max(1) as f32,
+                                concentration_grid: grid,
+                                mapping_method: format!("spectral angle (requested {mapping_method:?})"),
+                                validation_r_squared: None,
+                            }), ..Default::default() }
                         }
-                    }).collect();
-                    Ok(HyperspectralModalityOutput { success: true, chemical_map: maps.into_iter().next(), ..Default::default() })
+                        Err(e) => HyperspectralModalityOutput { success: false, error: Some(e), ..Default::default() },
+                    })
                 }
 
                 HyperspectralModalityAction::DetectAnomalies { graph_id, method, threshold_sigma, cube, outer_window_half, guard_window_half, kernel_gamma, cluster_count } => {
@@ -4988,6 +4997,21 @@ fn sparse_bayesian_abundances(g: &[Vec<f64>], s: &[f64], n_cols: usize, max_iter
 
 /// Spectral angle in degrees between two equal-length spectra; None when the lengths differ, either
 /// spectrum has exactly zero norm, or the cosine is not finite (overflow on these values).
+/// Angle between every pixel's spectrum and the first target's reference spectrum. NaN = a zero spectrum (no angle).
+fn angle_map(cube: &[Vec<Vec<f32>>], targets: &[String], references: &[Vec<f64>]) -> Result<(String, Vec<Vec<f32>>), String> {
+    let name = targets.first().ok_or("no target chemical is named")?;
+    let reference = references.first().ok_or_else(|| format!("no reference spectrum is given for `{name}`: nothing to compare pixels with"))?;
+    let bands = cube.len();
+    if bands == 0 || reference.len() != bands { return Err(format!("the reference has {} bands, the cube {bands}", reference.len())); }
+    let (lines, samples) = (cube[0].len(), cube[0].first().map_or(0, |r| r.len()));
+    if lines == 0 || samples == 0 || cube.iter().any(|b| b.len() != lines || b.iter().any(|r| r.len() != samples)) { return Err("the cube is empty or ragged".to_string()); }
+    let grid = (0..lines).map(|l| (0..samples).map(|s| {
+        let pixel: Vec<f64> = (0..bands).map(|b| cube[b][l][s] as f64).collect();
+        spectral_angle_degrees(&pixel, reference).map_or(f32::NAN, |a| a as f32)
+    }).collect()).collect();
+    Ok((name.clone(), grid))
+}
+
 fn spectral_angle_degrees(a: &[f64], b: &[f64]) -> Option<f64> {
     if a.len() != b.len() { return None; }
     let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
@@ -5647,5 +5671,19 @@ mod arm_computation_tests {
         // and the test is relative: the same matrix in units 1e-18 gives the same answer
         let tiny: Vec<Vec<f64>> = m.iter().map(|r| r.iter().map(|v| v * 1e-18).collect()).collect();
         assert_eq!(independent_columns(&tiny, 3), vec![0, 1]);
+    }
+}
+
+#[cfg(test)]
+mod angle_map_tests {
+    #[test]
+    fn a_scaled_spectrum_is_at_zero_degrees_and_an_orthogonal_one_at_ninety() {
+        // two bands, one line, two samples: pixel 0 = (2, 0), pixel 1 = (0, 3); reference (1, 0)
+        let cube = vec![vec![vec![2.0, 0.0]], vec![vec![0.0, 3.0]]];
+        let (name, g) = super::angle_map(&cube, &["x".into()], &[vec![1.0, 0.0]]).unwrap();
+        assert_eq!(name, "x");
+        assert!(g[0][0].abs() < 1e-4 && (g[0][1] - 90.0).abs() < 1e-4, "{g:?}");
+        assert!(super::angle_map(&cube, &["x".into()], &[]).is_err());
+        assert!(super::angle_map(&cube, &["x".into()], &[vec![1.0]]).is_err());
     }
 }
