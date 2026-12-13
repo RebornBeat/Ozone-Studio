@@ -91,6 +91,11 @@ impl ActivityHub {
 
         let mut events = self.events.lock().unwrap();
         events.push(event.clone());
+        // every event is kept on disk; the ring below is only the live view
+        if let Ok(line) = serde_json::to_string(&event) {
+            let dir = std::env::var("OZONE_ZSEI_DATA_DIR").unwrap_or_else(|_| "zsei_data".to_string());
+            crate::durable_write::append(format!("{dir}/monitor/events.jsonl"), line);
+        }
         let overflow = events.len().saturating_sub(MAX_EVENTS);
         if overflow > 0 {
             events.drain(0..overflow);

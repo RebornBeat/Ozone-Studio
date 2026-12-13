@@ -88,10 +88,9 @@ impl MetaCognitiveStore {
     }
     
     fn detect_patterns(&mut self) {
-        // Simple pattern detection based on recent observations
+        // Pattern detection over every observation held
         let recent: Vec<_> = self.cognitive_monitor.observations.iter()
             .rev()
-            .take(20)
             .collect();
         
         if recent.is_empty() {

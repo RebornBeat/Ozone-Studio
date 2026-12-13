@@ -163,7 +163,7 @@ impl EmotionalStore {
         }
         
         // Calculate variance in recent valence
-        let recent: Vec<_> = self.history.iter().rev().take(5).collect();
+        let recent: Vec<_> = self.history.iter().collect(); // stability over the whole history
         let mean_valence: f32 = recent.iter().map(|s| s.valence).sum::<f32>() / recent.len() as f32;
         let variance: f32 = recent.iter()
             .map(|s| (s.valence - mean_valence).powi(2))
