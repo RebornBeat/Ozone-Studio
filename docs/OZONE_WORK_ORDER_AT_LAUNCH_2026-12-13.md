@@ -564,3 +564,9 @@ The budget stop is by design: what is beyond one window is reached by span-out, 
 | chemistry (caffeine) | 0 aromatic rings from Kekulé input | 2/2 (Hückel perception in molparse, unit test); rest matches |
 | proteomics (HBA) | length, mass match | pI 9.09 (EMBOSS pKa) vs 8.72 (Biopython, Bjellqvist): method choice, unchanged |
 Still open here: GenBank feature annotations are not read; the reply does not name its pI scale; graph form of the network metrics is not recorded as nodes.
+
+### §34 continued
+| modality | result |
+|---|---|
+| geospatial (177 countries) | `build_topology` was accepted and ignored: now region adjacency, 314/314 pairs = shapely. Area median 1.4e-4 (worst 4.1e-3, stated edge model), centroid < 5e-5 deg, same invalid polygons. Perimeter includes holes (South Africa), pyproj's does not. `tools/calibration/sweep_geo.py` |
+| 3D (bunny, spot, Duck.glb) | faces, area, watertight, Euler, bodies, extents, hull volume, volume all match trimesh (welded figures). `sweep_mesh.py`. No change |
