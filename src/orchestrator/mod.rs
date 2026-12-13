@@ -2322,7 +2322,11 @@ impl PromptOrchestrator {
                 .map(|vm| vm.modality.clone())
                 .collect();
 
-            for file_spec in &state.request.attached_files.clone() {
+            // read every attached file first, then graph them together (2026-12-13; was one after another). The pipeline gate bounds what
+            // runs at once; results are applied in the order the files were attached.
+            let attached = state.request.attached_files.clone();
+            let mut prepared = Vec::with_capacity(attached.len());
+            for file_spec in &attached {
                 let modality = self.detect_file_modality(&file_spec.file_path);
                 let pipeline_id = self.modality_name_to_pipeline_id(&modality);
 
@@ -2367,37 +2371,39 @@ impl PromptOrchestrator {
                     }
                 };
 
-                // The attached file is analysed and graphed through the ONE shared file reader (file_reader.rs, via graphs.rs::graph_attached_file) — the
-                // same code graph_on_link.rs runs. Text / code / math keep the earlier behaviour exactly (whole text through process_modality; math's own
-                // ParseExpression / `analysis` / `result.graph_id` contract lives in file_reader now). Every other modality is given the typed input its
-                // pipeline takes (the pipeline opens the file by path); a file whose pipeline needs parameters it does not state has no graph (logged),
-                // never an invented analysis.
-                // NO SKIP, NO MINTED IDS (operator 2026-11-11): a FAILED graph creation is returned — the walk PAUSES and the resume retries this step
-                // until the graph exists (the graph-on-link worker may build it meanwhile; the shared path lock + ledger make the retry reuse it).
-                // Nothing proceeds on a made-up id and nothing continues without the graph.
-                match self
-                    .graph_attached_file(
-                        file_spec,
-                        &file_content,
-                        effective_pipeline,
-                        &available_modalities,
-                        state.request.project_id.unwrap_or(0),
-                    )
-                    .await
-                {
+                prepared.push((file_spec, file_content, effective_pipeline));
+            }
+
+            // The attached file is analysed and graphed through the ONE shared file reader (file_reader.rs, via graphs.rs::graph_attached_file) — the
+            // same code graph_on_link.rs runs. Text / code / math keep the earlier behaviour exactly (whole text through process_modality; math's own
+            // ParseExpression / `analysis` / `result.graph_id` contract lives in file_reader now). Every other modality is given the typed input its
+            // pipeline takes (the pipeline opens the file by path); a file whose pipeline needs parameters it does not state has no graph (logged),
+            // never an invented analysis.
+            // NO SKIP, NO MINTED IDS (operator 2026-11-11): a FAILED graph creation is returned — the walk PAUSES and the resume retries this step
+            // until the graph exists (the graph-on-link worker may build it meanwhile; the shared path lock + ledger make the retry reuse it).
+            // Nothing proceeds on a made-up id and nothing continues without the graph.
+            let project_id = state.request.project_id.unwrap_or(0);
+            let results = futures::future::join_all(prepared.iter().map(|(file_spec, content, pipeline)| {
+                self.graph_attached_file(file_spec, content, *pipeline, &available_modalities, project_id)
+            }))
+            .await;
+            // every graph that was made is kept; the first failure then pauses the walk (the resume retries, the ledger reuses the rest)
+            let mut failed: Option<String> = None;
+            for ((file_spec, content, _), result) in prepared.into_iter().zip(results) {
+                match result {
                     Ok(Some(graph_id)) => {
-                        state
-                            .file_graphs
-                            .insert(file_spec.file_path.clone(), graph_id);
+                        state.file_graphs.insert(file_spec.file_path.clone(), graph_id);
                     }
                     Ok(None) => {}
                     Err(e) => {
-                        return Err(format!("attached file graph creation failed for {}: {e} — the walk pauses and retries", file_spec.file_path));
+                        failed.get_or_insert_with(|| format!("attached file graph creation failed for {}: {e} — the walk pauses and retries", file_spec.file_path));
+                        continue;
                     }
                 }
-                state
-                    .attached_file_contents
-                    .insert(file_spec.file_path.clone(), file_content);
+                state.attached_file_contents.insert(file_spec.file_path.clone(), content);
+            }
+            if let Some(why) = failed {
+                return Err(why);
             }
         }
 
