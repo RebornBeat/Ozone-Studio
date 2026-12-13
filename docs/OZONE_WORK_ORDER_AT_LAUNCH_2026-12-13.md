@@ -455,3 +455,65 @@ invented; nothing designed-only. Order of building:
 - [ ] B13 live host: walk stage-order gate, ProcessChunk on a real model, transcription / speakers / events chain.
 NOT coming back: disguising automation from websites; an invented peer id or confidence; size caps and cuts; fail-open reviews;
 letter-to-sound; spd-say; a silent default modality; assumed-healthy URLs.
+
+## 31. MASTER PLAN AFTER THE FULL REMOVED-FUNCTION REVIEW (operator 2026-12-13). This is the current order; earlier sections stay as detail.
+
+### 31.0 Where we left off
+Done: 314 / 314 removed functions judged, each read in full (docs/OZONE_DROPPED_FUNCTIONS_2026-12-13.md). Decisions on what returns: §30.
+Built and tested today: 33 changed pipelines, host tests, UI type-check; P.528 / P.1546 against ITU; CAD volume / area / centroid against
+OpenCASCADE on six real files; IGES skin against OpenCASCADE. Next in hand: §30 B1 (reaction balancing; no code written yet).
+Nothing has run on a live host. Commits are local except those the operator pushed.
+
+### 31.1 The rule for every change (no guessing)
+1. Run the current code on real data and record the BASELINE number with its independent reference.
+2. Change. 3. Run the SAME data and reference again. 4. Record before and after here; a change that does not improve (or lowers any
+other number) is reported, not claimed. Held-out data where something is fitted. Small samples are named as small.
+5. Say what the graph form is: what becomes nodes and edges, what is searched, what is stored there.
+
+### 31.2 Order of work
+W1 §30 B1–B4 (small, testable now).  W2 modality sweep (31.3): every action arm on real data, baselines, then gaps.
+W3 §30 B5–B12 as the sweep reaches them.  W4 second review of every arm for canned / invented / dropped (§25 D), inside the sweep.
+W5 graph conversion (§27): editing runs on each modality's own graph, stored in the store, not side files (register 137–139); flat
+   files and tables into the graph (§15); CAD faces / edges as nodes.
+W6 native CAD: bounding box, tessellation, sewing, booleans (§25 B2–B5).
+W7 live host (needs the operator to start it): walk loading this plan; model-written text operations; call sites observed; live
+   calibration; graph editing per modality; methodologies; §10–§13 live rows; §30 B13.
+W8 operator-only: keys, passwords, deploy, EU, vault (§6, §8, §3).  W9 product items (§17).
+
+### 31.3 Modality scoreboard (baseline = measured today on real data; "—" = not yet run on real data)
+| modality | real data held | independent reference | baseline | known gaps |
+|---|---|---|---|---|
+| CAD | 3 STEP, 3 IGES solid, 2 IGES skin | OpenCASCADE, Gmsh | volume/area/centroid ≤1e-4 on 6 of 6; skin 0.007% | bbox, mesh, sewing, booleans, faces on graph |
+| electromagnetic | ITU tables, P.1546 results, NTIA ITM | ITU / NTIA | P.528 ≤0.15 dB; P.1546 ≤0.01 dB (54) | environment is a stated default (register 136) |
+| hyperspectral | Indian Pines; plastic mixtures | numpy, scipy | angle map exact; FCLS FAILS on mixtures (open) | QUAC without library (B2); echosounder n/a |
+| chemistry | caffeine SDF; mixtures | RDKit (not yet installed) | reaction: only "not balanced" | B1; properties unchecked |
+| BCI | PhysioNet S001 | scipy | left/right 31/45; fists/feet 44/45 (1 subject) | more subjects |
+| eeg | Kara One | mne | — | |
+| kinematics | gaitndd (5), r2d2 URDF, OpenSim files | dataset columns, URDF | gait timing on 5 walks | muscle forces; OpenSim / motion not read |
+| audio | 2 spoken recordings | scipy | chords 42 unit tests; transcript / speakers / events absent | transcription chain |
+| sound | 27 animal + 3 dolphin recordings | labels of the recordings | — | biotic detector; identification |
+| video | Sintel trailer | ffprobe | duration, 4 shots, 11 keyframes (unchecked) | objects |
+| 3D | Duck, bunny, spot | trimesh (not installed) | objects/meshes/materials | camera and material values; component extraction; rigged file needed |
+| image | 4 paintings | OpenCV | — | |
+| depth | Middlebury pairs | published disparity | — | |
+| thermal | TIDS, FLIR tags | FLIR metadata | — | |
+| radar | S1 sets | set labels | — | |
+| sonar | indoor echoes; 2 EK80 raw; UCI table | set metadata; sphere size | — | no EK80 reader; no underwater waveform format |
+| IMU | UCI HAR | activity labels | — | |
+| haptic | UCI robot force | set labels | — | |
+| control | coupled drives | scipy | — | |
+| network | karate | networkx | — | |
+| geospatial | Natural Earth | published areas | — | |
+| dna | phiX174 | biopython | — | gene lookup parity |
+| proteomics | human HBA | biopython | — | |
+| biology | GEO series, trees, motif network | biopython / published | — | |
+| math | none | published identities | unit tests only | |
+| text | the repository | — | unit tests only | B3, B4; live model |
+| code | the repository; Go/Java/Kotlin samples | compilers | Rust/Python/JS native; Java 0 functions, Kotlin nothing, Go no imports | B9 |
+| uidocument | none named | the files' own declarations | unit tests only | |
+| voice | LibriSpeech, voicebox sets | transcripts | — in this pass | §17 voice items |
+
+### 31.4 Open lines elsewhere in this file (none dropped; some are stale and are ticked only with evidence)
+§1 (2), §2 (6), §3 (5), §4 (1), §5 (4), §6 (3), §7 (4), §8 (1), §9 (3), §10 (4), §11 (8), §12 (6), §13 (8), §15 (13), §16 (17),
+§17 (31), §18–§21 (13), §22–§26 (12), §28 (2), §29 (6), §30 (13). Stale ones seen: §11 "314 functions to judge", §15 body-segment source,
+§18/§20 path-loss and STEP surfaces — each to be ticked with its evidence during W2.
