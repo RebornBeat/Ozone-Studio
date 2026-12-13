@@ -493,7 +493,6 @@ async fn review_amt_candidates_once(
                 // burning a real API call every pass with no escalation.
                 // Persisted on the candidate itself so the count survives a
                 // restart.
-                const MAX_REEXPAND_ATTEMPTS: u64 = 10;
                 // PERMANENT-FAILURE CLASSIFICATION (operator: "why is it
                 // failing? ensure that it doesn't" — burning 10 passes on a
                 // candidate that can never succeed IS the failure mode;
@@ -517,19 +516,15 @@ async fn review_amt_candidates_once(
                         .fail_task(*tid, e.clone())
                         .await;
                 }
-                let outcome = if permanent {
-                    "failed_structural"
-                } else {
-                    "failed_after_max_attempts"
-                };
-                if permanent || attempts >= MAX_REEXPAND_ATTEMPTS {
+                let outcome = "failed_structural";
+                if permanent {
                     *fails_this_pass.entry(container_id).or_insert(0) += 1;
                     tracing::warn!(
                         container_id,
                         attempts,
                         permanent,
                         error = %e,
-                        "AMT re-expansion terminal — marking failed now (structural failures get no retries; transient ones keep the budget)"
+                        "AMT re-expansion: structural failure, nothing to retry (any other failure parks and resumes)"
                     );
                     candidate["handled"] = serde_json::json!(true);
                     candidate["outcome"] = serde_json::json!(outcome);

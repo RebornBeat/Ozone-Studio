@@ -621,7 +621,7 @@ impl PromptOrchestrator {
         // proceed with what's real" posture used elsewhere in this
         // codebase) on incompleteness specifically, distinct from the
         // transport-level retry metered_execute_resilient already does.
-        const MAX_COMPLETENESS_RETRIES: u32 = 2;
+        let mut missing_before = usize::MAX;
         let mut attempt = 0;
         let mut classifications: Vec<ClassifiedFileGraph> = Vec::new();
         loop {
@@ -631,14 +631,8 @@ impl PromptOrchestrator {
                 .await
             {
                 Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        attempt,
-                        "File role classification LLM call failed after retries and fallback — classified_file_graphs will be empty this run"
-                    );
-                    break;
-                }
+                // a call that fails after retries and fallback pauses the walk: an empty classification would be a silent loss
+                Err(e) => return Err(format!("file role classification: the model call failed ({e}). The task pauses and resumes.")),
             };
             self.record_thinking(state, "File Role Classification", &result);
             let raw = result
@@ -704,14 +698,12 @@ impl PromptOrchestrator {
                 total_files = state.file_graphs.len(),
                 "File role classification incomplete — model classified fewer files than attached, or dropped malformed entries"
             );
-            if attempt >= MAX_COMPLETENESS_RETRIES {
-                tracing::warn!(
-                    attempt,
-                    missing_files = ?missing,
-                    "File role classification still incomplete after retries — proceeding with the real, partial result rather than blocking (missing files simply won't have a role classification this run)"
-                );
-                break;
+            // ask again while each round leaves fewer unclassified; a round that gains nothing pauses the walk (never a partial pass)
+            let left = missing.len() + dropped_entries;
+            if left >= missing_before {
+                return Err(format!("file role classification stopped advancing after {attempt} rounds; still unclassified: {missing:?} ({dropped_entries} unreadable entries). The task pauses; nothing is discarded."));
             }
+            missing_before = left;
         }
 
         // the walk's intelligence about each file graph is recorded on the graph-on-link ledger row (append-only `semantic_layers`); the structural graph is untouched

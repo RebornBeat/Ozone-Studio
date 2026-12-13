@@ -1087,29 +1087,18 @@ async fn review_methodology_gaps_once(
             continue;
         }
 
-        // Retry cap — confirmed live this session that without one, a gap
-        // whose draft call keeps coming back empty/invalid (a real,
-        // observed OpenRouter behavior for some content, not a bug in this
-        // loop) gets retried forever: every interval, indefinitely, burning
-        // a real API call each time with no escalation and no visible
-        // signal anything is actually wrong. Track attempts on the gap
-        // record itself (persisted, so this survives a restart — the
-        // count is never lost/reset just because the process was). After
-        // MAX_DRAFT_ATTEMPTS, stop retrying and mark it failed (not
-        // silently "handled" as if resolved) so it's visibly inspectable
-        // rather than either retried forever or quietly dropped.
-        const MAX_DRAFT_ATTEMPTS: u64 = 10;
-        let attempts = gap.get("attempts").and_then(|a| a.as_u64()).unwrap_or(0);
-        if attempts >= MAX_DRAFT_ATTEMPTS {
-            tracing::warn!(
-                ?keywords,
-                attempts,
-                "Methodology meta-loop: gap exceeded max draft attempts — marking failed, not retrying further"
-            );
-            gap["handled"] = serde_json::json!(true);
-            gap["outcome"] = serde_json::json!("failed_after_max_attempts");
-            any_change = true;
+        // A gap whose draft keeps coming back empty or invalid is not dropped and not marked failed: it is PARKED with a growing
+        // wait (30 min, doubling, held at 6 h) and tried again, so it neither burns a call every pass nor disappears.
+        const PARK_AFTER_ATTEMPTS: u64 = 3;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if gap.get("parked_until").and_then(|v| v.as_u64()).map_or(false, |until| until > now) {
             continue;
+        }
+        let attempts = gap.get("attempts").and_then(|a| a.as_u64()).unwrap_or(0);
+        if attempts >= PARK_AFTER_ATTEMPTS {
+            let wait = (1800u64 << (attempts - PARK_AFTER_ATTEMPTS).min(4)).min(21_600);
+            gap["parked_until"] = serde_json::json!(now + wait);
+            tracing::warn!(?keywords, attempts, wait_secs = wait, "methodology gap: still no draft — parked, will be tried again");
         }
         gap["attempts"] = serde_json::json!(attempts + 1);
         any_change = true;
