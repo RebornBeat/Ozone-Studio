@@ -535,10 +535,10 @@ pub struct AcousticSignature {
     pub call_type: Option<CallType>,
     pub source_class: String,                   // "bird", "bat", "cetacean", etc.
     pub characteristic_frequencies_hz: Vec<f32>,
-    pub freq_min_hz: f32,
-    pub freq_max_hz: f32,
-    pub typical_duration_ms: f32,
-    pub typical_unit_count: u32,
+    pub freq_min_hz: Option<f32>,
+    pub freq_max_hz: Option<f32>,
+    pub typical_duration_ms: Option<f32>,
+    pub typical_unit_count: Option<u32>,
     pub inter_call_interval_ms: Option<f32>,
     pub mfcc_vector: Vec<f32>,                  // 13-39 MFCC coefficients for matching
     pub spectrogram_template: Vec<Vec<f32>>,    // time × freq template (compact)
@@ -647,9 +647,9 @@ pub struct AcousticScene {
     pub scene_id: u64,
     pub active_sources: Vec<String>,    // species or source types present
     pub dominant_source: Option<String>,
-    pub acoustic_complexity_index: f32, // ACI
-    pub bioacoustic_index: f32,         // BI
-    pub normalized_difference_soundscape_index: f32, // NDSI
+    pub acoustic_complexity_index: Option<f32>, // ACI
+    pub bioacoustic_index: Option<f32>,  // BI
+    pub normalized_difference_soundscape_index: Option<f32>, // NDSI
     pub soundscape_description: String,
     pub source_count: u32,
     pub overlap_events_count: u32,      // simultaneously overlapping calls
@@ -1651,7 +1651,7 @@ async fn create_graph(
         let snid = node_id;
         nodes.push(SoundGraphNode {
             node_id: snid, node_type: SoundNodeType::AcousticSceneNode,
-            content: format!("AcousticScene: sources={} dominant={:?} ACI={:.2} BI={:.2} NDSI={:.2}",
+            content: format!("AcousticScene: sources={} dominant={:?} ACI={:?} BI={:?} NDSI={:?}",
                 scene.source_count, scene.dominant_source, scene.acoustic_complexity_index,
                 scene.bioacoustic_index, scene.normalized_difference_soundscape_index),
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Scene", project_id, graph_id)),
@@ -1899,13 +1899,13 @@ async fn create_graph(
         let sid = node_id;
         nodes.push(SoundGraphNode {
             node_id: sid, node_type: SoundNodeType::AcousticSignatureNode,
-            content: format!("Signature: source={} call={:?} freq={:.0}–{:.0}Hz dur={:.0}ms units={:?}",
+            content: format!("Signature: source={} call={:?} freq={:?}–{:?}Hz dur={:?}ms units={:?}",
                 sig.source_class, sig.call_type,
                 sig.freq_min_hz, sig.freq_max_hz,
                 sig.typical_duration_ms, sig.typical_unit_count),
             species_name: sig.species_name.clone(),
             call_type: sig.call_type.as_ref().map(|c| format!("{:?}", c)),
-            freq_min_hz: Some(sig.freq_min_hz), freq_max_hz: Some(sig.freq_max_hz),
+            freq_min_hz: sig.freq_min_hz, freq_max_hz: sig.freq_max_hz,
             materialized_path: Some(format!("/Modalities/SoundReconstruction/Project_{}/Graph_{}/Signature/{}", project_id, graph_id, sig.signature_id)),
             provisional: false, provisional_status: ProvisionalStatus::Validated, version: 1,
             keywords: {
@@ -2512,13 +2512,10 @@ Return ONLY valid JSON:
                 active_sources: graph.nodes.iter()
                     .filter(|n| matches!(n.node_type, SoundNodeType::SpeciesNode))
                     .filter_map(|n| n.species_name.clone()).collect(),
-                dominant_source: graph.nodes.iter()
-                    .filter(|n| matches!(n.node_type, SoundNodeType::SpeciesNode))
-                    .max_by_key(|n| (n.hotness_score * 100.0) as u32)
-                    .and_then(|n| n.species_name.clone()),
-                acoustic_complexity_index: 0.73,
-                bioacoustic_index: 0.61,
-                normalized_difference_soundscape_index: 0.45,
+                dominant_source: None, // which source dominates is a measurement of the audio (use count is not loudness)
+                acoustic_complexity_index: None,
+                bioacoustic_index: None,
+                normalized_difference_soundscape_index: None,
                 soundscape_description: format!("Acoustic scene in {:?} environment with {} active sources", environment, source_count),
                 source_count: source_count as u32,
                 overlap_events_count: graph.edges.iter().filter(|e| matches!(e.edge_type, SoundEdgeType::OverlapsWith)).count() as u32,
@@ -2540,10 +2537,10 @@ Return ONLY valid JSON:
                     call_type: n.call_type.as_ref().map(|_| CallType::Unknown),
                     source_class: n.species_name.clone().unwrap_or_else(|| "unknown".into()),
                     characteristic_frequencies_hz: n.peak_freq_hz.map(|f| vec![f]).unwrap_or_default(),
-                    freq_min_hz: n.freq_min_hz.unwrap_or(0.0),
-                    freq_max_hz: n.freq_max_hz.unwrap_or(20000.0),
-                    typical_duration_ms: n.duration_ms.unwrap_or(200.0),
-                    typical_unit_count: 1,
+                    freq_min_hz: n.freq_min_hz,
+                    freq_max_hz: n.freq_max_hz,
+                    typical_duration_ms: n.duration_ms,
+                    typical_unit_count: None,
                     ..Default::default()
                 })
                 .collect();
@@ -2553,8 +2550,10 @@ Return ONLY valid JSON:
         SoundReconstructionAction::ClassifyEcholocation { pulse_waveform, sample_rate_hz, taxon_group } => {
             let features = PipelineExecutor::compute_spectral_features(&pulse_waveform, sample_rate_hz);
             let duration_ms = pulse_waveform.len() as f32 / sample_rate_hz as f32 * 1000.0;
-            let start_freq = features.spectral_centroid_hz + features.spectral_bandwidth_hz / 2.0;
-            let end_freq = features.spectral_centroid_hz - features.spectral_bandwidth_hz / 2.0;
+            // the sweep is read from the pulse's own first and last quarter
+            let quarter = (pulse_waveform.len() / 4).max(1).min(pulse_waveform.len());
+            let start_freq = PipelineExecutor::compute_spectral_features(&pulse_waveform[..quarter], sample_rate_hz).spectral_centroid_hz;
+            let end_freq = PipelineExecutor::compute_spectral_features(&pulse_waveform[pulse_waveform.len() - quarter..], sample_rate_hz).spectral_centroid_hz;
             let peak_freq = features.spectral_centroid_hz;
 
             let pulse_type = match taxon_group {
@@ -2577,8 +2576,8 @@ Return ONLY valid JSON:
                     peak_freq_hz: peak_freq,
                     characteristic_freq_hz: if matches!(taxon_group, EcholocationGroup::Bat) { Some(peak_freq) } else { None },
                     sweep_rate_khz_ms: Some((start_freq - end_freq).abs() / 1000.0 / duration_ms),
-                    pulse_interval_ms: None, amplitude_db: 0.0,
-                    harmonics: vec![peak_freq, peak_freq * 2.0, peak_freq * 3.0],
+                    pulse_interval_ms: None, amplitude_db: rms_dbfs(&pulse_waveform),
+                    harmonics: vec![], // none measured here
                     species_id: None,
                 }),
                 ..Default::default()
@@ -2603,10 +2602,10 @@ Return ONLY valid JSON:
                     species_name: n.species_name.clone(),
                     source_class: "individual".into(),
                     characteristic_frequencies_hz: n.peak_freq_hz.map(|f| vec![f]).unwrap_or_default(),
-                    freq_min_hz: n.freq_min_hz.unwrap_or(0.0),
-                    freq_max_hz: n.freq_max_hz.unwrap_or(20000.0),
-                    typical_duration_ms: n.duration_ms.unwrap_or(200.0),
-                    typical_unit_count: 1,
+                    freq_min_hz: n.freq_min_hz,
+                    freq_max_hz: n.freq_max_hz,
+                    typical_duration_ms: n.duration_ms,
+                    typical_unit_count: None,
                     ..Default::default()
                 })
                 .collect();
@@ -2823,6 +2822,11 @@ Return ONLY valid JSON:
     }
 }
 
+/// Root-mean-square level re full scale, in dB; silence is -inf.
+fn rms_dbfs(x: &[f32]) -> f32 {
+    10.0 * (x.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / x.len().max(1) as f64).log10() as f32
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -2897,5 +2901,14 @@ mod carried_result_tests {
         assert_eq!(a.sound_events.len(), 1);
         assert!(results_as_analysis(SoundReconstructionOutput { success: false, detected_events: Some(vec![SoundEvent::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(SoundReconstructionOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    #[test]
+    fn rms_level_of_a_full_scale_square_is_zero_db_and_half_scale_is_minus_six() {
+        assert!(super::rms_dbfs(&[1.0, -1.0, 1.0, -1.0]).abs() < 1e-5);
+        assert!((super::rms_dbfs(&[0.5, -0.5]) + 6.0206).abs() < 1e-3);
     }
 }

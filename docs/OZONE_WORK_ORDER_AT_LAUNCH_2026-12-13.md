@@ -54,10 +54,10 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] code — `SuggestMethodologies` (INVENTED): relevance constants 0.95 / 0.9 / 0.8; pushes without a condition — EDITED 2026-12-13, not compiled, not verified on data
 - [x] math — `VerifyStep` (CANNED): `ValidationStatus::Valid` for every assumption — EDITED 2026-12-13, not compiled, not verified on data
 - [x] sound — `DetectSoundEvents` (CANNED): `biotic = false` for every event — EDITED 2026-12-13, not compiled, not verified on data
-- [ ] sound — `ReconstructScene` (INVENTED): indices 0.73 / 0.61 / 0.45 hard-coded
-- [ ] sound — `ExtractSignatures` (INVENTED): 200 ms, 20 kHz and one unit assumed
-- [ ] sound — `ClassifyEcholocation` (INVENTED): harmonics invented; amplitude 0.0
-- [ ] sound — `AnalyzeRepertoire` (INVENTED): stand-in values
+- [x] sound — `ReconstructScene` (INVENTED): indices 0.73 / 0.61 / 0.45 hard-coded — 2026-12-13: indices and dominant source absent (they need the audio analysed); not run on real data
+- [x] sound — `ExtractSignatures` (INVENTED): 200 ms, 20 kHz and one unit assumed — 2026-12-13: only stated ranges and durations; not run on real data
+- [x] sound — `ClassifyEcholocation` (INVENTED): harmonics invented; amplitude 0.0 — 2026-12-13: sweep and level measured from the pulse; no made-up harmonics; not run on real data
+- [x] sound — `AnalyzeRepertoire` (INVENTED): stand-in values — 2026-12-13: only stated values; not run on real data
 - [x] geospatial — `ComputeRoute` (INVENTED): speeds 1.4 / 4.0 / 13.9 assumed; length = the straight-line sum — 2026-12-13: route follows the graph, length along it; no assumed speed; built, no new test; not run on real data
 
 Edited 2026-12-13 (BUILD 2d, not compiled): the hook, cross-link and activity families of the 18 typed pipelines and control's hook.
