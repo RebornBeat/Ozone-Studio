@@ -1523,8 +1523,8 @@ fn rank_by_list_position(terms: Vec<String>, max: Option<usize>) -> Vec<Keyword>
         .enumerate()
         .map(|(i, term)| Keyword {
             term,
-            frequency: 1,
-            relevance: 1.0 - (i as f32 * 0.05).min(0.9),
+            frequency: None,
+            relevance: None,
             is_phrase: false,
         })
         .collect()
@@ -1993,24 +1993,32 @@ impl EntityType {
 pub struct Topic {
     pub name: String,
     pub keywords: Vec<String>,
-    pub relevance: f32,
+    /// no relevance is measured: absent (a relationship is present or it is not)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relevance: Option<f32>,
     pub category: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Keyword {
     pub term: String,
-    pub frequency: usize,
-    pub relevance: f32,
+    /// how often the graph states it; absent when it was not counted
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relevance: Option<f32>,
     pub is_phrase: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DocumentStructure {
     pub sections: Vec<Section>,
-    pub has_title: bool,
-    pub has_abstract: bool,
-    pub has_toc: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_title: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_abstract: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_toc: Option<bool>,
     pub document_type: DocumentType,
 }
 
@@ -5549,8 +5557,8 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             .into_iter()
             .map(|m| Keyword {
                 term: m.term,
-                frequency: m.count,
-                relevance: m.relevance,
+                frequency: Some(m.count),
+                relevance: Some(m.relevance), // measured (share, spread, position), not a self-report
                 is_phrase: m.is_phrase,
             })
             .collect();
@@ -6090,7 +6098,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             .map(|(i, name)| Topic {
                 name,
                 keywords: Vec::new(),
-                relevance: 1.0 - (i as f32 * 0.1).min(0.8),
+                relevance: None,
                 category: None,
             })
             .collect();
@@ -6121,8 +6129,8 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             .map(|(term, frequency)| Keyword {
                 is_phrase: term.contains(' '),
                 term,
-                frequency,
-                relevance: 1.0,
+                frequency: Some(frequency),
+                relevance: None,
             })
             .collect();
         keywords.sort_by(|a, b| b.frequency.cmp(&a.frequency));
@@ -6151,8 +6159,8 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
                 .map(|term| Keyword {
                     is_phrase: term.contains(' '),
                     term,
-                    frequency: 1,
-                    relevance: 1.0,
+                    frequency: None,
+                    relevance: None,
                 })
                 .collect();
             // all extracted keywords kept (no top-20 cut — doctrine audit #33)
@@ -6163,9 +6171,9 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
         // Phase-4-graph-traversal territory (not tracked here).
         let structure = DocumentStructure {
             sections: Vec::new(),
-            has_title: false,
-            has_abstract: false,
-            has_toc: false,
+            has_title: None,
+            has_abstract: None,
+            has_toc: None,
             document_type: DocumentType::Unknown,
         };
 
@@ -6202,7 +6210,7 @@ RESPOND ONLY WITH JSON ARRAY: ["topic1", "topic2", ...]"#,
             topics,
             keywords,
             structure,
-            language: Some("en".to_string()),
+            language: None,
             sentiment: if depth == AnalysisDepth::Deep || depth == AnalysisDepth::Comprehensive {
                 self.analyze_sentiment(&cleaned_text).await
             } else {
@@ -8833,7 +8841,7 @@ RESPOND ONLY WITH JSON."#,
                 None,
                 {
                     let mut props = HashMap::new();
-                    props.insert("relevance".to_string(), serde_json::json!(topic.relevance));
+                    if let Some(r) = topic.relevance { props.insert("relevance".to_string(), serde_json::json!(r)); }
                     props.insert(
                         "keywords".to_string(),
                         serde_json::to_value(&topic.keywords).unwrap(),
@@ -8847,7 +8855,7 @@ RESPOND ONLY WITH JSON."#,
                 doc_node_id,
                 topic_node_id,
                 TextEdgeType::Contains,
-                topic.relevance,
+                topic.relevance.unwrap_or(1.0),
             ));
             edge_id += 1;
 
@@ -8864,14 +8872,8 @@ RESPOND ONLY WITH JSON."#,
                 None,
                 {
                     let mut props = HashMap::new();
-                    props.insert(
-                        "frequency".to_string(),
-                        serde_json::json!(keyword.frequency),
-                    );
-                    props.insert(
-                        "relevance".to_string(),
-                        serde_json::json!(keyword.relevance),
-                    );
+                    if let Some(n) = keyword.frequency { props.insert("frequency".to_string(), serde_json::json!(n)); }
+                    if let Some(r) = keyword.relevance { props.insert("relevance".to_string(), serde_json::json!(r)); }
                     props.insert(
                         "is_phrase".to_string(),
                         serde_json::json!(keyword.is_phrase),
@@ -8885,7 +8887,7 @@ RESPOND ONLY WITH JSON."#,
                 doc_node_id,
                 keyword_node_id,
                 TextEdgeType::Contains,
-                keyword.relevance,
+                keyword.relevance.unwrap_or(1.0),
             ));
             edge_id += 1;
 
@@ -10882,18 +10884,18 @@ mod tests {
             topics: vec![Topic {
                 name: "employment".to_string(),
                 keywords: vec!["work".to_string()],
-                relevance: 0.8,
+                relevance: Some(0.8),
                 category: None,
             }],
             keywords: vec![],
             structure: DocumentStructure {
                 sections: vec![],
-                has_title: false,
-                has_abstract: false,
-                has_toc: false,
+                has_title: None,
+                has_abstract: None,
+                has_toc: None,
                 document_type: DocumentType::Unknown,
             },
-            language: Some("en".to_string()),
+            language: None,
             sentiment: None,
             readability_score: Some(70.0),
             readability_detail: None,
@@ -11378,7 +11380,7 @@ mod keyword_entity_measure_tests {
         assert_eq!(keywords.len(), 7);
         // the model's absent terms are measured to 0, ranked last, not dropped
         let last = keywords.last().expect("non-empty");
-        assert_eq!(last.frequency, 0);
+        assert_eq!(last.frequency, Some(0));
         assert!(last.term == "keyword" || last.term == "extraction");
     }
 
@@ -11410,7 +11412,7 @@ mod keyword_entity_measure_tests {
         assert_eq!(analysis["returned_count"], serde_json::json!(2));
         assert_eq!(analysis["caller_cap"], serde_json::json!(2));
         assert_eq!(keywords[0].term, "testing");
-        assert_eq!(keywords[0].frequency, 1);
+        assert_eq!(keywords[0].frequency, Some(1));
         assert!(!keywords[0].is_phrase);
     }
 

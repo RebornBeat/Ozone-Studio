@@ -5938,9 +5938,6 @@ mod tests {
                                 "keywords": [],
                                 "structure": {
                                     "sections": [],
-                                    "has_title": false,
-                                    "has_abstract": false,
-                                    "has_toc": false,
                                     "document_type": "Unknown"
                                 }
                             },
