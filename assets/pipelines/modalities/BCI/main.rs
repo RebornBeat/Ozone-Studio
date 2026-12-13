@@ -99,6 +99,9 @@ pub enum BCIModalityAction {
         paradigm: MotorImaginaryParadigm,
         decoder_type: DecoderType,
         target_dof: u32,
+        /// trials with known labels to fit the decoder on; without them nothing is decoded
+        #[serde(default)]
+        training: Vec<LabelledTrial>,
     },
     /// Extract P300 component (event-related potential)
     ExtractP300 {
@@ -112,6 +115,9 @@ pub enum BCIModalityAction {
         sample_rate_hz: u32,
         stimulus_frequencies_hz: Vec<f32>,
         channel_indices: Vec<usize>,
+        /// one signal per channel; needed when `channel_indices` selects channels
+        #[serde(default)]
+        channels: Vec<Vec<f32>>,
         /// 2026-12-02: judge the detection the SNR > 1.5 rule NOMINATES (strength-N yes/no on the measured powers). Default false.
         #[serde(default)]
         judge: bool,
@@ -307,6 +313,12 @@ pub struct ElectrodeGeometry {
 pub enum SpikeSortingMethod {
     #[default] Kilosort2, Kilosort3, MountainSort, SpyKING_CIRCUS,
     TSPD, IronClust, Wave_Clus, Manual, Custom(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelledTrial {
+    pub label: String,
+    pub features: MotorImageryFeatures,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -827,7 +839,7 @@ pub struct BCICommand {
     pub command_values: Vec<f32>,      // joint angles, velocities, or discrete class index
     pub command_space: CommandSpace,
     pub decoded_from_epoch_id: Option<u64>,
-    pub latency_ms: f32,
+    pub latency_ms: Option<f32>,
     pub executed: bool,
 }
 
@@ -1872,7 +1884,7 @@ async fn create_graph(executor: &PipelineExecutor, analysis: BCIAnalysisResult, 
         nodes.push(BCIGraphNode {
             node_id: cid, node_type: BCINodeType::BCICommandNode,
             content: format!("BCICmd {:?}: target={} lat={:.1}ms executed={} values={:?}",
-                cmd.command_type, cmd.target_modality, cmd.latency_ms, cmd.executed,
+                cmd.command_type, cmd.target_modality, cmd.latency_ms.map_or("not measured".to_string(), |l| l.to_string()), cmd.executed,
                 &cmd.command_values[..cmd.command_values.len().min(3)]),
             timestamp_sec: Some(cmd.timestamp_sec),
             command_type: Some(format!("{:?}", cmd.command_type)),
@@ -2355,91 +2367,25 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             Ok(BCIModalityOutput { success: true, spike_units: Some(spike_units), ..Default::default() })
         }
 
-        BCIModalityAction::DecodeMotorImagery { features, paradigm, decoder_type, target_dof } => {
-            // LDA-style linear projection for motor imagery decoding
-            // Real implementation would load a trained model; here we compute a proxy decision
-            // from band power features using known MI signatures
-
-            // Beta ERD signature: beta power drop in contralateral hemisphere = MI
-            let beta_mean = if features.beta_band_power.is_empty() { 0.0 }
-                else { features.beta_band_power.iter().sum::<f32>() / features.beta_band_power.len() as f32 };
-            let alpha_mean = if features.alpha_band_power.is_empty() { 0.0 }
-                else { features.alpha_band_power.iter().sum::<f32>() / features.alpha_band_power.len() as f32 };
-
-            // Lateralization: left channels (C3) vs right channels (C4)
-            // Approximate by splitting channel list at midpoint
-            let n_ch = features.beta_band_power.len();
-            let left_beta: f32 = if n_ch > 0 {
-                features.beta_band_power[..n_ch/2].iter().sum::<f32>() / (n_ch/2).max(1) as f32
-            } else { 0.0 };
-            let right_beta: f32 = if n_ch > 0 {
-                features.beta_band_power[n_ch/2..].iter().sum::<f32>() / (n_ch - n_ch/2).max(1) as f32
-            } else { 0.0 };
-
-            let lateralization = left_beta - right_beta;
-
-            let (decoded_class, mut probs) = match paradigm {
-                MotorImaginaryParadigm::LeftRight => {
-                    let left_prob = (0.5 - lateralization * 0.5).clamp(0.05, 0.95);
-                    let right_prob = 1.0 - left_prob;
-                    let cls = if left_prob > right_prob { "Left" } else { "Right" }.to_string();
-                    let mut p = HashMap::new();
-                    p.insert("Left".into(), left_prob);
-                    p.insert("Right".into(), right_prob);
-                    (cls, p)
-                }
-                MotorImaginaryParadigm::FourClass => {
-                    let vertex_gamma: f32 = features.high_gamma_power.get(n_ch / 2).copied().unwrap_or(0.0);
-                    let mut p: HashMap<String, f32> = HashMap::new();
-                    let left_p = (0.3 - lateralization * 0.3).clamp(0.05, 0.8);
-                    let right_p = (0.3 + lateralization * 0.3).clamp(0.05, 0.8);
-                    let foot_p = (vertex_gamma / (vertex_gamma + 0.1)).clamp(0.05, 0.5);
-                    let tongue_p = (1.0 - left_p - right_p - foot_p).clamp(0.05, 0.5);
-                    p.insert("Left".into(), left_p);
-                    p.insert("Right".into(), right_p);
-                    p.insert("Foot".into(), foot_p);
-                    p.insert("Tongue".into(), tongue_p);
-                    let cls = p.iter().max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                        .map(|(k, _)| k.clone()).unwrap_or_else(|| "Unknown".into());
-                    (cls, p)
-                }
-                MotorImaginaryParadigm::ContinuousKinematics => {
-                    // Continuous regression output: normalize beta ERD → velocity proxy
-                    let vel_x = -lateralization * 2.0;
-                    let vel_y = (beta_mean - alpha_mean) * 0.5;
-                    let mut p = HashMap::new();
-                    p.insert("vel_x".into(), vel_x.clamp(-1.0, 1.0));
-                    p.insert("vel_y".into(), vel_y.clamp(-1.0, 1.0));
-                    ("Continuous".into(), p)
-                }
-                _ => {
-                    let mut p = HashMap::new();
-                    p.insert("Left".into(), 0.5_f32);
-                    p.insert("Right".into(), 0.5_f32);
-                    ("Unknown".into(), p)
-                }
-            };
-
-            let continuous_output: Vec<f32> = match paradigm {
-                MotorImaginaryParadigm::ContinuousKinematics => {
-                    probs.values().cloned().collect()
-                }
-                _ => vec![],
-            };
-
-            Ok(BCIModalityOutput {
-                success: true,
-                decoded_output: Some(DecodedMotorOutput {
-                    output_id: executor.generate_id(),
-                    epoch_id: features.epoch_id,
-                    timestamp_sec: features.epoch_start_sec as f64,
-                    decoded_class,
-                    class_probabilities: probs,
-                    continuous_output,
-                    decoder_type,
-                    is_correct: None,
-                }),
-                ..Default::default()
+        BCIModalityAction::DecodeMotorImagery { features, paradigm, decoder_type, target_dof: _, training } => {
+            let trials: Vec<(&str, Vec<f32>)> = training.iter().map(|t| (t.label.as_str(), feature_vector(&t.features))).collect();
+            Ok(match diagonal_lda(&trials, &feature_vector(&features)) {
+                Ok(decoded_class) => BCIModalityOutput {
+                    success: true,
+                    decoded_output: Some(DecodedMotorOutput {
+                        output_id: executor.generate_id(),
+                        epoch_id: features.epoch_id,
+                        timestamp_sec: features.epoch_start_sec as f64,
+                        decoded_class,
+                        class_probabilities: HashMap::new(), // no self-reported scores
+                        continuous_output: vec![],
+                        decoder_type,
+                        is_correct: None,
+                    }),
+                    error: Some(format!("decoded by a diagonal linear discriminant fitted on the {} given trials ({paradigm:?}; the requested decoder is recorded, not run)", trials.len())),
+                    ..Default::default()
+                },
+                Err(e) => BCIModalityOutput { success: false, error: Some(e), ..Default::default() },
             })
         }
 
@@ -2549,7 +2495,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             })
         }
 
-        BCIModalityAction::ExtractSSVEP { epoch, sample_rate_hz, stimulus_frequencies_hz, channel_indices, judge: run_judge } => {
+        BCIModalityAction::ExtractSSVEP { epoch, sample_rate_hz, stimulus_frequencies_hz, channel_indices, channels, judge: run_judge } => {
             let n = epoch.len();
             if n == 0 {
                 return Ok(BCIModalityOutput { success: false, error: Some("Empty epoch".into()), ..Default::default() });
@@ -2581,21 +2527,22 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             let mut best_snr = f32::NEG_INFINITY;
 
             for &stim_freq in &stimulus_frequencies_hz {
-                // Use requested channels or all if empty
-                let power = if channel_indices.is_empty() {
-                    compute_goertzel(&epoch, stim_freq, sample_rate_hz)
+                // the selected channels are measured; each channel's own ratio is reported as its weight
+                let signals: Vec<&[f32]> = if channel_indices.is_empty() {
+                    vec![&epoch]
                 } else {
-                    channel_indices.iter()
-                        .filter_map(|&ci| epoch.get(ci).copied())
-                        .map(|sample| {
-                            // Single-sample path: just use whole epoch signal
-                            compute_goertzel(&epoch, stim_freq, sample_rate_hz)
-                        })
-                        .sum::<f32>() / channel_indices.len().max(1) as f32
+                    match channel_indices.iter().map(|&i| channels.get(i).map(|c| c.as_slice())).collect() {
+                        Some(v) => v,
+                        None => return Ok(BCIModalityOutput { success: false, error: Some("channel_indices need `channels` holding each selected channel's samples".into()), ..Default::default() }),
+                    }
                 };
-
-                let noise = compute_noise(&epoch, stim_freq, sample_rate_hz);
-                let snr_ratio = if noise > 1e-8 { power / noise } else { 1.0 };
+                let ratios: Vec<f32> = signals.iter().map(|x| {
+                    let n = compute_noise(x, stim_freq, sample_rate_hz);
+                    if n > 1e-8 { compute_goertzel(x, stim_freq, sample_rate_hz) / n } else { f32::NAN }
+                }).collect();
+                let finite: Vec<f32> = ratios.iter().copied().filter(|r| r.is_finite()).collect();
+                if finite.is_empty() { continue; } // no noise floor to compare with: nothing is reported for this frequency
+                let snr_ratio = finite.iter().sum::<f32>() / finite.len() as f32;
 
                 // Compute harmonics (2f, 3f, 4f)
                 let harmonics: Vec<(f32, f32)> = (2u32..=4).map(|h| {
@@ -2608,11 +2555,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                 let response_freq = stim_freq; // fundamental; could also be strongest harmonic
                 let detected = snr_ratio > 1.5; // SNR > 1.5 = SSVEP detected
 
-                let channel_weights: Vec<f32> = if channel_indices.is_empty() {
-                    vec![1.0]
-                } else {
-                    vec![1.0 / channel_indices.len() as f32; channel_indices.len()]
-                };
+                let channel_weights = ratios.clone();
 
                 if snr_ratio > best_snr {
                     best_snr = snr_ratio;
@@ -2803,12 +2746,10 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
             let command_values: Vec<f32> = match &command_space {
                 CommandSpace::DiscreteClasses => {
                     // One-hot encoding of decoded class index
-                    let class_idx = decoded_state.class_probabilities.values()
-                        .enumerate()
-                        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                        .map(|(i, _)| i)
-                        .unwrap_or(0);
-                    vec![class_idx as f32]
+                    // index of the decoded class among the classes in name order (a map has no order of its own)
+                    let mut names: Vec<&String> = decoded_state.class_probabilities.keys().collect();
+                    names.sort();
+                    names.iter().position(|n| Some(n.as_str()) == decoded_state.decoded_class.as_deref()).map(|i| vec![i as f32]).unwrap_or_default()
                 }
                 CommandSpace::ContinuousXY => {
                     decoded_state.continuous_output.iter().take(2).cloned().collect()
@@ -2817,42 +2758,35 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                     decoded_state.continuous_output.iter().take(3).cloned().collect()
                 }
                 CommandSpace::SixDOF => {
-                    decoded_state.continuous_output.iter().take(6).cloned()
-                        .chain(std::iter::repeat(0.0))
-                        .take(6).collect()
+                    exactly(&decoded_state.continuous_output, 6)
                 }
                 CommandSpace::RobotJointAngles { joint_count } => {
                     // Map decoded continuous output to joint angles via kinematics proxy
                     let n = *joint_count as usize;
-                    decoded_state.continuous_output.iter().take(n).cloned()
-                        .chain(std::iter::repeat(0.0))
-                        .take(n).collect()
+                    exactly(&decoded_state.continuous_output, n)
                 }
                 CommandSpace::ProtheticGrip => {
                     // Decoded class → grip aperture (0=open, 1=closed, 0.5=pinch, etc.)
-                    let grip_val = match decoded_state.decoded_class.as_deref() {
-                        Some("Right") | Some("Close") => 1.0,
-                        Some("Left") | Some("Open") => 0.0,
-                        Some("Foot") | Some("Pinch") => 0.5,
-                        _ => 0.0,
-                    };
-                    vec![grip_val]
+                    match decoded_state.decoded_class.as_deref() {
+                        Some("Right") | Some("Close") => vec![1.0],
+                        Some("Left") | Some("Open") => vec![0.0],
+                        Some("Foot") | Some("Pinch") => vec![0.5],
+                        _ => vec![],
+                    }
                 }
                 CommandSpace::WheelchairNavigation => {
                     // Left/Right → angular velocity; forward/back → linear velocity
-                    let linear = decoded_state.continuous_output.first().copied().unwrap_or(0.0);
-                    let angular = decoded_state.continuous_output.get(1).copied().unwrap_or(0.0);
-                    vec![linear, angular]
+                    exactly(&decoded_state.continuous_output, 2)
                 }
                 CommandSpace::CursorControl => {
-                    let vx = decoded_state.class_probabilities.get("Right").copied().unwrap_or(0.0)
-                        - decoded_state.class_probabilities.get("Left").copied().unwrap_or(0.0);
-                    let vy = decoded_state.class_probabilities.get("Foot").copied().unwrap_or(0.0)
-                        - decoded_state.class_probabilities.get("Tongue").copied().unwrap_or(0.0);
-                    vec![vx, vy]
+                    exactly(&decoded_state.continuous_output, 2) // cursor velocity comes from a continuous decoder
                 }
                 CommandSpace::Custom(_) => decoded_state.continuous_output.clone(),
             };
+
+            if command_values.is_empty() {
+                return Ok(BCIModalityOutput { success: false, error: Some(format!("the decoded state does not hold what a {command_space:?} command needs: none is made up")), ..Default::default() });
+            }
 
             let command_type = if command_values.len() <= 1 {
                 BCICommandType::DiscreteClass
@@ -2879,7 +2813,7 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
                     command_values,
                     command_space,
                     decoded_from_epoch_id: None,
-                    latency_ms: 20.0,  // typical BCI latency
+                    latency_ms: None, // not measured
                     executed: false,
                 }),
                 ..Default::default()
@@ -3116,6 +3050,30 @@ async fn execute_action(input: BCIModalityAction) -> Result<BCIModalityOutput, S
 // MAIN
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn feature_vector(f: &MotorImageryFeatures) -> Vec<f32> {
+    f.alpha_band_power.iter().chain(&f.beta_band_power).chain(&f.high_gamma_power).chain(&f.csp_features).copied().collect()
+}
+
+/// Linear discriminant with a pooled per-feature variance (features treated as independent) and equal class priors.
+fn diagonal_lda(trials: &[(&str, Vec<f32>)], x: &[f32]) -> Result<String, String> {
+    let mut classes: std::collections::BTreeMap<&str, Vec<&Vec<f32>>> = Default::default();
+    for (label, v) in trials {
+        if v.len() != x.len() || v.is_empty() { return Err("every trial needs the same non-empty features as the epoch".to_string()); }
+        classes.entry(label).or_default().push(v);
+    }
+    if classes.len() < 2 || classes.values().any(|t| t.len() < 2) { return Err("a decoder needs labelled trials of at least 2 classes, 2 or more of each: none is assumed".to_string()); }
+    let means: std::collections::BTreeMap<&str, Vec<f64>> = classes.iter().map(|(c, t)| (*c, (0..x.len()).map(|k| t.iter().map(|v| v[k] as f64).sum::<f64>() / t.len() as f64).collect())).collect();
+    let dof = (trials.len() - classes.len()) as f64;
+    let var: Vec<f64> = (0..x.len()).map(|k| classes.iter().flat_map(|(c, t)| { let m = means[c][k]; t.iter().map(move |v| (v[k] as f64 - m).powi(2)) }).sum::<f64>() / dof).collect();
+    let score = |m: &[f64]| -> f64 { (0..x.len()).filter(|&k| var[k] > 0.0).map(|k| (x[k] as f64 - m[k]).powi(2) / var[k]).sum() };
+    Ok(means.iter().min_by(|a, b| score(a.1).total_cmp(&score(b.1))).map(|(c, _)| c.to_string()).unwrap_or_default())
+}
+
+/// The first `n` decoded values, or nothing when fewer were decoded (no zero padding).
+fn exactly(v: &[f32], n: usize) -> Vec<f32> {
+    if v.len() >= n { v[..n].to_vec() } else { Vec::new() }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut input_json = String::new();
@@ -3208,5 +3166,18 @@ mod carried_result_tests {
         assert_eq!(a.spike_units.len(), 1);
         assert!(results_as_analysis(BCIModalityOutput { success: false, spike_units: Some(vec![SpikeUnit::default()]), ..Default::default() }).analysis.is_none());
         assert!(results_as_analysis(BCIModalityOutput { success: true, ..Default::default() }).analysis.is_none());
+    }
+}
+
+#[cfg(test)]
+mod decoder_tests {
+    use super::*;
+    #[test]
+    fn a_fitted_discriminant_names_the_nearer_class_and_refuses_without_trials() {
+        let t = [("left", vec![1.0, 5.0]), ("left", vec![1.2, 5.2]), ("right", vec![4.0, 2.0]), ("right", vec![4.2, 2.1])];
+        assert_eq!(diagonal_lda(&t, &[1.1, 5.0]).unwrap(), "left");
+        assert_eq!(diagonal_lda(&t, &[3.9, 2.0]).unwrap(), "right");
+        assert!(diagonal_lda(&t[..2], &[1.0, 5.0]).is_err() && diagonal_lda(&[], &[1.0]).is_err());
+        assert!(exactly(&[1.0], 2).is_empty());
     }
 }

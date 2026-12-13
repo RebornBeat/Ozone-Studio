@@ -47,9 +47,9 @@ validated answer, rejections kept, absent over guessed); then test it with expec
 - [x] IMU — `Calibrate` (INVENTED): scale factors 1.0 presented as a calibration; 25 °C — 2026-12-13: bias along gravity only; scale and temperature absent unless stated; not run on real data
 - [x] network — `SegmentNetwork` (INVENTED): counts 0, type `Unknown`; a default segment for anything unmatched — 2026-12-13: members from graph edges; unit-tested; not run on real data
 - [x] hyperspectral — `MapChemistry` (INVENTED): all-zero 1×1 maps; the graph is unused — 2026-12-13: spectral angle from a given cube and reference; unit-tested; not run on real data
-- [ ] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed
-- [ ] BCI — `ExtractSSVEP` (INVENTED): channel selection never runs; fixed weights
-- [ ] BCI — `GenerateCommand` (INVENTED): latency 20.0 ms, "typical"
+- [x] BCI — `DecodeMotorImagery` (INVENTED): proxy formulas; `decoder_type` echoed — 2026-12-13: discriminant fitted on given trials, refused without them; unit-tested; not run on real data
+- [x] BCI — `ExtractSSVEP` (INVENTED): channel selection never runs; fixed weights — 2026-12-13: selected channels are measured; weights are measured ratios; not run on real data
+- [x] BCI — `GenerateCommand` (INVENTED): latency 20.0 ms, "typical" — 2026-12-13: no padding, no invented latency, stable class order; not run on real data
 - [x] text — `CreateChunkGraph` (CANNED): every sentence `SentenceType::Declarative` — EDITED 2026-12-13, not compiled, not verified on data
 - [x] code — `SuggestMethodologies` (INVENTED): relevance constants 0.95 / 0.9 / 0.8; pushes without a condition — EDITED 2026-12-13, not compiled, not verified on data
 - [x] math — `VerifyStep` (CANNED): `ValidationStatus::Valid` for every assumption — EDITED 2026-12-13, not compiled, not verified on data
