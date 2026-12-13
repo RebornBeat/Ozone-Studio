@@ -308,7 +308,6 @@ sourced body-segment table.
 - [ ] Real-data calibration; judge the 314 removed functions; check the older asks (§16, §17); create methodologies through Ozone.
 - [ ] GRAPH LAYOUT, then move: flat files (§15) and fixed tables into the graph, including propagation tables once fetched. Layout is decided on the running system.
 Not graph work, still to write (each needs something fetched):
-- [ ] ITU-R P.528 (NTIA public-domain source, a port the size of ITM), ITU-R P.1546 (ITU's tables).
 - [ ] CAD solid volume from STEP / IGES: a geometry kernel library (none installed or cached). Triangle meshes need none.
 
 ## 20. Graph-first editing and native geometry (design: text_modality_guide.md, "the graph IS the source of truth"; operator 2026-11-27)
@@ -319,7 +318,9 @@ Not graph work, still to write (each needs something fetched):
 - [ ] STEP volume for cone, sphere, torus, B-spline and partial cylinders (native tessellation); IGES.
 - [ ] Text modality write actions of the design (InsertSentence, ModifySentence, RenderDocument …) on the same segment graph.
 - [ ] Call-graph-driven editing: an edit to a definition names its callers for review; source segments linked to the code-graph nodes.
-- [ ] STILL BEFORE THE BUILD: ITU-R P.528 (port), ITU-R P.1546 (tables, then code).
+- [x] ITU-R P.528-5 ported (electromagnetic/p528.rs). NOT compiled; its test reads the ITU tables in ~/ozone-data/ref/p528/tables and runs with --ignored.
+- [ ] ITU-R P.1546: ITU serves only the PDF for this Recommendation; the tabulated field strengths were not found for download. Needs the
+      operator to supply ITU's table file, or the curves transcribed from the PDF.
 
 ## 21. Graph editing for EVERY modality, and what comes after the build (operator 2026-12-13)
 - [x] One shared editing operation (shared/source_graph.rs `SourceOp`): import, edit, insert, remove, render, sync; an edit names the parts that
