@@ -437,3 +437,21 @@ Review every one in full; capture each thing it asked for; tests that should hav
 - [ ] CANNED, found in the reread: text `DocumentStructure` constants (no sections, false flags, type Unknown), language "en" stated on one
       path, keyword `frequency: 1, relevance: 1.0`. Also check every modality for the same kind of constants (second review, §25 D).
 - [ ] Operator decision: restore library-free QUAC as a labelled approximation beside the library one?
+
+## 30. Decisions on what comes back (operator delegated them 2026-12-13: "you decide based on all we have been doing")
+By the standing direction: graph native; a lost ability returns as a labelled option beside its replacement; rules only nominate; absent over
+invented; nothing designed-only. Order of building:
+- [ ] B1 chemistry: a balanced equation, native (integer linear algebra over element counts).
+- [ ] B2 hyperspectral: library-free QUAC as a stated approximation, beside the library one.
+- [ ] B3 text: EMAIL / URL / PHONE / DATE pattern NOMINATORS with positions (entity nodes, judged like other entities).
+- [ ] B4 canned constants out of text output (DocumentStructure, language "en", keyword frequency 1 / relevance 1.0).
+- [ ] B5 store: verify containers (exists, parses, content hash) — graph integrity.
+- [ ] B6 store: order containers by observed use (hotness only), computed, not written back.
+- [ ] B7 sensor files: absent with the named missing parameters, per modality.
+- [ ] B8 graph: extract a component (a node and its subgraph) from any modality graph; 3D first.
+- [ ] B9 code: native structure for Java, Kotlin, Go (functions, imports, calls).
+- [ ] B10 tests back: jurisdiction categorize (3), keyword settlement, tool name exact-only, keyword shape, uidocument unknown flavour.
+- [ ] B11 blueprint search by input → output types (typed edges).  - [ ] B12 URL health: unknown until checked.
+- [ ] B13 live host: walk stage-order gate, ProcessChunk on a real model, transcription / speakers / events chain.
+NOT coming back: disguising automation from websites; an invented peer id or confidence; size caps and cuts; fail-open reviews;
+letter-to-sound; spd-say; a silent default modality; assumed-healthy URLs.
