@@ -143,3 +143,16 @@ Rows 39, 40, 41, 42, 43, 45, 46, 47, 48, 51, 53, 55, 57, 59, 60, 62, 63, 64.
 | 130 | haptic friction, thermal emissivity / background / flux, sonar physics | assumed constants | KEEP STATIC as MEASUREMENTS from the input or graph, absent with the reason otherwise |
 
 Still to do for rows 122–124 (guide §6): drift tests; a live observation of each; rows 126–128 stay open.
+
+## §A rows 131–139 (2026-12-13, today's edits and real-file findings). Recorded only; nothing changed.
+| # | where | what is static | verdict | graph-native meaning |
+|---|---|---|---|---|
+| 131 | CAD `iges.rs` solid loop convention | chosen by "every shared edge walked both ways" | KEEP STATIC (a fact of the file) | faces, loops and edges are not yet graph nodes: they should be, so editing and this check run on the graph |
+| 132 | CAD `iges_skin.rs` closed or open | tolerance = 0.2% of the diagonal; up to 1% unpaired segments still counts as closed; neither calibrated nor stated in the output | STATIC, needs calibration and stating | the pairing is an edge relationship that belongs on the graph |
+| 133 | hyperspectral `UnmixPixel` `preprocessing` | the caller picks; on real mixtures the derivative ranked the right plastic first far more often | NEEDS SITE or a recorded method per kind of data | the choice and its measured result belong on the graph, found by search for the next spectrum of that kind |
+| 134 | kinematics synthetic gait phases | textbook boundaries, now labelled | KNOWLEDGE → graph with source | measured strides (StrideIntervals) should extend it |
+| 135 | kinematics de Leva table, Winter lengths | generated table file; sex not stated = mean | KNOWLEDGE → graph with source | same |
+| 136 | electromagnetic P.528 / P.1546 wiring | rural, 50% time and locations, horizontal polarisation, default receiver height (stated) | NEEDS SITE: the environment is a judgment from context | P.1546 and de Leva tables are generated source files: flat-to-graph candidates |
+| 137 | `shared/source_graph.rs` cuts | sentences, lines, `#` headings, record starts | rules NOMINATE only | this is a second, shallower graph beside each modality's own graph: editing should run on the modality graph |
+| 138 | `shared/source_graph.rs` affected parts | whole-word mention | NEEDS SITE: judge which mentions are really affected | affected parts should come from the graph's relationships |
+| 139 | source graph storage | JSON files under `graphs/`, not ZSEI containers | NOT graph native | must move into the store so span-out and search reach it |

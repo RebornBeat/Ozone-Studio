@@ -1,7 +1,8 @@
 # Functions removed and defined nowhere now — 314 in 88 files
 
 Generated from git by tools/state_capture/dropped_functions.py. A renamed function appears here too: that is a verdict to record, not a reason to skip it.
-Verdict per line: RESTORE (nominator / kept superseded), REPLACED BY <name>, or REMOVED BY OPERATOR ORDER (cite it). None is judged yet.
+Verdicts are added under each line as they are judged.
+Verdict per line: RESTORE (nominator / kept superseded), REPLACED BY <name>, or REMOVED BY OPERATOR ORDER (cite it). 
 Removed RULES inside functions that still exist are not detected by this list; they are the second half of the review.
 
 ## assets/pipelines/general/auth/main.rs (2)
@@ -172,47 +173,77 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/modalities/3D/main.rs (7)
 - `mean_rgb` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+  - VERDICT 2026-12-13: REPLACED BY the all-texel map statistics in 3D `main.rs` (linear light, sRGB decoded); the old one averaged stored values
 - `mean_channel` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+  - VERDICT 2026-12-13: REPLACED BY the same statistics (glTF channel convention: roughness green, metallicity blue)
 - `mean_luminance` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+  - VERDICT 2026-12-13: REPLACED BY the same statistics (linear albedo and emission means)
 - `normal_stats` — removed by 7f425bc 2026-12-12 ZCode 2026-12-12 — BUILD 2c part 1 reviewed: the static review that 94a5c74 never had. One read-through by this agent and three ind
+  - VERDICT 2026-12-13: REPLACED BY the same statistics (unit normals, share within 15° of flat)
 - `analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
+  - VERDICT 2026-12-13: REPLACED BY `AnalyzeScene`. The removed one was a stub (empty objects, invented 120 s duration)
 - `extract_component` — removed by dd61376 2026-04-05 Add CAD Modality
+  - VERDICT 2026-12-13: REMOVE OK: the removed one returned an empty result. CHECK: whether a component-extraction capability is still wanted on the graph
 - `test_analyze_3d_scene` — removed by dd61376 2026-04-05 Add CAD Modality
+  - VERDICT 2026-12-13: test of the removed stub
 
 ## assets/pipelines/modalities/CAD/main.rs (1)
 - `parameters_of` — removed by 94a5c74 2026-12-06 ZCode 2026-12-06 — BUILD 2c part 1 (step 1, third part): six echo arms made real — EDITED, not compiled, not tested, and NOT static
+  - VERDICT 2026-12-13: REPLACED BY `feature_parameters` (CAD `main.rs`), same body
 
 ## assets/pipelines/modalities/audio/main.rs (2)
 - `test_analyze_audio` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+  - VERDICT 2026-12-13: test that needed a file that does not exist; behaviour now covered by the audio suite (42 tests)
 - `test_transcribe` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+  - VERDICT 2026-12-13: same; NOT CHECKED: whether any current test exercises `Transcribe`
 
 ## assets/pipelines/modalities/chemistry/main.rs (1)
 - `test_analyze_reaction` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+  - VERDICT 2026-12-13: test only; NOT CHECKED: whether any current test exercises `AnalyzeReaction`
 
 ## assets/pipelines/modalities/hyperspectral/main.rs (1)
 - `quac_gains_offsets` — removed by 2ddf56a 2026-12-12 Modality Testing Prep
+  - VERDICT 2026-12-13: REPLACED BY QUAC rebuilt to Bernstein 2012 Eqs. 2–3 (needs a reference library the crate does not ship: CAPABILITY GAP, data)
 
 ## assets/pipelines/modalities/sound/main.rs (1)
 - `compute_mfcc_simple` — removed by 2e44ea2 2026-11-23 CC: sound/audio engine revamp — native any-format decode, speech descriptors ported (parity), 110 helpers+Analyze real, 103 Describ
+  - VERDICT 2026-12-13: REPLACED BY `shared/align.rs mfcc_frames` / the acoustics engine
 
 ## assets/pipelines/modalities/text/main.rs (17)
 - `paragraphs_by_layout` — removed by 4dfeb2d 2026-12-01 CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, correct
+  - VERDICT 2026-12-13: REPLACED BY Path 3: layout nominates, `text_paragraph_boundaries` proposes, a vote settles
 - `llm_execute` — removed by 12a0a5c 2026-11-15 CC: call sites named in the text pipeline (3 uncaptured sites now captured), registry §26 + drift test, related-blueprint step disp
+  - VERDICT 2026-12-13: REPLACED BY `llm_execute_at` (every call named and captured)
 - `extract_with_retry` — removed by 4830c61 2026-09-19 merge_back_to_main graft logic
+  - VERDICT 2026-12-13: REPLACED BY the retry chain around `extract_keywords_attempt` (empty or unusable results are asked again)
 - `default_overlap_tokens` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY window-sized reading (no fixed 200-token overlap)
 - `chunk_text_semantic` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY sentence-first reading and `fit_chunk_to_window`; NOT CHECKED: that no arm still needs caller-sized chunks
 - `get_end_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY same (overlap no longer used)
 - `resolve_overlap_llm` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY same (with no overlap there is no duplicate to assign)
 - `rule_based_overlap_fallback` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY same
 - `chunk_text_with_llm_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY same
 - `split_sentences` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY `extract_next_sentence` (model, verbatim guard). Note: `shared/source_graph.rs sentence_starts` is a second rule splitter (register 137)
 - `process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY `process_chunk_path1` / `path2` / `path3` / `omex`
 - `detect_modalities_in_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY `detect_modalities_ordered`
 - `detect_modalities_stable` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY the exhaustion loop in `detect_modalities_ordered` (no 20-round cap)
 - `extract_structure` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: REPLACED BY section events (`extract_next_section_event`) instead of a `#` regex
 - `test_process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
+  - VERDICT 2026-12-13: test with a mock executor; mocks are not accepted proof
 - `chunk_text_simple` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+  - VERDICT 2026-12-13: REPLACED BY window-sized reading
 - `normalize_text` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
+  - VERDICT 2026-12-13: REPLACED BY `NormalizeWhitespace`; its optional chunking went with the chunkers above
 
 ## assets/pipelines/modalities/uidocument/src/lib.rs (2)
 - `truncation_is_bounded_and_recorded` — removed by 759b077 2026-11-27 CC: uidocument — invented edge confidence numbers (1.0/0.8/0.5) removed (class -> basis), self-truncation to a host size limit that
@@ -220,6 +251,7 @@ Removed RULES inside functions that still exist are not detected by this list; t
 
 ## assets/pipelines/modalities/video/main.rs (1)
 - `test_analyze_video` — removed by c5af961 2026-10-31 fix: Option<&Value> clone
+  - VERDICT 2026-12-13: test that needed a file that does not exist; video arms NOT yet run on a real file (plan A)
 
 ## shared/contracts/keyword_model.rs (1)
 - `next_version` — removed by b785e0d 2026-11-08 CC FIFTH WAVE (edits only, uncompiled): continuous warm-started training (promotion gates serving only), keyword housekeeping + set
