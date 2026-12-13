@@ -408,3 +408,9 @@ created through Ozone; this plan loaded as a walk and verified with ozone_work_o
 
 ### F. Graph conversion
 Flat files and fixed tables (§15) into the graph, layout decided on the running system; binary-modality graph editing designed with testing.
+
+## 26. Finding, reverted by the operator's order (2026-12-13)
+- [ ] hyperspectral UnmixPixel FCLS returns "linear solver failed" on real measured spectra (1551 bands, 6 plastics + substrate,
+      ~/ozone-data/real/chem/z14419753_*). A solver change and a preprocessing option were committed without being asked for (981b875,
+      01da4bf, local only) and are reverted. The finding stands open for the review; no change is made until the operator says so.
+
