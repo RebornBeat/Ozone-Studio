@@ -248,38 +248,55 @@ Removed RULES inside functions that still exist are not detected by this list; t
 ## assets/pipelines/modalities/text/main.rs (17)
 - `paragraphs_by_layout` — removed by 4dfeb2d 2026-12-01 CC: E3 corrected — real Path 3: dedicated process_chunk_path3 (sentences first with verbatim guard + gap coverage + re-ask, correct
   - VERDICT 2026-12-13: REPLACED BY Path 3: layout nominates, `text_paragraph_boundaries` proposes, a vote settles
+  - IN FULL: blank-line paragraph spans with a carry across chunks (open paragraph, absolute start, tail), no model call. TODAY: Path 3 nominates from layout and confirms; CAPTURE: the cross-chunk carry contract must hold on the graph.
 - `llm_execute` — removed by 12a0a5c 2026-11-15 CC: call sites named in the text pipeline (3 uncaptured sites now captured), registry §26 + drift test, related-blueprint step disp
   - VERDICT 2026-12-13: REPLACED BY `llm_execute_at` (every call named and captured)
+  - IN FULL: token and call metering, a capture row per attempt, one bounded retry on error or empty. TODAY: `llm_execute_at` keeps all of it (read).
 - `extract_with_retry` — removed by 4830c61 2026-09-19 merge_back_to_main graft logic
   - VERDICT 2026-12-13: REPLACED BY the retry chain around `extract_keywords_attempt` (empty or unusable results are asked again)
+  - IN FULL: one retry for keywords / topics, then frequency-derived terms. TODAY: retry chain present; a deterministic frequency fallback is still described at the chain.
 - `default_overlap_tokens` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY window-sized reading (no fixed 200-token overlap)
+  - IN FULL: 200-token overlap. TODAY: none (`overlap_from_previous: 0` everywhere).
 - `chunk_text_semantic` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY sentence-first reading and `fit_chunk_to_window`; NOT CHECKED: that no arm still needs caller-sized chunks
+  - IN FULL: caller-sized chunks on paragraph, then sentence, boundaries with overlap; flags incomplete paragraphs. CAPTURE: a caller could ask for a chunk size and keep paragraphs whole; no action offers that now.
 - `get_end_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY same (overlap no longer used)
+  - IN FULL: overlap tail at a word boundary. TODAY: not needed without overlap.
 - `resolve_overlap_llm` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY same (with no overlap there is no duplicate to assign)
+  - IN FULL: model decides which chunk owns duplicated text. TODAY: no duplicates exist. CAPTURE: ownership of a sentence or section that crosses a boundary stays a graph question.
 - `rule_based_overlap_fallback` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY same
+  - IN FULL: last sentence end when the model fails. Superseded with the overlap.
 - `chunk_text_with_llm_overlap` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY same
+  - IN FULL: the two above joined, `preserve_paragraphs` as an input.
 - `split_sentences` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY `extract_next_sentence` (model, verbatim guard). Note: `shared/source_graph.rs sentence_starts` is a second rule splitter (register 137)
+  - IN FULL: sentences on . ! ?. TODAY: model sentence extraction; a second rule splitter exists in `source_graph` (register 137).
 - `process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY `process_chunk_path1` / `path2` / `path3` / `omex`
+  - IN FULL: per chunk: cleaned text, keywords, entities, topics, grammar relationships, detected modalities with spans, a chunk graph. TODAY: the path1 / path2 / path3 / omex processors; each output NOT verified on a live model.
 - `detect_modalities_in_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY `detect_modalities_ordered`
+  - IN FULL: every modality present or referenced, with character spans and intent (describes / contains / references / mentions), plus true_text and unknown; list from the registry. It read only the first 4000 characters.
 - `detect_modalities_stable` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY the exhaustion loop in `detect_modalities_ordered` (no 20-round cap)
+  - IN FULL: repeat until 5 rounds in a row add nothing (cap 20). TODAY: the ordered exhaustion loop.
 - `extract_structure` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13: REPLACED BY section events (`extract_next_section_event`) instead of a `#` regex
+  - IN FULL: sections from # headings, has_title / abstract / toc, document type (Code / Email / Article / Prompt). TODAY: `DocumentStructure` is FILLED WITH CONSTANTS (no sections, all false, type Unknown) and one path states language "en". CANNED: absent should be said as absent, and the document node should derive these from the graph.
 - `test_process_chunk` — removed by 1d7447e 2026-09-08 dispatch + pipeline suites green
   - VERDICT 2026-12-13 (redone in full): INTENT: processing a chunk yields keywords. It used a mock model. GAP: not restored yet; needs a real model through the running host.
+  - IN FULL: INTENT: a chunk yields keywords. Mock model. Open: restore against the running host.
 - `chunk_text_simple` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
   - VERDICT 2026-12-13: REPLACED BY window-sized reading
+  - IN FULL: fixed-size chunks on whitespace with overlap. Superseded.
 - `normalize_text` — removed by e2b0081 2026-04-23 Add remaining drafts and Implementation Guide /w unfinished notes
   - VERDICT 2026-12-13: REPLACED BY `NormalizeWhitespace`; its optional chunking went with the chunkers above
+  - IN FULL: collapse whitespace, count tokens, optional chunking. TODAY: `NormalizeWhitespace`; token count and chunking not offered there (NOT CHECKED).
 
 ## assets/pipelines/modalities/uidocument/src/lib.rs (2)
 - `truncation_is_bounded_and_recorded` — removed by 759b077 2026-11-27 CC: uidocument — invented edge confidence numbers (1.0/0.8/0.5) removed (class -> basis), self-truncation to a host size limit that
