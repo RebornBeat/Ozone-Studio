@@ -180,7 +180,7 @@ impl Records {
         };
         let flip = if consistent(false) { false } else if consistent(true) { true } else { return Err("the shell is not closed (some edge is not walked once each way)".to_string()) };
         let faces: Vec<Face> = raw.into_iter().map(|((surface, mut loops, _), reversed)| {
-            if flip && reversed { for l in loops.iter_mut() { l.reverse(); } }
+            if flip && reversed { for l in loops.iter_mut() { l.reverse(); if !l.is_empty() { l.rotate_right(1); } } }
             Face { surface, loops, reversed }
         }).collect();
         solid::volume(&faces)
@@ -213,7 +213,7 @@ mod volume_tests {
 
     #[test]
     fn the_unit_flag_is_field_14_with_or_without_declared_delimiters() {
-        for g in ["1H,,1H;,4Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;", ",,4Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;"] {
+        for g in ["1H,,1H;,3Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;", ",,3Ha,b,3Hf.i,1Hs,1Hp,32,38,6,308,15,1Hr,1.0,1,4HINCH;"] {
             assert_eq!(read(&format!("{g:<72}G      1\n")).unit_to_mm, 25.4, "{g}");
         }
     }

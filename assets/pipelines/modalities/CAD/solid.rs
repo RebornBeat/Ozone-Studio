@@ -216,15 +216,26 @@ fn flux(face: &Face) -> Result<f64, String> {
     let base_u = loops.first().and_then(|l| l.0.first()).map_or(0.0, |p| p.0);
     let mut total = 0.0;
     for (uv, _, _) in &loops {
-        for w in uv.windows(2) {
-            let ((ua, va), (ub, vb)) = (w[0], w[1]);
-            let (um, vm) = ((ua + ub) / 2.0, (va + vb) / 2.0);
+        // the antiderivative across the direction of travel, and which coordinate travels
+        let at = |p: (f64, f64)| -> (f64, f64) {
             if winds_v {
-                let g = |u: f64, v: f64| integrate_split(base_u, u, &breaks_u, |t| s.integrand(t, v));
-                total += (g(ua, va) + 4.0 * g(um, vm) + g(ub, vb)) / 6.0 * (vb - va);
+                (integrate_split(base_u, p.0, &breaks_u, |t| s.integrand(t, p.1)), p.1)
             } else {
-                let h = |u: f64, v: f64| integrate_split(base_v, v, &breaks_v, |t| s.integrand(u, t));
-                total -= (h(ua, va) + 4.0 * h(um, vm) + h(ub, vb)) / 6.0 * (ub - ua);
+                (-integrate_split(base_v, p.1, &breaks_v, |t| s.integrand(p.0, t)), p.0)
+            }
+        };
+        // every edge is sampled in an even number of equal steps: each pair is one quadratic arc (exact to fourth order)
+        let mut k = 0;
+        while k + 1 < uv.len() {
+            let (fa, a) = at(uv[k]);
+            if k + 2 < uv.len() {
+                let ((fm, m), (fb, b)) = (at(uv[k + 1]), at(uv[k + 2]));
+                total += (fa * (-3.0 * a + 4.0 * m - b) + 4.0 * fm * (b - a) + fb * (a - 4.0 * m + 3.0 * b)) / 6.0;
+                k += 2;
+            } else {
+                let (fb, b) = at(uv[k + 1]);
+                total += (fa + fb) / 2.0 * (b - a);
+                k += 1;
             }
         }
     }
@@ -243,7 +254,7 @@ pub fn arc(frame: &Frame, radius: f64, a: P, b: P) -> Loop {
     let (from, to) = (angle(a), angle(b));
     let mut sweep = (to - from).rem_euclid(TAU);
     if sweep < 1e-9 { sweep = TAU; }
-    let n = ((sweep / TAU * 360.0).ceil() as usize).max(8);
+    let n = ((sweep / TAU * 180.0).ceil() as usize).max(4) * 2; // even
     (0..=n).map(|i| { let t = from + sweep * i as f64 / n as f64; comb(frame.o, radius * t.cos(), frame.x, radius * t.sin(), frame.y, 0.0, frame.z) }).collect()
 }
 
@@ -400,8 +411,8 @@ impl Reader<'_> {
                 if !pts.is_empty() && !edge.is_empty() { edge.remove(0); }
                 pts.extend(edge);
             }
+            if no(b.args.get(2)) { pts.reverse(); } // before the pop: the loop still starts at an edge's end
             pts.pop(); // the loop closes on itself
-            if no(b.args.get(2)) { pts.reverse(); }
             loops.push(pts);
         }
         Ok(Face { surface, loops, reversed: no(e.args.get(3)) })
@@ -422,7 +433,7 @@ mod tests {
     fn ring(z: f64, r: f64, ccw: bool) -> Loop {
         let mut p = arc(&frame(z), r, [r, 0.0, z], [r, 0.0, z]);
         p.pop();
-        if !ccw { p.reverse(); }
+        if !ccw { p.reverse(); p.rotate_right(1); }
         p
     }
     /// outward normal +z: rim counter-clockwise about +z
@@ -453,9 +464,10 @@ mod tests {
         let line = |a: P, b: P| (0..=64).map(|i| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * i as f64 / 64.0)).collect::<Loop>();
         let join = |parts: Vec<Loop>| { let mut o: Loop = Vec::new(); for mut p in parts { if !o.is_empty() { p.remove(0); } o.extend(p); } o.pop(); o };
         let top_back = { let mut p = half(4.0); p.reverse(); p };
+        let backwards = |mut l: Loop| { l.reverse(); l.rotate_right(1); l };
         let side = Face { surface: Surface::Cylinder(frame(0.0), 2.0), loops: vec![join(vec![half(0.0), line([-2.0, 0.0, 0.0], [-2.0, 0.0, 4.0]), top_back.clone(), line([2.0, 0.0, 4.0], [2.0, 0.0, 0.0])])], reversed: false };
         let top = Face { surface: Surface::Plane(frame(4.0)), loops: vec![join(vec![half(4.0), line([-2.0, 0.0, 4.0], [2.0, 0.0, 4.0])])], reversed: false };
-        let bottom = { let mut l = join(vec![half(0.0), line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0])]); l.reverse(); Face { surface: Surface::Plane(frame(0.0)), loops: vec![l], reversed: true } };
+        let bottom = Face { surface: Surface::Plane(frame(0.0)), loops: vec![backwards(join(vec![half(0.0), line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0])]))], reversed: true };
         let wall = Frame::new([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]).unwrap();
         let rect = Face { surface: Surface::Plane(wall), loops: vec![join(vec![line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), line([2.0, 0.0, 0.0], [2.0, 0.0, 4.0]), line([2.0, 0.0, 4.0], [-2.0, 0.0, 4.0]), line([-2.0, 0.0, 4.0], [-2.0, 0.0, 0.0])])], reversed: false };
         close(volume(&[side, top, bottom, rect]).unwrap(), 8.0 * PI);

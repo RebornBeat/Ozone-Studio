@@ -137,15 +137,21 @@ impl SourceDocument {
         let to = if after == 0 { 0 } else { self.position(after)? + 1 };
         self.segments.splice(to..to, run);
         if let Some(id) = old_last {
-            let (was, end) = (self.position(id)?, self.segments.len() - 1);
-            if was != end {
-                let text = &self.segments[end].text;
-                let separator = text[text.trim_end().len()..].to_string();
-                if !separator.is_empty() {
+            let was = self.position(id)?;
+            if was != self.segments.len() - 1 {
+                // the white space that now ends the document belongs after the part that used to end it: whole blank nodes first
+                let mut tail = self.segments.len();
+                while tail > was + 1 && self.segments[tail - 1].text.trim().is_empty() { tail -= 1; }
+                let blanks: Vec<Segment> = self.segments.drain(tail..).collect();
+                let end = self.segments.len() - 1;
+                if was != end {
+                    let text = &self.segments[end].text;
+                    let separator = text[text.trim_end().len()..].to_string();
                     let kept = text.len() - separator.len();
                     self.segments[end].text.truncate(kept);
                     self.segments[was].text.push_str(&separator);
                 }
+                self.segments.splice(was + 1..was + 1, blanks);
             }
         }
         Ok(())
@@ -403,7 +409,7 @@ mod tests {
         assert_eq!(sections.len(), 2);
         d.move_after(&sections[1].2, 0).unwrap();
         assert_eq!(d.render(), "# B\ntwo. three.\n\n# A\none.");
-        assert!(d.move_after(&[1, 3], 0).is_err(), "not next to each other");
+        assert!(d.move_after(&[1, 5], 0).is_err(), "not next to each other");
         let p = build_at(t, &sentence_starts(t), None);
         assert_eq!(p.paragraphs().len(), 2);
         let last = p.positions().last().copied().unwrap();

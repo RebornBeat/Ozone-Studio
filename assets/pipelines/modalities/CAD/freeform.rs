@@ -256,7 +256,7 @@ mod tests {
     fn ring(z: f64, ccw: bool) -> Loop {
         let mut p = arc(&frame(z), 2.0, [2.0, 0.0, z], [2.0, 0.0, z]);
         p.pop();
-        if !ccw { p.reverse(); }
+        if !ccw { p.reverse(); p.rotate_right(1); }
         p
     }
     /// radius 2, height 5 with the given side surface
